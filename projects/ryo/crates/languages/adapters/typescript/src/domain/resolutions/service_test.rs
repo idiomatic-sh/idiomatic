@@ -4,7 +4,7 @@ use super::interface::ResolvesRowsServicePort as _;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
@@ -59,7 +59,6 @@ fn subject(service: &impl ResolutionsServicePort, (): ()) -> Option<u32> {
     builder.leave_node(Offset::from(1_u32));
     let table = TreeRead::finished(builder).as_ref();
     let mut model = ReadIndexes::default();
-    let decoded = TokenSpellings::default();
     let file = TypeScriptFile {
         table,
         source: ByteSlice::from(&b"T"[..]),
@@ -68,7 +67,6 @@ fn subject(service: &impl ResolutionsServicePort, (): ()) -> Option<u32> {
         semantics: None,
         flow: None,
         patterns: None,
-        decoded: &decoded,
     };
     Option::<Position>::from(service.plain_type_name(&file, Position::from(1_u32))).map(u32::from)
 }

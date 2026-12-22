@@ -227,22 +227,13 @@ pub(crate) struct KindRole {
     pub field: Field,
 }
 
-/// A token and the role of the children that come after it.
+/// First source position of a grammar clause selected by the parser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct MarkerRole {
-    /// The token's spelling.
-    pub marker: Marker,
-    /// The role of the children after it.
+pub(crate) struct FieldStart {
+    /// First byte of the clause.
+    pub start: Offset,
+    /// Role of children in the clause.
     pub field: Field,
-}
-
-/// Whether a token of a spelling comes before a child among its siblings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Precedence {
-    /// One does.
-    Preceded,
-    /// None does.
-    Unpreceded,
 }
 
 /// How many operands an expression with an operator has, which says where its operator stands.
@@ -290,6 +281,8 @@ pub(crate) struct ChildIndex(pub usize);
 pub(crate) struct ChildFamily<'a> {
     /// The kind of the parent.
     pub holder: Node,
+    /// Ordered changes of role, including optional clauses of loops and mapped types.
+    pub clauses: [Option<FieldStart>; 3],
     /// The kinds of its children.
     pub kinds: &'a [Kind],
     /// Where each child starts.

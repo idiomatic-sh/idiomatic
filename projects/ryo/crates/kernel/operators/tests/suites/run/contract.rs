@@ -11,15 +11,18 @@ use ops::compare::concepts::evaluation_binding::interface::{
 };
 use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use ops::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
-use ops::compare::concepts::scalar_evaluation::interface::{
-    RowConstructorServicePort, ScalarEvaluationServicePort,
+use ops::compare::concepts::scalar_vm::interface::{
+    RegisterMachineServicePort, ScalarVmServicePort,
 };
 use ops::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use ops::compare::schema::FileDecision;
 use ops::compare::schema::ScalarCell;
-use ops::compare::types::{BoundComparison, PredicateOutcome, Scalar};
+use ops::compare::types::AnswerBank;
+use ops::compare::types::SourceColumns;
+use ops::compare::types::{BoundComparison, PlanNumber, PredicateOutcome, Scalar};
+use ops::kernels::concepts::flat_eval::schema::{Instruction, Op, Register, ScalarProgram};
 use ops::match_binding::interface::MatchBindingServicePort as _;
-use ops::operands::types::FileDomain;
+use ops::operands::types::{FileDomain, SelectItem};
 use ops::scalar_bindings::interface::ScalarBindingsServicePort;
 use ops::scalar_match::interface::ScalarMatchServicePort;
 use ops::{
@@ -219,7 +222,7 @@ fn observe_render(kit: &impl Instruments, tables: Vec<TestTable>) {
 fn observe_compare(kit: &impl Instruments) {
     let compare = ryo_operators::compare::factory::new(
         ryo_operators::compare::concepts::evaluation_binding::factory::new(
-            ryo_operators::compare::concepts::scalar_evaluation::factory::new(
+            ryo_operators::compare::concepts::scalar_vm::factory::new(
                 kit.clone(),
                 scalar_selection::factory::new(kit.clone()),
             ),
@@ -744,7 +747,19 @@ where
             alias: SourceAlias::Unwritten,
             step: 0.into(),
         }],
-        columns: SelectedColumns::All,
+        columns: SelectedColumns::Items(
+            vec![
+                SelectItem {
+                    name: "name".to_owned().into(),
+                    value: column(),
+                },
+                SelectItem {
+                    name: "marker".to_owned().into(),
+                    value: PlanExpression::Number(PlanNumber::Whole(37.into())),
+                },
+            ]
+            .into(),
+        ),
         condition: RowCondition::Tested(condition.into()),
         count: CountMark::Unmarked,
         probe: ProbeMark::Unmarked,
@@ -941,7 +956,7 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
     ));
 }
 
-/// Leave the function mapping intact while replacing the scoped interpreter.
+/// Leave the function mapping intact while replacing the bound machine.
 #[derive(Clone)]
 struct AcceptPredicates<E>(E);
 impl<E: ScalarBindingsServicePort> ScalarBindingsServicePort for AcceptPredicates<E> {
@@ -968,30 +983,48 @@ impl<E> ScalarMatchServicePort for AcceptPredicates<E> {
         PredicateOutcome::Holds
     }
 }
-impl<E: ScalarEvaluationServicePort> ScalarEvaluationServicePort for AcceptPredicates<E> {
-    fn row_evaluator<'a, C>(&'a mut self) -> impl RowConstructorServicePort<'a, C>
+impl<M: RegisterMachineServicePort> RegisterMachineServicePort for AcceptPredicates<M> {
+    fn execute_program(
+        &mut self,
+        code: &ScalarProgram<'_>,
+        rows: &[RowNumber],
+    ) -> Result<ScalarCell, OperatorFault> {
+        match &**code {
+            [
+                Instruction {
+                    dst: Register(0),
+                    op: Op::Load(cell),
+                },
+            ] => Ok(*cell),
+            [
+                ..,
+                Instruction {
+                    dst: Register(0),
+                    op: Op::Call(Function::StartsWith, _),
+                },
+            ] => Ok(ScalarCell::from(true)),
+            _ => self.0.execute_program(code, rows),
+        }
+    }
+}
+impl<E: ScalarVmServicePort> ScalarVmServicePort for AcceptPredicates<E> {
+    type Machine<'a, C: ColumnReadServicePort + 'a>
+        = AcceptPredicates<E::Machine<'a, C>>
+    where
+        Self: 'a;
+
+    fn row_machine<'a, C>(
+        &'a mut self,
+        answers: &'a mut AnswerBank,
+    ) -> impl FnOnce(&'a [SourceColumns<C>]) -> Self::Machine<'a, C>
     where
         C: ColumnReadServicePort + 'a,
     {
-        move |columns, answers| {
-            let mut evaluate = self.0.row_evaluator()(columns, answers);
-            move |term: &Scalar, rows: &[RowNumber]| {
-                if matches!(term, Scalar::Call(Function::StartsWith, _)) {
-                    return Ok(ScalarCell::from(true));
-                }
-                evaluate(term, rows)
-            }
-        }
+        let bind = self.0.row_machine(answers);
+        move |columns| AcceptPredicates(bind(columns))
     }
-    fn evaluate_file(
-        &mut self,
-        term: &Scalar,
-        file: CellWord,
-    ) -> Result<ScalarCell, OperatorFault> {
-        if matches!(term, Scalar::Call(Function::StartsWith, _)) {
-            return Ok(ScalarCell::from(true));
-        }
-        self.0.evaluate_file(term, file)
+    fn run_file(&mut self, term: &Scalar, file: CellWord) -> Result<ScalarCell, OperatorFault> {
+        self.0.run_file(term, file)
     }
     fn file_rejection<'a>(
         &mut self,
@@ -1035,7 +1068,17 @@ fn selected_evaluator_reaches_file_matching_stops_and_row_scans() {
     let NodeTable::Materialized(table) = run_factory::execute(&mut overridden).unwrap() else {
         panic!("custom evaluator must keep the input row")
     };
-    assert_eq!(table.rows_as_words().len(), 1);
+    let source = overridden
+        .input
+        .tables
+        .first()
+        .expect("source")
+        .rows_as_words();
+    let name = source
+        .first()
+        .and_then(|row| row.first())
+        .expect("one input word");
+    assert_eq!(table.rows_as_words(), [vec![*name, 37]]);
     let mut file = evaluated_predicate(Function::StartsWith, literal("aZ"), lower("z"), native);
     assert_eq!(
         file.worker.file()(&mut file.input, &mut file.context).stopped(&file.plan, file.node),

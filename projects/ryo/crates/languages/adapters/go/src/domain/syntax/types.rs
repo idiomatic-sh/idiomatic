@@ -4,6 +4,7 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::{Count, Element, FileSummary, NameText};
 use ryo_language::{FileColumns, Position};
@@ -124,13 +125,9 @@ impl From<(&FileColumns, Position, Position)> for SiblingOrder {
 impl<'f> From<(&FileColumns, ByteSlice<'f>, Position)> for Text<'f> {
     fn from((table, source, at): (&FileColumns, ByteSlice<'f>, Position)) -> Self {
         let span = Element::from((table, at)).span;
-        let bytes = <&[u8]>::from(source);
-        let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
-        let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-        match bytes.get(start..end).map(std::str::from_utf8) {
-            Some(Ok(text)) => Self(text),
-            Some(Err(_)) | None => Self(<&str>::from(NameText::default())),
-        }
+        Self(<&str>::from(NameText::from(SymbolText::from((
+            source, span.start, span.end,
+        )))))
     }
 }
 impl<'f> From<(&'f FileColumns, Position)> for ChildNodes<'f> {

@@ -31,13 +31,13 @@ use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePort as _;
 
 use ryo_language::walk::concepts::parse_memory::types::HeapBytes;
@@ -155,6 +155,7 @@ where
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Wanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -208,9 +209,9 @@ struct ProbeFile<'a> {
     measure: bool,
 }
 
-/// Returns whether `rel` triggers a lazy `oxc_semantic`, CFG, or regex-pattern pass on first fill.
-const fn uses_lazy_pass(rel: Relation) -> bool {
-    matches!(
+/// Independent expectation for which readers need facts from the live program.
+const fn expected_fill_demand(rel: Relation) -> FillDemand {
+    if matches!(
         rel,
         Relation::BindingRead
             | Relation::BindingUse
@@ -224,7 +225,11 @@ const fn uses_lazy_pass(rel: Relation) -> bool {
             | Relation::PatternChild
             | Relation::PatternParse
             | Relation::SourceLocation
-    )
+    ) {
+        FillDemand::Wanted
+    } else {
+        FillDemand::Unwanted
+    }
 }
 
 /// Snapshots the top `width` recycled spare column buffers' `(ptr, capacity)`.
@@ -251,7 +256,7 @@ fn columns_matched_pool(
     pooled.len() == width && emitted == pooled
 }
 
-/// Walks one distinct file and fills `rel`, measuring both cold first fill and (for lazy-pass
+/// Walks one distinct file and fills `rel`, measuring both cold first fill and (for analysis-dependent
 /// relations) warm second fill on the same file, plus column buffer pointer+capacity reuse.
 fn fill_one_relation<R>(
     reader: &mut R,
@@ -270,6 +275,7 @@ where
             file: probe.file_id,
             source: ByteSlice::from(probe.src.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: expected_fill_demand(rel),
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -323,6 +329,7 @@ where
             file: FileId::from(7_u32),
             source: ByteSlice::from(source.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -380,6 +387,11 @@ fn a_second_files_fill_allocates_no_column(
     let mut bufs = ReuseBuffers::new();
 
     for &rel in &answered {
+        assert_eq!(
+            walk.fill_demand(rel),
+            expected_fill_demand(rel),
+            "analysis requirement for {rel:?}"
+        );
         let (warm, first, second) = if rel == Relation::SyntaxError {
             (syntax_err_warmup, syntax_err_first, syntax_err_second)
         } else {
@@ -464,6 +476,7 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -494,7 +507,7 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
     Ok(())
 }
 
-/// Compares Oxc parser + semantic + AST traversal allocations against `ryo_typescript` walk
+/// Compares Oxc parser and AST traversal allocations against `ryo_typescript` walk
 /// over paired warm-ups and measurement windows on `tests/fixtures/allocation/*.ts`.
 fn paired_allocation_comparison(
     linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
@@ -514,6 +527,7 @@ fn paired_allocation_comparison(
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -910,10 +924,9 @@ impl CheckFile for Reuse<'_> {
         );
         let cold_reused = columns_matched_pool(sink, &pooled, width);
         *rows = sink.columns.first().map_or(0, Vec::len);
-        if probe.measure && uses_lazy_pass(rel) {
-            // Lazy-pass relations run oxc_semantic/CFG/regex on cold first fill; assert
-            // column buffers were still reused and that a warm second fill on the same
-            // file allocates 0 blocks and retains 0 bytes.
+        if probe.measure && expected_fill_demand(rel) == FillDemand::Wanted {
+            // The walk prepared semantics and flow. A first fill may still build
+            // indexes or parse patterns. Measure reuse on the second fill.
             sink.recycle();
             let warm_pooled = pooled_column_ptrs(sink, width);
             let before_warm = HeapStats::get();

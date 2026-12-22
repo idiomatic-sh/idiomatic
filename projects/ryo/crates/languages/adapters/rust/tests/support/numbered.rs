@@ -5,6 +5,7 @@ use super::observe::Observe as _;
 use super::wiring;
 use ryo_language::FileId;
 use ryo_language::FileSummary;
+use ryo_language::TokenDemand;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
@@ -12,12 +13,12 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::ProjectDependencies;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::types::TextRoles;
 use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
 /// A typed alternate registrar that retains the caller's storage and token policy.
@@ -99,6 +100,11 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         reg_kinds,
         "linked kind count must match registered kind count"
     );
+    assert_eq!(
+        walk.node_id_demand(),
+        TokenDemand::NodesOnly,
+        "outer Rust node IDs precede every token"
+    );
     let vocab = walk.vocabulary();
     assert_eq!(
         vocab.kinds.0.len(),
@@ -125,6 +131,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_slice()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,

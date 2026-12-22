@@ -1,19 +1,19 @@
 //! Nominal lookup outcomes for unqualified type name resolution.
 
+use crate::domain::spelling::types::RustSpelling;
 use ryo_language::Position;
-use ryo_language::Symbol;
 
 /// Result of reading a single unqualified type name from a path type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlainTypeName {
     /// The path type writes this single unqualified name.
-    Plain(Symbol),
+    Plain(RustSpelling),
     /// The path type is qualified or writes no name.
     Absent,
 }
 
-impl From<Option<Symbol>> for PlainTypeName {
-    fn from(value: Option<Symbol>) -> Self {
+impl From<Option<RustSpelling>> for PlainTypeName {
+    fn from(value: Option<RustSpelling>) -> Self {
         match value {
             Some(symbol) => Self::Plain(symbol),
             None => Self::Absent,
@@ -21,7 +21,7 @@ impl From<Option<Symbol>> for PlainTypeName {
     }
 }
 
-impl From<PlainTypeName> for Option<Symbol> {
+impl From<PlainTypeName> for Option<RustSpelling> {
     fn from(value: PlainTypeName) -> Self {
         match value {
             PlainTypeName::Plain(symbol) => Some(symbol),

@@ -5,8 +5,9 @@ use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
-use crate::domain::syntax::types::{Kind, Leaf, TokenBitWord};
-use crate::domain::tokens::types::Token;
+use crate::domain::syntax::types::Kind;
+
+use crate::domain::syntax::types::FieldBoundary;
 use ryo_language::Element;
 use ryo_language::FieldCode;
 use ryo_language::FileColumns;
@@ -121,27 +122,17 @@ fn siblings<'a>(view: &WrittenFieldTree<'a>) -> impl Iterator<Item = Position> +
         .copied()
 }
 
-/// Whether `view.at` comes after the first token of kind `marker` among the children of its parent.
-fn after(view: &WrittenFieldTree<'_>, marker: Kind) -> Following {
-    for each in siblings(view) {
-        if each == view.at {
-            return Following::Before;
-        }
-        if is_token_bit(view.token_bits, each) == Leaf::Token
-            && syntax_types::kind_of(Element::from((view.tree, each)).kind) == marker
-        {
-            return Following::After;
-        }
-    }
-    Following::Before
-}
-
 /// Whether the parent of the current element has no node after it.
 fn closing(view: &WrittenFieldTree<'_>) -> Closing {
     let followed = siblings(view)
         .skip_while(|each| *each != view.at)
         .skip(1)
-        .any(|each| is_token_bit(view.token_bits, each) == Leaf::Node);
+        .any(|each| {
+            matches!(
+                syntax_types::kind_of(Element::from((view.tree, each)).kind),
+                Kind::Node(_)
+            )
+        });
     if followed {
         Closing::NotLast
     } else {
@@ -153,11 +144,7 @@ fn closing(view: &WrittenFieldTree<'_>) -> Closing {
 fn nodes_before(view: &WrittenFieldTree<'_>) -> Precedence {
     let before = siblings(view)
         .take_while(|each| *each != view.at)
-        .filter(|each| {
-            is_token_bit(view.token_bits, *each) == Leaf::Node
-                && syntax_types::kind_of(Element::from((view.tree, *each)).kind)
-                    != Kind::Node(Node::Attr)
-        })
+        .filter(|each|matches!(syntax_types::kind_of(Element::from((view.tree,*each)).kind),Kind::Node(node) if node!=Node::Attr))
         .count();
     if before == 0 {
         Precedence::Alone
@@ -233,14 +220,7 @@ fn positional_role(
         };
     }
     if matches!(parent_node, Node::RangeExpr | Node::RangePat) && what != Category::Other {
-        let marker = if parent_node == Node::RangeExpr
-            && after(view, Kind::Token(Token::Dot2)) == Following::After
-        {
-            Following::After
-        } else {
-            after(view, Kind::Token(Token::Dot2eq))
-        };
-        return if marker == Following::After {
+        return if view.separator == Some(Following::After) {
             Field::End
         } else {
             Field::Start
@@ -258,9 +238,7 @@ fn branch_role(
 ) -> Field {
     if parent_node == Node::IfExpr {
         return match what {
-            Category::Expression if after(view, Kind::Token(Token::ElseKw)) == Following::After => {
-                Field::ElseBranch
-            }
+            Category::Expression if view.separator == Some(Following::After) => Field::ElseBranch,
             Category::Expression if nodes_before(view) == Precedence::Alone => Field::Condition,
             Category::Expression => Field::ThenBranch,
             Category::Pattern
@@ -415,14 +393,10 @@ fn declaration_role(
         return Field::Body;
     }
     if parent_node == Node::Impl && what == Category::Type {
-        return if after(view, Kind::Token(Token::ForKw)) == Following::After
-            || !siblings(view).any(|each| {
-                syntax_types::kind_of(Element::from((view.tree, each)).kind)
-                    == Kind::Token(Token::ForKw)
-            }) {
-            Field::SelfTy
-        } else {
+        return if view.separator == Some(Following::Before) {
             Field::Trait
+        } else {
+            Field::SelfTy
         };
     }
     if parent_node == Node::TypeParam && what == Category::Type {
@@ -507,15 +481,6 @@ fn binding_role(parent_node: Node, element: Kind, what: Category) -> Field {
     Field::None
 }
 
-/// Tests whether the element at `at` was recorded as a token leaf in `token_bits`.
-fn is_token_bit(token_bits: &[TokenBitWord], at: Position) -> Leaf {
-    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
-    let set = token_bits
-        .get(idx / 64_usize)
-        .is_some_and(|word| (word.0 & (1_u64 << (idx % 64_usize))) != 0_u64);
-    if set { Leaf::Token } else { Leaf::Node }
-}
-
 impl<I, L> FieldsServicePort for FieldsService<I, L>
 where
     I: Instruments,
@@ -527,17 +492,13 @@ where
         field_code_of(field)
     }
 
-    fn leaf_at(&self, token_bits: &[TokenBitWord], at: Position) -> Leaf {
-        is_token_bit(token_bits, at)
-    }
-
     fn vocabulary(&self) -> FieldNames {
         self.labels.names()
     }
 
     fn classify<'a>(
         &'a self,
-        token_bits: &'a [TokenBitWord],
+        boundaries: &'a [FieldBoundary],
     ) -> impl Fn(&FileColumns, Position) -> FieldCode + 'a {
         let pass = self.instruments.span(PointName::from(concat!(
             module_path!(),
@@ -555,14 +516,32 @@ where
                 syntax_types::kind_of(Element::from((table, parent)).kind),
                 syntax_types::kind_of(Element::from((table, at)).kind),
             );
-            if is_token_bit(token_bits, at) == Leaf::Token {
+            if matches!(element, Kind::Token(_)) {
                 return self.field_bits(self.labels.token_role(parent_kind, element));
             }
+            let separator = if matches!(
+                parent_kind,
+                Kind::Node(Node::IfExpr | Node::Impl | Node::RangePat | Node::RangeExpr)
+            ) {
+                let index = boundaries.partition_point(|boundary| boundary.parent < parent);
+                boundaries
+                    .get(index)
+                    .filter(|boundary| boundary.parent == parent)
+                    .map(|boundary| {
+                        if at < boundary.next {
+                            Following::Before
+                        } else {
+                            Following::After
+                        }
+                    })
+            } else {
+                None
+            };
             let role = positional_role(
                 &WrittenFieldTree {
                     tree: table,
-                    token_bits,
                     at,
+                    separator,
                 },
                 parent_kind,
                 element,

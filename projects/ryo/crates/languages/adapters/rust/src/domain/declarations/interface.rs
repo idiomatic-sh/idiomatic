@@ -15,8 +15,8 @@ use ryo_language::InheritsRow;
 
 use ryo_language::Position;
 
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
+use crate::domain::file_view::types::RustTree;
+use crate::domain::spelling::types::Names as NameBuffer;
 
 /// Operations provided by the `declarations` domain concept.
 pub(crate) trait DeclarationsServicePort {
@@ -29,11 +29,15 @@ pub(crate) trait DeclarationsServicePort {
     /// The name a leaf of a `use` tree binds, and what it declares: its `as` name, else its last
     /// segment, else, for `self`, the module the enclosing tree names. A glob binds no name of its
     /// own, a group is no leaf, and `as _` binds none.
-    fn imported(&self, tree: &Tree<'_>, node: Position) -> FoundDeclaration;
+    fn imported(&self, tree: &RustTree<'_>, node: Position) -> FoundDeclaration;
 
     /// What the node at `at` declares, when it declares a name.
-    fn declaration(&self, tree: &Tree<'_>, symbols: &mut Symbols, at: Position)
-    -> FoundDeclaration;
+    fn declaration(
+        &self,
+        tree: &RustTree<'_>,
+        symbols: &mut NameBuffer,
+        at: Position,
+    ) -> FoundDeclaration;
 
     /// The element a declaration is known by: a binding by where its name is, any other declaration by where it starts.
     fn identity(&self, declaration: &Declaration, at: Position) -> Position;
@@ -44,7 +48,7 @@ pub(crate) trait DeclarationsServicePort {
     /// The bound positions of the trait at `at` that may name a supertrait.
     fn supertrait_bounds<'a>(
         &'a self,
-        tree: &'a Tree<'a>,
+        tree: &'a RustTree<'a>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
     /// The trait the `impl` at `at` implements, written before its `for`: what inherits it is the declaration of the type it is
@@ -52,8 +56,8 @@ pub(crate) trait DeclarationsServicePort {
     /// reference, a slice) the `impl` itself.
     fn implementation(
         &self,
-        tree: &Tree<'_>,
-        symbols: &mut Symbols,
+        tree: &RustTree<'_>,
+        symbols: &mut NameBuffer,
         at: Position,
     ) -> ImplementationMatch;
     /// Declared names with refinements and lexical owners.

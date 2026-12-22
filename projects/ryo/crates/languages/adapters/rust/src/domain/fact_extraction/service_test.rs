@@ -3,14 +3,15 @@ use super::interface::FactExtractionServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{DeclaredNote, Note, NoteFlag, NoteName, NotePath};
+use crate::domain::file_view::types::RustTree;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::decode::RewrittenText;
+use crate::fixtures::decode::{Change, Selected};
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::script;
 use crate::outbound::syntax::fixtures::script::Piece;
 use ryo_language::FileId;
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::{ByteSlice, ValidatedSource};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Scenarios exercising `FactExtractionService`.
@@ -59,21 +60,13 @@ fn subject(scenario: Scenario) -> &'static str {
                 },
             });
             let (elements, _symbols, text) = script::table_of(&piece);
-            let tree = Tree {
-                elements: &elements,
+            let tree = RustTree {
+                elements: elements.as_ref(),
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
-            let note = super::factory::new(
-                QuietKit,
-                ryo_language::author::concepts::element_reads::factory::new(QuietKit),
-                crate::lib_test::wiring::roles(
-                    QuietKit,
-                    ryo_language::author::concepts::keys::factory::new(QuietKit),
-                )
-                .decoded,
-            )
-            .note_of(&tree);
+            let note = super::factory::new(QuietKit, crate::fixtures::contracts::columns(QuietKit))
+                .note_of(&tree);
             let cleanliness = if note.clean.0 { "clean" } else { "broken" };
             Box::leak(format!("{cleanliness},{}", note.declared.len()).into_boxed_str())
         }
@@ -82,18 +75,14 @@ fn subject(scenario: Scenario) -> &'static str {
 
 #[test]
 fn succeeds() {
+    malformed_module_path_keeps_each_original_byte();
     let kit = CountingKit {
         point: Some("ryo_rust::domain::fact_extraction::service::NoteExtractor.note_of".into()),
         ..CountingKit::default()
     };
     check(&super::factory::new(
         kit.clone(),
-        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
-        crate::lib_test::wiring::roles(
-            kit.clone(),
-            ryo_language::author::concepts::keys::factory::new(kit.clone()),
-        )
-        .decoded,
+        crate::fixtures::contracts::columns(QuietKit),
     ));
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
@@ -103,23 +92,18 @@ fn succeeds() {
 fn module_path_uses_the_injected_decoder() -> Value {
     let piece = module_with_path();
     let (elements, _symbols, text) = script::table_of(&piece);
-    let tree = Tree {
-        elements: &elements,
+    let tree = RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(text.as_bytes()),
         file: FileId::from(0_u32),
     };
-    let count = AtomicUsize::new(0);
+    let count = Arc::new(AtomicUsize::new(0));
     let swapped = super::factory::new(
         QuietKit,
-        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
-        RewrittenText {
-            count: &count,
-            decoder: crate::lib_test::wiring::roles(
-                QuietKit,
-                ryo_language::author::concepts::keys::factory::new(QuietKit),
-            )
-            .decoded,
-        },
+        Selected(
+            crate::fixtures::contracts::columns(QuietKit),
+            Change::Text(Arc::clone(&count)),
+        ),
     );
     let note = swapped.note_of(&tree);
     assert_eq!(count.load(Ordering::Relaxed), 1);
@@ -144,8 +128,8 @@ fn module_with_path() -> Piece {
 
 fn check(service: &impl FactExtractionServicePort) {
     let (elements, _symbols, text) = script::table_of(&module_with_path());
-    let tree = Tree {
-        elements: &elements,
+    let tree = RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(text.as_bytes()),
         file: FileId::from(0_u32),
     };
@@ -162,4 +146,27 @@ fn check(service: &impl FactExtractionServicePort) {
         written: Vec::new(),
     };
     assert_eq!(service.note_of(&tree), expected);
+}
+
+fn malformed_module_path_keeps_each_original_byte() {
+    let (elements, _, text) = script::table_of(&module_with_path());
+    let mut raw = text.into_bytes();
+    let start = raw
+        .iter()
+        .position(|byte| *byte == b'"')
+        .expect("path literal")
+        + 1;
+    raw[start..start + 2].copy_from_slice(&[0xff, 0xfe]);
+    let validated = ValidatedSource::from(ByteSlice::from(raw.as_slice()));
+    let tree = RustTree {
+        elements: elements.as_ref(),
+        source: ByteSlice::from(&validated),
+        file: FileId::from(0),
+    };
+    let note =
+        super::factory::new(QuietKit, crate::fixtures::contracts::columns(QuietKit)).note_of(&tree);
+    assert_eq!(
+        note.declared[0].path,
+        Some(NotePath("\x01\x01iginal.rs".to_owned()))
+    );
 }

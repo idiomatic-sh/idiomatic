@@ -97,3 +97,9 @@ operation = "fill.static_import"
 point = "relations.cells.encode-row"
 calls = 5
 counts = {}
+
+[[points]]
+operation = "fill.static_import"
+point = "tree.text.property"
+calls = 4
+counts = {}

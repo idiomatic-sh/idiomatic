@@ -3,9 +3,7 @@ use crate::fake_store::Store;
 use crate::graph;
 use crate::program_factory::{base, col_glob_any, select_where};
 use crate::recorder::PointLog;
-use crate::rule_factory::{
-    SplitEmit, antijoin_on, col_eq_text, col_ne_text, expr_and, project_cols,
-};
+use crate::rule_factory::{SplitEmit, antijoin_on, col_ne_text, project_cols};
 use crate::scan_factory::{DemoHost, DemoProjectTables, RecordingSink};
 use crate::scan_harness::{LargeTextHost, ScanHarnessSpec};
 use crate::store_recorder::{CrossingSnapshot, Crossings};
@@ -33,10 +31,14 @@ use ryo_language::author::types::ProjectSearchScope;
 use ryo_language::author::types::RootPath;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_operators::compare::types::PlanExpression;
 use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_plan::expansion::types::{PlanRelation, RelationSource};
 use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::RelationName;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::{Count, RowCount, RowNumber};
 use ryo_table::tables::types::WorkerShare;
@@ -254,7 +256,7 @@ fn active_prefix_uses_the_scan_recorder_on_the_selected_tree() {
         0_u32,
         vec![
             base(0_u32),
-            select_where(0_usize, col_eq_text("kind", "function")),
+            select_where(0_usize, rule::col_eq_text("kind", "function")),
             project_cols(1_usize, &["file", "span", "id"]),
         ],
         2_usize,
@@ -528,7 +530,10 @@ fn build_crossing_programs() -> Programs {
             project_cols(0_usize, &["file", "name"]),
             select_where(
                 1_usize,
-                expr_and(col_eq_text("name", "fn_000"), col_ne_text("name", "fn_000")),
+                rule::expr_and(
+                    rule::col_eq_text("name", "fn_000"),
+                    col_ne_text("name", "fn_000"),
+                ),
             ),
         ],
         2_usize,
@@ -1449,6 +1454,101 @@ fn split_rule_recovered_file_after_absent_file_does_not_drop_crossings_from_stal
 }
 
 #[test]
+fn host_refused_analysis_rule_never_fills_during_syntax_screening() {
+    let log = PointLog::default();
+    let host = DemoHost(plan::catalog_shape(Relation::Function));
+    let relations = [
+        plan::catalog_plan_relation(Relation::SyntaxTree),
+        plan::catalog_plan_relation(Relation::Function),
+        PlanRelation {
+            name: RelationName::from("excluded_functions".to_owned()),
+            source: RelationSource::Hosted(HostedNumber::from(0_u32)),
+            shape: host.0.clone(),
+        },
+    ];
+    let syntax = plan::local_planned_rule(
+        0,
+        vec![
+            base(0),
+            select_where(0, col_glob_any("text", "target_fn")),
+            project_cols(1, &["file", "span"]),
+        ],
+        2,
+        "file",
+        0,
+        &["span"],
+    );
+    let analysis = plan::local_planned_rule(
+        1,
+        vec![
+            base(1),
+            select_where(0, col_glob_any("name", "target_fn")),
+            base(2),
+            antijoin_on(1, 2, "name"),
+            project_cols(3, &["file", "span"]),
+        ],
+        4,
+        "file",
+        0,
+        &["span"],
+    );
+    let programs = plan::build_programs(&relations, &[syntax, analysis], &KIND_NAMES);
+    let spec = ScanHarnessSpec {
+        programs: &programs,
+        supplied_relations: &[Relation::SyntaxTree, Relation::Function],
+        offered_relations: &[Relation::SyntaxTree, Relation::Function],
+        rule_count: 2,
+        unclaimed_count: 0,
+        paths: &[SourcePath::from("src/mixed.ext")],
+    };
+    let bindings = [
+        file::make_scan_binding(0),
+        scan::make_hosted_scan_binding(0, 1),
+    ];
+    scan::with_scan_bindings(
+        &file::scan_service(log.clone()),
+        &log,
+        &spec,
+        &bindings,
+        &[host],
+        |session| {
+            let enabled = [
+                scan::enabled_rule(
+                    session.places[1],
+                    SyntaxGate::AcceptedOnly,
+                    RowKeeping::EveryRow,
+                    1,
+                ),
+                scan::enabled_rule(
+                    session.places[0],
+                    SyntaxGate::AcceptedOnly,
+                    RowKeeping::EveryRow,
+                    0,
+                ),
+            ];
+            let (result, answers) = session.scan_claimed(
+                0,
+                b"target_fn",
+                ExecutablePermission::NotExecutable,
+                SelectionNumber::from(0_u32),
+                &enabled,
+                ProjectNotes::Unwanted,
+            );
+            result.status.expect("mixed scan succeeds");
+            assert_eq!(log.outcomes("demo.analysis"), ["skipped"]);
+            assert_eq!(log.outcomes("demo.function"), Vec::<&str>::new());
+            assert_eq!(answers.rules.len(), 2);
+            assert!(matches!(
+                answers.rules[0].answer,
+                RuleAnswer::Refused(FileRefusal::IncompleteFill)
+            ));
+            file::assert_rows(&answers.rules[1].answer, 1, "syntax rule");
+        },
+    );
+    log.assert_all_balanced();
+}
+
+#[test]
 fn scan_partial_attribution_is_independent_of_other_enabled_rules() {
     let log = PointLog::default();
     let relations = [
@@ -1523,24 +1623,20 @@ fn scan_partial_attribution_is_independent_of_other_enabled_rules() {
             0_u32,
             b"fn_one",
             perm,
-            SelectionNumber::from(0_u32),
+            SelectionNumber::from(1_u32),
             &[r_func, r_syntax],
             ProjectNotes::Unwanted,
         );
         pair_res.status.expect("paired scan ok");
-        let RuleAnswer::Rows {
-            partial: func_partial,
-            ..
-        } = &pair_ans.rules[0].answer
-        else {
-            panic!(
-                "expected Function rule to return Rows with partial, got {:?}",
-                pair_ans.rules[0].answer
-            );
-        };
+        assert_eq!(log.outcomes("demo.analysis"), ["skipped", "requested"]);
+        assert_eq!(log.outcomes("demo.function"), ["filled"]);
         assert!(
-            !func_partial.is_empty(),
-            "Function rule must record its partial read"
+            matches!(
+                &pair_ans.rules[0].answer,
+                RuleAnswer::Rows { partial, .. } if !partial.is_empty()
+            ),
+            "Function rule must return rows and record its partial read, got {:?}",
+            pair_ans.rules[0].answer
         );
         assert!(
             matches!(
@@ -1552,4 +1648,225 @@ fn scan_partial_attribution_is_independent_of_other_enabled_rules() {
         );
     });
     log.assert_all_balanced();
+}
+
+#[test]
+fn enabled_node_only_query_never_projects_the_token_suffix() {
+    let log = PointLog::default();
+    let rules = ["root", "function"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, kind)| {
+            plan::local_planned_rule(
+                u32::try_from(index).unwrap(),
+                vec![
+                    base(0),
+                    select_where(0, rule::col_eq_text("kind", kind)),
+                    project_cols(1, &["file", "span", "id"]),
+                ],
+                2,
+                "file",
+                0,
+                &["span"],
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut relation = plan::catalog_plan_relation(Relation::SyntaxTree);
+    relation.shape = relation
+        .shape
+        .as_ref()
+        .iter()
+        .filter(|column| column.name.as_ref() != "text")
+        .cloned()
+        .collect::<Vec<_>>()
+        .into();
+    let programs = plan::build_programs(&[relation], &rules, &KIND_NAMES);
+    let spec = ScanHarnessSpec {
+        programs: &programs,
+        supplied_relations: &[Relation::SyntaxTree],
+        offered_relations: &[Relation::SyntaxTree],
+        rule_count: 2,
+        unclaimed_count: 0,
+        paths: &[SourcePath::from("one.ext"), SourcePath::from("two.ext")],
+    };
+    scan::with_scan_worker(&file::scan_service(log.clone()), &log, &spec, |session| {
+        for (index, rows, total) in [(0_usize, 1, 1), (1, 2, 5)] {
+            let enabled = [scan::enabled_rule(
+                session.places[index],
+                SyntaxGate::AcceptedOnly,
+                RowKeeping::EveryRow,
+                0,
+            )];
+            let number = u32::try_from(index).unwrap();
+            let (scan, answers) = session.scan_claimed(
+                number,
+                b"one call_skip two",
+                ExecutablePermission::NotExecutable,
+                SelectionNumber::from(number),
+                &enabled,
+                ProjectNotes::Unwanted,
+            );
+            scan.status.expect("enabled binding runs");
+            file::assert_rows(&answers.rules[0].answer, rows, "selected kind");
+            assert_eq!(log.count_sum("language.walk", "elements"), total);
+        }
+    });
+}
+
+fn token_fault(condition: PlanExpression, source: &[u8]) -> FileRefusal {
+    let rule = plan::local_planned_rule(
+        0,
+        vec![
+            base(0),
+            select_where(0, condition),
+            project_cols(1, &["file", "span", "id"]),
+        ],
+        2,
+        "file",
+        0,
+        &["span"],
+    );
+    let programs = plan::build_programs(
+        &[plan::catalog_plan_relation(Relation::SyntaxTree)],
+        &[rule],
+        &KIND_NAMES,
+    );
+    scan_fault(&programs, &[Relation::SyntaxTree], source)
+}
+
+/// Compare ordinary demand with the full projection forced by requesting notes.
+fn scan_fault(programs: &Programs, relations: &[Relation], source: &[u8]) -> FileRefusal {
+    let log = PointLog::default();
+    let spec = ScanHarnessSpec {
+        programs,
+        supplied_relations: relations,
+        offered_relations: relations,
+        rule_count: 1,
+        unclaimed_count: 0,
+        paths: &[
+            SourcePath::from("ordinary.ext"),
+            SourcePath::from("forced.ext"),
+        ],
+    };
+    let mut faults = Vec::new();
+    scan::with_scan_worker(&file::scan_service(log.clone()), &log, &spec, |session| {
+        let enabled = [scan::enabled_rule(
+            session.places[0],
+            SyntaxGate::AcceptedOnly,
+            RowKeeping::EveryRow,
+            0,
+        )];
+        for (index, notes) in [
+            (0, ProjectNotes::Unwanted),
+            (
+                1,
+                ProjectNotes::Wanted {
+                    manifest: ManifestRole::NotManifest,
+                },
+            ),
+        ] {
+            let (scan, answers) = session.scan_claimed(
+                index,
+                source,
+                ExecutablePermission::NotExecutable,
+                SelectionNumber::from(index),
+                &enabled,
+                notes,
+            );
+            scan.status.expect("file delivered");
+            let RuleAnswer::Refused(fault) = &answers.rules[0].answer else {
+                panic!(
+                    "expected operator refusal, got {:?}",
+                    answers.rules[0].answer
+                );
+            };
+            faults.push(fault.clone());
+        }
+    });
+    assert_eq!(faults[0], faults[1]);
+    faults.remove(0)
+}
+
+#[test]
+fn token_fault_from_invalid_literal_precedes_kind_filter() {
+    let condition = rule::expr_and(
+        rule::col_matches("text", "[invalid"),
+        rule::col_eq_text("kind", "root"),
+    );
+    assert!(
+        matches!(token_fault(condition, b"one"), FileRefusal::Unbound(reason) if reason.as_ref().contains("regex [invalid"))
+    );
+}
+
+#[test]
+fn token_fault_from_dynamic_pattern_precedes_kind_filter() {
+    assert_dynamic_pattern_fault("root");
+}
+
+#[test]
+fn token_fault_from_dynamic_pattern_precedes_absent_kind_filter() {
+    assert_dynamic_pattern_fault("call");
+}
+
+fn assert_dynamic_pattern_fault(kind: &str) {
+    let PlanExpression::Call(mut call) = rule::col_matches("text", "x") else {
+        panic!("expected matches");
+    };
+    call.arguments.reverse();
+    let condition = rule::expr_and(PlanExpression::Call(call), rule::col_eq_text("kind", kind));
+    assert!(matches!(
+        token_fault(condition, b"["),
+        FileRefusal::Operator(OperatorFault::InvalidPattern(_))
+    ));
+}
+
+#[test]
+fn token_fault_from_text_base_precedes_kind_filter() {
+    assert_eq!(
+        token_fault(rule::col_eq_text("kind", "root"), b"<invalid-span>"),
+        FileRefusal::Operator(OperatorFault::InvalidSpan)
+    );
+}
+
+#[test]
+fn partially_absent_split_still_reports_invalid_token_text() {
+    // The child crossing has a row and needs no spelling. Only the screened
+    // tree crossing reads the malformed token before filtering its text.
+    let relations = [Relation::SyntaxChild, Relation::SyntaxTree];
+    let file_shape = plan::catalog_shape(Relation::SyntaxTree)
+        .as_ref()
+        .iter()
+        .filter(|column| column.name.as_ref() == "file")
+        .cloned()
+        .collect::<Vec<_>>()
+        .into();
+    let split = rule::split_planned_rule(
+        0,
+        vec![
+            base(0),
+            project_cols(0, &["file"]),
+            base(1),
+            select_where(2, col_glob_any("text", "absent_kw")),
+            project_cols(3, &["file"]),
+            project_cols(1, &["file"]),
+        ],
+        &[0, 1, 2, 3, 4],
+        &[1, 4],
+        &file_shape,
+        SplitEmit {
+            step: 5,
+            subject: "file",
+            subject_col: 0,
+            key_cols: &[],
+        },
+    );
+    let programs = rule::build_mixed_programs(
+        &relations.map(plan::catalog_plan_relation),
+        &[split],
+        &KIND_NAMES,
+    );
+    assert_eq!(
+        scan_fault(&programs, &relations, b"<invalid-span>"),
+        FileRefusal::Operator(OperatorFault::InvalidSpan)
+    );
 }

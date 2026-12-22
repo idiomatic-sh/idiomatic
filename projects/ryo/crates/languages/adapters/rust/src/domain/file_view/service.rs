@@ -1,6 +1,12 @@
 //! Implementation of `FileViewServicePort`: splitting a walked Rust file view, iterating positions, and converting cells.
 use super::interface::{FileViewServicePort, RelationScopeServicePort};
 use super::types::{FileParts, RustFile, VisitScope};
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
+use crate::domain::spelling::interface::SpellingServicePort;
+use crate::domain::spelling::types::DeclarationState;
+use crate::domain::spelling::types::Names as NameBuffer;
+use crate::domain::spelling::types::RustSpelling;
 use ryo_language::Dictionary;
 use ryo_language::Instruments;
 use ryo_language::InternServicePort as Dictionaries;
@@ -9,13 +15,9 @@ use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::Symbol;
 use ryo_language::TextBytes;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Elements;
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::{Element, EmbeddedSpans, FileColumns};
 
 /// Walked-file access shared by all readers on a worker.
 #[derive(Clone, Debug)]
@@ -54,17 +56,19 @@ impl<'a, Span> RelationScopeServicePort<'a> for FileViewService<Span, (), (), Fi
     }
 }
 
-impl<D: Dictionaries, I: Instruments, E: ElementReads, S: SymbolTable> FileViewServicePort
+impl<D: Dictionaries, I: Instruments, E: Columns, S: SpellingServicePort> FileViewServicePort
     for FileViewService<I, E, S, D>
 {
-    fn clear_symbols(&self, symbols: &mut Symbols) {
-        self.symbols.clear_symbols(symbols);
+    fn clear_symbols(&self, symbols: &mut NameBuffer) {
+        symbols.text.0.clear();
+        symbols.declarations.clear();
+        symbols.indexed = DeclarationState::Unbuilt;
     }
 
     fn split<'a>(&self, file: &'a mut RustFile<'_>) -> FileParts<'a> {
         FileParts {
-            tree: Tree {
-                elements: &*file.elements,
+            tree: RustTree {
+                elements: file.elements,
                 source: file.source,
                 file: file.file,
             },
@@ -73,48 +77,67 @@ impl<D: Dictionaries, I: Instruments, E: ElementReads, S: SymbolTable> FileViewS
         }
     }
 
-    fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
-        let own = u32::try_from(self.elements.positions(elements).count()).unwrap_or(u32::MAX);
-        let end = match scope {
-            VisitScope::WithExpansions => u32::from(self.elements.end_of(elements)),
-            VisitScope::OwnOnly => own,
-        };
-        (0_u32..end).map(Position::from)
+    fn visited(&self, elements: &FileColumns, scope: VisitScope) -> impl Iterator<Item = Position> {
+        // Each root starts a separate preorder. Child ordinals let us climb
+        // to the next sibling without allocating a traversal stack.
+        let first = (u32::from(self.elements.own_end(elements)) > 0).then_some(Position::from(0));
+        let expansions = EmbeddedSpans::from(elements)
+            .take(if scope == VisitScope::WithExpansions {
+                usize::MAX
+            } else {
+                0
+            })
+            .map(|segment| segment.root);
+        first.into_iter().chain(expansions).flat_map(move |root| {
+            std::iter::successors(Some(root), move |&at| {
+                let mut row = Element::from((elements, at));
+                if let Some(child) = row.children.first() {
+                    return Some(*child);
+                }
+                let mut cursor = at;
+                while cursor != root {
+                    cursor = row.parent;
+                    let next = usize::try_from(u32::from(row.ordinal))
+                        .unwrap_or(usize::MAX)
+                        .checked_add(1)?;
+                    row = Element::from((elements, cursor));
+                    if let Some(sibling) = row.children.get(next) {
+                        return Some(*sibling);
+                    }
+                }
+                None
+            })
+        })
     }
 
-    fn intern_derived(
-        &self,
-        symbols: &mut Symbols,
-        source: ByteSlice<'_>,
-        text: NameText<'_>,
-    ) -> Symbol {
-        self.symbols.intern_derived(symbols, source, text)
+    fn derived(&self, names: &mut NameBuffer, text: NameText<'_>) -> RustSpelling {
+        self.symbols.derived(names, text)
     }
-
-    /// Read source or derived spelling from this worker's symbol table.
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
+        Symbol::from(u32::from(
+            self.dictionaries
+                .intern(words, TextBytes::from(<&str>::from(text).as_bytes())),
+        ))
+    }
+    /// Borrow text from the original source or the derived name buffer.
     fn text_of<'a>(
         &self,
-        symbols: &'a Symbols,
+        symbols: &'a NameBuffer,
         source: ByteSlice<'a>,
-        value: Symbol,
+        value: RustSpelling,
     ) -> SymbolText<'a> {
         self.symbols.text_of(symbols, source, value)
     }
 
     fn cell(
         &self,
-        value: Symbol,
-        symbols: &Symbols,
+        value: RustSpelling,
+        symbols: &NameBuffer,
         source: ByteSlice<'_>,
         words: &mut Dictionary,
     ) -> Symbol {
         match self.text_of(symbols, source, value) {
-            SymbolText::Text(text) => {
-                let id = self
-                    .dictionaries
-                    .intern(words, TextBytes::from(<&str>::from(text).as_bytes()));
-                Symbol::from(u32::from(id))
-            }
+            SymbolText::Text(text) => self.word(words, text),
             SymbolText::NoBytes | SymbolText::NotUtf8 => Symbol::NO_SYMBOL,
         }
     }

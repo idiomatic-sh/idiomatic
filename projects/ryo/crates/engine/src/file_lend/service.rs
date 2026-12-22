@@ -293,6 +293,7 @@ where
             };
             let mut access = A::File::from((state.access, facts));
             let lent = LentFile {
+                source: file.source,
                 tree: file.tree,
                 words: file.words,
                 fact_words: file.fact_words,
@@ -331,10 +332,11 @@ fn field_request(needs_fields: Presence) -> FieldRequest {
 }
 
 /// Request projected token words only when a selected binding needs them.
-fn word_request(needs_words: Presence) -> WordRequest {
-    match needs_words {
-        Presence::Present => WordRequest::Wanted,
-        Presence::Absent => WordRequest::Unwanted,
+fn word_request(demand: &FileDemand, notes: NoteRequest) -> WordRequest {
+    match (demand.needs_words, demand.needs_tokens, notes) {
+        (_, Presence::Absent, NoteRequest::Unwanted) => WordRequest::NodesOnly,
+        (Presence::Present, _, _) => WordRequest::Wanted,
+        _ => WordRequest::Unwanted,
     }
 }
 
@@ -579,6 +581,7 @@ where
             file: file.file,
             source: ByteSlice::from(source_bytes),
             fields: field_request(demand.needs_fields),
+            fills: demand.fills,
         };
         let mut worker_symbols = core::mem::take(&mut core.visit_symbols);
         let findings_before = Count::from(findings.rules.len());
@@ -608,7 +611,7 @@ where
                     request,
                     naming: file.naming,
                     notes,
-                    words: word_request(demand.needs_words),
+                    words: word_request(demand, notes),
                 },
                 &mut worker_symbols,
             );

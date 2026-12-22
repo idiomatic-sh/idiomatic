@@ -41,8 +41,8 @@ use crate::subject::connection::concepts::{
 };
 use crate::subject::connection::types::LanguageConnection;
 use crate::subject::connection::types::{
-    FactAnswer, FieldRequest, FileRows, FillExtent, LanguageNaming, NamedRequest, NoteRequest,
-    Recognition, VisitRequest, WalkRequest, WordRequest,
+    FactAnswer, FieldRequest, FileRows, FillDemand, FillExtent, LanguageNaming, NamedRequest,
+    NoteRequest, Recognition, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::subject::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use crate::subject::walk::concepts::numbered::interface::NumberedServicePort as _;
@@ -91,6 +91,7 @@ fn walk_req(path: &str, file: u32) -> WalkRequest<'_> {
         file: FileId::from(file),
         source: ByteSlice::from(&b"alpha beta"[..]),
         fields: FieldRequest::Unwanted,
+        fills: FillDemand::Unwanted,
     }
 }
 

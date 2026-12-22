@@ -5,7 +5,7 @@ use super::types::{Lossless, ReadableText};
 use crate::author::concepts::builders::interface::BuildersServicePort;
 
 use crate::author::concepts::element_reads::types::TableBuilder;
-use crate::author::types::ByteSlice;
+use crate::author::types::{ByteSlice, ValidatedSource};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_table::table::types::{NameText, Offset};
@@ -89,11 +89,8 @@ impl<I: Instruments, B: BuildersServicePort, G: FnMut(&mut TableBuilder<'_>, Off
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::ReadPrefix));
-        let raw = <&[u8]>::from(bytes);
-        let text = raw
-            .utf8_chunks()
-            .next()
-            .map_or_else(Default::default, |chunk| chunk.valid());
+        let source = ValidatedSource::from(bytes);
+        let text = <&str>::from(&source);
         self.instruments.leave(
             start,
             &[MeasurementCount {

@@ -16,6 +16,7 @@ use crate::screen::types::{
 use ryo_language::NameText;
 use ryo_language::author::types::SyntaxCompleteness;
 use ryo_language::connection::types::FileCompleteness;
+use ryo_operators::run::types::TextCarriage;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_plan::partition::types::RuleCut;
 use ryo_programs::bind::types::{BoundCutView, BoundGateReadsView, BoundPrograms, TreeNeed};
@@ -23,7 +24,7 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::{CellWord, Count};
-use ryo_tree::tree_read::types::{FileColumns, FileSummary, Presence};
+use ryo_tree::tree_read::types::{FileColumns, FileSummary, Presence, SpanValidity};
 use std::collections::BTreeMap;
 
 /// Returns [`Presence::Present`] when post-upfront word projection must upgrade or initialize words.
@@ -342,5 +343,35 @@ pub(super) fn available_source_bytes(read: FileRead<'_>) -> FileBytes<'_> {
     match read {
         FileRead::Available { bytes, .. } => bytes,
         FileRead::Missing(_) | FileRead::Unreadable(_) => FileBytes::from(&[][..]),
+    }
+}
+
+/// A screen cannot certify a skip or exact result when base text may fault.
+/// Let the operator decide whether the binding actually reads that spelling.
+pub(super) fn preserve_text_faults(
+    group: &PreparedGroup,
+    tree: &FileColumns,
+    request: &mut GroupScreenRequest<'_>,
+) {
+    let length = Count::from(<&[u8]>::from(request.ctx.source_bytes).len());
+    if SpanValidity::from((tree, length, Presence::Absent)).invalid_text == Presence::Present
+        && group
+            .text_kinds
+            .iter()
+            .enumerate()
+            .any(|(index, carriage)| {
+                *carriage == TextCarriage::Carries
+                    && u16::try_from(index).is_ok_and(|code| {
+                        SpanValidity::from((tree, code.into(), length, Presence::Absent))
+                            .invalid_text
+                            == Presence::Present
+                    })
+            })
+    {
+        for (binding, verdict) in request.binding_nums.iter().zip(&mut *request.verdicts) {
+            if group.walk.token_bindings.contains(binding) {
+                *verdict = Verdict::Run;
+            }
+        }
     }
 }

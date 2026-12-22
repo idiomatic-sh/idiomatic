@@ -17,7 +17,7 @@ sha256 = "4669133feb33f1ea725feaf38a231af45b428ce1d4e18cb834c2f34b6f9fb907"
 "worker.reset" = "src/domain/buffers/service.rs"
 "walk.comment" = "src/inbound/use_cases/walk/readers/fills/service.rs"
 "syntax.read" = "src/outbound/syntax/adapters/tree_sitter_go/adapter.rs"
-"walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
+"walk.syntax" = "src/outbound/syntax/adapters/tree_sitter_go/adapter.rs"
 "walk.finished" = "src/inbound/use_cases/walk/use_case.rs"
 "fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
 

@@ -1,6 +1,6 @@
 //! The `node` service's cases: the field a token fills under the node that holds it, and what a walked file answers for an id.
 use super::interface::NodeServicePort;
-use super::types::{NodePosition, TypedNodes, WalkedAst, WalkedAstView};
+use super::types::{NodePosition, WalkedAst, WalkedAstView};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
@@ -186,13 +186,6 @@ fn check(service: &impl NodeServicePort) {
     let scopes = [Position::from(1); 4];
     assert_eq!(service.scope_id(&file, &scopes, id), Position::from(1));
 
-    let mut nodes = TypedNodes::default();
-    assert_ne!(nodes.0, expected);
-    service.collect_mod_nodes(parsed.syntax(), &mut nodes);
-    assert_eq!(nodes.0, expected);
-
-    check_embedded_expression(service);
-
     let ast = WalkedAst {
         module: Some(parsed.syntax().clone()),
         embedded: Vec::new(),
@@ -207,6 +200,7 @@ fn check(service: &impl NodeServicePort) {
     };
     assert_eq!(service.index_ast(WalkedAstView::from(&ast)).nodes, expected);
 
+    check_embedded_expression(service);
     check_round_trips(service);
 }
 
@@ -215,10 +209,12 @@ fn check_embedded_expression(service: &impl NodeServicePort) {
         .expect("annotation")
         .into_syntax()];
     let expression = [AnyNodeRef::from(exprs[0].body.as_ref())];
-    let mut embedded = TypedNodes::default();
-    assert_ne!(embedded.0, expression);
-    service.collect_expr_nodes(&exprs, &mut embedded);
-    assert_eq!(embedded.0, expression);
+    let embedded = service.index_ast(WalkedAstView {
+        module: None,
+        embedded: &exprs,
+        node_count: Count::from(1_usize),
+    });
+    assert_eq!(embedded.nodes, expression);
 }
 
 fn check_round_trips(service: &impl NodeServicePort) {

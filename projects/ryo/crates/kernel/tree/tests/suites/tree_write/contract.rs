@@ -1,6 +1,7 @@
 //! Public caller exercises each writer operation on a complete file.
 
 use instrumentation::Off;
+use ryo_table::table::types::ByteSpan;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::*;
@@ -45,10 +46,7 @@ fn tree_write_conforms() {
         PropertyText::Recorded("new-7".into())
     );
     assert_eq!(read.implied_of(1.into()), Implied::Yes);
-    assert_eq!(
-        read.span_of(2.into()),
-        ryo_table::table::types::ByteSpan::NO_SPAN
-    );
+    assert_eq!(read.span_of(2.into()), ByteSpan::NO_SPAN);
     assert_eq!(read.field_of(1.into()), 3.into());
     assert_eq!(read.field_of(2.into()), 4.into());
     assert_eq!(read.acceptance_of(), SyntaxAcceptance::Rejected);
@@ -59,4 +57,34 @@ fn tree_write_conforms() {
     assert_eq!(ds[1].metadata, meta);
     assert_eq!(ds[1].message, "second".into());
     assert_eq!(read.embedded_segments().next().unwrap().host, 0.into());
+}
+
+#[test]
+fn deferred_tokens_merge_across_independent_outer_roots() {
+    let mut tree = crate::trees(Off).empty();
+    let writer = tree.projected_writer(4.into(), TokenDemand::WithTokens, 2.into());
+    writer.defer_tokens();
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.leave_node(1.into());
+    writer.enter_node(1.into(), 0.into(), 1.into());
+    writer.enter_node(2.into(), 0.into(), 1.into());
+    writer.leave_node(2.into());
+    writer.leave_node(2.into());
+    let _mixed = writer.materialize_tokens([0_u32, 1].map(|parent| TokenProjection {
+        parent: parent.into(),
+        ordinal: 0.into(),
+        kind: 3.into(),
+        field: 0.into(),
+        span: ByteSpan {
+            start: parent.into(),
+            end: (parent + 1).into(),
+        },
+        text: TokenText::AsWritten,
+    }));
+    let read = writer.finished();
+    assert_eq!(read.parent_of(1.into()), 1.into());
+    assert_eq!(read.children_of(0.into()), &[3.into()]);
+    assert_eq!(read.children_of(1.into()), &[4.into(), 2.into()]);
+    assert_eq!(read.ordinal_of(2.into()), 1.into());
+    assert_eq!(read.ids_of_kind(3.into()), &[3.into(), 4.into()]);
 }

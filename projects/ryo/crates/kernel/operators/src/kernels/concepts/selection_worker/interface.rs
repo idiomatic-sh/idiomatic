@@ -3,9 +3,14 @@ use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingSe
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::observation::interface::ObservationServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 /// Bind the file-owned evaluator, reader set and projection state.
 pub trait SelectionWorkerServicePort:
-    ObservationServicePort + GroupWorkerServicePort + EvaluationBindingServicePort
+    ObservationServicePort
+    + GroupWorkerServicePort
+    + EvaluationBindingServicePort
+    + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>
 {
     /// Retained selection policy chosen at the edge.
     type Binding: SelectionBindingServicePort;

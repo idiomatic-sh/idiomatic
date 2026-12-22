@@ -450,8 +450,15 @@ fn check_source_reader() {
     );
 }
 
+fn projects_only_requested_tokens_across_files() {
+    crate::outbound::syntax::fixtures::contract::check_projection(&reading::parser_with(
+        wiring::source(QuietKit),
+    ));
+}
+
 #[test]
 fn succeeds() {
+    projects_only_requested_tokens_across_files();
     check_source_reader();
     crate::outbound::syntax::fixtures::contract::check(&reading::parser_with(wiring::source(
         QuietKit,

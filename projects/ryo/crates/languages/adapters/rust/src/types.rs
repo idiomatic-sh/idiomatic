@@ -7,11 +7,11 @@ use ryo_language::PointName;
 /// Measuring points entered by the Rust language walk and project reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RustPoint {
-    /// Parsing Rust source text into the syntax tape and element table.
+    /// Visiting live Rust syntax and projecting requested tokens.
     WalkSyntax,
     /// Finalizing the file tree writer at the end of a file walk.
     WalkFinished,
-    /// Replaying the syntax tape into the numbered file tree with classified fields.
+    /// Classifying fields and publishing the numbered file.
     WalkTree,
     /// Spreading parallel project analysis jobs across the caller's worker pool.
     ProjectSpread,
@@ -87,7 +87,7 @@ pub(crate) struct RustReaderInputs<E, C, S, D, R, N, H, A, K, M> {
     /// Read line offsets.
     pub(crate) model: M,
     /// Classify expressions.
-    pub(crate) shapes: H,
+    pub(crate) shape_words: H,
     /// Locate child expressions.
     pub(crate) navigation: A,
     /// Append structural key components.

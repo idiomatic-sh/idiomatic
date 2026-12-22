@@ -8,6 +8,10 @@ use crate::domain::model::types::ReadIndexes;
 use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::nodes::types::Node;
 
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
+use crate::domain::spelling::interface::SpellingServicePort as _;
+use crate::domain::spelling::types::{Names, RustSpelling};
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
@@ -19,7 +23,6 @@ use ryo_language::FileId;
 use ryo_language::FrozenDictionary;
 use ryo_language::Integer;
 use ryo_language::InternServicePort as Dictionaries;
-use ryo_language::NameText;
 use ryo_language::NodeId;
 use ryo_language::Offset;
 use ryo_language::Position;
@@ -27,9 +30,6 @@ use ryo_language::ReferenceRow;
 use ryo_language::StaticCallRow;
 use ryo_language::Symbol;
 use ryo_language::TextBytes;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use ryo_language::author::types::ByteSlice;
 use std::sync::atomic::Ordering;
@@ -63,13 +63,13 @@ fn subject(
 ) -> Result<Value, Failure> {
     let (elements, _symbols, _) =
         script::table_of(&trees::tree_of(source).expect("a tree is written for the source"));
-    let tree = Tree {
-        elements: &elements,
+    let tree = RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
-    let path: Position = ElementReads::positions(
-        &ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+    let path: Position = Columns::positions(
+        &crate::fixtures::contracts::columns(QuietKit),
         tree.elements,
     )
     .find(|at| {
@@ -123,47 +123,43 @@ fn attribute_spellings(service: &impl ReferencesServicePort) {
         Attr { Pound("#"), LBrack("["), PathMeta { Path { Ident("inline") } }, RBrack("]") },
         Attr { Pound("#"), LBrack("["), TokenTreeMeta { Path { Ident("derive") }, TokenTree { LParen("("), Ident("Clone"), Comma(","), Whitespace(" "), Ident("Debug"), RParen(")") } }, RBrack("]") }
     }));
-    let tree = Tree {
-        elements: &elements,
+    let tree = RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
-    let reads = ryo_language::author::concepts::element_reads::factory::new(QuietKit);
-    let attributes = reads.positions(&elements).filter(|at| {
+    let reads = crate::fixtures::contracts::columns(QuietKit);
+    let attributes = reads.positions(elements.as_ref()).filter(|at| {
         crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at) == Kind::Node(Node::Attr)
     });
     let arguments = attributes
         .map(|at| service.attribute_arguments(&tree, &mut symbols, at))
         .collect::<Vec<_>>();
-    // A path-only attribute uses the canonical empty symbol.
-    let empty = crate::lib_test::wiring::table(QuietKit).intern_derived(
-        &mut symbols,
-        tree.source,
-        NameText::from(""),
-    );
-    assert_eq!(arguments.first(), Some(&empty));
-    let written = crate::fixtures::contracts::navigation(QuietKit).written(
-        &tree,
-        &mut symbols,
-        Offset::from(18),
-        Offset::from(30),
-    );
-    assert_eq!(arguments.get(1), Some(&written));
-    let names = arguments
-        .into_iter()
-        .map(|arguments| {
-            let SymbolText::Text(text) =
-                crate::lib_test::wiring::table(QuietKit).text_of(&symbols, tree.source, arguments)
-            else {
-                panic!("expected an argument spelling")
-            };
-            <&str>::from(text).to_owned()
-        })
-        .collect::<Vec<_>>();
+    let names =
+        arguments
+            .into_iter()
+            .map(|arguments| {
+                let SymbolText::Text(text) = crate::domain::spelling::factory::new(QuietKit)
+                    .text_of(&symbols, tree.source, arguments)
+                else {
+                    panic!("expected an argument spelling")
+                };
+                <&str>::from(text).to_owned()
+            })
+            .collect::<Vec<_>>();
     assert_eq!(names, ["", "Clone, Debug"]);
 }
 
-/// The two symbol spaces are independent. Seed each from the expected spelling.
+/// Check the spelling regardless of whether the path needed assembly.
+fn spelling<'a>(symbols: &'a Names, tree: &RustTree<'a>, value: RustSpelling) -> &'a str {
+    let SymbolText::Text(text) =
+        crate::domain::spelling::factory::new(QuietKit).text_of(symbols, tree.source, value)
+    else {
+        panic!("readable name")
+    };
+    text.into()
+}
+
 fn check(service: &impl ReferencesServicePort) {
     attribute_spellings(service);
     qualified_paths(service);
@@ -178,49 +174,43 @@ fn check(service: &impl ReferencesServicePort) {
         }
     }));
     let file = FileId::from(0);
-    let tree = Tree {
-        elements: &elements,
+    let tree = RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(source.as_bytes()),
         file,
     };
-    let [prefix, suffix, attr_name, argument, qualified, empty] = ["a", "b", "x", "y", "a::b", ""]
-        .map(|text| {
-            crate::lib_test::wiring::table(QuietKit).intern_derived(
-                &mut symbols,
-                tree.source,
-                NameText::from(text),
-            )
-        });
     let pos = Position::from;
+    let segments = service
+        .segments(&tree, pos(8))
+        .map(|value| spelling(&symbols, &tree, value))
+        .collect::<Vec<_>>();
+    assert_eq!(segments, ["a", "b"]);
+    let PathName::Named(path) = service.name(&tree, &mut symbols, pos(8)) else {
+        panic!("name")
+    };
+    assert_eq!(spelling(&symbols, &tree, path), "a::b");
+    assert_eq!(service.is_written_use(&tree, pos(9)), Usage::Skipped);
+    let CallTarget::Target(Called { callee, target }) = service.called(&tree, &mut symbols, pos(6))
+    else {
+        panic!("called")
+    };
+    assert_eq!(callee, pos(7));
+    assert_eq!(spelling(&symbols, &tree, target), "a::b");
+    let AttributeTarget::Target(attr) = service.attribute_target(&tree, &mut symbols, pos(1))
+    else {
+        panic!("attribute")
+    };
+    assert_eq!(spelling(&symbols, &tree, attr), "x");
+    let empty = service.attribute_arguments(&tree, &mut symbols, pos(1));
+    assert_eq!(spelling(&symbols, &tree, empty), "");
     assert_eq!(
-        service.segments(&tree, pos(12)).collect::<Vec<_>>(),
-        [prefix, suffix]
+        spelling(&symbols, &tree, service.passed(&tree, pos(15))),
+        "y"
     );
-    assert_eq!(
-        service.name(&tree, &mut symbols, pos(12)),
-        PathName::Named(qualified)
-    );
-    assert_eq!(service.is_written_use(&tree, pos(13)), Usage::Skipped);
-    assert_eq!(
-        service.called(&tree, &mut symbols, pos(10)),
-        CallTarget::Target(Called {
-            callee: pos(11),
-            target: qualified
-        })
-    );
-    assert_eq!(
-        service.attribute_target(&tree, &mut symbols, pos(1)),
-        AttributeTarget::Target(attr_name)
-    );
-    assert_eq!(
-        service.attribute_arguments(&tree, &mut symbols, pos(1)),
-        empty
-    );
-    assert_eq!(service.passed(&tree, pos(23)), argument);
-    assert_eq!(service.passed(&tree, pos(11)), Symbol::NO_SYMBOL);
+    assert_eq!(service.passed(&tree, pos(7)), RustSpelling::Missing);
     let mut words =
         ryo_provider_fixtures::dictionaries(QuietKit).layer(&FrozenDictionary::default());
-    let [attr, target, arg, blank] = ["x", "a::b", "y", ""].map(|text| {
+    let [attr_word, target_word, arg, blank] = ["x", "a::b", "y", ""].map(|text| {
         Symbol::from(u32::from(Dictionaries::intern(
             &ryo_provider_fixtures::dictionaries(QuietKit),
             &mut words,
@@ -233,7 +223,7 @@ fn check(service: &impl ReferencesServicePort) {
         model: &mut ReadIndexes::default(),
     };
     let (expected_refs, expected_call, expected_arg, expected_attr) =
-        expected_rows(attr, target, arg, blank);
+        expected_rows(attr_word, target_word, arg, blank);
     assert_eq!(
         service
             .reference_rows((&mut input).into(), &mut words)
@@ -282,21 +272,21 @@ fn expected_rows(
     (
         [
             ReferenceRow {
-                occurrence: node(5),
+                occurrence: node(3),
                 owner,
                 target: attr,
                 file,
                 span: span(2, 3),
             },
             ReferenceRow {
-                occurrence: node(12),
+                occurrence: node(8),
                 owner,
                 target,
                 file,
                 span: span(4, 8),
             },
             ReferenceRow {
-                occurrence: node(24),
+                occurrence: node(16),
                 owner,
                 target: arg,
                 file,
@@ -304,16 +294,16 @@ fn expected_rows(
             },
         ],
         [StaticCallRow {
-            occurrence: node(11),
+            occurrence: node(7),
             owner,
             target,
             file,
             span: span(4, 8),
         }],
         [CallArgumentRow {
-            call: node(11),
+            call: node(7),
             position: Integer::from(0),
-            expression: node(23),
+            expression: node(15),
             passes: arg,
             file,
             span: span(9, 10),
@@ -342,33 +332,27 @@ fn qualified_paths(service: &impl ReferencesServicePort) {
             Colon2("::"), PathSegment { NameRef { Ident("x") } }
         }
     }));
-    let tree = Tree {
-        elements: &elements,
+    let tree = RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
-    let [prefix, suffix, full, qualified] =
-        ["r#type", "r#match", "r#type::r#match", "x"].map(|text| {
-            crate::lib_test::wiring::table(QuietKit).intern_derived(
-                &mut symbols,
-                tree.source,
-                NameText::from(text),
-            )
-        });
     let first = Position::from(1);
-    let second = Position::from(15);
-    assert_eq!(
-        service.segments(&tree, first).collect::<Vec<_>>(),
-        [prefix, suffix]
-    );
-    assert_eq!(
-        service.name(&tree, &mut symbols, first),
-        PathName::Named(full)
-    );
-    assert_eq!(
-        service.segments(&tree, second).collect::<Vec<_>>(),
-        [qualified]
-    );
+    let second = Position::from(8);
+    let parts = service
+        .segments(&tree, first)
+        .map(|value| spelling(&symbols, &tree, value))
+        .collect::<Vec<_>>();
+    assert_eq!(parts, ["r#type", "r#match"]);
+    let PathName::Named(path) = service.name(&tree, &mut symbols, first) else {
+        panic!("raw path")
+    };
+    assert_eq!(spelling(&symbols, &tree, path), "r#type::r#match");
+    let tail = service
+        .segments(&tree, second)
+        .map(|value| spelling(&symbols, &tree, value))
+        .collect::<Vec<_>>();
+    assert_eq!(tail, ["x"]);
 }
 
 /// A reader can stop as soon as it has a match. The clock must close with the iterator.
@@ -381,8 +365,8 @@ fn early_drop() {
     let (elements, mut symbols, source) = script::table_of(&crate::scripted_tree!(SourceFile {
         Path { PathSegment { NameRef { Ident("one") } } }, Path { PathSegment { NameRef { Ident("two") } } }
     }));
-    let tree = Tree {
-        elements: &elements,
+    let tree = RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };

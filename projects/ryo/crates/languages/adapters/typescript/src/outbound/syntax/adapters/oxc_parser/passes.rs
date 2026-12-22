@@ -1,224 +1,129 @@
-//! Private traversals over the same OXC parser instance.
-use super::types::{
-    ArenaCapacity, CollectDecoded, FlatArena, IdentPlace, NodeIndex, OxcDecoded, ScratchHandles,
-    TrackNodes, VisitDepth,
-};
-use crate::domain::file_view::types::{SemanticFacts, SiblingHandle, WalkBuffers};
-use oxc_ast_visit::Visit;
-use oxc_semantic::Scoping;
-use ryo_language::FileColumns;
-pub(super) mod arena;
+//! Borrowed traversals of the current Oxc program.
+use super::types::OxcBuffers;
+use crate::domain::file_view::types::{ParserScratch, WalkBuffers};
+use oxc_ast::AstKind;
+use oxc_ast::ast::Decorator;
+use oxc_parser::ParserReturn;
+use ryo_language::connection::types::{FieldRequest, FillDemand, WalkRequest};
+use ryo_language::{Count, NameText, Offset, TokenDemand};
+
 pub(super) mod flow;
 pub(super) mod patterns;
 pub(super) mod projection;
 pub(super) mod semantics;
 pub(super) mod writer;
 
-/// Parser passes share the admitted source reader and observer.
-pub(super) struct SyntaxOxcPassReader<'a, I, T> {
-    /// The observer for this file.
+/// The observer, source reader and spelling lookup for this file.
+pub(super) struct SyntaxOxcPassReader<'a, I, T, L> {
+    /// Selected file observer.
     pub(super) instruments: &'a I,
-    /// Reads the valid UTF-8 source prefix.
+    /// Source prefix reader for regex patterns.
     pub(super) source: &'a T,
+    /// Canonical spelling service.
+    pub(super) lookup: &'a L,
 }
 
-/// Numbering additionally borrows the worker's roles and this file's tree output.
-pub(super) struct SyntaxOxcWriterReader<'a, I, T, R, D, Tree> {
-    /// Parser traversals selected for the admitted file.
+/// Emit nodes immediately, retaining borrowed identities for fields and requested analysis.
+pub(super) struct SyntaxOxcWriterReader<'a, 'ast, I, R, D, Tree> {
+    /// Selected file observer.
     pub(super) instruments: &'a I,
-    /// The selected reader of file text.
-    pub(super) source: &'a T,
-    /// Field policy for each child.
+    /// Sibling role classifier.
     pub(super) roles: &'a R,
-    /// Literal decoder.
+    /// Numeric property formatter.
     pub(super) decoder: &'a D,
-    /// Receives syntax and diagnostics.
+    /// Supplied numbered writer.
     pub(super) builder: &'a mut Tree,
-    /// Reused numbering buffers.
+    /// Per-file facts and sibling workspace.
     pub(super) buffers: &'a mut WalkBuffers,
+    /// Reusable parser state.
+    pub(super) projection: &'a mut OxcBuffers,
+    /// Oxc nodes indexed by their assigned writer position.
+    pub(super) native: Vec<Option<AstKind<'ast>>>,
+    /// Validated text for checking transformed names.
+    pub(super) prefix: NameText<'ast>,
+    /// Original byte length including any malformed suffix.
+    pub(super) length: Offset,
+    /// Projection selected for the current segment.
+    pub(super) demand: TokenDemand,
+    /// Whether semantic positions will be projected after syntax.
+    pub(super) fills: FillDemand,
+    /// Whether the engine needs grammar roles.
+    pub(super) fields: FieldRequest,
+    /// End of the last covered source interval.
+    pub(super) cursor: Offset,
+    /// Changes to the next binding node.
+    pub(super) binding: Option<OxcBinding<'ast>>,
+    /// Depth of the binding awaiting an annotation.
+    pub(super) hold: Option<Count>,
 }
 
-/// Dedicated Oxc AST visitor state while projecting an Oxc AST into `FlatArena`.
-pub(super) struct ArenaState<'buf> {
-    /// Flat arena receiving projected nodes, properties, and decoded strings.
-    pub(super) arena: &'buf mut FlatArena,
-    /// Stack of open AST nodes currently being visited, reused from `WalkBuffers`.
-    pub(super) open: &'buf mut Vec<SiblingHandle>,
-    /// Completed root node index slot filled when the root closes.
-    pub(super) root: &'buf mut Option<NodeIndex>,
-    /// Parser-decoded values indexed by their exact source ranges.
-    pub(super) decoded: &'buf mut Vec<OxcDecoded>,
-    /// Native node whose typed callback finishes its projection after the upstream walk.
-    pub(super) deferred: Option<VisitDepth>,
-    /// Reusable buffer for sorting a node's child list during `attach`.
-    pub(super) sort_scratch: &'buf mut Vec<SiblingHandle>,
-    /// Whether to record semantic `NodeId` mappings for lazy CFG projection.
-    pub(super) track_nodes: TrackNodes,
-    /// Whether to collect decoded token values (`Yes` for syntax walk, `No` for CFG mapping).
-    pub(super) collect_decoded: CollectDecoded,
+/// `ESTree` includes these Oxc siblings in the next binding.
+pub(super) struct OxcBinding<'a> {
+    /// Decorators on the binding itself.
+    pub(super) decorators: &'a [Decorator<'a>],
+    /// Extended end of an annotated or optional binding.
+    pub(super) end: Option<Offset>,
 }
 
-/// Dedicated Oxc AST visitor state collecting lazy `ReferenceFact` and `RedeclarationFact` entries from `Scoping`.
-pub(super) struct SemanticState<'s, 't, 'out> {
-    /// Finalized file tree for shorthand disambiguation.
-    pub(super) tree: &'t FileColumns,
-    /// All `Node::Identifier` and `Node::JSXIdentifier` positions sorted stably by `span.start`.
-    pub(super) sorted_idents: &'t [IdentPlace],
-    /// Computed `oxc_semantic::Scoping`.
-    pub(super) scoping: &'s Scoping,
-    /// Output semantic facts container.
-    pub(super) out: &'out mut SemanticFacts,
-}
-
-/// Selects the Oxc AST visitors bound to `SyntaxOxcPassReader`.
-pub(super) trait VisitorSession {
-    /// Borrowed visitor projecting an Oxc AST into `FlatArena`.
-    type Arena<'buf>: for<'a> Visit<'a>
-        + From<(
-            TrackNodes,
-            CollectDecoded,
-            ArenaCapacity,
-            &'buf mut FlatArena,
-            &'buf mut Vec<OxcDecoded>,
-            &'buf mut Option<NodeIndex>,
-            ScratchHandles<'buf>,
-        )>;
-
-    /// Borrowed visitor collecting `SemanticFacts` from an already-computed `Scoping`.
-    type Semantic<'s, 't, 'out>: for<'a> Visit<'a>
-        + From<(
-            &'t FileColumns,
-            &'t [IdentPlace],
-            &'s Scoping,
-            &'out mut SemanticFacts,
-        )>;
-}
-
-impl<'a, I, T> From<(&'a I, &'a T)> for SyntaxOxcPassReader<'a, I, T> {
-    fn from((instruments, source): (&'a I, &'a T)) -> Self {
+impl<'a, I, T, F> From<(&'a I, &'a T, &'a F)> for SyntaxOxcPassReader<'a, I, T, F> {
+    fn from((instruments, source, lookup): (&'a I, &'a T, &'a F)) -> Self {
         Self {
             instruments,
             source,
+            lookup,
         }
     }
 }
 
-impl<'a, I, T, R, D, Tree>
+impl<'a, 'ast, I, R, D, Tree>
     From<(
         &'a I,
-        &'a T,
         &'a R,
         &'a D,
         &'a mut Tree,
-        &'a mut WalkBuffers,
-    )> for SyntaxOxcWriterReader<'a, I, T, R, D, Tree>
+        &'a mut ParserScratch<OxcBuffers>,
+        &'a ParserReturn<'ast>,
+        WalkRequest<'ast>,
+        NameText<'ast>,
+        TokenDemand,
+    )> for SyntaxOxcWriterReader<'a, 'ast, I, R, D, Tree>
 {
     fn from(
-        (instruments, source, roles, decoder, builder, buffers): (
+        (instruments, roles, decoder, builder, scratch, parsed, request, prefix, demand): (
             &'a I,
-            &'a T,
             &'a R,
             &'a D,
             &'a mut Tree,
-            &'a mut WalkBuffers,
+            &'a mut ParserScratch<OxcBuffers>,
+            &'a ParserReturn<'ast>,
+            WalkRequest<'ast>,
+            NameText<'ast>,
+            TokenDemand,
         ),
     ) -> Self {
         Self {
             instruments,
-            source,
             roles,
             decoder,
             builder,
-            buffers,
-        }
-    }
-}
-
-impl<'buf>
-    From<(
-        TrackNodes,
-        CollectDecoded,
-        ArenaCapacity,
-        &'buf mut FlatArena,
-        &'buf mut Vec<OxcDecoded>,
-        &'buf mut Option<NodeIndex>,
-        ScratchHandles<'buf>,
-    )> for ArenaState<'buf>
-{
-    fn from(
-        (track_nodes, collect_decoded, capacity, arena, decoded, root, buffers): (
-            TrackNodes,
-            CollectDecoded,
-            ArenaCapacity,
-            &'buf mut FlatArena,
-            &'buf mut Vec<OxcDecoded>,
-            &'buf mut Option<NodeIndex>,
-            ScratchHandles<'buf>,
-        ),
-    ) -> Self {
-        let node_cap = usize::from(capacity.nodes);
-        let token_count = usize::from(capacity.tokens);
-        let source_bytes = usize::from(capacity.source_bytes);
-        arena.nodes.clear();
-        if arena.nodes.capacity() < node_cap {
-            arena.nodes.reserve(node_cap);
-        }
-        arena.leaves.clear();
-        arena.properties.clear();
-        if collect_decoded == CollectDecoded::Yes && arena.properties.capacity() < 4_usize {
-            arena.properties.reserve(4_usize);
-        }
-        arena.text_pool.0.clear();
-        if collect_decoded == CollectDecoded::Yes && arena.text_pool.0.capacity() < source_bytes {
-            arena.text_pool.0.reserve(source_bytes);
-        }
-        arena.decoded_ranges.clear();
-        if collect_decoded == CollectDecoded::Yes && arena.decoded_ranges.capacity() < token_count {
-            arena.decoded_ranges.reserve(token_count);
-        }
-        arena.node_ids.clear();
-        if track_nodes == TrackNodes::Yes && arena.node_ids.capacity() < node_cap {
-            arena.node_ids.reserve(node_cap);
-        }
-        decoded.clear();
-        if collect_decoded == CollectDecoded::Yes && decoded.capacity() < token_count {
-            decoded.reserve(token_count);
-        }
-        *root = None;
-        Self {
-            arena,
-            open: buffers.open,
-            root,
-            decoded,
-            deferred: None,
-            sort_scratch: buffers.sibling,
-            track_nodes,
-            collect_decoded,
-        }
-    }
-}
-
-impl<'s, 't, 'out>
-    From<(
-        &'t FileColumns,
-        &'t [IdentPlace],
-        &'s Scoping,
-        &'out mut SemanticFacts,
-    )> for SemanticState<'s, 't, 'out>
-{
-    fn from(
-        (tree, sorted_idents, scoping, out): (
-            &'t FileColumns,
-            &'t [IdentPlace],
-            &'s Scoping,
-            &'out mut SemanticFacts,
-        ),
-    ) -> Self {
-        Self {
-            tree,
-            sorted_idents,
-            scoping,
-            out,
+            buffers: &mut scratch.walk,
+            projection: &mut scratch.projection,
+            native: if request.fills == FillDemand::Wanted || request.fields == FieldRequest::Wanted
+            {
+                Vec::with_capacity(parsed.tokens.len())
+            } else {
+                Vec::new()
+            },
+            prefix,
+            length: u32::try_from(<&[u8]>::from(request.source).len())
+                .unwrap_or(u32::MAX)
+                .into(),
+            demand,
+            fills: request.fills,
+            fields: request.fields,
+            cursor: 0_u32.into(),
+            binding: None,
+            hold: None,
         }
     }
 }

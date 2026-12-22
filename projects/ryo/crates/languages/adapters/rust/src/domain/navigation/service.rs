@@ -13,53 +13,48 @@ use crate::domain::syntax::types::Offspring;
 use crate::domain::syntax::types::Rootness;
 use crate::domain::syntax::types::Typeness;
 use crate::domain::tokens::types::Token;
-use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::{ByteSpan, Element};
 
 use ryo_language::Instruments;
 use ryo_language::NameText;
 
+use crate::domain::spelling::types::RustSpelling;
 use ryo_language::Offset;
 use ryo_language::Position;
-use ryo_language::Symbol;
 
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort;
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::concepts::names::interface::NamesServicePort;
-use ryo_language::author::concepts::names::types::NameStart;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort;
+use crate::domain::spelling::interface::SpellingServicePort;
+use crate::domain::spelling::types::Names as NameBuffer;
+use crate::domain::spelling::types::RustNameStart;
 
 /// Per-worker syntax and spelling policies.
 #[derive(Clone)]
-pub(super) struct NavigationService<I, E, N, S> {
+pub(super) struct NavigationService<I, E, N> {
     /// Worker recorder.
     instruments: I,
     /// Syntax table access.
     elements: E,
     /// Composite spellings.
     names: N,
-    /// Derived names.
-    table: S,
 }
-impl<I: Instruments, E: ElementReadsServicePort, N: NamesServicePort, S: SymbolTableServicePort>
-    NavigationService<I, E, N, S>
-{
+impl<I: Instruments, E: RustColumnsServicePort, N: SpellingServicePort> NavigationService<I, E, N> {
     /// Bind navigation once per worker.
-    pub(super) const fn new(instruments: I, elements: E, names: N, table: S) -> Self {
+    pub(super) const fn new(instruments: I, elements: E, names: N) -> Self {
         Self {
             instruments,
             elements,
             names,
-            table,
         }
     }
-    /// The text of the token at `at`, as the name it was interned as.
-    fn text(&self, tree: &Tree<'_>, at: Position) -> Symbol {
-        self.elements.text_at(tree.elements, at)
-    }
-
     /// Pushes every token under `at` onto the name being made.
-    fn push_tokens(&self, tree: &Tree<'_>, symbols: &mut Symbols, at: Position, gap: &mut Gap) {
+    fn push_tokens(
+        &self,
+        tree: &RustTree<'_>,
+        symbols: &mut NameBuffer,
+        at: Position,
+        gap: &mut Gap,
+    ) {
         for each in self.elements.children(tree.elements, at) {
             if self.is_token(tree, each) == Leaf::Node {
                 self.push_tokens(tree, symbols, each, gap);
@@ -69,34 +64,34 @@ impl<I: Instruments, E: ElementReadsServicePort, N: NamesServicePort, S: SymbolT
         }
     }
 }
-impl<I: Instruments, E: ElementReadsServicePort, N: NamesServicePort, S: SymbolTableServicePort>
-    NavigationServicePort for NavigationService<I, E, N, S>
+impl<I: Instruments, E: RustColumnsServicePort, N: SpellingServicePort> NavigationServicePort
+    for NavigationService<I, E, N>
 {
-    fn kind(&self, tree: &Tree<'_>, at: Position) -> Kind {
+    fn kind(&self, tree: &RustTree<'_>, at: Position) -> Kind {
         types::kind_of(self.elements.kind_at(tree.elements, at))
     }
 
-    fn start(&self, tree: &Tree<'_>, at: Position) -> Offset {
+    fn start(&self, tree: &RustTree<'_>, at: Position) -> Offset {
         self.elements.start_at(tree.elements, at)
     }
 
-    fn end(&self, tree: &Tree<'_>, at: Position) -> Offset {
+    fn end(&self, tree: &RustTree<'_>, at: Position) -> Offset {
         self.elements.end_at(tree.elements, at)
     }
 
-    fn is_token(&self, tree: &Tree<'_>, at: Position) -> Leaf {
-        Leaf::from(self.elements.flags_at(tree.elements, at))
+    fn is_token(&self, tree: &RustTree<'_>, at: Position) -> Leaf {
+        Leaf::from(self.elements.form(tree.elements, at))
     }
 
-    fn parent(&self, tree: &Tree<'_>, at: Position) -> Position {
+    fn parent(&self, tree: &RustTree<'_>, at: Position) -> Position {
         self.elements.parent_at(tree.elements, at)
     }
 
-    fn last_descendant(&self, tree: &Tree<'_>, at: Position) -> Position {
-        self.elements.last_at(tree.elements, at)
+    fn last_descendant(&self, tree: &RustTree<'_>, at: Position) -> Position {
+        Position::from(u32::from(Element::from((tree.elements, at)).subtree_end).saturating_sub(1))
     }
 
-    fn is_root(&self, tree: &Tree<'_>, at: Position) -> Rootness {
+    fn is_root(&self, tree: &RustTree<'_>, at: Position) -> Rootness {
         if self.parent(tree, at) == at {
             Rootness::Root
         } else {
@@ -104,7 +99,7 @@ impl<I: Instruments, E: ElementReadsServicePort, N: NamesServicePort, S: SymbolT
         }
     }
 
-    fn child(&self, tree: &Tree<'_>, of: Position, wanted: Kind) -> FoundPosition {
+    fn child(&self, tree: &RustTree<'_>, of: Position, wanted: Kind) -> FoundPosition {
         FoundPosition::from(
             self.elements
                 .children(tree.elements, of)
@@ -112,7 +107,7 @@ impl<I: Instruments, E: ElementReadsServicePort, N: NamesServicePort, S: SymbolT
         )
     }
 
-    fn first_node(&self, tree: &Tree<'_>, of: Position) -> FoundPosition {
+    fn first_node(&self, tree: &RustTree<'_>, of: Position) -> FoundPosition {
         FoundPosition::from(
             self.elements
                 .children(tree.elements, of)
@@ -120,14 +115,14 @@ impl<I: Instruments, E: ElementReadsServicePort, N: NamesServicePort, S: SymbolT
         )
     }
 
-    fn first_body(&self, tree: &Tree<'_>, of: Position) -> FoundPosition {
+    fn first_body(&self, tree: &RustTree<'_>, of: Position) -> FoundPosition {
         FoundPosition::from(self.elements.children(tree.elements, of).find(|each| {
             (self.is_token(tree, *each) == Leaf::Node)
                 && self.kind(tree, *each) != Kind::Node(Node::Attr)
         }))
     }
 
-    fn node_after(&self, tree: &Tree<'_>, of: Position, marker: Kind) -> FoundPosition {
+    fn node_after(&self, tree: &RustTree<'_>, of: Position, marker: Kind) -> FoundPosition {
         let mut after = false;
         for each in self.elements.children(tree.elements, of) {
             if after && (self.is_token(tree, each) == Leaf::Node) {
@@ -138,18 +133,20 @@ impl<I: Instruments, E: ElementReadsServicePort, N: NamesServicePort, S: SymbolT
         FoundPosition::Absent
     }
 
-    fn name_text(&self, tree: &Tree<'_>, of: Position) -> FoundSymbol {
-        FoundSymbol::from(
-            self.elements
-                .children(tree.elements, of)
-                .find(|each| self.is_token(tree, *each) == Leaf::Token)
-                .map(|each| self.text(tree, each)),
-        )
+    fn name_text(&self, tree: &RustTree<'_>, of: Position) -> FoundSymbol {
+        // A grammar name is a single terminal. Its span includes any raw identifier prefix.
+        let name = Element::from((tree.elements, of));
+        FoundSymbol::from(match name.children {
+            [only] if self.is_token(tree, *only) == Leaf::Token => Some(RustSpelling::Source(
+                Element::from((tree.elements, *only)).span,
+            )),
+            _ => None,
+        })
     }
 
     fn ancestors<'a>(
         &'a self,
-        tree: &'a Tree<'a>,
+        tree: &'a RustTree<'a>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let mut next = at;
@@ -162,15 +159,20 @@ impl<I: Instruments, E: ElementReadsServicePort, N: NamesServicePort, S: SymbolT
         })
     }
 
-    fn written(&self, tree: &Tree<'_>, symbols: &mut Symbols, from: Offset, to: Offset) -> Symbol {
-        self.table.intern_derived(
-            symbols,
-            tree.source,
-            NameText::from(SymbolText::from((tree.source, from, to))),
-        )
+    fn written(&self, from: Offset, to: Offset) -> RustSpelling {
+        RustSpelling::Source(ByteSpan {
+            start: from,
+            end: to,
+        })
     }
 
-    fn push_token(&self, tree: &Tree<'_>, symbols: &mut Symbols, at: Position, gap: &mut Gap) {
+    fn push_token(
+        &self,
+        tree: &RustTree<'_>,
+        symbols: &mut NameBuffer,
+        at: Position,
+        gap: &mut Gap,
+    ) {
         if matches!(
             self.kind(tree, at),
             Kind::Token(Token::Whitespace | Token::Comment)
@@ -192,7 +194,12 @@ impl<I: Instruments, E: ElementReadsServicePort, N: NamesServicePort, S: SymbolT
         );
     }
 
-    fn stage_collapsed(&self, tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> NameStart {
+    fn stage_collapsed(
+        &self,
+        tree: &RustTree<'_>,
+        symbols: &mut NameBuffer,
+        at: Position,
+    ) -> RustNameStart {
         self.instruments.measure_leaf(
             concat!(
                 module_path!(),
@@ -207,7 +214,7 @@ impl<I: Instruments, E: ElementReadsServicePort, N: NamesServicePort, S: SymbolT
             },
         )
     }
-    fn is_inside(&self, tree: &Tree<'_>, at: Position, wanted: Kind) -> Containment {
+    fn is_inside(&self, tree: &RustTree<'_>, at: Position, wanted: Kind) -> Containment {
         if self
             .ancestors(tree, at)
             .any(|each| self.kind(tree, each) == wanted)
@@ -218,18 +225,18 @@ impl<I: Instruments, E: ElementReadsServicePort, N: NamesServicePort, S: SymbolT
         }
     }
 
-    fn has_child(&self, tree: &Tree<'_>, at: Position, wanted: Kind) -> Offspring {
+    fn has_child(&self, tree: &RustTree<'_>, at: Position, wanted: Kind) -> Offspring {
         match self.child(tree, at, wanted) {
             FoundPosition::Found(_) => Offspring::Has,
             FoundPosition::Absent => Offspring::Lacks,
         }
     }
 
-    fn interned(&self, tree: &Tree<'_>, symbols: &mut Symbols, text: NameText<'_>) -> Symbol {
-        self.table.intern_derived(symbols, tree.source, text)
+    fn derived(&self, symbols: &mut NameBuffer, text: NameText<'_>) -> RustSpelling {
+        self.names.derived(symbols, text)
     }
 
-    fn is_type(&self, tree: &Tree<'_>, at: Position) -> Typeness {
+    fn is_type(&self, tree: &RustTree<'_>, at: Position) -> Typeness {
         if matches!(
             self.kind(tree, at),
             Kind::Node(

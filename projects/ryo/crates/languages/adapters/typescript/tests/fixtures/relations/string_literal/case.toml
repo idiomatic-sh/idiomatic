@@ -43,10 +43,16 @@ counts = {}
 operation = "worker.reset"
 point = "ryo_typescript::domain::buffers::service::BuffersService.reset_after_file"
 calls = 1
-counts = { decoded_spans = 6, remaining_decoded_spans = 0, remaining_decoded_bytes = 0 }
+counts = { flow_members = 0, remaining_flow_members = 0, remaining_references = 0 }
 
 [[points]]
 operation = "fill.string_literal"
 point = "relations.cells.encode-row"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "fill.string_literal"
+point = "tree.text.property"
 calls = 3
 counts = {}

@@ -5,10 +5,12 @@ use super::constants::{SOFT_CAP_PARSER_STACK, SOFT_CAP_PARSER_TEXT_BYTES};
 use super::factory;
 use super::fixtures::walk;
 use crate::cases::{self, Case, CaseName, Expect, Word};
+use crate::domain::buffers::interface::BuffersServicePort as _;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::factory as views;
 use crate::domain::file_view::interface::FileViewReadServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::WorkerScratch;
 use crate::domain::file_view::types::{
     DecodedSlice, DecodedToken, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
 };
@@ -39,8 +41,10 @@ use ryo_language::TreesServicePort as _;
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as _;
+use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort as _;
 use std::borrow::Cow;
 use std::fs;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -758,8 +762,22 @@ fn check_depth_boundaries() {
     assert!(tables.contains(&(Kind::Token(Token::UnquotedKey), "tail".to_owned())));
 }
 
+fn projects_only_requested_tokens_across_files() {
+    crate::outbound::syntax::fixtures::contract::check_projection(&contracts::build_syntax(
+        QuietKit,
+        views::new(
+            QuietKit,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
+        ),
+    ));
+}
+
 #[test]
 fn succeeds() {
+    interrupted_large_read_releases_lexemes();
+
+    projects_only_requested_tokens_across_files();
     check_adapter_buffer_caps();
     check_depth_boundaries();
     check_source_reader();
@@ -870,4 +888,57 @@ fn shape_check(text: &str, reading: ShapeCheck) -> Result<Value, Failure> {
     } else {
         "not the library's shape"
     }))
+}
+
+/// Stop inside the parser after the large lexical capture, before normal cleanup.
+#[derive(Clone, Copy)]
+struct Interrupt;
+
+impl Instruments for Interrupt {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> Self::Start {
+        point
+    }
+    fn leave(&self, start: PointName, _counts: &[MeasurementCount]) {
+        if <&str>::from(start).ends_with("SyntaxTomlParserReader.parse_events") {
+            panic::panic_any(start);
+        }
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+fn interrupted_large_read_releases_lexemes() {
+    let adapter = factory::new(
+        Interrupt,
+        views::new(
+            Interrupt,
+            ryo_provider_fixtures::dictionaries(Interrupt),
+            ryo_provider_fixtures::cells(Interrupt),
+        ),
+        wiring::source(QuietKit),
+    );
+    let input = format!("key = [{}]", "1, ".repeat(SOFT_CAP_PARSER_STACK));
+    let request = crate::outbound::syntax::fixtures::contract::request(input.as_bytes());
+    let mut buffers = crate::domain::buffers::factory::new(
+        QuietKit,
+        WorkerScratch {
+            parser: adapter.scratch(),
+            view: TomlScratch::default(),
+        },
+    );
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
+    let writer = tree.writer(Count::from(256_usize));
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        crate::outbound::syntax::fixtures::contract::read(
+            &adapter,
+            writer,
+            &request,
+            &mut buffers.state().parser,
+        );
+    }));
+    assert!(result.expect_err("interrupted capture").is::<PointName>());
+    buffers.reset_after_file();
+    let lexemes = &buffers.state().parser.adapter.lexemes;
+    assert_eq!(lexemes, &[]);
+    assert!(lexemes.capacity() <= SOFT_CAP_PARSER_STACK);
 }

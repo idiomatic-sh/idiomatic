@@ -4,7 +4,7 @@ use super::interface::SyntaxReadingServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::{ReadIndexes, WordBuffer};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
@@ -12,7 +12,7 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, Leaf, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contracts::{self, Written};
+use crate::fixtures::contracts::{self, Element, Written};
 use ryo_language::Count;
 use ryo_language::FieldCode;
 use ryo_language::FileId;
@@ -79,6 +79,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
+    optional_binding_decodes_only_the_identifier();
+
     check(
         &super::factory::new(
             QuietKit,
@@ -203,7 +205,6 @@ fn subject(
         semantics: None,
         flow: None,
         patterns: None,
-        decoded: &TokenSpellings::default(),
     };
     let first = Position::from(2_u32);
     let second = Position::from(3_u32);
@@ -254,7 +255,6 @@ where
         semantics: None,
         flow: None,
         patterns: None,
-        decoded: &TokenSpellings::default(),
     };
     let root = Position::from(0_u32);
     let token = Position::from(1_u32);
@@ -348,7 +348,6 @@ where
         semantics: None,
         flow: None,
         patterns: None,
-        decoded: &TokenSpellings::default(),
     };
     let mut words = contracts::dictionary(QuietKit, &[]);
     let mut out = contracts::rows([]);
@@ -358,4 +357,35 @@ where
     let literal = out.rows.first().expect("one number");
     assert_eq!(literal.exact_digits, Flag::Raised);
     assert_eq!(out.partial, 0);
+}
+
+fn optional_binding_decodes_only_the_identifier() {
+    let syntax = contracts::tree_readers(
+        QuietKit,
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
+    )
+    .1;
+    let mut sample = contracts::sample(
+        br"\u0061?",
+        &[Element::Branch(
+            Node::Identifier,
+            0,
+            7,
+            &[
+                Element::Decoded(Token::Identifier, 0, 6, "a"),
+                Element::Leaf(Token::Punctuator, 6, 7),
+            ],
+        )],
+    );
+    let file = sample.file();
+    assert_eq!(syntax.written(&file, 2.into()), NameText::from(r"\u0061"));
+    assert_eq!(
+        syntax.decoded_of(&file, 2.into()),
+        super::types::TypeScriptDecodedText::Decoded("a".into())
+    );
+    assert_eq!(
+        syntax.decoded_of(&file, 3.into()),
+        super::types::TypeScriptDecodedText::Absent
+    );
 }

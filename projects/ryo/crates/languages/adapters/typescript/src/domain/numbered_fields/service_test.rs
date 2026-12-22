@@ -78,6 +78,7 @@ fn subject(service: &impl NumberedFieldsServicePort, scenario: Scenario) -> Fiel
             let starts = [0_u32, 1, 5, 7].map(|index| Offset::from(base.saturating_add(index)));
             let ends = [1_u32, 4, 6, 8].map(|index| Offset::from(base.saturating_add(index)));
             let family = ChildFamily {
+                clauses: [None; 3],
                 holder,
                 kinds: &kinds,
                 starts: &starts,
@@ -107,6 +108,7 @@ fn subject(service: &impl NumberedFieldsServicePort, scenario: Scenario) -> Fiel
                 Offset::from(5_u32),
             ];
             let family = ChildFamily {
+                clauses: [None; 3],
                 holder: Node::BinaryExpression,
                 kinds: &kinds,
                 starts: &starts,
@@ -120,6 +122,7 @@ fn subject(service: &impl NumberedFieldsServicePort, scenario: Scenario) -> Fiel
             let starts = [Offset::from(0_u32)];
             let ends = [Offset::from(8_u32)];
             let family = ChildFamily {
+                clauses: [None; 3],
                 holder: Node::FunctionDeclaration,
                 kinds: &kinds,
                 starts: &starts,
@@ -148,6 +151,7 @@ fn succeeds() {
 fn check(service: &impl NumberedFieldsServicePort) {
     let kinds = [Kind::Node(Node::Identifier), Kind::Node(Node::Literal)];
     let family = ChildFamily {
+        clauses: [None; 3],
         holder: Node::CallExpression,
         kinds: &kinds,
         starts: &[0_u32, 2].map(Offset::from),

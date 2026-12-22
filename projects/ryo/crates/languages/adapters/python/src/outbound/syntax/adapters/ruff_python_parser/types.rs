@@ -1,15 +1,12 @@
 //! The types of the `ruff_python_parser` adapter: plain data, public fields and derives, with no constructor and no inherent impl.
 use crate::domain::language::types::PythonSourceKind;
-use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
-use crate::domain::model_lexical::types::EmbeddedSite;
-use crate::domain::node::types::{ChildFields, StringSite, WalkBuffers, Wholeness};
+use crate::domain::model::types::AnnotatedDeclarations;
+use crate::domain::node::types::{ChildFields, TypedNodes, WalkBuffers};
 
-use crate::domain::node::types::HostPositions;
-use ruff_python_ast::token::{Token as RuffToken, Tokens};
-use ruff_python_ast::{AnyNodeRef, ModExpression};
+use ruff_python_ast::token::Tokens;
+use ruff_python_ast::{AnyNodeRef, ExprStringLiteral, ModExpression};
 use ruff_python_parser::Parsed;
 use ruff_text_size::TextRange;
-use ryo_language::Count;
 use ryo_language::DiagnosticCode;
 use ryo_language::DiagnosticMetadata;
 use ryo_language::DiagnosticPhase;
@@ -18,8 +15,9 @@ use ryo_language::Flag;
 use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::Position;
+use ryo_language::TokenDemand;
 use ryo_language::TreeImpact;
-use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::ValidatedSource;
 use ryo_language::connection::types::FieldRequest;
 use std::borrow::{Borrow, Cow};
 
@@ -30,10 +28,6 @@ pub(super) struct Depth(pub usize);
 /// A place among the bytes of the file, from zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct ByteIndex(pub usize);
-
-/// A place among the tokens of the library, from zero.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct TokenIndex(pub usize);
 
 /// The text the library reads for a file: the file's own bytes when they are UTF-8, or a copy with each byte that is not replaced.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,15 +144,13 @@ pub(super) struct OpenWalked<'t> {
 
 /// Per-walk source-order traversal state carried by `SyntaxRuffPythonParserReader` while writing
 /// a module or embedded expression into the engine's node table.
-pub(super) struct WalkState<'t> {
-    /// The library's tokens, in the order of the file.
-    pub tokens: &'t [RuffToken],
-    /// The first token not written yet.
-    pub next: TokenIndex,
-    /// Where the last token written ends: the gap up to the next token is white space.
-    pub written: Offset,
-    /// Where each open node ends, the innermost last.
-    pub ends: Vec<Offset>,
+pub(super) struct WalkState<'b, 't> {
+    /// One worker's semantic positions and ancestor ordinals, shared by all segments.
+    pub buffers: &'b mut WalkBuffers,
+    /// Ruff nodes indexed in the same preorder as the semantic parent and subtree columns.
+    pub nodes: TypedNodes<'t>,
+    /// Whether this segment needs the borrowed Ruff node index.
+    pub demand: TokenDemand,
     /// The strings open, the innermost last: what an interpolation is named by.
     pub strings: Vec<Strings>,
     /// The library's tokens, to find a keyword in.
@@ -173,10 +165,6 @@ pub(super) struct WalkState<'t> {
     pub annotations_deferred: Flag,
     /// Whether declarations without values bind names in this source.
     pub declarations: AnnotatedDeclarations,
-    /// The parent of each id written so far; the root is its own.
-    pub parents: Vec<Position>,
-    /// Where the subtree of each id written so far ends; a node still open ends after itself.
-    pub subtree_ends: Vec<Position>,
     /// The open nodes, the innermost last.
     pub open: Vec<OpenWalked<'t>>,
     /// Where the text being walked starts among the offsets the library gives: zero for a file, the start of the expression
@@ -186,26 +174,20 @@ pub(super) struct WalkState<'t> {
     pub host: Option<Position>,
     /// How many annotations are open: a string literal under one stands where the language writes a type.
     pub annotating: Depth,
-    /// The string literals met.
-    pub literals: Vec<StringSite>,
-    /// The imported names met: the places of the aliases.
-    pub imports: Vec<Position>,
     /// The fields the open nodes hand their children, one run for each open node.
     pub fields: ChildFields<'t>,
     /// Whether the caller requested grammar field codes on emitted tree elements.
     pub emit_fields: FieldRequest,
 }
 
-/// Decoded UTF-8 source text carried across syntax walking.
-#[derive(Clone, Debug)]
-pub(crate) struct DecodedSource<'a>(pub Cow<'a, str>);
-
 /// A string the language reads as a type expression, parsed: the library's parse of it, the text its offsets are of, and where
 /// its expression is in that text.
 pub(super) struct ParsedString<'p> {
     /// The place of the string literal.
     pub host: Position,
-    /// The parse (owned so its token stream can be dropped immediately after writing the segment).
+    /// The decoded literal providing this expression’s source, if any.
+    pub origin: Option<Position>,
+    /// The parse stays live through token publication.
     pub parsed: Parsed<ModExpression>,
     /// The text the parse's offsets are of: the text of the string's own tree when it is read in place, its decoded value
     /// otherwise.
@@ -218,36 +200,16 @@ pub(super) struct ParsedString<'p> {
     pub mapping: EmbeddedMapping,
 }
 
-/// Completed multi-round embedded walk result returned after temporary walk buffers and token
-/// streams of embedded expressions have been dropped.
-pub(super) struct EmbeddedDone {
-    /// Embedded expressions collected per round in reverse order (innermost round first).
-    pub embedded_rounds: Vec<Vec<ModExpression>>,
-    /// Total syntax nodes written across the module and all embedded segments.
-    pub node_count: Count,
-    /// Parent position of each syntax node, by node id.
-    pub parents: Vec<Position>,
-    /// Subtree end position of each syntax node, by node id.
-    pub ends: Vec<Position>,
-    /// Embedded segment descriptors in write order.
-    pub segments: Vec<EmbeddedSite>,
-    /// Whether the module postpones the evaluation of its annotations.
-    pub annotations: BindingAnnotationTiming,
-    /// What a declaration without a value does to its name.
-    pub declarations: AnnotatedDeclarations,
-    /// Syntax and lexical completeness of the walked file.
-    pub completeness: Wholeness,
-    /// Bounded reusable buffers to return to the caller after the visit.
-    pub buffers: WalkBuffers,
-}
-
-/// The text the offsets of a string's nodes are of, and how its bytes map to the file's.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct TextAround<'p> {
-    /// The text.
-    pub text: NameText<'p>,
-    /// How its bytes map to the file's.
-    pub mapping: EmbeddedMapping,
+/// One selected annotation and the source its literal coordinates refer to.
+pub(super) struct StringHost<'a> {
+    /// Semantic node position of the string.
+    pub at: Position,
+    /// Borrowed Ruff literal.
+    pub literal: &'a ExprStringLiteral,
+    /// Source used by the enclosing parser.
+    pub text: NameText<'a>,
+    /// Literal supplying the decoded source, if the text isn't the file.
+    pub origin: Option<Position>,
 }
 
 /// Module-prefix directives and diagnostics, checked before visiting declarations.
@@ -257,32 +219,12 @@ pub(super) struct FutureDirectives {
     /// Invalid imports, appended after other semantic diagnostics.
     pub(super) errors: Vec<SemanticSyntaxDiagnostic>,
 }
-/// Immutable per-file inputs passed into `visit_parsed`.
+/// Validated input shared by recovery, projection and diagnostics.
 pub(super) struct WalkInput<'a> {
     /// Raw source bytes.
-    pub(super) text: ByteSlice<'a>,
+    pub(super) text: ValidatedSource<'a>,
     /// Python vs stub source kind.
     pub(super) source_kind: PythonSourceKind,
     /// Whether the caller requested grammar field codes on emitted tree elements.
     pub(super) emit_fields: FieldRequest,
-}
-
-/// Plain walk outputs and carried scratch buffers returned from `write_module`.
-pub(super) struct ModuleWalkOutput {
-    /// Open node end offsets carried through from `WalkBuffers`.
-    pub(super) open_ends: Vec<Offset>,
-    /// Parent position per module syntax node.
-    pub(super) parents: Vec<Position>,
-    /// Subtree end position per module syntax node.
-    pub(super) subtree_ends: Vec<Position>,
-    /// Parser refusals collected during the walk.
-    pub(super) refused: Vec<ParserRefusal>,
-    /// String literal sites discovered in the module.
-    pub(super) literals: Vec<StringSite>,
-    /// Imported alias positions discovered in the module.
-    pub(super) imports: Vec<Position>,
-    /// Reusable embedded-site scratch buffer.
-    pub(super) segments: Vec<EmbeddedSite>,
-    /// Reusable host-position scratch buffer.
-    pub(super) hosts: HostPositions,
 }

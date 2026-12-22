@@ -4,8 +4,8 @@ use super::types::OperatorChild;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fields::types::{
-    ChildFamily, ChildIndex, Field, KindRole, Lastness, Marker, MarkerRole, Ordinal, Precedence,
-    Returning, Setting, Sharing, Standing,
+    ChildFamily, ChildIndex, Field, FieldStart, KindRole, Lastness, Ordinal, Returning, Setting,
+    Sharing, Standing,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
@@ -73,6 +73,7 @@ fn subject(service: &impl FieldPlacingServicePort, scenario: Scenario) -> bool {
             let ends = [1_u32, 2, 3, 8, 9, 10].map(Offset::from);
             let family = ChildFamily {
                 holder: Node::BinaryExpression,
+                clauses: [None; 3],
                 kinds: &kinds,
                 starts: &starts,
                 ends: &ends,
@@ -111,6 +112,14 @@ fn check(service: &impl FieldPlacingServicePort) {
     ];
     let family = ChildFamily {
         holder: Node::BinaryExpression,
+        clauses: [
+            Some(FieldStart {
+                start: 2.into(),
+                field: Field::Right,
+            }),
+            None,
+            None,
+        ],
         kinds: &kinds,
         starts: &[0_u32, 1, 2].map(Offset::from),
         ends: &[1_u32, 2, 3].map(Offset::from),
@@ -122,10 +131,6 @@ fn check(service: &impl FieldPlacingServicePort) {
         node: Node::Literal,
         field: Field::Right,
     };
-    let plus = MarkerRole {
-        marker: Marker("+"),
-        field: Field::Right,
-    };
     assert_eq!(service.setting(Kind::Node(Node::Decorator)), Setting::Aside);
     assert_eq!(
         service.place(&family, right),
@@ -135,14 +140,6 @@ fn check(service: &impl FieldPlacingServicePort) {
         }
     );
     assert_eq!(service.placed_nth(&family, right, &roles), Field::Right);
-    assert_eq!(
-        service.after(&family, right, Marker("+")),
-        Precedence::Preceded
-    );
-    assert_eq!(
-        service.count_before(&family, right, Marker("+")),
-        Ordinal(1)
-    );
     assert_eq!(service.sharing(&family, right), Sharing::Apart);
     assert_eq!(service.nth(&roles, Ordinal(3)), Field::Right);
     assert_eq!(
@@ -150,15 +147,11 @@ fn check(service: &impl FieldPlacingServicePort) {
         Returning::Returns
     );
     assert_eq!(service.kinded(Node::Literal, Field::Right), literal);
-    assert_eq!(service.marked(Marker("+"), Field::Right), plus);
     assert_eq!(
         service.by_kind(kinds[2], &[literal], Field::None),
         Field::Right
     );
-    assert_eq!(
-        service.by_marker(&family, right, &[plus], Field::None),
-        Field::Right
-    );
+    assert_eq!(service.by_clause(&family, right, Field::Left), Field::Right);
     assert_eq!(
         service.operator_of(&family),
         OperatorChild::Present(ChildIndex(1))

@@ -8,6 +8,9 @@ use crate::domain::model::types::ReadIndexes;
 use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::nodes::types::Node;
 
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
+use crate::domain::spelling::interface::SpellingServicePort as _;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::{script, trees};
@@ -26,9 +29,7 @@ use ryo_language::TextBytes;
 use ryo_language::TextCount;
 use ryo_language::TextId;
 use ryo_language::TextLookup;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use ryo_language::author::types::ByteSlice;
 
 /// The source of a `use`.
@@ -38,7 +39,7 @@ type Value = &'static [&'static str];
 type Failure = ();
 
 /// The text of the element at `at`.
-fn text(tree: &Tree<'_>, at: Position) -> &'static str {
+fn text(tree: &RustTree<'_>, at: Position) -> &'static str {
     let (from, to) = (
         usize::try_from(u32::from(
             crate::fixtures::contracts::navigation(QuietKit).start(tree, at),
@@ -60,13 +61,13 @@ fn text(tree: &Tree<'_>, at: Position) -> &'static str {
 fn subject(service: &impl ImportsServicePort, source: Input) -> Result<Value, Failure> {
     let (elements, _symbols, _) =
         script::table_of(&trees::tree_of(source).expect("a tree is written for the source"));
-    let tree = Tree {
-        elements: &elements,
+    let tree = RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
-    let root = ElementReads::positions(
-        &ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+    let root = Columns::positions(
+        &crate::fixtures::contracts::columns(QuietKit),
         tree.elements,
     )
     .find(|at| {
@@ -113,26 +114,26 @@ fn check(service: &impl ImportsServicePort) {
         }, Semicolon(";") }
     }));
     let file = FileId::from(0);
-    let tree = Tree {
-        elements: &elements,
+    let tree = RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(source.as_bytes()),
         file,
     };
-    let [qualified, local] = ["a::b", "b"].map(|name| {
-        crate::lib_test::wiring::table(QuietKit).intern_derived(
-            &mut symbols,
-            tree.source,
-            NameText::from(name),
-        )
-    });
-    let leaf = Position::from(4);
+    let leaf = Position::from(2);
     assert_eq!(service.leaves(tree, leaf).collect::<Vec<_>>(), [leaf]);
+    let LeafImport::Bound(Import { binding, target }) =
+        service.import_of(&tree, &mut symbols, leaf)
+    else {
+        panic!("qualified import")
+    };
+    let names = crate::domain::spelling::factory::new(QuietKit);
     assert_eq!(
-        service.import_of(&tree, &mut symbols, leaf),
-        LeafImport::Bound(Import {
-            binding: local,
-            target: qualified
-        })
+        names.text_of(&symbols, tree.source, binding),
+        SymbolText::Text(NameText::from("b"))
+    );
+    assert_eq!(
+        names.text_of(&symbols, tree.source, target),
+        SymbolText::Text(NameText::from("a::b"))
     );
     let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
@@ -144,7 +145,7 @@ fn check(service: &impl ImportsServicePort) {
     let first = service
         .static_import_rows((&mut input).into(), &mut words)
         .collect::<Vec<_>>();
-    let [target, binding] = ["a::b", "b"].map(|text| {
+    let [target_word, binding_word] = ["a::b", "b"].map(|text| {
         let TextLookup::Found(id) =
             Lookup::find(&dictionaries, &words, TextBytes::from(text.as_bytes()))
         else {
@@ -153,10 +154,10 @@ fn check(service: &impl ImportsServicePort) {
         Symbol::from(u32::from(id))
     });
     let expected = [StaticImportRow {
-        occurrence: NodeId::from(4),
+        occurrence: NodeId::from(2),
         owner: NodeId::from(0),
-        binding,
-        target,
+        binding: binding_word,
+        target: target_word,
         file,
         span: ByteSpan {
             start: Offset::from(4),
@@ -207,8 +208,8 @@ fn nested_imports(service: &impl ImportsServicePort) {
     );
     let file = FileId::from(0);
     let mut input = FileParts {
-        tree: Tree {
-            elements: &elements,
+        tree: RustTree {
+            elements: elements.as_ref(),
             source: ByteSlice::from(source.as_bytes()),
             file,
         },
@@ -222,10 +223,10 @@ fn nested_imports(service: &impl ImportsServicePort) {
         .static_import_rows((&mut input).into(), &mut words)
         .collect::<Vec<_>>();
     let expected = [
-        (21, "io", "::pkg::io", 17, 21),
-        (27, "Put", "::pkg::io::Write", 22, 34),
-        (39, "_", "::pkg::io::Read", 35, 44),
-        (51, "*", "::pkg::r#fmt::*", 46, 54),
+        (12, "io", "::pkg::io", 17, 21),
+        (16, "Put", "::pkg::io::Write", 22, 34),
+        (22, "_", "::pkg::io::Read", 35, 44),
+        (27, "*", "::pkg::r#fmt::*", 46, 54),
     ];
     assert_eq!(rows.len(), expected.len());
     // Four distinct bindings and four distinct targets must be the only new entries.

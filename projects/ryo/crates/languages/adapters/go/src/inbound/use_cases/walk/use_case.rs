@@ -292,23 +292,14 @@ where
         let tree = &mut *self.tree;
         let scratch = self.scratch.as_mut();
         let file_kind = GoFileKind::from(request.path);
-        {
-            let start = provider
+        if file_kind == GoFileKind::Module {
+            let syntax = provider
                 .ports
                 .instruments
                 .enter(PointName::from(GoPoint::Syntax));
-            let syntax_result = if file_kind == GoFileKind::Module {
-                M::Reader::from((&provider.ports.modfile, &mut *tree)).read(request.source);
-                Ok(())
-            } else {
-                S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.syntax))
-                    .read(&request)
-            };
-            provider.ports.instruments.leave(start, &[]);
-            syntax_result?;
-        }
-        // A role is read from the siblings, those after the element too: it is given once the tree is written.
-        {
+            M::Reader::from((&provider.ports.modfile, &mut *tree)).read(request.source);
+            provider.ports.instruments.leave(syntax, &[]);
+
             let start = provider
                 .ports
                 .instruments
@@ -317,6 +308,7 @@ where
                 let mut fields = tree.take_fields();
                 let count = provider.ports.fields.classify(
                     &WalkedTree {
+                        lexical: None,
                         table: tree.as_ref(),
                         source: request.source,
                         file: request.file,
@@ -337,6 +329,10 @@ where
                         .into(),
                 }],
             );
+        } else {
+            // Go source measures both passes while the scanner boundaries are live.
+            S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.syntax))
+                .read(&request)?;
         }
         let start = provider
             .ports
@@ -344,6 +340,7 @@ where
             .enter(PointName::from(GoPoint::Finished));
         let view = GoFile::from((
             WalkedTree {
+                lexical: None,
                 table: tree.finished().as_ref(),
                 source: request.source,
                 file: request.file,

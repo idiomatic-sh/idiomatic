@@ -7,7 +7,7 @@ use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::labels::types::{Category, Field};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
-use crate::domain::syntax::types::{Kind, Leaf, TokenBitWord};
+use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Count;
 use ryo_language::NameText;
@@ -107,11 +107,6 @@ fn check(service: &impl FieldsServicePort<Instruments = QuietKit>) {
         service.field_bits(Field::Name),
         ryo_language::FieldCode(1_u16)
     );
-    assert_eq!(
-        service.leaf_at(&[TokenBitWord(1)], Position::from(0_u32)),
-        Leaf::Token
-    );
-    assert_eq!(service.leaf_at(&[], Position::from(1_u32)), Leaf::Node);
     let table = classified_function(service);
     let name = service.field_bits(Field::Name);
     assert_eq!(&table.as_ref()[name], &[Position::from(1_u32)]);

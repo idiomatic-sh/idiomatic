@@ -1,6 +1,7 @@
 //! The fake of the `syntax` port: replays trees written by hand (`script.rs`) into the bound file tree.
 use super::script;
 use super::script::Piece;
+use crate::domain::syntax::types::LiteralDecoder;
 use crate::domain::syntax::types::ParserScratch;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
@@ -17,6 +18,9 @@ use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 pub(crate) struct SyntaxFake(pub(crate) Vec<Piece>);
 
 impl SyntaxOutboundPort for SyntaxFake {
+    fn string_decoder(&self) -> LiteralDecoder {
+        crate::outbound::syntax::adapters::ra_ap_syntax::fixtures::decoder()
+    }
     fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
         for (text, slot) in texts.iter().zip(out.iter_mut()) {
             let word: &str = (*text).into();

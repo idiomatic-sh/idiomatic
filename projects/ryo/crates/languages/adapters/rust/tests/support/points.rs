@@ -37,16 +37,21 @@ use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
+use ryo_language::{
+    ElementForm, EmbeddedSpans, FileSummary, Position, TreeLookupServicePort as _,
+    TreesServicePort as _,
+};
 use ryo_provider_fixtures::Collect;
 use std::collections::BTreeSet;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 
 /// Each relation must keep its worker's file view open until the item returns.
@@ -202,6 +207,7 @@ where
             file: FileId::from(99_u32),
             source: ByteSlice::from(&b"def f(): pass\n"[..]),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -218,6 +224,7 @@ where
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_field_names()?;
     check_field_classification()?;
+
     check_manifest_roles()?;
     check_direct_readers()?;
     check_relation_writers()?;
@@ -242,13 +249,13 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut notes = Vec::with_capacity(sources.len() + 1);
     notes.push(Bytes::default());
     for (idx, (path, bytes)) in sources.iter().enumerate() {
-        let file_id = FileId::from(u32::try_from(idx + 1).unwrap_or(u32::MAX));
         let visit = VisitRequest {
             request: WalkRequest {
                 path: SourcePath::from(*path),
-                file: file_id,
+                file: FileId::from(u32::try_from(idx + 1).unwrap_or(u32::MAX)),
                 source: ByteSlice::from(*bytes),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Wanted,
@@ -378,8 +385,7 @@ fn check_writer_cases<const N: usize, const M: usize>(
     cases: [(&str, [usize; N], [usize; N], usize); M],
 ) -> Result<(), String> {
     const INDEX: &str = "ryo_rust::domain::implementations::service::ImplementationNames.index";
-    const TOKEN: &str = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text";
-    const NOTE: &str = "ryo_language::author::concepts::notes::service::NotesService.set_note";
+    const TOKEN: &str = "ryo_rust::domain::rust_columns::service::RustColumnsService.first_token";
     for (source, counts, tokens, builds) in cases {
         let log = PointLog::default();
         let linked =
@@ -390,6 +396,7 @@ fn check_writer_cases<const N: usize, const M: usize>(
                 file: FileId::from(1_u32),
                 source: ByteSlice::from(source.as_bytes()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -403,7 +410,7 @@ fn check_writer_cases<const N: usize, const M: usize>(
         )
         .map_err(|err| format!("writer walk failed: {err:?}"))?;
         let actual = log.selected(0, |name| {
-            matches!(name, FILE_VIEW | INDEX | NOTE | REFINEMENT)
+            matches!(name, FILE_VIEW | INDEX | REFINEMENT)
                 || name == TOKEN
                 || writers
                     .iter()
@@ -428,12 +435,7 @@ fn check_writer_cases<const N: usize, const M: usize>(
                 }
                 // Only the first inheritance fill indexes the fixture's single struct.
                 if relation == Relation::Inherits && attempt < builds {
-                    expected.extend([
-                        Event::Enter(INDEX),
-                        Event::Enter(NOTE),
-                        Event::Leave(NOTE, 0),
-                        Event::Leave(INDEX, 0),
-                    ]);
+                    expected.extend([Event::Enter(INDEX), Event::Leave(INDEX, 1)]);
                 }
                 expected.extend([
                     Event::Leave(point, 0),
@@ -673,10 +675,10 @@ fn check_relation_writers() -> Result<(), String> {
 
 /// One worker reuses its buffers across files but builds the line index only on the first request.
 fn check_line_index_lifetime() -> Result<(), String> {
-    const ADOPT: &str =
-        "ryo_language::author::concepts::expansion_marks::service::ExpansionMarksService.adopt";
+    const EXPAND: &str = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::passes::arguments::RustPassesReader.expand_arguments";
     const INDEX: &str = "ryo_rust::domain::model::service::RustLineIndex.line_starts";
     const ITEM: &str = "ryo_rust::domain::relations::collections::relations::source_location::item::SourceLocationItem.fill";
+    check_interrupted_visit()?;
     let log = PointLog::default();
     let linked =
         contract::provider(log.clone()).map_err(|err| format!("line reader link: {err}"))?;
@@ -696,18 +698,25 @@ fn check_line_index_lifetime() -> Result<(), String> {
                 file: FileId::from(id),
                 source: ByteSlice::from(source.as_bytes()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
-        super::tables_fake::check_file(&mut reader, request, &mut symbols, Repeat { relation })
-            .map_err(|err| format!("line index walk: {err:?}"))?;
-        // Three hydrated hosts on the first request only, including the nested macro.
+        super::tables_fake::check_file(
+            &mut reader,
+            request,
+            &mut symbols,
+            Repeat {
+                relation,
+                segments: if id == 4 { 3 } else { 0 },
+            },
+        )
+        .map_err(|err| format!("line index walk: {err:?}"))?;
+        // The three hosts share one parser pass, before either fill.
         if id == 4 {
-            for _ in 0_usize..3 {
-                expected.extend([(ADOPT, true), (ADOPT, false)]);
-            }
+            expected.extend([(EXPAND, true), (EXPAND, false)]);
         }
         if relation == Relation::SourceLocation {
             expected.extend([
@@ -726,7 +735,7 @@ fn check_line_index_lifetime() -> Result<(), String> {
                 Event::Enter(name) => (*name, true),
                 Event::Leave(name, _) => (*name, false),
             })
-            .filter(|(name, _)| matches!(*name, ITEM | INDEX | ADOPT))
+            .filter(|(name, _)| matches!(*name, ITEM | INDEX | EXPAND))
             .collect();
         assert_eq!(actual, expected, "file {id}");
     }
@@ -937,6 +946,7 @@ fn check_field_classification() -> Result<(), String> {
     const WALK: &str = "rust.walk.tree";
     const FIELDS: &str = "ryo_rust::domain::fields::service::FieldClassifier.classify";
     const SOURCE: &[u8] = b"impl Collect for Store {} impl Reader {} fn main() { if yes { a(); } else { b(); } while ready { c(); } for n in ns { d(); } items[3..=5]; 1 + 2 }";
+    check_node_fields()?;
     let log = PointLog::default();
     let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
     let mut reader = linked.as_ref().walk.as_ref().open();
@@ -957,6 +967,7 @@ fn check_field_classification() -> Result<(), String> {
                         file: FileId::from(1_u32),
                         source: ByteSlice::from(SOURCE),
                         fields,
+                        fills: FillDemand::Unwanted,
                     },
                     naming: LanguageNaming::Detected,
                     notes: NoteRequest::Unwanted,
@@ -1088,6 +1099,8 @@ impl<const N: usize> CheckFile for Writers<N> {
 struct Repeat {
     /// Relation under inspection.
     relation: Relation,
+    /// Number of published macro argument segments.
+    segments: usize,
 }
 impl CheckFile for Repeat {
     fn inspect(
@@ -1096,7 +1109,12 @@ impl CheckFile for Repeat {
         _symbols: &mut Symbols,
         facts: &mut impl FileFactsServicePort,
     ) {
-        let Self { relation } = self;
+        let Self { relation, segments } = self;
+        assert_eq!(
+            EmbeddedSpans::from(file.tree).count(),
+            segments,
+            "live macro segments"
+        );
 
         let demand = contract::all_columns(
             ryo_provider_fixtures::catalog(QuietKit)
@@ -1119,4 +1137,186 @@ impl CheckFile for Repeat {
         );
         assert_eq!(first.columns, repeated.columns, "repeated {relation:?}");
     }
+}
+
+/// Compare every node, including nested macro segments whose absolute IDs shift.
+fn check_node_fields() -> Result<(), String> {
+    let linked = contract::provider(QuietKit).map_err(|err| err.to_string())?;
+    let mut reader = linked.as_ref().walk.open();
+    let trees = ryo_provider_fixtures::trees(QuietKit);
+    let source = b"impl Collect for Store {} impl Reader {} fn main() { if yes { a(); } else { b(); } items[..end]; m!(inner!(if ok { 1 } else { 2 }), ..=n); }";
+    let mut baseline = Vec::new();
+    for words in [WordRequest::Wanted, WordRequest::NodesOnly] {
+        let visit = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("fields.rs"),
+                file: FileId::from(1),
+                source: ByteSlice::from(source.as_slice()),
+                fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words,
+        };
+        reader
+            .visit(visit, &mut Symbols::default(), &mut |file, _| {
+                let tree = file.tree;
+                let count = usize::from(FileSummary::from(tree).elements);
+                let mut ids = vec![None; count];
+                let mut rows = Vec::new();
+                for (at, slot) in (0..=u32::MAX).map(Position::from).zip(&mut ids) {
+                    if trees.lookup().form_of(tree, at) == ElementForm::Node {
+                        *slot = Some(rows.len());
+                        rows.push(Element::from((tree, at)));
+                    } else {
+                        assert_eq!(words, WordRequest::Wanted, "deferred visit emitted tokens");
+                    }
+                }
+                let id = |at: Position| {
+                    ids.get(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
+                        .copied()
+                        .flatten()
+                };
+                let expansions = EmbeddedSpans::from(tree)
+                    .map(|span| (id(span.root), id(span.host)))
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    expansions.len(),
+                    3,
+                    "expected both arguments and nested argument"
+                );
+                let nodes = rows
+                    .iter()
+                    .map(|row| (row.kind, row.span, id(row.parent), row.field))
+                    .collect::<Vec<_>>();
+                for name in ["trait", "self-ty", "then-branch", "else-branch", "end"] {
+                    assert!(
+                        rows.iter().any(|row| file
+                            .fields
+                            .0
+                            .get(usize::from(u16::from(row.field)))
+                            .is_some_and(|field| <&str>::from(*field) == name)),
+                        "{name}"
+                    );
+                }
+                if words == WordRequest::Wanted {
+                    baseline.push((nodes, expansions));
+                } else {
+                    assert_eq!(
+                        baseline,
+                        [(nodes, expansions)],
+                        "node fields, parents and macro hosts"
+                    );
+                }
+            })
+            .map_err(|err| format!("field parity: {err:?}"))?;
+    }
+    Ok(())
+}
+
+/// Capture raw columns so an interrupted file cannot hide stale indexes by sorting.
+struct IndexedRows<'a> {
+    /// Unsorted fact columns for all requested relations.
+    columns: &'a mut ColumnSink,
+    /// Unwind after all three indexes have been populated.
+    interrupt: bool,
+}
+impl CheckFile for IndexedRows<'_> {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        for relation in [
+            Relation::Inherits,
+            Relation::ExpressionShape,
+            Relation::SourceLocation,
+        ] {
+            let demand = contract::all_columns(
+                ryo_provider_fixtures::catalog(QuietKit)
+                    .kinds(relation)
+                    .len(),
+            );
+            let mut sink = ColumnSink::default();
+            let answer =
+                super::tables_fake::fill(facts, relation, &demand, file.fact_words, &mut sink);
+            assert_eq!(
+                answer,
+                FactAnswer::Answered(FillExtent::Asked),
+                "{relation:?}"
+            );
+            assert!(
+                sink.columns
+                    .first()
+                    .is_some_and(|column| !column.is_empty()),
+                "{relation:?}"
+            );
+            self.columns.columns.extend(sink.columns);
+        }
+        if self.interrupt {
+            panic::resume_unwind(Box::new("interrupted visitor"));
+        }
+    }
+}
+
+/// Compare the next file on the interrupted worker with a clean worker.
+fn check_interrupted_visit() -> Result<(), String> {
+    let linked = contract::provider(QuietKit).map_err(|err| err.to_string())?;
+    let walk = linked.as_ref().walk.as_ref();
+    let mut reader = walk.open();
+    let visit = |source: &'static str| VisitRequest {
+        request: WalkRequest {
+            path: SourcePath::from("worker.rs"),
+            file: FileId::from(1),
+            source: ByteSlice::from(source.as_bytes()),
+            fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
+        },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Unwanted,
+    };
+    let Err(interrupted) = panic::catch_unwind(AssertUnwindSafe(|| {
+        super::tables_fake::check_file(
+            &mut reader,
+            visit("struct A; impl T for A {} fn a(){ 1 }"),
+            &mut Symbols::default(),
+            IndexedRows {
+                columns: &mut ColumnSink::default(),
+                interrupt: true,
+            },
+        )
+    })) else {
+        return Err("visitor did not unwind".to_owned());
+    };
+    assert_eq!(
+        interrupted.downcast_ref::<&str>(),
+        Some(&"interrupted visitor"),
+        "only the deliberate interruption may unwind"
+    );
+    let next = visit("struct B;\nimpl U for B {}\nfn b(){ let value = 2 + 3; value }");
+    let mut expected = ColumnSink::default();
+    let mut actual = ColumnSink::default();
+    for (worker, columns) in [
+        (&mut walk.open(), &mut expected),
+        (&mut reader, &mut actual),
+    ] {
+        super::tables_fake::check_file(
+            worker,
+            next,
+            &mut Symbols::default(),
+            IndexedRows {
+                columns,
+                interrupt: false,
+            },
+        )
+        .map_err(|err| format!("reuse: {err:?}"))?;
+    }
+    assert_eq!(
+        actual.columns, expected.columns,
+        "reused reader must equal a fresh one"
+    );
+    Ok(())
 }

@@ -10,8 +10,8 @@ use crate::file_visit::interface::{
     FilePreparationServicePort as _, FileVisitServicePort, LanguageGroupsServicePort as _,
 };
 use crate::file_visit::types::{
-    FilePreparation, GroupPreparation, GroupWorkerState, PreparedGroup, ReleaseSchedule,
-    ScanScratch, ScanScratchCore, UpfrontRelationIndex, VocabularyResources,
+    FileDemand, FilePreparation, GroupPreparation, GroupWorkerState, PreparedGroup,
+    ReleaseSchedule, ScanScratch, ScanScratchCore, UpfrontRelationIndex, VocabularyResources,
 };
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
@@ -392,6 +392,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
     let (notes, fields, mut symbols) =
         (Bytes::default(), FieldNames(Vec::new()), Symbols::default());
     let num_file = NumberedFile {
+        source: ByteSlice::default(),
         tree: tree.as_ref(),
         words: &[],
         fields: &fields,
@@ -405,6 +406,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         notes: &notes,
     };
     let mut lend = FileLend::Lent(LentWalk {
+        source: num_file.source,
         tree: num_file.tree,
         words: num_file.words,
         fact_words: num_file.fact_words,
@@ -532,7 +534,7 @@ where
             FileLend::<RefusingFile>::NotLent,
             &mut scratch
         ))
-        .pass(),
+        .pass(&FileDemand::default()),
         ScreenedFile::from(vec![ScreenedRule {
             binding: places[0],
             verdict: Verdict::Skip
@@ -552,7 +554,7 @@ where
             FileLend::<RefusingFile>::NotLent,
             &mut scratch
         ))
-        .pass(),
+        .pass(&FileDemand::default()),
         ScreenedFile::from(vec![ScreenedRule {
             binding: places[0],
             verdict: Verdict::Run
@@ -631,7 +633,7 @@ fn run_word_projection(
         &word_syms,
         &syms,
         WordProjectionRequest {
-            source_bytes: FileBytes::from(source.as_slice()),
+            source_bytes: ByteSlice::from(source.as_slice()),
             mode,
         },
         dict,

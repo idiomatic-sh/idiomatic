@@ -2,7 +2,7 @@
 use super::interface::{
     InterpolationServicePort, NodeIndexServicePort, NodeServicePort, WriteNodeServicePort,
 };
-use super::types::{NodePosition, Numbered, SyntaxFile, TypedIndex, TypedNodes, WalkedAstView};
+use super::types::{NodePosition, Numbered, SyntaxFile, TypedIndex, WalkedAstView};
 use crate::domain::extras::types::Extra as TypedExtra;
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::FoundNode;
@@ -16,9 +16,7 @@ use crate::domain::tokens::types::Token;
 use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::visitor::source_order;
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
-use ruff_python_ast::{
-    AnyNodeRef, HasNodeIndex as _, InterpolatedStringElement, Mod, ModExpression,
-};
+use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, InterpolatedStringElement};
 use ryo_language::ByteSpan;
 use ryo_language::CellWord;
 use ryo_language::CellsServicePort;
@@ -313,28 +311,6 @@ impl<C: CellsServicePort + Clone, I: Instruments> NodeServicePort for NodeServic
         = NodeService<&'a Self, &'a I, &'a V, &'a mut O>
     where
         Self: 'a;
-    fn collect_mod_nodes<'t>(&self, module: &'t Mod, nodes: &mut TypedNodes<'t>) {
-        let mut collector = NodeService {
-            cells: &self.cells,
-            instruments: &self.instruments,
-            spelling: (),
-            output: &mut nodes.0,
-        };
-        collector.visit_mod(module);
-    }
-
-    fn collect_expr_nodes<'t>(&self, exprs: &'t [ModExpression], nodes: &mut TypedNodes<'t>) {
-        let mut collector = NodeService {
-            cells: &self.cells,
-            instruments: &self.instruments,
-            spelling: (),
-            output: &mut nodes.0,
-        };
-        for expr in exprs {
-            collector.visit_expr(&expr.body);
-        }
-    }
-
     fn index_ast<'t>(&self, ast: WalkedAstView<'t>) -> TypedIndex<'t> {
         let mut nodes = Vec::with_capacity(usize::from(ast.node_count));
         let mut collector = NodeService {

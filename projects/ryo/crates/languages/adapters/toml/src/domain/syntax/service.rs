@@ -1,6 +1,7 @@
 //! Assemble the TOML vocabulary and convert between grammar and tree codes.
 
 use super::types::{self, Field};
+use crate::domain::nodes::types::Node;
 use ryo_language::CellsServicePort as Cells;
 use ryo_language::Element;
 use ryo_language::ElementForm;
@@ -99,6 +100,7 @@ impl<Q: TreeLookup, I: Instruments, C: Cells> SyntaxServicePort for SyntaxServic
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
             kinds: kind_names(&self.instruments),
             fields: FieldNames(Field::iter().map(NameText::from).collect()),
             fixed: FixedNames(Vec::new()),

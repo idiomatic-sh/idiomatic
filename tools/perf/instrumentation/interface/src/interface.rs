@@ -168,6 +168,19 @@ pub trait Instruments: Clone + Send + Sync + 'static {
         operation()
     }
 
+    /// Run a leaf with caller-supplied counts. Only opt-in profilers observe it.
+    /// Ordinary recorders and disabled instruments call the operation directly.
+    #[track_caller]
+    #[inline]
+    fn measure_leaf_with_counts<T>(
+        &self,
+        _point: PointName,
+        _counts: &[MeasurementCount],
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        operation()
+    }
+
     /// Measure a fallible call and report one `Succeeded` or `Failed` outcome.
     ///
     /// # Errors

@@ -2,14 +2,19 @@
 use super::compare;
 use crate::run_factory::{Context, Work};
 use ryo_operators::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use ryo_operators::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
+use ryo_operators::compare::concepts::scalar_vm::interface::{
+    RegisterMachineServicePort as _, ScalarVmServicePort as _,
+};
 use ryo_operators::compare::interface::CompareServicePort;
 use ryo_operators::compare::schema::FileDecision;
 use ryo_operators::compare::types::Scalar;
+use ryo_operators::compare::types::SourceColumns;
 use ryo_operators::compare::types::{AnswerBank, AnswerScope, Function, PredicateOutcome};
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::frame_owner::interface::FrameOwnerServicePort;
 use ryo_operators::frame_owner::types::FrameLoan;
+use ryo_operators::kernels::concepts::flat_eval;
+use ryo_operators::kernels::concepts::flat_eval::interface::FlatCompilerServicePort as _;
 use ryo_operators::operands::types::FileDomain;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
@@ -28,7 +33,6 @@ use crate::fixtures::Services;
 use crate::tables::{Store, TestTable};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_operators::compare::types::SourceColumns;
 use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
@@ -68,7 +72,7 @@ pub(crate) fn stops_new(bencher: Bencher<'_, '_>, size: u32) {
                 >(
                     ryo_operators::stops::concepts::decision::factory::new(
                         ryo_operators::compare::concepts::evaluation_binding::factory::new(
-                            ryo_operators::compare::concepts::scalar_evaluation::factory::new(
+                            ryo_operators::compare::concepts::scalar_vm::factory::new(
                                 std::hint::black_box(Off),
                                 scalar_selection::factory::new(Off),
                             ),
@@ -394,19 +398,27 @@ impl<T: SetsBindingServicePort> SetsBindingServicePort for Admission<T> {
     fn probe_policy(&self) -> &Self {
         self
     }
-    type Probe<'a, S, P>
-        = Admission<T::Probe<'a, S, P>>
+    type Probe<'a, S, P, F>
+        = Admission<T::Probe<'a, S, P, F>>
     where
         Self: 'a,
+        F: ScalarSelectionServicePort + 'a,
         S: Tables + 'a,
         P: PlanInputsServicePort<S> + 'a;
 }
-impl<'a, T: SetsBindingServicePort, S: Tables + 'a, P: PlanInputsServicePort<S> + 'a>
-    From<(&'a Admission<T>, &'a FileBuffers<S>, &'a P)> for Admission<T::Probe<'a, S, P>>
+impl<
+    'a,
+    F: ScalarSelectionServicePort + 'a,
+    T: SetsBindingServicePort,
+    S: Tables + 'a,
+    P: PlanInputsServicePort<S> + 'a,
+> From<(&'a Admission<T>, &'a F, &'a FileBuffers<S>, &'a P)> for Admission<T::Probe<'a, S, P, F>>
 {
-    fn from((worker, buffers, inputs): (&'a Admission<T>, &'a FileBuffers<S>, &'a P)) -> Self {
+    fn from(
+        (worker, functions, buffers, inputs): (&'a Admission<T>, &'a F, &'a FileBuffers<S>, &'a P),
+    ) -> Self {
         Self(
-            (worker.0.probe_policy(), buffers, inputs).into(),
+            (worker.0.probe_policy(), functions, buffers, inputs).into(),
             worker.1.clone(),
         )
     }
@@ -523,10 +535,13 @@ impl<C: CompareServicePort + EvaluationBindingServicePort + 'static, W: InternSe
             let (_, table) =
                 crate::fixtures::source(&[vec![word]], &["text".into()], &["Symbol".into()], 1)?;
             let reader = table.reader();
-            let value = service.evaluation()(&mut context).row_evaluator()(
-                &[SourceColumns(vec![reader.column(0.into())])],
-                &mut AnswerBank::default(),
-            )(&row, &[0.into()])
+            let columns = [SourceColumns(vec![reader.column(0.into())])];
+            let flat = flat_eval::factory::new(Off);
+            let compiler = compare::compiler(&flat, &columns);
+            let value = service.evaluation()(&mut context).row_machine(&mut AnswerBank::default())(
+                &columns,
+            )
+            .execute_program(&compiler.compile_value(&row), &[0.into()])
             .map_err(crate::fixtures::err)?;
             if name != answer.name
                 || (PredicateOutcome::from(value) == PredicateOutcome::Holds) != answer.holds

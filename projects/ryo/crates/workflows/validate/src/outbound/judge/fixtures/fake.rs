@@ -97,7 +97,7 @@ pub(crate) fn real_lower_service() -> impl LowerServicePort {
     let items = ryo_operators::scalar_selection::factory::new(kit);
     let patterns = ryo_operators::compare::concepts::glob_pattern::factory::new(kit);
     let globs = ryo_operators::compare::concepts::glob_matching::factory::new(kit, patterns);
-    let scalar = ryo_operators::compare::concepts::scalar_evaluation::factory::new(kit, items);
+    let scalar = ryo_operators::compare::concepts::scalar_vm::factory::new(kit, items);
     let compare = ryo_operators::compare::factory::new(
         ryo_operators::compare::concepts::evaluation_binding::factory::new(scalar, globs, kit),
         kit,

@@ -1,24 +1,31 @@
 //! Verify flat compiled predicates and projections match exact scalar and null semantics.
-use super::interface::{FlatCompilerServicePort, FlatEvalServicePort};
-use super::schema::SelectScanPlan;
-use super::schema::{
-    Check, EmptySymbols, FlatCheck, FlatCol, FlatProj, FlatProjection, FlatVerdict,
+use super::interface::{FlatCompilerServicePort as _, FlatEvalServicePort};
+use super::schema::{EmptySymbols, FlatCol, INLINE_FLAT, Instruction, Op, ScalarProgram};
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
+use crate::compare::concepts::scalar_vm::interface::{
+    RegisterMachineServicePort, ScalarVmServicePort as _,
 };
 use crate::compare::schema::ScalarCell;
+use crate::compare::types::{AnswerBank, SourceColumns};
 use crate::compare::types::{
-    Comparator, LiteralWord, Membership, Scalar, SourceColumns, SymbolSet,
+    Comparator, LiteralWord, Membership, PredicateOutcome, Scalar, SymbolSet,
 };
 use crate::kernels::concepts::flat_eval::schema::SelectionFilter;
-use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
+
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::service_test::{Calls, ScanRecorder};
+use crate::test_worker::Context;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::types::{CellKind, CellWord, DirectSlice, RowNumber};
+use std::cell::Cell;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 struct SliceCol<'a>(&'a [u64]);
@@ -44,8 +51,89 @@ where
 {
     W::Compiler::from((worker, columns))
 }
-fn never_fallback(_: &Scalar, _: &[RowNumber]) -> Result<ScalarCell, OperatorFault> {
-    panic!("compiled check must not invoke fallback")
+/// Run the production VM with an isolated dictionary.
+pub(crate) struct Native<'a, C>(pub(crate) &'a [SourceColumns<C>]);
+impl<C: ColumnRead> RegisterMachineServicePort for Native<'_, C> {
+    fn execute_program(
+        &mut self,
+        code: &ScalarProgram<'_>,
+        rows: &[RowNumber],
+    ) -> Result<ScalarCell, OperatorFault> {
+        let dictionaries = crate::kernel_fixture::symbols(Off);
+        let dictionary = dictionaries.layer(&FrozenDictionary::default());
+        let mut words = Context {
+            dictionaries,
+            dictionary,
+            rendered: BTreeMap::new(),
+            bytes: vec![],
+        };
+        let worker = crate::run_factory::native_evaluation(&Off);
+        worker.evaluation()(&mut words).row_machine(&mut AnswerBank::default())(self.0)
+            .execute_program(code, rows)
+    }
+}
+pub(crate) struct Unused;
+impl RegisterMachineServicePort for Unused {
+    fn execute_program(
+        &mut self,
+        _code: &ScalarProgram<'_>,
+        _rows: &[RowNumber],
+    ) -> Result<ScalarCell, OperatorFault> {
+        panic!("unexpected bytecode execution")
+    }
+}
+
+/// Instrument successful program invocations at the binding boundary.
+pub(crate) struct CountRuns<'a, E>(pub(crate) &'a Cell<usize>, pub(crate) E);
+impl<E: RegisterMachineServicePort> RegisterMachineServicePort for CountRuns<'_, E> {
+    fn execute_program(
+        &mut self,
+        code: &ScalarProgram<'_>,
+        rows: &[RowNumber],
+    ) -> Result<ScalarCell, OperatorFault> {
+        self.0.set(self.0.get() + 1);
+        self.1.execute_program(code, rows)
+    }
+}
+
+#[test]
+fn file_columns_compile_to_typed_constants() {
+    let term = Scalar::Column(3.into(), 9.into(), CellKind::File);
+    let file = CellWord::from(41_u64);
+    let code = ScalarProgram::from((&term, file));
+    assert!(matches!(
+        &*code,
+        [Instruction { op: Op::Load(ScalarCell(CellKind::File, word)), .. }] if *word == file
+    ));
+}
+
+#[test]
+fn translated_reads_use_the_machine_sources_only_when_reached() {
+    let worker = super::factory::new(Off);
+    let columns = [SourceColumns(vec![SliceCol(&[17]), SliceCol(&[23])])];
+    let compiler = open_compiler(&worker, &columns);
+    let term = Scalar::Column(0.into(), 1.into(), CellKind::Number);
+    let value = compiler.compile_value(&term);
+    let other = [SourceColumns(vec![SliceCol(&[31]), SliceCol(&[43])])];
+    let mut machine = Native(&other);
+    assert_eq!(
+        machine.execute_program(&value, &[0.into()]),
+        Ok(ScalarCell(CellKind::Number, 43.into()))
+    );
+    let absent = [SourceColumns(Vec::<SliceCol<'_>>::new())];
+    let mut missing = Native(&absent);
+    assert_eq!(
+        missing.execute_program(&value, &[0.into()]),
+        Err(OperatorFault::MissingInput)
+    );
+    let skipped = Scalar::And(
+        Box::new(Scalar::Value(CellKind::Flag, 0.into())),
+        Box::new(term),
+    );
+    assert_eq!(
+        missing.execute_program(&compiler.compile_value(&skipped), &[0.into()]),
+        Ok(ScalarCell::from(false))
+    );
 }
 
 #[test]
@@ -53,11 +141,9 @@ fn compiled_checks_cover_equalities_and_nulls() {
     let worker = super::factory::new(Off);
     let left_vals = [10_u64, 20, u64::MAX, (-5_i64).cast_unsigned()];
     let right_vals = [10_u64, 30, u64::MAX, 5];
-    let columns = [SourceColumns(vec![
-        SliceCol(&left_vals),
-        SliceCol(&right_vals),
-    ])];
-    let compiler = open_compiler(&worker, &columns);
+    let columns = [SliceCol(&left_vals), SliceCol(&right_vals)];
+    let col_slices = [SourceColumns(Vec::from(columns))];
+    let compiler = open_compiler(&worker, &col_slices);
 
     let col_eq_col = Scalar::Compare(
         Comparator::Equal,
@@ -80,66 +166,75 @@ fn compiled_checks_cover_equalities_and_nulls() {
         Box::new(Scalar::Value(CellKind::Symbol, 20.into())),
     );
 
-    let checks_col_eq = compiler.compile_checks(&[&col_eq_col], EmptySymbols::None);
+    let checks_col_eq = compiler.compile_checks(&[&col_eq_col]);
     assert_eq!(
-        compiler.predicate()(&checks_col_eq, &mut never_fallback)
-            .evaluate(&[0.into()])
+        Native(&col_slices)
+            .execute_program(&checks_col_eq, &[0.into()])
+            .map(PredicateOutcome::from)
             .expect("row 0"),
-        FlatVerdict::Holds
+        PredicateOutcome::Holds
     );
     assert_eq!(
-        compiler.predicate()(&checks_col_eq, &mut never_fallback)
-            .evaluate(&[2.into()])
+        Native(&col_slices)
+            .execute_program(&checks_col_eq, &[2.into()])
+            .map(PredicateOutcome::from)
             .expect("null"),
-        FlatVerdict::Fails
+        PredicateOutcome::Fails
     );
 
-    let checks_col_ne = compiler.compile_checks(&[&col_ne_col], EmptySymbols::None);
+    let checks_col_ne = compiler.compile_checks(&[&col_ne_col]);
     assert_eq!(
-        compiler.predicate()(&checks_col_ne, &mut never_fallback)
-            .evaluate(&[0.into()])
+        Native(&col_slices)
+            .execute_program(&checks_col_ne, &[0.into()])
+            .map(PredicateOutcome::from)
             .expect("row 0"),
-        FlatVerdict::Fails
+        PredicateOutcome::Fails
     );
     assert_eq!(
-        compiler.predicate()(&checks_col_ne, &mut never_fallback)
-            .evaluate(&[1.into()])
+        Native(&col_slices)
+            .execute_program(&checks_col_ne, &[1.into()])
+            .map(PredicateOutcome::from)
             .expect("row 1"),
-        FlatVerdict::Holds
+        PredicateOutcome::Holds
     );
     assert_eq!(
-        compiler.predicate()(&checks_col_ne, &mut never_fallback)
-            .evaluate(&[2.into()])
+        Native(&col_slices)
+            .execute_program(&checks_col_ne, &[2.into()])
+            .map(PredicateOutcome::from)
             .expect("null"),
-        FlatVerdict::Holds
+        PredicateOutcome::Holds
     );
 
-    let checks_lit_eq = compiler.compile_checks(&[&eq_literal], EmptySymbols::None);
+    let checks_lit_eq = compiler.compile_checks(&[&eq_literal]);
     assert_eq!(
-        compiler.predicate()(&checks_lit_eq, &mut never_fallback)
-            .evaluate(&[1.into()])
+        Native(&col_slices)
+            .execute_program(&checks_lit_eq, &[1.into()])
+            .map(PredicateOutcome::from)
             .expect("row 1"),
-        FlatVerdict::Holds
+        PredicateOutcome::Holds
     );
     assert_eq!(
-        compiler.predicate()(&checks_lit_eq, &mut never_fallback)
-            .evaluate(&[2.into()])
+        Native(&col_slices)
+            .execute_program(&checks_lit_eq, &[2.into()])
+            .map(PredicateOutcome::from)
             .expect("null"),
-        FlatVerdict::Fails
+        PredicateOutcome::Fails
     );
 
-    let checks_lit_ne = compiler.compile_checks(&[&ne_literal], EmptySymbols::None);
+    let checks_lit_ne = compiler.compile_checks(&[&ne_literal]);
     assert_eq!(
-        compiler.predicate()(&checks_lit_ne, &mut never_fallback)
-            .evaluate(&[0.into()])
+        Native(&col_slices)
+            .execute_program(&checks_lit_ne, &[0.into()])
+            .map(PredicateOutcome::from)
             .expect("row 0"),
-        FlatVerdict::Holds
+        PredicateOutcome::Holds
     );
     assert_eq!(
-        compiler.predicate()(&checks_lit_ne, &mut never_fallback)
-            .evaluate(&[2.into()])
+        Native(&col_slices)
+            .execute_program(&checks_lit_ne, &[2.into()])
+            .map(PredicateOutcome::from)
             .expect("null"),
-        FlatVerdict::Fails
+        PredicateOutcome::Fails
     );
 }
 
@@ -147,8 +242,9 @@ fn compiled_checks_cover_equalities_and_nulls() {
 fn compiled_checks_cover_member_sets() {
     let worker = super::factory::new(Off);
     let left_vals = [10_u64, 20, u64::MAX, 30];
-    let columns = [SourceColumns(vec![SliceCol(&left_vals)])];
-    let compiler = open_compiler(&worker, &columns);
+    let columns = [SliceCol(&left_vals)];
+    let col_slices = [SourceColumns(Vec::from(columns))];
+    let compiler = open_compiler(&worker, &col_slices);
     let set = [10, 20].into_iter().map(LiteralWord).collect::<SymbolSet>();
     let in_set = Scalar::MemberSet(
         Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
@@ -170,40 +266,32 @@ fn compiled_checks_cover_member_sets() {
     );
 
     assert_eq!(
-        compiler.predicate()(
-            &compiler.compile_checks(&[&in_set], EmptySymbols::None),
-            &mut never_fallback
-        )
-        .evaluate(&[0.into()])
-        .expect("in row 0"),
-        FlatVerdict::Holds
+        Native(&col_slices)
+            .execute_program(&compiler.compile_checks(&[&in_set]), &[0.into()])
+            .map(PredicateOutcome::from)
+            .expect("in row 0"),
+        PredicateOutcome::Holds
     );
     assert_eq!(
-        compiler.predicate()(
-            &compiler.compile_checks(&[&not_in_set], EmptySymbols::None),
-            &mut never_fallback
-        )
-        .evaluate(&[2.into()])
-        .expect("not in null"),
-        FlatVerdict::Holds
+        Native(&col_slices)
+            .execute_program(&compiler.compile_checks(&[&not_in_set]), &[2.into()])
+            .map(PredicateOutcome::from)
+            .expect("not in null"),
+        PredicateOutcome::Holds
     );
     assert_eq!(
-        compiler.predicate()(
-            &compiler.compile_checks(&[&not_eq_set], EmptySymbols::None),
-            &mut never_fallback
-        )
-        .evaluate(&[2.into()])
-        .expect("not eq null"),
-        FlatVerdict::Fails
+        Native(&col_slices)
+            .execute_program(&compiler.compile_checks(&[&not_eq_set]), &[2.into()])
+            .map(PredicateOutcome::from)
+            .expect("not eq null"),
+        PredicateOutcome::Fails
     );
     assert_eq!(
-        compiler.predicate()(
-            &compiler.compile_checks(&[&not_eq_set], EmptySymbols::None),
-            &mut never_fallback
-        )
-        .evaluate(&[3.into()])
-        .expect("not eq present"),
-        FlatVerdict::Holds
+        Native(&col_slices)
+            .execute_program(&compiler.compile_checks(&[&not_eq_set]), &[3.into()])
+            .map(PredicateOutcome::from)
+            .expect("not eq present"),
+        PredicateOutcome::Holds
     );
 }
 
@@ -212,29 +300,27 @@ fn compiled_checks_cover_orderings_and_constants() {
     let worker = super::factory::new(Off);
     let left_vals = [10_u64, 20, u64::MAX, (-5_i64).cast_unsigned()];
     let right_vals = [10_u64, 30, u64::MAX, 5];
-    let columns = [SourceColumns(vec![
-        SliceCol(&left_vals),
-        SliceCol(&right_vals),
-    ])];
-    let compiler = open_compiler(&worker, &columns);
+    let columns = [SliceCol(&left_vals), SliceCol(&right_vals)];
+    let col_slices = [SourceColumns(Vec::from(columns))];
+    let compiler = open_compiler(&worker, &col_slices);
 
     let always_true = Scalar::Value(CellKind::Flag, 1.into());
     let always_false = Scalar::Value(CellKind::Flag, 0.into());
-    assert!(
-        compiler
-            .compile_checks(&[&always_true], EmptySymbols::None)
-            .is_empty()
-    );
-    let false_checks = compiler.compile_checks(&[&always_false], EmptySymbols::None);
+    assert!(compiler.compile_checks(&[&always_true]).is_empty());
+    let false_checks = compiler.compile_checks(&[&always_false]);
     assert!(matches!(
-        false_checks.as_slice(),
-        [FlatCheck(Check::AlwaysFails)]
+        &*false_checks,
+        [Instruction {
+            op: Op::Load(_),
+            ..
+        }]
     ));
     assert_eq!(
-        compiler.predicate()(&false_checks, &mut never_fallback)
-            .evaluate(&[0.into()])
+        Native(&col_slices)
+            .execute_program(&false_checks, &[0.into()])
+            .map(PredicateOutcome::from)
             .expect("false"),
-        FlatVerdict::Fails
+        PredicateOutcome::Fails
     );
 
     let signed_lt = Scalar::Compare(
@@ -253,38 +339,43 @@ fn compiled_checks_cover_orderings_and_constants() {
         Box::new(Scalar::Value(CellKind::Node, 25.into())),
     );
 
-    let checks_signed = compiler.compile_checks(&[&signed_lt, &signed_neg], EmptySymbols::None);
+    let checks_signed = compiler.compile_checks(&[&signed_lt, &signed_neg]);
     assert_eq!(
-        compiler.predicate()(&checks_signed, &mut never_fallback)
-            .evaluate(&[3.into()])
+        Native(&col_slices)
+            .execute_program(&checks_signed, &[3.into()])
+            .map(PredicateOutcome::from)
             .expect("neg"),
-        FlatVerdict::Holds
+        PredicateOutcome::Holds
     );
     assert_eq!(
-        compiler.predicate()(&checks_signed, &mut never_fallback)
-            .evaluate(&[0.into()])
+        Native(&col_slices)
+            .execute_program(&checks_signed, &[0.into()])
+            .map(PredicateOutcome::from)
             .expect("pos"),
-        FlatVerdict::Fails
+        PredicateOutcome::Fails
     );
 
-    let checks_unsigned = compiler.compile_checks(&[&unsigned_gt], EmptySymbols::None);
+    let checks_unsigned = compiler.compile_checks(&[&unsigned_gt]);
     assert_eq!(
-        compiler.predicate()(&checks_unsigned, &mut never_fallback)
-            .evaluate(&[1.into()])
+        Native(&col_slices)
+            .execute_program(&checks_unsigned, &[1.into()])
+            .map(PredicateOutcome::from)
             .expect("gt"),
-        FlatVerdict::Holds
+        PredicateOutcome::Holds
     );
     assert_eq!(
-        compiler.predicate()(&checks_unsigned, &mut never_fallback)
-            .evaluate(&[0.into()])
+        Native(&col_slices)
+            .execute_program(&checks_unsigned, &[0.into()])
+            .map(PredicateOutcome::from)
             .expect("not gt"),
-        FlatVerdict::Fails
+        PredicateOutcome::Fails
     );
 }
 
 #[test]
 fn compiled_projections_preserve_values_and_propagate_faults() {
-    let columns = [SourceColumns(vec![SliceCol(&[10, 20])])];
+    let col = [SliceCol(&[10, 20])];
+    let columns = [SourceColumns(Vec::from(col))];
     let proj_exprs = vec![
         Scalar::Column(0.into(), 0.into(), CellKind::Node),
         Scalar::Value(CellKind::Number, 42.into()),
@@ -292,38 +383,43 @@ fn compiled_projections_preserve_values_and_propagate_faults() {
     let kit = Recorder::default();
     let recorded = super::factory::new(kit.clone());
     let kernels = open_compiler(&recorded, &columns);
-    let projs = kernels.compile_projections(&proj_exprs);
-    assert!(matches!(projs[0].0, FlatProjection::Column { .. }));
-    assert!(matches!(projs[1].0, FlatProjection::Value(_)));
+    let projs_buf = kernels.compile_projections(&proj_exprs);
+    let projs = &*projs_buf;
+    assert!(projs.len() > 1_usize);
+    assert!(matches!(projs[0][0].op, Op::Read(..)));
+    assert!(matches!(projs[1][0].op, Op::Load(_)));
     assert_eq!(
         u64::from(
-            kernels.projection()(&projs[0], &mut never_fallback)
-                .evaluate(&[1.into()])
+            Native(&columns)
+                .execute_program(&projs[0], &[1.into()])
+                .map(|cell| cell.1)
                 .expect("col")
         ),
         20
     );
     assert_eq!(
         u64::from(
-            kernels.projection()(&projs[1], &mut never_fallback)
-                .evaluate(&[1.into()])
+            Native(&columns)
+                .execute_program(&projs[1], &[1.into()])
+                .map(|cell| cell.1)
                 .expect("val")
         ),
         42
     );
     assert_eq!(
-        kernels.projection()(&projs[0], &mut never_fallback).evaluate(&[]),
+        Native(&columns)
+            .execute_program(&projs[0], &[])
+            .map(|cell| cell.1),
         Err(OperatorFault::MissingInput)
     );
-    let fallback = [Scalar::Column(4.into(), 0.into(), CellKind::Node)];
-    let invalid = kernels.compile_projections(&fallback);
-    assert!(matches!(invalid[0].0, FlatProjection::Fallback(_)));
+    let machine = [Scalar::Column(4.into(), 0.into(), CellKind::Node)];
+    let invalid = kernels.compile_projections(&machine);
+    assert!(matches!(invalid[0][0].op, Op::Missing));
     assert_eq!(
-        kernels.projection()(&invalid[0], &mut |_: &Scalar, _: &[RowNumber]| Err(
-            OperatorFault::WrongBinding
-        ))
-        .evaluate(&[0.into()]),
-        Err(OperatorFault::WrongBinding)
+        Native(&columns)
+            .execute_program(&invalid[0], &[0.into()])
+            .map(|cell| cell.1),
+        Err(OperatorFault::MissingInput)
     );
     let snapshot = kit.snapshot().expect("projections closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::flat_eval::service::compile_projections"];
@@ -343,194 +439,69 @@ impl ColumnRead for DirectCol<'_> {
     }
 }
 
-/// Expected instructions for the first input, including the exact expression
-/// loaned to the fallback.
-#[derive(Debug)]
-enum ExpectedCheck<'a> {
-    Equals(&'a [CellWord], CellWord),
-    Fallback(&'a Scalar),
-    Reject,
-}
-
-impl PartialEq<ExpectedCheck<'_>> for FlatCheck<'_, DirectCol<'_>> {
-    fn eq(&self, other: &ExpectedCheck<'_>) -> bool {
-        match (&self.0, other) {
-            (
-                Check::EqCK {
-                    src,
-                    col: FlatCol::Slice(words),
-                    val,
-                },
-                ExpectedCheck::Equals(expected, key),
-            ) => usize::from(*src) == 0 && words == expected && val == key,
-            (Check::Fallback(term), ExpectedCheck::Fallback(expected)) => {
-                std::ptr::eq(*term, *expected)
-            }
-            (Check::AlwaysFails, ExpectedCheck::Reject) => true,
-            _ => false,
-        }
-    }
-}
-
-/// Expected source words, constants and expression loans in output order.
-#[derive(Debug)]
-enum ExpectedProjection<'a> {
-    FirstColumn(&'a [CellWord]),
-    Literal(CellWord),
-    Fallback(&'a Scalar),
-}
-
-impl PartialEq<ExpectedProjection<'_>> for FlatProj<'_, DirectCol<'_>> {
-    fn eq(&self, other: &ExpectedProjection<'_>) -> bool {
-        match (&self.0, other) {
-            (
-                FlatProjection::Column {
-                    src,
-                    col: FlatCol::Slice(words),
-                },
-                ExpectedProjection::FirstColumn(expected),
-            ) => usize::from(*src) == 0 && words == expected,
-            (FlatProjection::Fallback(term), ExpectedProjection::Fallback(expected)) => {
-                std::ptr::eq(*term, *expected)
-            }
-            (FlatProjection::Value(word), ExpectedProjection::Literal(expected)) => {
-                word == expected
-            }
-            _ => false,
-        }
-    }
-}
-
 #[test]
-fn the_scan_uses_direct_columns_and_the_selected_fallback() {
-    let events = Recorder::default();
+fn bucket_elision_preserves_the_compiler_loan_and_borrowed_slice() {
     check(&super::factory::new(ScanRecorder {
         scope: "flat compiler",
-        events: events.clone(),
+        events: Recorder::default(),
     }));
-    assert_eq!(
-        events,
-        Calls(
-            "ryo_operators::kernels::concepts::flat_eval::service::compile_projections",
-            4
-        )
-    );
 }
 
-/// Candidate selection and its remaining checks must agree on bucketing.
-#[derive(Debug)]
-struct ExpectedPlan<'a> {
-    candidates: Candidates,
-    checks: &'a [ExpectedCheck<'a>],
-}
-impl PartialEq<ExpectedPlan<'_>> for SelectScanPlan<'_, DirectCol<'_>> {
-    fn eq(&self, other: &ExpectedPlan<'_>) -> bool {
-        self.candidates == &other.candidates && self.checks.as_slice() == other.checks
-    }
-}
-
-fn check<W>(service: &W)
+fn check<W>(worker: &W)
 where
     W: FlatEvalServicePort<Kit = ScanRecorder>,
 {
-    assert_eq!(service.observer().scope, "flat compiler");
-    let source = [10_u64, 20, 10].map(CellWord::from);
-    let columns = &[SourceColumns(vec![DirectCol(&source)])][..];
-    let selection = selection();
-    let one = 1_usize.into();
-    let full = SelectionFilter::from((&selection, one, None, EmptySymbols::None)).0;
-    let bucketed = SelectionFilter::from((&selection, one, Some(0.into()), EmptySymbols::None)).0;
-    let symbols = [10_u64, 20, 10].map(CellWord::from);
-    let equality = [ExpectedCheck::Equals(&symbols, 10.into())];
-    let direct = ExpectedPlan {
-        candidates: Candidates::Literal {
-            column: 0.into(),
-            key: 10.into(),
-        },
-        checks: &equality,
-    };
-    let bucket = ExpectedPlan {
-        candidates: Candidates::All,
-        checks: &[],
-    };
-    assert_eq!(
-        W::Compiler::from((service, columns)).plan_select_scan(full),
-        direct
+    assert_eq!(worker.observer().scope, "flat compiler");
+    let words = [10_u64, 20].map(CellWord::from);
+    let cols = [DirectCol(&words)];
+    let columns = [SourceColumns(Vec::from(cols))];
+    let compiler = W::Compiler::from((worker, columns.as_slice()));
+    let select = selection();
+    let bucket = compiler.plan_select_scan(
+        SelectionFilter::from((&select, 1_usize.into(), Some(0.into()), EmptySymbols::None)).0,
     );
-    assert_eq!(
-        W::Compiler::from((service, columns)).plan_select_scan(bucketed),
-        bucket
+    assert!(matches!(bucket.candidates, Candidates::All));
+    assert!(bucket.checks.is_empty());
+    let full = compiler.plan_select_scan(
+        SelectionFilter::from((&select, 1_usize.into(), None, EmptySymbols::None)).0,
     );
-    let yes = Scalar::Value(CellKind::Flag, 1.into());
-    let no = Scalar::Value(CellKind::Flag, 0.into());
-    let rejects = [ExpectedCheck::Reject];
-    assert_eq!(
-        W::Compiler::from((service, columns))
-            .compile_checks(&[&yes, &no], EmptySymbols::None)
-            .as_slice(),
-        rejects
-    );
-    assert_eq!(
-        W::Compiler::from((service, columns))
-            .compile_checks(&[&selection.condition, &yes], EmptySymbols::None)
-            .as_slice(),
-        equality
-    );
-    let outputs = [
-        ExpectedProjection::FirstColumn(&symbols),
-        ExpectedProjection::Fallback(&selection.values[1]),
-    ];
-    assert_eq!(
-        W::Compiler::from((service, columns))
-            .compile_projections(&selection.values)
-            .as_slice(),
-        outputs
-    );
-    let values = [Scalar::Value(CellKind::Number, 43.into())];
-    let constant = [ExpectedProjection::Literal(43.into())];
-    assert_eq!(
-        W::Compiler::from((service, columns))
-            .compile_projections(&values)
-            .as_slice(),
-        constant
-    );
-    check_compiler(&W::Compiler::from((service, columns)));
-}
-
-#[test]
-fn the_plan_checks_and_projections_borrow_the_original_column() {
-    let worker = super::factory::new(Off);
-    let symbols = [10_u64, 20, 10].map(CellWord::from);
-    let columns = [SourceColumns(vec![DirectCol(&symbols)])];
-    let service = open_compiler(&worker, &columns);
-    let selection = selection();
-    let plan = service.plan_select_scan(
-        SelectionFilter::from((&selection, 1_usize.into(), None, EmptySymbols::None)).0,
-    );
-    let checks = service.compile_checks(&[&selection.condition], EmptySymbols::None);
-    let projections = service.compile_projections(&selection.values);
-    for compiled in [plan.checks.as_slice(), checks.as_slice()] {
-        let [
-            FlatCheck(Check::EqCK {
-                col: FlatCol::Slice(words),
-                ..
-            }),
-        ] = compiled
-        else {
-            panic!("expected a direct equality check")
-        };
-        assert!(std::ptr::eq(words.as_ptr(), symbols.as_ptr()));
-        assert_eq!(words.len(), symbols.len());
+    assert_eq!(full.candidates, &select.candidates);
+    let value = compiler.compile_value(&select.values[0]);
+    let checks = compiler.compile_checks(&[&select.condition]);
+    for (row, expected) in [(0, true), (1, false)] {
+        let rows = [RowNumber::from(row)];
+        for program in [&checks, &full.checks] {
+            assert_eq!(
+                Native(&columns).execute_program(program, &rows),
+                Ok(ScalarCell::from(expected))
+            );
+        }
     }
-    let FlatProjection::Column {
-        col: FlatCol::Slice(words),
-        ..
-    } = &projections[0].0
-    else {
-        panic!("expected a direct projection")
-    };
-    assert!(std::ptr::eq(words.as_ptr(), symbols.as_ptr()));
-    assert_eq!(words.len(), symbols.len());
+    assert_eq!(
+        Native(&columns).execute_program(&value, &[1.into()]),
+        Ok(ScalarCell(CellKind::Symbol, 20.into()))
+    );
+    let projs = compiler.compile_projections(&select.values);
+    assert_eq!(projs.len(), 2);
+    for instr in [&full.checks[0], &projs[0][0]] {
+        let Op::Read(_, FlatCol::Slice(slice), _) = instr.op else {
+            panic!("expected direct column")
+        };
+        assert!(std::ptr::eq(slice, words.as_slice()));
+    }
+    assert_eq!(
+        Native(&columns)
+            .execute_program(&projs[1], &[0.into()])
+            .map(|cell| cell.1),
+        Err(OperatorFault::MissingInput)
+    );
+    assert_eq!(
+        worker.observer().events,
+        Calls(
+            "ryo_operators::kernels::concepts::flat_eval::service::compile_projections",
+            1
+        )
+    );
 }
 
 fn selection() -> Selection {
@@ -554,81 +525,15 @@ fn selection() -> Selection {
     }
 }
 
-fn check_compiler<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>) {
-    let selection = selection();
-    let one = 1_usize.into();
-    let full = SelectionFilter::from((&selection, one, None, EmptySymbols::None)).0;
-    let bucketed = SelectionFilter::from((&selection, one, Some(0.into()), EmptySymbols::None)).0;
-    let symbols = [10_u64, 20, 10].map(CellWord::from);
-    let direct = service.plan_select_scan(full);
-    let bucket = service.plan_select_scan(bucketed);
-    let residual = Scalar::Column(0.into(), 0.into(), CellKind::Flag);
-    let expected = [
-        ExpectedCheck::Equals(&symbols, 10.into()),
-        ExpectedCheck::Fallback(&residual),
-    ];
-    let checks = service.compile_checks(&[&selection.condition, &residual], EmptySymbols::None);
-    assert_eq!(checks.as_slice(), expected);
-    let mut calls = Vec::new();
-    let mut fallback = |term: &Scalar, rows: &[RowNumber]| {
-        calls.push(u32::from(rows[0]));
-        if matches!(term, Scalar::Column(_, _, CellKind::Number)) {
-            Ok(ScalarCell(CellKind::Number, 92.into()))
-        } else if matches!(term, Scalar::Column(_, _, CellKind::Flag)) {
-            Ok(ScalarCell(CellKind::Flag, 1.into()))
-        } else {
-            Err(OperatorFault::WrongBinding)
-        }
-    };
-    assert_eq!(
-        service.predicate()(&bucket.checks, &mut fallback).evaluate(&[]),
-        Ok(FlatVerdict::Holds)
-    );
-    assert_eq!(
-        service.predicate()(&direct.checks, &mut fallback).evaluate(&[]),
-        Err(OperatorFault::MissingInput)
-    );
-    {
-        let mut gate = service.predicate()(&checks, &mut fallback);
-        assert_eq!(gate.evaluate(&[1.into()]), Ok(FlatVerdict::Fails));
-        assert_eq!(gate.evaluate(&[2.into()]), Ok(FlatVerdict::Holds));
-        assert_eq!(gate.evaluate(&[]), Err(OperatorFault::MissingInput));
-    }
-    let projs = service.compile_projections(&selection.values);
-    {
-        let mut read = service.projection()(&projs[0], &mut fallback);
-        assert_eq!(read.evaluate(&[1.into()]), Ok(20.into()));
-        assert_eq!(read.evaluate(&[99.into()]), Ok(u64::MAX.into()));
-    }
-    assert_eq!(
-        service.projection()(&projs[1], &mut fallback).evaluate(&[0.into()]),
-        Ok(92.into())
-    );
-    assert_eq!(
-        service.projection()(&projs[0], &mut fallback).evaluate(&[]),
-        Err(OperatorFault::MissingInput)
-    );
-    let unknown = [Scalar::Column(4.into(), 0.into(), CellKind::Symbol)];
-    let rejected = service.compile_checks(&[&unknown[0]], EmptySymbols::None);
-    let missing = service.compile_projections(&unknown);
-    assert_eq!(
-        service.predicate()(&rejected, &mut fallback).evaluate(&[1.into()]),
-        Err(OperatorFault::WrongBinding)
-    );
-    assert_eq!(
-        service.projection()(&missing[0], &mut fallback).evaluate(&[2.into()]),
-        Err(OperatorFault::WrongBinding)
-    );
-    assert_eq!(calls, [2, 0, 1, 2]);
-}
-
 #[test]
 fn bucket_exemption_does_not_cross_inputs_or_columns() {
     let left = [10_u64, 20].map(CellWord::from);
     let right = [20_u64, 30].map(CellWord::from);
+    let left_col = [DirectCol(&left)];
+    let right_col = [DirectCol(&right)];
     let columns = [
-        SourceColumns(vec![DirectCol(&left)]),
-        SourceColumns(vec![DirectCol(&right)]),
+        SourceColumns(Vec::from(left_col)),
+        SourceColumns(Vec::from(right_col)),
     ];
     let worker = super::factory::new(Off);
     let compiler = open_compiler(&worker, &columns);
@@ -650,19 +555,20 @@ fn bucket_exemption_does_not_cross_inputs_or_columns() {
                 key: 10.into()
             }
         );
+
+        let mut machine = Native(&columns);
+
         assert_eq!(
-            plan.checks.as_slice(),
-            [ExpectedCheck::Equals(&left, 10.into())]
+            machine
+                .execute_program(&plan.checks, &[0.into(), 1.into()])
+                .map(PredicateOutcome::from),
+            Ok(PredicateOutcome::Holds)
         );
-        let mut fallback = never_fallback;
-        let mut predicate = compiler.predicate()(&plan.checks, &mut fallback);
         assert_eq!(
-            predicate.evaluate(&[0.into(), 1.into()]),
-            Ok(FlatVerdict::Holds)
-        );
-        assert_eq!(
-            predicate.evaluate(&[1.into(), 0.into()]),
-            Ok(FlatVerdict::Fails)
+            machine
+                .execute_program(&plan.checks, &[1.into(), 0.into()])
+                .map(PredicateOutcome::from),
+            Ok(PredicateOutcome::Fails)
         );
     }
     let condition = Scalar::Compare(
@@ -670,26 +576,205 @@ fn bucket_exemption_does_not_cross_inputs_or_columns() {
         Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
         Box::new(Scalar::Column(1.into(), 0.into(), CellKind::Symbol)),
     );
-    let checks = compiler.compile_checks(&[&condition], EmptySymbols::None);
+    let checks = compiler.compile_checks(&[&condition]);
     let values = [Scalar::Column(1.into(), 0.into(), CellKind::Symbol)];
     let projections = compiler.compile_projections(&values);
-    let mut check_fallback = never_fallback;
-    let mut value_fallback = never_fallback;
-    let mut predicate = compiler.predicate()(&checks, &mut check_fallback);
-    let mut read = compiler.projection()(&projections[0], &mut value_fallback);
+    let mut check_machine = Native(&columns);
+    let mut value_machine = Native(&columns);
+
     assert_eq!(
-        predicate.evaluate(&[1.into(), 0.into()]),
-        Ok(FlatVerdict::Holds)
+        check_machine
+            .execute_program(&checks, &[1.into(), 0.into()])
+            .map(PredicateOutcome::from),
+        Ok(PredicateOutcome::Holds)
     );
     assert_eq!(
-        predicate.evaluate(&[0.into(), 0.into()]),
-        Ok(FlatVerdict::Fails)
+        check_machine
+            .execute_program(&checks, &[0.into(), 0.into()])
+            .map(PredicateOutcome::from),
+        Ok(PredicateOutcome::Fails)
     );
-    assert_eq!(read.evaluate(&[0.into(), 1.into()]), Ok(30.into()));
-    assert_eq!(read.evaluate(&[1.into(), 0.into()]), Ok(20.into()));
     assert_eq!(
-        predicate.evaluate(&[1.into()]),
+        value_machine
+            .execute_program(&projections[0], &[0.into(), 1.into()])
+            .map(|cell| cell.1),
+        Ok(30.into())
+    );
+    assert_eq!(
+        value_machine
+            .execute_program(&projections[0], &[1.into(), 0.into()])
+            .map(|cell| cell.1),
+        Ok(20.into())
+    );
+    assert_eq!(
+        check_machine
+            .execute_program(&checks, &[1.into()])
+            .map(PredicateOutcome::from),
         Err(OperatorFault::MissingInput)
     );
-    assert_eq!(read.evaluate(&[1.into()]), Err(OperatorFault::MissingInput));
+    assert_eq!(
+        value_machine
+            .execute_program(&projections[0], &[1.into()])
+            .map(|cell| cell.1),
+        Err(OperatorFault::MissingInput)
+    );
+}
+
+#[test]
+fn wide_predicates_spill_and_retain_projection_order() {
+    let wide_width = INLINE_FLAT + 2_usize;
+    let words = (100_u64..).take(wide_width).collect::<Vec<_>>();
+    let slices = [SourceColumns(
+        words
+            .iter()
+            .map(|word| SliceCol(std::slice::from_ref(word)))
+            .collect(),
+    )];
+    let pred_count = wide_width;
+    let mut condition = Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Number)),
+        Box::new(Scalar::Value(CellKind::Number, 100_u64.into())),
+    );
+    for col in 1_u32..u32::try_from(pred_count).expect("fits u32") {
+        let next = Scalar::Compare(
+            Comparator::Equal,
+            Box::new(Scalar::Column(0.into(), col.into(), CellKind::Number)),
+            Box::new(Scalar::Value(
+                CellKind::Number,
+                (100_u64 + u64::from(col)).into(),
+            )),
+        );
+        condition = Scalar::And(Box::new(condition), Box::new(next));
+    }
+    let values: Vec<Scalar> = (0_u32..u32::try_from(wide_width).expect("fits u32"))
+        .map(|col| Scalar::Column(0.into(), col.into(), CellKind::Number))
+        .collect();
+    let worker = super::factory::new(Off);
+    let compiler = open_compiler(&worker, &slices);
+    let bound_checks = compiler.compile_checks(&[&condition]);
+    assert!(bound_checks.len() > INLINE_FLAT);
+    let mut machine = Native(&slices);
+    assert_eq!(
+        machine
+            .execute_program(&bound_checks, &[0.into()])
+            .map(PredicateOutcome::from),
+        Ok(PredicateOutcome::Holds)
+    );
+    let bound_projs = compiler.compile_projections(&values);
+    assert_eq!(bound_projs.len(), wide_width);
+    assert_eq!(
+        machine
+            .execute_program(&bound_projs[9], &[0.into()])
+            .map(|cell| cell.1),
+        Ok(109_u64.into())
+    );
+}
+
+#[test]
+fn compiled_branch_bytecode_handles_or_not_flag_null_and_member() {
+    let worker = super::factory::new(Off);
+    let syms = [10_u64, 20, 30, u64::MAX];
+    let flags = [0_u64, 1, 1, 1];
+    let columns = [SliceCol(&syms), SliceCol(&flags)];
+    let slices = [SourceColumns(Vec::from(columns))];
+    let compiler = open_compiler(&worker, &slices);
+
+    // (col0 == 10 OR col0 == 20) AND NOT (col1 == 0)
+    let expr = Scalar::And(
+        Box::new(Scalar::Or(
+            Box::new(Scalar::Compare(
+                Comparator::Equal,
+                Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
+                Box::new(Scalar::Value(CellKind::Symbol, 10.into())),
+            )),
+            Box::new(Scalar::Compare(
+                Comparator::Equal,
+                Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
+                Box::new(Scalar::Value(CellKind::Symbol, 20.into())),
+            )),
+        )),
+        Box::new(Scalar::Not(Box::new(Scalar::Compare(
+            Comparator::Equal,
+            Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Flag)),
+            Box::new(Scalar::Value(CellKind::Flag, 0.into())),
+        )))),
+    );
+    let checks = compiler.compile_checks(&[&expr]);
+    let mut fb1 = Native(&slices);
+
+    assert_eq!(
+        fb1.execute_program(&checks, &[0.into()])
+            .map(PredicateOutcome::from),
+        Ok(PredicateOutcome::Fails)
+    ); // 10, flag=0 -> fails NOT
+    assert_eq!(
+        fb1.execute_program(&checks, &[1.into()])
+            .map(PredicateOutcome::from),
+        Ok(PredicateOutcome::Holds)
+    ); // 20, flag=1 -> holds
+    assert_eq!(
+        fb1.execute_program(&checks, &[2.into()])
+            .map(PredicateOutcome::from),
+        Ok(PredicateOutcome::Fails)
+    ); // 30, flag=1 -> fails OR
+    assert_eq!(
+        fb1.execute_program(&checks, &[3.into()])
+            .map(PredicateOutcome::from),
+        Ok(PredicateOutcome::Fails)
+    ); // null, flag=1 -> fails OR
+
+    // Bare Flag column + Member Outside (admits null!)
+    let flag_pred = Scalar::Column(0.into(), 1.into(), CellKind::Flag);
+    let member_outside = Scalar::Member(
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Number)),
+        vec![
+            Scalar::Value(CellKind::Number, 10.into()),
+            Scalar::Value(CellKind::Number, 20.into()),
+        ],
+        Membership::Outside,
+    );
+    let checks2 = compiler.compile_checks(&[&flag_pred, &member_outside]);
+    let mut fb2 = Native(&slices);
+
+    assert_eq!(
+        fb2.execute_program(&checks2, &[0.into()])
+            .map(PredicateOutcome::from),
+        Ok(PredicateOutcome::Fails)
+    ); // flag=0
+    assert_eq!(
+        fb2.execute_program(&checks2, &[1.into()])
+            .map(PredicateOutcome::from),
+        Ok(PredicateOutcome::Fails)
+    ); // 20 in excluded set
+    assert_eq!(
+        fb2.execute_program(&checks2, &[2.into()])
+            .map(PredicateOutcome::from),
+        Ok(PredicateOutcome::Holds)
+    ); // flag=1, 30 outside
+    assert_eq!(
+        fb2.execute_program(&checks2, &[3.into()])
+            .map(PredicateOutcome::from),
+        Ok(PredicateOutcome::Holds)
+    ); // flag=1, null outside
+
+    // Null literal compare always fails
+    let cmp_null = Scalar::Compare(
+        Comparator::NotEqual,
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Number)),
+        Box::new(Scalar::Value(CellKind::Number, u64::MAX.into())),
+    );
+    let checks3 = compiler.compile_checks(&[&cmp_null]);
+    let mut fb3 = Native(&slices);
+
+    assert_eq!(
+        fb3.execute_program(&checks3, &[0.into()])
+            .map(PredicateOutcome::from),
+        Ok(PredicateOutcome::Fails)
+    );
+    assert_eq!(
+        fb3.execute_program(&checks3, &[3.into()])
+            .map(PredicateOutcome::from),
+        Ok(PredicateOutcome::Fails)
+    );
 }

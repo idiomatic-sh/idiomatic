@@ -68,3 +68,7 @@ pub(crate) const POINT_WALK_RECOGNIZE: &str = "typescript.walk.recognize";
 
 /// Measurement count name for tree elements written.
 pub(crate) const COUNT_ELEMENTS: &str = "elements";
+
+/// A direct caller opened an analysis-dependent view on a syntax-only walk.
+pub(crate) const ANALYSIS_UNREQUESTED: &str =
+    "The walk did not request analysis for this relation.";

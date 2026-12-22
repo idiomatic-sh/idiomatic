@@ -6,11 +6,12 @@ use instrumentation::Off;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
+use ryo_table::table::types::ByteSpan;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::{
-    DiagnosticMetadata, DiagnosticPhase, EmbeddedMapping, EmbeddedText, SyntaxAcceptance,
-    TreeImpact,
+    DiagnosticMetadata, DiagnosticPhase, EmbeddedMapping, EmbeddedText, Presence, SpanValidity,
+    SyntaxAcceptance, TokenDemand, TokenProjection, TokenState, TokenText, TreeImpact,
 };
 use ryo_tree::tree_reports::interface::TreeReportsServicePort as _;
 use ryo_tree::trees::interface::TreesServicePort;
@@ -75,13 +76,47 @@ pub(crate) fn token_tree(size: u32) -> impl TreeReadServicePort {
 }
 /// Build a single-root file with one token per successive byte.
 pub(crate) fn write_tokens(tree: &mut impl TreeReadServicePort, size: u32) {
-    let sink = tree.writer(2.into());
+    let tokens = 1..size;
+    let length = tokens.len().into();
+    let sink = tree.projected_writer(2.into(), TokenDemand::WithTokens, length);
+    sink.defer_tokens();
     sink.enter_node(0.into(), 0.into(), 0.into());
-    for ordinal in 1..size {
-        sink.token(1.into(), 0.into(), (ordinal - 1).into(), ordinal.into());
-    }
     sink.leave_node((size - 1).into());
-    let _tree = sink.finished();
+    let demand = sink.token_demand();
+    let initial = sink.token_state();
+    assert_eq!(
+        demand,
+        TokenDemand::WithTokens,
+        "the benchmark requests tokens"
+    );
+    assert_eq!(initial, TokenState::Deferred, "tokens start deferred");
+    let _mixed = sink.materialize_tokens(tokens.map(|ordinal| TokenProjection {
+        parent: 0.into(),
+        ordinal: (ordinal - 1).into(),
+        kind: 1.into(),
+        field: 0.into(),
+        span: ByteSpan {
+            start: (ordinal - 1).into(),
+            end: ordinal.into(),
+        },
+        text: TokenText::AsWritten,
+    }));
+    let read = sink.finished();
+    let state = read.token_state();
+    assert_eq!(
+        state,
+        TokenState::Materialized,
+        "the writer must materialize the requested tokens"
+    );
+    let text =
+        SpanValidity::from((read.as_ref(), 1.into(), length, Presence::Present)).invalid_text;
+    let places =
+        SpanValidity::from((read.as_ref(), 1.into(), length, Presence::Absent)).invalid_places;
+    assert_eq!(
+        (text, places),
+        (Presence::Absent, Presence::Absent),
+        "token spans must be valid for both projections"
+    );
 }
 
 /// Price enter node on a real file writer over the indicated number of calls.

@@ -1,6 +1,6 @@
 //! Parse the fixture path and write the scoped results of the reference invocation.
 use instrumentation::Off;
-use ryo_profiler::profile;
+use ryo_profiler::{self, profile};
 use ryo_replay::{Capture, index_span, verify_snapshot};
 use std::{error::Error, ffi::OsString, io::Write, path::Path};
 
@@ -9,8 +9,13 @@ fn run(
     mut arguments: impl Iterator<Item = OsString>,
     output: &mut impl Write,
 ) -> Result<(), Box<dyn Error>> {
-    let usage = "usage: ryo-profile CASE_DIRECTORY";
+    let usage = "usage: ryo-profile CASE_DIRECTORY [--self-time OUT.tsv]";
     let directory = arguments.next().ok_or(usage)?;
+    let self_time = match arguments.next() {
+        None => None,
+        Some(flag) if flag == "--self-time" => Some(arguments.next().ok_or(usage)?),
+        Some(_) => return Err(usage.into()),
+    };
     if arguments.next().is_some() {
         return Err(usage.into());
     }
@@ -30,6 +35,16 @@ fn run(
         .threads
         .get(&current)
         .ok_or("the fixture produced no observations on its calling thread")?;
+    if let Some(path) = self_time {
+        let timed = ryo_profiler::profile_exclusive(|kit| {
+            index_span::IndexSpan::new(kit.clone()).dispatch(&input);
+        })?;
+        let mut tsv = Vec::new();
+        timed
+            .observations
+            .write_tsv(&mut tsv, &directory.to_string_lossy(), true)?;
+        std::fs::write(path, tsv)?;
+    }
     writeln!(
         output,
         "PROFILE\twall_ns={}\tcaller_thread_cpu_ns={}",

@@ -34,10 +34,10 @@ use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisi
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FileRelation;
 use ryo_language::connection::types::NamedRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 
 use ryo_language::project::types::TextRoles;
 use ryo_language::walk::concepts::bound_walk::types::WalkParts;
@@ -248,6 +248,7 @@ impl<'a, W: WalkProviderServicePort, T: TreeRead> FillProbe<'a, W, T> {
             file: FileId::from(0_u32),
             source,
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         };
         W::UseCase::from((self.walk, tree, &mut scratch, &mut visitor)).walk(request)?;
         let answer = visitor

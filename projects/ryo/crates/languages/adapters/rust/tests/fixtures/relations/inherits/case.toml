@@ -53,19 +53,13 @@ counts = {}
 operation = "implementations.index"
 point = "ryo_rust::domain::implementations::service::ImplementationNames.index"
 calls = 1
-counts = {}
+counts = { declarations = 1 }
 
 [[points]]
 operation = "fill.inherits"
 point = "ryo_rust::domain::implementations::service::ImplementationNames.index"
 calls = 1
-counts = {}
-
-[[points]]
-operation = "fill.inherits"
-point = "ryo_language::author::concepts::notes::service::NotesService.set_note"
-calls = 1
-counts = {}
+counts = { declarations = 1 }
 
 [[points]]
 operation = "fill.inherits"
@@ -82,7 +76,7 @@ counts = {}
 
 [[points]]
 operation = "fill.inherits"
-point = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
+point = "ryo_rust::domain::rust_columns::service::RustColumnsService.first_token"
 # Three supertrait names, two trait names, and Service plus module::Service as implementation targets.
 calls = 8
 counts = {}

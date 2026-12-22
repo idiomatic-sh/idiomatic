@@ -521,6 +521,7 @@ macro_rules! note_case {
                         file: language::FileId::from(0_u32),
                         source: language::author::types::ByteSlice::from(state.1.as_slice()),
                         fields: language::connection::types::FieldRequest::Wanted,
+                        fills: language::connection::types::FillDemand::Unwanted,
                     },
                     naming: language::connection::types::LanguageNaming::Detected,
                     notes: language::connection::types::NoteRequest::Wanted,

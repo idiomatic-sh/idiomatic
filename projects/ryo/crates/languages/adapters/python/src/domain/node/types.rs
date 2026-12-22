@@ -6,11 +6,11 @@ use crate::domain::model::types::TextBuffer;
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
 use ruff_python_ast::{AnyNodeRef, Expr, Mod, ModExpression};
+use ryo_language::ChildOrdinal;
 use ryo_language::Count;
 use ryo_language::FileColumns;
 use ryo_language::FileId;
 use ryo_language::NameText;
-use ryo_language::Offset;
 use ryo_language::Position;
 use ryo_language::author::types::SyntaxCompleteness;
 use std::ops::Deref;
@@ -23,31 +23,6 @@ pub(crate) struct Wholeness {
     pub(crate) syntax: SyntaxCompleteness,
     /// Whether every token was read: a refusal over a complete token stream leaves the tokens whole.
     pub(crate) lexical: SyntaxCompleteness,
-}
-
-/// What the syntax adapter lends once it has walked a file into the node table, while its parse lives.
-#[derive(Debug)]
-pub(crate) struct WalkedTree<'t> {
-    /// The typed node of each syntax node, by its id.
-    pub(crate) nodes: TypedNodes<'t>,
-    /// The parent of each syntax node, by its id; the root is its own.
-    pub(crate) parents: Vec<Position>,
-    /// Where the subtree of each syntax node ends, by its id: the id after its last descendant.
-    pub(crate) ends: Vec<Position>,
-    /// Whether the module postpones the evaluation of its annotations.
-    pub(crate) annotations: BindingAnnotationTiming,
-    /// What a declaration without a value does to its name: binds it in a stub.
-    pub(crate) declarations: AnnotatedDeclarations,
-    /// The string literals the walk met since it last asked which of them are type expressions.
-    pub(crate) strings: Vec<StringSite>,
-    /// The imported names the walk met: the places of the aliases of the file's import statements.
-    pub(crate) imports: Vec<Position>,
-    /// The embedded segments written so far, in the order they were written.
-    pub(crate) segments: Vec<EmbeddedSite>,
-    /// The text the parser read: the file's own bytes when they are UTF-8.
-    pub(crate) text: NameText<'t>,
-    /// Whether the file was read whole.
-    pub(crate) completeness: Wholeness,
 }
 
 /// One walked file as a filler reads it: the engine's node table, the typed node of each syntax node and the text.
@@ -128,8 +103,8 @@ pub(crate) struct WalkBuffers {
     pub(crate) imports: Vec<Position>,
     /// Embedded annotation segments.
     pub(crate) segments: Vec<EmbeddedSite>,
-    /// Open node end offsets during syntax walking.
-    pub(crate) open_ends: Vec<Offset>,
+    /// Next mixed child ordinal at each ancestor during token projection.
+    pub(crate) ordinals: Vec<ChildOrdinal>,
     /// Reusable host list for string-annotation expansion rounds.
     pub(crate) hosts: HostPositions,
 }

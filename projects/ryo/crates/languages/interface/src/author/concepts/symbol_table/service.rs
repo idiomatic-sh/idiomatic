@@ -189,19 +189,22 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
         source: ByteSlice<'a>,
         symbol: Symbol,
     ) -> SymbolText<'a> {
-        let bytes = match self.terms.symbol_meaning(symbol) {
-            SymbolMeaning::Word(text) => return SymbolText::Text(text),
-            SymbolMeaning::Unassigned | SymbolMeaning::Unknown(_) => return SymbolText::NoBytes,
+        match self.terms.symbol_meaning(symbol) {
+            SymbolMeaning::Word(text) => SymbolText::Text(text),
+            SymbolMeaning::Unassigned | SymbolMeaning::Unknown(_) => SymbolText::NoBytes,
             SymbolMeaning::Name => {
-                let Some(bytes) = bytes_of(&symbols.0, source, symbol) else {
-                    return SymbolText::NoBytes;
+                let at = usize::try_from(u32::from(symbol)).unwrap_or(usize::MAX);
+                let engine = &symbols.0;
+                let bytes = match engine.storage.get(at) {
+                    Some(SymbolStorage::Source) => source,
+                    Some(SymbolStorage::Derived) => ByteSlice::from(&engine.derived),
+                    None => return SymbolText::NoBytes,
                 };
-                bytes
+                match (engine.start.get(at), engine.end.get(at)) {
+                    (Some(&start), Some(&end)) => SymbolText::from((bytes, start, end)),
+                    _ => SymbolText::NoBytes,
+                }
             }
-        };
-        match std::str::from_utf8(<&[u8]>::from(bytes)) {
-            Ok(text) => SymbolText::Text(NameText::from(text)),
-            Err(_) => SymbolText::NotUtf8,
         }
     }
 
@@ -478,6 +481,9 @@ impl From<CellWord> for NoteWord {
 }
 impl<'a> From<(ByteSlice<'a>, Offset, Offset)> for SymbolText<'a> {
     fn from((source, start, end): (ByteSlice<'a>, Offset, Offset)) -> Self {
+        if let Some(validated) = source.1 {
+            return SymbolText::from((validated, ByteSpan { start, end }));
+        }
         let source = <&[u8]>::from(source);
         let (Ok(from), Ok(to)) = (
             usize::try_from(u32::from(start)),

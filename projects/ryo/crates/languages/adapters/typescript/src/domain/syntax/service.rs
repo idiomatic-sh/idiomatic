@@ -1,6 +1,7 @@
 //! The `syntax` service: free functions named by verb over the domain's types, with no IO and no
 //! ports. It maps a kind to the number the element table holds and back, says its name, and classifies comments.
 use super::types;
+use crate::domain::nodes::types::Node;
 use ryo_language::CellsServicePort as Cells;
 use ryo_language::Element;
 use ryo_language::ElementForm;
@@ -102,6 +103,7 @@ impl<K: Fn() -> FieldNames, Q: TreeLookup, I: Instruments, C: Cells> SyntaxServi
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
             kinds: kind_names(&self.instruments),
             fields: (self.fields)(),
             fixed: FixedNames(Vec::new()),

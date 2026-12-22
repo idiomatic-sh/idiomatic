@@ -1,8 +1,9 @@
 //! Evaluate pair and general SELECT plans over the same opened writer and projection state.
 use super::interface::SelectionPathsServicePort;
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
-use crate::compare::types::{Scalar, SourceColumns};
+use crate::compare::concepts::scalar_vm::interface::{
+    RegisterMachineServicePort, ScalarVmServicePort as _,
+};
+use crate::compare::types::{PredicateOutcome, Scalar, SourceColumns};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
@@ -11,13 +12,12 @@ use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServi
 use crate::kernels::concepts::band_paths::types::PairContext;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort as _;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
-use crate::kernels::concepts::flat_eval::schema::{EmptySymbols, FlatVerdict, SelectionFilter};
-use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::kernels::concepts::flat_eval::schema::{EmptySymbols, SelectionFilter};
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths_binding::interface::SelectionPathsBindingServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::types::SelectScratch;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
@@ -165,7 +165,7 @@ impl<I: Instruments> SelectionPathsBindingServicePort for SelectionPathsService<
         SelectionPathsService<&'a I, &'a O, &'a B, &'a [S], &'a mut W, &'a mut R, SelectScratch<'a>>
     where
         Self: 'a,
-        O: EvaluationBindingServicePort + GroupWorkerServicePort + 'a,
+        O: SelectionWorkerServicePort + 'a,
         B: SelectionBindingServicePort + 'a,
         S: TableRead + 'a,
         W: ProjectionWriterServicePort + 'a,
@@ -184,7 +184,7 @@ impl<'a, I: Instruments, T: SelectionPathsBindingServicePort<Kit = I>, O, B, S, 
     )>
     for SelectionPathsService<&'a I, &'a O, &'a B, &'a [S], &'a mut W, &'a mut R, SelectScratch<'a>>
 where
-    O: EvaluationBindingServicePort + GroupWorkerServicePort + 'a,
+    O: SelectionWorkerServicePort + 'a,
     B: SelectionBindingServicePort + 'a,
     S: TableRead + 'a,
     W: ProjectionWriterServicePort + 'a,
@@ -224,7 +224,7 @@ impl<'scan, I: Instruments, O, B, S, W, R>
         SelectScratch<'scan>,
     >
 where
-    O: EvaluationBindingServicePort + GroupWorkerServicePort,
+    O: SelectionWorkerServicePort,
     B: SelectionBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
@@ -235,7 +235,8 @@ where
         let [left, right] = self.inputs else {
             return None;
         };
-        (Fallibility::from(condition) == Fallibility::Pure).then_some([left, right])
+        (Fallibility::from((condition, self.owner.selected_functions())) == Fallibility::Pure)
+            .then_some([left, right])
     }
 
     /// Open each source's cursors in the same order for both selection paths.
@@ -321,7 +322,7 @@ impl<'scan, I: Instruments, O, B, S, W, R> SelectionPathsServicePort
         SelectScratch<'scan>,
     >
 where
-    O: EvaluationBindingServicePort + GroupWorkerServicePort,
+    O: SelectionWorkerServicePort,
     B: SelectionBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
@@ -352,7 +353,7 @@ where
                 let mut evaluator = self.owner.evaluation()(self.resources);
                 let distinct = (select.multiplicity == Multiplicity::Distinct)
                     .then(|| self.owner.row_groups());
-                let eval = evaluator.row_evaluator()(&columns, self.scratch.answers);
+                let eval = evaluator.row_machine(self.scratch.answers)(columns.as_slice());
                 let ctx = PairContext::from((columns.as_slice(), spec, empty));
                 let compiler = Compiler::<B, _>::from((self.policies.flat(), columns.as_slice()));
                 let binding = self.policies.bands();
@@ -373,9 +374,9 @@ where
                         output.resize_with(width, || TableFillServicePort::take(out));
                     }
                     for (field, proj) in output.iter_mut().zip(projs.iter()) {
-                        field
-                            .0
-                            .push(compiler.projection()(proj, eval_fn).evaluate(&rows)?);
+                        field.0.push(
+                            RegisterMachineServicePort::execute_program(eval_fn, proj, &rows)?.1,
+                        );
                     }
                     Ok(())
                 };
@@ -473,12 +474,12 @@ where
         let projected = unique
             .as_deref()
             .map(|keys| <O::Groups as RowGroupsServicePort>::Keys::from((groups, keys)));
-        let mut eval = evaluator.row_evaluator()(&columns, scratch.answers);
+        let mut eval = evaluator.row_machine(scratch.answers)(columns.as_slice());
         let outcome = (|| -> Result<(), OperatorFault> {
             while let CandidateStep::Tuple(current) = scan.next_candidate(last_hit) {
                 if !plan.checks.is_empty()
-                    && compiler.predicate()(&plan.checks, &mut eval).evaluate(current)?
-                        == FlatVerdict::Fails
+                    && PredicateOutcome::from(eval.execute_program(&plan.checks, current)?)
+                        == PredicateOutcome::Fails
                 {
                     last_hit = RowHit::Miss;
                     continue;
@@ -510,9 +511,7 @@ where
                 }
                 let row_index = fields.first().map_or(0_usize, |col| col.0.len());
                 for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                    field
-                        .0
-                        .push(compiler.projection()(proj, &mut eval).evaluate(current)?);
+                    field.0.push(eval.execute_program(proj, current)?.1);
                 }
                 if multi_distinct {
                     let &() = reset.get_or_init(|| groups.reset_distinct(scratch.seen));

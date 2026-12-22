@@ -61,7 +61,7 @@ impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch)>
 impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let model = &mut *self.scratch;
-        model.open.clear();
+        model.runs.clear();
         model.decodings.places.clear();
         model.decodings.text.0.clear();
         let text: &[u8] = request.source.into();

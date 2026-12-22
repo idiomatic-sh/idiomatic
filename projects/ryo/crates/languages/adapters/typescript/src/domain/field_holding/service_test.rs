@@ -2,7 +2,7 @@
 use super::interface::FieldHoldingServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::fields::types::{ChildFamily, ChildIndex, Field};
+use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, FieldStart};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -71,6 +71,17 @@ fn subject(service: &impl FieldHoldingServicePort, scenario: Scenario) -> Field 
             let starts = [0_u32, 2, 10, 12, 14].map(Offset::from);
             let ends = [1_u32, 9, 11, 13, 15].map(Offset::from);
             let family = ChildFamily {
+                clauses: [
+                    Some(FieldStart {
+                        start: 10.into(),
+                        field: Field::Constraint,
+                    }),
+                    Some(FieldStart {
+                        start: 14.into(),
+                        field: Field::Default,
+                    }),
+                    None,
+                ],
                 holder: Node::TSTypeParameter,
                 kinds: &kinds,
                 starts: &starts,
@@ -85,6 +96,7 @@ fn subject(service: &impl FieldHoldingServicePort, scenario: Scenario) -> Field 
             let starts = [Offset::from(0_u32)];
             let ends = [Offset::from(1_u32)];
             let family = ChildFamily {
+                clauses: [None; 3],
                 holder: Node::Program,
                 kinds: &kinds,
                 starts: &starts,
@@ -98,6 +110,7 @@ fn subject(service: &impl FieldHoldingServicePort, scenario: Scenario) -> Field 
             let starts = [Offset::from(0_u32), Offset::from(4_u32)];
             let ends = [Offset::from(1_u32), Offset::from(5_u32)];
             let family = ChildFamily {
+                clauses: [None; 3],
                 holder: Node::BinaryExpression,
                 kinds: &kinds,
                 starts: &starts,
@@ -125,6 +138,14 @@ fn check(service: &impl FieldHoldingServicePort) {
         Kind::Node(Node::TSTypeReference),
     ];
     let family = ChildFamily {
+        clauses: [
+            Some(FieldStart {
+                start: 2.into(),
+                field: Field::Default,
+            }),
+            None,
+            None,
+        ],
         holder: Node::TSTypeParameter,
         kinds: &kinds,
         starts: &[0_u32, 1, 2].map(Offset::from),

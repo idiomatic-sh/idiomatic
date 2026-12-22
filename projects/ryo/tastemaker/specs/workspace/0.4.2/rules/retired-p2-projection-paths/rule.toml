@@ -1,0 +1,173 @@
+description = "Reject retired P2 projection paths in language adapters."
+why = "Providers project from the current parse and retain only the data the walk requests. A second arena, stored parse or worker channel would restore the deleted projection layer."
+query = '''
+let arena = select path from "filesystem.file" where matches(path, "(^|/)crates/languages/adapters/typescript/src/outbound/syntax/adapters/oxc_parser/arena[.]rs$");
+let files = extend(from=arena, values={"name":"oxc_parser/arena.rs"});
+let definitions = select file as path, name from "defines" where glob_any(name, "{FlatArena,collect_flow,ensure_elements,hydrate_segment,ScriptReadServicePort,AnalysisRequest}");
+let all-imports = select occurrence as id, file, binding, target from "static-import";
+let imports = select id, file, target from all-imports;
+let references = select occurrence as id, file, target from "reference" where matches(target, "::");
+let paths = union(left=imports, right=references);
+let direct = extend(from=paths, values={"prefix":""});
+let module-scopes = select id from "syntax-tree" where glob_any(kind, "{source-file,item-list}");
+let blocks = select id from "syntax-tree" where kind = "stmt-list";
+let scopes = union(left=module-scopes, right=blocks);
+let bindings = axis(from=all-imports, relation="syntax-child", direction=nearest-ancestor, domain=scopes);
+let unqualified = select id, file, target from paths where not glob_any(target, "super::*");
+let in-blocks = axis(from=unqualified, relation="syntax-child", direction=ancestor, domain=blocks);
+let in-module = axis(from=unqualified, relation="syntax-child", direction=nearest-ancestor, domain=module-scopes);
+let local-paths = union(left=in-blocks, right=in-module);
+let super-paths = select id, file, target from paths where glob_any(target, "super::*");
+let origins = axis(from=super-paths, relation="syntax-child", direction=nearest-ancestor, domain=module-scopes);
+let parents = axis(from=module-scopes, relation="syntax-child", direction=nearest-ancestor, domain=module-scopes);
+let super-globs = select related as child from bindings where target = "super::*";
+let glob-edges = select p.related as parent, g.child as child from super-globs as g join parents as p on g.child = p.id;
+let glob-reach = closure(edges=glob-edges, source="parent", destination="child");
+let glob-bindings = select b.id as id, b.file as file, b.binding as binding, b.target as target, g.child as related from bindings as b join glob-reach as g on b.related = g.parent;
+let all-bindings = union(left=bindings, right=glob-bindings);
+let parent-paths = select p.id as id, p.file as file, p.target as target, m.related as related from origins as p join parents as m on p.related = m.id;
+let scoped = union(left=local-paths, right=parent-paths);
+let names = replace(from=scoped, text="target", pattern="^super::|::.*$", replacement="", output="head");
+let bound = select b.id as src, p.id as dst, p.file as file, p.target as target from names as p join all-bindings as b on p.related = b.related and p.head = b.binding;
+let members = replace(from=bound, text="target", pattern="^(super::)?[^:]+", replacement="", output="suffix");
+let edges = select m.src as src, m.dst as dst, m.suffix as suffix from members as m join all-imports as i on m.dst = i.id;
+let bare-edges = select src, dst from edges where suffix = "";
+let alias-reach = closure(edges=bare-edges, source="src", destination="dst");
+let ra-direct = select id from all-imports where matches(target, "^(::)?ra_ap_syntax$");
+let ra-chained = select r.dst as id from alias-reach as r join ra-direct as d on r.src = d.id;
+let ra-bindings = union(left=ra-direct, right=ra-chained);
+let ra-mods = extend(from=ra-bindings, values={"target":"ra_ap_syntax"});
+let std-direct = select id from all-imports where matches(target, "^(::)?std$");
+let std-chained = select r.dst as id from alias-reach as r join std-direct as d on r.src = d.id;
+let std-bindings = union(left=std-direct, right=std-chained);
+let std-mods = extend(from=std-bindings, values={"target":"std"});
+let thread-direct = select id from all-imports where matches(target, "^(::)?std::thread$");
+let thread-via-std = select e.dst as id from edges as e join std-bindings as s on e.src = s.id where e.suffix = "::thread";
+let thread-base = union(left=thread-direct, right=thread-via-std);
+let thread-chained = select r.dst as id from alias-reach as r join thread-base as d on r.src = d.id;
+let thread-bindings = union(left=thread-base, right=thread-chained);
+let thread-mods = extend(from=thread-bindings, values={"target":"std::thread"});
+let sync-direct = select id from all-imports where matches(target, "^(::)?std::sync$");
+let sync-via-std = select e.dst as id from edges as e join std-bindings as s on e.src = s.id where e.suffix = "::sync";
+let sync-base = union(left=sync-direct, right=sync-via-std);
+let sync-chained = select r.dst as id from alias-reach as r join sync-base as d on r.src = d.id;
+let sync-bindings = union(left=sync-base, right=sync-chained);
+let sync-mods = extend(from=sync-bindings, values={"target":"std::sync"});
+let mods-a = union(left=ra-mods, right=std-mods);
+let mods-b = union(left=thread-mods, right=sync-mods);
+let modules = union(left=mods-a, right=mods-b);
+let qualified = select p.file as file, p.target as target, m.target as prefix, p.suffix as suffix from members as p join modules as m on p.src = m.id;
+let written = select file, target, prefix, target as suffix from direct;
+let candidates = union(left=written, right=qualified);
+let retired = select file as path, target as name from candidates where
+    (matches(file, "(^|/)crates/languages/adapters/rust/src/") and matches(concat(prefix, suffix), "^(::)?ra_ap_syntax::Parse(::|$)")) or
+    (matches(file, "(^|/)crates/languages/adapters/typescript/src/") and matches(concat(prefix, suffix), "^(::)?std::(thread::scope|sync::mpsc)(::|$)"));
+let items = union(left=definitions, right=retired);
+let problems = union(left=files, right=items);
+emit problems subject "path" key("name");
+'''
+
+[diagnostic]
+primary = "path"
+message = "The P2 projection path `{name}` was retired."
+help = "Project directly from the current parse and use the walk's field and fill requests."
+
+[given]
+include = ["crates/languages/adapters/**/src/**/*.rs"]
+
+[[scenarios]]
+id = "retired-arena"
+scenario = "Even an empty Oxc arena file restores a deleted path."
+given.files.'crates/languages/adapters/typescript/src/outbound/syntax/adapters/oxc_parser/arena.rs' = ""
+then.findings = [{ path = "crates/languages/adapters/typescript/src/outbound/syntax/adapters/oxc_parser/arena.rs" }]
+
+[[scenarios]]
+id = "retired-definitions"
+scenario = "Moving a retired declaration to another provider or module still fails."
+given.files.'crates/languages/adapters/demo/src/lib.rs' = "struct FlatArena;"
+given.files.'crates/languages/adapters/demo/src/flow.rs' = "fn collect_flow() {}"
+given.files.'crates/languages/adapters/demo/src/tree.rs' = "impl Tree { fn ensure_elements(&self) {} }"
+given.files.'crates/languages/adapters/demo/src/tree/parts.rs' = "fn hydrate_segment() {}"
+given.files.'crates/languages/adapters/demo/src/interface.rs' = "trait ScriptReadServicePort {}"
+given.files.'crates/languages/adapters/demo/src/types.rs' = "type AnalysisRequest = Request;"
+then.findings = [
+  { path = "crates/languages/adapters/demo/src/lib.rs" },
+  { path = "crates/languages/adapters/demo/src/flow.rs" },
+  { path = "crates/languages/adapters/demo/src/tree.rs" },
+  { path = "crates/languages/adapters/demo/src/tree/parts.rs" },
+  { path = "crates/languages/adapters/demo/src/interface.rs" },
+  { path = "crates/languages/adapters/demo/src/types.rs" },
+]
+
+[[scenarios]]
+id = "retired-imports"
+scenario = "Aliasing or grouping imports cannot restore the stored parse or worker channels."
+given.files.'crates/languages/adapters/rust/src/parser.rs' = "use ra_ap_syntax::{Parse as Saved, SyntaxNode};"
+given.files.'crates/languages/adapters/typescript/src/walk.rs' = "use std::thread::scope as run;"
+given.files.'crates/languages/adapters/typescript/src/worker.rs' = "use std::sync::mpsc::Sender;"
+then.findings = [
+  { path = "crates/languages/adapters/rust/src/parser.rs" },
+  { path = "crates/languages/adapters/typescript/src/walk.rs" },
+  { path = "crates/languages/adapters/typescript/src/worker.rs" },
+]
+
+[[scenarios]]
+id = "qualified-use"
+scenario = "Qualified types and direct calls bypassing imports are rejected."
+given.files.'crates/languages/adapters/rust/src/tree/state.rs' = "struct State(ra_ap_syntax::Parse<Tree>);"
+given.files.'crates/languages/adapters/typescript/src/walk.rs' = "fn walk() { std::thread::scope(run); }"
+given.files.'crates/languages/adapters/typescript/src/worker.rs' = "fn start() { std::sync::mpsc::channel(); }"
+then.findings = [
+  { path = "crates/languages/adapters/rust/src/tree/state.rs" },
+  { path = "crates/languages/adapters/typescript/src/walk.rs" },
+  { path = "crates/languages/adapters/typescript/src/worker.rs" },
+]
+
+[[scenarios]]
+id = "current-projection"
+scenario = "Similar names, comments and unrelated provider dependencies remain valid."
+given.files.'crates/languages/adapters/rust/src/parser.rs' = "use ra_ap_syntax::ParseError; use std::sync::mpsc;"
+given.files.'crates/languages/adapters/typescript/src/arena.rs' = "use std::thread::scope_guard; fn collect_flow_edges() {} // FlatArena"
+given.files.'crates/languages/adapters/demo/src/lib.rs' = 'const NOTE: &str = "hydrate_segment";'
+then.findings = []
+
+[[scenarios]]
+id = "aliased-path"
+scenario = "Using the imported parent or chained module aliases also fails."
+given.files.'crates/languages/adapters/rust/src/root.rs' = "use ra_ap_syntax as syntax; struct State(syntax::Parse<Tree>);"
+given.files.'crates/languages/adapters/typescript/src/root.rs' = "use std::thread; fn walk() { thread::scope(run); }"
+given.files.'crates/languages/adapters/typescript/src/other.rs' = "use std::sync as s; fn start() { s::mpsc::channel(); }"
+given.files.'crates/languages/adapters/typescript/src/chained.rs' = "use std as s; use s::thread; fn walk() { thread::scope(run); }"
+then.findings = [
+  { path = "crates/languages/adapters/rust/src/root.rs" },
+  { path = "crates/languages/adapters/typescript/src/root.rs" },
+  { path = "crates/languages/adapters/typescript/src/other.rs" },
+  { path = "crates/languages/adapters/typescript/src/chained.rs" },
+]
+
+[[scenarios]]
+id = "enclosing-imports"
+scenario = "Functions can use enclosing aliases, including a parent module's alias through super."
+given.files.'crates/languages/adapters/typescript/src/walk.rs' = "use std::thread as t; fn walk() { t::scope(run); }"
+given.files.'crates/languages/adapters/typescript/src/inner.rs' = "use std::thread as t; mod inner { fn f() { super::t::scope(run); } }"
+given.files.'crates/languages/adapters/typescript/src/chain.rs' = "mod a { use std::thread as t; use t as worker; fn f() { worker::scope(run); } }"
+given.files.'crates/languages/adapters/typescript/src/parent.rs' = "use std as s; mod inner { use super::s::sync as bus; fn f() { bus::mpsc::channel(); } }"
+given.files.'crates/languages/adapters/typescript/src/blocks.rs' = "fn f() { use std::thread as t; { t::scope(run); } }"
+given.files.'crates/languages/adapters/typescript/src/glob.rs' = "use std::thread as t; mod inner { use super::*; fn f() { t::scope(run); } }"
+then.findings = [
+  { path = "crates/languages/adapters/typescript/src/walk.rs" },
+  { path = "crates/languages/adapters/typescript/src/inner.rs" },
+  { path = "crates/languages/adapters/typescript/src/chain.rs" },
+  { path = "crates/languages/adapters/typescript/src/parent.rs" },
+  { path = "crates/languages/adapters/typescript/src/blocks.rs" },
+  { path = "crates/languages/adapters/typescript/src/glob.rs" },
+]
+
+[[scenarios]]
+id = "disjoint-imports"
+scenario = "Imports in sibling modules or blocks cannot supply a path or an intermediate alias."
+given.files.'crates/languages/adapters/typescript/src/walk.rs' = "mod a { use std::thread as t; } mod b { mod t { pub fn scope() {} } fn f() { t::scope(); } }"
+given.files.'crates/languages/adapters/typescript/src/chain.rs' = "mod a { use std::thread as t; } mod b { mod t { pub fn scope() {} } use t as worker; fn f() { worker::scope(); } }"
+given.files.'crates/languages/adapters/typescript/src/worker.rs' = "mod a { use std as s; } mod b { mod s { pub mod thread { pub fn scope() {} } } use s::thread; fn f() { thread::scope(); } }"
+given.files.'crates/languages/adapters/typescript/src/blocks.rs' = "fn f() { { use std::thread as t; } { mod t { pub fn scope() {} } t::scope(); } }"
+then.findings = []

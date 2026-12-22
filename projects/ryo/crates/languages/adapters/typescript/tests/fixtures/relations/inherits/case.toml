@@ -56,3 +56,9 @@ operation = "fill.inherits"
 point = "relations.cells.encode-row"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "tree.text.property"
+calls = 1
+counts = {}

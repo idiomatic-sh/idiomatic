@@ -1,12 +1,13 @@
 //! Evaluate scalar cells against the selected worker's actual symbols and paths.
 use crate::compare::schema::{
-    AnswerCache, CachedPatternEvaluation, CellOrder, DynamicPatternScope, PatternSlotLookup,
-    ScalarCell, WordSpelling,
+    CachedPatternEvaluation, CellOrder, DynamicPatternScope, PatternSlotLookup, ScalarCell,
+    WordSpelling,
 };
 use crate::compare::types::{
     AnswerBank, AnswerScope, BoundComparison, Comparator, DynamicPatternKey, Function, Membership,
-    Scalar, SymbolSet,
+    SymbolSet,
 };
+use crate::kernels::concepts::flat_eval::schema::ComparisonInputs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::scalar_match::interface::ScalarMatchServicePort;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
@@ -14,6 +15,16 @@ use ryo_table::table::types::CellKind;
 
 /// Native single-cell operations used by the row and file evaluator.
 pub(crate) trait ScalarValuesServicePort: ScalarMatchServicePort {
+    /// Apply a selected function directly to evaluated operands.
+    ///
+    /// # Errors
+    /// Returns the first binding, arity or text construction fault.
+    fn invoke(
+        &mut self,
+        function: Function,
+        selected: Function,
+        values: &[ScalarCell],
+    ) -> Result<ScalarCell, OperatorFault>;
     /// Probe the pattern cache or compile the requested dynamic spelling on a miss.
     ///
     /// # Errors
@@ -29,12 +40,11 @@ pub(crate) trait ScalarValuesServicePort: ScalarMatchServicePort {
     fn compare_cells(
         &mut self,
         op: Comparator,
-        left_term: &Scalar,
-        right_term: &Scalar,
+        inputs: ComparisonInputs,
         left_value: ScalarCell,
         right_value: ScalarCell,
     ) -> ScalarCell;
-    /// Evaluate `Scalar::MemberSet` using the O(1)/O(log B) bitset on matching kinds and exact fallback otherwise.
+    /// Evaluate `Scalar::MemberSet` using the O(1)/O(log B) bitset on matching kinds and exact comparisons otherwise.
     fn evaluate_member_set(
         &mut self,
         subject: ScalarCell,
@@ -48,7 +58,7 @@ pub(crate) trait ScalarValuesServicePort: ScalarMatchServicePort {
         test: &BoundComparison,
         value: ScalarCell,
         scope: AnswerScope,
-        answers: AnswerCache<'_>,
+        bank: &mut AnswerBank,
     ) -> ScalarCell;
     /// Resolve the dynamic-pattern cache slot for `right` when it carries a `TextId`, syncing `answers`.
     fn lookup_dynamic_pattern_slot(

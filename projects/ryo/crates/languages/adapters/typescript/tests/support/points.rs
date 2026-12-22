@@ -40,13 +40,13 @@ use ryo_language::connection::concepts::manifest::types::ProjectRequest;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
@@ -138,13 +138,14 @@ fn check_declined_walk_balanced<R>(
 where
     R: NumberedReader,
 {
-    let before = source_reads(&log.snapshot()?);
+    let before = syntax_reads(&log.snapshot()?);
     let bad_visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("unsupported.rs"),
             file: FileId::from(99_u32),
             source: ByteSlice::from(&b"fn main() {}\n"[..]),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -158,19 +159,21 @@ where
     let after_error = log.snapshot()?;
     assert_all_points_paired(&after_error);
     assert_eq!(
-        source_reads(&after_error),
+        syntax_reads(&after_error),
         before,
-        "declined path must not read a prefix"
+        "declined path must not start the parser"
     );
     Ok(())
 }
 
-/// Count only the primary syntax read. Secondary flow reads use the plain reader.
-fn source_reads(events: &[Event]) -> usize {
-    let prefix = PointName::from("language.source.prefix");
+/// Count live parser visits, including visits triggered by relation fills.
+fn syntax_reads(events: &[Event]) -> usize {
+    let read = PointName::from(
+        "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read",
+    );
     events
         .iter()
-        .filter(|ev| matches!(ev, Event::Enter(point) if *point == prefix))
+        .filter(|ev| matches!(ev, Event::Enter(point) if *point == read))
         .count()
 }
 
@@ -217,6 +220,13 @@ fn check_binding_index_lifetime() -> Result<(), String> {
                 file: FileId::from(file_id),
                 source: ByteSlice::from(source.as_slice()),
                 fields: FieldRequest::Wanted,
+                fills: if order.iter().any(|&relation| {
+                    linked.as_ref().walk.as_ref().fill_demand(relation) == FillDemand::Wanted
+                }) {
+                    FillDemand::Wanted
+                } else {
+                    FillDemand::Unwanted
+                },
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -280,6 +290,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
                 file: file_id,
                 source: ByteSlice::from(*bytes),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Wanted,
@@ -292,9 +303,9 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             })
             .map_err(|err| format!("walk of {path} failed: {err:?}"))?;
         assert_eq!(
-            source_reads(&log.snapshot()?),
+            syntax_reads(&log.snapshot()?),
             idx + 1,
-            "one source prefix per initial parse through {path}"
+            "one parser visit per file through {path}"
         );
         notes.push(captured);
     }
@@ -553,6 +564,13 @@ fn check_writer_batches<const N: usize>(
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(source.as_bytes()),
                 fields: FieldRequest::Wanted,
+                fills: if writers.iter().any(|&(relation, _)| {
+                    linked.as_ref().walk.as_ref().fill_demand(relation) == FillDemand::Wanted
+                }) {
+                    FillDemand::Wanted
+                } else {
+                    FillDemand::Unwanted
+                },
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -646,7 +664,7 @@ fn check_field_projections() -> Result<(), String> {
     let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
     let mut reader = linked.as_ref().walk.as_ref().open();
     let write = PointName::from(
-        "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::writer::SyntaxOxcWriterReader.write_tree",
+        "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::writer::SyntaxOxcWriterReader.classify",
     );
     let operator = PointName::from(
         "ryo_typescript::domain::field_placing::service::OperatorFinder.operator_of",
@@ -668,6 +686,7 @@ fn check_field_projections() -> Result<(), String> {
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(source.as_bytes()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,

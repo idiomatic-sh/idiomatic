@@ -1,9 +1,9 @@
 //! The types of the `declarations` concept: plain data, public fields and derives, with no
 //! constructor and no inherent impl. What Rust declares, in its own words.
 use crate::domain::refinements::types::Declared;
+use crate::domain::spelling::types::RustSpelling;
 use ryo_language::Offset;
 use ryo_language::Position;
-use ryo_language::Symbol;
 use ryo_language::{Missing, ReportText};
 
 /// A declaration of a node: what it declares, the name, and where the name is written.
@@ -12,7 +12,7 @@ pub(crate) struct Declaration {
     /// What it declares.
     pub declared: Declared,
     /// The name.
-    pub name: Symbol,
+    pub name: RustSpelling,
     /// The element the name is: a declaration is known by it when the name is written apart from the declaring node.
     pub named: Position,
     /// Where the name starts.
@@ -40,7 +40,7 @@ pub(crate) struct Implementation {
     /// The type that writes the trait.
     pub contract: Position,
     /// The name of the trait.
-    pub target: Symbol,
+    pub target: RustSpelling,
     /// What inherits it: the declaration of the type, when the file declares it once by a single name, otherwise the `impl` itself.
     pub declaration: Position,
 }

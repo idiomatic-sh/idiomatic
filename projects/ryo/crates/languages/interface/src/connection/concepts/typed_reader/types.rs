@@ -1,5 +1,5 @@
 //! Lent `NumberedFile` payload handed from `NumberedWalk` to a worker consumer.
-use crate::author::types::Bytes;
+use crate::author::types::{ByteSlice, Bytes};
 use crate::connection::concepts::vocabulary::types::FieldNames;
 use crate::connection::types::FileCompleteness;
 
@@ -9,6 +9,8 @@ use ryo_tree::tree_read::types::FileColumns;
 
 /// One walked file lent by `NumberedWalk` to the worker consumer.
 pub struct NumberedFile<'a> {
+    /// Original parser input carrying the visit's validated UTF-8 ranges.
+    pub source: ByteSlice<'a>,
     /// Finished file tree written by the walk.
     pub tree: &'a FileColumns,
     /// Per-element token words (`NO_SYMBOL` for non-leaves or omitted kinds).

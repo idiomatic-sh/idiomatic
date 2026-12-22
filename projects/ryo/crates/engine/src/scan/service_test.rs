@@ -36,6 +36,7 @@ use crate::screen::types::{
 use crate::whole_file_openers::interface::WholeFileOpenersServicePort;
 use fake_store::{LocalTable, NoCount, Store, TestReader as FakeStoreTestReader, TestTable};
 use instrumentation::{Instruments, Off};
+use ryo_language::TokenDemand;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{
@@ -63,6 +64,7 @@ use ryo_language::connection::concepts::walk_engine::interface::{
 use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::interface::ConnectionServicePort as _;
+use ryo_language::connection::types::FillDemand;
 use ryo_language::connection::types::{
     Coverage, FileRelation, LanguageBuild, LanguageConnection, LanguageNaming, NoteRequest,
     ProjectUse, Recognition, RenderSupport, VisitRequest,
@@ -779,6 +781,12 @@ impl WalkEngine for DummyWalkEngine {
         panic!("open unused in per-file support test");
     }
 
+    fn fill_demand(&self, _: Relation) -> FillDemand {
+        FillDemand::Unwanted
+    }
+    fn node_id_demand(&self) -> TokenDemand {
+        TokenDemand::NodesOnly
+    }
     fn projections(&self) -> &'static [Relation] {
         &[]
     }
@@ -819,6 +827,7 @@ impl WalkEngine for DummyWalkEngine {
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            node_kinds: 0_usize.into(),
             kinds: WalkKinds(Vec::new()),
             fields: FieldNames(Vec::new()),
             fixed: FixedNames(Vec::new()),

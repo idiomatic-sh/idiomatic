@@ -918,6 +918,7 @@ impl<C: NumberedConsumer> VisitServicePort for TestVisit<'_, C> {
         for _ in 0_usize..deliveries {
             C::Session::from((&mut *self.1, &mut facts)).consume(
                 NumberedFile {
+                    source: ByteSlice::default(),
                     tree: &tree,
                     words: &[],
                     fact_words: &mut fact_words,

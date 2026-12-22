@@ -54,12 +54,12 @@ pub struct SeedProjection<'selection> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SourceMask(pub u64);
 
-/// Whether a scalar expression contains a fallible pattern term whose lazy error order must hold.
+/// Whether scalar execution can raise a lazy binding or pattern fault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fallibility {
-    /// No fallible pattern terms occur in the expression.
+    /// Neither the operation nor its operands can raise a pattern or binding fault.
     Pure,
-    /// Expression contains at least one fallible pattern term.
+    /// The first reached fault must remain in authored order.
     Fallible,
 }
 
@@ -82,6 +82,16 @@ pub(crate) struct ScoredCandidate {
     pub priority: KeyPriority,
     /// Indexable candidate scan.
     pub candidate: Candidates,
+}
+
+/// The left-to-right prefix eligible for index lookup under the worker's scalar mapping.
+#[derive(Debug)]
+pub struct CandidateTerms<'a>(pub(crate) Vec<&'a Scalar>);
+
+impl<'a> AsRef<[&'a Scalar]> for CandidateTerms<'a> {
+    fn as_ref(&self) -> &[&'a Scalar] {
+        &self.0
+    }
 }
 
 /// Top-level conjunction leaves in evaluation order.

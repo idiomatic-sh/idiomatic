@@ -1,8 +1,8 @@
 //! The types of the `toml_parser` adapter: plain data, public fields and derives, with no constructor and no inherent impl.
 
 use crate::domain::syntax::types::Kind;
-use ryo_language::Count;
 use ryo_language::Offset;
+use ryo_language::{ChildOrdinal, Count, Position};
 use toml_parser::decoder::{Encoding, ScalarKind};
 use toml_parser::parser::EventKind;
 
@@ -104,7 +104,9 @@ pub(crate) struct DigitBuffer(pub(crate) String);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TomlParserBuffers {
     /// Open constructs tracked while consuming parser events and emitting tree nodes.
-    pub(crate) open: Vec<Kind>,
+    pub(crate) open: Vec<Container>,
+    /// Contiguous lexical stream from the pull parser, only for a requested suffix.
+    pub(crate) lexemes: Vec<Lexeme>,
     /// Trivia held after a key part until the key continues or closes.
     pub(crate) held: Vec<HeldSpace>,
     /// Reusable text buffer for decoding tokens and scalars.
@@ -126,4 +128,30 @@ pub(super) struct WriteCursor {
     pub depth: Count,
     /// How many the parser was told not to open, whose closing it still gives.
     pub refused: Count,
+}
+
+/// Active grammar parent and the mixed child slot to assign next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Container {
+    /// Parent grammar role.
+    pub(crate) kind: Kind,
+    /// Preorder node position.
+    pub(crate) id: Position,
+    /// Number of preceding children.
+    pub(crate) next: ChildOrdinal,
+}
+
+/// A parser leaf. Each leaf starts at the previous end, including empty recovery tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Lexeme {
+    /// Containing node.
+    pub(crate) parent: Position,
+    /// Slot among nodes and tokens.
+    pub(crate) ordinal: ChildOrdinal,
+    /// Parent grammar role for field selection.
+    pub(crate) container: Kind,
+    /// Leaf grammar role.
+    pub(crate) kind: Kind,
+    /// Exclusive byte boundary.
+    pub(crate) end: Offset,
 }

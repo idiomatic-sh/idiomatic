@@ -54,7 +54,7 @@ operation = "worker.reset"
 point = "ryo_rust::domain::buffers::service::BuffersService.reset_after_file"
 # A successful nonempty Rust parse populated the token bitset. No token positions or scratch bytes may survive.
 calls = 1
-counts = { remaining_text_bytes = 0, remaining_token_words = 0 }
+counts = { remaining_text_bytes = 0, remaining_declarations = 0 }
 
 [[points]]
 operation = "fill.source_location"

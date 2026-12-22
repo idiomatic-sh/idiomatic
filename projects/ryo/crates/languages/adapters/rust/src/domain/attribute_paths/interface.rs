@@ -5,9 +5,9 @@ use ryo_language::AttributePathRow;
 use ryo_language::Dictionary;
 use ryo_language::Position;
 
-use ryo_language::Symbol;
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
+use crate::domain::file_view::types::RustTree;
+use crate::domain::spelling::types::Names as NameBuffer;
+use crate::domain::spelling::types::RustSpelling;
 
 /// Operations provided by the `attribute_paths` domain concept.
 pub(crate) trait AttributePathsServicePort {
@@ -23,11 +23,16 @@ pub(crate) trait AttributePathsServicePort {
     /// optional leading `::`. Any other element writes none.
     fn written_paths<'a>(
         &'a self,
-        tree: &'a Tree<'a>,
+        tree: &'a RustTree<'a>,
         at: Position,
     ) -> impl Iterator<Item = PathExtent> + 'a;
 
     /// The name a path is written as: the text of each of its tokens but whitespace and comments, in order. A segment keeps the `r#`
     /// it is written with; a token tree's `::`, two `:` tokens, reads `::`.
-    fn path_name(&self, tree: &Tree<'_>, symbols: &mut Symbols, path: PathExtent) -> Symbol;
+    fn path_name(
+        &self,
+        tree: &RustTree<'_>,
+        symbols: &mut NameBuffer,
+        path: PathExtent,
+    ) -> RustSpelling;
 }

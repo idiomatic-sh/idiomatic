@@ -2,6 +2,7 @@
 #![cfg(test)]
 use super::interface::BandServicePort;
 use super::schema::{BandHandled, BandRequest, PairPhase};
+use crate::compare::concepts::scalar_vm::interface::RegisterMachineServicePort;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanExpression, PlanNumber, RowComparison,
@@ -12,7 +13,9 @@ use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
 use crate::kernels::concepts::band_paths::types::PairContext;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
 use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
+use crate::kernels::concepts::flat_eval::schema::ScalarProgram;
 use crate::kernels::concepts::flat_eval::service_test as flat_tests;
+use crate::kernels::concepts::flat_eval::service_test::{CountRuns, Native, Unused};
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort as _;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::observation::interface::ObservationServicePort;
@@ -42,6 +45,21 @@ use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 use std::cell::Cell;
 
+struct FlagOnly<E>(E);
+impl<E: RegisterMachineServicePort> RegisterMachineServicePort for FlagOnly<E> {
+    fn execute_program(
+        &mut self,
+        code: &ScalarProgram<'_>,
+        rows: &[RowNumber],
+    ) -> Result<ScalarCell, OperatorFault> {
+        let value = self.0.execute_program(code, rows)?;
+        if value.0 == CellKind::Flag {
+            Ok(value)
+        } else {
+            Err(OperatorFault::SourceNotText)
+        }
+    }
+}
 fn dispatch<'scan, B, P>(binding: &'scan B, paths: P) -> B::Pair<'scan, P>
 where
     B: BandBindingServicePort,
@@ -61,9 +79,9 @@ where
     'cols: 'read,
     'read: 'scan,
     O: SelectionWorkerServicePort + ObservationServicePort,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
+    P: FlatCompilerServicePort<'read>,
     S: TableReadServicePort + 'cols,
-    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
     let paths = crate::kernels::concepts::band_path_binding::interface_test::open(
@@ -600,9 +618,7 @@ fn run_no_rows_of_join(
         reaches,
         empty: EmptySymbols::None,
     };
-    let eval = |_term: &Scalar, _rows: &[RowNumber]| -> Result<ScalarCell, OperatorFault> {
-        panic!("exact single-column equijoin requires no residual eval")
-    };
+    let eval = Unused;
     let mut pairs = Vec::new();
     let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     assert_eq!(
@@ -757,13 +773,7 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
             &flat_tests::open_compiler(&flat, &columns),
             pair,
             ctx,
-            |term, _| {
-                if let Scalar::Value(CellKind::Flag, word) = term {
-                    Ok(ScalarCell(CellKind::Flag, *word))
-                } else {
-                    Err(OperatorFault::SourceNotText)
-                }
-            },
+            FlagOnly(Native(&columns)),
             |_, _| Err(OperatorFault::NotRun),
         )
         .run_pair(BandRequest {
@@ -836,7 +846,7 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
         reaches: [KeyReach::EveryPiece; 2],
         empty: EmptySymbols::None,
     };
-    let mut evaluated = 0_usize;
+    let evaluated = Cell::new(0_usize);
     let mut observed = Vec::new();
     {
         let compiler = flat_tests::open_compiler(&flat, &columns);
@@ -845,10 +855,7 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
             &compiler,
             &readers.each_ref(),
             ctx,
-            |_, _| {
-                evaluated += 1;
-                Ok(ScalarCell(CellKind::Flag, 1_u64.into()))
-            },
+            CountRuns(&evaluated, Native(&columns)),
             |pair, _| {
                 observed.push(pair.map(u32::from));
                 if observed.len() == 1 {
@@ -861,7 +868,7 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
         check_retry(&mut worker);
     }
     assert_eq!(observed, [[0, 0], [0, 0], [0, 1]]);
-    assert_eq!(evaluated, 2);
+    assert_eq!(evaluated.get(), 2);
     let snapshot = kit.snapshot().expect("both calls closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::band::service::run_pair"];
     assert_eq!(point.calls, 2);
@@ -914,7 +921,7 @@ fn factory_retries_the_failed_row_before_advancing() {
             &readers.each_ref(),
             ctx,
             &flat_tests::open_compiler(&flat, ctx.columns),
-            |_, _| Ok(ScalarCell(CellKind::Flag, 1_u64.into())),
+            Native(&columns),
             |pair, _| {
                 observed.push(pair.map(u32::from));
                 if observed.len() == 1 {

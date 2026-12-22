@@ -4,7 +4,7 @@ use super::collections::functions::interface::{FunctionInput, PredicateInput};
 use crate::compare::concepts::evaluation_binding::interface::{
     EvaluationBindingServicePort, EvaluatorConstructorServicePort,
 };
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
+use crate::compare::concepts::scalar_vm::interface::ScalarVmServicePort as _;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::frame_owner::factory as frames;
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
@@ -175,16 +175,16 @@ fn check<'a>(
     );
     let number = Scalar::Value(CellKind::Number, 42.into());
     assert_eq!(
-        service.evaluation()(&mut words).evaluate_file(&number, file_id),
+        service.evaluation()(&mut words).run_file(&number, file_id),
         Ok(ScalarCell(CellKind::Number, 42.into()))
     );
     let invalid = Scalar::Call(Function::StartsWith, vec![]);
     assert_eq!(
-        service.evaluation()(&mut words).evaluate_file(&invalid, file_id),
+        service.evaluation()(&mut words).run_file(&invalid, file_id),
         Err(OperatorFault::WrongBinding)
     );
     assert_eq!(
-        service.evaluation()(&mut words).evaluate_file(&number, file_id),
+        service.evaluation()(&mut words).run_file(&number, file_id),
         Ok(ScalarCell(CellKind::Number, 42.into()))
     );
 

@@ -76,6 +76,7 @@ where
     writer.token(2.into(), 0.into(), 3_u32.into(), 5_u32.into());
     writer.leave_node(5_u32.into());
     let tree = WalkedTree {
+        lexical: None,
         table: TreeRead::finished(writer).as_ref(),
         source: b"a\r\nbc".as_slice().into(),
         file: FileId::from(7_u32),

@@ -3,7 +3,7 @@ use super::interface::{PatternFileServicePort, PrefixPatternEvalServicePort};
 use super::types::{AnchorBudget, PatternState};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PositionStack;
-use crate::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixHitOffset, SpanEpochs};
+use crate::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixHitOffset};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
     AnchorPlan, HopOp, MatcherPlan, PatternAxisSpec, PatternKindDispatch, PrefixMatcherId,
@@ -38,8 +38,6 @@ struct HopExecState<'a> {
     hit_positions: &'a mut Vec<Position>,
     /// Stack for nested descendants.
     desc_stack: &'a mut PositionStack,
-    /// Span validation for each kind and extent.
-    span_epochs: &'a mut SpanEpochs,
 }
 
 /// Record final matcher status (`Hits*`, `Empty*`, or `Fallback`) after running `scan_chosen_anchor`.
@@ -215,9 +213,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
             {
                 return Ok(());
             }
-            if owner.validate_upstream(&frame, pattern, up_codes, scratch.span_epochs)
-                == WalkOutcome::Fallback
-            {
+            if owner.validate_upstream(&frame, pattern, up_codes) == WalkOutcome::Fallback {
                 if let Some(slot) = scratch.states.get_mut(idx) {
                     slot.status = MatcherEvalStatus::Fallback;
                 }
@@ -235,7 +231,6 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                         rhs_kind_codes: rhs_codes,
                         hit_positions: scratch.hit_positions,
                         desc_stack: scratch.desc_stack,
-                        span_epochs: scratch.span_epochs,
                     };
                     owner.scan_chosen_anchor(&mut exec, pattern, &choice, anchor_codes)
                 };
@@ -326,12 +321,7 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
                     | MatcherEvalStatus::AllKindsWhole => continue,
                 };
                 if pattern.upstream_all_spans == Presence::Present {
-                    if self
-                        .owner
-                        .walk
-                        .validate_all_spans(extent, scratch.span_epochs)
-                        == WalkOutcome::Fallback
-                    {
+                    if self.owner.walk.validate_all_spans(extent) == WalkOutcome::Fallback {
                         if let Some(slot) = scratch.states.get_mut(idx) {
                             slot.status = MatcherEvalStatus::Fallback;
                         }
@@ -437,7 +427,6 @@ impl<I: Instruments, M, W: PrefixPatternWalkServicePort> PrefixPatternEvalServic
         frame: &PatternEvalCtx<'_>,
         pattern: &TreePattern,
         up_codes: &[KindBits],
-        epochs: &mut SpanEpochs,
     ) -> WalkOutcome {
         if pattern.upstream_all_spans == Presence::Present
             || !up_codes.is_empty()
@@ -448,7 +437,6 @@ impl<I: Instruments, M, W: PrefixPatternWalkServicePort> PrefixPatternEvalServic
                 up_codes,
                 &pattern.upstream_text_fields,
                 pattern.upstream_all_spans,
-                epochs,
             )
         } else {
             WalkOutcome::Done
@@ -743,7 +731,6 @@ impl<I: Instruments, M, W: PrefixPatternWalkServicePort> PrefixPatternEvalServic
                 state.rhs_kind_codes,
                 &pattern.rhs_text_fields,
                 pattern.rhs_all_spans,
-                state.span_epochs,
             ) == WalkOutcome::Fallback
             {
                 return WalkOutcome::Fallback;

@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-language
 
-Use this crate to register a language's parser and project reader with Ryo. The caller selects project inputs and a worker constructor at registration. Call `project()` before transferring the worker policy with `into_worker()`. The `link!` example in `tests/ui/pass_linked_with_a_walk.rs` shows the complete registration.
+Use this crate to register a language's parser and project reader with Ryo. The caller selects project inputs and a worker constructor at registration. Call `project()` before transferring the worker policy with `into_worker()`. The `link!` example in `tests/ui/pass_linked_with_a_walk.rs` shows the complete registration. The numbered visit shares validated source bytes with the parser and requests tokens only when a rule needs them. Set `VisitRequest.request.fills` to `FillDemand::Wanted` if any selected relation requires analysis according to `WalkEngineServicePort::fill_demand`.
 
 ## Usage example
 
@@ -14,6 +14,18 @@ use ryo_language::author::types::{
     ManifestName, PrimaryFileRole, ProjectDependencies, SourcePath,
 };
 use ryo_language::project::interface::ProjectServicePort as _;
+use ryo_language::connection::types::{FieldRequest, FillDemand, WalkRequest};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::FileId;
+
+let syntax = WalkRequest {
+    path: SourcePath::from("src/example.ts"),
+    source: ByteSlice::from(b"let x = 1;".as_slice()),
+    file: FileId::from(0_u32),
+    fields: FieldRequest::Wanted,
+    fills: FillDemand::Unwanted,
+};
+assert_eq!(syntax.fills, FillDemand::Unwanted);
 
 let registration = ryo_language::factory::new(
     Off,

@@ -3820,8 +3820,10 @@ where
         let mut dom_state =
             initial_node_domain(summary, &compiled_inputs, &input_domains, gate.domain);
         let mut need = gate.need;
-        let select_capture = if let SelectCall::Select(select) =
-            SelectCall::from(PreparedNode::from((input.plan, node)).call)
+        // Reconstructing conjuncts from the original call would bypass the
+        // prepared predicate's failure order.
+        let select_capture = if matches!(summary.fails, RowFailure::Never)
+            && let SelectCall::Select(select) = SelectCall::from(call)
         {
             let cx = SelectCompileCtx {
                 node,
@@ -3864,6 +3866,7 @@ where
             Some((cx, cond_res)) => {
                 self.propagate_select_exact(state, input, cx, &input_domains, dom_state, cond_res)
             }
+            None if !matches!(summary.fails, RowFailure::Never) => None,
             None => self.propagate_node_exact(
                 input,
                 node,

@@ -8,17 +8,15 @@ use crate::domain::buffers::types::TypeScriptBuffers;
 use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::FactNotesServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::FlowSemanticsOutput;
-use crate::domain::file_view::types::PatternSemantics;
 use crate::domain::file_view::types::{
-    FlowInput, FlowScope, ParserScratch, PassState, ScriptInput, TypeScriptFile,
-    TypeScriptWalkState,
+    ParserScratch, PassState, TypeScriptFile, TypeScriptWalkState,
 };
-use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
+use crate::domain::language::constants::{
+    ANALYSIS_UNREQUESTED, COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS,
+};
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
-use crate::domain::patterns::types::CarrierPresence;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::ScriptStretches;
@@ -29,7 +27,9 @@ use crate::outbound::embedded::types::Markup;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::types::{TypescriptPoint, WalkNotes};
-use ryo_language::author::types::{ByteSlice, Bytes, SourcePath, SyntaxCompleteness};
+use ryo_language::author::types::{
+    ByteSlice, Bytes, SourcePath, SyntaxCompleteness, ValidatedSource,
+};
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort, NamedFills,
 };
@@ -42,8 +42,8 @@ use ryo_language::connection::concepts::vocabulary::types::{
 };
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{
-    Coverage, FileCompleteness, FileRelation, Fill, FillCompleteness, ProjectUse, Recognition,
-    WalkRequest,
+    Coverage, FileCompleteness, FileRelation, Fill, FillCompleteness, FillDemand, FillExtent,
+    ProjectUse, Recognition, WalkRequest,
 };
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
@@ -55,11 +55,10 @@ use ryo_language::walk::concepts::walk_provider::interface::{
 };
 use ryo_language::{
     AbsenceCause, Count, CountName, Demand, Dictionary, Expansions, FileSummary, Instruments,
-    KindBits, MeasurementCount, NameText, OptionalCapability, PointName, Relation, RelationsItem,
-    RowsServicePort, TableFillServicePort as TableFill, TextCarriage,
+    KindBits, MeasurementCount, Missing, NameText, OptionalCapability, PointName, Relation,
+    RelationsItem, ReportText, RowsServicePort, TableFillServicePort as TableFill, TextCarriage,
     TreeReadServicePort as TreeRead, UnknownName,
 };
-use std::str::Utf8Error;
 use strum::EnumCount as _;
 
 /// Keep script offsets and line endings aligned with the host, masking all other bytes.
@@ -94,8 +93,10 @@ fn script_bytes<'a>(
 }
 
 /// Accept only complete UTF-8 hosts so extracted spans always refer to the original bytes.
-fn markup_of(source: ByteSlice<'_>) -> Result<Markup<'_>, Utf8Error> {
-    std::str::from_utf8(<&[u8]>::from(source)).map(Markup)
+fn markup_of(source: ByteSlice<'_>) -> Option<Markup<'_>> {
+    let checked = ValidatedSource::from(source);
+    let prefix = <&str>::from(&checked);
+    (prefix.len() == <&[u8]>::from(source).len()).then_some(Markup(prefix))
 }
 
 /// Collaborators injected into the TypeScript walk use case.
@@ -178,13 +179,13 @@ where
     ) -> Recognition {
         out.0.clear();
         if self.ports.vue.claims(path) == Recognition::Reads {
-            if let Ok(markup) = markup_of(source) {
+            if let Some(markup) = markup_of(source) {
                 self.ports.vue.blocks(markup, out);
             }
             return Recognition::Reads;
         }
         if self.ports.svelte.claims(path) == Recognition::Reads {
-            if let Ok(markup) = markup_of(source) {
+            if let Some(markup) = markup_of(source) {
                 self.ports.svelte.blocks(markup, out);
             }
             return Recognition::Reads;
@@ -341,6 +342,18 @@ where
         }
     }
 
+    const FILL_DEMAND: fn(Relation) -> FillDemand = |relation| {
+        macro_rules! demand {
+            ($( $module:ident: $relation:ident => $with:ident; )*) => {
+                match relation {
+                    $(Relation::$relation => FillDemand::from(FileView::$with),)*
+                    _ => FillDemand::Unwanted,
+                }
+            };
+        }
+        each_reader!(demand)
+    };
+
     fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
@@ -437,7 +450,7 @@ where
             .ports
             .instruments
             .enter(PointName::from(TypescriptPoint::Syntax));
-        let walk_result = S::Script::from((
+        let result = S::Script::from((
             &provider.ports.syntax,
             &mut *tree,
             &mut scratch.parser,
@@ -447,84 +460,61 @@ where
             source: script_bytes,
             ..request
         });
-        if let Err(err) = walk_result {
-            provider.ports.instruments.leave(
-                syntax_mark,
-                &[MeasurementCount {
-                    name: CountName::from(COUNT_ELEMENTS),
-                    value: 0_u64.into(),
-                }],
-            );
-            return Err(err);
-        }
-        let opened = provider.ports.views.open(tree.finished().as_ref());
-        let table = opened.table;
-        let elements = u64::try_from(usize::from(opened.elements)).unwrap_or(u64::MAX);
+        let opened = result.map(|()| provider.ports.views.open(tree.finished().as_ref()));
         provider.ports.instruments.leave(
             syntax_mark,
             &[MeasurementCount {
                 name: CountName::from(COUNT_ELEMENTS),
-                value: elements.into(),
+                value: opened
+                    .as_ref()
+                    .map_or(0, |view| {
+                        u64::try_from(usize::from(view.elements)).unwrap_or(u64::MAX)
+                    })
+                    .into(),
             }],
         );
+        let table = opened?.table;
         provider.ports.indexes.clear(&mut scratch.model);
-        {
-            let mut file = TypeScriptWalkState {
-                table,
-                source: request.source,
-                script: ScriptInput {
-                    text: script_bytes,
-                    dialect,
-                },
-                file: request.file,
-                model: &mut scratch.model,
-                decoded: &scratch.parser.walk.decoded,
-                semantics_buf: &mut scratch.parser.walk.semantics,
-                semantics_ready: PassState::Unloaded,
-                flow_buf: &mut scratch.parser.walk.flow,
-                flow_graph_ready: PassState::Unloaded,
-                flow_nodes_ready: PassState::Unloaded,
-                patterns_buf: &mut scratch.parser.walk.patterns,
-                patterns_ready: PassState::Unloaded,
-                syntax_scratch: &mut scratch.parser.projection,
-            };
-            self.visit.visit(ParsedFile {
-                tree: table,
-                request,
-                model: &mut file,
-            });
-        }
-        // Only the infallible visitor can populate indexes. Release them here
-        // so scratch never retains a recorder or a previous worker's ports.
+        let mut file = TypeScriptWalkState {
+            table,
+            source: request.source,
+            script: script_bytes,
+            file: request.file,
+            model: &mut scratch.model,
+            fills: request.fills,
+            buffers: &mut scratch.parser.walk,
+            patterns_ready: PassState::Unloaded,
+        };
+        self.visit.visit(ParsedFile {
+            tree: table,
+            request,
+            model: &mut file,
+        });
         provider.ports.indexes.clear(&mut scratch.model);
         Ok(())
     }
 }
 
-/// Which lazy passes a relation requires before borrowing `TypeScriptFile`.
+/// Facts required by each supported reader.
 #[derive(Clone, Copy)]
-enum LazyView {
+enum FileView {
     /// Syntax-only view without running any lazy pass.
     Syntax,
     /// Requires `oxc_semantic` binding and diagnostic facts.
     Semantics,
-    /// Requires CFG blocks and edges, piggybacking semantics when unloaded.
-    FlowGraph,
-    /// Requires CFG steps and memberships, piggybacking graph and semantics when unloaded.
-    FlowNodes,
-    /// Requires regex pattern facts, triggering semantics only for `RegExp(...)` calls.
+    /// Control-flow facts.
+    Flow,
+    /// Regular-expression carriers and syntax.
     Patterns,
-    /// Triggers regex pattern facts only when the file carries regexes.
-    SourceLocation,
 }
 
-/// Which control-flow pass granularity a relation requests from `ensure_flow`.
-#[derive(Clone, Copy)]
-enum FlowNeed {
-    /// Blocks and edges only (`flow-block`, `flow-edge`).
-    Graph,
-    /// Node-positioned steps and memberships (`flow-step`, `flow-member`).
-    Nodes,
+impl From<FileView> for FillDemand {
+    fn from(view: FileView) -> Self {
+        match view {
+            FileView::Syntax => Self::Unwanted,
+            FileView::Semantics | FileView::Flow | FileView::Patterns => Self::Wanted,
+        }
+    }
 }
 
 impl<S, E, H, N, I, L, F, R, K, T, M, Q>
@@ -537,7 +527,7 @@ where
     I: Instruments,
 {
     /// Extracts and encodes per-file project notes when requested by the engine.
-    fn write_notes(&self, state: &mut TypeScriptWalkState<'_, S::Projection>, out: &mut Bytes) {
+    fn write_notes(&self, state: &mut TypeScriptWalkState<'_>, out: &mut Bytes) {
         let note = self.ports.notes.facts.noted(&TypeScriptFile {
             table: state.table,
             source: state.source,
@@ -546,124 +536,33 @@ where
             semantics: None,
             flow: None,
             patterns: None,
-            decoded: state.decoded,
         });
         self.ports.notes.codec.write(&note, out);
     }
 
-    /// Lazily populates `state.semantics_buf` via `with_cfg(false)`.
-    fn ensure_semantics(&self, state: &mut TypeScriptWalkState<'_, S::Projection>) {
-        if state.semantics_ready == PassState::Unloaded {
-            self.ports.syntax.read_semantics(
-                state.script,
-                state.table,
-                state.syntax_scratch,
-                state.semantics_buf,
-            );
-            state.semantics_ready = PassState::Loaded;
-        }
-    }
-
-    /// Lazily populates `state.patterns_buf` at most once per file.
-    fn ensure_patterns(&self, state: &mut TypeScriptWalkState<'_, S::Projection>) {
-        if state.patterns_ready == PassState::Unloaded {
-            let readable = self.ports.syntax.readable(state.script.text);
-            if CarrierPresence::from((state.table, readable, state.decoded))
-                == CarrierPresence::Present
-            {
-                self.ensure_semantics(state);
-            }
-            let semantics = if state.semantics_ready == PassState::Loaded {
-                PatternSemantics::Present(&*state.semantics_buf)
-            } else {
-                PatternSemantics::Absent
-            };
-            self.ports.syntax.read_patterns(
-                state.script.text,
-                state.table,
-                state.decoded,
-                semantics,
-                state.patterns_buf,
-            );
-            state.patterns_ready = PassState::Loaded;
-        }
-    }
-
-    /// Lazily populates `state.flow_buf` for `need`, piggybacking semantics when unloaded.
-    fn ensure_flow(&self, state: &mut TypeScriptWalkState<'_, S::Projection>, need: FlowNeed) {
-        let scope = match need {
-            FlowNeed::Graph if state.flow_graph_ready == PassState::Unloaded => {
-                FlowScope::GraphOnly
-            }
-            FlowNeed::Nodes if state.flow_nodes_ready == PassState::Unloaded => {
-                if state.flow_graph_ready == PassState::Unloaded {
-                    FlowScope::Full
-                } else {
-                    FlowScope::NodesOnly
-                }
-            }
-            FlowNeed::Graph | FlowNeed::Nodes => return,
-        };
-        let piggyback = state.semantics_ready == PassState::Unloaded;
-        self.ports.syntax.read_flow(
-            FlowInput {
-                script: state.script,
-                scope,
-            },
-            state.table,
-            state.syntax_scratch,
-            state.flow_buf,
-            if piggyback {
-                FlowSemanticsOutput::Collect(&mut *state.semantics_buf)
-            } else {
-                FlowSemanticsOutput::Skip
-            },
-        );
-        if matches!(scope, FlowScope::GraphOnly | FlowScope::Full) {
-            state.flow_graph_ready = PassState::Loaded;
-        }
-        if matches!(scope, FlowScope::NodesOnly | FlowScope::Full) {
-            state.flow_nodes_ready = PassState::Loaded;
-        }
-        if piggyback {
-            state.semantics_ready = PassState::Loaded;
-        }
-    }
-
-    /// Runs any unloaded lazy passes required by `view` and borrows a `TypeScriptFile`.
+    /// Parse pattern carriers once, only if a reader asks for them.
     fn open_view<'v>(
         &self,
-        state: &'v mut TypeScriptWalkState<'_, S::Projection>,
-        view: LazyView,
+        state: &'v mut TypeScriptWalkState<'_>,
+        view: FileView,
     ) -> TypeScriptFile<'v> {
-        match view {
-            LazyView::Syntax => {}
-            LazyView::Semantics => self.ensure_semantics(state),
-            LazyView::FlowGraph => self.ensure_flow(state, FlowNeed::Graph),
-            LazyView::FlowNodes => self.ensure_flow(state, FlowNeed::Nodes),
-            LazyView::Patterns => self.ensure_patterns(state),
-            LazyView::SourceLocation => {
-                let readable = self.ports.syntax.readable(state.script.text);
-                if CarrierPresence::from((state.table, state.script.text, readable, state.decoded))
-                    == CarrierPresence::Present
-                {
-                    self.ensure_patterns(state);
-                }
-            }
+        if matches!(view, FileView::Patterns) && state.patterns_ready == PassState::Unloaded {
+            self.ports.syntax.read_patterns(
+                state.script,
+                state.table,
+                &state.buffers.semantics,
+                &mut state.buffers.patterns,
+            );
+            state.patterns_ready = PassState::Loaded;
         }
         TypeScriptFile {
             table: state.table,
             source: state.source,
             file: state.file,
             model: state.model,
-            semantics: matches!(view, LazyView::Semantics).then_some(&*state.semantics_buf),
-            flow: matches!(view, LazyView::FlowGraph | LazyView::FlowNodes)
-                .then_some(&*state.flow_buf),
-            patterns: (matches!(view, LazyView::Patterns)
-                || (matches!(view, LazyView::SourceLocation)
-                    && state.patterns_ready == PassState::Loaded))
-                .then_some(&*state.patterns_buf),
-            decoded: state.decoded,
+            semantics: matches!(view, FileView::Semantics).then_some(&state.buffers.semantics),
+            flow: matches!(view, FileView::Flow).then_some(&state.buffers.flow),
+            patterns: matches!(view, FileView::Patterns).then_some(&state.buffers.patterns),
         }
     }
 }
@@ -679,7 +578,11 @@ macro_rules! forward {
                 demand: &Demand,
                 rows: &mut impl RowsServicePort<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                let mut view = self.open_view(file, LazyView::$with);
+                if file.fills == FillDemand::Unwanted && FillDemand::from(FileView::$with) == FillDemand::Wanted {
+                    rows.partial_at(file.file, ReportText::from(ANALYSIS_UNREQUESTED), Missing::Any);
+                    return Fill::Written(FillExtent::Asked);
+                }
+                let mut view = self.open_view(file, FileView::$with);
                 self.ports.fills.$module(&mut view, words, demand, rows)
             }
         )*
@@ -724,7 +627,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = TypeScriptWalkState<'f, S::Projection>
+        = TypeScriptWalkState<'f>
     where
         Self: 'f;
 

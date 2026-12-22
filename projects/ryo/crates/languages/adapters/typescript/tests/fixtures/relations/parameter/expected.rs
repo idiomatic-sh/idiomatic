@@ -27,7 +27,7 @@ const ROWS: &[ParameterExpectedRow] = &[
         span: span((1, 23), (1, 40)),
     },
     ParameterExpectedRow {
-        id: node(53),
+        id: node(48),
         kind: name("positional"),
         refinement: name("identifier"),
         name: name("dto"),

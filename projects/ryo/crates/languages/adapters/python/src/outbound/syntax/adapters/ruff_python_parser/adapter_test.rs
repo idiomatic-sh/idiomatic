@@ -2,12 +2,17 @@
 use super::passes::options as options_service;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::extras::types::Extra;
+use crate::domain::labels::types::Field;
 use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model_view::types::PythonScratch;
 use crate::domain::node::types::{ChildFields, Placed};
 use crate::domain::node_fields::interface::NodeFieldsServicePort;
+use crate::domain::nodes::types::Node;
 use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
 use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::interface::ParsedModuleServicePort as _;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
@@ -21,7 +26,12 @@ use ryo_language::PointName;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as _;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FieldRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
+use ryo_language::{
+    ElementForm, FieldCode, Position, TokenDemand, TokenState, TokenText,
+    TreeReportsServicePort as _,
+};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -246,6 +256,10 @@ fn subject(ask: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    mixed_ordinals_and_fields_survive_changes_in_demand();
+    nested_and_decoded_annotations_have_independent_token_suffixes();
+    recovery_preserves_interpolation_offsets_and_resets_between_files();
+
     let adapter = default_parser();
     assert_eq!(adapter.settings(), Settings::default());
     crate::outbound::syntax::fixtures::contract::check(&adapter);
@@ -400,4 +414,215 @@ where
     assert_eq!(next_reader.read(&input), Err(WalkError::Library));
     drop(next_reader);
     assert_eq!(log.visits.load(Ordering::Relaxed), 2);
+}
+
+/// Exercise the bound session, including publication and returning its buffers to the worker.
+fn project<S>(
+    parser: &S,
+    tree: &mut impl TreeRead,
+    scratch: &mut PythonScratch,
+    source: &[u8],
+    demand: TokenDemand,
+    fields: FieldRequest,
+) where
+    S: SyntaxOutboundPort<QuietKit>,
+{
+    let kinds = Count::from(syntax_types::kinds().count());
+    let sink = tree.projected_writer(kinds, demand, Count::from(source.len()));
+    let mut input = crate::outbound::syntax::fixtures::contract::request("visit.py", source);
+    input.fields = fields;
+    let mut reader = S::Session::from((parser, sink, scratch));
+    reader.read(&input).expect("recoverable input");
+    let nodes = usize::from(reader.parsed().expect("published visit").ast.node_count);
+    drop(reader);
+    assert_eq!(tree.token_demand(), demand);
+    if demand == TokenDemand::NodesOnly {
+        assert_eq!(usize::from(tree.element_count()), nodes);
+        for id in 0..u32::try_from(nodes).expect("small visit") {
+            assert_eq!(tree.form_of(id.into()), ElementForm::Node);
+        }
+    } else {
+        assert_eq!(tree.token_state(), TokenState::Materialized);
+    }
+}
+
+fn mixed_ordinals_and_fields_survive_changes_in_demand() {
+    let parser = default_parser();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
+    let mut scratch = PythonScratch::default();
+    for fields in [FieldRequest::Wanted, FieldRequest::Unwanted] {
+        project(
+            &parser,
+            &mut tree,
+            &mut scratch,
+            b"x = 1\n",
+            TokenDemand::NodesOnly,
+            fields,
+        );
+        assert_eq!(tree.children_of(1.into()), &[2.into(), 3.into()]);
+        project(
+            &parser,
+            &mut tree,
+            &mut scratch,
+            b"x = 1\n",
+            TokenDemand::WithTokens,
+            fields,
+        );
+        assert_eq!(
+            tree.children_of(1.into()),
+            &[2.into(), 5.into(), 6.into(), 7.into(), 3.into()]
+        );
+        let rows = [
+            (Kind::Node(Node::Module), 0, 0, Field::None, 0, 6),
+            (Kind::Node(Node::Assign), 0, 0, Field::Body, 0, 5),
+            (Kind::Node(Node::Name), 1, 0, Field::Targets, 0, 1),
+            (Kind::Node(Node::Constant), 1, 4, Field::Value, 4, 5),
+            (Kind::Token(Token::Name), 2, 0, Field::Id, 0, 1),
+            (Kind::Extra(Extra::Whitespace), 1, 1, Field::None, 1, 2),
+            (Kind::Token(Token::Equal), 1, 2, Field::None, 2, 3),
+            (Kind::Extra(Extra::Whitespace), 1, 3, Field::None, 3, 4),
+            (Kind::Token(Token::Number), 3, 0, Field::Value, 4, 5),
+            (Kind::Token(Token::Newline), 0, 1, Field::None, 5, 6),
+        ];
+        assert_eq!(usize::from(tree.element_count()), rows.len());
+        for (id, (kind, parent, ordinal, field, start, end)) in (0_u32..).zip(rows) {
+            let at = Position::from(id);
+            assert_eq!(syntax_types::kind_of(tree.kind_of(at)), kind);
+            assert_eq!(u32::from(tree.parent_of(at)), parent);
+            assert_eq!(u32::from(tree.ordinal_of(at)), ordinal);
+            let expected = if fields == FieldRequest::Wanted {
+                field
+            } else {
+                Field::None
+            };
+            assert_eq!(tree.field_of(at), FieldCode::from(expected));
+            let span = tree.span_of(at);
+            assert_eq!((u32::from(span.start), u32::from(span.end)), (start, end));
+            assert_eq!(tree.decoded_of(at), TokenText::AsWritten);
+        }
+    }
+}
+
+fn nested_and_decoded_annotations_have_independent_token_suffixes() {
+    let parser = default_parser();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
+    let mut scratch = PythonScratch::default();
+    let source = br#"x: "list['T']"
+y: 'A\x2eB'
+"#;
+    for demand in [TokenDemand::WithTokens, TokenDemand::NodesOnly] {
+        project(
+            &parser,
+            &mut tree,
+            &mut scratch,
+            source,
+            demand,
+            FieldRequest::Wanted,
+        );
+        let segments = tree
+            .embedded_segments()
+            .map(|segment| {
+                (
+                    u32::from(segment.host),
+                    u32::from(segment.root),
+                    u32::from(segment.end),
+                )
+            })
+            .collect::<Vec<_>>();
+        if demand == TokenDemand::NodesOnly {
+            assert_eq!(segments, [(3, 9, 13), (7, 13, 16), (11, 16, 17)]);
+        } else {
+            assert_eq!(segments, [(3, 19, 27), (7, 27, 33), (21, 33, 35)]);
+            for (id, parent, ordinal, text, start, end) in [
+                (23, 20, 0, "list", 4, 8),
+                (24, 19, 1, "[", 8, 9),
+                (25, 22, 0, "'T'", 9, 12),
+                (26, 19, 3, "]", 12, 13),
+                (30, 28, 0, "A", 18, 26),
+                (31, 27, 1, ".", 18, 26),
+                (32, 29, 0, "B", 18, 26),
+                (34, 33, 0, "T", 10, 11),
+            ] {
+                let at = Position::from(id);
+                assert_eq!(tree.form_of(at), ElementForm::Token);
+                assert_eq!(u32::from(tree.parent_of(at)), parent);
+                assert_eq!(u32::from(tree.ordinal_of(at)), ordinal);
+                assert_eq!(tree.decoded_of(at), TokenText::Decoded(text.into()));
+                let span = tree.span_of(at);
+                assert_eq!((u32::from(span.start), u32::from(span.end)), (start, end));
+            }
+        }
+    }
+}
+
+fn recovery_preserves_interpolation_offsets_and_resets_between_files() {
+    let parser = default_parser();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
+    let mut scratch = PythonScratch::default();
+    for demand in [TokenDemand::NodesOnly, TokenDemand::WithTokens] {
+        project(
+            &parser,
+            &mut tree,
+            &mut scratch,
+            b"#\xff\nx = f'{y}'\n",
+            demand,
+            FieldRequest::Wanted,
+        );
+        assert_eq!(
+            tree.diagnostics()
+                .map(|error| (u32::from(error.start), u32::from(error.end)))
+                .collect::<Vec<_>>(),
+            [(1, 2)]
+        );
+        assert_eq!(usize::from(tree.node_count()), 7);
+        assert_eq!(
+            syntax_types::kind_of(tree.kind_of(5.into())),
+            Kind::Node(Node::FormattedValue)
+        );
+        let span = tree.span_of(6.into());
+        assert_eq!((u32::from(span.start), u32::from(span.end)), (10, 11));
+        if demand == TokenDemand::WithTokens {
+            assert_eq!(
+                tree.children_of(5.into()),
+                &[14.into(), 6.into(), 16.into()]
+            );
+            assert_eq!(tree.children_of(6.into()), &[15.into()]);
+            assert_eq!(tree.span_of(15.into()), span);
+        }
+        project(
+            &parser,
+            &mut tree,
+            &mut scratch,
+            b"if x:\n    pass\ny=\n",
+            demand,
+            FieldRequest::Wanted,
+        );
+        assert_eq!(
+            tree.diagnostics()
+                .map(|error| (u32::from(error.start), u32::from(error.end)))
+                .collect::<Vec<_>>(),
+            [(17, 18)]
+        );
+        if demand == TokenDemand::WithTokens {
+            let at = Position::from(15);
+            assert_eq!(
+                syntax_types::kind_of(tree.kind_of(at)),
+                Kind::Token(Token::Dedent)
+            );
+            assert_eq!(tree.parent_of(at), Position::from(0));
+            assert_eq!(u32::from(tree.ordinal_of(at)), 2);
+            let dedent = tree.span_of(at);
+            assert_eq!((u32::from(dedent.start), u32::from(dedent.end)), (15, 15));
+        }
+        project(
+            &parser,
+            &mut tree,
+            &mut scratch,
+            b"",
+            demand,
+            FieldRequest::Wanted,
+        );
+        assert_eq!(tree.diagnostics().len(), 0);
+        assert_eq!(usize::from(tree.element_count()), 1);
+    }
 }

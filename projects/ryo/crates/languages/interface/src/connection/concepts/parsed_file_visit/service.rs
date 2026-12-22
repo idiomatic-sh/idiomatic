@@ -6,7 +6,7 @@ use super::interface::{ParsedFileVisitServicePort, ParsedVisitServicePort};
 use super::types::{NumberedVisitState, ParsedFile};
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::concepts::token_words::types::TokenWordSpelling;
-use crate::author::types::ByteSlice;
+use crate::author::types::{ByteSlice, ValidatedSource};
 use crate::connection::concepts::facts::interface::{
     FactsServicePort, FileFactsServicePort as _, WorkerFactsServicePort as _,
 };
@@ -155,6 +155,7 @@ where
         let kinds = FileSummary::from(tree).kinds;
         self.state.elements = CountAmount::from(u64::try_from(kinds.len()).unwrap_or(u64::MAX));
         let words = if self.state.words_request == WordRequest::Wanted {
+            let validated = ValidatedSource::from(source);
             let spellings = kinds.iter().enumerate().map(|(index, &kind)| {
                 if provider.spells(kind) == TextCarriage::Omitted {
                     return TokenWordSpelling::Omitted;
@@ -166,9 +167,11 @@ where
                 {
                     return TokenWordSpelling::Omitted;
                 }
-                self.owner
-                    .facts
-                    .spelling(self.lookup.decoded_of(tree, at), source, element.span)
+                self.owner.facts.spelling(
+                    self.lookup.decoded_of(tree, at),
+                    &validated,
+                    element.span,
+                )
             });
             self.tokens
                 .collect_words(self.state.symbols, source, spellings, self.state.words)
@@ -194,6 +197,7 @@ where
         let consume_start = instruments.enter(PointName::from(LanguagePoint::Consume));
         C::Session::from((&mut *self.consume, &mut facts)).consume(
             NumberedFile {
+                source,
                 tree,
                 words,
                 fact_words: self.state.fact_words,

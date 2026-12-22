@@ -2,7 +2,7 @@
 //! source-ordered leaves separately: repaired DOM order never invents lexical order or ranges.
 use super::constants::{HTML_WHITESPACE, LEXICAL_POINT, NOT_UTF8, SMALL_ATTR_LIMIT};
 use super::schemas;
-use super::types::{PropertyValue, RecordedToken, Recording, SourceLength};
+use super::types::{HtmlScalar, Properties, PropertyOwner, RecordedToken, SourceLength};
 use crate::domain::bases::interface::BasesServicePort;
 use crate::domain::bases::types::{BaseHref, Targeting, Whose};
 use crate::domain::extras::types::Extra;
@@ -11,7 +11,6 @@ use crate::domain::syntax::constants::{BASE, EMPTY, HREF, TARGET_PROPERTY};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind, Property, Reference};
 use crate::domain::tokens::types::Token;
-use ryo_language::ByteSpan;
 use ryo_language::FieldCode;
 use ryo_language::Instruments;
 use ryo_language::NameText;
@@ -25,6 +24,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::{ByteSpan, ChildOrdinal, Position, TokenDemand, TokenProjection, TokenText};
 use std::collections::HashSet;
 use swc_atoms::Atom;
 use swc_common::input::StringInput;
@@ -57,41 +57,70 @@ impl<I, T, B> SyntaxSwcHtmlParserAdapter<I, T, B> {
     }
 }
 
-/// The parser borrows one recording tokenizer input for each parse call.
-pub(super) trait ParserSession {
-    /// Recording tokenizer input bound to one parse call.
-    type Input<'a, L: ParserInput + 'a>: From<(L, &'a mut Vec<RecordedToken>)> + ParserInput;
+/// The parser's input with its compact tokenizer stream retained for source reconstruction.
+struct Recording<'a> {
+    /// The tokenizer the parser reads through it.
+    input: Lexer<'a, StringInput<'a>>,
+    /// Merged lexical tokens recorded in tokenizer order without cloning AST payloads.
+    tokens: Option<&'a mut Vec<RecordedToken>>,
 }
 
-impl<'a, I> From<(I, &'a mut Vec<RecordedToken>)> for Recording<'a, I> {
-    fn from((input, tokens): (I, &'a mut Vec<RecordedToken>)) -> Self {
-        Self { input, tokens }
+/// Borrow a tokenizer for one SWC parser invocation.
+trait HtmlTokenizerServicePort {
+    /// Tokenizer with optional source recording.
+    type Input<'a>: ParserInput;
+
+    /// Read a validated prefix with optional lexical capture.
+    fn input<'a>(
+        &self,
+        source: NameText<'a>,
+        tokens: Option<&'a mut Vec<RecordedToken>>,
+    ) -> Self::Input<'a>;
+}
+
+impl<Tree, I, T, B> HtmlTokenizerServicePort for SyntaxSwcHtmlParserReader<'_, Tree, I, T, B> {
+    type Input<'a> = Recording<'a>;
+
+    fn input<'a>(
+        &self,
+        source: NameText<'a>,
+        tokens: Option<&'a mut Vec<RecordedToken>>,
+    ) -> Self::Input<'a> {
+        let text = <&str>::from(source);
+        let input = Lexer::new(StringInput::new(
+            text,
+            BytePos(1),
+            BytePos(u32::from(offset(SourceLength(text.len()))).saturating_add(1_u32)),
+        ));
+        Self::Input { input, tokens }
     }
 }
 
-impl<I: ParserInput> Iterator for Recording<'_, I> {
+impl Iterator for Recording<'_> {
     type Item = TokenAndSpan;
 
     fn next(&mut self) -> Option<Self::Item> {
         let token = self.input.next()?;
-        if let Some(kind) = schemas::token_kind(&token.token) {
+        if let Some(tokens) = self.tokens.as_deref_mut()
+            && let Some(kind) = schemas::token_kind(&token.token)
+        {
             let from = start(token.span);
             let to = end(token.span);
             if kind == Token::Characters
-                && let Some(last) = self.tokens.last_mut()
+                && let Some(last) = tokens.last_mut()
                 && last.kind == Token::Characters
                 && from <= last.to
             {
                 last.to = last.to.max(to);
             } else {
-                self.tokens.push(RecordedToken { kind, from, to });
+                tokens.push(RecordedToken { kind, from, to });
             }
         }
         Some(token)
     }
 }
 
-impl<I: ParserInput> ParserInput for Recording<'_, I> {
+impl ParserInput for Recording<'_> {
     fn start_pos(&mut self) -> BytePos {
         self.input.start_pos()
     }
@@ -196,6 +225,27 @@ impl<'a, Tree, I, T, B>
 impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort>
     SyntaxSwcHtmlParserReader<'_, Tree, I, T, B>
 {
+    /// Forward parser reports in SWC order.
+    fn errors(&mut self, errors: Vec<Error>) {
+        for error in errors {
+            let message = error.message();
+            let span = error.into_inner().0;
+            let location = if span.is_dummy() {
+                ByteSpan::NO_SPAN
+            } else {
+                ByteSpan {
+                    start: start(span),
+                    end: end(span),
+                }
+            };
+            self.diagnose(
+                NameText::from(message.as_ref()),
+                location.start,
+                location.end,
+            );
+        }
+    }
+
     /// Opens a node of `kind` that starts at `start`.
     fn enter(&mut self, kind: Kind, start: Offset) {
         self.tree
@@ -208,18 +258,6 @@ impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort>
             .enter_unlocated_node(syntax_types::kind_bits(kind), field(kind));
     }
 
-    /// Writes a leaf with no bytes of its own whose text is `value`: a property of the node open, as its own element.
-    fn leaf(&mut self, kind: Kind, value: NameText<'_>) {
-        // A token of its own: the decoded text is its word, and it has no place in the file's bytes.
-        self.tree.decoded_token(
-            syntax_types::kind_bits(kind),
-            field(kind),
-            ByteSpan::NO_SPAN.start,
-            ByteSpan::NO_SPAN.end,
-            value,
-        );
-    }
-
     /// Gives the node open a property: its number and its value.
     fn property(&mut self, id: PropertyId, value: NameText<'_>) {
         self.tree.node_property(id, value);
@@ -228,12 +266,6 @@ impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort>
     /// Closes the node open where it ends.
     fn leave(&mut self, end: Offset) {
         self.tree.leave_node(end);
-    }
-
-    /// Writes a token or an extra, a node with no children.
-    fn token(&mut self, kind: Kind, start: Offset, end: Offset) {
-        self.tree
-            .token(syntax_types::kind_bits(kind), field(kind), start, end);
     }
 
     /// Reports what the library said of the file.
@@ -250,28 +282,27 @@ impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort>
         }
     }
 
-    /// The typed fields readers use come directly from SWC. Each property is also a node of its
-    /// own under the node, with no bytes of its own, whose value is the property's: the structure a rule reads the name or the value
-    /// of an element or an attribute by. A property the DOM leaves empty has none, except a value, which an attribute, a text and a
-    /// comment always have.
-    fn properties(&mut self, values: &[PropertyValue<'_>]) {
-        for PropertyValue { key, value } in values {
-            self.property(PropertyId::from(*key), *value);
+    /// Publish native scalar properties with their node. Only demanded
+    /// token views need a reference back to the live DOM.
+    fn properties<'dom>(&mut self, owners: &mut Vec<PropertyOwner<'dom>>, owner: Properties<'dom>) {
+        for HtmlScalar { key, value } in values(owner) {
+            self.property(PropertyId::from(key), value);
         }
-        for PropertyValue { key, value } in values {
-            if <&str>::from(*value).is_empty() && *key != Property::Value {
-                continue;
-            }
-            self.leaf(Kind::Node(Node::from(*key)), *value);
+        if self.tree.token_demand() == TokenDemand::WithTokens {
+            let id = Position::from(
+                u32::try_from(self.tree.kind_codes().len().saturating_sub(1)).unwrap_or(u32::MAX),
+            );
+            owners.push(PropertyOwner { parent: id, owner });
         }
     }
 
     /// Emits one deduplicated attribute node and its scalar properties.
-    fn emit_attribute(
+    fn emit_attribute<'dom>(
         &mut self,
+        owners: &mut Vec<PropertyOwner<'dom>>,
         namespace: NameText<'_>,
         tag_name: NameText<'_>,
-        attribute: &Attribute,
+        attribute: &'dom Attribute,
         at: &Targeting<'_>,
     ) {
         self.enter_dom(Node::Attribute, attribute.span);
@@ -280,24 +311,7 @@ impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort>
             .as_ref()
             .map_or(EMPTY, Namespace::as_str);
         let written = attribute.value.as_deref().unwrap_or_default();
-        self.properties(&[
-            PropertyValue {
-                key: Property::Name,
-                value: NameText::from(attribute.name.as_ref()),
-            },
-            PropertyValue {
-                key: Property::Namespace,
-                value: NameText::from(attribute_namespace),
-            },
-            PropertyValue {
-                key: Property::Prefix,
-                value: NameText::from(attribute.prefix.as_deref().unwrap_or_default()),
-            },
-            PropertyValue {
-                key: Property::Value,
-                value: NameText::from(written),
-            },
-        ]);
+        self.properties(owners, Properties::Attribute(attribute));
         // What a URL-valued attribute points at is resolved as a link is; its value as written stays its `value`.
         if Reference::from((
             [namespace, tag_name],
@@ -325,20 +339,16 @@ impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort>
 
     /// Writes an element: its name and namespace, its attributes, the first of each expanded name, a URL-valued one with its target
     /// resolved against `at`, its children and its template contents.
-    fn element(&mut self, value: &Element, at: &Targeting<'_>) {
+    fn element<'dom>(
+        &mut self,
+        owners: &mut Vec<PropertyOwner<'dom>>,
+        value: &'dom Element,
+        at: &Targeting<'_>,
+    ) {
         self.enter_dom(Node::Element, value.span);
         let namespace = NameText::from(value.namespace.as_str());
         let tag_name = NameText::from(value.tag_name.as_ref());
-        self.properties(&[
-            PropertyValue {
-                key: Property::Name,
-                value: tag_name,
-            },
-            PropertyValue {
-                key: Property::Namespace,
-                value: namespace,
-            },
-        ]);
+        self.properties(owners, Properties::Element(value));
         // SWC retains duplicate source attributes; the DOM keeps the first expanded name.
         if value.attributes.len() <= SMALL_ATTR_LIMIT {
             for (idx, attribute) in value.attributes.iter().enumerate() {
@@ -348,24 +358,24 @@ impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort>
                     })
                 });
                 if !duplicate {
-                    self.emit_attribute(namespace, tag_name, attribute, at);
+                    self.emit_attribute(owners, namespace, tag_name, attribute, at);
                 }
             }
         } else {
             let mut names = HashSet::with_capacity(value.attributes.len());
             for attribute in &value.attributes {
                 if names.insert((attribute.namespace, attribute.name.as_ref())) {
-                    self.emit_attribute(namespace, tag_name, attribute, at);
+                    self.emit_attribute(owners, namespace, tag_name, attribute, at);
                 }
             }
         }
         for item in &value.children {
-            self.child(item, at);
+            self.child(owners, item, at);
         }
         if let Some(fragment) = &value.content {
             self.enter_dom(Node::DocumentFragment, fragment.span);
             for item in &fragment.children {
-                self.child(item, at);
+                self.child(owners, item, at);
             }
             self.leave(end(fragment.span));
         }
@@ -373,69 +383,135 @@ impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort>
     }
 
     /// Writes a child of an element or of the document, in the file at `at`: an element, a doctype, a text or a comment.
-    fn child(&mut self, value: &Child, at: &Targeting<'_>) {
+    fn child<'dom>(
+        &mut self,
+        owners: &mut Vec<PropertyOwner<'dom>>,
+        value: &'dom Child,
+        at: &Targeting<'_>,
+    ) {
         let kind = schemas::child_kind(value);
         match value {
-            Child::Element(elem) => self.element(elem, at),
+            Child::Element(elem) => self.element(owners, elem, at),
             Child::DocumentType(doctype) => {
                 self.enter_dom(kind, doctype.span);
-                self.properties(&[
-                    PropertyValue {
-                        key: Property::Name,
-                        value: NameText::from(doctype.name.as_deref().unwrap_or_default()),
-                    },
-                    PropertyValue {
-                        key: Property::PublicId,
-                        value: NameText::from(doctype.public_id.as_deref().unwrap_or_default()),
-                    },
-                    PropertyValue {
-                        key: Property::SystemId,
-                        value: NameText::from(doctype.system_id.as_deref().unwrap_or_default()),
-                    },
-                ]);
+                self.properties(owners, Properties::Doctype(doctype));
                 self.leave(end(doctype.span));
             }
             Child::Text(text) => {
                 self.enter_dom(kind, text.span);
-                self.properties(&[PropertyValue {
-                    key: Property::Value,
-                    value: NameText::from(text.data.as_ref()),
-                }]);
+                self.properties(owners, Properties::Data(NameText::from(text.data.as_ref())));
                 self.leave(end(text.span));
             }
             Child::Comment(comment) => {
                 self.enter_dom(kind, comment.span);
-                self.properties(&[PropertyValue {
-                    key: Property::Value,
-                    value: NameText::from(comment.data.as_ref()),
-                }]);
+                self.properties(
+                    owners,
+                    Properties::Data(NameText::from(comment.data.as_ref())),
+                );
                 self.leave(end(comment.span));
             }
         }
     }
+}
 
-    /// Writes the compact lexical tokens recorded during parsing and the bytes no token covers as text
-    /// the parser could not read.
-    fn lexical(&mut self, tokens: &[RecordedToken], length: Offset) {
-        let mark = self
-            .worker
-            .instruments
-            .enter(PointName::from(LEXICAL_POINT));
-        let mut cursor = Offset::from(0_u32);
-        for &RecordedToken { kind, from, to } in tokens {
-            if cursor < from {
-                self.token(Kind::Extra(Extra::Error), cursor, from);
-            }
-            if cursor <= from && from < to {
-                self.token(Kind::Token(kind), from, to);
-            }
-            cursor = cursor.max(to);
-        }
-        if cursor < length {
-            self.token(Kind::Extra(Extra::Error), cursor, length);
-        }
-        self.worker.instruments.leave(mark, &[]);
-    }
+/// Native scalars in property order. Empty values remain present for named
+/// attributes, text and comments even when the source has no written bytes.
+fn values(owner: Properties<'_>) -> impl Iterator<Item = HtmlScalar<'_>> {
+    let entries = match owner {
+        Properties::Document(doc) => [
+            Some((Property::DocumentMode, doc.mode.as_str())),
+            None,
+            None,
+            None,
+        ],
+        Properties::Element(element) => [
+            Some((Property::Name, element.tag_name.as_ref())),
+            Some((Property::Namespace, element.namespace.as_str())),
+            None,
+            None,
+        ],
+        Properties::Attribute(attribute) => [
+            Some((Property::Name, attribute.name.as_ref())),
+            Some((
+                Property::Namespace,
+                attribute
+                    .namespace
+                    .as_ref()
+                    .map_or(EMPTY, Namespace::as_str),
+            )),
+            Some((
+                Property::Prefix,
+                attribute.prefix.as_deref().unwrap_or_default(),
+            )),
+            Some((
+                Property::Value,
+                attribute.value.as_deref().unwrap_or_default(),
+            )),
+        ],
+        Properties::Doctype(doctype) => [
+            Some((Property::Name, doctype.name.as_deref().unwrap_or_default())),
+            Some((
+                Property::PublicId,
+                doctype.public_id.as_deref().unwrap_or_default(),
+            )),
+            Some((
+                Property::SystemId,
+                doctype.system_id.as_deref().unwrap_or_default(),
+            )),
+            None,
+        ],
+        Properties::Data(value) => [
+            Some((Property::Value, <&str>::from(value))),
+            None,
+            None,
+            None,
+        ],
+    };
+    entries.into_iter().flatten().map(|(key, text)| HtmlScalar {
+        key,
+        value: NameText::from(text),
+    })
+}
+
+/// Merge the tokenizer's source spans with uncovered bytes. The repaired DOM
+/// is the source wrapper's first child whenever SWC returned a document.
+fn lexical(
+    tokens: &[RecordedToken],
+    readable: Offset,
+    length: Offset,
+    first: ChildOrdinal,
+) -> impl Iterator<Item = TokenProjection<'_>> {
+    let mut cursor = Offset::from(0_u32);
+    tokens
+        .iter()
+        .map(Some)
+        .chain(std::iter::once(None))
+        .flat_map(move |each| {
+            let from = each.map_or(readable, |token| token.from);
+            let gap = (cursor < from).then_some((Kind::Extra(Extra::Error), cursor, from));
+            let token = each.and_then(|token| {
+                let written = (cursor <= from && from < token.to).then_some((
+                    Kind::Token(token.kind),
+                    from,
+                    token.to,
+                ));
+                cursor = cursor.max(token.to);
+                written
+            });
+            [gap, token].into_iter().flatten()
+        })
+        .chain((readable < length).then_some((Kind::Extra(Extra::Error), readable, length)))
+        .enumerate()
+        .map(move |(index, (kind, start, end))| TokenProjection {
+            parent: Position::from(0_u32),
+            ordinal: ChildOrdinal::from(
+                u32::from(first).saturating_add(u32::try_from(index).unwrap_or(u32::MAX)),
+            ),
+            kind: syntax_types::kind_bits(kind),
+            field: field(kind),
+            span: ByteSpan { start, end },
+            text: TokenText::AsWritten,
+        })
 }
 
 impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort> BoundSyntaxServicePort
@@ -451,13 +527,14 @@ impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort> BoundSyntaxS
         let text: &[u8] = request.source.into();
         let source = <&str>::from(worker.source.readable_text(request.source).0);
         let readable = source.len();
-        let lexer = Lexer::new(StringInput::new(
-            source,
-            BytePos(1),
-            BytePos(u32::from(offset(SourceLength(readable))).saturating_add(1_u32)),
-        ));
-        let mut tokens = Vec::with_capacity((readable / 4_usize).max(32_usize));
-        let input = <Self as ParserSession>::Input::from((lexer, &mut tokens));
+        let demand = self.tree.token_demand();
+        self.tree.defer_tokens();
+        let mut tokens = Vec::new();
+        let recording = (demand == TokenDemand::WithTokens).then(|| {
+            tokens.reserve((readable / 4).max(32));
+            &mut tokens
+        });
+        let input = self.input(NameText::from(source), recording);
         let mut parser = Parser::new(
             input,
             ParserConfig {
@@ -465,59 +542,71 @@ impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort> BoundSyntaxS
                 ..ParserConfig::default()
             },
         );
-        let document = parser.parse_document();
+        let parsed = parser.parse_document();
         let mut errors = parser.take_errors();
         drop(parser);
         self.enter(Kind::Node(Node::SourceFile), Offset::from(0_u32));
-        match document {
-            Ok(document) => {
-                self.enter_dom(Node::Document, document.span);
-                self.properties(&[PropertyValue {
-                    key: Property::DocumentMode,
-                    value: NameText::from(document.mode.as_str()),
-                }]);
-                let targeting = worker.resolver.based(
-                    request.path,
-                    base_href(&document.children).map_or(BaseHref::Absent, BaseHref::Declared),
-                );
-                for item in &document.children {
-                    self.child(item, &targeting);
-                }
-                self.leave(end(document.span));
+        let document = match parsed {
+            Ok(document) => Some(document),
+            Err(error) => {
+                errors.push(error);
+                None
             }
-            Err(error) => errors.push(error),
-        }
-        for error in errors {
-            let message = error.message();
-            let span = error.into_inner().0;
-            let location = if span.is_dummy() {
-                ByteSpan::NO_SPAN
-            } else {
-                ByteSpan {
-                    start: start(span),
-                    end: end(span),
-                }
-            };
-            self.diagnose(
-                NameText::from(message.as_ref()),
-                location.start,
-                location.end,
+        };
+        let mut owners = Vec::new();
+        if let Some(document) = &document {
+            self.enter_dom(Node::Document, document.span);
+            self.properties(&mut owners, Properties::Document(document));
+            let targeting = worker.resolver.based(
+                request.path,
+                base_href(&document.children).map_or(BaseHref::Absent, BaseHref::Declared),
             );
+            for item in &document.children {
+                self.child(&mut owners, item, &targeting);
+            }
+            self.leave(end(document.span));
         }
-        self.lexical(&tokens, offset(SourceLength(readable)));
+        self.errors(errors);
         if readable < text.len() {
-            self.token(
-                Kind::Extra(Extra::Error),
-                offset(SourceLength(readable)),
-                offset(SourceLength(text.len())),
-            );
             self.diagnose(
                 NameText::from(NOT_UTF8),
                 offset(SourceLength(readable)),
                 offset(SourceLength(text.len())),
             );
         }
-        self.leave(offset(SourceLength(text.len())));
+        let length = offset(SourceLength(text.len()));
+        self.leave(length);
+        if demand == TokenDemand::WithTokens {
+            let lexical_mark = worker.instruments.enter(PointName::from(LEXICAL_POINT));
+            let properties = owners
+                .into_iter()
+                .flat_map(|PropertyOwner { parent, owner }| {
+                    values(owner)
+                        .filter(|HtmlScalar { key, value }| {
+                            *key == Property::Value || !<&str>::from(*value).is_empty()
+                        })
+                        .enumerate()
+                        .map(move |(index, HtmlScalar { key, value })| {
+                            let kind = Kind::Node(Node::from(key));
+                            TokenProjection {
+                                parent,
+                                ordinal: ChildOrdinal::from(
+                                    u32::try_from(index).unwrap_or(u32::MAX),
+                                ),
+                                kind: syntax_types::kind_bits(kind),
+                                field: field(kind),
+                                span: ByteSpan::NO_SPAN,
+                                text: TokenText::Decoded(value),
+                            }
+                        })
+                });
+            let first = ChildOrdinal::from(u32::from(document.is_some()));
+            let source_tokens = lexical(&tokens, offset(SourceLength(readable)), length, first);
+            let _mixed = self
+                .tree
+                .materialize_tokens(properties.chain(source_tokens));
+            worker.instruments.leave(lexical_mark, &[]);
+        }
         worker.instruments.leave(mark, &[]);
         Ok(())
     }

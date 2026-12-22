@@ -10,8 +10,8 @@ use crate::screen::types::{Completeness, ParseRecovery, PositionWords, Verdict};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 use ryo_language::author::concepts::symbol_table::types::Symbols;
-use ryo_language::author::types::Bytes;
 use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::{ByteSlice, Bytes};
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use ryo_language::connection::types::FileCompleteness;
 use ryo_plan::lower::types::BindingNumber;
@@ -50,6 +50,8 @@ impl AsRef<[ScreenedRule]> for ScreenedFile {
 
 /// Borrowed fields of a walked file lent into [`super::interface::ScreeningPassServicePort`].
 pub struct LentWalk<'l, 'a, F> {
+    /// Original parser input carrying the visit's validated UTF-8 ranges.
+    pub source: ByteSlice<'a>,
     /// Finished file tree written by the walk.
     pub tree: &'a FileColumns,
     /// Per-element token words (`NO_SYMBOL` for non-leaves or omitted kinds).
@@ -160,7 +162,7 @@ pub(crate) struct GroupViewInputs<'a, T> {
 #[derive(Clone, Copy, Debug)]
 pub struct WordProjectionRequest<'a> {
     /// Raw source bytes of the current file.
-    pub source_bytes: FileBytes<'a>,
+    pub source_bytes: ByteSlice<'a>,
     /// Whether unseen tokens are lookup-only or interned.
     pub mode: WordProjectionMode,
 }

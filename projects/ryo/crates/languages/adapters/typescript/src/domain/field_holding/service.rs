@@ -1,9 +1,6 @@
 //! Implementation of `FieldHoldingServicePort`: TypeScript-ESTree property roles split by grammatical category.
 use super::interface::FieldHoldingServicePort;
 use crate::domain::field_placing::interface::FieldPlacingServicePort;
-use crate::domain::fields::constants::{
-    ARROW, AS, COLON, DOT, EQUALS, EXTENDS, FROM, IN, OPEN_PARENTHESIS, SEMICOLON,
-};
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Lastness, Sharing};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
@@ -15,7 +12,7 @@ use ryo_language::PointName;
 pub(super) struct FieldHoldingService<I, P> {
     /// Recorder owned by the worker.
     instruments: I,
-    /// Placement of siblings and markers.
+    /// Placement of siblings and clauses.
     placing: P,
 }
 
@@ -298,7 +295,7 @@ where
         }
     }
 
-    /// Holders whose child roles depend on child kind or preceding marker tokens (templates, imports, control flow).
+    /// Holders whose child roles depend on child kind or grammar clauses (templates, imports, control flow).
     fn held_structured(
         &self,
         family: &ChildFamily<'_>,
@@ -329,12 +326,7 @@ where
             ));
         }
         if matches!(holder, Node::SwitchCase) {
-            return Some(placing.by_marker(
-                family,
-                at,
-                &[placing.marked(COLON, Field::Consequent)],
-                Field::Test,
-            ));
+            return Some(placing.by_clause(family, at, Field::Test));
         }
         if matches!(holder, Node::ImportDeclaration) {
             return Some(placing.by_kind(
@@ -355,30 +347,20 @@ where
                     placing.kinded(Node::ExportSpecifier, Field::Specifiers),
                     placing.kinded(Node::ImportAttribute, Field::Attributes),
                 ],
-                placing.by_marker(
-                    family,
-                    at,
-                    &[placing.marked(FROM, Field::Source)],
-                    Field::Declaration,
-                ),
+                placing.by_clause(family, at, Field::Declaration),
             ));
         }
         if matches!(holder, Node::ExportAllDeclaration) {
             return Some(placing.by_kind(
                 child,
                 &[placing.kinded(Node::ImportAttribute, Field::Attributes)],
-                placing.by_marker(
-                    family,
-                    at,
-                    &[placing.marked(FROM, Field::Source)],
-                    Field::Exported,
-                ),
+                placing.by_clause(family, at, Field::Exported),
             ));
         }
         self.held_clauses(family, at, holder, child)
     }
 
-    /// Clauses, methods, and loop holders whose roles depend on lastness or markers.
+    /// Clauses, methods, and loop holders whose roles depend on lastness or clauses.
     fn held_clauses(
         &self,
         family: &ChildFamily<'_>,
@@ -431,18 +413,12 @@ where
             ));
         }
         if matches!(holder, Node::ForStatement) {
-            return Some(match placing.place(family, at).lastness {
-                Lastness::Last => Field::Body,
-                Lastness::NotLast => placing.nth(
-                    &[Field::Init, Field::Test, Field::Update],
-                    placing.count_before(family, at, SEMICOLON),
-                ),
-            });
+            return Some(placing.by_clause(family, at, Field::Init));
         }
         None
     }
 
-    /// Holders whose child roles depend on function/class/type/JSX markers and child kinds.
+    /// Holders whose child roles depend on function/class/type/JSX clauses and child kinds.
     fn held_declarations(
         &self,
         family: &ChildFamily<'_>,
@@ -452,12 +428,7 @@ where
     ) -> Field {
         let placing = &self.placing;
         if matches!(holder, Node::ArrowFunctionExpression) {
-            return placing.by_marker(
-                family,
-                at,
-                &[placing.marked(ARROW, Field::Body)],
-                Field::Params,
-            );
+            return placing.by_clause(family, at, Field::Params);
         }
         if matches!(
             holder,
@@ -469,21 +440,11 @@ where
             return placing.by_kind(
                 child,
                 &[placing.kinded(Node::BlockStatement, Field::Body)],
-                placing.by_marker(
-                    family,
-                    at,
-                    &[placing.marked(OPEN_PARENTHESIS, Field::Params)],
-                    Field::Id,
-                ),
+                placing.by_clause(family, at, Field::Id),
             );
         }
         if matches!(holder, Node::TSMethodSignature) {
-            return placing.by_marker(
-                family,
-                at,
-                &[placing.marked(OPEN_PARENTHESIS, Field::Params)],
-                Field::Key,
-            );
+            return placing.by_clause(family, at, Field::Key);
         }
         if matches!(holder, Node::ClassDeclaration | Node::ClassExpression) {
             return placing.by_kind(
@@ -492,12 +453,7 @@ where
                     placing.kinded(Node::ClassBody, Field::Body),
                     placing.kinded(Node::TSClassImplements, Field::Implements),
                 ],
-                placing.by_marker(
-                    family,
-                    at,
-                    &[placing.marked(EXTENDS, Field::SuperClass)],
-                    Field::Id,
-                ),
+                placing.by_clause(family, at, Field::Id),
             );
         }
         self.held_types_and_jsx(family, at, holder, child)
@@ -526,25 +482,11 @@ where
             return placing.by_kind(
                 child,
                 &[placing.kinded(Node::ObjectExpression, Field::Options)],
-                placing.by_marker(
-                    family,
-                    at,
-                    &[placing.marked(DOT, Field::Qualifier)],
-                    Field::Source,
-                ),
+                placing.by_clause(family, at, Field::Source),
             );
         }
         if matches!(holder, Node::TSMappedType) {
-            return placing.by_marker(
-                family,
-                at,
-                &[
-                    placing.marked(COLON, Field::TypeAnnotation),
-                    placing.marked(AS, Field::NameType),
-                    placing.marked(IN, Field::Constraint),
-                ],
-                Field::Key,
-            );
+            return placing.by_clause(family, at, Field::Key);
         }
         if matches!(holder, Node::JSXElement) {
             return placing.by_kind(
@@ -583,15 +525,7 @@ where
             stringify!(::),
             stringify!(FieldHoldingService.type_parameter)
         )));
-        let field = placing.by_marker(
-            family,
-            at,
-            &[
-                placing.marked(EQUALS, Field::Default),
-                placing.marked(EXTENDS, Field::Constraint),
-            ],
-            Field::Name,
-        );
+        let field = placing.by_clause(family, at, Field::Name);
         self.instruments.leave(mark, &[]);
         field
     }

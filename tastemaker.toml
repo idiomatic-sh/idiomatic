@@ -30,6 +30,7 @@ templates = [
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/Cargo.toml", description = "E2E gate native Rust runner manifest." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/main.rs", description = "E2E gate native Rust runner entry point." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/gate.rs", description = "Pure-Rust E2E parity, determinism, and nightly telemetry gate orchestrator." },
+  { template = "idiomatic.arch/unchecked", alias = "e2e-floor", file = "tools/perf/e2e-gate/runner/src/floor.rs", description = "Native parser, tree projection and screening benchmarks with oracle verification." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/torture.rs", description = "Pure-Rust synthetic pathological torture pack generator and runner." },
   { template = "idiomatic.arch/unchecked", alias = "instrumentation-adapter-manifest", file = "tools/perf/instrumentation/adapters/{adapter}/Cargo.toml", count = { min = 0 }, description = "Planned concrete instrumentation adapter manifests (.28), checked by `global-tool-dependencies`." },
   { template = "idiomatic.arch/unchecked", alias = "instrumentation-adapter-source", file = "tools/perf/instrumentation/adapters/{adapter}/src/{adapter_src}.rs", count = { min = 0 }, description = "Planned concrete instrumentation adapter Rust sources (.28)." },

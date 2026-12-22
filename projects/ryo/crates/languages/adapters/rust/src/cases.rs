@@ -116,14 +116,14 @@ where
         };
         // The expectation is shown by its value, never by the selector it carries: a function pointer prints only
         // its address, so a refusal is shown by its row's case word.
-        let expected: &dyn Debug = match &case.expect {
-            Expect::Value(value) => value,
-            Expect::Error(error) => error,
-            Expect::Refusal(_) => &case.word,
-        };
         if !met {
+            let expected = match &case.expect {
+                Expect::Value(value) => format!("{value:?}"),
+                Expect::Error(error) => format!("{error:?}"),
+                Expect::Refusal(_) => format!("{word:?}"),
+            };
             failed.push(format!(
-                "{}: expected {expected:?}, answered {answer:?}\n",
+                "{}: expected {expected}, answered {answer:?}\n",
                 case.name.0
             ));
         }

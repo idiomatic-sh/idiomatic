@@ -40,9 +40,9 @@ use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
 
-use ryo_language::Symbol;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
+use crate::domain::spelling::types::RustSpelling;
 /// Rust bindings and their worker-bound policies.
 #[derive(Clone)]
 pub(super) struct BindingsService<I, V, E, C, A, S> {
@@ -62,7 +62,7 @@ pub(super) struct BindingsService<I, V, E, C, A, S> {
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     A: NavigationServicePort,
     S: ScopesServicePort,
@@ -118,7 +118,7 @@ impl<
         }
     }
     /// Recognize unqualified variants from the standard prelude.
-    fn is_prelude_variant(&self, tree: &Tree<'_>, name: Position) -> Preludeness {
+    fn is_prelude_variant(&self, tree: &RustTree<'_>, name: Position) -> Preludeness {
         let (from, to) = (
             usize::try_from(u32::from(self.navigation.start(tree, name))).unwrap_or(usize::MAX),
             usize::try_from(u32::from(self.navigation.end(tree, name))).unwrap_or(usize::MAX),
@@ -134,13 +134,13 @@ impl<
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     A: NavigationServicePort,
     S: ScopesServicePort,
 > BindingsServicePort for BindingsService<I, V, E, C, A, S>
 {
-    fn bound_name(&self, tree: &Tree<'_>, owner: Position) -> SingleBoundName {
+    fn bound_name(&self, tree: &RustTree<'_>, owner: Position) -> SingleBoundName {
         let FoundPosition::Found(pattern) = self.navigation.first_body(tree, owner) else {
             return SingleBoundName::Unbound;
         };
@@ -153,7 +153,7 @@ impl<
             Kind::Node(Node::Name),
         )))
     }
-    fn in_let_pattern(&self, tree: &Tree<'_>, at: Position) -> LetPattern {
+    fn in_let_pattern(&self, tree: &RustTree<'_>, at: Position) -> LetPattern {
         let mut up = at;
         while self.navigation.is_root(tree, up) == Rootness::Inner {
             up = self.navigation.parent(tree, up);
@@ -174,7 +174,7 @@ impl<
         }
         LetPattern::Outside
     }
-    fn looks_like_constant(&self, tree: &Tree<'_>, name: Position) -> Constness {
+    fn looks_like_constant(&self, tree: &RustTree<'_>, name: Position) -> Constness {
         <&str>::from(NameText::from(SymbolText::from((
             tree.source,
             self.navigation.start(tree, name),
@@ -190,7 +190,7 @@ impl<
             }
         })
     }
-    fn assigned_string(&self, tree: &Tree<'_>, at: Position) -> AssignedString {
+    fn assigned_string(&self, tree: &RustTree<'_>, at: Position) -> AssignedString {
         AssignedString::from(
             Option::from(self.navigation.node_after(tree, at, Kind::Token(Token::Eq))).filter(
                 |each| {
@@ -204,7 +204,7 @@ impl<
             ),
         )
     }
-    fn names_a_possible_constant(&self, tree: &Tree<'_>, at: Position) -> PossibleConstant {
+    fn names_a_possible_constant(&self, tree: &RustTree<'_>, at: Position) -> PossibleConstant {
         if self.navigation.kind(tree, at) == Kind::Node(Node::IdentPat)
             && self.in_let_pattern(tree, at) == LetPattern::In
             && matches!(
@@ -221,17 +221,17 @@ impl<
     }
     fn parameters_of<'a>(
         &'a self,
-        tree: &'a Tree<'a>,
+        tree: &'a RustTree<'a>,
         list: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        ElementReads::children(&self.elements, tree.elements, list).filter(|each| {
+        Columns::children(&self.elements, tree.elements, list).filter(|each| {
             matches!(
                 self.navigation.kind(tree, *each),
                 Kind::Node(Node::SelfParam | Node::Param)
             )
         })
     }
-    fn spread(&self, tree: &Tree<'_>, parameter: Position) -> BindingSpread {
+    fn spread(&self, tree: &RustTree<'_>, parameter: Position) -> BindingSpread {
         if matches!(
             self.navigation
                 .child(tree, parameter, Kind::Token(Token::Dot3)),
@@ -242,20 +242,20 @@ impl<
             BindingSpread::One
         }
     }
-    fn binding_of(&self, tree: &Tree<'_>, parameter: Position) -> Binding {
+    fn binding_of(&self, tree: &RustTree<'_>, parameter: Position) -> Binding {
         match Option::from(self.bound_name(tree, parameter)).and_then(|name| {
             Option::from(self.navigation.name_text(tree, name)).map(|text| (name, text))
         }) {
             Some((id, name)) => Binding { id, name },
             None => Binding {
                 id: parameter,
-                name: Symbol::NO_SYMBOL,
+                name: RustSpelling::Missing,
             },
         }
     }
     fn annotations<'a>(
         &'a self,
-        tree: &'a Tree<'a>,
+        tree: &'a RustTree<'a>,
         at: Position,
     ) -> impl Iterator<Item = Annotated> + 'a {
         let element = self.navigation.kind(tree, at);
@@ -270,7 +270,7 @@ impl<
             None
         };
         let parameters = list.into_iter().flat_map(move |list| {
-            ElementReads::children(&self.elements, tree.elements, list)
+            Columns::children(&self.elements, tree.elements, list)
                 .filter(move |each| self.navigation.kind(tree, *each) == Kind::Node(Node::Param))
                 .filter_map(move |parameter| {
                     Some(Annotated {
@@ -361,12 +361,10 @@ impl<
                 let ordinal = Integer::from(i64::from(u32::try_from(index).unwrap_or(u32::MAX)));
                 if self.navigation.kind(tree, parameter) == Kind::Node(Node::SelfParam) {
                     let (param_kind, refinement_name) = RECEIVER;
-                    let refinement =
-                        self.navigation
-                            .interned(tree, symbols, NameText::from(refinement_name));
-                    let name = self
+                    let refinement = self
                         .navigation
-                        .interned(tree, symbols, NameText::from(SELF_VALUE));
+                        .derived(symbols, NameText::from(refinement_name));
+                    let name = self.navigation.derived(symbols, NameText::from(SELF_VALUE));
                     ParameterRow {
                         id: self.cells.node_id(tree.file, parameter),
                         kind: param_kind,
@@ -386,9 +384,9 @@ impl<
                         BindingSpread::Rest => VARIADIC,
                         BindingSpread::One => POSITIONAL,
                     };
-                    let refinement =
-                        self.navigation
-                            .interned(tree, symbols, NameText::from(refinement_name));
+                    let refinement = self
+                        .navigation
+                        .derived(symbols, NameText::from(refinement_name));
                     ParameterRow {
                         id: self.cells.node_id(tree.file, bound.id),
                         kind: param_kind,
@@ -433,8 +431,6 @@ impl<
             .flat_map(move |at| self.annotations(tree, at))
             .map(move |annotated| {
                 let text = self.navigation.written(
-                    tree,
-                    symbols,
                     self.navigation.start(tree, annotated.annotation),
                     self.navigation.end(tree, annotated.annotation),
                 );

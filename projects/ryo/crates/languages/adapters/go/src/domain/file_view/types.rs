@@ -1,7 +1,9 @@
 //! Per-file Go views and reusable relation buffers.
 
 use crate::domain::language::types::GoFileKind;
-use core::ops::{Deref, DerefMut};
+use crate::domain::pieces::types::Lexeme;
+use core::ops::{Deref, DerefMut, Range};
+use ryo_language::Count;
 use ryo_language::Dictionary;
 use ryo_language::FileColumns;
 use ryo_language::FileId;
@@ -53,9 +55,22 @@ pub(crate) struct GoFillScratch {
     pub(crate) dotted: DottedBuffer,
 }
 
+/// Native scanner boundaries for each node when the writer omits lexical children.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NodeLexemes<'a> {
+    /// Scanner tokens in source order, before token projection.
+    pub(crate) tokens: &'a [Lexeme],
+    /// Positions of illegal gaps interleaved with the scanner tokens.
+    pub(crate) illegal: &'a [Count],
+    /// Half-open interval in the combined sequence indexed by physical node id.
+    pub(crate) ranges: &'a [Range<Count>],
+}
+
 /// A walked file's syntax: its finished file tree in place, and its bytes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct WalkedTree<'f> {
+    /// Present only during node-only field classification.
+    pub(crate) lexical: Option<NodeLexemes<'f>>,
     /// The file tree, finished.
     pub(crate) table: &'f FileColumns,
     /// The bytes of the file.

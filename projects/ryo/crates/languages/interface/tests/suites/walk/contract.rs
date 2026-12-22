@@ -13,8 +13,8 @@ use crate::subject::connection::concepts::typed_reader::interface::{
 use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
 use crate::subject::connection::errors::WalkError;
 use crate::subject::connection::types::{
-    FactAnswer, FieldRequest, FileRows, FillCompleteness, FillExtent, LanguageNaming, NamedRequest,
-    NoteRequest, VisitRequest, WalkRequest, WordRequest,
+    FactAnswer, FieldRequest, FileRows, FillCompleteness, FillDemand, FillExtent, LanguageNaming,
+    NamedRequest, NoteRequest, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::subject::walk::concepts::numbered::interface::NumberedServicePort as _;
 use crate::visit_fixture::Bound;
@@ -56,6 +56,7 @@ fn simple_request<'a>(path: &'a str, file: u32, source: &'a [u8]) -> WalkRequest
         file: FileId::from(file),
         source: ByteSlice::from(source),
         fields: FieldRequest::Unwanted,
+        fills: FillDemand::Unwanted,
     }
 }
 

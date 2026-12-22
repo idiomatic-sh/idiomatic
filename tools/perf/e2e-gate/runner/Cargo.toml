@@ -8,6 +8,16 @@ publish = false
 resolver = "3"
 
 [dependencies]
+ra_ap_parser = "=0.0.347"
+ruff_python_parser = "=0.0.18"
+ruff_python_ast = "=0.0.18"
+ruff_text_size = "=0.0.18"
+oxc_allocator = "=0.142.0"
+oxc_ast = "=0.142.0"
+oxc_ast_visit = "=0.142.0"
+oxc_parser = "=0.142.0"
+oxc_span = "=0.142.0"
+exclusive = { package = "idiomatic-instrumentation-exclusive", path = "../../instrumentation/adapters/exclusive" }
 ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../../../projects/ryo/crates/edges/sdk" }
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../../../projects/ryo/crates/languages/interface" }
 ryo_css = { package = "idiomatic-sh-ryo-css", path = "../../../../projects/ryo/crates/languages/adapters/css" }
@@ -43,3 +53,8 @@ path = "src/main.rs"
 [profile.release]
 lto = "fat"
 codegen-units = 1
+
+# The two nine-language runner instantiations exceed the linker's 4 GiB
+# .debug_str limit even with line tables. Tests inherit this dev profile.
+[profile.dev.package.e2e-shootout]
+debug = false

@@ -1,4 +1,4 @@
-//! The per-file walk use case: syntax parsing, tape replay, relation fillers, and tests.
+//! The per-file walk use case: syntax parsing, file publication, relation fillers, and tests.
 
 pub(crate) mod factory;
 #[macro_use]

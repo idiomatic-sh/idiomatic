@@ -135,7 +135,7 @@ fn word_keys() -> Result<(), OperatorFault> {
     ))
     .projected_pure(
         &equal,
-        &[vec![extended.column(0.into())]],
+        &[vec![extended.column(0.into())].into()],
         &[0.into()],
         &mut worker.context,
     )?;

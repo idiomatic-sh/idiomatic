@@ -1,7 +1,12 @@
 //! Cell decoding helpers shared by `crate::fixtures::contract`.
+use crate::domain::rust_columns::interface::RustColumnsServicePort;
+use crate::domain::spelling::types::RustSpelling;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
 use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::DecodedLiteral;
 use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::LiteralBuffer;
+use crate::domain::syntax::types::LiteralValue;
 use crate::domain::tokens::types::Token;
 use ryo_language::ByteSpan;
 use ryo_language::CellKind;
@@ -26,12 +31,13 @@ use ryo_language::author::concepts::decoded::interface::DecodedServicePort as De
 use ryo_language::author::concepts::decoded::types::DecodedText;
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::author::concepts::decoded::types::FloatBuffer;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort;
 use ryo_language::author::concepts::element_reads::types::Elements;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::{ElementForm, FileColumns, KindBits, PropertyText};
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -195,40 +201,91 @@ fn decode_symbol(
     }
 }
 
-/// Token decoder for observing the effect of a substituted syntax reader.
-pub(crate) struct RewrittenText<'a, D> {
-    /// Count substituted token reads.
-    pub(crate) count: &'a AtomicUsize,
-    /// Preserve non-token operations on the selected decoder.
-    pub(crate) decoder: D,
+/// One observable substitution on the file's columns.
+#[derive(Clone)]
+pub(crate) enum Change {
+    Detached,
+    Text(Arc<AtomicUsize>),
+    Number,
 }
 
-impl<D: Decoded> Decoded for RewrittenText<'_, D> {
-    fn decoded_at<'e>(&self, _: &'e Elements, _: Position) -> DecodedText<'e> {
-        let _previous = self.count.fetch_add(1, Ordering::Relaxed);
-        DecodedText::Text("selected.rs".into())
-    }
-    fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
-        self.decoder.binary64_text(bits, buffer)
-    }
-    fn exact_digits(&self, written: NameText<'_>, bits: FloatBits) -> Flag {
-        self.decoder.exact_digits(written, bits)
-    }
-    fn property_at<'e>(
+#[derive(Clone)]
+pub(crate) struct Selected<C>(pub(crate) C, pub(crate) Change);
+impl<C: RustColumnsServicePort> RustColumnsServicePort for Selected<C> {
+    fn children<'a>(
         &self,
-        elements: &'e Elements,
+        file: &'a FileColumns,
+        parent: Position,
+    ) -> impl Iterator<Item = Position> + 'a {
+        self.0.children(file, parent)
+    }
+    fn own_end(&self, file: &FileColumns) -> Position {
+        self.0.own_end(file)
+    }
+    fn positions(&self, file: &FileColumns) -> impl Iterator<Item = Position> + use<C> {
+        self.0.positions(file)
+    }
+    fn kind_at(&self, file: &FileColumns, at: Position) -> KindBits {
+        self.0.kind_at(file, at)
+    }
+    fn parent_at(&self, file: &FileColumns, at: Position) -> Position {
+        if matches!(self.1, Change::Detached) {
+            at
+        } else {
+            self.0.parent_at(file, at)
+        }
+    }
+    fn start_at(&self, file: &FileColumns, at: Position) -> Offset {
+        self.0.start_at(file, at)
+    }
+    fn end_at(&self, file: &FileColumns, at: Position) -> Offset {
+        self.0.end_at(file, at)
+    }
+    fn form(&self, file: &FileColumns, at: Position) -> ElementForm {
+        self.0.form(file, at)
+    }
+    fn first_token(&self, file: &FileColumns, at: Position) -> RustSpelling {
+        self.0.first_token(file, at)
+    }
+    fn decoded<'a>(
+        &self,
+        file: &FileColumns,
+        source: ByteSlice<'a>,
         at: Position,
-        property: PropertyId,
-    ) -> DecodedText<'e> {
-        self.decoder.property_at(elements, at, property)
+        buffer: &'a mut LiteralBuffer,
+    ) -> DecodedLiteral<'a> {
+        if let Change::Text(count) = &self.1 {
+            let _previous = count.fetch_add(1, Ordering::Relaxed);
+            return DecodedLiteral::Value(LiteralValue(Cow::Borrowed("selected.rs")));
+        }
+        self.0.decoded(file, source, at, buffer)
+    }
+    fn property<'a>(
+        &self,
+        file: &'a FileColumns,
+        at: Position,
+        id: PropertyId,
+    ) -> PropertyText<'a> {
+        if matches!(self.1, Change::Number)
+            && self.children(file, at).any(|child| {
+                self.kind_at(file, child)
+                    == syntax_types::kind_bits(Kind::Token(Token::FloatNumber))
+            })
+        {
+            if id == NUMERIC_KIND {
+                return PropertyText::Recorded("float".into());
+            }
+            if id == NUMERIC_VALUE {
+                return PropertyText::Recorded("10.500".into());
+            }
+        }
+        self.0.property(file, at, id)
     }
 }
 
 /// A numeric decoder with a distinctive spelling and conservative exactness.
 #[derive(Clone)]
-pub(crate) struct RewrittenNumber<D, R> {
-    /// Borrowed syntax projections for checking scripted literals.
-    pub(crate) reads: R,
+pub(crate) struct RewrittenNumber<D> {
     /// Preserve the actual parser values from this decoder.
     pub(crate) decoder: D,
     /// Floats formatted into the syntax tree by this worker.
@@ -237,16 +294,10 @@ pub(crate) struct RewrittenNumber<D, R> {
     pub(crate) checks: Arc<AtomicUsize>,
 }
 
-impl<D: Decoded, R: ElementReadsServicePort + Clone + Send + Sync> Decoded
-    for RewrittenNumber<D, R>
-{
+impl<D: Decoded> Decoded for RewrittenNumber<D> {
     fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> DecodedText<'e> {
-        match self.decoder.decoded_at(elements, at) {
-            DecodedText::Text(_) => DecodedText::Text("selected.rs".into()),
-            other @ (DecodedText::Unrecorded | DecodedText::NotUtf8) => other,
-        }
+        self.decoder.decoded_at(elements, at)
     }
-
     fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
         assert_eq!(
             <&str>::from(self.decoder.binary64_text(bits, buffer)),
@@ -269,22 +320,6 @@ impl<D: Decoded, R: ElementReadsServicePort + Clone + Send + Sync> Decoded
         at: Position,
         property: PropertyId,
     ) -> DecodedText<'e> {
-        // Preserve actual parser output. Only scripted floats lack their numeric properties.
-        let stored = self.decoder.property_at(elements, at, property);
-        if stored != DecodedText::Unrecorded
-            || !self.reads.children(elements, at).any(|child| {
-                self.reads.kind_at(elements, child)
-                    == syntax_types::kind_bits(Kind::Token(Token::FloatNumber))
-            })
-        {
-            return stored;
-        }
-        if property == NUMERIC_KIND {
-            DecodedText::Text("float".into())
-        } else if property == NUMERIC_VALUE {
-            DecodedText::Text("10.500".into())
-        } else {
-            stored
-        }
+        self.decoder.property_at(elements, at, property)
     }
 }

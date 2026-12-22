@@ -57,3 +57,10 @@ point = "relations.cells.encode-row"
 # One encoding per independently authored row in expected.rs.
 calls = 9
 counts = {}
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "tree.text.property"
+# Each of the six rows reads its kind, value and suffix.
+calls = 18
+counts = {}

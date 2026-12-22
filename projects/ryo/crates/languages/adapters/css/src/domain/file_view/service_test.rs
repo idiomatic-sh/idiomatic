@@ -29,8 +29,8 @@ use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort as WalkScratch;
 use ryo_replay::PointProbe;
 use std::borrow::Cow;
@@ -119,6 +119,7 @@ where
     let request = WalkRequest {
         path: SourcePath::from("style.css"),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
         source: ByteSlice::from(text.as_slice()),
         file: FileId::from(0_u32),
     };

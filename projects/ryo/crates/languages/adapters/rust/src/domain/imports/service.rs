@@ -12,13 +12,18 @@ use super::types::LeafImport;
 use super::types::Rooting;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::FileParts;
+use crate::domain::file_view::types::RustTree;
 use crate::domain::file_view::types::VisitScope;
 use crate::domain::navigation::interface::NavigationServicePort;
 use crate::domain::navigation::types::FoundPosition;
 use crate::domain::nodes::types::Node;
 use crate::domain::references::constants::SEPARATOR;
 use crate::domain::references::interface::ReferencesServicePort;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use crate::domain::scopes::interface::ScopesServicePort;
+use crate::domain::spelling::interface::SpellingServicePort as Names;
+use crate::domain::spelling::types::Names as NameBuffer;
+use crate::domain::spelling::types::RustSpelling;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -30,12 +35,7 @@ use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::StaticImportRow;
-use ryo_language::Symbol;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::concepts::names::interface::NamesServicePort as Names;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
 /// Rust imports and their worker-bound policies.
 #[derive(Clone)]
 pub(super) struct ImportsService<I, V, E, C, S, P, N, A> {
@@ -59,7 +59,7 @@ pub(super) struct ImportsService<I, V, E, C, S, P, N, A> {
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     S: ScopesServicePort,
     P: ReferencesServicePort,
@@ -89,7 +89,7 @@ impl<
         }
     }
     /// Identify the root of this import path.
-    fn rooting_of(&self, tree: &Tree<'_>, use_tree: Position) -> Rooting {
+    fn rooting_of(&self, tree: &RustTree<'_>, use_tree: Position) -> Rooting {
         let FoundPosition::Found(mut path) =
             self.navigation
                 .child(tree, use_tree, Kind::Node(Node::Path))
@@ -126,14 +126,14 @@ impl<
     /// Build an import name from its prefix and local path.
     fn joined(
         &self,
-        tree: &Tree<'_>,
-        symbols: &mut Symbols,
+        tree: &RustTree<'_>,
+        symbols: &mut NameBuffer,
         prefix: Option<Imported>,
         path: Option<Position>,
         rooting: Rooting,
         ending: Ending,
     ) -> Option<Imported> {
-        let mut last = prefix.map_or(Symbol::NO_SYMBOL, |each| each.last);
+        let mut last = prefix.map_or(RustSpelling::Missing, |each| each.last);
         let from = self.names.begin_name(symbols);
         let mut first = true;
         match (prefix, rooting) {
@@ -159,24 +159,22 @@ impl<
                 self.names.push_text(symbols, NameText::from(SEPARATOR));
             }
             first = false;
-            self.names.push_text(symbols, NameText::from(GLOB));
-            last = self
-                .view
-                .intern_derived(symbols, tree.source, NameText::from(GLOB));
+
+            last = self.view.derived(symbols, NameText::from(GLOB));
         }
         if first {
             return None;
         }
         Some(Imported {
-            target: self.names.end_name(symbols, tree.source, from),
+            target: self.names.end_name(symbols, from),
             last,
         })
     }
     /// Resolve an import prefix through nested use trees.
     fn through(
         &self,
-        tree: &Tree<'_>,
-        symbols: &mut Symbols,
+        tree: &RustTree<'_>,
+        symbols: &mut NameBuffer,
         use_tree: Position,
     ) -> Option<Imported> {
         let list = self.navigation.parent(tree, use_tree);
@@ -192,7 +190,7 @@ impl<
             self.navigation
                 .child(tree, use_tree, Kind::Node(Node::Path)),
         );
-        let (mut count, mut only) = (0_i32, Symbol::NO_SYMBOL);
+        let (mut count, mut only) = (0_i32, RustSpelling::Missing);
         if let Some(path) = path {
             for segment in self.references.segments(tree, path) {
                 count += 1_i32;
@@ -222,7 +220,7 @@ impl<
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     S: ScopesServicePort,
     P: ReferencesServicePort,
@@ -232,7 +230,7 @@ impl<
 {
     fn leaves<'a>(
         &'a self,
-        tree: Tree<'a>,
+        tree: RustTree<'a>,
         use_tree: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         (u32::from(use_tree)..=u32::from(self.navigation.last_descendant(&tree, use_tree)))
@@ -286,7 +284,12 @@ impl<
                 })
             })
     }
-    fn import_of(&self, tree: &Tree<'_>, symbols: &mut Symbols, leaf: Position) -> LeafImport {
+    fn import_of(
+        &self,
+        tree: &RustTree<'_>,
+        symbols: &mut NameBuffer,
+        leaf: Position,
+    ) -> LeafImport {
         let target = self.through(tree, symbols, leaf);
         let Some(target) = (if matches!(
             self.navigation.child(tree, leaf, Kind::Token(Token::Star)),
@@ -311,10 +314,7 @@ impl<
                     .and_then(|name| Option::from(self.navigation.name_text(tree, name)))
                 {
                     Some(name) => name,
-                    None => {
-                        self.view
-                            .intern_derived(symbols, tree.source, NameText::from(UNDERSCORE))
-                    }
+                    None => self.view.derived(symbols, NameText::from(UNDERSCORE)),
                 }
             }
             FoundPosition::Absent => target.last,

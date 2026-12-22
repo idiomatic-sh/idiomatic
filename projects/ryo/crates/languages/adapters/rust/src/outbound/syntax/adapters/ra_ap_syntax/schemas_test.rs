@@ -1,82 +1,51 @@
-//! The schemas' cases: each event of the parser becomes the adapter's own step, and every kind the library names is mapped to a kind of
-//! the language or named as dropped with its reason.
-use super::super::types::Step;
+//! Check byte recovery and exhaustive Rust grammar kind conversion.
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use ra_ap_parser::StrStep;
+use ryo_language::author::types::ValidatedSource;
+
 use ra_ap_syntax::SyntaxKind;
+use ryo_language::author::types::ByteSlice;
 
-/// Which event of the parser is converted.
-#[derive(Clone, Copy, Debug)]
-enum Event {
-    /// A node is entered.
-    Entered,
-    /// A token of five bytes.
-    Token,
-    /// A node is left.
-    Left,
-    /// The parser could not read the text at byte three.
-    Error,
-}
-
-/// What the library gave: one event of its parser, or all of its kinds.
 #[derive(Clone, Copy, Debug)]
 enum Given {
-    /// One event of the parser.
-    One(Event),
-    /// Every kind the library names.
     Every,
+    Invalid,
 }
-
 type Input = Given;
-/// What a case looks at.
 #[derive(Debug, PartialEq, Eq)]
 enum Seen {
-    /// Which step it became, and the number it carries: the bytes of a token, the offset of an error.
-    Step(u32, u32),
-    /// Whether every kind of the library is mapped to a kind of the language or dropped with a reason.
     Accounted(bool),
+    Repaired(bool),
 }
-
 type Value = Seen;
 type Failure = ();
-
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("an_entered_node_is_an_enter_step"),
-        word: Word::Succeeds,
-        input: || Given::One(Event::Entered),
-        expect: Expect::Value(Seen::Step(0, 0)),
-    },
-    Case {
-        name: CaseName("a_token_keeps_how_many_bytes_it_has"),
-        word: Word::Succeeds,
-        input: || Given::One(Event::Token),
-        expect: Expect::Value(Seen::Step(1, 5)),
-    },
-    Case {
-        name: CaseName("a_left_node_is_an_exit_step"),
-        word: Word::Succeeds,
-        input: || Given::One(Event::Left),
-        expect: Expect::Value(Seen::Step(2, 0)),
-    },
-    Case {
-        name: CaseName("an_error_keeps_where_the_parser_stopped"),
-        word: Word::Succeeds,
-        input: || Given::One(Event::Error),
-        expect: Expect::Value(Seen::Step(3, 3)),
-    },
-    Case {
-        name: CaseName("every_kind_of_the_library_is_mapped_or_dropped"),
+        name: CaseName("every_library_kind_has_a_spelling_or_a_reason"),
         word: Word::Succeeds,
         input: || Given::Every,
         expect: Expect::Value(Seen::Accounted(true)),
     },
+    Case {
+        name: CaseName("repairs_adjacent_and_trailing_invalid_bytes_at_original_offsets"),
+        word: Word::Succeeds,
+        input: || Given::Invalid,
+        expect: Expect::Value(Seen::Repaired(true)),
+    },
 ];
-
+fn subject(given: Input) -> Value {
+    match given {
+        Given::Every => Seen::Accounted(library_kinds().into_iter().all(accounted)),
+        Given::Invalid => {
+            let bytes = ByteSlice::from(&b"x\xff\xffok\xe2\x82"[..]);
+            let recovered = super::repaired(&ValidatedSource::from(bytes), 7);
+            Seen::Repaired(recovered.0 == "x\x01\x01ok\x01\x01")
+        }
+    }
+}
 /// Every kind the library names, from the library's own enumeration: its kinds are numbered from zero to `__LAST`, so that a kind the
 /// library adds is tested the day it is added and not when a file first meets it.
 fn library_kinds() -> Vec<SyntaxKind> {
@@ -110,31 +79,6 @@ fn accounted(kind: SyntaxKind) -> bool {
     syntax_types::kind_of(syntax_types::kind_bits(ours)) == ours
         && <&str>::from(syntax_types::kind_name(ours))
             == format!("{kind:?}").to_lowercase().replace('_', "-")
-}
-
-fn subject(given: Input) -> Value {
-    let Given::One(event) = given else {
-        return Seen::Accounted(library_kinds().into_iter().all(accounted));
-    };
-    let step = match event {
-        Event::Entered => super::step_of(StrStep::Enter {
-            kind: SyntaxKind::SOURCE_FILE,
-        }),
-        Event::Token => super::step_of(StrStep::Token {
-            kind: SyntaxKind::IDENT,
-            text: "hello",
-        }),
-        Event::Left => super::step_of(StrStep::Exit),
-        Event::Error => super::step_of(StrStep::Error { msg: "bad", pos: 3 }),
-    };
-    match step {
-        Step::Enter(_) => Seen::Step(0, 0),
-        Step::Token(_, count) => {
-            Seen::Step(1, u32::try_from(usize::from(count)).unwrap_or(u32::MAX))
-        }
-        Step::Exit => Seen::Step(2, 0),
-        Step::Error(_, offset) => Seen::Step(3, u32::from(offset)),
-    }
 }
 
 #[test]

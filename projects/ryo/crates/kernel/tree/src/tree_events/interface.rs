@@ -196,5 +196,7 @@ pub trait TreeEventsServicePort {
     /// sink.enter_node(2.into(),0.into(),0.into()); sink.leave_node(1.into());
     /// assert_eq!(sink.finished().parent_of(root.0),0.into());
     /// ```
+    /// # Panics
+    /// Materialize any requested deferred tokens before starting another segment.
     fn embed(&mut self, host: Position, text: EmbeddedText<'_>) -> EmbeddedRoot;
 }

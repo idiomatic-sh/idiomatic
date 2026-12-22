@@ -404,8 +404,16 @@ fn parse_with(reader: impl Trees + Send + Sync + 'static) -> impl TreeRead {
     tree
 }
 
+fn projects_only_requested_tokens_across_files() {
+    crate::outbound::syntax::fixtures::contract::check_projection(&contracts::build_syntax(
+        QuietKit,
+        contracts::build_view(QuietKit, ryo_provider_fixtures::dictionaries(QuietKit)),
+    ));
+}
+
 #[test]
 fn succeeds() {
+    projects_only_requested_tokens_across_files();
     check_source_reader();
     check_literals();
     crate::outbound::syntax::fixtures::contract::check(&factory::new(

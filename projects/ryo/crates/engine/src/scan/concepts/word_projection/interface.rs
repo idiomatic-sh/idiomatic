@@ -1,6 +1,6 @@
 //! Per-file grouping and grammar word projection.
 use super::types::GroupedRuleEntries;
-use crate::file_visit::types::PreparedGroups;
+use crate::file_visit::types::{FileDemand, PreparedGroups};
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::screening_pass::types::FieldVocabulary;
 use crate::scan::types::{ScanBinding, ScanFile};
@@ -15,6 +15,7 @@ pub trait WordProjectionServicePort: Send + Sync {
         bindings: &[ScanBinding],
         groups: &PreparedGroups,
         file: &ScanFile<'_>,
+        demand: &FileDemand,
     ) -> GroupedRuleEntries;
     /// Preserve fixed vocabulary and refresh dynamic fields for the current file.
     fn refresh_file_fields(

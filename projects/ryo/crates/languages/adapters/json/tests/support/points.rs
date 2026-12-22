@@ -12,12 +12,12 @@ use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use std::sync::{Arc, Mutex};
 
 /// File views must open inside the worker's publication span.
@@ -153,6 +153,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
                 file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                 source: ByteSlice::from(*bytes),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -178,6 +179,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             file: FileId::from(99_u32),
             source: ByteSlice::from(&b"fn main() {}\n"[..]),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,

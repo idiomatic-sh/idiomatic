@@ -11,6 +11,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Containment;
+use crate::domain::syntax::types::DecodedLiteral;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::ByteSpan;
@@ -23,61 +24,55 @@ use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
 
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use ryo_language::StringLiteralRow;
-use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
-use ryo_language::author::concepts::decoded::types::DecodedText;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
+
 /// Rust string literals and their worker-bound policies.
 #[derive(Clone)]
-pub(super) struct StringLiteralsService<I, V, E, C, S, T, A> {
+pub(super) struct StringLiteralsService<I, V, E, C, S, A> {
     /// Worker recorder.
     instruments: I,
     /// Visited file and symbol access.
     view: V,
     /// Typed syntax element reader.
-    elements: E,
+    columns: E,
     /// Catalog cell encoder.
     cells: C,
     /// Lexical scopes and owners.
     scopes: S,
-    /// Decoded tokens.
-    decoded: T,
     /// Syntax navigation selected by the worker.
     navigation: A,
 }
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     S: ScopesServicePort,
-    T: Decoded,
     A: NavigationServicePort,
-> StringLiteralsService<I, V, E, C, S, T, A>
+> StringLiteralsService<I, V, E, C, S, A>
 {
     /// Bind the worker's reader dependencies once.
     pub(super) const fn new(
         instruments: I,
         view: V,
-        elements: E,
+        columns: E,
         cells: C,
         scopes: S,
-        decoded: T,
         navigation: A,
     ) -> Self {
         Self {
             instruments,
             view,
-            elements,
+            columns,
             cells,
             scopes,
-            decoded,
             navigation,
         }
     }
     /// Detect strings used as module specifiers.
-    fn specifier(&self, tree: &Tree<'_>, at: Position) -> Flag {
+    fn specifier(&self, tree: &RustTree<'_>, at: Position) -> Flag {
         let meta = self.navigation.parent(tree, at);
         let loads = self.navigation.kind(tree, meta) == Kind::Node(Node::KeyValueMeta)
             && matches!(
@@ -95,12 +90,11 @@ impl<
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     S: ScopesServicePort,
-    T: Decoded,
     A: NavigationServicePort,
-> StringLiteralsServicePort for StringLiteralsService<I, V, E, C, S, T, A>
+> StringLiteralsServicePort for StringLiteralsService<I, V, E, C, S, A>
 {
     fn string_literal_rows(
         &self,
@@ -113,7 +107,7 @@ impl<
             stringify!(StringLiteralsService.string_literal_rows)
         )));
         let tree = &file.tree;
-        let symbols = &mut *file.symbols;
+        let buffer = &mut file.model.literal;
         let wanted = [
             syntax_types::kind_bits(Kind::Node(Node::Literal)),
             syntax_types::kind_bits(Kind::Token(Token::String)),
@@ -122,22 +116,23 @@ impl<
             .visited(tree.elements, VisitScope::WithExpansions)
             .filter_map(move |at| {
                 let _span = &span;
-                if !wanted.contains(&self.elements.kind_at(tree.elements, at)) {
+                if !wanted.contains(&self.columns.kind_at(tree.elements, at)) {
                     return None;
                 }
                 let StringToken::Token(string) = self.string_token(tree, at) else {
                     return None;
                 };
-                let DecodedText::Text(decoded) = self.decoded.decoded_at(tree.elements, string)
+                let DecodedLiteral::Value(decoded) =
+                    self.columns
+                        .decoded(tree.elements, tree.source, string, buffer)
                 else {
                     return None;
                 };
-                let value = self.view.intern_derived(symbols, tree.source, decoded);
                 let owner = self.scopes.owner(tree, at);
                 Some(StringLiteralRow {
                     occurrence: self.cells.node_id(tree.file, at),
                     owner,
-                    value: self.view.cell(value, symbols, tree.source, words),
+                    value: self.view.word(words, NameText::from(decoded.0.as_ref())),
                     file: tree.file,
                     span: ByteSpan {
                         start: self.navigation.start(tree, at),
@@ -147,7 +142,7 @@ impl<
                 })
             })
     }
-    fn string_token(&self, tree: &Tree<'_>, at: Position) -> StringToken {
+    fn string_token(&self, tree: &RustTree<'_>, at: Position) -> StringToken {
         let written = self.navigation.kind(tree, at);
         if written == Kind::Node(Node::Literal) {
             return match self.navigation.child(tree, at, Kind::Token(Token::String)) {

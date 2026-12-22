@@ -1,5 +1,4 @@
 //! Failure in one attempt must not pin a predicate or skip a row in the next attempt.
-use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Comparator, Scalar, SourceColumns};
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
 use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServicePort;
@@ -7,6 +6,7 @@ use crate::kernels::concepts::band_paths::interface::BandPathsServicePort as _;
 use crate::kernels::concepts::band_paths::types::PairContext;
 use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::kernels::concepts::flat_eval::service_test as flat_tests;
+use crate::kernels::concepts::flat_eval::service_test::Native;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
@@ -64,19 +64,7 @@ where
     let compiler = flat_tests::open_compiler(&flat, &columns);
     let attempts = RefCell::new(Vec::new());
     let reject_second = Cell::new(false);
-    let eval = |term: &Scalar, rows: &[RowNumber]| {
-        if let Scalar::Value(CellKind::Flag, word) = term {
-            return Ok(ScalarCell(CellKind::Flag, *word));
-        }
-        let Scalar::Column(source, column, CellKind::Number) = term else {
-            panic!("unexpected residual evaluation")
-        };
-        assert_eq!(*column, 0.into());
-        let side = usize::from(*source);
-        let row = usize::try_from(u32::from(rows[side])).unwrap();
-        let value = sources[side][row][0];
-        Ok(ScalarCell(CellKind::Number, value.into()))
-    };
+    let eval = Native(&columns);
     let emit = |pair: [RowNumber; 2], _: &mut _| {
         let mut writes = attempts.borrow_mut();
         writes.push(pair.map(u32::from));

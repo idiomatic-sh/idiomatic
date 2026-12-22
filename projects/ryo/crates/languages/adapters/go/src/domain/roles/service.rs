@@ -261,11 +261,8 @@ impl<I: Instruments, S: SiblingsServicePort> RolesService<I, S> {
             .siblings(tree, at)
             .skip_while(|each| *each != at)
             .skip(1)
-            .find(|each| {
-                Leaf::from((tree.table, *each)) == Leaf::Node
-                    || Kind::from((tree.table, *each)) == Kind::Token(Token::Else)
-            })
-            .is_none_or(|each| Kind::from((tree.table, each)) == Kind::Token(Token::Else));
+            .find(|each| Leaf::from((tree.table, *each)) == Leaf::Node)
+            .is_none_or(|next| self.ahead_of(tree, next, Token::Else) == Holding::Fails);
         if body {
             AstField::Body
         } else {

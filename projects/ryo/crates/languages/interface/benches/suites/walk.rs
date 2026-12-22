@@ -29,8 +29,8 @@ use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{
-    FieldRequest, FileCompleteness, LanguageNaming, NoteRequest, VisitRequest, WalkRequest,
-    WordRequest,
+    FieldRequest, FileCompleteness, FillDemand, LanguageNaming, NoteRequest, VisitRequest,
+    WalkRequest, WordRequest,
 };
 
 use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort as _;
@@ -146,6 +146,7 @@ impl<
                             file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                             source: ByteSlice::from(source.as_slice()),
                             fields: FieldRequest::Unwanted,
+                            fills: FillDemand::Unwanted,
                         };
                         crate::visit_fixture::visit(
                             &mut reader,
@@ -271,6 +272,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
             file: FileId::from(0_u32),
             source: ByteSlice::from(first_source.as_slice()),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         };
         let visit_res = visit_batch_reader(
             &mut boxed_reader,
@@ -311,6 +313,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
                 file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                 source: ByteSlice::from(source.as_slice()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             };
             let result = crate::visit_fixture::visit(
                 &mut reader,
@@ -412,6 +415,7 @@ impl<
             file: FileId::from(0),
             source: ByteSlice::from(state.source.as_slice()),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         };
         let visit = VisitRequest {
             request,
@@ -688,6 +692,7 @@ impl<const REGISTER: bool, D: Dictionaries<Instruments = ComponentKit>, T: FileT
             file: FileId::from(0),
             source: ByteSlice::from(source.as_slice()),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         };
         let visit = VisitRequest {
             request,

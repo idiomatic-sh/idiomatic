@@ -30,11 +30,11 @@ use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisi
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FileRelation;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::NamedRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use std::sync::Arc;
@@ -147,6 +147,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
             file: FileId::from(0_u32),
             source,
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         };
         let mut visitor = SingleFillVisitor {
             worker: walk,

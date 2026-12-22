@@ -1,7 +1,7 @@
 //! Measured numbering operations.
 use super::types::{ActiveNode, StagedToken};
 use crate::tree_read::types::{
-    EmbeddedMapping, FieldCode, FileColumns, KindBits, KindsPresent, Presence,
+    EmbeddedMapping, FieldCode, FileColumns, KindBits, KindsPresent, Presence, TokenProjection,
 };
 use ryo_table::table::types::{Count, Offset, Position};
 /// Per-worker numbering operations on the parser columns.
@@ -25,6 +25,10 @@ pub trait NumberingServicePort: Clone + Send + Sync + 'static {
         start: Offset,
         end: Offset,
     ) -> StagedToken;
+    /// Insert a live token into a closed node prefix, preserving parser order.
+    fn project(&mut self, columns: &FileColumns, token: TokenProjection<'_>) -> Position;
+    /// Merge pending tokens into a closed segment's topology.
+    fn fill_tokens(&mut self, columns: &mut FileColumns);
     /// Remove the previous file's columns and reset staging for a plain file pass.
     fn reset(&mut self, columns: &mut FileColumns);
     /// Enable structural summaries for the active file pass.

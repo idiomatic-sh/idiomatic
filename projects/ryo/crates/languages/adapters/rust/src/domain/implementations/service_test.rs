@@ -7,6 +7,9 @@ use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::fixtures::contract::QuietKit;
 
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as _;
+use crate::domain::spelling::interface::SpellingServicePort as _;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::fixtures::{script, trees};
 use ryo_language::FileId;
@@ -14,9 +17,6 @@ use ryo_language::Instruments;
 use ryo_language::MeasurementCount;
 use ryo_language::OutcomeName;
 use ryo_language::PointName;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use ryo_language::author::types::ByteSlice;
 use std::sync::Arc;
@@ -72,13 +72,13 @@ fn subject(service: &impl ImplementationsServicePort, scenario: Input) -> Value 
                 crate::scripted_tree!(SourceFile { Struct { Name {Ident("S")} }, Enum { Name {Ident("S")} } })
             };
             let (elements, mut symbols, text) = script::table_of(&piece);
-            let tree = Tree {
-                elements: &elements,
+            let tree = RustTree {
+                elements: elements.as_ref(),
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
-            let Some(at) = ryo_language::author::concepts::element_reads::factory::new(QuietKit)
-                .positions(&elements)
+            let Some(at) = crate::fixtures::contracts::columns(QuietKit)
+                .positions(elements.as_ref())
                 .find(|at| {
                     crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at)
                         == Kind::Node(Node::Struct)
@@ -86,8 +86,8 @@ fn subject(service: &impl ImplementationsServicePort, scenario: Input) -> Value 
             else {
                 return "missing struct";
             };
-            let Some(name) = ryo_language::author::concepts::element_reads::factory::new(QuietKit)
-                .positions(&elements)
+            let Some(name) = crate::fixtures::contracts::columns(QuietKit)
+                .positions(elements.as_ref())
                 .find(|pos| {
                     crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *pos)
                         == Kind::Node(Node::Name)
@@ -104,13 +104,13 @@ fn subject(service: &impl ImplementationsServicePort, scenario: Input) -> Value 
             let reader = crate::fixtures::contracts::implementations(log.clone());
             let first = reader.declared_once(&tree, &mut symbols, name);
             let next = reader.declared_once(&tree, &mut symbols, name);
-            let expected_notes = if matches!(scenario, Scenario::Unique) {
+            let expected_count = if matches!(scenario, Scenario::Unique) {
                 1
             } else {
                 2
             };
-            if log.notes.load(Ordering::Relaxed) != expected_notes {
-                "unexpected note assignments"
+            if symbols.declarations.len() != expected_count {
+                "unexpected declaration count"
             } else if log.builds.load(Ordering::Relaxed) != 1 {
                 "unexpected index builds"
             } else if first != next {
@@ -138,20 +138,20 @@ fn subject(service: &impl ImplementationsServicePort, scenario: Input) -> Value 
                     })
                 });
             let (elements, mut symbols, text) = script::table_of(&piece);
-            let tree = Tree {
-                elements: &elements,
+            let tree = RustTree {
+                elements: elements.as_ref(),
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
-            let found = ryo_language::author::concepts::element_reads::factory::new(QuietKit)
-                .positions(&elements)
+            let found = crate::fixtures::contracts::columns(QuietKit)
+                .positions(elements.as_ref())
                 .find(|at| {
                     crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at)
                         == Kind::Node(Node::Impl)
                 })
                 .is_some_and(|at| match service.implemented(&tree, &mut symbols, at) {
                     ImplHeader::Found(header) => matches!(
-                        crate::lib_test::wiring::table(QuietKit)
+                        crate::domain::spelling::factory::new(QuietKit)
                             .text_of(&symbols, tree.source, header.name),
                         SymbolText::Text(name) if !<&str>::from(name).is_empty()
                     ),
@@ -177,8 +177,6 @@ fn check(service: &impl ImplementationsServicePort) {
 struct IndexLog {
     /// Completed index builds.
     builds: Arc<AtomicUsize>,
-    /// Completed note assignments.
-    notes: Arc<AtomicUsize>,
 }
 
 impl Instruments for IndexLog {
@@ -187,24 +185,12 @@ impl Instruments for IndexLog {
         point
     }
     fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
-        assert_eq!(counts.len(), 0);
-        let counter = if <&str>::from(start)
-            == "ryo_language::author::concepts::notes::service::NotesService.set_note"
-        {
-            assert_eq!(
-                self.builds.load(Ordering::Relaxed),
-                0,
-                "all writes belong to the first build"
-            );
-            &self.notes
-        } else {
-            assert_eq!(
-                <&str>::from(start),
-                "ryo_rust::domain::implementations::service::ImplementationNames.index"
-            );
-            &self.builds
-        };
-        let _previous = counter.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(counts.len(), 1);
+        assert_eq!(
+            <&str>::from(start),
+            "ryo_rust::domain::implementations::service::ImplementationNames.index"
+        );
+        let _previous = self.builds.fetch_add(1, Ordering::Relaxed);
     }
     fn outcome(&self, _point: Self::Start, _outcome: OutcomeName) {}
 }

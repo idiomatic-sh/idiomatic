@@ -10,13 +10,13 @@ pub(crate) const SKIPS: &[SkippedDirectory] = &[SkippedDirectory::literal(b"targ
 /// What the language is called, in listings.
 pub(crate) const NAME: &str = "rust";
 
-/// Measurement point name for parsing Rust source into the syntax tape.
+/// Measurement point name for parsing Rust source into the numbered columns.
 pub(crate) const POINT_WALK_SYNTAX: &str = "rust.walk.syntax";
 
 /// Measurement point name for finalizing the file tree writer.
 pub(crate) const POINT_WALK_FINISHED: &str = "rust.walk.finished";
 
-/// Measurement point name for replaying the syntax tape into the file tree.
+/// Measurement point name for classifying and publishing the file tree.
 pub(crate) const POINT_WALK_TREE: &str = "rust.walk.tree";
 
 /// Measurement point name for spreading parallel project jobs across workers.
@@ -25,11 +25,8 @@ pub(crate) const POINT_PROJECT_SPREAD: &str = "rust.project.spread";
 /// Measurement count name for parallel project jobs.
 pub(crate) const COUNT_JOBS: &str = "jobs";
 
-/// Measurement count name for replayed tree elements.
+/// Measurement count name for published elements.
 pub(crate) const COUNT_ELEMENTS: &str = "elements";
-
-/// Empty text passed when opening an embedded macro expansion in the file tree.
-pub(crate) const EMPTY_TEXT: &str = "";
 
 /// File numbers double as positions in the sorted project inventory.
 pub(crate) const UNORDERED_PROJECT: &str = "project file paths must be strictly ordered";

@@ -4,7 +4,7 @@ use super::types::{AxisState, AxisTarget, PatternEvalCtx, ProbeOutcome, WalkOutc
 use crate::compare::types::LiteralWord;
 use crate::operands::types::ExistsMark;
 use crate::prefix::types::PositionStack;
-use crate::prefix::types::{MatcherFileState, PrefixEpoch, PrefixKindDispatch, SpanEpochs};
+use crate::prefix::types::{MatcherFileState, PrefixKindDispatch};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::FieldConstraint;
 use crate::prepare::concepts::prefix::types::{
@@ -21,7 +21,9 @@ use crate::run::types::TextCarriage;
 use instrumentation::Instruments;
 use ryo_table::table::types::{CellWord, Count, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
-use ryo_tree::tree_read::types::{Element, FieldCode, FileSummary, KindBits, Presence};
+use ryo_tree::tree_read::types::{
+    Element, FieldCode, FileSummary, KindBits, Presence, SpanValidity,
+};
 use std::ops::ControlFlow;
 
 /// Compare a stored `LiteralWord` slice against runtime `CellWord` slice element-by-element.
@@ -210,17 +212,16 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
         kind_codes: &[KindBits],
         text_fields: &[LiteralWord],
         all_spans: Presence,
-        epochs: &mut SpanEpochs,
     ) -> WalkOutcome {
         if all_spans == Presence::Present {
-            return self.validate_all_spans(frame, epochs);
+            return self.validate_all_spans(frame);
         }
         for &kind in kind_codes {
-            if self.validate_kind_spans(frame, kind, epochs) == WalkOutcome::Fallback {
+            if Self::validate_kind_spans(frame, kind) == WalkOutcome::Fallback {
                 return WalkOutcome::Fallback;
             }
         }
-        if !text_fields.is_empty() {
+        if !text_fields.is_empty() && self.validate_all_spans(frame) == WalkOutcome::Fallback {
             for (field_idx, &word) in frame.input.field_words.iter().enumerate() {
                 if text_fields
                     .binary_search(&LiteralWord(u64::from(word)))
@@ -252,37 +253,12 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
         }
         WalkOutcome::Done
     }
-    /// Validate spans across every present `TextCarriage::Carries` kind once per file (cached in `epochs`).
-    fn validate_all_spans(
-        &self,
-        frame: &PatternEvalCtx<'_>,
-        epochs: &mut SpanEpochs,
-    ) -> WalkOutcome {
-        let (valid_epoch, invalid_epoch) = if frame.is_own == Presence::Present {
-            (epochs.all_spans_valid_own, epochs.all_spans_invalid_own)
-        } else {
-            (epochs.all_spans_valid_whole, epochs.all_spans_invalid_whole)
-        };
-        if valid_epoch == frame.file_epoch {
-            return WalkOutcome::Done;
-        }
-        if invalid_epoch == frame.file_epoch {
-            return WalkOutcome::Fallback;
-        }
+    /// Validate spans across every present `TextCarriage::Carries` kind via construction bounds.
+    fn validate_all_spans(&self, frame: &PatternEvalCtx<'_>) -> WalkOutcome {
         for kind in self.0.pass.reader().kinds(frame.input.tree) {
-            if self.validate_kind_spans(frame, kind, epochs) == WalkOutcome::Fallback {
-                if frame.is_own == Presence::Present {
-                    epochs.all_spans_invalid_own = frame.file_epoch;
-                } else {
-                    epochs.all_spans_invalid_whole = frame.file_epoch;
-                }
+            if Self::validate_kind_spans(frame, kind) == WalkOutcome::Fallback {
                 return WalkOutcome::Fallback;
             }
-        }
-        if frame.is_own == Presence::Present {
-            epochs.all_spans_valid_own = frame.file_epoch;
-        } else {
-            epochs.all_spans_valid_whole = frame.file_epoch;
         }
         WalkOutcome::Done
     }
@@ -413,58 +389,15 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
 }
 
 impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkService<WalkPolicy<I, M>> {
-    /// Validate spans for one `KindBits` bucket, caching per `(kind, is_own)` in `epochs`.
-    fn validate_kind_spans(
-        &self,
-        frame: &PatternEvalCtx<'_>,
-        kind: KindBits,
-        epochs: &mut SpanEpochs,
-    ) -> WalkOutcome {
-        let kind_code = usize::from(u16::from(kind));
-        if frame.input.text_kinds.get(kind_code) != Some(&TextCarriage::Carries) {
-            return WalkOutcome::Done;
-        }
-        let (valid_vec, invalid_vec) = if frame.is_own == Presence::Present {
-            (&mut epochs.spans_valid_own, &mut epochs.spans_invalid_own)
-        } else {
-            (
-                &mut epochs.spans_valid_whole,
-                &mut epochs.spans_invalid_whole,
-            )
-        };
-        if valid_vec.get(kind_code).copied() == Some(frame.file_epoch) {
-            return WalkOutcome::Done;
-        }
-        if invalid_vec.get(kind_code).copied() == Some(frame.file_epoch) {
+    /// Compare the source length to the bounds folded during projection.
+    fn validate_kind_spans(frame: &PatternEvalCtx<'_>, kind: KindBits) -> WalkOutcome {
+        let input = frame.input;
+        let length = Count::from(<&[u8]>::from(input.source).len());
+        if input.text_kinds.get(usize::from(u16::from(kind))) == Some(&TextCarriage::Carries)
+            && SpanValidity::from((input.tree, kind, length, frame.is_own)).invalid_text
+                == Presence::Present
+        {
             return WalkOutcome::Fallback;
-        }
-        let slice = self.visible_positions(frame, &frame.input.tree[kind]);
-        for &pos in slice {
-            if self
-                .0
-                .pass
-                .resolve_text(
-                    frame.input.tree,
-                    frame.input.source,
-                    pos,
-                    TextCarriage::Carries,
-                )
-                .is_err()
-            {
-                if invalid_vec.len() <= kind_code {
-                    invalid_vec.resize(kind_code + 1, PrefixEpoch(0));
-                }
-                if let Some(slot) = invalid_vec.get_mut(kind_code) {
-                    *slot = frame.file_epoch;
-                }
-                return WalkOutcome::Fallback;
-            }
-        }
-        if valid_vec.len() <= kind_code {
-            valid_vec.resize(kind_code + 1, PrefixEpoch(0));
-        }
-        if let Some(slot) = valid_vec.get_mut(kind_code) {
-            *slot = frame.file_epoch;
         }
         WalkOutcome::Done
     }

@@ -4,7 +4,7 @@ use super::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
 use super::interface::{PrefixSelectionServicePort as _, PrefixServicePort};
 use super::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
-    PrefixSuspendDepth, SpanEpochs,
+    PrefixSuspendDepth,
 };
 use crate::file_resources::types::OpenFileBytes;
 use crate::file_run::interface::FileSessionServicePort as _;
@@ -543,42 +543,18 @@ fn shared_prefix_contract_distinguishes_matchers_from_bound_nodes() {
 }
 
 #[test]
-fn wrapping_invalidates_matcher_and_span_epochs() {
+fn wrapping_invalidates_matcher_epochs() {
     let mut scratch = PrefixScratch {
         file_epoch: PrefixEpoch(u32::MAX),
         states: vec![MatcherFileState {
             epoch: PrefixEpoch(1),
             ..MatcherFileState::default()
         }],
-        span_epochs: SpanEpochs {
-            spans_valid_own: vec![PrefixEpoch(1); 2],
-            spans_invalid_own: vec![PrefixEpoch(1); 2],
-            spans_valid_whole: vec![PrefixEpoch(1); 2],
-            spans_invalid_whole: vec![PrefixEpoch(1); 2],
-            all_spans_valid_own: PrefixEpoch(1),
-            all_spans_invalid_own: PrefixEpoch(1),
-            all_spans_valid_whole: PrefixEpoch(1),
-            all_spans_invalid_whole: PrefixEpoch(1),
-        },
         ..PrefixScratch::default()
     };
     assert_eq!(scratch.bump_file_epoch(), PrefixEpoch(1));
-    let spans = &scratch.span_epochs;
-    assert_eq!(spans.spans_valid_own, [PrefixEpoch(0); 2]);
-    assert_eq!(spans.spans_invalid_own, [PrefixEpoch(0); 2]);
-    assert_eq!(spans.spans_valid_whole, [PrefixEpoch(0); 2]);
-    assert_eq!(spans.spans_invalid_whole, [PrefixEpoch(0); 2]);
-    assert_eq!(spans.all_spans_valid_own, PrefixEpoch(0));
-    assert_eq!(spans.all_spans_invalid_own, PrefixEpoch(0));
-    assert_eq!(spans.all_spans_valid_whole, PrefixEpoch(0));
-    assert_eq!(spans.all_spans_invalid_whole, PrefixEpoch(0));
     assert_eq!(scratch.states[0].epoch, PrefixEpoch(0));
-    scratch.span_epochs.spans_valid_whole[1] = PrefixEpoch(1);
     assert_eq!(scratch.bump_file_epoch(), PrefixEpoch(2));
-    assert_eq!(
-        scratch.span_epochs.spans_valid_whole,
-        [PrefixEpoch(0), PrefixEpoch(1)]
-    );
 }
 
 #[test]

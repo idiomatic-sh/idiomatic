@@ -11,6 +11,7 @@ use ryo_operators::steps::types::RelationInput;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::ColumnNumber;
 
+use ryo_language::TokenDemand;
 use ryo_language::author::types::RootPath;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
@@ -19,7 +20,7 @@ use ryo_language::connection::types::LanguageNaming;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::run::types::TextCarriage;
-use ryo_plan::lower::types::{BindingSlice, GivenBase};
+use ryo_plan::lower::types::{BindingNumber, BindingSlice, GivenBase};
 use ryo_programs::load::types::LinkedLanguage;
 use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
@@ -84,6 +85,8 @@ pub(crate) enum ScanPoint {
     ScanClear,
     /// Resetting the line locator between files.
     ScanNextFile,
+    /// Optional measurement of one rule binding.
+    RuleBinding,
     /// Preparing a rule's evaluation frame.
     RuleFrame,
     /// Collecting a rule's partial coverage.
@@ -289,6 +292,14 @@ pub struct ScanVocabulary {
 /// Static per-language walk metadata captured once during `share` from `WalkEngine`.
 #[derive(Clone, Debug, Default)]
 pub struct LanguageWalkSnapshot {
+    /// Number of grammar codes reserved for nodes.
+    pub node_kinds: Count,
+    /// Token projection needed to preserve physical node IDs.
+    pub node_id_demand: TokenDemand,
+    /// Provider relations requiring analysis during the parse.
+    pub analysis_relations: FxHashSet<Relation>,
+    /// Dense bindings whose prepared tree reads can observe tokens.
+    pub token_bindings: FxHashSet<BindingNumber>,
     /// Relations for which `WalkEngine::includes_expansions(rel)` returns `Included`.
     pub expansions_included: FxHashSet<Relation>,
     /// Relations for which `WalkEngine::coverage(rel)` returns `Coverage::Absent(_)`.

@@ -77,16 +77,6 @@ fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
     shrink_vec(&mut buffers.patterns.carriers, patterns_cap);
     buffers.patterns.elements.clear();
     shrink_vec(&mut buffers.patterns.elements, items_cap);
-    buffers.decoded.texts.0.clear();
-    if buffers.decoded.texts.0.capacity() > SOFT_CAP_TEXT_BYTES {
-        buffers.decoded.texts.0.shrink_to(SOFT_CAP_TEXT_BYTES);
-    }
-    buffers.decoded.places.clear();
-    shrink_vec(&mut buffers.decoded.places, items_cap);
-    buffers.sibling_pieces.clear();
-    shrink_vec(&mut buffers.sibling_pieces, items_cap);
-    buffers.open_nodes.clear();
-    shrink_vec(&mut buffers.open_nodes, items_cap);
     buffers.sibling_kinds.clear();
     shrink_vec(&mut buffers.sibling_kinds, items_cap);
     buffers.sibling_starts.clear();
@@ -105,9 +95,8 @@ impl<I: BuffersServicePort, P: Send + 'static, R: Fn(&mut P) + Send + 'static>
             stringify!(::),
             stringify!(BuffersService.reset_after_file)
         )));
-        let decoded = self.storage.parser.walk.decoded.places.len();
-
         let buffers = &mut self.storage;
+        let members = buffers.parser.walk.flow.members.len();
         // The walk releases model indexes while it still has the active worker.
         buffers.blocks.0.clear();
         shrink_vec(&mut buffers.blocks.0, Count::from(SOFT_CAP_WALK_ITEMS));
@@ -119,18 +108,18 @@ impl<I: BuffersServicePort, P: Send + 'static, R: Fn(&mut P) + Send + 'static>
             start,
             &[
                 MeasurementCount {
-                    name: CountName::from(stringify!(decoded_spans)),
-                    value: u64::try_from(decoded).unwrap_or(u64::MAX).into(),
+                    name: CountName::from(stringify!(flow_members)),
+                    value: u64::try_from(members).unwrap_or(u64::MAX).into(),
                 },
                 MeasurementCount {
-                    name: CountName::from(stringify!(remaining_decoded_spans)),
-                    value: u64::try_from(buffers.parser.walk.decoded.places.len())
+                    name: CountName::from(stringify!(remaining_flow_members)),
+                    value: u64::try_from(buffers.parser.walk.flow.members.len())
                         .unwrap_or(u64::MAX)
                         .into(),
                 },
                 MeasurementCount {
-                    name: CountName::from(stringify!(remaining_decoded_bytes)),
-                    value: u64::try_from(buffers.parser.walk.decoded.texts.0.len())
+                    name: CountName::from(stringify!(remaining_references)),
+                    value: u64::try_from(buffers.parser.walk.semantics.references.len())
                         .unwrap_or(u64::MAX)
                         .into(),
                 },

@@ -16,8 +16,8 @@ use super::constants::{
 };
 use super::schemas;
 use super::types::{
-    DecodeOutcome, Decoding, HeldSpace, ParsedEvents, TableReadPhase, TokenPart, TomlParserBuffers,
-    TomlText, WriteCursor,
+    Container, DecodeOutcome, Decoding, HeldSpace, Lexeme, ParsedEvents, TableReadPhase, TokenPart,
+    TomlParserBuffers, TomlText, WriteCursor,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
@@ -25,7 +25,6 @@ use crate::domain::file_view::types::{DecodedSlice, ParserScratch};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self, Field, Kind};
 use crate::domain::tokens::types::Token;
-use ryo_language::Count;
 use ryo_language::FieldCode;
 use ryo_language::Instruments;
 use ryo_language::NameText;
@@ -39,6 +38,9 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::{
+    ByteSpan, ChildOrdinal, Count, Position, TokenDemand, TokenProjection, TokenText,
+};
 use std::fmt::{Debug, Display, Formatter, Result as FormatResult, Write as _};
 use toml::value::Datetime;
 use toml_parser::decoder::{Encoding, ScalarKind};
@@ -59,9 +61,7 @@ impl Display for FloatDisplay {
 fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
     let limit = usize::from(cap);
     vec.clear();
-    if vec.capacity() > limit {
-        vec.shrink_to(limit);
-    }
+    vec.shrink_to(limit);
 }
 
 /// Releases oversized adapter-owned buffers after one file while keeping ordinary capacities.
@@ -69,11 +69,10 @@ fn reset_adapter_buffers(buffers: &mut TomlParserBuffers) {
     let stack_cap = Count::from(SOFT_CAP_PARSER_STACK);
     clear_and_shrink_vec(&mut buffers.open, stack_cap);
     clear_and_shrink_vec(&mut buffers.held, stack_cap);
+    clear_and_shrink_vec(&mut buffers.lexemes, stack_cap);
     for buf in [&mut buffers.decode_buf.0, &mut buffers.digit_buf.0] {
         buf.clear();
-        if buf.capacity() > SOFT_CAP_PARSER_TEXT_BYTES {
-            buf.shrink_to(SOFT_CAP_PARSER_TEXT_BYTES);
-        }
+        buf.shrink_to(SOFT_CAP_PARSER_TEXT_BYTES);
     }
 }
 
@@ -148,22 +147,47 @@ impl<
     V: FileViewServicePort<Instruments = I>,
 > SyntaxTomlParserReader<'_, Tree, I, S, V>
 {
+    /// Advance the mixed sibling cursor when entering a child node.
+    fn open_node(&mut self, kind: Kind, start: Offset) {
+        let field = self.field(kind);
+        let id = Position::from(u32::try_from(self.builder.kind_codes().len()).unwrap_or(u32::MAX));
+        if let Some(parent) = self.scratch.adapter.open.last_mut() {
+            parent.next = ChildOrdinal::from(u32::from(parent.next).saturating_add(1));
+        }
+        self.builder
+            .enter_node(types::kind_bits(kind), field, start);
+        self.scratch.adapter.open.push(Container {
+            kind,
+            id,
+            next: ChildOrdinal::from(0),
+        });
+    }
+
+    /// Retain only the requested parser leaves. Node events go directly to the writer.
+    fn lexeme(&mut self, kind: Kind, end: Offset) {
+        if self.builder.token_demand() == TokenDemand::WithTokens
+            && let Some(parent) = self.scratch.adapter.open.last_mut()
+        {
+            self.scratch.adapter.lexemes.push(Lexeme {
+                parent: parent.id,
+                ordinal: parent.next,
+                container: parent.kind,
+                kind,
+                end,
+            });
+            parent.next = ChildOrdinal::from(u32::from(parent.next).saturating_add(1));
+        }
+    }
     /// The role `kind` has under the construct open.
     fn field(&self, kind: Kind) -> FieldCode {
-        let parent = self.scratch.adapter.open.last().copied();
+        let parent = self.scratch.adapter.open.last().map(|frame| frame.kind);
         FieldCode::from(parent.map_or(Field::None, |parent_kind| Field::from((parent_kind, kind))))
     }
 
     /// Writes the text no event spans before `to` as text the parser could not read.
     fn fill_to(&mut self, cursor: &mut WriteCursor, to: Offset) {
         if to > cursor.end {
-            let field = self.field(Kind::Extra(Extra::Error));
-            self.builder.token(
-                types::kind_bits(Kind::Extra(Extra::Error)),
-                field,
-                cursor.end,
-                to,
-            );
+            self.lexeme(Kind::Extra(Extra::Error), to);
             cursor.end = to;
         }
     }
@@ -171,16 +195,7 @@ impl<
     /// Open a construct in the numbered tree after any gap tokens.
     fn enter(&mut self, cursor: &mut WriteCursor, kind: Kind, at: Offset) {
         self.fill_to(cursor, at);
-        let field = self.field(kind);
-        self.builder
-            .enter_node(types::kind_bits(kind), field, at.max(cursor.end));
-        self.scratch.adapter.open.push(kind);
-    }
-
-    /// Cover any trailing bytes and close the document root.
-    fn numbered_finish(&mut self, cursor: &mut WriteCursor, length: Offset) {
-        self.fill_to(cursor, length);
-        self.builder.leave_node(length);
+        self.open_node(kind, at.max(cursor.end));
     }
 
     /// Write a raw token after filling preceding gaps.
@@ -188,33 +203,7 @@ impl<
         self.fill_to(cursor, start);
         let start = start.max(cursor.end);
         let end = end.max(start);
-        let field = self.field(kind);
-        self.builder
-            .token(types::kind_bits(kind), field, start, end);
-        cursor.end = end;
-    }
-
-    /// Write a token and retain its decoded text from `decode_buf` for the relation readers.
-    fn numbered_decoded(
-        &mut self,
-        cursor: &mut WriteCursor,
-        kind: Kind,
-        start: Offset,
-        end: Offset,
-    ) {
-        self.fill_to(cursor, start);
-        let start = start.max(cursor.end);
-        let end = end.max(start);
-        let field = self.field(kind);
-        self.builder
-            .token(types::kind_bits(kind), field, start, end);
-        let scratch = &mut *self.scratch;
-        self.parser.view.record(
-            &mut scratch.decodings,
-            start,
-            end,
-            DecodedSlice(&scratch.adapter.decode_buf.0),
-        );
+        self.lexeme(kind, end);
         cursor.end = end;
     }
 
@@ -370,15 +359,14 @@ impl<
             .adapter
             .open
             .last()
-            .copied()
-            .unwrap_or(Kind::Node(Node::Toml))
+            .map_or(Kind::Node(Node::Toml), |frame| frame.kind)
     }
 
     /// Closes the innermost construct open, after the tokens it holds; the document stays open.
     fn leave(&mut self, cursor: &mut WriteCursor) {
         self.flush(cursor);
         if self.scratch.adapter.open.len() > 1 {
-            let _: Option<Kind> = self.scratch.adapter.open.pop();
+            let _: Option<Container> = self.scratch.adapter.open.pop();
             self.builder.leave_node(cursor.end);
         }
     }
@@ -409,7 +397,7 @@ impl<
         {
             self.flush(cursor);
         }
-        self.put(cursor, token);
+        self.numbered_token(cursor, token.kind, token.start, token.end);
     }
 
     /// Writes the empty token that waits, where the tree has got to.
@@ -417,13 +405,8 @@ impl<
         if let Some(mut empty) = cursor.empty.take() {
             empty.start = empty.start.max(cursor.end);
             empty.end = empty.start;
-            self.put(cursor, empty);
+            self.numbered_token(cursor, empty.kind, empty.start, empty.end);
         }
-    }
-
-    /// Writes a token, and before it any text the parser gave no event for.
-    fn put(&mut self, cursor: &mut WriteCursor, token: HeldSpace) {
-        self.numbered_token(cursor, token.kind, token.start, token.end);
     }
 
     /// Writes the white space and comments held after a part of a key.
@@ -564,7 +547,17 @@ impl<
         {
             self.flush(cursor);
         }
-        self.numbered_decoded(cursor, kind, start, end);
+        self.fill_to(cursor, start);
+        let from = cursor.end;
+        self.numbered_token(cursor, kind, start, end);
+        if self.builder.token_demand() == TokenDemand::WithTokens {
+            self.parser.view.record(
+                &mut self.scratch.decodings,
+                from,
+                cursor.end,
+                DecodedSlice(&self.scratch.adapter.decode_buf.0),
+            );
+        }
     }
 
     /// Writes an unquoted scalar: a boolean, an integer, a float or a date-time the decoder read cleanly with the value it decoded,
@@ -581,7 +574,7 @@ impl<
         said: DecodeOutcome,
     ) {
         let kind = schemas::scalar_kind(classified);
-        if said != DecodeOutcome::Clean {
+        if said != DecodeOutcome::Clean || self.builder.token_demand() == TokenDemand::NodesOnly {
             self.token(cursor, kind, span);
             return;
         }
@@ -650,8 +643,7 @@ impl<
             stringify!(::),
             stringify!(SyntaxTomlParserReader.parse_events)
         )));
-        self.scratch.adapter.open.clear();
-        self.scratch.adapter.open.push(Kind::Node(Node::Toml));
+
         self.scratch.adapter.held.clear();
         self.scratch.adapter.decode_buf.0.clear();
         self.scratch.adapter.digit_buf.0.clear();
@@ -697,10 +689,9 @@ impl<
         parser::parse_document(&tokens, &mut guard, &mut |_: ParseError| {});
         self.close_all(&mut cursor);
         self.flush(&mut cursor);
-        self.numbered_finish(
-            &mut cursor,
-            schemas::offset(Count::from(<&[u8]>::from(text).len())),
-        );
+        let length = schemas::offset(Count::from(<&[u8]>::from(text).len()));
+        self.fill_to(&mut cursor, length);
+        self.builder.leave_node(length);
         let reports = schemas::reports(content, &refusals);
         let parsed = ParsedEvents {
             readable: Count::from(content.0.len()),
@@ -740,6 +731,15 @@ impl<
     }
 }
 
+/// Bound parser storage to this read, including unwinding through a callback.
+struct ReadGuard<'a>(&'a mut ParserScratch<TomlParserBuffers>);
+
+impl Drop for ReadGuard<'_> {
+    fn drop(&mut self) {
+        reset_adapter_buffers(&mut self.0.adapter);
+    }
+}
+
 impl<
     Tree: TreeRead,
     I: Instruments,
@@ -748,23 +748,46 @@ impl<
 > BoundSyntaxServicePort for SyntaxTomlParserReader<'_, Tree, I, S, V>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
-        self.scratch.decodings.places.clear();
-        self.scratch.decodings.text.0.clear();
+        let guard = ReadGuard(self.scratch);
+        let mut reader = SyntaxTomlParserReader {
+            parser: self.parser,
+            builder: self.builder,
+            scratch: guard.0,
+        };
+        let demand = reader.builder.token_demand();
+        reader.builder.defer_tokens();
+        reader.scratch.decodings.places.clear();
+        reader.scratch.decodings.text.0.clear();
         let bytes: &[u8] = request.source.into();
-        let mark = self.parser.instruments.enter(PointName::from(concat!(
+        let mark = reader.parser.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(SyntaxTomlParserAdapter.read)
         )));
-        self.builder.enter_node(
-            types::kind_bits(Kind::Node(Node::Toml)),
-            FieldCode::from(Field::None),
-            Offset::from(0_u32),
-        );
-        let parsed = self.parse_events(request.source);
-        self.publish(parsed, Count::from(bytes.len()));
-        reset_adapter_buffers(&mut self.scratch.adapter);
-        self.parser.instruments.leave(mark, &[]);
+        reader.open_node(Kind::Node(Node::Toml), Offset::from(0_u32));
+        let parsed = reader.parse_events(request.source);
+
+        if demand == TokenDemand::WithTokens {
+            let mut start = Offset::from(0_u32);
+            let tokens = reader.scratch.adapter.lexemes.drain(..).map(|leaf| {
+                let span = ByteSpan {
+                    start,
+                    end: leaf.end,
+                };
+                start = leaf.end;
+                TokenProjection {
+                    parent: leaf.parent,
+                    ordinal: leaf.ordinal,
+                    kind: types::kind_bits(leaf.kind),
+                    field: FieldCode::from(Field::from((leaf.container, leaf.kind))),
+                    span,
+                    text: TokenText::AsWritten,
+                }
+            });
+            let _mixed = reader.builder.materialize_tokens(tokens);
+        }
+        reader.publish(parsed, Count::from(bytes.len()));
+        reader.parser.instruments.leave(mark, &[]);
         Ok(())
     }
 }

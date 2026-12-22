@@ -1,14 +1,14 @@
 //! The types of the `imports` concept: plain data, public fields and derives, with no constructor
 //! and no inherent impl.
-use ryo_language::Symbol;
+use crate::domain::spelling::types::RustSpelling;
 
 /// What a `use` tree names so far: the path down to it, and the last name on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Imported {
     /// The path, its segments joined with `::`.
-    pub target: Symbol,
+    pub target: RustSpelling,
     /// The last segment of the path, which is the name it binds unless it is renamed.
-    pub last: Symbol,
+    pub last: RustSpelling,
 }
 
 /// Whether a path of a `use` starts at the root of the crates, with `::`.
@@ -33,9 +33,9 @@ pub(super) enum Ending {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Import {
     /// The name it binds.
-    pub binding: Symbol,
+    pub binding: RustSpelling,
     /// The path it imports, its segments joined with `::`.
-    pub target: Symbol,
+    pub target: RustSpelling,
 }
 
 /// Result of resolving one leaf of a `use` tree.

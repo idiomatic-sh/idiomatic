@@ -1,10 +1,12 @@
 //! Bind the reader pair, filter rows and dispatch sorted and pushed scans.
 use super::interface::BandPathsServicePort;
+use super::types::ConjunctVerdict;
 use super::types::PairContext;
 use super::types::{
-    BandAttempt, BandInputs, BandKey, BandOutput, ConjunctVerdict, IndexedCandidate, LocalEntry,
-    LocalHashIndex, MatchedPair, RunRange,
+    BandAttempt, BandInputs, BandKey, BandOutput, IndexedCandidate, LocalEntry, LocalHashIndex,
+    MatchedPair, RunRange,
 };
+use crate::compare::concepts::scalar_vm::interface::RegisterMachineServicePort;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{PredicateOutcome, Scalar};
 #[cfg(test)]
@@ -14,8 +16,6 @@ use crate::kernels::concepts::band::schema::{
 };
 use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServicePort;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
-use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
-use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
@@ -155,8 +155,8 @@ impl<I: Instruments> BandPathBindingServicePort for BandPathsService<I, (), ()> 
         'cols: 'read,
         'read: 'scan,
         S: TableRead + 'cols,
-        P: FlatCompilerServicePort<'read, S::Cursor<'cols>> + 'scan,
-        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+        P: FlatCompilerServicePort<'read> + 'scan,
+        E: RegisterMachineServicePort + 'scan,
         F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan;
 }
 
@@ -182,8 +182,8 @@ impl<
     )> for BandPathsService<&'scan I, BandInputs<'scan, 'read, 'cols, S, P>, BandOutput<E, F>>
 where
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
-    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    P: FlatCompilerServicePort<'read>,
+    E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
     fn from(
@@ -215,8 +215,8 @@ impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
     BandAttempt<&BandInputs<'scan, 'read, 'cols, S, P>, &mut BandOutput<E, F>>
 where
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
-    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    P: FlatCompilerServicePort<'read>,
+    E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
     /// Resolve either side without introducing a second reader selection in the plan.
@@ -282,36 +282,32 @@ where
                     .enumerate()
                     .filter_map(|(idx, &pred)| (idx != usize::from(cand_idx)).then_some(pred))
                     .collect::<Vec<_>>();
-                let checks = self
-                    .read
-                    .compiler
-                    .compile_checks(&residual, self.read.ctx.empty);
+                let checks = self.read.compiler.compile_checks(&residual);
                 if checks.is_empty() {
                     return Ok(initial.0);
                 }
                 let mut kept = Vec::with_capacity(initial.0.len());
-                let mut predicate = self.read.compiler.predicate()(&checks, &mut self.write.eval);
                 for row in initial.0 {
                     set_side(&mut cur, side, row);
-                    if predicate.evaluate(&cur)? == FlatVerdict::Holds {
+                    if PredicateOutcome::from(self.write.eval.execute_program(&checks, &cur)?)
+                        == PredicateOutcome::Holds
+                    {
                         kept.push(row);
                     }
                 }
                 return Ok(kept);
             }
         }
-        let checks = self
-            .read
-            .compiler
-            .compile_checks(preds, self.read.ctx.empty);
+        let checks = self.read.compiler.compile_checks(preds);
         if checks.is_empty() {
             return Ok(RowNumbers::try_from(source.rows())?.collect());
         }
         let mut kept = Vec::new();
-        let mut predicate = self.read.compiler.predicate()(&checks, &mut self.write.eval);
         for row in RowNumbers::try_from(source.rows())? {
             set_side(&mut cur, side, row);
-            if predicate.evaluate(&cur)? == FlatVerdict::Holds {
+            if PredicateOutcome::from(self.write.eval.execute_program(&checks, &cur)?)
+                == PredicateOutcome::Holds
+            {
                 kept.push(row);
             }
         }
@@ -364,18 +360,15 @@ where
         } else {
             split.cross.as_slice()
         };
-        let cross_checks = self
-            .read
-            .compiler
-            .compile_checks(cross_slice, self.read.ctx.empty);
+        let cross_checks = self.read.compiler.compile_checks(cross_slice);
         if stop_on_first == Some(PairDirection::Reversed) {
             for &r_row in &right_rows {
                 for &l_row in &left_rows {
                     let pair = [l_row, r_row];
                     if cross_checks.is_empty()
-                        || self.read.compiler.predicate()(&cross_checks, &mut self.write.eval)
-                            .evaluate(&pair)?
-                            == FlatVerdict::Holds
+                        || PredicateOutcome::from(
+                            self.write.eval.execute_program(&cross_checks, &pair)?,
+                        ) == PredicateOutcome::Holds
                     {
                         (self.write.emit)(pair, &mut self.write.eval)?;
                         break;
@@ -387,9 +380,9 @@ where
                 for &r_row in &right_rows {
                     let pair = [l_row, r_row];
                     if cross_checks.is_empty()
-                        || self.read.compiler.predicate()(&cross_checks, &mut self.write.eval)
-                            .evaluate(&pair)?
-                            == FlatVerdict::Holds
+                        || PredicateOutcome::from(
+                            self.write.eval.execute_program(&cross_checks, &pair)?,
+                        ) == PredicateOutcome::Holds
                     {
                         (self.write.emit)(pair, &mut self.write.eval)?;
                         if stop_on_first.is_some() {
@@ -407,8 +400,8 @@ impl<'scan, 'cols: 'read, 'read: 'scan, I: Instruments, S, E, F, P> BandPathsSer
     for BandPathsService<&'scan I, BandInputs<'scan, 'read, 'cols, S, P>, BandOutput<E, F>>
 where
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
-    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    P: FlatCompilerServicePort<'read>,
+    E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
     fn sorted(&mut self, request: BandRequest<'_>) -> Result<BandHandled, OperatorFault> {
@@ -431,12 +424,12 @@ where
                 if usize::from(lhs.rows()) == 0 || usize::from(rhs.rows()) == 0 {
                     return Ok(BandHandled::Handled);
                 }
-                if conjunction(
-                    plan.shape
-                        .constants
-                        .iter()
-                        .map(|term| (self.write.eval)(term, &[RowNumber::from(0); 2])),
-                )? != ConjunctVerdict::Holds
+                if conjunction(plan.shape.constants.iter().map(|term| {
+                    self.write.eval.execute_program(
+                        &self.read.compiler.compile_value(term),
+                        &[RowNumber::from(0); 2],
+                    )
+                }))? != ConjunctVerdict::Holds
                 {
                     return Ok(BandHandled::Handled);
                 }
@@ -473,10 +466,7 @@ where
                 if index.layout.is_empty() {
                     return Ok(BandHandled::Handled);
                 }
-                let rest_checks = self
-                    .read
-                    .compiler
-                    .compile_checks(&plan.shape.rest, self.read.ctx.empty);
+                let rest_checks = self.read.compiler.compile_checks(&plan.shape.rest);
                 BandAttempt::from((&self.read, &mut self.write)).probe_band_rows(
                     select,
                     &plan,
@@ -500,12 +490,12 @@ where
                 let Some(split) = predicates::split_pair(&select.condition) else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
-                if conjunction(
-                    split
-                        .constants
-                        .iter()
-                        .map(|term| (self.write.eval)(term, &[RowNumber::from(0); 2])),
-                )? != ConjunctVerdict::Holds
+                if conjunction(split.constants.iter().map(|term| {
+                    self.write.eval.execute_program(
+                        &self.read.compiler.compile_value(term),
+                        &[RowNumber::from(0); 2],
+                    )
+                }))? != ConjunctVerdict::Holds
                 {
                     return Ok(BandHandled::Handled);
                 }

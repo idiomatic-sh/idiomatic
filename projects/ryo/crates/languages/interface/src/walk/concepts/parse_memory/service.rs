@@ -26,8 +26,8 @@ use crate::connection::constants::UNRENDERED_LANGUAGE_REASON;
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::types::LanguageConnection;
 use crate::connection::types::{
-    FieldRequest, FillCompleteness, LanguageNaming, NoteRequest, Recognition, RenderSupport,
-    VisitRequest, WalkRequest, WordRequest,
+    FieldRequest, FillCompleteness, FillDemand, LanguageNaming, NoteRequest, Recognition,
+    RenderSupport, VisitRequest, WalkRequest, WordRequest,
 };
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use core::hint;
@@ -126,6 +126,7 @@ impl<
                         file: FileId::from(0_u32),
                         source: sample.source,
                         fields: FieldRequest::Unwanted,
+                        fills: FillDemand::Unwanted,
                     },
                     naming: LanguageNaming::Detected,
                     notes: NoteRequest::Unwanted,
@@ -213,6 +214,7 @@ impl<
                                 file: file_id,
                                 source,
                                 fields: FieldRequest::Wanted,
+                                fills: FillDemand::Unwanted,
                             },
                             naming: LanguageNaming::Detected,
                             notes: NoteRequest::Wanted,
@@ -319,6 +321,7 @@ impl<
                     file: file_id,
                     source,
                     fields: FieldRequest::Unwanted,
+                    fills: FillDemand::Unwanted,
                 },
                 naming,
                 notes: NoteRequest::Unwanted,
@@ -500,6 +503,7 @@ impl<
                 file: FileId::from(0_u32),
                 source,
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,

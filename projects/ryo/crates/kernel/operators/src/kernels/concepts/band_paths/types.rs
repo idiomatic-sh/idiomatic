@@ -4,7 +4,7 @@ use crate::compare::types::{Comparator, Scalar, SourceColumns};
 use crate::kernels::concepts::band::schema::{
     BandBound, BandDomain, BandShape, BandSide, PairPhase,
 };
-use crate::kernels::concepts::flat_eval::schema::{CompiledChecks, EmptySymbols};
+use crate::kernels::concepts::flat_eval::schema::{EmptySymbols, ScalarProgram};
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::schema::{KeyPriority, PairDirection};
@@ -334,11 +334,11 @@ pub(super) struct EquijoinPlan<'a, C> {
     /// Single-column driving key cursor (used for `PartnerProbe::TableIndex`).
     pub(super) driving_col: ColumnNumber,
     /// Compiled single-source checks on `driver` (empty when already prefiltered).
-    pub(super) driver_checks: CompiledChecks<'a, C>,
+    pub(super) driver_checks: ScalarProgram<'a>,
     /// Compiled single-source checks on `partner` (empty when satisfied by bitmap or local index).
-    pub(super) partner_checks: CompiledChecks<'a, C>,
+    pub(super) partner_checks: ScalarProgram<'a>,
     /// Compiled residual cross-source checks after stripping exact matched join equalities.
-    pub(super) cross_checks: CompiledChecks<'a, C>,
+    pub(super) cross_checks: ScalarProgram<'a>,
     /// Pre-filtered driver rows when an indexable single-source predicate was available.
     pub(super) driver_prefiltered: Option<Vec<RowNumber>>,
     /// Chosen partner lookup strategy.
@@ -363,7 +363,7 @@ pub(super) struct ChosenPartner<'a, C> {
     /// Selected partner probe strategy.
     pub(super) probe: PartnerProbe<'a, C>,
     /// Compiled partner checks not yet enforced by `probe`.
-    pub(super) checks: CompiledChecks<'a, C>,
+    pub(super) checks: ScalarProgram<'a>,
     /// Whether the primary join equality can be stripped from `cross`.
     pub(super) key_match: KeyMatchKind,
 }
@@ -536,4 +536,17 @@ impl<'a, C> From<(&'a [SourceColumns<C>], SelectSpec<'_>, EmptySymbols)> for Pai
             empty: parts.2,
         }
     }
+}
+/// Candidate rechecks compiled once per band scan.
+pub(super) struct Rechecks<'a> {
+    /// Expressions contributing to the kept row hash.
+    pub(super) key_values: Vec<ScalarProgram<'a>>,
+    /// Kept row limits in comparison order.
+    pub(super) bound_values: Vec<ScalarProgram<'a>>,
+    /// Composite key collision check.
+    pub(super) keys: ScalarProgram<'a>,
+    /// Exact comparisons for mixed domains.
+    pub(super) bounds: ScalarProgram<'a>,
+    /// Residual predicates outside the index.
+    pub(super) rest: &'a ScalarProgram<'a>,
 }

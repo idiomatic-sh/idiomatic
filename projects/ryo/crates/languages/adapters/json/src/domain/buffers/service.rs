@@ -31,8 +31,8 @@ pub(super) const SOFT_CAP_DECODED_BYTES: usize = 16 * 1024;
 /// Maximum model vector capacity retained in `JsonScratch` across files.
 pub(super) const SOFT_CAP_MODEL_ITEMS: usize = 4_096;
 
-/// Maximum open-construct stack capacity retained in `JsonScratch` across files.
-pub(super) const SOFT_CAP_OPEN: usize = 512;
+/// Maximum lexical group capacity retained in `JsonScratch` across files.
+pub(super) const SOFT_CAP_RUNS: usize = 512;
 
 /// Clears `vec` and shrinks it back to `cap` when oversized.
 #[inline]
@@ -66,7 +66,7 @@ impl<I: Instruments> WalkScratchServicePort for BuffersService<I> {
                 .0
                 .shrink_to(SOFT_CAP_DECODED_BYTES);
         }
-        clear_and_shrink_vec(&mut state.parser.open, Count::from(SOFT_CAP_OPEN));
+        clear_and_shrink_vec(&mut state.parser.runs, Count::from(SOFT_CAP_RUNS));
         clear_and_shrink_vec(&mut state.model.places, Count::from(SOFT_CAP_MODEL_ITEMS));
         clear_and_shrink_vec(
             &mut state.model.line_starts,

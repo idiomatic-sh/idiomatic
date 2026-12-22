@@ -1,10 +1,13 @@
-//! Exercise both reuse of normal storage and shrinking after an oversized document.
+//! Exercise reuse of normal storage and shrinking after an oversized document.
 use super::interface::BuffersServicePort;
 use crate::cases::{self, Case, CaseName, Expect, Word};
-use crate::domain::file_view::types::OpenHydrateFrame;
 use crate::domain::file_view::types::RustScratch;
-use crate::domain::syntax::types::TokenBitWord;
+use crate::domain::model::types::RustShapeClass;
+use crate::domain::spelling::types::{DeclarationState, TypeDeclaration};
 use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts;
+use ryo_language::author::concepts::keys::types::KeyBatch;
+use ryo_language::{ByteSpan, Instruments};
 use ryo_language::{Offset, Position};
 
 use ryo_replay::PointProbe;
@@ -15,11 +18,27 @@ type Failure = ();
 const CASES: &[Case<Input, Value, Failure>] = &[Case {
     name: CaseName("reset_clears_oversized_document"),
     word: Word::Succeeds,
-    input: || 16384,
+    input: || 32768,
     expect: Expect::Value(0),
 }];
+fn buffers(kit: impl Instruments) -> impl BuffersServicePort {
+    super::factory::new(
+        kit,
+        RustScratch::default(),
+        contracts::file_view(
+            QuietKit,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            contracts::columns(QuietKit),
+        ),
+        crate::domain::model::factory::new(
+            QuietKit,
+            crate::lib_test::wiring::table(QuietKit),
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+        ),
+    )
+}
 fn subject(input: Input) -> Value {
-    let mut service = super::factory::new(QuietKit, RustScratch::default());
+    let mut service = buffers(QuietKit);
     reset(&mut service, input)
 }
 fn check(service: &mut impl BuffersServicePort) {
@@ -27,44 +46,48 @@ fn check(service: &mut impl BuffersServicePort) {
 }
 fn reset(service: &mut impl BuffersServicePort, size: usize) -> usize {
     let state = service.state();
-    state.parser.token_bits.resize(size, TokenBitWord(1));
-    state.hydrate_open.resize(
+    state.symbols.declarations.resize(
         size,
-        OpenHydrateFrame {
-            subtree_end: Position::from(9_u32),
-            end: Offset::from(23_u32),
+        TypeDeclaration {
+            span: ByteSpan::NO_SPAN,
+            at: Position::from(1),
         },
     );
     state.model.line_starts.resize(size, Offset::from(1_u32));
-    // The walk clears the service-owned index on both success and failure.
-    state.model.line_starts.clear();
+    state.symbols.indexed = DeclarationState::Sorted;
+    state.model.prepared = Some(KeyBatch::Complete);
+    state
+        .model
+        .classes
+        .resize(size, RustShapeClass::Representative(Position::from(1)));
     let mut starts = Vec::<Offset>::with_capacity(state.model.line_starts.capacity());
     starts.shrink_to(8192);
-    let mut stack = Vec::<OpenHydrateFrame>::with_capacity(state.hydrate_open.capacity());
-    stack.shrink_to(1024);
-    state.parser.scratch_text.0.push_str(&"word".repeat(size));
+    state.symbols.text.0 = "a".repeat(size * 4);
     // Compare with the allocator's shrink_to result, which can exceed its requested size.
-    let mut lines = Vec::<TokenBitWord>::with_capacity(state.parser.token_bits.capacity());
+    let mut lines = Vec::<TypeDeclaration>::with_capacity(state.symbols.declarations.capacity());
     lines.shrink_to(1024);
-    let mut text = String::with_capacity(state.parser.scratch_text.0.capacity());
+    let mut text = Vec::<u8>::with_capacity(state.symbols.text.0.capacity());
     text.shrink_to(32 * 1024);
     service.reset_after_file();
     let cleared = service.state();
-    assert_eq!(cleared.parser.token_bits.len(), 0);
-    assert_eq!(cleared.hydrate_open.len(), 0);
-    assert_eq!(cleared.hydrate_open.capacity(), stack.capacity());
+    assert_eq!(cleared.symbols.declarations.len(), 0);
+    assert_eq!(cleared.symbols.indexed, DeclarationState::Unbuilt);
+    assert_eq!(cleared.model.line_starts.len(), 0);
+    assert_eq!(cleared.model.classes.len(), 0);
+    assert!(cleared.model.classes.capacity() <= 4096);
+    assert!(cleared.model.prepared.is_none());
     assert_eq!(cleared.model.line_starts.capacity(), starts.capacity());
-    assert_eq!(cleared.parser.token_bits.capacity(), lines.capacity());
-    assert_eq!(cleared.parser.scratch_text.0, "");
-    assert_eq!(cleared.parser.scratch_text.0.capacity(), text.capacity());
+    assert_eq!(cleared.symbols.declarations.capacity(), lines.capacity());
+    assert_eq!(cleared.symbols.text.0, "");
+    assert_eq!(cleared.symbols.text.0.capacity(), text.capacity());
 
-    cleared.parser.token_bits.len()
+    cleared.symbols.declarations.len()
 }
 #[test]
 fn succeeds() {
     let name = "ryo_rust::domain::buffers::service::BuffersService.reset_after_file";
     let probe = PointProbe::new(name);
-    let mut service = super::factory::new(probe.worker().at_point(name), RustScratch::default());
+    let mut service = buffers(probe.worker().at_point(name));
     probe
         .verify_once(|| check(&mut service))
         .expect("one measured reset");

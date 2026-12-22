@@ -45,6 +45,9 @@ impl<S: SymbolTableServicePort + Clone, I: Instruments> TokenWordsServicePort
         for spelling in spellings {
             words.0.push(match spelling {
                 TokenWordSpelling::Omitted => Symbol::NO_SYMBOL,
+                TokenWordSpelling::Source(span) => self
+                    .table
+                    .intern_source(symbols, source, span.start, span.end),
                 TokenWordSpelling::Text(text) => self.table.intern_derived(symbols, source, text),
             });
         }

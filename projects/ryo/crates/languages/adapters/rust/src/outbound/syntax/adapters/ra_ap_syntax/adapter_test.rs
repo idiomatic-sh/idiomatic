@@ -11,6 +11,8 @@ use crate::domain::syntax::types::{Kind, OpaqueMacros, ParserScratch};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::decode::RewrittenNumber;
 
+use ryo_language::ElementForm;
+
 use ryo_language::Element;
 use ryo_language::FileSummary;
 use ryo_language::Instruments;
@@ -19,6 +21,7 @@ use ryo_language::OutcomeName;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::PropertyText;
+use ryo_language::TokenDemand;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreeReportsServicePort as _;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
@@ -117,9 +120,44 @@ where
     crate::outbound::syntax::fixtures::contract::parsed(&adapter, I::default(), source.as_bytes())
 }
 
+fn nodes_only_preserves_node_spans_through_macro_arguments() {
+    let adapter = super::factory::new(
+        OpaqueMacros(&OPAQUE_MACROS),
+        QuietKit,
+        crate::lib_test::wiring::roles(
+            QuietKit,
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+        )
+        .decoded,
+    );
+    let source = br#"fn f(){ let s = "a"; call!(v + 2); }"#;
+    let nodes = |demand| {
+        let (tree, _scratch) = crate::outbound::syntax::fixtures::contract::projected(
+            &adapter, QuietKit, source, demand,
+        );
+        let view = tree.as_ref();
+        let result = crate::outbound::syntax::fixtures::contract::positions(view)
+            .filter_map(|at| {
+                if tree.form_of(at) == ElementForm::Token {
+                    assert_eq!(demand, TokenDemand::WithTokens);
+                    return None;
+                }
+                let element = Element::from((view, at));
+                Some((element.kind, element.span))
+            })
+            .collect::<Vec<_>>();
+        assert!(result.len() > 1);
+        result
+    };
+    assert_eq!(
+        nodes(TokenDemand::NodesOnly),
+        nodes(TokenDemand::WithTokens)
+    );
+}
+
 /// Formats `source`'s tree in rust-analyzer's `.rast` dump format.
 fn printed(source: &str) -> String {
-    let (elements, scratch) = recorded_tree(source, QuietKit);
+    let (elements, _scratch) = recorded_tree(source, QuietKit);
     let mut levels: Vec<usize> = Vec::new();
     let mut out = String::new();
     // A .rast dump describes the source before the separate macro argument pass.
@@ -127,7 +165,8 @@ fn printed(source: &str) -> String {
         .embedded_segments()
         .next()
         .map(|segment| segment.root);
-    for at in crate::outbound::syntax::fixtures::contract::positions(elements.as_ref())
+    for at in crate::outbound::syntax::fixtures::contract::preorder(elements.as_ref())
+        .into_iter()
         .take_while(|&at| Some(at) != first_expansion)
     {
         let parent = Element::from((elements.as_ref(), at)).parent;
@@ -139,16 +178,16 @@ fn printed(source: &str) -> String {
                 .and_then(|place| levels.get(place))
                 .map_or(0, |above| above + 1)
         };
-        levels.push(level);
+        if elements.form_of(at) == ElementForm::Node {
+            levels.push(level);
+        }
         let kind = syntax_types::kind_of(Element::from((elements.as_ref(), at)).kind);
         let name = <&str>::from(syntax_types::kind_name(kind))
             .to_uppercase()
             .replace('-', "_");
         out.push_str(&"  ".repeat(level));
         out.push_str(&name);
-        let index = usize::try_from(u32::from(at)).expect("small sample");
-        if scratch.token_bits.get(index / 64).expect("token word").0 & (1_u64 << (index % 64)) != 0
-        {
+        if elements.form_of(at) == ElementForm::Token {
             let from =
                 usize::try_from(u32::from(Element::from((elements.as_ref(), at)).span.start))
                     .unwrap_or(0);
@@ -307,7 +346,10 @@ fn subject(scenario: Input) -> &'static str {
             let source = "\u{feff}fn main() {}";
             let (elements, _) = recorded_tree(source, QuietKit);
             let diags = usize::from(FileSummary::from(elements.as_ref()).errors);
-            let first_token = Position::from(1_u32);
+            let first_token = *Element::from((elements.as_ref(), Position::from(0)))
+                .children
+                .first()
+                .expect("BOM token");
             let fn_start =
                 crate::outbound::syntax::fixtures::contract::positions(elements.as_ref())
                     .find(|&pos| {
@@ -395,6 +437,8 @@ fn check_invalid_numbers() {
 
 #[test]
 fn succeeds() {
+    nodes_only_preserves_node_spans_through_macro_arguments();
+    reused_worker_projects_only_requested_segments();
     check_invalid_numbers();
     check_numbers(
         crate::lib_test::wiring::roles(
@@ -406,7 +450,6 @@ fn succeeds() {
     );
     check_numbers(
         RewrittenNumber {
-            reads: ryo_language::author::concepts::element_reads::factory::new(QuietKit),
             decoder: crate::lib_test::wiring::roles(
                 QuietKit,
                 ryo_language::author::concepts::keys::factory::new(QuietKit),
@@ -429,4 +472,12 @@ fn succeeds() {
         )
     });
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+fn reused_worker_projects_only_requested_segments() {
+    crate::outbound::syntax::fixtures::contract::check_projection(&super::factory::new(
+        OpaqueMacros(&OPAQUE_MACROS),
+        QuietKit,
+        ryo_language::author::concepts::decoded::factory::new(QuietKit),
+    ));
 }

@@ -1,6 +1,7 @@
 //! Unit tests for `LanguageConnection`.
 
 use super::types::LanguageConnection;
+use crate::TokenDemand;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
@@ -24,6 +25,7 @@ use crate::connection::concepts::walk_engine::types::OptionalCapabilities;
 use crate::connection::concepts::{languages, vocabulary};
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::interface::ConnectionServicePort;
+use crate::connection::types::FillDemand;
 use crate::connection::types::LanguageBuild;
 use crate::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
@@ -93,6 +95,12 @@ impl WalkEngine for CountingWalk {
     }
     fn open(&self) -> Self::Reader<'_> {
         StubReader
+    }
+    fn fill_demand(&self, _: Relation) -> FillDemand {
+        FillDemand::Unwanted
+    }
+    fn node_id_demand(&self) -> TokenDemand {
+        TokenDemand::NodesOnly
     }
     fn projections(&self) -> &'static [Relation] {
         &[]

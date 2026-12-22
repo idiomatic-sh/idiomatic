@@ -1,0 +1,369 @@
+description = "A file of the syntax port, which the parser library implements: `src/outbound/syntax/fixtures/contract.rs`."
+why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
+content = '''
+{% if scaffold | default(false) -%}
+//! Run the same independently specified syntax cases against each implementation.
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::ParserScratch;
+use crate::domain::tokens::types::Token;
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
+use ryo_language::{Count, TreesServicePort as _, TreeReadServicePort as TreeRead};
+use strum::EnumCount as _;
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, FillDemand, WalkRequest}}};
+
+type Input = WalkRequest<'static>;
+type Value = compile_error!("TM: specify the syntax observations to compare");
+type Failure = WalkError;
+
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("sample.{{ lang }}"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
+    }
+}
+
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(compile_error!("TM: name a representative parse")),
+        word: Word::Succeeds,
+        input: || request(compile_error!("TM: provide valid source")),
+        expect: Expect::Value(compile_error!("TM: specify the exact tree and spans independently")),
+    },
+    Case {
+        name: CaseName(compile_error!("TM: name a recovery case")),
+        word: Word::Succeeds,
+        input: || request(compile_error!("TM: provide incomplete source")),
+        expect: Expect::Value(compile_error!("TM: specify the recovered tree and diagnostics independently")),
+    },
+];
+
+/// Reuse worker storage while binding a fresh tree writer for each file.
+pub(crate) fn parse<S>(
+    adapter: &S,
+    tree: &mut impl TreeRead,
+    scratch: &mut ParserScratch,
+    request: &WalkRequest<'_>,
+) -> Result<(), WalkError>
+where
+    S: SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
+{
+    let output = tree.writer(Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
+    S::Reader::from((adapter, &mut *output, scratch)).read(request)?;
+    let _published = output.finished();
+    Ok(())
+}
+
+/// Compare each implementation with the same independent answers.
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
+    let mut scratch = adapter.scratch();
+    run(CASES, Word::Succeeds, |request| {
+        parse(adapter, &mut tree, &mut scratch, &request)?;
+        Ok(compile_error!("TM: collect the declared observations from the complete ordered tree, spans, diagnostics and parser scratch"))
+    });
+    ryo_replay::report::contract_subject(module_path!(), adapter);
+}
+{% else -%}
+//! What every `syntax` adapter must pass.
+
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, FillDemand, WalkRequest}}};
+use crate::fixtures::contract::QuietKit;
+
+use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::ParserScratch;
+use crate::domain::tokens::types::Token;
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
+use ryo_language::{Count, TreesServicePort as _, TreeReadServicePort as TreeRead};
+use strum::EnumCount as _;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+
+/// What a row of the contract is given: {{ lang }} text.
+type Input = WalkRequest<'static>;
+/// Whether the table is a tree: one root, and every element's subtree inside its parent's.
+type Value = bool;
+/// Hard failures propagate. Recoverable errors stay in the returned tree.
+type Failure = WalkError;
+
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("sample.{{ lang }}"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
+    }
+}
+
+/// The local test rows and their expected results.
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a_line_gives_a_well_formed_tree"),
+        word: Word::Succeeds,
+        input: || request("a\n"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("an_empty_file_gives_a_well_formed_tree"),
+        word: Word::Succeeds,
+        input: || request(""),
+        expect: Expect::Value(true),
+    },
+];
+
+/// Compare each implementation with the same independent answers.
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
+    let mut scratch = adapter.scratch();
+    run(CASES, Word::Succeeds, |request| {
+        parse(adapter, &mut tree, &mut scratch, &request)?;
+        Ok(well_formed(tree.as_ref()))
+    });
+    ryo_replay::report::contract_subject(module_path!(), adapter);
+}
+{% endif -%}
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The language, its directory's name." }
+
+[given]
+file = 'src/outbound/syntax/fixtures/contract.rs'
+params = { lang = 'demo' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/outbound/syntax/fixtures/contract.rs' = '''
+//! What every `syntax` adapter must pass.
+
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, FillDemand, WalkRequest}}};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::Position;
+
+use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::ParserScratch;
+use crate::domain::tokens::types::Token;
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
+use ryo_language::{Count, TreesServicePort as _, TreeReadServicePort as TreeRead};
+use strum::EnumCount as _;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+
+/// What a row of the contract is given: demo text.
+type Input = WalkRequest<'static>;
+/// Whether the table is a tree: one root, and every element's subtree inside its parent's.
+type Value = bool;
+/// Hard failures propagate. Recoverable errors stay in the returned tree.
+type Failure = WalkError;
+
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("sample.demo"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
+    }
+}
+
+/// The local test rows and their expected results.
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a_line_gives_a_well_formed_tree"),
+        word: Word::Succeeds,
+        input: || request("a\n"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("an_empty_file_gives_a_well_formed_tree"),
+        word: Word::Succeeds,
+        input: || request(""),
+        expect: Expect::Value(true),
+    },
+];
+
+/// Check root identity, parent order and subtree containment.
+fn well_formed(tree: &ryo_language::FileColumns) -> bool {
+    let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
+    count > 0 && (0..count).map(Position::from).all(|at| {
+        let end = ryo_language::Element::from((tree, at)).subtree_end;
+        let parent = ryo_language::Element::from((tree, at)).parent;
+        u32::from(end) < count && end >= at && if at == Position::from(0_u32) {
+            parent == at && u32::from(end) == count - 1
+        } else {
+            parent < at && end <= ryo_language::Element::from((tree, parent)).subtree_end
+        }
+    })
+}
+
+/// Reuse worker storage while binding a fresh tree writer for each file.
+pub(crate) fn parse<S>(
+    adapter: &S,
+    tree: &mut impl TreeRead,
+    scratch: &mut ParserScratch,
+    request: &WalkRequest<'_>,
+) -> Result<(), WalkError>
+where
+    S: SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
+{
+    let output = tree.writer(Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
+    S::Reader::from((adapter, &mut *output, scratch)).read(request)?;
+    let _published = output.finished();
+    Ok(())
+}
+
+/// Compare each implementation with the same independent answers.
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
+    let mut scratch = adapter.scratch();
+    run(CASES, Word::Succeeds, |request| {
+        parse(adapter, &mut tree, &mut scratch, &request)?;
+        Ok(well_formed(tree.as_ref()))
+    });
+    ryo_replay::report::contract_subject(module_path!(), adapter);
+}
+
+/// Return kinds and source slices in preorder.
+pub(crate) fn elements_of(
+    adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
+    source: &str,
+) -> Vec<(crate::domain::syntax::types::Kind, String)> {
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
+    parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
+    let tree = tree.as_ref();
+    let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
+    (0..count).map(Position::from).map(|at| {
+        let span = ryo_language::Element::from((tree, at)).span;
+        let start = usize::try_from(u32::from(span.start)).unwrap_or(0);
+        let end = usize::try_from(u32::from(span.end)).unwrap_or(0);
+        (crate::domain::syntax::types::kind_of(ryo_language::Element::from((tree, at)).kind), source.get(start..end).unwrap_or_default().to_owned())
+    }).collect()
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/outbound/syntax/fixtures/contract.rs' = '''
+//! What every `syntax` adapter must pass.
+
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, FillDemand, WalkRequest}}};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::Position;
+
+use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::ParserScratch;
+use crate::domain::tokens::types::Token;
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
+use ryo_language::{Count, TreesServicePort as _, TreeReadServicePort as TreeRead};
+use strum::EnumCount as _;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+
+/// What a row of the contract is given: demo text.
+type Input = WalkRequest<'static>;
+/// Whether the table is a tree: one root, and every element's subtree inside its parent's.
+type Value = bool;
+/// Hard failures propagate. Recoverable errors stay in the returned tree.
+type Failure = WalkError;
+
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("sample.demo"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
+    }
+}
+
+/// The local test rows and their expected results.
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a_line_gives_a_well_formed_tree"),
+        word: Word::Succeeds,
+        input: || request("a\n"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("an_empty_file_gives_a_well_formed_tree"),
+        word: Word::Succeeds,
+        input: || request(""),
+        expect: Expect::Value(true),
+    },
+];
+
+/// Check root identity, parent order and subtree containment.
+fn well_formed(tree: &ryo_language::FileColumns) -> bool {
+    let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
+    count > 0 && (0..count).map(Position::from).all(|at| {
+        let end = ryo_language::Element::from((tree, at)).subtree_end;
+        let parent = ryo_language::Element::from((tree, at)).parent;
+        u32::from(end) < count && end >= at && if at == Position::from(0_u32) {
+            parent == at && u32::from(end) == count - 1
+        } else {
+            parent < at && end <= ryo_language::Element::from((tree, parent)).subtree_end
+        }
+    })
+}
+
+/// Reuse worker storage while binding a fresh tree writer for each file.
+pub(crate) fn parse<S>(
+    adapter: &S,
+    tree: &mut impl TreeRead,
+    scratch: &mut ParserScratch,
+    request: &WalkRequest<'_>,
+) -> Result<(), WalkError>
+where
+    S: SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
+{
+    let output = tree.writer(Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
+    S::Reader::from((adapter, &mut *output, scratch)).read(request)?;
+    let _published = output.finished();
+    Ok(())
+}
+
+/// Compare each implementation with the same independent answers.
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
+    let mut scratch = adapter.scratch();
+    run(CASES, Word::Succeeds, |request| {
+        parse(adapter, &mut tree, &mut scratch, &request)?;
+        Ok(well_formed(tree.as_ref()))
+    });
+    ryo_replay::report::contract_subject(module_path!(), adapter);
+}
+
+/// Return kinds and source slices in preorder.
+pub(crate) fn elements_of(
+    adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
+    source: &str,
+) -> Vec<(crate::domain::syntax::types::Kind, String)> {
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
+    parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
+    let tree = tree.as_ref();
+    let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
+    (0..count).map(Position::from).map(|at| {
+        let span = ryo_language::Element::from((tree, at)).span;
+        let start = usize::try_from(u32::from(span.start)).unwrap_or(0);
+        let end = usize::try_from(u32::from(span.end)).unwrap_or(0);
+        (crate::domain::syntax::types::kind_of(ryo_language::Element::from((tree, at)).kind), source.get(start..end).unwrap_or_default().to_owned())
+    }).collect()
+}
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-outbound-syntax-fixtures-contract#count', path = '.' },
+]

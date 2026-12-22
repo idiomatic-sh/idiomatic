@@ -1,14 +1,31 @@
-//! The types of the `model` concept: plain data, public fields and derives, with no constructor and no inherent impl. What the
-//! language's readers work out of a file once, on the first read that asks.
+//! Retained indexes, populated only by requested relations.
+use crate::domain::syntax::types::LiteralBuffer;
+use ryo_language::author::concepts::keys::types::{KeyBatch, RetainedKeyIndex, ShapeWord};
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::{Offset, Position};
 
-use ryo_language::Offset;
-use ryo_language::author::concepts::shapes::types::ShapeIndex;
+/// Representative node for a classified syntax element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RustShapeClass {
+    /// Representative position of the element's structural equivalence class.
+    Representative(Position),
+    /// Element has not been assigned a structural class.
+    Unclassified,
+}
 
-/// The indexes the readers of a file build on demand; each is emptied for the next file and keeps its capacity.
 #[derive(Debug, Default)]
+/// Lazy indexes shared by requested relations in a single visit.
 pub(crate) struct ReadIndexes {
-    /// The structural classes of the file's nodes, built on the first `expression_shape` read.
-    pub shapes: ShapeIndex,
-    /// Byte offsets where each line of the current file starts, reused across files.
-    pub line_starts: Vec<Offset>,
+    /// One decoded literal, consumed before reading the next.
+    pub(crate) literal: LiteralBuffer,
+    /// Reusable structural keys.
+    pub(crate) keys: RetainedKeyIndex<Position, ShapeWord>,
+    /// Representative for each outer node.
+    pub(crate) classes: Vec<RustShapeClass>,
+    /// Cached completion status for this file.
+    pub(crate) prepared: Option<KeyBatch>,
+    /// Local words for structural equality.
+    pub(crate) shape_words: Symbols,
+    /// Source offsets of line starts.
+    pub(crate) line_starts: Vec<Offset>,
 }

@@ -451,7 +451,7 @@ relations/decorates/input.ts	CallArgument	6	8f842314facbbc7d3951cc0d3951e418
 relations/decorates/input.ts	Resolves	0	e3b0c44298fc1c149afbf4c8996fb924
 relations/decorates/input.ts	BindingRead	12	cc7a206f78f3799e0264c1f2311c13a1
 relations/decorates/input.ts	BindingUse	0	e3b0c44298fc1c149afbf4c8996fb924
-relations/decorates/input.ts	ExpressionShape	77	42bb8225a83c6837b8113afc3582c7c1
+relations/decorates/input.ts	ExpressionShape	77	a85cef48181d684ea033de470973240e
 relations/decorates/input.ts	CompilerFeature	1	6a981d86c73cfd7c0b1d00ecec414fb2
 relations/decorates/input.ts	StaticImport	0	e3b0c44298fc1c149afbf4c8996fb924
 relations/decorates/input.ts	StringLiteral	4	44db0ec1c418c0232aeded902a35443a

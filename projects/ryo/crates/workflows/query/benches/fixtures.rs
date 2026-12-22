@@ -26,6 +26,7 @@ use ryo_engine::scan::types::{
     ScanFile, ScanResult,
 };
 use ryo_engine::whole_file_openers::interface::WholeFileOpenersServicePort;
+use ryo_language::TokenDemand;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{
     Bytes, FilePath, FixedNames, ManifestName, ObservedEntries, ObservedEntryState,
@@ -56,6 +57,7 @@ use ryo_language::connection::concepts::walk_engine::interface::{
 use ryo_language::connection::concepts::walk_engine::types::OptionalCapabilities;
 use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::interface::ConnectionServicePort as _;
+use ryo_language::connection::types::FillDemand;
 use ryo_language::connection::types::{
     Coverage, FileRelation, LanguageBuild, LanguageConnection, ProjectUse, Recognition,
     RenderSupport, VisitRequest,
@@ -580,6 +582,12 @@ impl WalkEngineServicePort for SampleWalk {
     fn open(&self) -> Self::Reader<'_> {
         SampleWalkReader
     }
+    fn fill_demand(&self, _: Relation) -> FillDemand {
+        FillDemand::Unwanted
+    }
+    fn node_id_demand(&self) -> TokenDemand {
+        TokenDemand::NodesOnly
+    }
     fn projections(&self) -> &'static [Relation] {
         &[Relation::SyntaxTree]
     }
@@ -616,6 +624,7 @@ impl WalkEngineServicePort for SampleWalk {
     }
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![NameText::from("entry"), NameText::from("comment")]),
             fields: FieldNames(Vec::new()),
             fixed: FixedNames(Vec::new()),

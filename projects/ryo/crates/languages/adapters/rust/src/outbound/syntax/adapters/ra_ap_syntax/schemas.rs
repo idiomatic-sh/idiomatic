@@ -1,39 +1,17 @@
-//! What the library gives, which the adapter does not control, and its conversion into the adapter's own types: the parser's events into
-//! steps, a file's bytes into text, and the grammar's kinds into the language's own, one arm for each with no catch-all.
-use super::constants::UNREADABLE;
-use super::types::{ParserMessage, Repaired, Step};
+//! Convert Rust grammar kinds and preserve original byte offsets during recovery.
+use super::constants::CRLF;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::Repaired;
+use crate::domain::syntax::types::{
+    DecodedLiteral, LexemeText, LiteralBuffer, LiteralInput, LiteralValue,
+};
 use crate::domain::tokens::types::Token;
-use ra_ap_parser::StrStep;
 use ra_ap_syntax::SyntaxKind;
-use ryo_language::Count;
-use ryo_language::Offset;
-use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::ValidatedSource;
+use ryo_language::{ByteSpan, Offset};
 use std::borrow::Cow;
-
-/// One step of the parser's events.
-pub(super) struct StepSchema<'a>(StrStep<'a>);
-
-impl From<StepSchema<'_>> for Step {
-    fn from(schema: StepSchema<'_>) -> Self {
-        match schema.0 {
-            StrStep::Enter { kind } => Self::Enter(kind),
-            StrStep::Token { kind, text } => Self::Token(kind, Count::from(text.len())),
-            StrStep::Exit => Self::Exit,
-            StrStep::Error { msg, pos } => Self::Error(
-                ParserMessage(msg.into()),
-                Offset::from(u32::try_from(pos).unwrap_or(u32::MAX)),
-            ),
-        }
-    }
-}
-
-/// A step of the parser's events as the adapter holds it.
-pub(super) fn step_of(step: StrStep<'_>) -> Step {
-    Step::from(StepSchema(step))
-}
 
 /// Expands an exhaustive `const fn kind_of(SyntaxKind) -> Kind` mapping without a catch-all arm.
 macro_rules! syntax_kind_map {
@@ -387,17 +365,60 @@ syntax_kind_map! {
 }
 
 /// The text of `source`, replacing invalid UTF-8 bytes with `UNREADABLE` so byte offsets are preserved.
-pub(super) fn repaired(bytes: ByteSlice<'_>) -> Repaired<'_> {
-    let source: &[u8] = bytes.into();
-    if let Ok(text) = std::str::from_utf8(source) {
-        return Repaired(Cow::Borrowed(text));
+pub(super) fn repaired<'a>(source: &ValidatedSource<'a>, length: usize) -> Repaired<'a> {
+    Repaired::from((
+        source,
+        ByteSpan {
+            start: Offset::from(0),
+            end: Offset::from(u32::try_from(length).unwrap_or(u32::MAX)),
+        },
+    ))
+}
+
+/// Syntax words retain quotes and escapes. Only literal readers request the value.
+pub(super) fn string_value(input: LiteralInput<'_>) -> DecodedLiteral<'_> {
+    LiteralSchema(input).into()
+}
+
+/// A Rust token with its original delimiters and a destination for normalized text.
+struct LiteralSchema<'a>(LiteralInput<'a>);
+impl<'a> From<LiteralSchema<'a>> for DecodedLiteral<'a> {
+    fn from(LiteralSchema(LiteralInput(LexemeText(written), buffer)): LiteralSchema<'a>) -> Self {
+        unescaped(written, buffer).map_or(Self::Missing, |text| {
+            Self::Value(LiteralValue(Cow::Borrowed(text)))
+        })
     }
-    let mut text = String::with_capacity(source.len());
-    for chunk in source.utf8_chunks() {
-        text.push_str(chunk.valid());
-        text.extend(chunk.invalid().iter().map(|_| UNREADABLE));
+}
+
+/// Borrow plain literal contents or normalize into the worker's reusable buffer.
+fn unescaped<'a>(written: &'a str, buffer: &'a mut LiteralBuffer) -> Option<&'a str> {
+    let value = &mut buffer.0;
+    value.clear();
+    if let Some(raw) = written.strip_prefix('r') {
+        let hashes = raw.len() - raw.trim_start_matches('#').len();
+        let mut inner = raw.get(hashes + 1..raw.len().checked_sub(hashes + 1)?)?;
+        if !inner.contains(CRLF) {
+            return Some(inner);
+        }
+        while let Some((line, rest)) = inner.split_once(CRLF) {
+            value.push_str(line);
+            value.push('\n');
+            inner = rest;
+        }
+        value.push_str(inner);
+        return Some(value);
     }
-    Repaired(Cow::Owned(text))
+    let inner = written.strip_prefix('"')?.strip_suffix('"')?;
+    if !inner.contains(['\\', '\r']) {
+        return Some(inner);
+    }
+    let mut valid = Some(());
+    rustc_literal_escaper::unescape_str(inner, |_, character| match character {
+        Ok(ch) => value.push(ch),
+        Err(_) => valid = None,
+    });
+    valid?;
+    Some(value)
 }
 
 #[cfg(test)]

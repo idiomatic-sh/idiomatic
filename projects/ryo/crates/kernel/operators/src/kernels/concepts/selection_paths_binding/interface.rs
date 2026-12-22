@@ -1,10 +1,9 @@
 //! Bind the selected paths to an open projection scan.
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::types::SelectScratch;
 use instrumentation::Instruments;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
@@ -28,7 +27,7 @@ pub trait SelectionPathsBindingServicePort: Clone + Send + Sync {
         )> + 'a
     where
         Self: 'a,
-        O: EvaluationBindingServicePort + GroupWorkerServicePort + 'a,
+        O: SelectionWorkerServicePort + 'a,
         B: SelectionBindingServicePort + 'a,
         S: TableRead + 'a,
         W: ProjectionWriterServicePort + 'a,

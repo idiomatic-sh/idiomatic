@@ -7,8 +7,8 @@ use crate::subject::connection::concepts::facts::interface::FileFactsServicePort
 use crate::subject::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
 use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
 use crate::subject::connection::types::{
-    FieldRequest, FileRows, LanguageNaming, NamedRequest, NoteRequest, VisitRequest, WalkRequest,
-    WordRequest,
+    FieldRequest, FileRows, FillDemand, LanguageNaming, NamedRequest, NoteRequest, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use crate::subject::walk::concepts::numbered::interface::NumberedServicePort as _;
 use crate::subject::walk::concepts::walk_provider::interface::WalkProviderServicePort;
@@ -224,6 +224,7 @@ fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
             file: FileId::from(1_u32),
             source: ByteSlice::from(bytes),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         };
         let mut recorder = NamedRecorder {
             store: &mut store,

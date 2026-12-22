@@ -1,15 +1,20 @@
 //! The `cssparser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
+use super::constants::{POINT_SHEET_INTO, SOFT_CAP_PARSE_ITEMS};
 use super::fixtures::oracle;
 use super::fixtures::oracle::Shape;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::buffers::interface::BuffersServicePort as _;
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{CssScratch, WorkerScratch};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::lib_test::wiring;
+use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort as _;
+use std::panic::{self, AssertUnwindSafe};
 
 use ryo_language::Count;
 use ryo_language::DiagnosticRows;
@@ -493,7 +498,7 @@ fn check_source_reader() {
 
 /// Verify diagnostics, tree structure, field roles, and scratch reuse on mixed malformed input:
 /// BOM + nested-block error + rule-body recovery + stylesheet recovery + at-rule after recovery + non-UTF-8 tail.
-fn check_mixed_malformed_replay() {
+fn check_mixed_malformed_projection() {
     let mut source = Vec::new();
     source.extend_from_slice("\u{feff}".as_bytes());
     let bracket_offset = source.len() + "a { width: calc(1px ".len();
@@ -616,11 +621,72 @@ fn assert_mixed_elements(
     }
 }
 
+fn projects_only_requested_tokens_across_files() {
+    crate::outbound::syntax::fixtures::contract::check_projection(
+        &crate::fixtures::contracts::syntax(),
+    );
+}
+
 #[test]
 fn succeeds() {
+    interrupted_large_read_releases_lexemes();
+
+    projects_only_requested_tokens_across_files();
     check_incomplete_standard();
     check_source_reader();
-    check_mixed_malformed_replay();
+    check_mixed_malformed_projection();
     crate::outbound::syntax::fixtures::contract::check(&crate::fixtures::contracts::syntax());
     cases::run(CASES, Word::Succeeds, subject);
+}
+
+/// Stop inside the parser after the large lexical capture, before normal cleanup.
+#[derive(Clone, Copy)]
+struct Interrupt;
+
+impl Instruments for Interrupt {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> Self::Start {
+        point
+    }
+    fn leave(&self, start: PointName, _counts: &[MeasurementCount]) {
+        if start == PointName::from(POINT_SHEET_INTO) {
+            panic::panic_any(start);
+        }
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+fn interrupted_large_read_releases_lexemes() {
+    let view =
+        crate::fixtures::contracts::view(Interrupt, ryo_provider_fixtures::dictionaries(Interrupt));
+    let tokens = crate::domain::tokens::factory::new(Interrupt);
+    let targets = crate::fixtures::contracts::targets(Interrupt, view.clone(), tokens.clone());
+    let adapter = super::factory::new(Interrupt, wiring::source(QuietKit), view, targets, tokens);
+    let input = "a{x:f(y)}".repeat(SOFT_CAP_PARSE_ITEMS);
+    let request = crate::outbound::syntax::fixtures::contract::request(
+        input.as_bytes(),
+        SourcePath::from("large.css"),
+    );
+    let mut buffers = crate::domain::buffers::factory::new(
+        QuietKit,
+        WorkerScratch {
+            parser: adapter.scratch(),
+            view: CssScratch::default(),
+        },
+    );
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
+    let writer = tree.writer(Count::from(256_usize));
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        crate::outbound::syntax::fixtures::contract::read(
+            &adapter,
+            writer,
+            &request,
+            &mut buffers.state().parser,
+        );
+    }));
+    assert!(result.expect_err("interrupted capture").is::<PointName>());
+    buffers.reset_after_file();
+    let lexemes = &buffers.state().parser.adapter.lexemes;
+    assert_eq!(lexemes, &[]);
+    assert!(lexemes.capacity() <= SOFT_CAP_PARSE_ITEMS);
 }

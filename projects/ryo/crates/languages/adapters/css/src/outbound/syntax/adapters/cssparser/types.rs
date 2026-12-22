@@ -2,16 +2,8 @@
 
 use crate::domain::file_view::types::{TextBuffer, TextIndex, TextRange, TextRanges};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Field, Kind};
-use ryo_language::{Count, NameText, Offset, ReportText};
-
-/// Index into the buffered declaration operation list.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct OpIndex(pub(crate) usize);
-
-/// Index into `CssparserScratch::parse_diagnostics`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DiagnosticIndex(pub(crate) usize);
+use crate::domain::syntax::types::Kind;
+use ryo_language::{ChildOrdinal, NameText, Offset, Position, ReportText};
 
 /// Where an open CSS node ends when closed by the parser pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,34 +19,25 @@ pub(crate) enum OpenClosing {
 pub(crate) struct OpenFrame {
     /// Which node is open.
     pub(crate) node: Node,
+    /// Absolute preorder node index.
+    pub(crate) id: Position,
+    /// Next mixed child slot.
+    pub(crate) next: ChildOrdinal,
     /// Where it ends when closed.
     pub(crate) closing: OpenClosing,
 }
 
-/// One buffered tree event held until a declaration closes and its child roles are known.
+/// One CSS lexeme in tokenizer order. Start is the previous end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HeldOp {
-    /// Open a nested node at `Offset`.
-    Enter(Kind, Offset),
-    /// Close the innermost nested node at `Offset`.
-    Leave(Offset),
-    /// Emit a token spanning `from..to` with optional decoded text range in `CssparserScratch::held_text`.
-    Token(Kind, Offset, Offset, Option<TextRange>),
-}
-
-/// One top-level child part of a buffered declaration recorded during flush.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DeclPart {
-    /// Index of this part in `CssparserScratch::held_ops`.
-    pub(crate) place: OpIndex,
-    /// Grammar kind of the part.
+pub(crate) struct Lexeme {
+    /// Grammar token.
     pub(crate) kind: Kind,
-    /// Start byte offset in source.
-    pub(crate) from: Offset,
-    /// End byte offset in source.
-    pub(crate) to: Offset,
-    /// Optional decoded text range into `CssparserScratch::held_text`.
-    pub(crate) decoded: Option<TextRange>,
+    /// Exclusive byte position.
+    pub(crate) end: Offset,
+    /// Containing node.
+    pub(crate) parent: Position,
+    /// Mixed sibling index.
+    pub(crate) ordinal: ChildOrdinal,
 }
 
 /// What the block of an at-rule holds: rules and declarations, as a style rule's does (`@media`, `@font-face`), or component
@@ -98,16 +81,6 @@ pub(crate) enum Pieces {
     TwoDelims,
 }
 
-/// Whether the syntax reader is streaming events directly or buffering a declaration.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum HoldState {
-    /// Events stream directly into the tree writer.
-    #[default]
-    Direct,
-    /// Events inside an open declaration are buffered until its child roles are known.
-    Buffering,
-}
-
 /// Which rule list parser produced a recovered slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RecoveryList {
@@ -140,33 +113,7 @@ pub(crate) enum ParseDiagnostic {
     },
 }
 
-/// One structural parse event recorded while `cssparser` walks rules and declarations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ParseEvent {
-    /// Open `Node` at byte offset `TextIndex` within the readable stylesheet slice.
-    Enter(Node, TextIndex),
-    /// Open an at-rule whose keyword ends at `TextIndex` within the readable stylesheet slice.
-    EnterAtRule(TextIndex),
-    /// Close the innermost node at or after `TextIndex` within the readable stylesheet slice.
-    Leave(TextIndex),
-    /// Emit the diagnostic at `DiagnosticIndex` in `CssparserScratch::parse_diagnostics`.
-    Diagnose(DiagnosticIndex),
-}
-
-/// Per-visit emission cursor tracking token progress, declaration buffering, and diagnostic counts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct WriteCursor {
-    /// How far into the readable stylesheet slice tokens have been emitted.
-    pub(super) written: TextIndex,
-    /// How many diagnostics have been recorded for the current file.
-    pub(super) said: Count,
-    /// Whether a declaration is currently open and buffering operations.
-    pub(super) holding: HoldState,
-    /// Number of nested nodes open inside the buffered declaration.
-    pub(super) held_depth: Count,
-}
-
-/// Reusable `cssparser`-private traversal, declaration-buffering, and event buffers retained across files.
+/// Reusable live traversal and lexical storage.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CssparserScratch {
     /// Stack of open CSS nodes during a structural parse pass.
@@ -181,18 +128,8 @@ pub(crate) struct CssparserScratch {
     pub(crate) joined_text: TextBuffer,
     /// Reusable path segment index ranges for target normalization.
     pub(crate) path_parts: TextRanges,
-    /// Buffered operations inside the currently open declaration.
-    pub(crate) held_ops: Vec<HeldOp>,
-    /// Decoded token text buffer for buffered declarations.
-    pub(crate) held_text: TextBuffer,
-    /// Top-level parts of the declaration being flushed.
-    pub(crate) decl_parts: Vec<DeclPart>,
-    /// Per-op field role table indexed by `place` in `held_ops`.
-    pub(crate) decl_roles: Vec<Field>,
-    /// Structural parse events recorded by `cssparser` before token interleaving.
-    pub(crate) parse_events: Vec<ParseEvent>,
-    /// Rare diagnostics recorded during `cssparser`'s structural parse pass.
-    pub(crate) parse_diagnostics: Vec<ParseDiagnostic>,
+    /// Contiguous lexical stream, absent on node-only visits.
+    pub(crate) lexemes: Vec<Lexeme>,
 }
 
 /// The text the parser reads: the file after its byte order mark, up to its first byte that is not UTF-8.
@@ -212,13 +149,4 @@ pub(super) struct DiagnosticSpan<'a> {
     pub(super) to: Offset,
     /// Diagnostic message text.
     pub(super) message: NameText<'a>,
-}
-
-/// Source of optional decoded text emitted alongside a token.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum StagedTokenText<'a> {
-    /// Decoded text provided directly by the caller.
-    Inline(Option<NameText<'a>>),
-    /// Resolved target text currently staged in `CssparserScratch::resolved_text`.
-    StagedResolved,
 }

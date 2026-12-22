@@ -6,7 +6,7 @@ use crate::compare::types::{Comparator, LiteralWord};
 use crate::file_resources::types::OpenFileBytes;
 use crate::operands::types::ExistsMark;
 use crate::prefix::types::PositionStack;
-use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
+use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch};
 use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::{
     AxisPatternDir, CheckPolarity, ExistentialCheck, MatcherPlan, NodeCheck, PatternChildOrdinal,
@@ -92,15 +92,7 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         has_embedded: Presence::Absent,
         file_epoch: PrefixEpoch(1),
     };
-    let mut scratch = PrefixScratch {
-        file_epoch: PrefixEpoch(1),
-        ..PrefixScratch::default()
-    };
-    assert_eq!(
-        traversal.validate_all_spans(&ctx, &mut scratch.span_epochs),
-        WalkOutcome::Fallback
-    );
-    assert_eq!(scratch.span_epochs.all_spans_invalid_own, PrefixEpoch(1));
+    assert_eq!(traversal.validate_all_spans(&ctx), WalkOutcome::Fallback);
     check_axis_fallback(&traversal, &ctx);
 }
 
@@ -487,15 +479,11 @@ fn check(service: &impl PrefixPatternWalkServicePort, frame: PatternEvalCtx<'_>)
         service.pattern_proved_empty(&hidden, &pattern, mid, dispatch, &[]),
         Presence::Present
     );
-    let mut epochs = PrefixScratch::default().span_epochs;
     assert_eq!(
-        service.validate_text_buckets(&frame, codes, &[], Presence::Absent, &mut epochs),
+        service.validate_text_buckets(&frame, codes, &[], Presence::Absent),
         WalkOutcome::Done
     );
-    assert_eq!(
-        service.validate_all_spans(&frame, &mut epochs),
-        WalkOutcome::Done
-    );
+    assert_eq!(service.validate_all_spans(&frame), WalkOutcome::Done);
     let regs = [first; crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS];
     assert_eq!(
         service.eval_guards(

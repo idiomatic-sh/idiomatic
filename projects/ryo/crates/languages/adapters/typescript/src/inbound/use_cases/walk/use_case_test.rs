@@ -4,15 +4,10 @@ use super::fixtures::WalkQuietInstruments;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::buffers::constants::{SOFT_CAP_TEXT_BYTES, SOFT_CAP_WALK_ITEMS};
-use crate::domain::file_view::types::FlowSemanticsOutput;
-use crate::domain::file_view::types::PatternSemantics;
-use crate::domain::file_view::types::{
-    FlowFacts, FlowInput, FlowScope, PatternFacts, ScriptInput, SemanticFacts, TokenSpellings,
-};
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::{ReadIndexes, ShapeTable};
 use crate::domain::syntax::types::ScriptStretches;
-use crate::domain::syntax::types::{Dialect, Stretch, Written};
+use crate::domain::syntax::types::{Stretch, Written};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::lib_test::observe::Observe as _;
 use crate::outbound::embedded::adapters::{svelte, vue};
@@ -21,11 +16,9 @@ use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
 use crate::outbound::syntax::adapters::oxc_parser;
 use crate::outbound::syntax::fixtures::fake::SyntaxFake;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Dictionary;
 use ryo_language::connection::concepts::facts::interface::{
-    CatalogFillServicePort as _, FactsServicePort, FileFactsServicePort,
-    WorkerFactsServicePort as _,
+    CatalogFillServicePort as _, FileFactsServicePort,
 };
 use ryo_language::connection::concepts::typed_reader::interface::{
     ConsumeServicePort, NumberedConsumerServicePort, VisitServicePort as _,
@@ -40,7 +33,6 @@ use ryo_language::ColumnNumber;
 use ryo_language::ColumnSet;
 use ryo_language::Count;
 use ryo_language::Demand;
-use ryo_language::FileColumns;
 use ryo_language::FileId;
 use ryo_language::FrozenDictionary;
 use ryo_language::Instruments;
@@ -55,6 +47,7 @@ use ryo_language::TextLookup;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::{MeasurementCount, OutcomeName, PointName};
 
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
@@ -69,8 +62,6 @@ use ryo_language::connection::concepts::vocabulary::types::DeclaredColumn;
 use ryo_language::connection::concepts::vocabulary::types::Spelling;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::ProjectUse;
@@ -78,10 +69,10 @@ use ryo_language::connection::types::Recognition;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FactAnswer, Fill};
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 
 use crate::domain::model::types::LineStarts;
-use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort;
-use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort as _;
 use std::collections::HashSet;
@@ -92,6 +83,8 @@ use strum::EnumCount as _;
 /// Case inputs exercised against the `walk` use case.
 #[derive(Clone, Copy, Debug)]
 enum Given {
+    /// Request analysis relations after a syntax-only visit.
+    UnrequestedAnalysis,
     /// Walk consecutive embedded files with the same engine scratch.
     WarmHost,
     /// Both real adapters feed aligned TypeScript and TSX to the parser.
@@ -108,7 +101,7 @@ enum Given {
     SelectedVocabulary,
     /// Attempts to walk an unowned path, expecting `WalkError::Unsupported`.
     WalkDeclined(&'static str),
-    /// Walks TypeScript source through `CountingSyntax` and fills the given relations.
+    /// Walks TypeScript source through `PassLog` and fills the given relations.
     LazyProbe(&'static str, &'static [Relation]),
     /// Verifies every declared `SourceWords` column's emitted identifiers appear in TypeScript's token words.
     SourceWordsDeclaredColumns,
@@ -117,22 +110,20 @@ enum Given {
 /// Case outcome on success.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outcome {
+    /// Number of requests that reported missing provider facts.
+    PartialFills(usize),
     /// Number of embedded visits that reached the consumer.
     Visits(usize),
     /// Native and selected verdicts, followed by whether the selected worker produced binding rows.
     Selected(Recognition, Recognition, bool),
     /// Recognition verdict returned by `recognizes` / `uses_project`.
     Recognized(Recognition),
-    /// Invocation counts `(reads, semantics, flow_graphs, flow_nodes, patterns)` and whether all filled relations were non-empty.
+    /// Invocation counts `(reads, patterns)` and whether all filled relations were non-empty.
     LazyCounts {
         /// Count of syntax-only `read()` calls.
         reads: usize,
-        /// Count of lazy `read_semantics()` calls (`with_cfg(false)`).
-        semantics: usize,
-        /// Count of lazy `FlowScope::GraphOnly` `read_flow()` calls.
-        flow_graphs: usize,
-        /// Count of lazy `FlowScope::NodesOnly` or `FlowScope::Full` `read_flow()` calls.
-        flow_nodes: usize,
+        /// Count of semantic and control-flow analyses.
+        analyses: usize,
         /// Count of lazy `read_patterns()` calls.
         patterns: usize,
         /// Whether every requested relation returned at least one row.
@@ -161,6 +152,12 @@ type Value = Outcome;
 type Failure = WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("syntax_only_visit_reports_missing_analysis_instead_of_empty_facts"),
+        word: Word::Succeeds,
+        input: || Given::UnrequestedAnalysis,
+        expect: Expect::Value(Outcome::PartialFills(3)),
+    },
     Case {
         name: CaseName("vue_and_svelte_preserve_host_offsets_and_select_tsx"),
         word: Word::Succeeds,
@@ -254,14 +251,32 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(Outcome::Recognized(Recognition::Reads)),
     },
     Case {
-        name: CaseName("walk_without_fills_skips_semantics_cfg_and_patterns"),
+        name: CaseName("walk_without_fills_skips_pattern_parsing"),
         word: Word::Succeeds,
         input: || Given::LazyProbe(LAZY_CONSTRUCTOR_SAMPLE, &[]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 0,
-            flow_graphs: 0,
-            flow_nodes: 0,
+            analyses: 0,
+            patterns: 0,
+            all_non_empty: true,
+        }),
+    },
+    Case {
+        name: CaseName("syntax_fills_skip_analysis_even_with_tokens_and_fields"),
+        word: Word::Succeeds,
+        input: || {
+            Given::LazyProbe(
+                LAZY_SAMPLE,
+                &[
+                    Relation::Function,
+                    Relation::Parameter,
+                    Relation::ExpressionShape,
+                ],
+            )
+        },
+        expect: Expect::Value(Outcome::LazyCounts {
+            reads: 1,
+            analyses: 0,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -272,15 +287,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Given::LazyProbe(LAZY_SAMPLE, &[Relation::SourceLocation]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 0,
-            flow_graphs: 0,
-            flow_nodes: 0,
+            analyses: 1,
             patterns: 1,
             all_non_empty: true,
         }),
     },
     Case {
-        name: CaseName("binding_fills_run_lightweight_semantics_without_cfg"),
+        name: CaseName("binding_fills_share_the_original_walk"),
         word: Word::Succeeds,
         input: || {
             Given::LazyProbe(
@@ -294,22 +307,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 1,
-            flow_graphs: 0,
-            flow_nodes: 0,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
     },
     Case {
-        name: CaseName("flow_graph_fills_skip_second_arena_and_node_mapping"),
+        name: CaseName("flow_graph_fills_share_the_original_walk"),
         word: Word::Succeeds,
         input: || Given::LazyProbe(LAZY_SAMPLE, &[Relation::FlowBlock, Relation::FlowEdge]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 0,
-            flow_graphs: 1,
-            flow_nodes: 0,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -330,15 +339,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 0,
-            flow_graphs: 0,
-            flow_nodes: 1,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
     },
     Case {
-        name: CaseName("regex_literal_pattern_fills_skip_semantics_and_cfg"),
+        name: CaseName("regex_literal_fills_share_one_pattern_pass"),
         word: Word::Succeeds,
         input: || {
             Given::LazyProbe(
@@ -352,48 +359,40 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 0,
-            flow_graphs: 0,
-            flow_nodes: 0,
+            analyses: 1,
             patterns: 1,
             all_non_empty: true,
         }),
     },
     Case {
-        name: CaseName("regexp_constructor_triggers_semantics_only_without_cfg"),
+        name: CaseName("regexp_constructor_uses_live_semantics"),
         word: Word::Succeeds,
         input: || Given::LazyProbe(REGEXP_CALL_SAMPLE, &[Relation::PatternParse]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 1,
-            flow_graphs: 0,
-            flow_nodes: 0,
+            analyses: 1,
             patterns: 1,
             all_non_empty: true,
         }),
     },
     Case {
-        name: CaseName("flow_graph_then_resolves_piggybacks_semantics_without_second_arena"),
+        name: CaseName("flow_graph_then_resolves_share_the_original_walk"),
         word: Word::Succeeds,
         input: || Given::LazyProbe(LAZY_SAMPLE, &[Relation::FlowBlock, Relation::Resolves]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 0,
-            flow_graphs: 1,
-            flow_nodes: 0,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
     },
     Case {
-        name: CaseName("resolves_then_flow_block_keeps_semantics_and_flow_graph_decoupled"),
+        name: CaseName("resolves_then_flow_block_shares_the_original_walk"),
         word: Word::Succeeds,
         input: || Given::LazyProbe(LAZY_SAMPLE, &[Relation::Resolves, Relation::FlowBlock]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 1,
-            flow_graphs: 1,
-            flow_nodes: 0,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -420,15 +419,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 1,
-            flow_graphs: 1,
-            flow_nodes: 1,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
     },
     Case {
-        name: CaseName("flow_nodes_first_piggybacks_graph_and_semantics_in_one_pass"),
+        name: CaseName("flow_nodes_first_uses_graph_and_semantics_in_one_pass"),
         word: Word::Succeeds,
         input: || {
             Given::LazyProbe(
@@ -442,15 +439,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 0,
-            flow_graphs: 0,
-            flow_nodes: 1,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
     },
     Case {
-        name: CaseName("flow_graph_then_flow_nodes_then_semantics_uses_piggybacked_semantics"),
+        name: CaseName("flow_graph_then_flow_nodes_then_semantics_uses_one_walk"),
         word: Word::Succeeds,
         input: || {
             Given::LazyProbe(
@@ -464,9 +459,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 0,
-            flow_graphs: 1,
-            flow_nodes: 1,
+            analyses: 1,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -489,6 +482,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(given: Input) -> Result<Value, Failure> {
     let walk = fixtures::fake_walk();
     match given {
+        Given::UnrequestedAnalysis => unrequested_analysis(),
         Given::WarmHost => warm_host(),
         Given::MixedHosts => mixed_hosts(),
         Given::BadRange(start, end) => bad_range(start, end),
@@ -532,6 +526,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
                         file: FileId::from(0_u32),
                         source: ByteSlice::from(b"fn main() {}".as_slice()),
                         fields: FieldRequest::Unwanted,
+                        fills: FillDemand::Unwanted,
                     },
                     naming: LanguageNaming::Detected,
                     notes: NoteRequest::Unwanted,
@@ -580,7 +575,7 @@ fn mixed_hosts() -> Result<Outcome, WalkError> {
             ryo_language::author::concepts::decoded::factory::new(WalkQuietInstruments),
             crate::fixtures::contracts::numbered_fields(WalkQuietInstruments),
             crate::lib_test::wiring::source(WalkQuietInstruments),
-            crate::lib_test::wiring::source(QuietKit),
+            ryo_provider_fixtures::trees(QuietKit).lookup().clone(),
         ),
         vue::factory::new(WalkQuietInstruments),
         svelte::factory::new(WalkQuietInstruments),
@@ -610,8 +605,17 @@ fn mixed_hosts() -> Result<Outcome, WalkError> {
             file: FileId::from(0_u32),
             source: ByteSlice::from(host.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         })?;
         assert_eq!(scratch.as_mut().script.0, masked.as_bytes());
+        for spelling in ["const n", "const x", "é{n}"] {
+            let offset = u32::try_from(host.find(spelling).expect("embedded source"))
+                .expect("small fixture");
+            assert!(
+                (0..u32::try_from(usize::from(tree.element_count())).expect("small tree"))
+                    .any(|position| tree.span_of(position.into()).start == offset.into())
+            );
+        }
         assert_eq!(
             scratch
                 .as_mut()
@@ -678,6 +682,7 @@ fn bad_range(start: usize, end: usize) -> Result<Outcome, WalkError> {
         file: FileId::from(0_u32),
         source: ByteSlice::from(b"x;y;".as_slice()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     });
     assert_eq!(visits.count, 0);
     scratch.reset_after_file();
@@ -708,6 +713,7 @@ fn warm_host() -> Result<Outcome, WalkError> {
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         })
     };
     read(b"<script lang=\"ts\">long;\r\n</script>", &mut scratch)?;
@@ -744,17 +750,8 @@ fn warm_host() -> Result<Outcome, WalkError> {
     Ok(Outcome::Visits(visits.count))
 }
 
-/// Counting spy wrapping `SyntaxOxcParserAdapter` to assert exact lazy invocation counts.
-#[derive(Default)]
-struct CountingSyntax<S> {
-    /// Underlying real syntax adapter.
-    inner: S,
-    /// The test retains a handle while the worker owns the adapter.
-    counts: Arc<PassCounts>,
-}
-
 /// Model and lazy pass invocations observed through the worker ports.
-#[derive(Default)]
+#[derive(Default, Debug)]
 struct PassCounts {
     /// Per-file index resets by the selected model.
     clears: AtomicUsize,
@@ -762,138 +759,38 @@ struct PassCounts {
     lines: AtomicUsize,
     /// Count of syntax-only `read()` calls.
     reads: AtomicUsize,
-    /// Count of lazy `read_semantics()` calls.
-    semantics: AtomicUsize,
-    /// Count of lazy `FlowScope::GraphOnly` `read_flow()` calls.
-    flow_graphs: AtomicUsize,
-    /// Count of lazy `FlowScope::NodesOnly` or `FlowScope::Full` `read_flow()` calls.
-    flow_nodes: AtomicUsize,
+    /// Count of semantic and control-flow analyses.
+    analyses: AtomicUsize,
     /// Count of lazy `read_patterns()` calls.
     patterns: AtomicUsize,
 }
 
-impl<S: SyntaxReadServicePort<I>, I: Instruments> SyntaxReadServicePort<I> for CountingSyntax<S> {
-    type Scratch = S::Scratch;
-    fn scratch(&self) -> Self::Scratch {
-        self.inner.scratch()
-    }
-    type Reader<'a, Tree: TreeRead> = CountingReader<'a, S::Reader<'a, Tree>>;
-}
+/// Count completed production passes, including any extra parse or analysis.
+#[derive(Clone, Debug)]
+struct PassLog(Arc<PassCounts>);
 
-/// Counts actual reads through the bound reader.
-struct CountingReader<'a, R> {
-    /// Selected parser's bound reader.
-    inner: R,
-    /// Shared pass counts.
-    counts: &'a PassCounts,
-}
+impl Instruments for PassLog {
+    type Start = PointName;
 
-impl<'a, Tree, S, R, B> From<(&'a CountingSyntax<S>, &'a mut Tree, &'a mut B)>
-    for CountingReader<'a, R>
-where
-    R: From<(&'a S, &'a mut Tree, &'a mut B)>,
-{
-    fn from((parser, writer, scratch): (&'a CountingSyntax<S>, &'a mut Tree, &'a mut B)) -> Self {
-        Self {
-            inner: R::from((&parser.inner, writer, scratch)),
-            counts: &parser.counts,
-        }
-    }
-}
-
-impl<'a, Tree, S, R, B> From<(&'a CountingSyntax<S>, &'a mut Tree, &'a mut B, Dialect)>
-    for CountingReader<'a, R>
-where
-    R: From<(&'a S, &'a mut Tree, &'a mut B, Dialect)>,
-{
-    fn from(
-        (parser, writer, buffers, dialect): (
-            &'a CountingSyntax<S>,
-            &'a mut Tree,
-            &'a mut B,
-            Dialect,
-        ),
-    ) -> Self {
-        Self {
-            inner: R::from((&parser.inner, writer, buffers, dialect)),
-            counts: &parser.counts,
-        }
-    }
-}
-impl<R: ReadServicePort> ReadServicePort for CountingReader<'_, R> {
-    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
-        let _prev = self.counts.reads.fetch_add(1_usize, Ordering::Relaxed);
-        self.inner.read(request)
-    }
-}
-
-impl<S> SyntaxOutboundPort for CountingSyntax<S>
-where
-    S: SyntaxOutboundPort,
-{
-    type Projection = S::Projection;
-    type Script<'a, Tree: TreeRead> = CountingReader<'a, S::Script<'a, Tree>>;
-    fn release(&self) -> fn(&mut Self::Projection) {
-        self.inner.release()
-    }
-    fn readable<'a>(&self, script: ByteSlice<'a>) -> NameText<'a> {
-        self.inner.readable(script)
+    fn enter(&self, point: PointName) -> PointName {
+        point
     }
 
-    fn read_semantics(
-        &self,
-        script: ScriptInput<'_>,
-        tree: &FileColumns,
-        buffers: &mut Self::Projection,
-        out: &mut SemanticFacts,
-    ) {
-        let _prev = self.counts.semantics.fetch_add(1_usize, Ordering::Relaxed);
-        self.inner.read_semantics(script, tree, buffers, out);
+    fn leave(&self, start: PointName, _counts: &[MeasurementCount]) {
+        let point = <&str>::from(start);
+        let counter = if point.ends_with("SyntaxOxcParserAdapter.read") {
+            &self.0.reads
+        } else if point.ends_with("SyntaxOxcParserAdapter.analyze") {
+            &self.0.analyses
+        } else if point.ends_with("SyntaxOxcPassReader.pattern_facts") {
+            &self.0.patterns
+        } else {
+            return;
+        };
+        let _previous = counter.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn read_flow(
-        &self,
-        input: FlowInput<'_>,
-        tree: &FileColumns,
-        buffers: &mut Self::Projection,
-        out: &mut FlowFacts,
-        semantics_out: FlowSemanticsOutput<'_>,
-    ) {
-        match input.scope {
-            FlowScope::GraphOnly => {
-                let _prev = self
-                    .counts
-                    .flow_graphs
-                    .fetch_add(1_usize, Ordering::Relaxed);
-            }
-            FlowScope::NodesOnly | FlowScope::Full => {
-                let _prev = self.counts.flow_nodes.fetch_add(1_usize, Ordering::Relaxed);
-            }
-        }
-        self.inner
-            .read_flow(input, tree, buffers, out, semantics_out);
-    }
-
-    fn read_patterns(
-        &self,
-        text: ByteSlice<'_>,
-        tree: &FileColumns,
-        decoded: &TokenSpellings,
-        semantics: PatternSemantics<'_>,
-        out: &mut PatternFacts,
-    ) {
-        let _prev = self.counts.patterns.fetch_add(1_usize, Ordering::Relaxed);
-        self.inner
-            .read_patterns(text, tree, decoded, semantics, out);
-    }
-
-    fn source_words(&self) -> SourceWords {
-        self.inner.source_words()
-    }
-
-    fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
-        self.inner.classify_source_words(texts, out);
-    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
 /// Builds a `Demand::Columns` requesting every column of `relation`.
@@ -915,37 +812,36 @@ struct FillListVisit<'a, W> {
     relations: &'a [Relation],
     /// Row counts recorded for each relation.
     counts: Vec<usize>,
+    /// Number of incomplete results reported by the requested readers.
+    partial: usize,
 }
 
-impl<W: FillersServicePort<Instruments = QuietKit>> ParsedVisitServicePort<W>
-    for FillListVisit<'_, W>
-{
+impl<W: FillersServicePort> ParsedVisitServicePort<W> for FillListVisit<'_, W> {
     fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
-        let policies = ryo_language::connection::concepts::facts::factory::new(
-            ryo_language::connection::concepts::filler_writer::factory::new(
-                ryo_provider_fixtures::cells(QuietKit),
-                QuietKit,
-            ),
-            QuietKit,
-        );
-        let bound = bind_facts(&policies, self.worker);
-        let mut facts = bound.open(file.model);
         let frozen = FrozenDictionary::default();
         let mut words =
             Dictionaries::layer(&ryo_provider_fixtures::dictionaries(QuietKit), &frozen);
         for &rel in self.relations {
-            let mut sink = ColumnSink::default();
             let demand = all_columns(rel);
-            let answer = fill(&mut facts, rel, &demand, &mut words, &mut sink);
-            assert!(
-                matches!(answer, FactAnswer::Answered(_)),
-                "expected Answered for {rel:?}, got {answer:?}"
-            );
-            self.counts
-                .push(sink.columns.first().map_or(0_usize, Vec::len));
+            macro_rules! count_rows {
+                ($( $module:ident: $relation:ident => $with:ident; )*) => {
+                    match rel {
+                        $(Relation::$relation=>{
+                            let mut rows=crate::fixtures::contracts::rows([]);
+                            let answer=self.worker.$module(file.model,&mut words,&demand,&mut rows);
+                            self.partial += rows.partial;
+                            (answer,rows.rows.len())
+                        },)*
+                        _=>panic!("unexpected relation {rel:?}"),
+                    }
+                };
+            }
+            let (answer, count) = each_reader!(count_rows);
+            assert!(matches!(answer, Fill::Written(_)));
+            self.counts.push(count);
         }
     }
 }
@@ -958,7 +854,7 @@ fn visit_counts<W>(
     relations: &[Relation],
 ) -> Result<Vec<usize>, WalkError>
 where
-    W: WalkProviderServicePort<Instruments = QuietKit>,
+    W: WalkProviderServicePort,
 {
     let mut scratch = walk.parser_scratch();
     scratch.reset_after_file();
@@ -967,6 +863,7 @@ where
         worker: walk,
         relations,
         counts: Vec::new(),
+        partial: 0,
     };
     bind_walk(
         walk,
@@ -979,35 +876,76 @@ where
         file: FileId::from(0_u32),
         source: ByteSlice::from(source.as_bytes()),
         fields: FieldRequest::Wanted,
+        fills: if relations
+            .iter()
+            .any(|&relation| (W::FILL_DEMAND)(relation) == FillDemand::Wanted)
+        {
+            FillDemand::Wanted
+        } else {
+            FillDemand::Unwanted
+        },
     })?;
     scratch.reset_after_file();
+    assert_eq!(visitor.partial, 0);
     Ok(visitor.counts)
 }
 
-/// Runs `walk()` on `source` with `CountingSyntax`, fills `relations`, and returns pass counts.
+/// Open all three analysis views without asking the parser for analysis.
+fn unrequested_analysis() -> Result<Outcome, WalkError> {
+    let walk = crate::fixtures::contracts::walk();
+    let mut scratch = walk.parser_scratch();
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let relations = [
+        Relation::BindingRead,
+        Relation::FlowEdge,
+        Relation::PatternSyntax,
+    ];
+    let mut visitor = FillListVisit {
+        worker: &walk,
+        relations: &relations,
+        counts: Vec::new(),
+        partial: 0,
+    };
+    let kinds = Count::from(walk.vocabulary().kinds.0.len());
+    bind_walk(
+        &walk,
+        TreeRead::writer(&mut tree, kinds),
+        &mut scratch,
+        &mut visitor,
+    )
+    .walk(WalkRequest {
+        path: SourcePath::from("syntax.ts"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(LAZY_SAMPLE.as_bytes()),
+        fields: FieldRequest::Unwanted,
+        fills: FillDemand::Unwanted,
+    })?;
+    assert_eq!(visitor.counts, [0, 0, 0]);
+    Ok(Outcome::PartialFills(visitor.partial))
+}
+
+/// Runs `walk()` on `source` with `PassLog`, fills `relations`, and returns pass counts.
 fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, WalkError> {
     let counts = Arc::new(PassCounts::default());
-    let syntax = CountingSyntax {
-        inner: oxc_parser::factory::new(
-            QuietKit,
-            ryo_language::author::concepts::decoded::factory::new(QuietKit),
-            crate::fixtures::contracts::numbered_fields(QuietKit),
-            crate::lib_test::wiring::source(QuietKit),
-            crate::lib_test::wiring::source(QuietKit),
-        ),
-        counts: Arc::clone(&counts),
-    };
-    let keys = ryo_language::author::concepts::keys::factory::new(QuietKit);
+    let kit = PassLog(Arc::clone(&counts));
+    let syntax = oxc_parser::factory::new(
+        kit.clone(),
+        ryo_language::author::concepts::decoded::factory::new(kit.clone()),
+        crate::fixtures::contracts::numbered_fields(kit.clone()),
+        crate::lib_test::wiring::source(kit.clone()),
+        ryo_provider_fixtures::trees(kit.clone()).lookup().clone(),
+    );
+    let keys = ryo_language::author::concepts::keys::factory::new(kit.clone());
     let indexes = CountingModel {
-        inner: crate::domain::model::factory::new(QuietKit, keys),
+        inner: crate::domain::model::factory::new(kit.clone(), keys),
         counts: Arc::clone(&counts),
     };
     let walk = fixtures::selected_worker(
-        QuietKit,
+        kit.clone(),
         syntax,
         EmbeddedFake,
         EmbeddedFake,
-        crate::domain::fields::factory::new(QuietKit),
+        crate::domain::fields::factory::new(kit),
         indexes,
     );
     let row_counts = visit_counts(&walk, SourcePath::from("lazy.ts"), source, relations)?;
@@ -1022,9 +960,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     );
     Ok(Outcome::LazyCounts {
         reads: counts.reads.load(Ordering::Relaxed),
-        semantics: counts.semantics.load(Ordering::Relaxed),
-        flow_graphs: counts.flow_graphs.load(Ordering::Relaxed),
-        flow_nodes: counts.flow_nodes.load(Ordering::Relaxed),
+        analyses: counts.analyses.load(Ordering::Relaxed),
         patterns: counts.patterns.load(Ordering::Relaxed),
         all_non_empty: row_counts.iter().all(|&rows| rows > 0_usize),
     })
@@ -1160,6 +1096,7 @@ fn check_source_words_declared_columns() {
                 file: FileId::from(0_u32),
                 source: src_bytes,
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Wanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -1223,14 +1160,6 @@ where
     V: ParsedVisitServicePort<W>,
 {
     W::UseCase::from((walk, tree, scratch, visitor))
-}
-/// Borrow one set of deferred facts.
-fn bind_facts<'a, W, F>(factory: &'a F, worker: &'a W) -> F::Session<'a, W>
-where
-    W: FillersServicePort,
-    F: FactsServicePort<W::Instruments>,
-{
-    F::Session::from((factory, worker))
 }
 /// Request all selected columns with the collector bound once.
 fn fill<F>(

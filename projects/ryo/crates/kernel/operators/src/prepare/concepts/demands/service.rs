@@ -7,6 +7,7 @@ use crate::compare::types::{
 use crate::operands::types::{
     EdgeKeys, OptionalColumn, OutputColumn, RowCondition, SelectedColumns, Side,
 };
+use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall as Call, SelectArguments};
 use crate::prepare::concepts::predicates::schema::{GlobBudget, SourceColumn};
@@ -604,7 +605,7 @@ fn pattern_binding(expr: &Expr) -> PatternBinding {
     let dynamic = |inner: &Expr| pattern_binding(inner) == PatternBinding::PerRow;
     let depends = match expr {
         Expr::Call(call) => {
-            (call.function == Function::Matches
+            (Fallibility::from(call.function) == Fallibility::Fallible
                 && !matches!(
                     call.arguments.get(1),
                     Some(Expr::Literal(PlanConstant::Text(_)))

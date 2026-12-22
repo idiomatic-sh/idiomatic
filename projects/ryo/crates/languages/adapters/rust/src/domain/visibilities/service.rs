@@ -18,10 +18,10 @@ use ryo_language::Instruments;
 use ryo_language::PointName;
 use ryo_language::Position;
 
+use crate::domain::file_view::types::RustTree;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
+use crate::domain::spelling::interface::SpellingServicePort as Names;
 use ryo_language::VisibilityRow;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::concepts::names::interface::NamesServicePort as Names;
 /// Rust visibilities and their worker-bound policies.
 #[derive(Clone)]
 pub(super) struct VisibilitiesService<I, V, E, C, A, N, D> {
@@ -43,7 +43,7 @@ pub(super) struct VisibilitiesService<I, V, E, C, A, N, D> {
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     A: NavigationServicePort,
     N: Names,
@@ -71,7 +71,7 @@ impl<
         }
     }
     /// Check whether this syntax introduces a visible declaration.
-    fn declares(&self, tree: &Tree<'_>, at: Position) -> Declaring {
+    fn declares(&self, tree: &RustTree<'_>, at: Position) -> Declaring {
         let element = self.navigation.kind(tree, at);
         let named = matches!(
             self.declarations.named_kind(element),
@@ -103,7 +103,7 @@ impl<
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     A: NavigationServicePort,
     N: Names,
@@ -112,22 +112,19 @@ impl<
 {
     fn visible<'a>(
         &'a self,
-        tree: &'a Tree<'a>,
+        tree: &'a RustTree<'a>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let holder = self.navigation.parent(tree, at);
         let element = self.navigation.kind(tree, holder);
         let used = element == Kind::Node(Node::Use);
-        let until = self.navigation.end(tree, holder);
-        let leaves = ElementReads::positions(&self.elements, tree.elements)
-            .skip(if used {
-                usize::try_from(u32::from(holder))
-                    .unwrap_or(usize::MAX)
-                    .saturating_add(1)
-            } else {
-                usize::MAX
-            })
-            .take_while(move |each| self.navigation.start(tree, *each) < until)
+        let last = if used {
+            self.navigation.last_descendant(tree, holder)
+        } else {
+            holder
+        };
+        let leaves = (u32::from(holder).saturating_add(1)..=u32::from(last))
+            .map(Position::from)
             .filter(move |each| {
                 self.navigation.kind(tree, *each) == Kind::Node(Node::UseTree)
                     && matches!(
@@ -163,7 +160,7 @@ impl<
             .flat_map(move |at| self.visible(tree, at).map(move |item| (at, item)))
             .map(move |(at, declaration)| {
                 let from = self.navigation.stage_collapsed(tree, symbols, at);
-                let text = self.names.end_name(symbols, tree.source, from);
+                let text = self.names.end_name(symbols, from);
                 VisibilityRow {
                     occurrence: self.cells.node_id(tree.file, at),
                     declaration: self.cells.node_id(tree.file, declaration),

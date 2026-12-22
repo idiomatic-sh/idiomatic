@@ -343,6 +343,16 @@ pub enum NodeColumn {
 #[repr(C)]
 #[derive(Default)]
 pub struct FileColumns {
+    /// Original source byte length for the projected visit.
+    pub(crate) source_length: Count,
+    /// Union of per-kind fault bits for the original source length.
+    pub(crate) invalid: Option<SpanBits>,
+    /// Bounds by grammar kind, retained across visits.
+    pub(crate) bounds: Vec<SpanBounds>,
+    /// Projection requested for this worker visit.
+    pub(crate) demand: TokenDemand,
+    /// Publication state of the current segment.
+    pub(crate) tokens: TokenState,
     /// Grammar kind by element position.
     pub(crate) kind: Vec<KindBits>,
     /// Grammar field by element.
@@ -468,4 +478,72 @@ pub(crate) enum Completion {
     Classifying,
     /// Columns were finalized for public reads.
     Finished,
+}
+
+/// File-level projection selected before opening a parser.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TokenDemand {
+    /// No active consumer observes tokens.
+    NodesOnly,
+    /// Project tokens in parser order within each segment.
+    #[default]
+    WithTokens,
+}
+
+/// Whether the current segment has published its token suffix.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TokenState {
+    /// The segment contains its node prefix only.
+    Deferred,
+    /// All tokens, possibly none, have been published.
+    #[default]
+    Materialized,
+}
+
+/// One token from the live parser, in segment-local byte coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TokenProjection<'a> {
+    /// Absolute node position in this segment.
+    pub parent: Position,
+    /// Original ordinal among all children of the parent.
+    pub ordinal: ChildOrdinal,
+    /// Grammar kind.
+    pub kind: KindBits,
+    /// Grammar field.
+    pub field: FieldCode,
+    /// Range in the parser input.
+    pub span: ByteSpan,
+    /// Original or decoded spelling.
+    pub text: TokenText<'a>,
+}
+
+/// Offset bound including a sentinel beyond any representable source position.
+type SpanLimit = u64;
+
+/// Minimum source lengths required by each kind. A reversed range cannot spell text.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SpanBounds {
+    /// Fault bits for the original visit.
+    pub invalid: SpanBits,
+    /// Undecoded text in the outer segment.
+    pub own_text: SpanLimit,
+    /// Undecoded text across segments.
+    pub whole_text: SpanLimit,
+    /// Located offsets in the outer segment.
+    pub own_places: SpanLimit,
+    /// Located offsets across segments.
+    pub whole_places: SpanLimit,
+}
+
+/// Four independent fault bits for one kind at the consuming source length.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SpanBits(pub u8);
+
+/// Faults for a selected kind, source length and own or whole extent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpanValidity {
+    /// An as-written spelling exceeds the source.
+    pub invalid_text: Presence,
+    /// A located endpoint exceeds the source.
+    pub invalid_places: Presence,
 }

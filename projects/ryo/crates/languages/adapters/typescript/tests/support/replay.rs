@@ -70,12 +70,12 @@ impl<W: WalkEngineServicePort, P: LinkedServicePort> RowProvider<LanguageConnect
     }
 }
 
-/// Select the complete lazy pass and the narrower projections independently.
+/// Exercise complete and narrow relation projections independently.
 fn register_oxc(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
-        ArenaRows as SyntaxTree at "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::arena::SyntaxOxcPassReader.build_arena" => ("oxc.build_arena", "syntax_tree", "input.ts"),
-        ProjectionRows as SyntaxTree at "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::projection::SyntaxOxcWriterReader.attach_leaves" => ("oxc.attach_leaves", "syntax_tree", "input.ts"),
-        FlowEdge at "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow" => ("oxc.read_flow", "flow_edge", "input.ts"),
+        NodeRows as SyntaxTree at "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.write_nodes" => ("oxc.write_nodes", "syntax_tree", "input.ts"),
+        ProjectionRows as SyntaxTree at "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::projection::SyntaxOxcWriterReader.project_tokens" => ("oxc.project_tokens", "syntax_tree", "input.ts"),
+        FlowEdge at "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.analyze" => ("oxc.analyze", "flow_edge", "input.ts"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         FlowEdge at "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::flow::SyntaxOxcPassReader.project_graph" => ("oxc.project_graph", "flow_edge", "input.ts"),
@@ -85,7 +85,7 @@ fn register_oxc(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         OperatorField as SyntaxChild at "ryo_typescript::domain::field_placing::service::OperatorFinder.operator_of" => ("fields.operator_of", "syntax_child", "input.ts"),
         TypeParameterField as SyntaxChild at "ryo_typescript::domain::field_holding::service::FieldHoldingService.type_parameter" => ("fields.type_parameter", "syntax_child", "input.ts"),
         InvocationField as SyntaxChild at "ryo_typescript::domain::numbered_fields::service::NumberedFieldsService.invocation" => ("fields.invocation", "invocation", "input.ts.capture", "invocation/input.ts"),
-        SyntaxChild at "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::writer::SyntaxOxcWriterReader.write_tree" => ("oxc.write_tree", "syntax_child", "input.ts"),
+        SyntaxChild at "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::writer::SyntaxOxcWriterReader.classify" => ("oxc.classify", "syntax_child", "input.ts"),
     );
     Ok(())
 }
@@ -184,6 +184,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     );
     register_writers(&mut suite, &root)?;
     ryo_replay::row_cases!(suite,root,Provider,Relation;
+    FlowMember at "ryo_typescript::domain::buffers::service::BuffersService.reset_after_file" => ("worker.reset.flow", "flow_member", "input.ts"),
     StringLiteral at "ryo_typescript::domain::buffers::service::BuffersService.reset_after_file" => ("worker.reset","string_literal","input.ts"),
     );
     suite.finish()

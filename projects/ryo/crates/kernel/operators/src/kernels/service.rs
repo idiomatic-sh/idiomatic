@@ -254,7 +254,9 @@ impl<I, Recipes, Policies: ExecutionPoliciesServicePort> OrderedSetsBindingServi
 impl<I, Recipes, Policies: ExecutionPoliciesServicePort> SelectionWorkerServicePort
     for KernelsService<KernelPolicies<I, Recipes, Policies>>
 where
-    Self: ObservationServicePort + EvaluationBindingServicePort,
+    Self: ObservationServicePort
+        + EvaluationBindingServicePort
+        + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>,
 {
     type Binding = <Policies::Scans as ScanBindingsServicePort>::Selection;
     fn selection(&self) -> &Self::Binding {

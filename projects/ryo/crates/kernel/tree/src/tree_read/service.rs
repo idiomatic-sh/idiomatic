@@ -8,7 +8,7 @@ use super::types::{
     DiagnosticRows, Element, ElementForm, EmbeddedRoot, EmbeddedSpan, EmbeddedSpans, EmbeddedText,
     FieldCode, FieldColumn, FileColumns, FileSummary, FileTreePoint, Flags, Implied, KindBits,
     KindSet, KindsPresent, Presence, PropertyId, PropertyKey, PropertyText, ReportRecord,
-    SyntaxAcceptance, TokenText, TreeImpact,
+    SyntaxAcceptance, TokenDemand, TokenProjection, TokenState, TokenText, TreeImpact,
 };
 use crate::numbering::interface::NumberingServicePort;
 use crate::numbering::types::{ActiveNode, StagedToken};
@@ -63,7 +63,39 @@ fn span_of_columns(columns: &FileColumns, at: Position) -> ByteSpan {
         })
 }
 
+/// Share decoded and embedded spelling storage between event and live tokens.
+fn store_spelling(
+    columns: &mut FileColumns,
+    embedded: Option<NameText<'_>>,
+    key: Position,
+    token: TokenText<'_>,
+    span: ByteSpan,
+) {
+    let spelling = match (token, embedded) {
+        (TokenText::Decoded(text), _) => Some(<&str>::from(text)),
+        (TokenText::AsWritten, Some(source)) => {
+            let logical = <&str>::from(source);
+            let from = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
+            let to = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
+            // A split character gives an empty spelling. An absent range has no record.
+            (from <= to && to <= logical.len()).then(|| logical.get(from..to).unwrap_or_default())
+        }
+        (TokenText::AsWritten, None) => None,
+    };
+    if let Some(value) = spelling {
+        let text = append_text(&mut columns.texts, value);
+        columns.decoded.pending.push(TextRecord { key, text });
+    }
+}
 impl<I, N, T, P> TreeReadService<I, N, T, P> {
+    /// A live parser must supply each requested suffix before leaving its segment.
+    fn require_tokens(&self) {
+        assert!(
+            self.columns.demand == TokenDemand::NodesOnly
+                || self.columns.tokens == TokenState::Materialized,
+            "materialize requested tokens before finishing or embedding"
+        );
+    }
     /// Bind index storage to this tree and initialize empty staging buffers.
     pub(super) fn new(instruments: I, numbering: N, lookup: T, publication: P) -> Self
     where
@@ -122,7 +154,6 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         if oversized_tree {
             self.lookup.release_postings();
         }
-        self.numbering.reset(&mut self.columns);
         self.kinds = Count::default();
         self.state = Completion::Open;
         self.logical.clear();
@@ -146,6 +177,51 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         self.logical.clear();
         self
     }
+    fn projected_writer(
+        &mut self,
+        kinds: Count,
+        demand: TokenDemand,
+        source_length: Count,
+    ) -> &mut Self {
+        let writer = self.writer(kinds);
+        writer
+            .publication
+            .begin(&mut writer.columns, demand, source_length);
+        writer
+    }
+    fn token_demand(&self) -> TokenDemand {
+        self.columns.demand
+    }
+    fn token_state(&self) -> TokenState {
+        self.columns.tokens
+    }
+    fn defer_tokens(&mut self) {
+        self.columns.tokens = TokenState::Deferred;
+    }
+    fn materialize_tokens<'a>(
+        &mut self,
+        tokens: impl IntoIterator<Item = TokenProjection<'a>>,
+    ) -> &Self {
+        if self.columns.tokens == TokenState::Deferred {
+            assert!(
+                self.numbering.open_node() == ActiveNode::Closed
+                    && self.state != Completion::Classifying,
+                "close the segment and return any borrowed fields before projecting tokens"
+            );
+            for index in retire(&mut self.columns) {
+                self.lookup.recycle(index);
+            }
+            let embedded = (self.numbering.embedded() == Presence::Present)
+                .then(|| NameText::from(self.logical.as_str()));
+            for token in tokens {
+                let key = self.numbering.project(&self.columns, token);
+                store_spelling(&mut self.columns, embedded, key, token.text, token.span);
+            }
+            self.numbering.fill_tokens(&mut self.columns);
+            self.state = Completion::Open;
+        }
+        self
+    }
     fn structured_writer(&mut self, kinds: Count, sets: &[KindSet]) -> &mut Self {
         let writer_state = self.writer(kinds);
         writer_state.numbering.enable_structure();
@@ -158,6 +234,7 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
     }
 
     fn finished(&mut self) -> &Self {
+        self.require_tokens();
         assert!(
             self.state != Completion::Classifying,
             "return classified fields before finishing"
@@ -461,22 +538,18 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         self.numbering.close(&mut self.columns, end);
     }
     fn token(&mut self, kind: KindBits, field: FieldCode, start: Offset, end: Offset) {
-        let pending = self
-            .numbering
-            .stage(&mut self.columns, kind, field, start, end);
-        if self.numbering.embedded() == Presence::Present
-            && let StagedToken::Pending(key) = pending
+        if let StagedToken::Pending(key) =
+            self.numbering
+                .stage(&mut self.columns, kind, field, start, end)
         {
-            let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
-            let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-            if from <= to && to <= self.logical.len() {
-                // The historical byte reader records an empty spelling for an
-                // existing range that splits a character. An absent range has no record.
-                let text = self.logical.get(from..to).unwrap_or_default();
-                let columns = &mut self.columns;
-                let text = append_text(&mut columns.texts, text);
-                columns.decoded.pending.push(TextRecord { key, text });
-            }
+            store_spelling(
+                &mut self.columns,
+                (self.numbering.embedded() == Presence::Present)
+                    .then(|| NameText::from(self.logical.as_str())),
+                key,
+                TokenText::AsWritten,
+                ByteSpan { start, end },
+            );
         }
     }
     fn decoded_token(
@@ -491,9 +564,13 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             self.numbering
                 .stage(&mut self.columns, kind, field, start, end)
         {
-            let columns = &mut self.columns;
-            let text = append_text(&mut columns.texts, <&str>::from(text));
-            columns.decoded.pending.push(TextRecord { key, text });
+            store_spelling(
+                &mut self.columns,
+                None,
+                key,
+                TokenText::Decoded(text),
+                ByteSpan { start, end },
+            );
         }
     }
     fn node_property(&mut self, property: PropertyId, text: NameText<'_>) {
@@ -561,11 +638,18 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         self.columns.acceptance = acceptance;
     }
     fn embed(&mut self, host: Position, text: EmbeddedText<'_>) -> EmbeddedRoot {
+        self.require_tokens();
+        for index in retire(&mut self.columns) {
+            self.lookup.recycle(index);
+        }
         debug_assert!(
             self.numbering.open_node() == ActiveNode::Closed,
             "an embedded segment starts after its host closes"
         );
         let root = position(self.columns.kind.len());
+        if self.columns.demand == TokenDemand::NodesOnly {
+            self.defer_tokens();
+        }
         self.numbering.begin_embedded(host, text.mapping, root);
         self.logical.clear();
         self.logical.push_str(<&str>::from(text.text));

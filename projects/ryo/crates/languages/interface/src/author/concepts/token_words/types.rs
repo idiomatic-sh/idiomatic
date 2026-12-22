@@ -1,6 +1,6 @@
 //! Token spellings supplied by the syntax reader.
 use ryo_relations::terms::types::Symbol;
-use ryo_table::table::types::NameText;
+use ryo_table::table::types::{ByteSpan, NameText};
 
 /// Reusable per-worker buffer holding interned token symbols in element order.
 #[repr(transparent)]
@@ -24,6 +24,8 @@ impl From<Vec<Symbol>> for TokenWordBuffer {
 pub enum TokenWordSpelling<'a> {
     /// Element has no spelling.
     Omitted,
-    /// Borrowed source text.
+    /// A checked source range which can be interned without copying.
+    Source(ByteSpan),
+    /// Decoded text.
     Text(NameText<'a>),
 }

@@ -1,16 +1,23 @@
-//! Traversals over the same syntax adapter and parser cursor.
-use super::types::{Cursor, Walker};
+//! Source and argument passes share one live projection.
+use crate::domain::syntax::types::OpaqueMacros;
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::connection::types::FieldRequest;
+
 pub(super) mod arguments;
 pub(super) mod writer;
 
-/// Both passes operate on this file's cursor, writer and pending expansions.
-pub(super) struct RustPassesReader<'a, I, B> {
-    /// The worker's recorder.
+/// Visit-local parser borrows and pending macro roots in discovery order.
+pub(super) struct RustPassesReader<'a, I, Tree, D> {
+    /// Worker recorder.
     pub(super) instruments: &'a I,
-    /// Active token stream.
-    pub(super) builder: &'a mut B,
-    /// Open nodes and macro calls.
-    pub(super) walker: Walker,
-    /// Source position and preorder.
-    pub(super) cursor: Cursor,
+    /// Writer supplied by the caller.
+    pub(super) writer: &'a mut Tree,
+    /// Numeric formatting policy.
+    pub(super) decoded: &'a D,
+    /// Macros whose arguments are data.
+    pub(super) opaque: OpaqueMacros<'static>,
+    /// Reusable traversal buffers.
+    pub(super) scratch: &'a mut ParserScratch,
+    /// Whether to retain grammar separators.
+    pub(super) fields: FieldRequest,
 }

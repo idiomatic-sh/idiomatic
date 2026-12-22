@@ -1,13 +1,14 @@
 //! Plan candidate access and recognize closure-seeded selections.
 use super::interface::SelectExecutionServicePort;
 use super::schema::{
-    ColumnPredicate, ColumnWordsMatch, Conjuncts, EmptyFilter, Fallibility, KeyPriority,
-    ProjectionKey, ScoredCandidate, SeedJoin, SeedProjection, SourceMask, SourcePredicate,
+    CandidateTerms, ColumnPredicate, ColumnWordsMatch, Conjuncts, EmptyFilter, Fallibility,
+    KeyPriority, ProjectionKey, ScoredCandidate, SeedJoin, SeedProjection, SourceMask,
+    SourcePredicate,
 };
-use crate::compare::schema::WorkerFork;
+use crate::compare::schema::{SelectedFunction, WorkerFork};
 use crate::compare::types::BuiltScalar;
 use crate::compare::types::{
-    BoundComparison, Comparator, Function, LiteralWord, Membership, Scalar,
+    BoundComparison, Comparator, Function, FunctionMapping, LiteralWord, Membership, Scalar,
 };
 use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -15,6 +16,7 @@ use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, Selection,
 };
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
@@ -275,14 +277,14 @@ impl<I: Instruments> SelectExecutionService<I> {
 impl<I: Instruments> SelectExecutionServicePort for SelectExecutionService<I> {
     fn plan_candidates(
         &self,
-        condition: &Scalar,
+        terms: CandidateTerms<'_>,
         sources: Count,
         symbols: &Dictionary,
     ) -> Candidates {
         let kit = &self.kit;
         let point = concat!(module_path!(), stringify!(::plan_candidates)).into();
         let start = kit.enter(point);
-        let answer = candidates(condition, sources, symbols);
+        let answer = candidates(terms, sources, symbols);
         let outcome = match &answer {
             Candidates::All => stringify!(All),
             Candidates::Literal { .. } => stringify!(Literal),
@@ -325,9 +327,26 @@ fn pair_candidate(conjuncts: &[&Scalar]) -> Candidates {
     })
 }
 
-/// Choose the highest-selectivity row source across ALL top-level `Scalar::And` conjuncts.
-fn candidates(condition: &Scalar, sources: Count, symbols: &Dictionary) -> Candidates {
-    let Conjuncts(conjuncts) = Conjuncts::from(condition);
+/// Only earlier, non-faulting conjuncts can safely exclude a row before execution.
+impl<'a, F: ScalarSelectionServicePort> From<(&'a Scalar, &F)> for CandidateTerms<'a> {
+    fn from((condition, functions): (&'a Scalar, &F)) -> Self {
+        let Conjuncts(mut terms) = Conjuncts::from(condition);
+        if let Some(first_fault) = terms
+            .iter()
+            .position(|term| Fallibility::from((*term, functions)) == Fallibility::Fallible)
+        {
+            terms.truncate(first_fault);
+        }
+        Self(terms)
+    }
+}
+
+/// Rank the indexable terms remaining before the first possible fault.
+fn candidates(
+    CandidateTerms(conjuncts): CandidateTerms<'_>,
+    sources: Count,
+    symbols: &Dictionary,
+) -> Candidates {
     match usize::from(sources) {
         1 => {
             let mut best: Option<((u8, u8, u8, usize), Candidates)> = None;
@@ -499,31 +518,51 @@ impl From<&Scalar> for Option<SourceMask> {
         }
     }
 }
+/// Literal regexes bind to a compiled test or a rejected pattern before selection.
+impl From<Function> for Fallibility {
+    fn from(function: Function) -> Self {
+        if function == Function::Matches {
+            Self::Fallible
+        } else {
+            Self::Pure
+        }
+    }
+}
+
 impl From<&Scalar> for Fallibility {
     fn from(term: &Scalar) -> Self {
+        Self::from((<Self as From<Function>>::from, term))
+    }
+}
+
+impl<F: ScalarSelectionServicePort> From<(&Scalar, &F)> for Fallibility {
+    fn from((term, functions): (&Scalar, &F)) -> Self {
+        if matches!(F::MAPPING, FunctionMapping::Identity) {
+            return Self::from(term);
+        }
+        let classify = |function| {
+            SelectedFunction::try_from((function, functions.select(function)))
+                .map_or(Self::Fallible, |selected| Self::from(selected.0))
+        };
+        Self::from((classify, term))
+    }
+}
+
+impl<F: Fn(Function) -> Fallibility + Copy> From<(F, &Scalar)> for Fallibility {
+    fn from((classify, term): (F, &Scalar)) -> Self {
+        let fails = |item: &Scalar| Self::from((classify, item)) == Self::Fallible;
         let fallible = match term {
             Scalar::RejectedPattern(..) => true,
             Scalar::Call(function, items) => {
-                *function == Function::Matches
-                    || items
-                        .iter()
-                        .any(|item| Self::from(item) == Fallibility::Fallible)
+                classify(*function) == Self::Fallible || items.iter().any(fails)
             }
             Scalar::Compare(_, left, right)
             | Scalar::And(left, right)
-            | Scalar::Or(left, right) => {
-                Self::from(left.as_ref()) == Fallibility::Fallible
-                    || Self::from(right.as_ref()) == Fallibility::Fallible
-            }
+            | Scalar::Or(left, right) => fails(left) || fails(right),
             Scalar::Not(inner) | Scalar::Test(_, inner, _) | Scalar::MemberSet(inner, ..) => {
-                Self::from(inner.as_ref()) == Fallibility::Fallible
+                fails(inner)
             }
-            Scalar::Member(inner, items, _) => {
-                Self::from(inner.as_ref()) == Fallibility::Fallible
-                    || items
-                        .iter()
-                        .any(|item| Self::from(item) == Fallibility::Fallible)
-            }
+            Scalar::Member(inner, items, _) => fails(inner) || items.iter().any(fails),
             Scalar::Column(..) | Scalar::Value(..) => false,
         };
         if fallible {

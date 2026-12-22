@@ -28,8 +28,8 @@ use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_replay::PointProbe;
 
 type Input = &'static str;
@@ -79,6 +79,7 @@ where
         file: FileId::from(5_u32),
         source: ByteSlice::from(source.as_slice()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     };
     let mut storage = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let writer = TreeRead::writer(&mut storage, Count::from(32_usize));

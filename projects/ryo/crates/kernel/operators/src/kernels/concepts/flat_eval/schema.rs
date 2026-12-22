@@ -1,14 +1,17 @@
 //! Pre-bound zero-recursion inner-loop check and projection instructions.
-use crate::compare::types::{Comparator, Scalar, SymbolSet, WholeNumber};
+use crate::compare::schema::ScalarCell;
+use crate::compare::types::{
+    AnswerScope, BoundComparison, Comparator, Function, LiteralText, Membership, PredicateOutcome,
+    RegexReason, Scalar, SymbolSet,
+};
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::steps::types::SourceOrdinal;
-use core::ops::Deref;
-use core::ops::DerefMut;
+use core::ops::{Deref, DerefMut};
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use std::slice::Iter as SliceIter;
-use std::vec::IntoIter as VecIntoIter;
+use ryo_table::table::types::{CellKind, CellWord, Count, RowNumber};
+
+/// Inline capacity for stack-resident compiled checks and projections before spilling to `Vec`.
+pub const INLINE_FLAT: usize = 16;
 
 /// Empty-spelling symbol IDs in the active dictionary (`""` and optional reserved absent word).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,196 +30,140 @@ pub enum EmptySymbols {
     },
 }
 
-/// Outcome of evaluating a flat compiled check slice against a row tuple.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FlatVerdict {
-    /// Every check held.
-    Holds,
-    /// At least one check failed.
-    Fails,
-}
-
-/// Pre-resolved column accessor hoisting direct contiguous slices outside hot row loops.
+/// Direct data or the address of a column in the active scan.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum FlatCol<'a, C> {
-    /// Contiguous cell slice requiring no per-cell cursor dispatch.
+pub enum FlatCol<'a> {
+    /// Borrowed once at compile time, indexed directly in the row loop.
     Slice(&'a [CellWord]),
-    /// General column cursor fallback (translated, packed, or empty).
-    Cursor(&'a C),
+    /// Packed or translated data read by the scan's bound column service.
+    Translated(usize),
 }
 
-/// Pre-bound, zero-recursion check compiled from one flattened `Scalar` conjunct.
-#[derive(Debug)]
-pub(super) enum Check<'a, C> {
-    /// Two columns of identical `CellKind`: `lhs != MAX && lhs == rhs`.
-    EqCC {
-        /// Left input ordinal.
-        left_src: SourceOrdinal,
-        /// Borrowed left column accessor.
-        left_col: FlatCol<'a, C>,
-        /// Right input ordinal.
-        right_src: SourceOrdinal,
-        /// Borrowed right column accessor.
-        right_col: FlatCol<'a, C>,
-    },
-    /// Two columns of identical `CellKind`: `lhs != rhs || lhs == MAX` (exact `compare_cells` semantics).
-    NeCC {
-        /// Left input ordinal.
-        left_src: SourceOrdinal,
-        /// Borrowed left column accessor.
-        left_col: FlatCol<'a, C>,
-        /// Right input ordinal.
-        right_src: SourceOrdinal,
-        /// Borrowed right column accessor.
-        right_col: FlatCol<'a, C>,
-    },
-    /// Column compared for equality to a present constant word of matching domain.
-    EqCK {
-        /// Input ordinal.
-        src: SourceOrdinal,
-        /// Borrowed column accessor.
-        col: FlatCol<'a, C>,
-        /// Present (`!= u64::MAX`) constant word.
-        val: CellWord,
-    },
-    /// Column compared for inequality to a present constant word of matching domain.
-    NeCK {
-        /// Input ordinal.
-        src: SourceOrdinal,
-        /// Borrowed column accessor.
-        col: FlatCol<'a, C>,
-        /// Present (`!= u64::MAX`) constant word.
-        val: CellWord,
-    },
-    /// Positive `Scalar::MemberSet` (`Membership::Inside`) on matching domain.
-    InSet {
-        /// Input ordinal.
-        src: SourceOrdinal,
-        /// Borrowed column accessor.
-        col: FlatCol<'a, C>,
-        /// Sparse 64-bit word bitset.
-        set: &'a SymbolSet,
-    },
-    /// Negative `Scalar::MemberSet` (`Membership::Outside`, admitting absent cells) on matching domain.
-    NotInSet {
-        /// Input ordinal.
-        src: SourceOrdinal,
-        /// Borrowed column accessor.
-        col: FlatCol<'a, C>,
-        /// Sparse 64-bit word bitset.
-        set: &'a SymbolSet,
-    },
-    /// Negative `Scalar::MemberSet` (`Membership::OutsidePresent`, rejecting absent cells) on matching domain.
-    NotEqSet {
-        /// Input ordinal.
-        src: SourceOrdinal,
-        /// Borrowed column accessor.
-        col: FlatCol<'a, C>,
-        /// Sparse 64-bit word bitset.
-        set: &'a SymbolSet,
-    },
-    /// Signed integer ordering (`CellKind::Number`) between two columns.
-    SignedCC {
-        /// Ordering comparator (`<`, `<=`, `>`, `>=`).
-        op: Comparator,
-        /// Left input ordinal.
-        left_src: SourceOrdinal,
-        /// Borrowed left column accessor.
-        left_col: FlatCol<'a, C>,
-        /// Right input ordinal.
-        right_src: SourceOrdinal,
-        /// Borrowed right column accessor.
-        right_col: FlatCol<'a, C>,
-    },
-    /// Signed integer ordering (`CellKind::Number`) between a column and a present constant.
-    SignedCK {
-        /// Ordering comparator (`<`, `<=`, `>`, `>=`).
-        op: Comparator,
-        /// Input ordinal.
-        src: SourceOrdinal,
-        /// Borrowed column accessor.
-        col: FlatCol<'a, C>,
-        /// Present signed constant.
-        val: WholeNumber,
-    },
-    /// Unsigned ordering (`CellKind::Node | CellKind::Span`) between two columns.
-    UnsignedCC {
-        /// Ordering comparator (`<`, `<=`, `>`, `>=`).
-        op: Comparator,
-        /// Left input ordinal.
-        left_src: SourceOrdinal,
-        /// Borrowed left column accessor.
-        left_col: FlatCol<'a, C>,
-        /// Right input ordinal.
-        right_src: SourceOrdinal,
-        /// Borrowed right column accessor.
-        right_col: FlatCol<'a, C>,
-    },
-    /// Unsigned ordering (`CellKind::Node | CellKind::Span`) between a column and a present constant.
-    UnsignedCK {
-        /// Ordering comparator (`<`, `<=`, `>`, `>=`).
-        op: Comparator,
-        /// Input ordinal.
-        src: SourceOrdinal,
-        /// Borrowed column accessor.
-        col: FlatCol<'a, C>,
-        /// Present unsigned constant.
-        val: CellWord,
-    },
-    /// Constant boolean verdict that always fails (constant true conjuncts are elided).
-    AlwaysFails,
-    /// Arbitrary scalar conjunct evaluated by the caller's general evaluator.
-    Fallback(&'a Scalar),
+/// Cell register index. Operands occupy consecutive slots starting at the destination.
+#[derive(Clone, Copy, Debug)]
+pub struct Register(pub usize);
+
+/// A translated read reached by the interpreter.
+pub(crate) struct ColumnRequest {
+    /// Input table in scan order.
+    pub(crate) source: SourceOrdinal,
+    /// Column within that table.
+    pub(crate) column: usize,
+    /// Selected row in the input table.
+    pub(crate) row: RowNumber,
+    /// Result register.
+    pub(crate) dst: Register,
+    /// Declared type of the result.
+    pub(crate) kind: CellKind,
 }
 
-/// Pre-bound output column projection avoiding recursive `Scalar` dispatch for direct columns.
-#[derive(Debug)]
-pub(super) enum FlatProjection<'a, C> {
-    /// Direct column copy from `src` via pre-bound accessor `col`.
-    Column {
-        /// Input ordinal.
-        src: SourceOrdinal,
-        /// Borrowed column accessor.
-        col: FlatCol<'a, C>,
-    },
-    /// Constant cell word.
-    Value(CellWord),
-    /// Computed projection expression evaluated via the caller's general evaluator.
-    Fallback(&'a Scalar),
+/// Absolute instruction offset, including the one-past-end return address.
+#[derive(Clone, Copy, Debug)]
+pub struct BranchTarget(pub usize);
+
+/// Column inequality inverts equality even when one of the columns is absent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComparisonInputs {
+    /// Both operands are direct column reads.
+    Columns,
+    /// At least one operand is computed or literal.
+    Values,
 }
 
-/// Compiled predicate retaining native instructions or an authored scalar.
+/// The program borrows immutable literals and contiguous slices, never expression nodes.
+#[derive(Clone, Copy, Debug)]
+pub enum Op<'a> {
+    /// Store a typed constant.
+    Load(ScalarCell),
+    /// Read the current source row from the specified column.
+    Read(SourceOrdinal, FlatCol<'a>, CellKind),
+    /// Fault only if execution reaches an unresolved column.
+    Missing,
+    /// Compare adjacent registers in their original domains.
+    Compare(Comparator, ComparisonInputs),
+    /// Normalize or negate the flag at the destination.
+    Truth(PredicateOutcome),
+    /// Normalize the flag and jump on the specified outcome.
+    Branch(PredicateOutcome, BranchTarget),
+    /// Return false if the preceding conjunct failed.
+    Require,
+    /// On equality store the membership result and skip later alternatives.
+    Match(Membership, BranchTarget),
+    /// Probe a prepared set using its null policy.
+    Set(CellKind, &'a SymbolSet, Membership),
+    /// Apply a bound predicate in the specified answer scope.
+    Test(&'a BoundComparison, AnswerScope),
+    /// Resolve and check a function before invocation.
+    Prepare(Function, Count),
+    /// Dispatch the selected function over consecutive registers.
+    Call(Function, Count),
+    /// Raise the original diagnostic after running its operands.
+    Reject(&'a LiteralText, &'a RegexReason),
+}
+
+/// One bound scalar instruction.
+#[derive(Clone, Copy, Debug)]
+pub struct Instruction<'a> {
+    /// First operand and result slot.
+    pub dst: Register,
+    /// Operation on the current register window.
+    pub op: Op<'a>,
+}
+
+/// Output programs in authored order.
 #[derive(Debug)]
-pub struct FlatCheck<'a, C>(pub(super) Check<'a, C>);
-impl<'a, C> From<&'a Scalar> for FlatCheck<'a, C> {
-    fn from(term: &'a Scalar) -> Self {
-        Self(Check::Fallback(term))
+pub struct ProjectionPrograms<'a>(pub(super) Vec<ScalarProgram<'a>>);
+
+impl<'a> Deref for ProjectionPrograms<'a> {
+    type Target = [ScalarProgram<'a>];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }
-impl<'a, C> From<&FlatCheck<'a, C>> for Option<&'a Scalar> {
-    fn from(program: &FlatCheck<'a, C>) -> Self {
-        if let Check::Fallback(term) = &program.0 {
-            Some(*term)
-        } else {
-            None
+
+impl DerefMut for ProjectionPrograms<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+/// Stack-inline list of compiled `Instruction`s avoiding heap allocation for `<= INLINE_FLAT` checks.
+#[derive(Debug)]
+pub struct ScalarProgram<'a> {
+    /// Fixed-capacity inline check slots (active when `wide` is empty).
+    pub(super) slots: [Instruction<'a>; INLINE_FLAT],
+    /// Number of populated leading entries in `slots` (`0..=INLINE_FLAT`).
+    pub(super) len: Count,
+    /// Heap spill buffer used only when more than `INLINE_FLAT` checks are present.
+    pub(super) wide: Vec<Instruction<'a>>,
+}
+
+impl Default for ScalarProgram<'_> {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            slots: [const {
+                Instruction {
+                    dst: Register(0),
+                    op: Op::Missing,
+                }
+            }; INLINE_FLAT],
+            len: Count(0_usize),
+            wide: Vec::new(),
         }
     }
 }
 
-/// Compiled projection retaining native instructions or an authored scalar.
-#[derive(Debug)]
-pub struct FlatProj<'a, C>(pub(super) FlatProjection<'a, C>);
-impl<'a, C> From<&'a Scalar> for FlatProj<'a, C> {
-    fn from(term: &'a Scalar) -> Self {
-        Self(FlatProjection::Fallback(term))
-    }
-}
-impl<'a, C> From<&FlatProj<'a, C>> for Option<&'a Scalar> {
-    fn from(program: &FlatProj<'a, C>) -> Self {
-        if let FlatProjection::Fallback(term) = &program.0 {
-            Some(*term)
+impl<'a> Deref for ScalarProgram<'a> {
+    type Target = [Instruction<'a>];
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        if self.wide.is_empty() {
+            self.slots.get(..usize::from(self.len)).unwrap_or(&[])
         } else {
-            None
+            self.wide.as_slice()
         }
     }
 }
@@ -267,151 +214,20 @@ impl<'a> From<(&'a Selection, Count, Option<ColumnNumber>, EmptySymbols)> for Se
     }
 }
 
-/// Compiled predicate checks for a single scan.
-#[repr(transparent)]
-#[derive(Debug)]
-pub struct CompiledChecks<'a, C>(pub Vec<FlatCheck<'a, C>>);
-
-impl<C> Default for CompiledChecks<'_, C> {
-    fn default() -> Self {
-        Self(Vec::new())
-    }
-}
-
-impl<'a, C> Deref for CompiledChecks<'a, C> {
-    type Target = Vec<FlatCheck<'a, C>>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<C> DerefMut for CompiledChecks<'_, C> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl<'a, C> From<Vec<FlatCheck<'a, C>>> for CompiledChecks<'a, C> {
-    fn from(value: Vec<FlatCheck<'a, C>>) -> Self {
-        Self(value)
-    }
-}
-
-impl<'a, C> From<CompiledChecks<'a, C>> for Vec<FlatCheck<'a, C>> {
-    fn from(value: CompiledChecks<'a, C>) -> Self {
-        value.0
-    }
-}
-
-impl<'a, C> AsRef<[FlatCheck<'a, C>]> for CompiledChecks<'a, C> {
-    fn as_ref(&self) -> &[FlatCheck<'a, C>] {
-        &self.0
-    }
-}
-
-impl<'a, C> IntoIterator for CompiledChecks<'a, C> {
-    type Item = FlatCheck<'a, C>;
-    type IntoIter = VecIntoIter<FlatCheck<'a, C>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<'b, 'a, C> IntoIterator for &'b CompiledChecks<'a, C> {
-    type Item = &'b FlatCheck<'a, C>;
-    type IntoIter = SliceIter<'b, FlatCheck<'a, C>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
-
-impl<'a, C> FromIterator<FlatCheck<'a, C>> for CompiledChecks<'a, C> {
-    fn from_iter<T>(iter: T) -> Self
-    where
-        T: IntoIterator<Item = FlatCheck<'a, C>>,
-    {
-        Self(iter.into_iter().collect())
-    }
-}
-
-/// Compiled output column projections for a single scan.
-#[repr(transparent)]
-#[derive(Debug)]
-pub struct CompiledProjections<'a, C>(pub Vec<FlatProj<'a, C>>);
-
-impl<C> Default for CompiledProjections<'_, C> {
-    fn default() -> Self {
-        Self(Vec::new())
-    }
-}
-
-impl<'a, C> Deref for CompiledProjections<'a, C> {
-    type Target = Vec<FlatProj<'a, C>>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<C> DerefMut for CompiledProjections<'_, C> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl<'a, C> From<Vec<FlatProj<'a, C>>> for CompiledProjections<'a, C> {
-    fn from(value: Vec<FlatProj<'a, C>>) -> Self {
-        Self(value)
-    }
-}
-
-impl<'a, C> From<CompiledProjections<'a, C>> for Vec<FlatProj<'a, C>> {
-    fn from(value: CompiledProjections<'a, C>) -> Self {
-        value.0
-    }
-}
-
-impl<'a, C> AsRef<[FlatProj<'a, C>]> for CompiledProjections<'a, C> {
-    fn as_ref(&self) -> &[FlatProj<'a, C>] {
-        &self.0
-    }
-}
-
-impl<'a, C> IntoIterator for CompiledProjections<'a, C> {
-    type Item = FlatProj<'a, C>;
-    type IntoIter = VecIntoIter<FlatProj<'a, C>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<'b, 'a, C> IntoIterator for &'b CompiledProjections<'a, C> {
-    type Item = &'b FlatProj<'a, C>;
-    type IntoIter = SliceIter<'b, FlatProj<'a, C>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
-
-impl<'a, C> FromIterator<FlatProj<'a, C>> for CompiledProjections<'a, C> {
-    fn from_iter<T>(iter: T) -> Self
-    where
-        T: IntoIterator<Item = FlatProj<'a, C>>,
-    {
-        Self(iter.into_iter().collect())
-    }
+/// File terms substitute the open file word and prepare calls after their arguments.
+#[derive(Clone, Copy)]
+pub(super) enum ColumnBindingScope {
+    /// Read columns at the current row.
+    Rows,
+    /// Replace columns with this file word.
+    File(CellWord),
 }
 
 /// Prepared candidate scan choice and residual compiled checks for a non-band select.
 #[derive(Debug)]
-pub struct SelectScanPlan<'a, C> {
+pub struct SelectScanPlan<'a> {
     /// Effective candidate scan (falls back to `Candidates::All` when already bucketed).
     pub candidates: &'a Candidates,
-    /// Compiled residual predicate checks.
-    pub checks: CompiledChecks<'a, C>,
+    /// Compiled residual predicate checks (stack-inline up to `INLINE_FLAT`).
+    pub checks: ScalarProgram<'a>,
 }

@@ -18,13 +18,13 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use std::fmt::Write as _;
 
 /// Generates a valid TypeScript module with `count` independent classes, interfaces, decorators,
@@ -80,6 +80,7 @@ fn measure_size(
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Wanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,

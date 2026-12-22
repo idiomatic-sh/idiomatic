@@ -1,6 +1,7 @@
 //! Attach a recorder to a Ryo workload and keep its unmodified application result.
 #[cfg(test)]
 mod profile_test;
+use exclusive::{ExclusiveError, ExclusiveProfiler, Snapshot as ExclusiveSnapshot};
 use instrumentation::recording::{Recorder, RecordingError, Snapshot};
 use ryo_replay::{Elapsed, sample};
 
@@ -29,6 +30,33 @@ pub fn profile<T>(workload: impl FnOnce(&Recorder) -> T) -> Result<Profile<T>, R
     Ok(Profile {
         output: completion.output,
         observations: recorder.snapshot()?,
+        elapsed: completion.elapsed,
+    })
+}
+
+/// Output and exclusive span measurements from one workload.
+#[derive(Debug)]
+pub struct ExclusiveProfile<T> {
+    /// Unmodified application result.
+    pub output: T,
+    /// Per-point and stage self time summed over worker threads.
+    pub observations: ExclusiveSnapshot,
+    /// Elapsed wall time and calling thread CPU time of the invocation.
+    pub elapsed: Elapsed,
+}
+
+/// Profile a workload that joins its workers before returning.
+///
+/// # Errors
+/// Returns an error if the workload leaves open or abandoned spans.
+pub fn profile_exclusive<T>(
+    workload: impl FnOnce(&ExclusiveProfiler) -> T,
+) -> Result<ExclusiveProfile<T>, ExclusiveError> {
+    let profiler = ExclusiveProfiler::default();
+    let completion = sample(|| workload(&profiler));
+    Ok(ExclusiveProfile {
+        output: completion.output,
+        observations: profiler.snapshot()?,
         elapsed: completion.elapsed,
     })
 }

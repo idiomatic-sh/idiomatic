@@ -34,7 +34,6 @@ use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::LanguageNaming;
@@ -44,6 +43,7 @@ use ryo_language::connection::types::RenderSupport;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePort as _;
 use ryo_language::walk::concepts::parse_memory::types::BrokenManifestProbe;
@@ -230,8 +230,35 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
             ]);
         }
     }
+    check_physical_order(relation, view, &rows);
     rows.sort();
     rows
+}
+
+/// Check each fixture's unique logical row ids before the content comparison sorts them.
+fn check_physical_order(relation: TreeRelation, view: &TreeView<'_>, rows: &[Vec<Cell>]) {
+    // DFS ids in physical row order at 815b9c384. The child relation omits the root.
+    let expected: &[u32] = match relation {
+        TreeRelation::SyntaxTree
+            if view.source == include_bytes!("../fixtures/relations/syntax_tree/input.toml") =>
+        {
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8]
+        }
+        TreeRelation::SyntaxChild
+            if view.source == include_bytes!("../fixtures/relations/syntax_child/input.toml") =>
+        {
+            &[1, 2, 3, 4, 5, 6, 7, 8]
+        }
+        TreeRelation::SyntaxTree
+        | TreeRelation::SyntaxChild
+        | TreeRelation::SemanticSyntax
+        | TreeRelation::SemanticChild => return,
+    };
+    let column = usize::from(matches!(relation, TreeRelation::SyntaxChild));
+    assert_eq!(rows.len(), expected.len(), "{}", view.shown);
+    for (row, &id) in rows.iter().zip(expected) {
+        assert_eq!(row.get(column), Some(&Cell::Node(id)), "{}", view.shown);
+    }
 }
 
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,
@@ -254,6 +281,7 @@ pub(super) fn read_catalog_fixture(
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -392,6 +420,7 @@ fn walk_pinned_dir(
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
                 fields: FieldRequest::Wanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,

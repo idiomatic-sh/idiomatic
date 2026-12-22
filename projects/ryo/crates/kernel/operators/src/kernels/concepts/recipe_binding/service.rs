@@ -45,6 +45,7 @@ use crate::operator_catalog::types::{OperatorCall as Call, OperatorName, SelectA
 use crate::prepare::types::{PreparedNode, PreparedProgram};
 use crate::run::types::OperatorsPoint;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
@@ -475,7 +476,7 @@ impl<C: EvaluationBindingServicePort, I, Binder, Select, Uniqueness, Ops>
     }
 }
 impl<
-    C,
+    C: ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>,
     I,
     Binder,
     Planner: SelectExecutionServicePort,
@@ -509,7 +510,11 @@ impl<
             RowDelivery::Distinct => Multiplicity::Distinct,
         };
         let SelectionPolicies { planner, access } = &self.select;
-        let candidates = planner.plan_candidates(&condition, shapes.len().into(), symbols);
+        let candidates = planner.plan_candidates(
+            (&condition, self.compare.selected_functions()).into(),
+            shapes.len().into(),
+            symbols,
+        );
         let admission = match admission {
             DeferredAdmission::Admitted => None,
             DeferredAdmission::Deferred(fault) => Some(fault),
@@ -538,7 +543,7 @@ impl<C, I, Binder, Planner, Select, Uniqueness, Ops>
 where
     C: CompareServicePort
         + EvaluationBindingServicePort
-        + ScalarBindingsServicePort
+        + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>
         + Clone
         + Send
         + Sync,
@@ -617,7 +622,7 @@ impl<C, I, Binder, Planner, Select, Uniqueness, Ops> RecipeBindingServicePort
 where
     C: CompareServicePort
         + EvaluationBindingServicePort
-        + ScalarBindingsServicePort
+        + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>
         + Clone
         + Send
         + Sync,

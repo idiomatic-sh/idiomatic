@@ -1,6 +1,6 @@
 //! Contract and unit tests for per-file grouping and field vocabulary refresh.
 use super::interface::WordProjectionServicePort;
-use crate::file_visit::types::PreparedGroups;
+use crate::file_visit::types::{FileDemand, PreparedGroups};
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::screening_pass::types::FieldVocabulary;
 use crate::scan::service_test;
@@ -48,7 +48,12 @@ fn check(service: &impl WordProjectionServicePort) {
         project: ProjectNotes::Unwanted,
         root: &root,
     };
-    let grouped = service.group(&[], &PreparedGroups::default(), &file);
+    let grouped = service.group(
+        &[],
+        &PreparedGroups::default(),
+        &file,
+        &FileDemand::default(),
+    );
     assert!(grouped.0.is_empty());
 }
 

@@ -7,7 +7,7 @@ use super::types::{
     GroupScreenRequest, GroupViewInputs, LentWalk, ScreenedFile, ScreenedFileInputs, ScreenedRule,
     WordProjectionMode, WordProjectionRequest, WordProjectionState,
 };
-use crate::file_visit::types::{GroupKey, ScanScratch};
+use crate::file_visit::types::{FileDemand, GroupKey, ScanScratch};
 use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::scan::concepts::file_inputs::interface::{
     CacheResetServicePort as _, FileInputsServicePort,
@@ -30,7 +30,6 @@ use instrumentation::Instruments;
 use ryo_language::NameText;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
 use ryo_language::author::concepts::symbol_table::types::{SymbolText, Symbols};
-use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
 #[cfg(test)]
 use ryo_language::connection::types::FileCompleteness;
@@ -244,7 +243,6 @@ where
         }
         cache.0.clear();
         let unmapped = TextId::from(u32::MAX);
-        let slice = ByteSlice::from(<&[u8]>::from(source));
         let zero = TextId::from(0_u32);
         let mut has_non_ascii_bare = NonAsciiBareWord::Absent;
         out.0.reserve(tokens.len());
@@ -262,7 +260,7 @@ where
                 out.0.push(cached);
                 continue;
             }
-            let id = match self.symbols.text_of(symbols, slice, sym) {
+            let id = match self.symbols.text_of(symbols, source, sym) {
                 SymbolText::Text(name) => {
                     if context::is_normalizable_bare_word(name) == NonAsciiBareWord::Present {
                         has_non_ascii_bare = NonAsciiBareWord::Present;
@@ -353,7 +351,10 @@ where
     R: RunServicePort<S>,
 {
     /// Initializes result slots and resets scratch counters, returning group partitions when needed.
-    fn init_group_screen_pass(self) -> PassStep<Self, Option<PreparedPassGroups>> {
+    fn init_group_screen_pass(
+        self,
+        demand: &FileDemand,
+    ) -> PassStep<Self, Option<PreparedPassGroups>> {
         let this = self;
         let owner = this.owner;
         let results = context::init_rule_verdicts(this.file);
@@ -375,7 +376,7 @@ where
         let by_group =
             owner
                 .projection()
-                .group(core.shared.bindings, &core.shared.groups, this.file);
+                .group(core.shared.bindings, &core.shared.groups, this.file, demand);
         PassStep {
             next: this,
             value: Some(PreparedPassGroups {
@@ -390,7 +391,6 @@ where
     fn prepare_group_contents(
         self,
         key: GroupKey,
-        ctx: &GroupScreenContext<'_>,
         entries: &[GroupRuleEntry],
     ) -> PassStep<Self, Option<GroupProjectionState>> {
         let this = self;
@@ -410,10 +410,7 @@ where
         };
         let contents_words = (context::contents_needs_position_words(group, entries)
             == Presence::Present)
-            .then_some(WordProjectionRequest {
-                source_bytes: ctx.source_bytes,
-                mode: context::contents_word_mode(group),
-            });
+            .then_some(context::contents_word_mode(group));
         let Some(worker_group) = core.groups.get_mut(&key) else {
             return PassStep {
                 next: this,
@@ -445,12 +442,15 @@ where
                 core.position_words.0.clear();
                 WordProjectionState::NotProjected
             }
-            Some(req) => {
+            Some(mode) => {
                 worker_group.screen_scratch.non_ascii_bare_word = match &this.lend {
                     FileLend::Lent(walk) => owner.project_position_words(
                         walk.words,
                         walk.symbols,
-                        req,
+                        WordProjectionRequest {
+                            source_bytes: walk.source,
+                            mode,
+                        },
                         &mut worker_group.dictionary,
                         &mut worker_group.screen_scratch.symbol_word_cache,
                         &mut core.position_words,
@@ -460,7 +460,7 @@ where
                         NonAsciiBareWord::Absent
                     }
                 };
-                match req.mode {
+                match mode {
                     WordProjectionMode::FindOnly => WordProjectionState::FindOnly,
                     WordProjectionMode::Intern => WordProjectionState::Interned,
                 }
@@ -527,6 +527,7 @@ where
                     request.verdicts,
                 );
                 drop(view);
+                context::preserve_text_faults(group, tree, request);
                 context::force_split_verdicts(
                     &view_inputs.group.bound,
                     request.binding_nums,
@@ -585,7 +586,7 @@ where
                     walk.words,
                     walk.symbols,
                     WordProjectionRequest {
-                        source_bytes: ctx.source_bytes,
+                        source_bytes: walk.source,
                         mode: needed_mode,
                     },
                     &mut worker_group.dictionary,
@@ -674,6 +675,7 @@ where
                         request.verdicts,
                     );
                     drop(view);
+                    context::preserve_text_faults(group, tree, request);
                     counts = ScreenResults::from(&worker_group.screen_scratch);
                 }
                 owner.instruments().leave(checks_start, &[]);
@@ -736,8 +738,8 @@ where
     F: FactAccess,
     R: RunServicePort<S>,
 {
-    fn pass(mut self) -> ScreenedFile {
-        let init = self.init_group_screen_pass();
+    fn pass(mut self, demand: &FileDemand) -> ScreenedFile {
+        let init = self.init_group_screen_pass(demand);
         self = init.next;
         let Some(PreparedPassGroups {
             mut results,
@@ -760,7 +762,7 @@ where
             language_name: &language_name,
         };
         for (key, entries) in by_group {
-            let prep = self.prepare_group_contents(key, &ctx, &entries);
+            let prep = self.prepare_group_contents(key, &entries);
             self = prep.next;
             let Some(projection) = prep.value else {
                 continue;

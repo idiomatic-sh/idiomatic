@@ -1,0 +1,507 @@
+description = "A trait whose name ends in `Env` is a struct's environment and sits beside that struct: in its `use_case.rs` (a use case's `<Stem>UseCaseImpl`), its `adapter.rs` (an adapter's `<Stem>Adapter`) or its `service.rs` (a concept's `<Stem>Service`), at most one per file, named `<Stem>Env`, bounded by `Send + Sync`, with associated types only, and that struct has exactly one type parameter. Witnesses have at most two type parameters and two flat type arguments. Environments have at most six associated types by default."
+why = "A generic witness reintroduces every nested collaborator in the symbol, even behind PhantomData. Prefer concrete ProdKit and TestKit witnesses. Follow local aliases and match target types to declarations by final name within the selected crate source. Count written type arguments even for external targets. Once a service holds another crate's service, or more than three collaborators, its type parameters would multiply at every caller (PATTERN.md section 7, form B): one trait `<Stem>Env: Send + Sync` names the collaborators as associated types (`type Parse: Parse;`), and the struct takes the one parameter `E: <Stem>Env`, so a caller names one environment, every call stays static, and a fixture is one more environment. The trait belongs to the struct it parameterises, so it sits in that struct's file and is named for it: `ScanUseCaseImpl` takes `ScanEnv`, `LoadService` takes `LoadEnv`. It holds associated types only, because a method or a const in it is behaviour, which belongs in a service or a port. Read as written: traits and structs at any depth of a file, by name; a supertrait written `Send`, `Sync` or a path ending in them; a struct's type parameters, lifetimes and consts not counted. Not checked: that the struct's impls bound the parameter by the trait, which the compiler already demands wherever an associated type of it is used (an unbounded `impl<E> Debug` is legitimate)."
+
+query = '''
+param max-env-members: integer;
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let envs-all = select l."id" as "id", l."name" as "name", l."file" as "file", l."span" as "span" from "defines" as l where l."kind" = "trait" and glob_any(l."name", "*Env");
+let envs = select * from envs-all where name != "Env";
+let misplaced-rows = select * from envs where not glob_any(file, "{**/use_case.rs,use_case.rs,**/service.rs,service.rs,**/adapter.rs,adapter.rs}");
+let misplaced-projected = project(from=misplaced-rows, columns=["file", "span", "name"]);
+let misplaced = extend(from=misplaced-projected, values={"problem": "is declared outside `adapter.rs`, `use_case.rs` or `service.rs`: an environment sits in the file of the struct it parameterises"});
+let placed = select * from envs where glob_any(file, "{**/use_case.rs,use_case.rs,**/service.rs,service.rs,**/adapter.rs,adapter.rs}");
+let per-file = group-count(from=placed, keys=["file"], count="envs", distinct="id");
+let crowded-files = select * from per-file where envs > 1;
+let crowded-rows = select l."file" as "file", l."span" as "span", l."name" as "name" from placed as l join crowded-files as r on l."file" = r."file";
+let crowded = extend(from=crowded-rows, values={"problem": "is one of several environments in this file: a struct has one, beside it"});
+let findings-a = union(left=misplaced, right=crowded);
+let stems = replace(from=placed, text="name", pattern="Env$", replacement="", output="stem");
+let structs = select l."id" as "struct", l."name" as "sname", l."file" as "file" from "defines" as l where l."kind" = "struct";
+let owners-by-file = select l."id" as "id", l."name" as "name", l."file" as "file", l."span" as "span", l."stem" as "stem", r."struct" as "struct", r."sname" as "sname" from stems as l join structs as r on l."file" = r."file";
+let owners = select * from owners-by-file where (glob_any(file, "{service.rs,**/service.rs}") and sname = concat(stem, "Service")) or (glob_any(file, "{use_case.rs,**/use_case.rs}") and sname = concat(stem, "UseCaseImpl")) or (glob_any(file, "{adapter.rs,**/adapter.rs}") and sname = concat(stem, "Adapter"));
+let owned-ids = project(from=owners, columns=["id"]);
+let orphan-rows = antijoin(left=placed, right=owned-ids, left-on=["id"], right-on=["id"]);
+let orphan-projected = project(from=orphan-rows, columns=["file", "span", "name"]);
+let orphans = extend(from=orphan-projected, values={"problem": "names no struct of this file: `<Stem>Env` is the environment of `<Stem>Service`, `<Stem>Adapter` or `<Stem>UseCaseImpl` beside it"});
+let findings-b = union(left=findings-a, right=orphans);
+let supertraits = select l."declaration" as "id", l."target" as "target" from "inherits" as l;
+let sends = select * from supertraits where glob_any(target, "{Send,*::Send}");
+let syncs = select * from supertraits where glob_any(target, "{Sync,*::Sync}");
+let send-ids = project(from=sends, columns=["id"]);
+let sync-ids = project(from=syncs, columns=["id"]);
+let unsent = antijoin(left=placed, right=send-ids, left-on=["id"], right-on=["id"]);
+let unsynced = antijoin(left=placed, right=sync-ids, left-on=["id"], right-on=["id"]);
+let unbounded-rows = union(left=unsent, right=unsynced);
+let unbounded-projected = project(from=unbounded-rows, columns=["file", "span", "name"]);
+let unbounded = extend(from=unbounded-projected, values={"problem": "is not bounded by `Send + Sync`: the environment is shared by every worker"});
+let findings-c = union(left=findings-b, right=unbounded);
+let env-list-edges = select l."id" as "env", l."file" as "file", l."span" as "span", l."name" as "name", r."child" as "child" from envs-all as l join "syntax-child" as r on l."id" = r."parent";
+let item-lists = select * from tree-nodes where kind = "assoc-item-list";
+let env-lists = select l."env" as "env", l."file" as "file", l."span" as "span", l."name" as "name", r."id" as "list" from env-list-edges as l join item-lists as r on l."child" = r."id";
+let env-item-edges = select l.env as env, l."file" as "file", l."span" as "span", l."name" as "name", r."child" as "child" from env-lists as l join "syntax-child" as r on l."list" = r."parent";
+let members = select l.env as env, r.id as member from env-item-edges as l join tree-nodes as r on l.child = r.id where r.kind = "type-alias";
+let member-counts = group-count(from=members, keys=["env"], count="members", distinct="member");
+let over-limit = select l.file as file, l.span as span, l.name as name from envs-all as l join member-counts as r on l.id = r.env where r.members > $max-env-members;
+let oversized = extend(from=over-limit, values={"problem": "has too many associated types. Split the God service into smaller cohesive services with 3–5 ports each"});
+let capped = union(left=findings-c, right=oversized);
+let behaviour-nodes = select * from tree-nodes where glob_any(kind, "{fn,const,macro-call}");
+let behaviour-rows = select l."file" as "file", r."span" as "span", l."name" as "name" from env-item-edges as l join behaviour-nodes as r on l."child" = r."id";
+let behaviour = extend(from=behaviour-rows, values={"problem": "holds a method, a const or a macro: an environment names its collaborators as associated types only"});
+let findings-d = union(left=capped, right=behaviour);
+let generic-lists = select * from tree-nodes where kind = "generic-param-list";
+let type-param-nodes = select * from tree-nodes where kind = "type-param";
+let lists = select l.parent as owner, r.id as list from "syntax-child" as l join generic-lists as r on l.child = r.id;
+let param-edges = select l.owner as owner, r.child as child from lists as l join "syntax-child" as r on l.list = r.parent;
+let type-params = select l.owner as owner, r.id as param from param-edges as l join type-param-nodes as r on l.child = r.id;
+let totals = group-count(from=type-params, keys=["owner"], count="params", distinct="param");
+let one-param = select owner from totals where params = 1;
+let miscounted-rows = antijoin(left=owners, right=one-param, left-on=["struct"], right-on=["owner"]);
+let miscounted-projected = project(from=miscounted-rows, columns=["file", "span", "name"]);
+let miscounted = extend(from=miscounted-projected, values={"problem": "parameterises a struct that does not take exactly one type parameter: the struct takes the environment and nothing else"});
+let owners-checked = union(left=findings-d, right=miscounted);
+
+let impls = select id, file, span, name from "defines" where kind = "implementation" and matches(name, " for ");
+let traits = replace(from=impls, text="name", pattern=" for .*$", replacement="", output="contract");
+let imports = select file, binding from "static-import" where ends_with(target, "Env");
+let renamed = select l.id as id, l.file as file, l.span as span, l.name as name from traits as l join imports as r on l.file = r.file and l.contract = r.binding;
+let direct = select id, file, span, name from traits where ends_with(contract, "Env");
+let witnesses = union(left=direct, right=renamed);
+let wide-headers = select l.file as file, l.span as span, l.name as name from witnesses as l join totals as r on l.id = r.owner where r.params > 2;
+let generic = extend(from=wide-headers, values={"problem": "declares more than two type parameters on the environment impl. Bind collaborators in a ProdKit or TestKit"});
+
+let aliases = select id, file, span, name from "defines" where kind = "type-alias";
+let impl-types = select r.child as id, l.id as witness from witnesses as l join "syntax-child" as r on l.id = r.parent where r.field = "self-ty";
+let alias-types = select r.child as id, l.id as witness from aliases as l join "syntax-child" as r on l.id = r.parent where r.field = "ty";
+let target-types = union(left=impl-types, right=alias-types);
+let path-types = select id from tree-nodes where kind = "path-type";
+let root-paths = select l.witness as witness, r.id as ty from target-types as l join path-types as r on l.id = r.id;
+let descendants = axis(from=target-types, relation="syntax-child", direction=descendant, domain=path-types);
+let inner-paths = select witness, related as ty from descendants;
+let target-paths = union(left=root-paths, right=inner-paths);
+let paths = select l.witness as witness, l.ty as ty, r.child as path from target-paths as l join "syntax-child" as r on l.ty = r.parent where r.field = "path";
+let segments = select l.witness as witness, l.ty as ty, r.child as segment from paths as l join "syntax-child" as r on l.path = r.parent where r.field = "segment";
+let refs = select l.witness as witness, l.ty as ty, r.child as ref from segments as l join "syntax-child" as r on l.segment = r.parent where r.field = "name-ref";
+let tokens = select l.witness as witness, l.ty as ty, r.child as token from refs as l join "syntax-child" as r on l.ref = r.parent;
+let named-types = select l.witness as witness, l.ty as ty, r.file as file, r.text as target from tokens as l join "syntax-tree" as r on l.token = r.id where r.kind = "ident";
+let targets = select witness, file, target from named-types;
+let imported = select l.witness as witness, l.file as file, r.target as path from targets as l join "static-import" as r on l.file = r.file and l.target = r.binding;
+let original = replace(from=imported, text="path", pattern="^.*::", replacement="", output="target");
+let imported-names = project(from=original, columns=["witness", "file", "target"]);
+let names = union(left=targets, right=imported-names);
+let roots = replace(from=names, text="file", pattern="(^|/)src/.*$", replacement="", output="root");
+let declarations = select id, name, file, span from "defines" where glob_any(kind, "{struct,enum,type-alias}");
+let scoped = replace(from=declarations, text="file", pattern="(^|/)src/.*$", replacement="", output="root");
+let links = select l.witness as src, r.id as dst from roots as l join scoped as r on l.root = r.root and l.target = r.name;
+let reachable = closure(edges=links, source="src", destination="dst");
+let selected = select r.dst as id from witnesses as l join reachable as r on l.id = r.src;
+let selected-aliases = select l.id as id, l.file as file, l.span as span, l.name as name from aliases as l join selected as r on l.id = r.id;
+let sites = union(left=witnesses, right=selected-aliases);
+let checked-types = select l.id as id, l.witness as witness from target-types as l join sites as r on l.witness = r.id;
+
+let tuples = select id from tree-nodes where kind = "tuple-type";
+let arguments = select id from tree-nodes where kind = "generic-arg-list";
+let tuple-roots = select l.witness as witness from checked-types as l join tuples as r on l.id = r.id;
+let nested-tuples = axis(from=checked-types, relation="syntax-child", direction=descendant, domain=tuples);
+let tuple-targets = project(from=nested-tuples, columns=["witness"]);
+let target-args = axis(from=checked-types, relation="syntax-child", direction=descendant, domain=arguments);
+let arg-counts = group-count(from=target-args, keys=["witness"], count="lists", distinct="related");
+let nested-generics = select witness from arg-counts where lists > 1;
+let tuple-ids = union(left=tuple-roots, right=tuple-targets);
+let packed-ids = union(left=tuple-ids, right=nested-generics);
+let packed = select l.file as file, l.span as span, l.name as name from sites as l join packed-ids as r on l.id = r.witness;
+let bundles = extend(from=packed, values={"problem": "packs a tuple or nested generic into an environment witness. Use a flat ProdKit or TestKit"});
+
+let wide = select owner from totals where params > 2;
+let wide-decls = select l.id as id from selected as l join wide as r on l.id = r.owner;
+let unpacked-wide = antijoin(left=wide-decls, right=packed-ids, left-on=["id"], right-on=["witness"]);
+let offenders = select l.file as file, l.span as span, l.name as name from declarations as l join unpacked-wide as r on l.id = r.id;
+let bloated = extend(from=offenders, values={"problem": "implements an environment with more than two type parameters. Bind concrete collaborators in a ProdKit or TestKit instead"});
+
+let argument-edges = select l.witness as witness, l.related as list, r.child as arg from target-args as l join "syntax-child" as r on l.related = r.parent;
+let parsed-args = select l.witness as witness, l.list as list, l.arg as arg from argument-edges as l join tree-nodes as r on l.arg = r.id where r.kind = "type-arg";
+let const-params = select l.owner as witness, r.name as name from param-edges as l join "defines" as r on l.child = r.id where r.refinement = "const-parameter";
+let arg-names = select l.parent as arg, r.witness as witness, r.target as name from "syntax-child" as l join named-types as r on l.child = r.ty;
+let const-args = select l.arg as arg from arg-names as l join const-params as r on l.witness = r.witness and l.name = r.name;
+let type-args = antijoin(left=parsed-args, right=const-args, left-on=["arg"], right-on=["arg"]);
+let widths = group-count(from=type-args, keys=["witness", "list"], count="width", distinct="arg");
+let wide-targets = select witness from widths where width > 2;
+let wide-owners = select owner as witness from wide;
+let wide-links = select l.src as witness from links as l join wide-decls as r on l.dst = r.id;
+let reported = union(left=wide-owners, right=wide-links);
+let excess = antijoin(left=wide-targets, right=reported, left-on=["witness"], right-on=["witness"]);
+let excessive = select l.file as file, l.span as span, l.name as name from sites as l join excess as r on l.id = r.witness;
+let arguments-checked = extend(from=excessive, values={"problem": "uses more than two type arguments in an environment witness. Use a flat ProdKit or TestKit"});
+let declarations-checked = union(left=owners-checked, right=bloated);
+let implementations-checked = union(left=generic, right=bundles);
+let witnesses-checked = union(left=implementations-checked, right=arguments-checked);
+let findings = union(left=declarations-checked, right=witnesses-checked);
+emit findings subject "file" key("span", "problem");
+'''
+
+[params]
+max-env-members = { type = "integer", description = "Maximum associated types per environment trait." }
+
+[diagnostic]
+primary = "span"
+message = "`{name}` {problem}"
+help = "Declare the environment in the file of the struct it parameterises, named `<Stem>Env` for `<Stem>Service` (a concept's `service.rs`), `<Stem>Adapter` (an adapter's `adapter.rs`) or `<Stem>UseCaseImpl` (a use case's `use_case.rs`), as `pub trait <Stem>Env: Send + Sync { type <Collaborator>: <Interface>; .. }`, and give the struct the one parameter `E: <Stem>Env`; move a method or a const to a service or a port, and a second environment to the struct it belongs to. An ignore is never the fix."
+
+[given]
+params = { max-env-members = 6 }
+include = ['src/**/*.rs']
+
+[[scenarios]]
+id = 'service-environment'
+scenario = "A concept's service beside its environment."
+given.files.'src/load/service.rs' = '''
+pub struct LoadService<E> {
+    env: E,
+}
+
+pub trait LoadEnv: Send + Sync {
+    type Parse: Parse;
+    type Lower: Lower + Send;
+}
+
+impl<E: LoadEnv> Load for LoadService<E> {
+    fn load(&self) -> usize {
+        0
+    }
+}
+
+impl<E> core::fmt::Debug for LoadService<E> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("LoadService")
+    }
+}
+'''
+
+[[scenarios]]
+id = 'use-case-environment'
+scenario = "A use case's implementation beside its environment, declared first, with paths to its bounds."
+given.files.'src/inbound/use_cases/scan/use_case.rs' = '''
+pub trait ScanEnv: core::marker::Send + core::marker::Sync {
+    type Stores: StoreFactory + Send;
+    type Run: Run<<Self::Stores as StoreFactory>::Store> + Send + Sync;
+}
+
+pub struct ScanUseCaseImpl<'a, E> {
+    env: &'a E,
+}
+
+impl<'a, E: ScanEnv> ScanUseCase for ScanUseCaseImpl<'a, E> {
+    fn scan(&self) {}
+}
+'''
+
+[[scenarios]]
+id = 'environment-in-types'
+scenario = 'The environment in the concept types.rs.'
+given.files.'src/load/types.rs' = '''
+pub trait LoadEnv: Send + Sync {
+    type Parse: Parse;
+}
+'''
+then.findings = [
+  { path = 'src/load/types.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'two-environments'
+scenario = 'Two environments in one use_case.rs.'
+given.files.'src/inbound/use_cases/lint/use_case.rs' = '''
+pub struct LintUseCaseImpl<E> {
+    env: E,
+}
+
+pub trait LintEnv: Send + Sync {
+    type Scan: ScanUseCase;
+}
+
+pub trait CacheEnv: Send + Sync {
+    type Cache: CachePort;
+}
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/lint/use_case.rs', line = 5 },
+  { path = 'src/inbound/use_cases/lint/use_case.rs', line = 9 },
+  { path = 'src/inbound/use_cases/lint/use_case.rs', line = 9 },
+]
+
+[[scenarios]]
+id = 'environment-with-a-method'
+scenario = 'The environment declares a method and a const.'
+given.files.'src/load/service.rs' = '''
+pub struct LoadService<E> {
+    env: E,
+}
+
+pub trait LoadEnv: Send + Sync {
+    type Parse: Parse;
+    const LIMIT: usize;
+    fn parse(&self) -> Self::Parse;
+}
+'''
+then.findings = [
+  { path = 'src/load/service.rs', line = 7 },
+  { path = 'src/load/service.rs', line = 8 },
+]
+
+[[scenarios]]
+id = 'environment-not-shared'
+scenario = 'The environment lacks Sync.'
+given.files.'src/load/service.rs' = '''
+pub struct LoadService<E> {
+    env: E,
+}
+
+pub trait LoadEnv: Send {
+    type Parse: Parse;
+}
+'''
+then.findings = [
+  { path = 'src/load/service.rs', line = 5 },
+]
+
+[[scenarios]]
+id = 'environment-misnamed'
+scenario = 'The environment is not named for the struct beside it.'
+given.files.'src/load/service.rs' = '''
+pub struct LoadService<E> {
+    env: E,
+}
+
+pub trait LoadingEnv: Send + Sync {
+    type Parse: Parse;
+}
+'''
+then.findings = [
+  { path = 'src/load/service.rs', line = 5 },
+]
+
+[[scenarios]]
+id = 'struct-with-a-second-parameter'
+scenario = 'The struct takes a second type parameter beside its environment.'
+given.files.'src/load/service.rs' = '''
+pub struct LoadService<E, X> {
+    env: E,
+    extra: X,
+}
+
+pub trait LoadEnv: Send + Sync {
+    type Parse: Parse;
+}
+'''
+then.findings = [
+  { path = 'src/load/service.rs', line = 6 },
+]
+
+[[scenarios]]
+id = "adapter-and-kits"
+scenario = "An adapter takes one environment. Concrete and bounded generic witnesses are small."
+given.files.'src/cache/adapter.rs' = '''
+trait CacheEnv: Send + Sync { type Storage; }
+struct CacheAdapter<E: CacheEnv>(E::Storage);
+'''
+given.files.'src/factory.rs' = '''
+struct ProdKit;
+impl CacheEnv for ProdKit { type Storage = Store; }
+struct TestKit<'a, A, B, const N: usize>(&'a A, [B; N]);
+impl<'a, A, B, const N: usize> CacheEnv for TestKit<'a, A, B, N> { type Storage = A; }
+'''
+
+[[scenarios]]
+id = "phantom-witness"
+scenario = "An implementation with no type parameters can still select a wide generic witness."
+given.files.'src/factory.rs' = '''
+struct QueryPorts<P, H, F, D, B, I>(PhantomData<(P, H, F, D, B, I)>);
+impl super::use_case::QueryEnv for QueryPorts<A, B, C, D, E, F> {}
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "split-and-aliased"
+scenario = "The impl and declaration can live in separate modules and the environment can be renamed."
+given.files.'src/types.rs' = 'struct Bundle<A, B, C>(A, B, C);'
+given.files.'src/factory.rs' = '''
+use crate::scan::ScanEnv as Environment;
+impl<A, B, C> Environment for crate::types::Bundle<A, B, C> {}
+'''
+then.findings = [{ path = "src/types.rs", line = 1 }, { path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "ordinary-impl"
+scenario = "An unrelated trait does not make the struct a witness."
+given.files.'src/types.rs' = 'struct Bag<A, B, C>(A, B, C); impl<A, B, C> Display for Bag<A, B, C> {}'
+
+[[scenarios]]
+id = "renamed-witness"
+scenario = "An imported witness still carries its original parameters."
+given.files.'src/kit/types.rs' = 'struct Wide<A, B, C>(A, B, C);'
+given.files.'src/factory.rs' = '''
+use crate::kit::types::Wide as Local;
+impl<A, B, C> PipelineEnv for Local<A, B, C> {}
+'''
+then.findings = [{ path = "src/kit/types.rs", line = 1 }, { path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "separate-crates"
+scenario = "An identically named struct in a different crate is independent."
+given.include = ["**/src/**/*.rs"]
+given.files.'one/src/factory.rs' = 'struct Kit; impl ScanEnv for Kit {}'
+given.files.'two/src/types.rs' = 'struct Kit<A, B, C>(A, B, C);'
+
+[[scenarios]]
+id = "six-ports"
+scenario = "The cap includes six associated types and counts each generic associated type once."
+given.files.'src/query/service.rs' = '''
+struct QueryService<E>(E);
+trait QueryEnv: Send + Sync { type A; type B; type C; type D; type E; type F<T>; }
+'''
+
+[[scenarios]]
+id = "god-environment"
+scenario = "A seventh port requires splitting the service."
+given.files.'src/query/service.rs' = '''
+struct QueryService<E>(E);
+trait QueryEnv: Send + Sync { type A; type B; type C; type D; type E; type F; type G; }
+'''
+then.findings = [{ path = "src/query/service.rs", line = 2 }]
+
+[[scenarios]]
+id = "smaller-cap"
+scenario = "The placement can choose a tighter limit."
+given.params = { max-env-members = 1 }
+given.files.'src/query/service.rs' = '''
+struct QueryService<E>(E);
+trait QueryEnv: Send + Sync { type Reader; type Writer; }
+'''
+then.findings = [{ path = "src/query/service.rs", line = 2 }]
+
+[[scenarios]]
+id = "packed-witnesses"
+scenario = "Tuple and nested targets are rejected independently of the implementation parameter count."
+given.files.'src/factory.rs' = '''
+struct Wrap<T>(T);
+struct Pair<A, B>(A, B);
+impl QueryEnv for Wrap<(A, B, C)> {}
+impl QueryEnv for Pair<Pair<A, B>, C> {}
+impl<A, B, C> QueryEnv for (A, B, C) {}
+'''
+then.findings = [
+  { path = "src/factory.rs", line = 3 },
+  { path = "src/factory.rs", line = 4 },
+  { path = "src/factory.rs", line = 5 },
+  { path = "src/factory.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "wide-headers"
+scenario = "Count the impl's own type parameters even for imported targets behind references and aliases."
+given.files.'src/factory.rs' = '''
+impl<A, B, C> QueryEnv for &Wide<A, B, C> {}
+type Alias<A, B, C> = Wrap<(A, B, C)>;
+impl<A, B, C> QueryEnv for Alias<A, B, C> {}
+impl<A, B, C> QueryEnv for Wrap<(A, B, C)> {}
+impl<A, B, C> QueryEnv for Pair<Pair<A, B>, C> {}
+'''
+then.findings = [
+  { path = "src/factory.rs", line = 1 },
+  { path = "src/factory.rs", line = 2 },
+  { path = "src/factory.rs", line = 3 },
+  { path = "src/factory.rs", line = 4 },
+  { path = "src/factory.rs", line = 4 },
+  { path = "src/factory.rs", line = 5 },
+  { path = "src/factory.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "wide-declarations"
+scenario = "Concrete selections still expose wide enums and PhantomData witnesses."
+given.files.'src/factory.rs' = '''
+enum QueryPorts<A, B, C> { All(A, B, C) }
+impl QueryEnv for QueryPorts<X, Y, Z> {}
+struct BoundPipelineEnv<A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z>(PhantomData<(A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z)>);
+impl PipelineEnv for BoundPipelineEnv<A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z> {}
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }, { path = "src/factory.rs", line = 3 }]
+
+[[scenarios]]
+id = "target-only"
+scenario = "Nested bounds and associated type definitions are outside the witness target."
+given.files.'src/factory.rs' = '''
+impl<A: Into<Vec<(X, Y)>>, B> QueryEnv for Kit<A, B> { type Rows = Vec<(A, B)>; }
+'''
+
+[[scenarios]]
+id = "packed-alias"
+scenario = "A concrete alias can hide a tuple inside the witness."
+given.files.'src/factory.rs' = '''
+struct Wrap<T>(T);
+type Alias = Wrap<(u8, u16, u32)>;
+impl QueryEnv for Alias {}
+'''
+then.findings = [{ path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "wide-alias"
+scenario = "Follow imported aliases to the concrete arguments in their definitions."
+given.files.'src/types.rs' = '''
+type Alias = Wide<A, B, C>;
+type Kit = Alias;
+'''
+given.files.'src/factory.rs' = '''
+use crate::types::Kit as Local;
+impl QueryEnv for Local {}
+'''
+then.findings = [{ path = "src/types.rs", line = 1 }]
+
+[[scenarios]]
+id = "external-witness"
+scenario = "Count arguments even when the witness declaration is external."
+given.files.'src/factory.rs' = '''
+impl QueryEnv for std::collections::HashMap<u8, u16, std::hash::RandomState> {}
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrapped-targets"
+scenario = "References, arrays and slices preserve the width of a witness."
+given.files.'src/factory.rs' = '''
+impl QueryEnv for &&Wide<X, Y, Z> {}
+impl QueryEnv for [Wide<X, Y, Z>; 1] {}
+impl QueryEnv for [Wide<X, Y, Z>] {}
+'''
+then.findings = [
+  { path = "src/factory.rs", line = 1 },
+  { path = "src/factory.rs", line = 2 },
+  { path = "src/factory.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "wrapped-declarations"
+scenario = "Find the final type name behind wrappers even when defaults hide the third argument."
+given.files.'src/types.rs' = '''
+struct Wide<A, B, C = u8>(A, B, C);
+struct ArrayKit<A, B, C = u8>(A, B, C);
+struct SliceKit<A, B, C = u8>(A, B, C);
+'''
+given.files.'src/factory.rs' = '''
+impl QueryEnv for &&crate::types::Wide<X, Y> {}
+impl QueryEnv for [ArrayKit<X, Y>; 1] {}
+impl QueryEnv for [SliceKit<X, Y>] {}
+'''
+then.findings = [
+  { path = "src/types.rs", line = 1 },
+  { path = "src/types.rs", line = 2 },
+  { path = "src/types.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "flat-alias"
+scenario = "A flat alias remains valid even beside unrelated packed types."
+given.files.'src/factory.rs' = '''
+type Alias = Pair<u8, u16>;
+type Other = Wrap<(u8, u16, u32)>;
+impl QueryEnv for Alias {}
+'''

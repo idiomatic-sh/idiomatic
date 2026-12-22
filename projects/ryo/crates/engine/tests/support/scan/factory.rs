@@ -44,20 +44,20 @@ use ryo_table::table::types::{Count, RowCount};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::iter::Empty;
-/// Static host-table double returning no extra caller-hosted tables.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct DemoHost;
+/// Host that declares a table but refuses its contents.
+#[derive(Clone)]
+pub(crate) struct DemoHost(pub Shape);
 
 impl HostTablesServicePort for DemoHost {
     fn shapes(&self) -> &[Shape] {
-        &[]
+        std::slice::from_ref(&self.0)
     }
     fn columns(
         &self,
         _: HostedNumber,
     ) -> Result<impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'_>>>, FileRefusal>
     {
-        Ok(std::iter::empty::<Empty<HostValue<'_>>>())
+        Err::<Empty<Empty<HostValue<'_>>>, _>(FileRefusal::IncompleteFill)
     }
 }
 

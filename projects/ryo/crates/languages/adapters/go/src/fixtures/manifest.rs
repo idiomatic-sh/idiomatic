@@ -50,9 +50,9 @@ use ryo_language::connection::concepts::manifest_item::interface::ManifestItemSe
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::Recognition;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
@@ -324,6 +324,7 @@ where
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Unwanted,
+        fills: FillDemand::Unwanted,
     };
     let result = W::UseCase::from((walker, tree, &mut scratch, &mut capture)).walk(request);
     match result {

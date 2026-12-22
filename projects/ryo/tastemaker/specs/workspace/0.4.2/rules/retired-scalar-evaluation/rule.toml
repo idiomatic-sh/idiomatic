@@ -1,0 +1,133 @@
+description = "Keep the retired scalar interpreter and projection escape path out of Ryo."
+why = "Row and file expressions must run through the same register machine to preserve short-circuiting, fault order and worker cache semantics."
+
+query = '''
+let retired = select file, span, name from "defines" where name = "ScalarEvaluationService";
+let projections = select id from "defines" where name = "FlatProjection";
+let lists = select r.child as id from projections as l join "syntax-child" as r on l.id = r.parent;
+let members = select r.child as id from lists as l join "syntax-child" as r on l.id = r.parent;
+let variants = select id from "syntax-tree" where kind = "variant";
+let owned = select l.id as id from variants as l join members as r on l.id = r.id;
+let escapes = select r.file as file, r.span as span, r.name as name from owned as l join "defines" as r on l.id = r.id where r.name = "Fallback";
+let operator-nodes = select id, kind, text, file, span from "syntax-tree" where glob_any(file, "crates/kernel/operators/src/**/*.rs");
+let names = select id, text as name, file, span from operator-nodes where (kind = "ident" and glob_any(text, "{Scalar,Fn,FnMut,FnOnce}")) or kind = "fn-kw";
+let refs = select l.name as name, l.file as file, l.span as span, r.parent as id from names as l join "syntax-child" as r on l.id = r.child;
+let segments = select l.name as name, l.file as file, l.span as span, r.parent as id from refs as l join "syntax-child" as r on l.id = r.child;
+let scalars = select id from segments where name = "Scalar";
+let paths = select r.parent as id from scalars as l join "syntax-child" as r on l.id = r.child;
+let types = select r.parent as id from paths as l join "syntax-child" as r on l.id = r.child;
+let scalar-types = select l.id as id from types as l join operator-nodes as r on l.id = r.id where r.kind = "path-type";
+
+let fields = select id from operator-nodes where glob_any(kind, "{tuple-field,record-field}") and glob_any(file, "crates/kernel/operators/src/**/flat_eval/**/*.rs");
+let payloads = axis(from=scalar-types, relation="syntax-child", direction=nearest-ancestor, domain=fields);
+let carrying = select related as id from payloads;
+let owners = axis(from=carrying, relation="syntax-child", direction=nearest-ancestor, domain=variants);
+let projections-with-scalars = select r.file as file, r.span as span, r.name as name from owners as l join "defines" as r on l.related = r.id;
+
+let traits = select * from segments where glob_any(name, "{Fn,FnMut,FnOnce}");
+let pointers = select l.name as name, l.file as file, l.span as span, l.id as id from refs as l join operator-nodes as r on l.id = r.id where l.name = "fn" and r.kind = "fn-ptr-type";
+let functions = union(left=traits, right=pointers);
+let arguments = select l.file as file, l.span as span, l.name as name, r.child as id from functions as l join "syntax-child" as r on l.id = r.parent;
+let lists-of-args = select l.file as file, l.span as span, l.name as name, l.id as id from arguments as l join operator-nodes as r on l.id = r.id where glob_any(r.kind, "{parenthesized-arg-list,param-list}");
+let args = select l.file as file, l.span as span, l.name as name, r.child as id from lists-of-args as l join "syntax-child" as r on l.id = r.parent;
+let references = select r.parent as id from scalar-types as l join "syntax-child" as r on l.id = r.child;
+let borrowed = select l.id as id from references as l join operator-nodes as r on l.id = r.id where r.kind = "ref-type";
+let borrowed-args = select r.parent as id from borrowed as l join "syntax-child" as r on l.id = r.child;
+let callbacks = select l.file as file, l.span as span, l.name as name from args as l join borrowed-args as r on l.id = r.id;
+let declarations = union(left=retired, right=escapes);
+let bypasses = union(left=projections-with-scalars, right=callbacks);
+let found = union(left=declarations, right=bypasses);
+emit found subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "The scalar evaluation path through `{name}` bypasses the register machine."
+help = "Lower this expression to ScalarProgram and execute it through RegisterMachineServicePort."
+
+[given]
+include = ["crates/**/*.rs"]
+
+[[scenarios]]
+id = "retired-service"
+scenario = "Reject the evaluator even in a different component."
+given.files."crates/engine/src/lib.rs" = "pub struct ScalarEvaluationService<T>(T);"
+then.findings = [{ path = "crates/engine/src/lib.rs", line = 1 }]
+
+[[scenarios]]
+id = "projection-callback"
+scenario = "Reject a projection variant carrying an unevaluated expression."
+given.files."crates/kernel/operators/src/schema.rs" = """
+pub enum FlatProjection<'a> {
+    Word(u64),
+    Fallback(&'a Scalar),
+}
+"""
+then.findings = [{ path = "crates/kernel/operators/src/schema.rs", line = 3 }]
+
+[[scenarios]]
+id = "renamed-projection"
+scenario = "Reject borrowed, owned and wrapped scalar payloads even after renaming the enum."
+given.files."crates/kernel/operators/src/kernels/concepts/flat_eval/schema.rs" = """
+enum FlatProjection<'a> {
+    Expr(&'a Scalar),
+}
+enum Other {
+    Owned(Scalar),
+    Deferred { value: Box<crate::compare::types::Scalar> },
+}
+"""
+then.findings = [
+  { path = "crates/kernel/operators/src/kernels/concepts/flat_eval/schema.rs", line = 2 },
+  { path = "crates/kernel/operators/src/kernels/concepts/flat_eval/schema.rs", line = 5 },
+  { path = "crates/kernel/operators/src/kernels/concepts/flat_eval/schema.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "scalar-callbacks"
+scenario = "Reject callbacks accepting a scalar anywhere in operator sources."
+given.files."crates/kernel/operators/src/compare/service.rs" = """
+fn eval(f: impl Fn(&Scalar) -> bool) {}
+fn apply<F: for<'a> FnMut(&'a crate::compare::types::Scalar, usize)>(f: F) {}
+"""
+then.findings = [
+  { path = "crates/kernel/operators/src/compare/service.rs", line = 1 },
+  { path = "crates/kernel/operators/src/compare/service.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "once-callback"
+scenario = "Reject a single-use scalar evaluator."
+given.files."crates/kernel/operators/src/compare/service.rs" = "fn eval(f: impl FnOnce(&Scalar) -> bool) {}"
+then.findings = [{ path = "crates/kernel/operators/src/compare/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "function-pointers"
+scenario = "Reject scalar inputs to bare function pointers, including named and qualified parameters."
+given.files."crates/kernel/operators/src/compare/service.rs" = """
+type Eval = fn(&Scalar) -> bool;
+struct Dispatch { eval: for<'a> fn(usize, term: &'a crate::compare::types::Scalar) }
+"""
+then.findings = [
+  { path = "crates/kernel/operators/src/compare/service.rs", line = 1 },
+  { path = "crates/kernel/operators/src/compare/service.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "other-domains"
+scenario = "Unrelated enum variants and documentation do not declare a scalar evaluator."
+given.files."crates/kernel/operators/src/lib.rs" = """
+/// Replaces ScalarEvaluationService.
+pub struct ScalarVmService;
+enum FlatProjection { Word(u64) }
+enum BandHandled { Fallback }
+enum Expression { Nested(Box<Scalar>) }
+"""
+given.files."crates/kernel/operators/src/kernels/concepts/flat_eval/schema.rs" = """
+enum Op { Scalar, Run(ScalarProgram) }
+struct Compiler<'a> { condition: &'a Scalar }
+fn execute(f: impl FnMut(&ScalarProgram)) {}
+fn compile(term: &Scalar) {}
+type Run = fn(&ScalarProgram) -> &'static Scalar;
+"""
+given.files."crates/engine/src/lib.rs" = "fn visit(f: impl Fn(&Scalar)) {}"

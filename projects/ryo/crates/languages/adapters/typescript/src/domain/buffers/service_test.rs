@@ -3,7 +3,7 @@ use super::interface::BuffersServicePort;
 use super::types::TypeScriptBuffers;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::file_view::types::{DecodedEntry, TokenOrdinal};
+
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Offset;
 use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort as _;
@@ -31,12 +31,7 @@ where
     let mut initial = TypeScriptBuffers::<Vec<u8>>::default();
     initial.script.0.resize(len, 1);
     initial.parser.projection.push(1);
-    initial.parser.walk.decoded.texts.0.push_str("literal");
-    initial.parser.walk.decoded.places.push(DecodedEntry {
-        token: TokenOrdinal(0),
-        start: Offset::from(0_u32),
-        end: Offset::from(7_u32),
-    });
+    initial.parser.walk.sibling_starts.push(Offset::from(1));
     let release: fn(&mut Vec<u8>) = Vec::clear;
     let mut worker = Q::Storage::from((policy, initial, release));
     worker.reset_after_file();
@@ -44,8 +39,7 @@ where
     state.script.0.is_empty()
         && state.script.0.capacity() <= 16384
         && state.parser.projection.is_empty()
-        && state.parser.walk.decoded.texts.0.is_empty()
-        && state.parser.walk.decoded.places.is_empty()
+        && state.parser.walk.sibling_starts.is_empty()
 }
 #[test]
 fn succeeds() {

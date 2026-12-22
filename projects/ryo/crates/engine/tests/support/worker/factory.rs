@@ -226,7 +226,7 @@ where
     I: Instruments,
     Fns: ScalarSelectionServicePort + Clone,
 {
-    let scalar = ops::compare::concepts::scalar_evaluation::factory::new(kit.clone(), items);
+    let scalar = ops::compare::concepts::scalar_vm::factory::new(kit.clone(), items);
     ops::compare::concepts::evaluation_binding::factory::new(scalar, globs(kit), kit.clone())
 }
 

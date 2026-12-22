@@ -1,6 +1,6 @@
 //! Select sorted and pushed algorithms before readers are opened.
-use crate::compare::schema::ScalarCell;
-use crate::compare::types::Scalar;
+use crate::compare::concepts::scalar_vm::interface::RegisterMachineServicePort;
+
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
 use crate::kernels::concepts::band_paths::types::PairContext;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
@@ -32,7 +32,7 @@ pub trait BandPathBindingServicePort {
         'cols: 'read,
         'read: 'scan,
         S: TableRead + 'cols,
-        P: FlatCompilerServicePort<'read, S::Cursor<'cols>> + 'scan,
-        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+        P: FlatCompilerServicePort<'read> + 'scan,
+        E: RegisterMachineServicePort + 'scan,
         F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan;
 }

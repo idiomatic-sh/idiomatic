@@ -10,13 +10,17 @@ use crate::compare::types::PlanExpression;
 use crate::compare::types::RowComparison;
 use crate::compare::types::SourceAlias;
 use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
+use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::CountMark;
 use crate::operands::types::ProbeMark;
 use crate::operands::types::RowCondition;
 use crate::operands::types::SelectItem;
 use crate::operands::types::SelectSource;
 use crate::operands::types::SelectedColumns;
+use crate::operator_catalog::collections::operators::select::types::Candidates;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::PlanInput;
@@ -26,6 +30,8 @@ use crate::run::interface::RunServicePort;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::TextCarriage;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
+use crate::scalar_selection::service_test::Remap;
 use crate::stop_file::interface::StopFileServicePort as _;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::Store;
@@ -35,6 +41,7 @@ use crate::test_worker::Work;
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
@@ -85,6 +92,21 @@ fn prepared(
     impl InternServicePort + use<>,
     impl RunServicePort<Store> + use<>,
 > {
+    prepared_with(condition, kept, crate::scalar_selection::factory::new(Off))
+}
+
+fn prepared_with<F>(
+    condition: PlanExpression,
+    kept: &[&str],
+    functions: F,
+) -> Work<
+    impl TreeReadServicePort + use<F>,
+    impl InternServicePort + use<F>,
+    impl RunServicePort<Store> + use<F>,
+>
+where
+    F: ScalarSelectionServicePort + Clone + Send + Sync,
+{
     let fields = [
         ("id", CellKind::Node),
         ("kind", CellKind::Symbol),
@@ -125,14 +147,18 @@ fn prepared(
         form: TreeForm::Elements,
         columns: &[],
     };
-    test_worker::restore(
-        crate::run_factory::empty_tree(),
-        crate::kernel_fixture::symbols(Off),
-        &select,
-        [PlanInput::Tree(input)],
+    let tree = test_worker::empty_tree();
+    let prefix = test_worker::prefix(Off, &tree);
+    let symbols = crate::kernel_fixture::symbols(Off);
+    let dictionary = symbols.layer(&FrozenDictionary::default());
+    test_worker::with_evaluation(
+        (tree, symbols, prefix),
+        &[(&select, &[PlanInput::Tree(input)])],
         &[shape],
         vec![],
         Off,
+        dictionary,
+        test_worker::evaluation(functions, &Off),
     )
     .expect("valid Elements filter")
 }
@@ -183,6 +209,64 @@ fn ids(
         NodeTable::Empty => Vec::new(),
         NodeTable::Absent => panic!("Elements filter was not evaluated"),
     }
+}
+
+#[test]
+fn absent_kind_cannot_hide_an_earlier_dynamic_pattern_fault() {
+    check_pattern_order(
+        Function::Matches,
+        crate::scalar_selection::factory::new(Off),
+    );
+}
+
+#[test]
+fn remapped_pattern_fault_precedes_candidate_and_kind_pruning() {
+    check_pattern_order(
+        Function::StartsWith,
+        Remap(Function::StartsWith, Function::Matches),
+    );
+}
+
+fn check_pattern_order(
+    function: Function,
+    functions: impl ScalarSelectionServicePort + Clone + Send + Sync,
+) {
+    let pattern = PlanExpression::Call(FunctionCall {
+        function,
+        arguments: vec![column("text"), column("kind")],
+    });
+    let absent = compared("kind", Comparator::Equal, "absent");
+    let mut work = prepared_with(
+        both(pattern.clone(), absent.clone()),
+        &["id"],
+        functions.clone(),
+    );
+    let step = work.plan.as_ref()[work.node]
+        .binding
+        .as_ref()
+        .expect("bound selection");
+    let BoundOperation::Select(selection) = &step.0.data else {
+        panic!("expected a selection");
+    };
+    assert_eq!(selection.candidates, Candidates::All);
+    file(&mut work, &["", "file", "["], &[2]);
+    assert_eq!(
+        work.worker.file()(&mut work.input, &mut work.context).stopped(&work.plan, work.node),
+        StopAnswer::Proceed
+    );
+    assert!(matches!(
+        test_worker::execute(&mut work),
+        Err(OperatorFault::InvalidPattern(detail)) if detail.pattern.as_ref() == "["
+    ));
+
+    let mut guarded = prepared_with(both(absent, pattern), &["id"], functions);
+    file(&mut guarded, &["", "file", "["], &[2]);
+    assert_eq!(
+        guarded.worker.file()(&mut guarded.input, &mut guarded.context)
+            .stopped(&guarded.plan, guarded.node),
+        StopAnswer::Empty
+    );
+    assert_eq!(ids(&mut guarded), Vec::<u64>::new());
 }
 
 #[test]

@@ -8,7 +8,7 @@ use crate::subject::connection::concepts::fillers::interface::FillersServicePort
 use crate::subject::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
 use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
 use crate::subject::connection::types::{
-    FieldRequest, LanguageNaming, NoteRequest, VisitRequest, WalkRequest, WordRequest,
+    FieldRequest, FillDemand, LanguageNaming, NoteRequest, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::subject::walk::concepts::numbered::interface::NumberedServicePort as _;
 use crate::visit_fixture::Bound;
@@ -99,6 +99,7 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
             file: FileId::from(u32::try_from(idx + 1_usize).expect("file id fits u32")),
             source: ByteSlice::from(bytes),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         };
         crate::visit_fixture::visit(
             &mut reader,

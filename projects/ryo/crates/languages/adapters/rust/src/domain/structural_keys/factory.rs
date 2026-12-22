@@ -1,22 +1,17 @@
-//! Bind the structural index and syntax readers for one Rust worker.
+//! Bind Rust structural key readers.
 use super::interface::StructuralKeysServicePort;
 use super::service::StructuralKeysService;
+use crate::domain::rust_columns::interface::RustColumnsServicePort;
 use ryo_language::Instruments;
-use ryo_language::NameText;
-use ryo_language::Symbol;
-use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::shapes::interface::ShapesServicePort;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
-use ryo_language::author::types::ByteSlice;
+use ryo_language::author::concepts::keys::interface::KeysServicePort;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
 
-/// Use the same class policy for preparation and lookups.
+/// Bind column reads and local structural equality policies.
 pub(crate) fn new(
     instruments: impl Instruments,
-    elements: impl ElementReads + Send + Sync,
-    decoded: impl Decoded + Send + Sync,
-    intern: impl Fn(&mut Symbols, ByteSlice<'_>, NameText<'_>) -> Symbol + Send + Sync,
-    shapes: impl ShapesServicePort + Send + Sync,
+    elements: impl RustColumnsServicePort + Send + Sync,
+    words: impl SymbolTableServicePort + Send + Sync,
+    keys: impl KeysServicePort + Send + Sync,
 ) -> impl StructuralKeysServicePort + Send + Sync {
-    StructuralKeysService::new(elements, decoded, intern, shapes, instruments)
+    StructuralKeysService::new(elements, words, keys, instruments)
 }

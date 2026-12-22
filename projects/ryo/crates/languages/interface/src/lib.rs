@@ -90,7 +90,7 @@ pub use ryo_tree::tree_read::types::{
     ChildOrdinal, Diagnostic, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, DiagnosticRows,
     Element, ElementForm, EmbeddedMapping, EmbeddedRoot, EmbeddedSpans, EmbeddedText, ExpansionId,
     FieldCode, FileColumns, FileSummary, Flags, KindBits, PropertyId, PropertyText,
-    SyntaxAcceptance, TokenText, TreeImpact,
+    SyntaxAcceptance, TokenDemand, TokenProjection, TokenState, TokenText, TreeImpact,
 };
 pub use ryo_tree::tree_reports::interface::TreeReportsServicePort;
 pub use ryo_tree::trees::interface::TreesServicePort;

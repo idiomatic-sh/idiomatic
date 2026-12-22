@@ -2,17 +2,70 @@
 //! `SourcePath`, `ManifestName`, `ObservedEntries`, `FixedNames`, `CheckedNames`, etc.).
 
 use ryo_table::table::types::NameText;
+use std::borrow::Cow;
+use std::slice::Iter;
 use std::sync::Arc;
 
-/// A borrowed slice of source or note bytes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ByteSlice<'a>(&'a [u8]);
+/// Original bytes borrowed for the duration of a parser visit.
+type SourceBytes<'a> = &'a [u8];
+/// Contiguous UTF-8 within the original source.
+type SourceText<'a> = &'a str;
+/// Absolute byte index in a parser input.
+type SourceIndex = usize;
 
-impl<'a> From<&'a [u8]> for ByteSlice<'a> {
-    #[inline]
-    fn from(bytes: &'a [u8]) -> Self {
-        Self(bytes)
-    }
+/// A borrowed slice of source or note bytes.
+#[derive(Clone, Copy, Debug, Default, Eq)]
+pub struct ByteSlice<'a>(
+    pub(super) SourceBytes<'a>,
+    pub(super) Option<&'a ValidatedSource<'a>>,
+);
+
+/// Nonempty valid text following one or more malformed UTF-8 sequences.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourceRun<'a> {
+    /// Offset of the first valid byte.
+    pub start: SourceIndex,
+    /// Borrowed UTF-8 run.
+    pub text: SourceText<'a>,
+}
+
+/// Single validation of a parser input, preserving malformed bytes and the original BOM.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ValidatedSource<'a> {
+    /// Original input including invalid suffixes.
+    pub(super) bytes: SourceBytes<'a>,
+    /// Longest valid prefix, normally the entire file.
+    pub(super) prefix: SourceText<'a>,
+    /// Valid runs after the prefix, indexed by original byte offset.
+    pub(super) recovery: SourceRuns<'a>,
+    /// Widths in diagnostic order. All omitted trailing widths are one byte.
+    pub(super) widths: Cow<'a, [InvalidWidth]>,
+}
+
+/// Validation owns recovery ranges until the end of the visit.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SourceRuns<'a> {
+    /// First validation of a file.
+    Owned(Vec<SourceRun<'a>>),
+    /// A subsequent reader borrowing the same ranges.
+    Borrowed(&'a [SourceRun<'a>]),
+}
+
+/// A malformed UTF-8 sequence occupies at most three bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct InvalidWidth(pub(super) u8);
+
+/// One original byte range per UTF-8 diagnostic, including adjacent errors.
+#[derive(Debug)]
+pub struct InvalidSequences<'a> {
+    /// Next byte to inspect.
+    pub(super) at: SourceIndex,
+    /// End of input, including any invalid suffix.
+    pub(super) end: SourceIndex,
+    /// Remaining valid text to skip.
+    pub(super) runs: &'a [SourceRun<'a>],
+    /// Remaining explicit diagnostic widths.
+    pub(super) widths: Iter<'a, InvalidWidth>,
 }
 
 impl<'a> From<ByteSlice<'a>> for &'a [u8] {

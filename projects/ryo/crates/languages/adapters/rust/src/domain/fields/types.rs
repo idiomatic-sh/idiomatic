@@ -1,5 +1,5 @@
 //! Data for assigning grammar roles across a written file.
-use crate::domain::syntax::types::TokenBitWord;
+use crate::domain::labels::types::Following;
 use ryo_language::FileColumns;
 use ryo_language::Position;
 
@@ -9,6 +9,6 @@ pub(crate) struct WrittenFieldTree<'a> {
     pub(crate) tree: &'a FileColumns,
     /// Position of the element being classified.
     pub(crate) at: Position,
-    /// Bitset distinguishing token leaves from nodes (including `ERROR` nodes).
-    pub(crate) token_bits: &'a [TokenBitWord],
+    /// Relative position when the parent has a grammar separator.
+    pub(crate) separator: Option<Following>,
 }

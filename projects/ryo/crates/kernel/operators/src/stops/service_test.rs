@@ -1,7 +1,7 @@
 //! Compare file-decided stops with the actual prepared worker execution.
 use super::interface::StopsServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
+use crate::compare::concepts::scalar_vm::interface::ScalarVmServicePort as _;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::Comparator;
 use crate::compare::types::ExpressionColumn;
@@ -37,6 +37,8 @@ use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::Publication;
 use crate::run::types::TableHandle;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::stop_file::interface::StopFileServicePort as _;
 use crate::stops::concepts::sets::interface::SetsServicePort as _;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
@@ -784,7 +786,10 @@ fn selected_policy_evaluates_scalars_and_records_file_stops() {
 
 fn check<B>(
     service: &impl StopsServicePort<Store>,
-    evaluation: &impl EvaluationBindingServicePort,
+    evaluation: &(
+         impl EvaluationBindingServicePort
+         + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>
+     ),
     sets: &B,
     kit: &Recorder,
 ) where
@@ -807,17 +812,19 @@ fn check<B>(
     assert_eq!(service.prefix().has_matchers(&work.plan), Presence::Absent);
     let value = Scalar::Value(CellKind::Number, 7.into());
     assert_eq!(
-        evaluation.evaluation()(&mut work.context).evaluate_file(&value, 1.into()),
+        evaluation.evaluation()(&mut work.context).run_file(&value, 1.into()),
         Ok(ScalarCell(CellKind::Number, 7.into()))
     );
     work.input.fail_next_fill = true;
     let node = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(
-        B::Probe::from((sets.probe_policy(), work.worker.frame(), &work.input)).excludes_facts(
-            &work.plan,
-            node,
-            FactPredicate::Base
-        ),
+        B::Probe::from((
+            sets.probe_policy(),
+            evaluation.selected_functions(),
+            work.worker.frame(),
+            &work.input
+        ))
+        .excludes_facts(&work.plan, node, FactPredicate::Base),
         StopAnswer::Proceed
     );
     let mut probe = crate::file_loans::new(

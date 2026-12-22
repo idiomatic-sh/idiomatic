@@ -8,6 +8,7 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::RustScratch;
 use crate::domain::mention::interface::MentionServicePort;
 use crate::domain::model::interface::ModelServicePort;
+use crate::domain::syntax::types::LiteralDecoder;
 use crate::domain::syntax::types::OpaqueMacros;
 use crate::domain::syntax::types::ParserScratch;
 use crate::outbound::notes::interface::NotesOutboundPort;
@@ -15,8 +16,6 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutbound
 use crate::types::RustReaderInputs;
 use ryo_language::Instruments;
 use ryo_language::TreeLookupServicePort as TreeLookup;
-use ryo_language::author::concepts::builders::interface::BuildersServicePort as BuilderPolicy;
-use ryo_language::author::concepts::expansion_marks::interface::ExpansionMarksServicePort as ExpansionMarks;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use ryo_language::project::types::ExpansionRoles;
@@ -75,6 +74,10 @@ pub(crate) fn new<
     Index,
     Constructors,
     Policies,
+    Columns,
+    Spelling,
+    ColumnsFactory,
+    SpellingFactory,
 >(
     instruments: I,
     parts: WalkParts<TextRoles<Words, Lookup, Cells, (), (), Policies>, Constructors>,
@@ -98,50 +101,52 @@ where
         FactsFactory,
         ReadersFactory,
         Reset,
+        ColumnsFactory,
+        SpellingFactory,
     )>,
     ParserFactory: FnOnce(OpaqueMacros<'static>, I, Decoded) -> S,
     LanguageFactory: FnOnce(I) -> L,
     VocabularyFactory: FnOnce(I, Cells, Lookup, Fields, fn(&Fields) -> FieldNames) -> Y,
     FillsFactory: FnOnce(I, Items) -> H,
     CodecFactory: FnOnce(I) -> N,
-    ViewFactory: FnOnce(I, Words, Elements, Symbols) -> V,
+    ViewFactory: FnOnce(I, Words, Columns, Spelling) -> V,
     FieldsFactory: FnOnce(I, Labels) -> Fields,
     LabelsFactory: FnOnce(I) -> Labels,
-    ModelFactory: FnOnce(I, Shapes) -> D,
-    NavigationFactory: FnOnce(I, Elements, Names, Symbols) -> Navigation,
+    ModelFactory: FnOnce(I, Symbols, Index) -> D,
+    NavigationFactory: FnOnce(I, Columns, Spelling) -> Navigation,
     Navigation: Clone,
-    ScopesFactory: FnOnce(I, V, Elements, Cells, Navigation) -> ScopeReader,
-    MentionFactory: FnOnce(I, V, Elements, Cells, ScopeReader) -> M,
+    ScopesFactory: FnOnce(I, V, Columns, Cells, Navigation) -> ScopeReader,
+    MentionFactory: FnOnce(I, V, Columns, Cells, ScopeReader) -> M,
     RefinementsFactory: FnOnce(I) -> Refinements,
-    FactsFactory: FnOnce(I, Elements, Decoded) -> F,
+    FactsFactory: FnOnce(I, Columns) -> F,
     ReadersFactory: FnOnce(
         I,
         V,
         RustReaderInputs<
-            Elements,
+            Columns,
             Cells,
             ScopeReader,
             Decoded,
             Refinements,
-            Names,
-            Shapes,
+            Spelling,
+            Symbols,
             Navigation,
             Index,
             D,
         >,
     ) -> Items,
     Cells: Clone,
-    Elements: Clone,
     Symbols: Clone,
-    Names: Clone,
-    Shapes: Clone,
+    Columns: Clone,
+    Spelling: Clone,
+    Index: Clone,
+    ColumnsFactory: FnOnce(I, Lookup, LiteralDecoder) -> Columns,
+    SpellingFactory: FnOnce(I) -> Spelling,
     Decoded: Clone,
     ScopeReader: Clone,
     Policies:
         Into<ExpansionRoles<Elements, Decoded, Symbols, Names, Builders, Marks, Shapes, Index>>,
     Lookup: Clone + TreeLookup,
-    Builders: BuilderPolicy + Send + Sync + 'static,
-    Marks: ExpansionMarks + Send + Sync + 'static,
     V: Clone + FileViewServicePort + Send + Sync + 'static,
     D: Clone + ModelServicePort + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -152,7 +157,7 @@ where
     M: MentionServicePort + Send + Sync + 'static,
     S: AsRef<SourceWords> + RustSyntaxOutboundPort + SyntaxOutboundPort<I, Scratch = ParserScratch>,
     N: NotesOutboundPort + 'static,
-    Reset: Fn(I, RustScratch) -> Buffers + Send + Sync + 'static,
+    Reset: Fn(I, RustScratch, V, D) -> Buffers + Send + Sync + 'static,
     Buffers: BuffersServicePort,
 {
     let (
@@ -172,6 +177,8 @@ where
         facts,
         readers,
         reset,
+        columns,
+        spelling,
     ) = parts.constructors.into();
 
     let TextRoles {
@@ -182,17 +189,20 @@ where
         ..
     } = parts.roles;
     let ExpansionRoles {
-        elements,
         decoded,
         symbols,
-        names,
-        builders,
-        expansion_marks,
-        shapes,
         index,
+        ..
     } = relations.into();
     let kit = || instruments.clone();
-    let files = view(kit(), dictionaries, elements.clone(), symbols.clone());
+    let names = spelling(kit());
+    let syntax = parser(
+        OpaqueMacros(&crate::domain::syntax::constants::OPAQUE_MACROS),
+        kit(),
+        decoded.clone(),
+    );
+    let elements = columns(kit(), lookup.clone(), syntax.string_decoder());
+    let files = view(kit(), dictionaries, elements.clone(), names.clone());
     let fields = fields(kit(), labels(kit()));
     let vocabulary = vocabulary(
         kit(),
@@ -201,19 +211,14 @@ where
         fields.clone(),
         Fields::vocabulary,
     );
-    let model = model(kit(), shapes.clone());
-    let navigation = navigation(kit(), elements.clone(), names.clone(), symbols);
+    let model = model(kit(), symbols.clone(), index.clone());
+    let navigation = navigation(kit(), elements.clone(), names.clone());
     let scopes = scopes(
         kit(),
         files.clone(),
         elements.clone(),
         cells.clone(),
         navigation.clone(),
-    );
-    let syntax = parser(
-        OpaqueMacros(&crate::domain::syntax::constants::OPAQUE_MACROS),
-        kit(),
-        decoded.clone(),
     );
     let items = readers(
         kit(),
@@ -225,7 +230,7 @@ where
             decoded: decoded.clone(),
             refinements: refinements(kit()),
             names,
-            shapes,
+            shape_words: symbols,
             navigation,
             keys: index,
             model: model.clone(),
@@ -234,9 +239,6 @@ where
     let mentions = mention(kit(), files.clone(), elements.clone(), cells, scopes);
     WalkProviderService::new(
         WalkPorts {
-            lookup,
-            builders,
-            expansion_marks,
             files,
             model,
             mentions,
@@ -246,7 +248,7 @@ where
             language: language(kit()),
             source_words: *syntax.as_ref(),
             syntax,
-            facts: facts(kit(), elements, decoded),
+            facts: facts(kit(), elements),
             codec: codec(kit()),
             instruments,
         },

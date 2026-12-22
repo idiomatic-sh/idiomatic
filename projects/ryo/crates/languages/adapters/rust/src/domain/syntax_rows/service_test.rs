@@ -3,6 +3,7 @@ use super::interface::SyntaxRowsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::FileParts;
+use crate::domain::file_view::types::RustTree;
 use crate::domain::model::types::ReadIndexes;
 use crate::fixtures::contract::{Collect, QuietKit};
 use crate::outbound::syntax::fixtures::script;
@@ -13,7 +14,6 @@ use ryo_language::Relation;
 use ryo_language::RowsServicePort as _;
 use ryo_language::TextBytes;
 use ryo_language::TextId;
-use ryo_language::author::concepts::element_reads::types::Tree;
 use ryo_language::author::types::ByteSlice;
 use std::borrow::Cow;
 
@@ -42,8 +42,8 @@ fn check(service: &impl SyntaxRowsServicePort) {
     let empty = crate::scripted_tree!(SourceFile {});
     let (empty_elements, mut empty_symbols, empty_text) = script::table_of(&empty);
     let mut empty_file = FileParts {
-        tree: Tree {
-            elements: &empty_elements,
+        tree: RustTree {
+            elements: empty_elements.as_ref(),
             source: ByteSlice::from(empty_text.as_bytes()),
             file: FileId::from(0_u32),
         },
@@ -81,8 +81,8 @@ fn check(service: &impl SyntaxRowsServicePort) {
         );
         let (elements, mut symbols, text) = script::table_of(&piece);
         let mut file = FileParts {
-            tree: Tree {
-                elements: &elements,
+            tree: RustTree {
+                elements: elements.as_ref(),
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             },
@@ -119,7 +119,7 @@ fn check(service: &impl SyntaxRowsServicePort) {
         let end = u64::try_from(raw.len()).expect("comment size");
         assert_eq!(
             (id, file_id, span, flag),
-            (1, 0, end, u64::from(doc)),
+            (2, 0, end, u64::from(doc)),
             "{raw}"
         );
         let [diagnostic]: [Vec<u64>; 1] = rows
@@ -146,8 +146,8 @@ fn subject(raw: Input) -> Value {
     let piece = crate::scripted_tree!(SourceFile { Comment(raw) });
     let (elements, mut symbols, text) = script::table_of(&piece);
     let file = FileParts {
-        tree: Tree {
-            elements: &elements,
+        tree: RustTree {
+            elements: elements.as_ref(),
             source: ByteSlice::from(text.as_bytes()),
             file: FileId::from(0_u32),
         },
@@ -162,9 +162,9 @@ fn subject(raw: Input) -> Value {
         crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_provider_fixtures::dictionaries(QuietKit),
-            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+            crate::fixtures::contracts::columns(QuietKit),
         ),
-        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        crate::fixtures::contracts::columns(QuietKit),
         ryo_provider_fixtures::cells(QuietKit),
     );
     for row in service.comment_rows(file, &mut words) {
@@ -184,9 +184,9 @@ fn succeeds() {
         crate::fixtures::contracts::file_view(
             QuietKit,
             ryo_provider_fixtures::dictionaries(QuietKit),
-            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+            crate::fixtures::contracts::columns(QuietKit),
         ),
-        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        crate::fixtures::contracts::columns(QuietKit),
         ryo_provider_fixtures::cells(QuietKit),
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));

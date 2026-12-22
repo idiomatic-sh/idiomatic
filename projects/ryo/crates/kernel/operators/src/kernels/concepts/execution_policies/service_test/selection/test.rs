@@ -2,8 +2,8 @@
 use crate::compare::concepts::evaluation_binding::interface::{
     EvaluationBindingServicePort, EvaluatorConstructorServicePort,
 };
+use crate::compare::concepts::scalar_vm::interface::RegisterMachineServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
-use crate::compare::schema::ScalarCell;
 use crate::compare::types::SourceColumns;
 use crate::compare::types::{Scalar, SourceAlias};
 use crate::kernels::concepts::band::interface::BandServicePort;
@@ -13,7 +13,6 @@ use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServi
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
 use crate::kernels::concepts::flat_eval;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
-use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
@@ -38,20 +37,21 @@ use crate::operator_catalog::types::{OperatorName, SelectArguments};
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::interface::RunServicePort as _;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{run_factory, test_dispatch, test_operations};
 use candidate_cursor::{interface::CandidateRowsServicePort, schema::CandidateStep};
-use flat_eval::interface::{FlatCompilerServicePort, FlatRowsConstructorServicePort};
-use flat_eval::schema::CompiledChecks;
-use flat_eval::schema::CompiledProjections;
-use flat_eval::schema::{FlatCheck, FlatProj, FlatVerdict, ScanFilter, SelectScanPlan};
+use flat_eval::interface::FlatCompilerServicePort;
+use flat_eval::schema::ProjectionPrograms;
+use flat_eval::schema::ScalarProgram;
+use flat_eval::schema::{ScanFilter, SelectScanPlan};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellKind, KeyReach};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::{
     column_read::interface::ColumnReadServicePort,
-    table::types::{CellWord, RowHit, RowNumber},
+    table::types::{RowHit, RowNumber},
     table_read::interface::TableReadServicePort,
 };
 use std::cell::Cell;
@@ -214,6 +214,12 @@ impl<W: GroupWorkerServicePort> GroupWorkerServicePort for CountSelections<W> {
     type Groups = W::Groups;
     fn row_groups(&self) -> &Self::Groups {
         self.0.row_groups()
+    }
+}
+impl<W: ScalarBindingsServicePort> ScalarBindingsServicePort for CountSelections<W> {
+    type Selection = W::Selection;
+    fn selected_functions(&self) -> &Self::Selection {
+        self.0.selected_functions()
     }
 }
 impl<W: EvaluationBindingServicePort> EvaluationBindingServicePort for CountSelections<W> {
@@ -409,46 +415,32 @@ impl<'a, W: FlatEvalServicePort, C: ColumnReadServicePort + 'a>
     }
 }
 
-impl<'a, C, T: FlatCompilerServicePort<'a, C>> FlatCompilerServicePort<'a, C> for Reversed<T> {
-    fn compile_checks<'expr>(
-        &self,
-        preds: &[&'expr Scalar],
-        empty: EmptySymbols,
-    ) -> CompiledChecks<'expr, C>
+impl<'a, T: FlatCompilerServicePort<'a>> FlatCompilerServicePort<'a> for Reversed<T> {
+    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> ScalarProgram<'expr>
     where
         'a: 'expr,
     {
-        self.0.compile_checks(preds, empty)
+        self.0.compile_checks(preds)
     }
-    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> CompiledProjections<'expr, C>
+    fn compile_value<'expr>(&self, term: &'expr Scalar) -> ScalarProgram<'expr>
     where
         'a: 'expr,
     {
-        values.iter().rev().map(FlatProj::from).collect()
+        self.0.compile_value(term)
     }
-    fn plan_select_scan<'expr>(&self, filter: ScanFilter<'expr>) -> SelectScanPlan<'expr, C>
+    fn compile_projections<'expr>(&self, source: &'expr [Scalar]) -> ProjectionPrograms<'expr>
+    where
+        'a: 'expr,
+    {
+        let mut programs = self.0.compile_projections(source);
+        programs.reverse();
+        programs
+    }
+    fn plan_select_scan<'expr>(&self, filter: ScanFilter<'expr>) -> SelectScanPlan<'expr>
     where
         'a: 'expr,
     {
         self.0.plan_select_scan(filter)
-    }
-    fn predicate<'row, E>(
-        &self,
-    ) -> impl FlatRowsConstructorServicePort<'row, [FlatCheck<'row, C>], E, FlatVerdict>
-    where
-        C: 'row,
-        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'row,
-    {
-        self.0.predicate()
-    }
-    fn projection<'row, E>(
-        &self,
-    ) -> impl FlatRowsConstructorServicePort<'row, FlatProj<'row, C>, E, CellWord>
-    where
-        C: 'row,
-        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'row,
-    {
-        self.0.projection()
     }
 }
 
@@ -546,8 +538,8 @@ impl BandPathBindingServicePort for RejectPaths {
         'cols: 'read,
         'read: 'scan,
         S: TableReadServicePort + 'cols,
-        P: FlatCompilerServicePort<'read, S::Cursor<'cols>> + 'scan,
-        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+        P: FlatCompilerServicePort<'read> + 'scan,
+        E: RegisterMachineServicePort + 'scan,
         F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan;
 }
 

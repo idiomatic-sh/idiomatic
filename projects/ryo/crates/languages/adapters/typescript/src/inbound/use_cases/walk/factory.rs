@@ -98,7 +98,7 @@ where
         ReadersFactory,
     )>,
     Decoder: Decoded + Clone + Send + Sync + 'static,
-    ParserFactory: FnOnce(I, Decoder, Numbered, Source, Flow) -> S,
+    ParserFactory: FnOnce(I, Decoder, Numbered, Source, Lookup) -> S,
     LanguageFactory: FnOnce(I) -> L,
     VocabularyFactory: FnOnce(I, Cells, Lookup, Fields, fn(&Fields) -> FieldNames) -> K,
     FillsFactory: FnOnce(I, Items) -> R,
@@ -168,8 +168,8 @@ where
         keys,
         flow_words,
         terms,
-        flow_source,
         decoded,
+        ..
     } = relations.into();
     let kit = || instruments.clone();
     let views = views(kit(), dictionaries.clone(), diagnostics, cells.clone());
@@ -180,7 +180,7 @@ where
         lookup.clone(),
         views.clone(),
     );
-    let vocabulary = vocabulary(kit(), cells, lookup, fields(kit()), Fields::names);
+    let vocabulary = vocabulary(kit(), cells, lookup.clone(), fields(kit()), Fields::names);
     let indexes = model(kit(), keys.clone());
     let items = readers(
         &instruments,
@@ -202,7 +202,7 @@ where
         fills: fills(kit(), items),
         language: language(kit()),
         views,
-        syntax: parser(kit(), decoded, numbered, source, flow_source),
+        syntax: parser(kit(), decoded, numbered, source, lookup),
         vue: vue(kit()),
         svelte: svelte(kit()),
         notes: WalkNotes {

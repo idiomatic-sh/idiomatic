@@ -1,7 +1,8 @@
 //! The types of the `jsonc_parser` adapter: plain data, public fields and derives, with no
 //! constructor and no inherent impl.
 
-use ryo_language::Offset;
+use crate::domain::syntax::types::Kind;
+use ryo_language::{ChildOrdinal, Count, Offset, Position};
 
 /// What the adapter reads a part of a file as: the library's own kinds stand here, and the schemas
 /// map each to the language's.
@@ -53,32 +54,30 @@ pub(super) enum Piece {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct JsoncText<'t>(pub &'t str);
 
-/// Cursor index into the scanned token slice while streaming `jsonc_parser` tokens into the tree.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct TokenCursor(pub(super) usize);
+/// Current compound node during the recursive AST walk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Container {
+    /// Node identity.
+    pub id: Position,
+    /// Grammar kind.
+    pub kind: Kind,
+    /// Next mixed child slot.
+    pub next: ChildOrdinal,
+}
 
 /// Count of diagnostics recorded for the current JSON file walk.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct DiagnosticCount(pub(super) usize);
 
-/// Whether text no token spans, between the tokens of a file the library read, is told as a
-/// diagnostic: when the library read the file it said nothing of it, and when it did not, it said
-/// what it could.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Reporting {
-    /// Tell it.
-    Told,
-    /// The library's own diagnostic says it.
-    Silent,
-}
-
 /// Per-visit cursor state while streaming `jsonc_parser` tokens and diagnostics into the tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct WriteCursor {
+    /// The next native token to inspect.
+    pub scanned: Count,
+    /// Open node receiving lexical children.
+    pub parent: Container,
     /// Where the last token written ends.
     pub end: Offset,
-    /// Whether text no token spans is told.
-    pub reporting: Reporting,
     /// How many things have been said of the file.
     pub said: DiagnosticCount,
 }

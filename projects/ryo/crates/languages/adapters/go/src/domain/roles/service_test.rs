@@ -5,8 +5,8 @@ use super::types::AstField;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::modfile::interface::TreeOutputServicePort as _;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Count;
@@ -15,6 +15,7 @@ use ryo_language::FileId;
 use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::Position;
+use ryo_language::TreeEventsServicePort as _;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
@@ -107,12 +108,21 @@ fn check(service: &impl RolesServicePort) {
         Count::from(crate::domain::syntax::types::kinds().count()),
     );
     let out = &mut *builder;
-    out.enter(Kind::Node(Node::ValueSpec), Offset::from(0_u32));
-    out.enter(Kind::Node(Node::Ident), Offset::from(0_u32));
-    out.leave(Offset::from(1_u32));
-    out.leave(Offset::from(1_u32));
+    out.enter_node(
+        syntax_types::kind_bits(Kind::Node(Node::ValueSpec)),
+        FieldCode::from(0_u16),
+        Offset::from(0_u32),
+    );
+    out.enter_node(
+        syntax_types::kind_bits(Kind::Node(Node::Ident)),
+        FieldCode::from(0_u16),
+        Offset::from(0_u32),
+    );
+    out.leave_node(Offset::from(1_u32));
+    out.leave_node(Offset::from(1_u32));
     let mut fields = builder.take_fields();
     let view = WalkedTree {
+        lexical: None,
         table: builder.as_ref(),
         source: ByteSlice::from(b"x".as_slice()),
         file: FileId::from(7_u32),
@@ -126,6 +136,7 @@ fn check(service: &impl RolesServicePort) {
     assert_eq!(
         service.classify(
             &WalkedTree {
+                lexical: None,
                 table: builder.as_ref(),
                 source: ByteSlice::from(b"x".as_slice()),
                 file: FileId::from(7_u32)

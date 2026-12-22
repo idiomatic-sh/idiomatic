@@ -1,6 +1,6 @@
 //! Open a selected pair policy over borrowed readers and verify the input arity contract.
 use super::interface::BandPathBindingServicePort;
-use crate::compare::schema::ScalarCell;
+use crate::compare::concepts::scalar_vm::interface::RegisterMachineServicePort;
 use crate::compare::types::{Comparator, Scalar, SourceColumns};
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
@@ -8,6 +8,7 @@ use crate::kernels::concepts::band_paths::types::PairContext;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
 use crate::kernels::concepts::flat_eval::schema::EmptySymbols;
 use crate::kernels::concepts::flat_eval::service_test as flat_tests;
+use crate::kernels::concepts::flat_eval::service_test::Unused;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
@@ -33,8 +34,8 @@ where
     'cols: 'read,
     'read: 'scan,
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>> + 'scan,
-    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    P: FlatCompilerServicePort<'read> + 'scan,
+    E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
     I::Paths::from((binding, inputs, ctx, compiler, eval, emit))
@@ -74,14 +75,9 @@ fn unsupported_arities_decline_both_attempts_without_evaluation_or_publication()
             empty: EmptySymbols::None,
         };
         let compiler = flat_tests::open_compiler(&flat, ctx.columns);
-        let mut paths = open(
-            &policy,
-            &inputs[..arity],
-            ctx,
-            &compiler,
-            |_, _| panic!("evaluated {arity} sources"),
-            |_, _| panic!("published from {arity} sources"),
-        );
+        let mut paths = open(&policy, &inputs[..arity], ctx, &compiler, Unused, |_, _| {
+            panic!("published from {arity} sources")
+        });
         assert_eq!(paths.sorted(request), Ok(BandHandled::Fallback));
         assert_eq!(paths.pushed(request), Ok(BandHandled::Fallback));
     }

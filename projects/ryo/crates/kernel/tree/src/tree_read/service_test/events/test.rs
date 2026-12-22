@@ -216,6 +216,12 @@ impl<N: NumberingServicePort> NumberingServicePort for RecordingNumbering<N> {
     fn close(&mut self, columns: &mut FileColumns, end: Offset) {
         self.numbering.close(columns, end);
     }
+    fn project(&mut self, columns: &FileColumns, token: TokenProjection<'_>) -> Position {
+        self.numbering.project(columns, token)
+    }
+    fn fill_tokens(&mut self, columns: &mut FileColumns) {
+        self.numbering.fill_tokens(columns);
+    }
     fn reset(&mut self, columns: &mut FileColumns) {
         self.numbering.reset(columns);
     }

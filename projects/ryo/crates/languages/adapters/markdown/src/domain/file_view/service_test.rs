@@ -43,8 +43,8 @@ use ryo_language::author::concepts::targets::types::TargetReach;
 use ryo_language::author::concepts::targets::types::WrittenTarget;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::types::TextRoles;
 use ryo_language::walk::concepts::bound_walk::types::WalkParts;
 use std::borrow::Cow;
@@ -326,6 +326,7 @@ where
         file: FileId::from(4_u32),
         path: SourcePath::from("doc/a.md"),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     };
     assert_eq!(
         V::Reader::from((service, &mut scratch))
@@ -340,8 +341,7 @@ where
         path: request.path,
         decodings: &scratch.parser.decodings,
     };
-    let heading = Position::from(1_u32);
-    let marker = Position::from(2_u32);
+    let (heading, marker) = (Position::from(1_u32), Position::from(2_u32));
     assert_eq!(service.kind(syntax, heading), Kind::Node(Node::Heading));
     assert_eq!(
         service.children(syntax, heading).collect::<Vec<_>>(),

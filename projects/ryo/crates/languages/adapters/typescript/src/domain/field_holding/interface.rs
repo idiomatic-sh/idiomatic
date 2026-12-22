@@ -9,7 +9,7 @@ pub(crate) trait FieldHoldingServicePort: Clone + Send + Sync + 'static {
     /// Recorder supplied by the worker.
     type Instruments: InstrumentsPort;
 
-    /// Classify a type parameter's name, constraint or default from its marker positions.
+    /// Classify a type parameter's name, constraint or default from its grammar clauses.
     fn type_parameter(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field;
 
     /// Role of child `at` (of kind `child`) under parent `holder` when not settled aside.

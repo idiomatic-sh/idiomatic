@@ -4,6 +4,7 @@ use super::schema::Projection;
 use crate::compare::schema::MembershipHit;
 use crate::compare::types::{Comparator, Membership, Scalar, SymbolSet};
 use crate::fact_reader::types::FactSource;
+use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -12,6 +13,7 @@ use crate::prepare::types::{BoundSource, Producer};
 use crate::run::concepts::input_store::interface::InputStoreServicePort as _;
 use crate::run::concepts::native_keyed::schema::TreeSource;
 use crate::run::types::{FileBuffers, NativeExtent, TraversalFieldWords};
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::steps::types::SourceOrdinal;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use crate::stops::types::{FactPredicate, StopAnswer};
@@ -26,6 +28,33 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::FieldCode;
 use std::cell::OnceCell;
+
+/// Source of evidence for a single pass over the predicate.
+#[derive(Clone, Copy)]
+enum Vocabulary {
+    /// Native syntax kinds.
+    Kinds,
+    /// Filled relations and native fields, with the file's empty symbol if known.
+    Facts(Option<CellWord>),
+}
+
+/// Only an inconclusive, pure prefix permits pruning by a later conjunct.
+enum Evidence {
+    /// No row can pass this predicate.
+    Empty,
+    /// A row may pass without encountering a fault.
+    Unknown,
+    /// The worker must evaluate this predicate in authored order.
+    MayFail,
+}
+impl From<Evidence> for StopAnswer {
+    fn from(evidence: Evidence) -> Self {
+        match evidence {
+            Evidence::Empty => Self::Empty,
+            Evidence::Unknown | Evidence::MayFail => Self::Proceed,
+        }
+    }
+}
 
 /// Parameters identifying one symbol column and literal word to probe for early emptiness.
 #[derive(Clone, Copy)]
@@ -43,7 +72,9 @@ struct FactProbe<'a> {
 }
 
 /// Read-only stop-set probe borrowing the active file frame and inputs.
-pub(super) struct SetsProbe<'a, I, B, P> {
+pub(super) struct SetsProbe<'a, I, B, P, F> {
+    /// Scalar implementations used by this worker's row evaluator.
+    functions: &'a F,
     /// Observer shared across probes.
     instruments: &'a I,
     /// Existing relation fills and tables while inspecting an active file.
@@ -66,26 +97,31 @@ impl<I: Instruments> SetsBindingServicePort for SetsService<I> {
     fn probe_policy(&self) -> &I {
         &self.0
     }
-    type Probe<'a, S, P>
-        = SetsService<SetsProbe<'a, I, FileBuffers<S>, P>>
+    type Probe<'a, S, P, F>
+        = SetsService<SetsProbe<'a, I, FileBuffers<S>, P, F>>
     where
         Self: 'a,
+        F: ScalarSelectionServicePort + 'a,
         S: Tables + 'a,
         P: PlanInputsServicePort<S> + 'a;
 }
-impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
-    From<(&'a I, &'a FileBuffers<S>, &'a P)> for SetsService<SetsProbe<'a, I, FileBuffers<S>, P>>
+impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>, F>
+    From<(&'a I, &'a F, &'a FileBuffers<S>, &'a P)>
+    for SetsService<SetsProbe<'a, I, FileBuffers<S>, P, F>>
 {
-    fn from((instruments, buffers, inputs): (&'a I, &'a FileBuffers<S>, &'a P)) -> Self {
+    fn from(
+        (instruments, functions, buffers, inputs): (&'a I, &'a F, &'a FileBuffers<S>, &'a P),
+    ) -> Self {
         Self(SetsProbe {
+            functions,
             instruments,
             buffers,
             inputs,
         })
     }
 }
-impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
-    SetsService<SetsProbe<'_, I, FileBuffers<S>, P>>
+impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>, F: ScalarSelectionServicePort>
+    SetsService<SetsProbe<'_, I, FileBuffers<S>, P, F>>
 {
     /// Check whether a single `TreeForm::Elements` kind word is absent from the open file's tree.
     fn absent_kind(
@@ -275,22 +311,48 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
         }
     }
 
-    /// Evaluate positive kind equality, disjunction, or set membership leaves against `kinds_present()`.
-    fn kind_decision(
+    /// Propagate faults up the tree without rescanning every preceding conjunct.
+    fn evidence(
         &self,
         program: &PreparedProgram,
         bound: &BoundNode,
         test: &Scalar,
-    ) -> StopAnswer {
+        vocabulary: Vocabulary,
+    ) -> Evidence {
+        if let Scalar::And(left, right) = test {
+            return match self.evidence(program, bound, left, vocabulary) {
+                Evidence::Unknown => self.evidence(program, bound, right, vocabulary),
+                decisive @ (Evidence::Empty | Evidence::MayFail) => decisive,
+            };
+        }
+        if let Scalar::Or(left, right) = test {
+            return match self.evidence(program, bound, left, vocabulary) {
+                Evidence::Empty => self.evidence(program, bound, right, vocabulary),
+                Evidence::Unknown
+                    if Fallibility::from((right.as_ref(), self.0.functions))
+                        == Fallibility::Pure =>
+                {
+                    Evidence::Unknown
+                }
+                Evidence::Unknown | Evidence::MayFail => Evidence::MayFail,
+            };
+        }
+        if Fallibility::from((test, self.0.functions)) == Fallibility::Fallible {
+            return Evidence::MayFail;
+        }
+        let answer = match vocabulary {
+            Vocabulary::Kinds => self.kind_leaf(program, bound, test),
+            Vocabulary::Facts(empty) => self.fact_leaf(test, program, bound, empty),
+        };
+        match answer {
+            StopAnswer::Empty => Evidence::Empty,
+            StopAnswer::Proceed => Evidence::Unknown,
+        }
+    }
+
+    /// Evaluate positive kind equality or set membership against `kinds_present()`.
+    fn kind_leaf(&self, program: &PreparedProgram, bound: &BoundNode, test: &Scalar) -> StopAnswer {
         match test {
-            Scalar::And(left, right) => match self.kind_decision(program, bound, left) {
-                StopAnswer::Empty => StopAnswer::Empty,
-                StopAnswer::Proceed => self.kind_decision(program, bound, right),
-            },
-            Scalar::Or(left, right) => match self.kind_decision(program, bound, left) {
-                StopAnswer::Proceed => StopAnswer::Proceed,
-                StopAnswer::Empty => self.kind_decision(program, bound, right),
-            },
             Scalar::Compare(Comparator::Equal, left, right) => {
                 match (left.as_ref(), right.as_ref()) {
                     (Scalar::Column(source, column, Symbol), Scalar::Value(Symbol, word))
@@ -310,7 +372,9 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
             {
                 self.absent_kind_set(program, bound, *source, *column, set)
             }
-            Scalar::Column(..)
+            Scalar::And(..)
+            | Scalar::Or(..)
+            | Scalar::Column(..)
             | Scalar::Value(..)
             | Scalar::Compare(..)
             | Scalar::Not(_)
@@ -506,7 +570,7 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
     }
 
     /// Evaluate predicate leaves against provider facts without capturing `self` in a closure.
-    fn excludes_from_facts(
+    fn fact_leaf(
         &self,
         test: &Scalar,
         program: &PreparedProgram,
@@ -514,22 +578,6 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
         empty_word: Option<CellWord>,
     ) -> StopAnswer {
         match test {
-            Scalar::And(left, right) => {
-                match self.excludes_from_facts(left, program, bound, empty_word) {
-                    StopAnswer::Empty => StopAnswer::Empty,
-                    StopAnswer::Proceed => {
-                        self.excludes_from_facts(right, program, bound, empty_word)
-                    }
-                }
-            }
-            Scalar::Or(left, right) => {
-                match self.excludes_from_facts(left, program, bound, empty_word) {
-                    StopAnswer::Proceed => StopAnswer::Proceed,
-                    StopAnswer::Empty => {
-                        self.excludes_from_facts(right, program, bound, empty_word)
-                    }
-                }
-            }
             Scalar::Compare(Comparator::Equal, left, right) => {
                 match (left.as_ref(), right.as_ref()) {
                     (Scalar::Column(source, column, Symbol), Scalar::Value(Symbol, word))
@@ -577,7 +625,9 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
                     empty_word,
                 )
             }
-            Scalar::Column(..)
+            Scalar::And(..)
+            | Scalar::Or(..)
+            | Scalar::Column(..)
             | Scalar::Value(..)
             | Scalar::Compare(..)
             | Scalar::Not(_)
@@ -589,8 +639,8 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
         }
     }
 }
-impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsServicePort
-    for SetsService<SetsProbe<'_, I, FileBuffers<S>, P>>
+impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>, F: ScalarSelectionServicePort>
+    SetsServicePort for SetsService<SetsProbe<'_, I, FileBuffers<S>, P, F>>
 {
     fn excludes_kinds(
         &self,
@@ -601,7 +651,7 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsServicePort
         let kit = self.0.instruments;
         let point = concat!(module_path!(), stringify!(::excludes_kinds)).into();
         let start = kit.enter(point);
-        let decision = self.kind_decision(program, bound, test);
+        let decision = StopAnswer::from(self.evidence(program, bound, test, Vocabulary::Kinds));
         kit.outcome(
             point,
             match decision {
@@ -643,7 +693,10 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsServicePort
                         TextLookup::Found(id) => Some(CellWord::from(u64::from(u32::from(id)))),
                         TextLookup::Missing => None,
                     };
-                    self.excludes_from_facts(test, program, bound, empty_word) == StopAnswer::Empty
+                    matches!(
+                        self.evidence(program, bound, test, Vocabulary::Facts(empty_word)),
+                        Evidence::Empty
+                    )
                 }
                 FactPredicate::Base => false,
             },

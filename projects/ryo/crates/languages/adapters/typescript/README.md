@@ -12,7 +12,8 @@ use ryo_language::author::concepts::{
 use ryo_language::author::errors::FixedNamesError;
 use ryo_language::author::types::{ProjectDependencies, SourcePath};
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
-use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::{FillDemand, Recognition};
+use ryo_language::Relation;
 use ryo_language::project::types::{FlowRoles, TextRoles};
 use ryo_language::walk::concepts::registrar;
 use ryo_provider_fixtures as provider;
@@ -71,6 +72,9 @@ fn main() -> Result<(), FixedNamesError> {
     owns_inputs(&typescript);
     let path = SourcePath::from("src/App.tsx");
     assert_eq!(typescript.as_ref().walk.recognizes(path), Recognition::Reads);
+    let walk = typescript.as_ref().walk.as_ref();
+    assert_eq!(walk.fill_demand(Relation::Function), FillDemand::Unwanted);
+    assert_eq!(walk.fill_demand(Relation::FlowEdge), FillDemand::Wanted);
     Ok(())
 }
 ```

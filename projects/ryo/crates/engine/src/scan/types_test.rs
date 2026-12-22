@@ -130,6 +130,7 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
         (ScanPoint::ScanProjectTables, b"execute.scan.project_tables"),
         (ScanPoint::ScanClear, b"execute.scan.clear"),
         (ScanPoint::ScanNextFile, b"execute.scan.next_file"),
+        (ScanPoint::RuleBinding, b"execute.rule.binding"),
         (ScanPoint::RuleFrame, b"execute.rule.frame"),
         (ScanPoint::RuleCoverage, b"execute.rule.coverage"),
         (ScanPoint::RuleEvaluate, b"execute.rule.evaluate"),

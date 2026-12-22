@@ -1,17 +1,11 @@
 //! The fake of the `syntax` port: what tests stand in for it with.
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::FlowSemanticsOutput;
-use crate::domain::file_view::types::PatternSemantics;
-use crate::domain::file_view::types::{
-    FlowFacts, FlowInput, FlowScope, ParserScratch, PatternFacts, ScriptInput, SemanticFacts,
-    TokenSpellings,
-};
+use crate::domain::file_view::types::{ParserScratch, PatternFacts, SemanticFacts};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Dialect, Kind, ScriptPath};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use ryo_language::FieldCode;
 use ryo_language::FileColumns;
 use ryo_language::Instruments;
 use ryo_language::NameText;
@@ -26,6 +20,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::{ByteSpan, FieldCode, TokenDemand, TokenProjection, TokenText};
 
 /// A fixture parser for single comments, invalid bytes and simple identifier tokens.
 #[derive(Debug, Default)]
@@ -109,40 +104,45 @@ impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
         buffers.flow.members.clear();
         buffers.patterns.carriers.clear();
         buffers.patterns.elements.clear();
-        buffers.decoded.texts.0.clear();
-        buffers.decoded.places.clear();
         let end = Offset::from(u32::try_from(text.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let no_field = FieldCode::from(0_u16);
+        let demand = builder.token_demand();
+        builder.defer_tokens();
         builder.enter_node(
             syntax_types::kind_bits(Kind::Node(Node::Program)),
             no_field,
             start,
         );
-        let acceptance = if std::str::from_utf8(text).is_err() {
-            builder.token(
-                syntax_types::kind_bits(Kind::Extra(Extra::Error)),
-                no_field,
-                start,
-                end,
-            );
+        let malformed = std::str::from_utf8(text).is_err();
+        if malformed {
             builder.diagnose(start, end, NameText::from("invalid UTF-8"));
-            SyntaxAcceptance::Rejected
+            builder.set_syntax_acceptance(SyntaxAcceptance::Rejected);
         } else {
-            if !text.is_empty() {
-                let kind = if text.starts_with(b"//") {
+            builder.set_syntax_acceptance(SyntaxAcceptance::Accepted);
+        }
+        builder.leave_node(end);
+        if demand == TokenDemand::WithTokens {
+            let _published = builder.materialize_tokens((!text.is_empty()).then(|| {
+                let kind = if malformed {
+                    Kind::Extra(Extra::Error)
+                } else if text.starts_with(b"//") {
                     Kind::Token(Token::Line)
                 } else if text.starts_with(b"/*") && text.ends_with(b"*/") {
                     Kind::Token(Token::Block)
                 } else {
                     Kind::Token(Token::Identifier)
                 };
-                builder.token(syntax_types::kind_bits(kind), no_field, start, end);
-            }
-            SyntaxAcceptance::Accepted
-        };
-        builder.leave_node(end);
-        builder.set_syntax_acceptance(acceptance);
+                TokenProjection {
+                    parent: 0_u32.into(),
+                    ordinal: 0_u32.into(),
+                    kind: syntax_types::kind_bits(kind),
+                    field: no_field,
+                    span: ByteSpan { start, end },
+                    text: TokenText::AsWritten,
+                }
+            }));
+        }
         Ok(())
     }
 }
@@ -172,63 +172,11 @@ impl SyntaxOutboundPort for SyntaxFake {
     fn release(&self) -> fn(&mut Self::Projection) {
         |()| {}
     }
-    fn readable<'a>(&self, script: ByteSlice<'a>) -> NameText<'a> {
-        let bytes = <&[u8]>::from(script);
-        let valid = std::str::from_utf8(bytes).unwrap_or_else(|error| {
-            std::str::from_utf8(&bytes[..error.valid_up_to()]).unwrap_or_default()
-        });
-        NameText::from(valid)
-    }
-
-    fn read_semantics(
-        &self,
-        _script: ScriptInput<'_>,
-        _tree: &FileColumns,
-        _scratch: &mut Self::Projection,
-        out: &mut SemanticFacts,
-    ) {
-        out.references.clear();
-        out.redeclarations.clear();
-        out.diagnostics.clear();
-    }
-
-    fn read_flow(
-        &self,
-        input: FlowInput<'_>,
-        _tree: &FileColumns,
-        _scratch: &mut Self::Projection,
-        out: &mut FlowFacts,
-        semantics_out: FlowSemanticsOutput<'_>,
-    ) {
-        match input.scope {
-            FlowScope::GraphOnly => {
-                out.blocks.clear();
-                out.edges.clear();
-            }
-            FlowScope::NodesOnly => {
-                out.steps.clear();
-                out.members.clear();
-            }
-            FlowScope::Full => {
-                out.blocks.clear();
-                out.edges.clear();
-                out.steps.clear();
-                out.members.clear();
-            }
-        }
-        if let FlowSemanticsOutput::Collect(sem) = semantics_out {
-            sem.references.clear();
-            sem.redeclarations.clear();
-            sem.diagnostics.clear();
-        }
-    }
-
     fn read_patterns(
         &self,
         _text: ByteSlice<'_>,
         _tree: &FileColumns,
-        _decoded: &TokenSpellings,
-        _semantics: PatternSemantics<'_>,
+        _semantics: &SemanticFacts,
         out: &mut PatternFacts,
     ) {
         out.carriers.clear();

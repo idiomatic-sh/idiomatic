@@ -5,12 +5,11 @@ use super::super::types::{
     TableProbeMode,
 };
 use super::predicates;
-use crate::compare::schema::ScalarCell;
-use crate::compare::types::Scalar;
+use crate::compare::concepts::scalar_vm::interface::RegisterMachineServicePort;
 use crate::compare::types::SourceColumns;
 use crate::kernels::concepts::band::schema::{BandSide, PairPhase};
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
-use crate::kernels::concepts::flat_eval::schema::{CompiledChecks, EmptySymbols};
+use crate::kernels::concepts::flat_eval::schema::{EmptySymbols, ScalarProgram};
 use crate::operator_catalog::concepts::select_execution::schema::PairDirection;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -81,8 +80,8 @@ impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
     BandAttempt<&BandInputs<'scan, 'read, 'cols, S, P>, &mut BandOutput<E, F>>
 where
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
-    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    P: FlatCompilerServicePort<'read>,
+    E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
     /// Sample up to 8 evenly spaced rows of `partner` on `partner_col` to detect skewed buckets.
@@ -159,7 +158,7 @@ where
         input: &PartnerChoiceInput<'a, '_>,
         effective_partner_len: Count,
         filtered: Option<Vec<RowNumber>>,
-        checks: CompiledChecks<'a, S::Cursor<'cols>>,
+        checks: ScalarProgram<'a>,
     ) -> Option<ChosenPartner<'a, S::Cursor<'cols>>>
     where
         'scan: 'a,
@@ -223,7 +222,7 @@ where
                     partner_len: partner_rows,
                     filtered: Some(p_rows),
                 },
-                checks: CompiledChecks::default(),
+                checks: ScalarProgram::default(),
                 key_match: KeyMatchKind::ExactSingle,
             };
         }
@@ -254,7 +253,7 @@ where
                         driver_cols: d_cols,
                         index,
                     },
-                    checks: CompiledChecks::default(),
+                    checks: ScalarProgram::default(),
                     key_match,
                 };
             }
@@ -263,7 +262,7 @@ where
             input,
             Count::from(p_len),
             Some(p_rows.clone()),
-            CompiledChecks::default(),
+            ScalarProgram::default(),
         ) {
             return scan;
         }
@@ -274,7 +273,7 @@ where
                 bitmap: Some(bitmap),
                 mode: table_probe_mode(input.partner_reach),
             },
-            checks: CompiledChecks::default(),
+            checks: ScalarProgram::default(),
             key_match: KeyMatchKind::ExactSingle,
         }
     }
@@ -311,11 +310,7 @@ where
                 partner_rows,
             )));
         }
-        let compile_partner = || {
-            self.read
-                .compiler
-                .compile_checks(input.partner_preds, self.read.ctx.empty)
-        };
+        let compile_partner = || self.read.compiler.compile_checks(input.partner_preds);
         if let Some(partner_key) = self.linear_partner_cursor(
             input.partner_side,
             input.partner_col,
@@ -373,7 +368,7 @@ where
                         driver_cols: d_cols,
                         index,
                     },
-                    checks: CompiledChecks::default(),
+                    checks: ScalarProgram::default(),
                     key_match: KeyMatchKind::HashedComposite,
                 }));
             }

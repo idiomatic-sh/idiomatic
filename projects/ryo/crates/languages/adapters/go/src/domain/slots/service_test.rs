@@ -6,8 +6,6 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::file_view::types::{GoFillScratch, WalkedTree};
-use crate::domain::modfile::interface::TreeOutputServicePort as _;
-use crate::domain::modfile::types::DecodedToken;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
@@ -16,10 +14,12 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading;
 use ryo_language::Count;
 use ryo_language::Element;
+use ryo_language::FieldCode;
 use ryo_language::FileId;
 use ryo_language::Offset;
 use ryo_language::Position;
 use ryo_language::ReferenceRow;
+use ryo_language::TreeEventsServicePort as _;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::ByteSlice;
@@ -46,18 +46,27 @@ fn subject(parent_kind: Input) -> Value {
     let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let out = &mut *builder;
-    out.enter(Kind::Node(parent_kind), Offset::from(0_u32));
-    out.enter(Kind::Node(Node::Ident), Offset::from(0_u32));
-    out.emit_token(
-        Kind::Token(Token::Ident),
+    out.enter_node(
+        syntax_types::kind_bits(Kind::Node(parent_kind)),
+        FieldCode::from(0_u16),
+        Offset::from(0_u32),
+    );
+    out.enter_node(
+        syntax_types::kind_bits(Kind::Node(Node::Ident)),
+        FieldCode::from(0_u16),
+        Offset::from(0_u32),
+    );
+    out.token(
+        syntax_types::kind_bits(Kind::Token(Token::Ident)),
+        FieldCode::from(0_u16),
         Offset::from(0_u32),
         Offset::from(1_u32),
-        DecodedToken::Raw,
     );
-    out.leave(Offset::from(1_u32));
-    out.leave(Offset::from(1_u32));
+    out.leave_node(Offset::from(1_u32));
+    out.leave_node(Offset::from(1_u32));
     let built = TreeRead::finished(builder).as_ref();
     let tree = WalkedTree {
+        lexical: None,
         table: built,
         source: ByteSlice::from(b"x".as_slice()),
         file: FileId::from(0_u32),

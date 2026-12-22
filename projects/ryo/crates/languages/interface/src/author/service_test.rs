@@ -23,8 +23,8 @@ use crate::author::concepts::targets::types::{TargetReach, WrittenTarget};
 use crate::author::schema::CheckedNames;
 
 use crate::author::types::{
-    ByteSlice, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
-    SourcePath,
+    ByteSlice, FilePath, InvalidSequences, ManifestName, ObservedEntries, ObservedEntryState,
+    PrimaryFileRole, SourcePath, SourceRuns, ValidatedSource,
 };
 use crate::author::types_test::author_fixture;
 
@@ -37,8 +37,9 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
-use ryo_table::table::types::{CellWord, NameText, Offset, Position};
+use ryo_table::table::types::{ByteSpan, CellWord, NameText, Offset, Position};
 use ryo_tree::tree_read::types::KindBits;
+use std::borrow::Cow;
 
 #[test]
 fn author_components_share_tree_symbols_and_names() {
@@ -208,4 +209,73 @@ fn provider_dictionary_fixture_keeps_file_writes_out_of_the_shared_vocabulary() 
     let id = dictionaries.intern(&mut file, local);
     assert_eq!(dictionaries.find(&file, local), TextLookup::Found(id));
     assert_eq!(dictionaries.find(&frozen, local), TextLookup::Missing);
+}
+
+#[test]
+fn validated_source_keeps_original_offsets_through_invalid_bytes_and_bom() {
+    let raw = ByteSlice::from(&b"\xef\xbb\xbfabc\xff\xce\xbb"[..]);
+    let source = ValidatedSource::from(raw);
+    let view = ValidatedSource::from(ByteSlice::from(&source));
+    assert_eq!(<&str>::from(&view), "\u{feff}abc");
+    assert_eq!(ByteSlice::from(&view), raw);
+    for (start, end, expected) in [
+        (3, 6, SymbolText::Text(NameText::from("abc"))),
+        (6, 8, SymbolText::NotUtf8),
+        (7, 9, SymbolText::Text(NameText::from("λ"))),
+        (7, 8, SymbolText::NotUtf8),
+        (9, 10, SymbolText::NoBytes),
+    ] {
+        assert_eq!(
+            SymbolText::from((
+                &view,
+                ByteSpan {
+                    start: start.into(),
+                    end: end.into()
+                }
+            )),
+            expected
+        );
+    }
+}
+
+#[test]
+fn all_invalid_bytes_need_no_text_runs() {
+    let bytes = vec![0xff; 1024 * 1024];
+    let source = ValidatedSource::from(ByteSlice::from(bytes.as_slice()));
+    assert!(matches!(&source.recovery, SourceRuns::Owned(runs) if runs.capacity() == 0));
+    assert!(matches!(&source.widths, Cow::Owned(widths) if widths.capacity() == 0));
+    assert_eq!(InvalidSequences::from(&source).count(), bytes.len());
+}
+
+#[test]
+fn borrowed_recovery_preserves_adjacent_and_trailing_invalid_sequences() {
+    let raw = ByteSlice::from(&b"x\xff\xffok\xe2\x82"[..]);
+    let checked = ValidatedSource::from(raw);
+    let view = ValidatedSource::from(ByteSlice::from(&checked));
+    assert_eq!(<&str>::from(&view), "x");
+    assert_eq!(
+        view.as_ref()
+            .iter()
+            .map(|run| (run.start, run.text))
+            .collect::<Vec<_>>(),
+        [(3, "ok")]
+    );
+    assert!(InvalidSequences::from(&view).eq([1..2, 2..3, 5..7]));
+    assert_eq!(
+        SymbolText::from((
+            &view,
+            ByteSpan {
+                start: 3.into(),
+                end: 5.into()
+            }
+        )),
+        SymbolText::Text(NameText::from("ok"))
+    );
+}
+
+#[test]
+fn malformed_sequences_keep_their_individual_widths_across_text_runs() {
+    let raw = ByteSlice::from(&b"\xf0\x90\x80\xffa\xe2\x82\xffb\xff"[..]);
+    let source = ValidatedSource::from(raw);
+    assert!(InvalidSequences::from(&source).eq([0..3, 3..4, 5..7, 7..8, 9..10]));
 }

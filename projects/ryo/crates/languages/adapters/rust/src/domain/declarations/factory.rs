@@ -8,10 +8,10 @@ use crate::domain::implementations::interface::ImplementationsServicePort;
 use crate::domain::navigation::interface::NavigationServicePort;
 use crate::domain::references::interface::ReferencesServicePort;
 use crate::domain::refinements::interface::RefinementsServicePort;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use crate::domain::scopes::interface::ScopesServicePort;
 use ryo_language::CellsServicePort as Cells;
 use ryo_language::Instruments;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
 /// Bind one worker's selected policy.
 pub(crate) fn new<I, V, E, C, X, B, P, A, S, R>(
     instruments: I,
@@ -25,7 +25,7 @@ pub(crate) fn new<I, V, E, C, X, B, P, A, S, R>(
 where
     I: Instruments,
     V: FileViewServicePort + Clone + Send + Sync + 'static,
-    E: ElementReads + Clone + Send + Sync + 'static,
+    E: Columns + Clone + Send + Sync + 'static,
     C: Cells + Clone + Send + Sync + 'static,
     X: ImplementationsServicePort + Clone + Send + Sync + 'static,
     B: BindingsServicePort + Clone + Send + Sync + 'static,

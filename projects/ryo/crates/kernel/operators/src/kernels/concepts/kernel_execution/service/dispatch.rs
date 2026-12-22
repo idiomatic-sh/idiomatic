@@ -1,5 +1,6 @@
 //! Advance the active operator or roll back its incomplete work.
 use super::{ExecutionRun, GraphReads, KernelExecutionService, Keyed, Restr, Seeded, Std};
+use crate::compare::types::FunctionMapping;
 use crate::kernels::concepts::{
     base_kernel::interface::BaseKernelServicePort as _,
     execute::{
@@ -46,7 +47,8 @@ use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::{
     collections::operators::{select::types::Selection, union::types::UnionSource},
     concepts::{
-        output_binding::interface::BaseOutputServicePort, select_execution::schema::SeedJoin,
+        output_binding::interface::BaseOutputServicePort,
+        select_execution::schema::{Fallibility, SeedJoin},
     },
     errors::OperatorFault,
     types::{AntijoinArguments, SelectArguments},
@@ -67,6 +69,7 @@ use crate::run::{
     types::{NodeRows, NodeTable, RunPhase},
 };
 use crate::run_driver::interface::RunDriverServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort as _;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::{
     file_resources::interface::FileResourcesServicePort, frame_owner::types::FrameLoan,
@@ -378,10 +381,15 @@ where
         {
             return self.step_select_seeded(owner, &target, state);
         }
-        if node.source_shapes.len() == 2 {
+        // Native probes check authored calls. A remapping may introduce a fault
+        // before the kind or join key, requiring the general read path.
+        let native = matches!(O::Selection::MAPPING, FunctionMapping::Identity)
+            || Fallibility::from((&select.condition, self.0.owner.selected_functions()))
+                == Fallibility::Pure;
+        if native && node.source_shapes.len() == 2 {
             return self.step_select_pair(node, select, args, state);
         }
-        if node.source_shapes.len() == 1 {
+        if native && node.source_shapes.len() == 1 {
             let slot = OnceCell::new();
             let (source, bucket_col) = match Native::Probe::from((self.0.native, &mut *self.0.run))
                 .select_bucket(0.into(), (&select.condition).into(), &slot)?

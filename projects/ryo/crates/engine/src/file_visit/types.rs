@@ -12,7 +12,7 @@ use crate::screen::types::{PositionWordBuffer, ScreenScratch, Screens};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::{FileRelation, FillDemand};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::FrameColoring;
 use ryo_operators::run::types::TextCarriage;
@@ -237,6 +237,10 @@ pub struct FileDemand {
     pub(crate) absent_named: Vec<&'static FileRelation>,
     /// Whether any runnable binding or screen needs projected token words.
     pub(crate) needs_words: Presence,
+    /// At least one enabled binding can observe the token suffix.
+    pub(crate) needs_tokens: Presence,
+    /// Analysis requested by any enabled binding for this file.
+    pub(crate) fills: FillDemand,
     /// Whether any runnable binding or screen needs grammar fields.
     pub(crate) needs_fields: Presence,
     /// Whether any runnable binding uses syntax rendering or named relations.

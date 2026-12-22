@@ -16,8 +16,8 @@ const ROWS: &[DecoratesExpectedRow] = &[
         span: span((1, 1), (1, 8)),
     },
     DecoratesExpectedRow {
-        occurrence: node(36),
-        declaration: node(35),
+        occurrence: node(31),
+        declaration: node(30),
         ordinal: number(0),
         target: name("Body"),
         arguments: name(""),

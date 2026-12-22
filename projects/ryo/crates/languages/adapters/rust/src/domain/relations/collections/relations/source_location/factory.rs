@@ -3,10 +3,10 @@ use super::item::SourceLocationItem;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::model::interface::ModelServicePort;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use ryo_language::CellsServicePort as Cells;
 use ryo_language::Instruments;
 use ryo_language::SourceLocation;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
 use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
 
 /// Bind the reader to the worker's instruments and collaborators.
@@ -14,7 +14,7 @@ pub(crate) fn new<I>(
     instruments: I,
     view: impl FileViewServicePort + Send + Sync + 'static,
     lines: impl ModelServicePort + Send + Sync + 'static,
-    elements: impl ElementReads + Send + Sync + 'static,
+    elements: impl Columns + Send + Sync + 'static,
     cells: impl Cells + Send + Sync + 'static,
 ) -> impl for<'a> FillBindingServicePort<
     Instruments = I,

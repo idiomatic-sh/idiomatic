@@ -5,3 +5,6 @@ pub mod schema;
 mod service;
 #[cfg(test)]
 mod service_test;
+
+#[cfg(test)]
+mod schema_test;

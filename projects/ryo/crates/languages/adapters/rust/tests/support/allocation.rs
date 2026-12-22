@@ -28,7 +28,6 @@ use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderSe
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::FileRelation;
 use ryo_language::connection::types::FileRows;
 use ryo_language::connection::types::LanguageConnection;
@@ -38,6 +37,7 @@ use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePort as _;
 use ryo_language::walk::concepts::parse_memory::types::HeapBytes;
@@ -106,6 +106,7 @@ fn rich_module(count: usize) -> String {
             "// item {each}\nuse std::fmt::Debug as Debug{each};\n\n#[derive(Debug)]\n#[allow(dead_code)]\npub trait Trait{each}: Debug{each} {{\n    fn req(&self) -> u64;\n}}\n\npub struct Item{each} {{\n    pub value: u64,\n}}\n\nimpl Trait{each} for Item{each} {{\n    fn req(&self) -> u64 {{\n        self.value\n    }}\n}}\n\npub fn function_{each}(input: &Item{each}) -> u64 {{\n    let mut doubled: u64 = input.value * 2;\n    doubled = doubled + 1;\n    let label: &str = \"item_{each}\";\n    let _ = (label, format!(\"{{}}\", alpha_{each}));\n    if doubled > {each} {{\n        function_{prev}(&Item{prev} {{ value: doubled }})\n    }} else {{\n        doubled\n    }}\n}}\n",
         );
         assert_eq!(written, Ok(()), "writing rich module to String cannot fail");
+        text.push_str("const _: (&str, &str) = (\"a\\nb\", r\"c\r\nd\");\n");
     }
     text
 }
@@ -151,6 +152,7 @@ where
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -225,6 +227,7 @@ fn paired_allocation_comparison(
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
                 fields: FieldRequest::Unwanted,
+                fills: FillDemand::Unwanted,
             },
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -320,6 +323,7 @@ where
             file: FileId::from(0_u32),
             source: ByteSlice::from(src.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -367,6 +371,7 @@ where
         file: FileId::from(0_u32),
         source: ByteSlice::from(src.as_bytes()),
         fields: FieldRequest::Wanted,
+        fills: FillDemand::Unwanted,
     };
     let visit = VisitRequest {
         request: walk_req,
@@ -458,6 +463,7 @@ where
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -576,6 +582,7 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
             fields: FieldRequest::Wanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
@@ -731,6 +738,36 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
     assert!(
         usize::from(report.large_elements) > 0,
         "rust scratch high-water shrink sample must project non-empty syntax tree: {report:?}"
+    );
+    // Explicitly request shapes. The shared syntax-only visit never builds them.
+    // Repeated expressions stress the per-node vector with few distinct keys.
+    let shapes = format!("fn f() {{ {} }}\n", "x();".repeat(32)).repeat(512);
+    let _profiler = Profiler::builder().testing().build();
+    let mut reader = linked.as_ref().walk.open();
+    let mut retained = |source: &str| -> Result<(usize, usize), String> {
+        let (rows, _, _) = fill_one_relation(
+            &mut reader,
+            &mut Symbols::default(),
+            &mut ColumnSink::default(),
+            Relation::ExpressionShape,
+            source,
+            false,
+        )?;
+        reader.release_tree();
+        Ok((rows, HeapStats::get().curr_bytes))
+    };
+    let (tiny_rows, warm) = retained("fn f() { x(); }")?;
+    let (large_rows, large) = retained(&shapes)?;
+    let (again, tiny) = retained("fn f() { x(); }")?;
+    assert!(
+        large_rows > 65_536 && tiny_rows > 0,
+        "shape rows must exceed the scratch budget before shrinking"
+    );
+    assert_eq!(again, tiny_rows, "tiny file shape count after reuse");
+    let growth = large.max(tiny).saturating_sub(warm);
+    assert!(
+        growth <= SCRATCH_SHRINK_MAX_RETAINED_BYTES,
+        "shape scratch retained {growth} bytes"
     );
     Ok(())
 }

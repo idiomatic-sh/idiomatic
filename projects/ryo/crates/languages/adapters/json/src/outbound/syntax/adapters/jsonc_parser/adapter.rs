@@ -14,9 +14,9 @@ use super::constants::{
     COMMENT_IN_JSON, CONTROL_IN_STRING, NO_VALUE, NOT_UTF8, TRAILING_COMMA_IN_JSON, UNREAD_TEXT,
 };
 use super::schemas;
-use super::types::{DiagnosticCount, JsoncText, Piece, Reporting, TokenCursor, WriteCursor};
+use super::types::{Container, DiagnosticCount, JsoncText, Piece, WriteCursor};
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{DecodedString, MemberNaming, OpenConstruct, ParserScratch};
+use crate::domain::file_view::types::{DecodedString, ParserScratch, TokenRun};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Dialect, Field, Kind, Valueness};
 use crate::domain::tokens::types::Token;
@@ -28,7 +28,6 @@ use jsonc_parser::tokens::{Token as Scanned, TokenAndRange};
 use jsonc_parser::{
     CollectOptions, CommentCollectionStrategy, ParseOptions, ParseResult, Scanner, ScannerOptions,
 };
-use ryo_language::Count;
 use ryo_language::FieldCode;
 use ryo_language::Instruments;
 use ryo_language::KindBits;
@@ -42,6 +41,9 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::{
+    ByteSpan, ChildOrdinal, Count, Position, TokenDemand, TokenProjection, TokenText,
+};
 
 /// The `jsonc_parser` syntax adapter.
 #[derive(Debug)]
@@ -166,36 +168,41 @@ impl<
             stringify!(::),
             stringify!(SyntaxJsoncParserAdapter.read)
         )));
+        let demand = self.builder.token_demand();
         let readable = self.parser.source.readable_text(request.source);
         let content = JsoncText(<&str>::from(readable.0));
+        self.builder.defer_tokens();
         self.builder.enter_node(
             KindBits::from(schemas::piece_kind(Piece::File)),
             FieldCode::from(Field::None),
             Offset::from(0_u32),
         );
-        let outcome = parsed(content);
-        self.scratch.open.clear();
-        self.scratch.open.push(OpenConstruct {
-            kind: schemas::piece_kind(Piece::File),
-            named: MemberNaming::Unnamed,
-        });
+        let mut outcome = parsed(content);
+        self.scratch.runs.clear();
         let mut cursor = WriteCursor {
+            parent: Container {
+                id: Position::from(0_u32),
+                kind: Kind::Node(Node::JsonText),
+                next: ChildOrdinal::from(0),
+            },
+            scanned: Count::from(0_usize),
             end: Offset::from(0_u32),
-            reporting: reporting_of(&outcome),
             said: DiagnosticCount(0),
         };
         self.write(
             &mut cursor,
-            &outcome,
+            &mut outcome,
             content,
             Count::from(<&[u8]>::from(request.source).len()),
             dialect,
+            demand,
         );
         self.builder.set_syntax_acceptance(if cursor.said.0 == 0 {
             SyntaxAcceptance::Accepted
         } else {
             SyntaxAcceptance::Rejected
         });
+        self.scratch.runs.clear();
         self.parser.instruments.leave(mark, &[]);
         Ok(())
     }
@@ -203,21 +210,13 @@ impl<
 
 /// What the library makes of `content`.
 fn parsed(content: JsoncText<'_>) -> Result<ParseResult<'_>, ParseError> {
+    // The native stream is also the source of control character, comment and
+    // trailing comma diagnostics. Those reports are independent of projection.
     let collect = CollectOptions {
         comments: CommentCollectionStrategy::AsTokens,
         tokens: true,
     };
     jsonc_parser::parse_to_ast(content.0, &collect, &grammar())
-}
-
-/// Whether text no token spans is told: when the library read the file it said nothing of it, and
-/// when it did not, it said what it could.
-const fn reporting_of(outcome: &Result<ParseResult<'_>, ParseError>) -> Reporting {
-    if outcome.is_ok() {
-        Reporting::Told
-    } else {
-        Reporting::Silent
-    }
 }
 
 impl<
@@ -227,134 +226,34 @@ impl<
     V: FileViewServicePort<Instruments = I>,
 > SyntaxJsoncParserReader<'_, Tree, I, T, V>
 {
-    /// The role `kind` has under the construct open: a member's first string is its name and its
-    /// other value its value; each value of an array and the value of the file is a value.
-    fn field(&mut self, kind: Kind) -> FieldCode {
-        let field = match self.scratch.open.last_mut() {
-            Some(parent) if parent.kind == Kind::Node(Node::Member) => {
-                if kind == Kind::Token(Token::String) && parent.named == MemberNaming::Unnamed {
-                    parent.named = MemberNaming::Named;
-                    Field::Name
-                } else if Valueness::from(kind) == Valueness::Value {
-                    Field::Value
-                } else {
-                    Field::None
-                }
-            }
-            Some(parent)
-                if matches!(parent.kind, Kind::Node(Node::Array | Node::JsonText))
-                    && Valueness::from(kind) == Valueness::Value =>
-            {
-                Field::Value
-            }
-            Some(_) | None => Field::None,
-        };
-        FieldCode::from(field)
-    }
-
-    /// Writes the bytes between two tokens: white space, then, if anything is left, text the parser
-    /// could not read.
-    fn fill_to(&mut self, cursor: &mut WriteCursor, text: JsoncText<'_>, to: Offset) {
-        if to <= cursor.end {
-            return;
-        }
-        let from = cursor.end;
-        let start = usize::try_from(u32::from(from)).unwrap_or(usize::MAX);
-        let end = usize::try_from(u32::from(to)).unwrap_or(usize::MAX);
-        let blanks = text.0.get(start..end).map_or(0, |gap| {
-            gap.len() - gap.trim_start_matches([' ', '\t', '\n', '\r']).len()
-        });
-        let middle = Offset::from(u32::try_from(start.saturating_add(blanks)).unwrap_or(u32::MAX));
-        if blanks > 0 {
-            let kind = schemas::piece_kind(Piece::Whitespace);
-            let field = self.field(kind);
-            self.builder
-                .token(KindBits::from(kind), field, from, middle);
-        }
-        if middle < to {
-            let kind = schemas::piece_kind(Piece::Unread);
-            let field = self.field(kind);
-            self.builder.token(KindBits::from(kind), field, middle, to);
-            if cursor.reporting == Reporting::Told && text.0.get(start..end).is_some() {
-                self.diagnose(cursor, NameText::from(UNREAD_TEXT), middle, to);
-            }
-        }
-        cursor.end = to;
-    }
-
-    /// Opens a compound construct (`Object`, `Member`, or `Array`) at `start`.
-    fn enter(
-        &mut self,
-        cursor: &mut WriteCursor,
-        text: JsoncText<'_>,
-        piece: Piece,
-        start: Offset,
-    ) {
-        self.fill_to(cursor, text, start);
+    /// A compound child is always a value except for the members of an object.
+    fn enter(&mut self, cursor: &mut WriteCursor, piece: Piece, start: Offset) -> Container {
         let kind = schemas::piece_kind(piece);
-        let field = self.field(kind);
-        self.builder
-            .enter_node(KindBits::from(kind), field, start.max(cursor.end));
-        self.scratch.open.push(OpenConstruct {
+        let id = Position::from(u32::try_from(self.builder.kind_codes().len()).unwrap_or(u32::MAX));
+        let field = if piece == Piece::Member {
+            Field::None
+        } else {
+            Field::Value
+        };
+        self.builder.enter_node(
+            KindBits::from(kind),
+            FieldCode::from(field),
+            start.max(cursor.end),
+        );
+        let mut previous = cursor.parent;
+        previous.next = ChildOrdinal::from(u32::from(previous.next).saturating_add(1));
+        cursor.parent = Container {
+            id,
             kind,
-            named: MemberNaming::Unnamed,
-        });
+            next: ChildOrdinal::from(0),
+        };
+        previous
     }
 
-    /// Closes the current compound construct at `end`.
-    fn leave(&mut self, cursor: &mut WriteCursor, text: JsoncText<'_>, end: Offset) {
-        self.fill_to(cursor, text, end);
-        self.builder.leave_node(end.max(cursor.end));
-        let _: Option<OpenConstruct> = self.scratch.open.pop();
-    }
-
-    /// Writes a scanned token and records decoded string text when applicable.
-    fn token(
-        &mut self,
-        cursor: &mut WriteCursor,
-        text: JsoncText<'_>,
-        scanned: &TokenAndRange<'_>,
-    ) {
-        let kind = schemas::piece_kind(schemas::token_piece(&scanned.token));
-        let start = Offset::from(u32::try_from(scanned.range.start).unwrap_or(u32::MAX));
-        let end = Offset::from(u32::try_from(scanned.range.end).unwrap_or(u32::MAX));
-        self.fill_to(cursor, text, start);
-        let start = start.max(cursor.end);
-        let end = end.max(start);
-        let field = self.field(kind);
-        match &scanned.token {
-            Scanned::String(decoded) => {
-                self.builder.token(KindBits::from(kind), field, start, end);
-                self.parser.view.record(
-                    &mut self.scratch.decodings,
-                    start,
-                    end,
-                    DecodedString(decoded),
-                );
-            }
-            Scanned::OpenBrace
-            | Scanned::CloseBrace
-            | Scanned::OpenBracket
-            | Scanned::CloseBracket
-            | Scanned::Comma
-            | Scanned::Colon
-            | Scanned::Word(_)
-            | Scanned::Boolean(_)
-            | Scanned::Number(_)
-            | Scanned::Null
-            | Scanned::CommentLine(_)
-            | Scanned::CommentBlock(_) => {
-                self.builder.token(KindBits::from(kind), field, start, end);
-            }
-        }
-        cursor.end = end;
-    }
-
-    /// Fills any trailing gap up to `length` and closes the root file node.
-    fn close(&mut self, cursor: &mut WriteCursor, text: JsoncText<'_>, length: Offset) {
-        self.fill_to(cursor, text, length);
-        self.builder.leave_node(length);
-        let _: Option<OpenConstruct> = self.scratch.open.pop();
+    /// Restore the outer sibling cursor after a compound child.
+    fn leave(&mut self, cursor: &mut WriteCursor, previous: Container) {
+        self.builder.leave_node(cursor.end);
+        cursor.parent = previous;
     }
 
     /// Records a syntax diagnostic spanning `start..end`.
@@ -369,56 +268,83 @@ impl<
         cursor.said.0 = cursor.said.0.saturating_add(1);
     }
 
-    /// Writes the tokens that start before `before`, in the order of the file: the ones between the constructs.
+    /// Count the native leaves and gaps below one parent. Keep only the attachment
+    /// boundary, so the scanner's own tokens remain the sole lexical storage.
     fn drain(
         &mut self,
         cursor: &mut WriteCursor,
         text: JsoncText<'_>,
         tokens: &[TokenAndRange<'_>],
-        next: &mut TokenCursor,
         before: Offset,
     ) {
+        let mut count = 0_usize;
         while let Some(scanned) = tokens
-            .get(next.0)
+            .get(usize::from(cursor.scanned))
             .filter(|each| start_of(each.range) < before)
         {
-            self.token(cursor, text, scanned);
-            next.0 = next.0.saturating_add(1);
+            count += usize::from(self.gap(cursor, text, start_of(scanned.range))) + 1;
+            cursor.end = cursor.end.max(end_of(scanned.range));
+            cursor.scanned = Count::from(usize::from(cursor.scanned) + 1);
+        }
+        count += usize::from(self.gap(cursor, text, before));
+        if count != 0 && self.builder.token_demand() == TokenDemand::WithTokens {
+            let parent = &mut cursor.parent;
+            self.scratch.runs.push(TokenRun {
+                parent: parent.id,
+                kind: parent.kind,
+                first: parent.next,
+                count: Count::from(count),
+            });
+            parent.next = ChildOrdinal::from(
+                u32::from(parent.next).saturating_add(u32::try_from(count).unwrap_or(u32::MAX)),
+            );
         }
     }
 
-    /// Writes `value` of the library's tree: each object, member and array is opened where it starts
-    /// and closed where it ends, and the tokens the library scanned are written between.
+    /// Check skipped bytes even when the visit does not request a suffix.
+    fn gap(&mut self, cursor: &mut WriteCursor, text: JsoncText<'_>, to: Offset) -> Count {
+        if to <= cursor.end {
+            return Count::from(0_usize);
+        }
+        let start = cursor.end;
+        let middle = whitespace_end(text, start, to);
+        if middle < to && to <= offset(Count::from(text.0.len())) {
+            self.diagnose(cursor, NameText::from(UNREAD_TEXT), middle, to);
+        }
+        cursor.end = to;
+        Count::from(usize::from(middle > start) + usize::from(middle < to))
+    }
+
+    /// Visit the native tree in preorder, writing each compound exactly once.
     fn walk(
         &mut self,
         cursor: &mut WriteCursor,
         text: JsoncText<'_>,
         value: &Value<'_>,
         tokens: &[TokenAndRange<'_>],
-        next: &mut TokenCursor,
     ) {
         match value {
             Value::Object(object) => {
-                self.drain(cursor, text, tokens, next, start_of(object.range));
-                self.enter(cursor, text, Piece::Object, start_of(object.range));
+                self.drain(cursor, text, tokens, start_of(object.range));
+                let outer = self.enter(cursor, Piece::Object, start_of(object.range));
                 for property in &object.properties {
-                    self.drain(cursor, text, tokens, next, start_of(property.range));
-                    self.enter(cursor, text, Piece::Member, start_of(property.range));
-                    self.walk(cursor, text, &property.value, tokens, next);
-                    self.drain(cursor, text, tokens, next, end_of(property.range));
-                    self.leave(cursor, text, end_of(property.range));
+                    self.drain(cursor, text, tokens, start_of(property.range));
+                    let container = self.enter(cursor, Piece::Member, start_of(property.range));
+                    self.walk(cursor, text, &property.value, tokens);
+                    self.drain(cursor, text, tokens, end_of(property.range));
+                    self.leave(cursor, container);
                 }
-                self.drain(cursor, text, tokens, next, end_of(object.range));
-                self.leave(cursor, text, end_of(object.range));
+                self.drain(cursor, text, tokens, end_of(object.range));
+                self.leave(cursor, outer);
             }
             Value::Array(array) => {
-                self.drain(cursor, text, tokens, next, start_of(array.range));
-                self.enter(cursor, text, Piece::Array, start_of(array.range));
+                self.drain(cursor, text, tokens, start_of(array.range));
+                let outer = self.enter(cursor, Piece::Array, start_of(array.range));
                 for element in &array.elements {
-                    self.walk(cursor, text, element, tokens, next);
+                    self.walk(cursor, text, element, tokens);
                 }
-                self.drain(cursor, text, tokens, next, end_of(array.range));
-                self.leave(cursor, text, end_of(array.range));
+                self.drain(cursor, text, tokens, end_of(array.range));
+                self.leave(cursor, outer);
             }
             Value::StringLit(_)
             | Value::NumberLit(_)
@@ -427,32 +353,92 @@ impl<
         }
     }
 
-    /// Writes the tokens of a file the library read, opening each construct where it starts and closing
-    /// it where it ends.
-    fn structured(
+    /// Project a native token stream, including the recovery scanner on parse errors.
+    fn project<'a>(
         &mut self,
-        cursor: &mut WriteCursor,
-        text: JsoncText<'_>,
-        parsed: &ParseResult<'_>,
+        content: JsoncText<'_>,
+        length: Offset,
+        scanned: impl Iterator<Item = TokenAndRange<'a>>,
+        mut recovery: Option<Container>,
     ) {
-        let tokens = parsed.tokens.as_deref().unwrap_or_default();
-        let mut next = TokenCursor(0);
-        if let Some(value) = &parsed.value {
-            self.walk(cursor, text, value, tokens, &mut next);
-        }
-        self.drain(cursor, text, tokens, &mut next, Offset::from(u32::MAX));
-    }
+        let mut end = Offset::from(0_u32);
+        let mut slots = self.scratch.runs.iter().flat_map(|run| {
+            (0..usize::from(run.count)).map(move |index| {
+                let ordinal =
+                    u32::from(run.first).saturating_add(u32::try_from(index).unwrap_or(u32::MAX));
+                (run.parent, run.kind, ordinal)
+            })
+        });
 
-    /// Writes the tokens the library scans before it fails, flat under the root.
-    fn flat(&mut self, cursor: &mut WriteCursor, text: JsoncText<'_>) {
-        let mut scanner = Scanner::new(text.0, &scanning());
-        while let Ok(Some(found)) = scanner.scan() {
-            let piece = TokenAndRange {
-                range: Range::new(scanner.token_start(), scanner.token_end()),
-                token: found,
-            };
-            self.token(cursor, text, &piece);
-        }
+        let tokens = scanned
+            .map(Some)
+            .chain(std::iter::once(None))
+            .flat_map(|each| {
+                let from = end;
+                let start = each
+                    .as_ref()
+                    .map_or(length, |token| start_of(token.range))
+                    .max(from);
+                let middle = whitespace_end(content, from, start);
+                end = each
+                    .as_ref()
+                    .map_or(length, |token| end_of(token.range))
+                    .max(start);
+                let token = each.map(|token| {
+                    if let Scanned::String(decoded) = &token.token {
+                        self.parser.view.record(
+                            &mut self.scratch.decodings,
+                            start,
+                            end,
+                            DecodedString(decoded),
+                        );
+                    }
+                    (schemas::token_piece(&token.token), start, end)
+                });
+                [
+                    (middle > from).then_some((Piece::Whitespace, from, middle)),
+                    (middle < start).then_some((Piece::Unread, middle, start)),
+                    token,
+                ]
+                .into_iter()
+                .flatten()
+            })
+            .map_while(|(piece, start, end)| {
+                // Recovery has no node pass. Assign one root slot per scanner piece.
+                let slot = if let Some(root) = recovery.as_mut() {
+                    let ordinal = u32::from(root.next);
+                    root.next = ChildOrdinal::from(ordinal.saturating_add(1));
+                    Some((root.id, root.kind, ordinal))
+                } else {
+                    slots.next()
+                };
+                debug_assert!(slot.is_some(), "JSON token without a parent slot");
+                let (parent, container, index) = slot?;
+                let kind = schemas::piece_kind(piece);
+                let field = match container {
+                    Kind::Node(Node::Member)
+                        if index == 0 && kind == Kind::Token(Token::String) =>
+                    {
+                        Field::Name
+                    }
+                    Kind::Node(Node::Array | Node::JsonText | Node::Member)
+                        if Valueness::from(kind) == Valueness::Value =>
+                    {
+                        Field::Value
+                    }
+                    Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => Field::None,
+                };
+                Some(TokenProjection {
+                    parent,
+                    ordinal: ChildOrdinal::from(index),
+                    kind: KindBits::from(kind),
+                    field: FieldCode::from(field),
+                    span: ByteSpan { start, end },
+                    text: TokenText::AsWritten,
+                })
+            });
+        let _mixed = self.builder.materialize_tokens(tokens);
+        debug_assert!(slots.next().is_none(), "JSON parent slot without a token");
     }
 
     /// What a file read as json as the standard defines it has that json with comments has not, as
@@ -545,17 +531,21 @@ impl<
     fn write(
         &mut self,
         cursor: &mut WriteCursor,
-        outcome: &Result<ParseResult<'_>, ParseError>,
+        outcome: &mut Result<ParseResult<'_>, ParseError>,
         content: JsoncText<'_>,
         whole: Count,
         dialect: Dialect,
+        demand: TokenDemand,
     ) {
         let length = offset(whole);
-        match outcome {
-            Ok(parsed) => self.structured(cursor, content, parsed),
-            Err(_) => self.flat(cursor, content),
+        if let Ok(parsed) = outcome.as_ref() {
+            let tokens = parsed.tokens.as_deref().unwrap_or_default();
+            if let Some(value) = &parsed.value {
+                self.walk(cursor, content, value, tokens);
+            }
+            self.drain(cursor, content, tokens, length);
         }
-        self.close(cursor, content, length);
+        self.builder.leave_node(length);
         if content.0.len() < usize::from(whole) {
             self.diagnose(
                 cursor,
@@ -573,5 +563,40 @@ impl<
             }
             Err(error) => self.refusal(cursor, error),
         }
+        if demand == TokenDemand::WithTokens {
+            if let Ok(parsed) = outcome {
+                self.project(
+                    content,
+                    length,
+                    parsed.tokens.take().into_iter().flatten(),
+                    None,
+                );
+            } else {
+                let mut scanner = Scanner::new(content.0, &scanning());
+                let recovered = std::iter::from_fn(|| {
+                    let Ok(Some(token)) = scanner.scan() else {
+                        return None;
+                    };
+                    Some(TokenAndRange {
+                        range: Range::new(scanner.token_start(), scanner.token_end()),
+                        token,
+                    })
+                });
+                self.project(content, length, recovered, Some(cursor.parent));
+            }
+        }
     }
+}
+
+/// Split a gap at the end of JSON whitespace, leaving malformed bytes intact.
+fn whitespace_end(text: JsoncText<'_>, from: Offset, to: Offset) -> Offset {
+    if from >= to {
+        return from;
+    }
+    let start = usize::try_from(u32::from(from)).unwrap_or(usize::MAX);
+    let end = usize::try_from(u32::from(to)).unwrap_or(usize::MAX);
+    let blanks = text.0.get(start..end).map_or(0, |gap| {
+        gap.len() - gap.trim_start_matches([' ', '\t', '\n', '\r']).len()
+    });
+    offset(Count::from(start.saturating_add(blanks)))
 }

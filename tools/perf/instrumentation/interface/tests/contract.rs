@@ -191,3 +191,44 @@ fn an_interrupted_pull_closes_its_span() {
     assert_eq!(observer.entries.lock().unwrap().len(), 1);
     assert_eq!(observer.exits.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn counted_leaves_are_invisible_unless_requested() {
+    let observer = Witness::default();
+    let point = point_literal(b"execute.rule.binding");
+    let counts = [MeasurementCount {
+        name: "rule_ordinal".into(),
+        value: 7.into(),
+    }];
+    let mut calls = 0;
+    let result = observer.measure_leaf_with_counts(point, &counts, || {
+        calls += 1;
+        Off.measure_leaf_with_counts(point, &counts, || String::from("answer"))
+    });
+    assert_eq!(result, "answer");
+    assert_eq!(calls, 1);
+    assert!(observer.entries.lock().unwrap().is_empty());
+    assert!(observer.exits.lock().unwrap().is_empty());
+}
+
+#[cfg(feature = "recording")]
+#[test]
+fn counted_leaf_preserves_the_recorded_inventory() {
+    let recorder = instrumentation::recording::Recorder::default();
+    let parent = point_literal(b"execute.rule.frame");
+    recorder.measure(parent, || {
+        recorder.measure_leaf_with_counts(
+            point_literal(b"execute.rule.binding"),
+            &[MeasurementCount {
+                name: "rule_ordinal".into(),
+                value: 1.into(),
+            }],
+            || (),
+        );
+    });
+    let inventory = recorder.snapshot().unwrap();
+    let points = &inventory.threads[&std::thread::current().id()].points;
+    assert_eq!(points.len(), 1);
+    assert_eq!(points["execute.rule.frame"].calls, 1);
+    assert!(points["execute.rule.frame"].counts.is_empty());
+}

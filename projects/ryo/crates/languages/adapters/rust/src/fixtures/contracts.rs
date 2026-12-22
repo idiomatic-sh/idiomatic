@@ -11,6 +11,7 @@ use crate::domain::links::types::Linked;
 use crate::domain::navigation::interface::NavigationServicePort;
 use crate::domain::references::interface::ReferencesServicePort;
 use crate::domain::resolutions::interface::ResolutionsServicePort;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::string_literals::interface::StringLiteralsServicePort;
 use crate::domain::syntax::types::{OpaqueMacros, ParserScratch};
@@ -24,7 +25,6 @@ use ryo_language::InternServicePort as Dictionaries;
 use ryo_language::TreeLookupServicePort as TreeLookup;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
 use ryo_language::author::errors::FixedNamesError;
 use ryo_language::author::types::ProjectDependencies;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
@@ -132,7 +132,7 @@ where
 pub(crate) fn file_view<I>(
     instruments: I,
     dictionaries: impl Dictionaries<Instruments = I>,
-    elements: impl ElementReads + Clone + Send + Sync,
+    elements: impl Columns + Clone + Send + Sync,
 ) -> impl FileViewServicePort + Clone + Send + Sync
 where
     I: Instruments,
@@ -141,7 +141,7 @@ where
         instruments.clone(),
         dictionaries,
         elements,
-        wiring::table(instruments),
+        crate::domain::spelling::factory::new(instruments),
     )
 }
 
@@ -168,7 +168,7 @@ pub(crate) fn build_worker<I>(
         impl LanguageServicePort + Send + Sync + 'static,
     >,
     view: impl FileViewServicePort + Clone + Send + Sync + 'static,
-    elements: impl ElementReads + Clone + Send + Sync + 'static,
+    elements: impl Columns + Clone + Send + Sync + 'static,
     cells: impl Cells + Clone + Send + Sync + 'static,
     scopes: impl ScopesServicePort + Clone + Send + Sync + 'static,
     decoded: impl Decoded + Clone + Send + Sync + 'static,
@@ -200,7 +200,7 @@ pub(crate) fn worker_with_syntax<I>(
         impl LanguageServicePort + Send + Sync + 'static,
     >,
     view: impl FileViewServicePort + Clone + Send + Sync + 'static,
-    elements: impl ElementReads + Clone + Send + Sync + 'static,
+    elements: impl Columns + Clone + Send + Sync + 'static,
     cells: impl Cells + Clone + Send + Sync + 'static,
     scopes: impl ScopesServicePort + Clone + Send + Sync + 'static,
     RustSyntaxInputs { syntax, decoded }: RustSyntaxInputs<
@@ -227,7 +227,7 @@ where
                 source: (),
                 diagnostics: (),
                 relations: ExpansionRoles {
-                    elements,
+                    elements: roles.elements,
                     decoded,
                     names: roles.names,
                     symbols: roles.symbols,
@@ -254,28 +254,38 @@ where
                 crate::domain::fact_extraction::factory::new,
                 crate::factory::build_readers,
                 crate::domain::buffers::factory::new,
+                move |_, _, _| elements,
+                crate::domain::spelling::factory::new,
             ),
         },
     )
 }
 
+/// The same mixed-child reads as the worker.
+pub(crate) fn columns(kit: impl Instruments) -> impl Columns + Clone + Send + Sync + 'static {
+    crate::domain::rust_columns::factory::new(
+        kit.clone(),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(kit)).clone(),
+        crate::outbound::syntax::adapters::ra_ap_syntax::fixtures::decoder(),
+    )
+}
 /// Select lexical scope from a worker's own tree reads.
 pub(crate) fn scopes(kit: impl Instruments) -> impl ScopesServicePort + Clone + Send + Sync {
-    let roles = wiring::roles(
-        kit.clone(),
-        ryo_language::author::concepts::keys::factory::new(kit.clone()),
-    );
     let view = file_view(
         kit.clone(),
         ryo_provider_fixtures::dictionaries(kit.clone()),
-        roles.elements.clone(),
+        columns(kit.clone()),
     );
     crate::domain::scopes::factory::new(
         kit.clone(),
         view,
-        roles.elements.clone(),
+        columns(kit.clone()),
         ryo_provider_fixtures::cells(kit.clone()),
-        crate::domain::navigation::factory::new(kit, roles.elements, roles.names, roles.symbols),
+        crate::domain::navigation::factory::new(
+            kit.clone(),
+            columns(kit.clone()),
+            crate::domain::spelling::factory::new(kit),
+        ),
     )
 }
 
@@ -283,49 +293,41 @@ pub(crate) fn scopes(kit: impl Instruments) -> impl ScopesServicePort + Clone + 
 pub(crate) fn navigation(
     kit: impl Instruments,
 ) -> impl NavigationServicePort + Clone + Send + Sync {
-    let roles = wiring::roles(
+    crate::domain::navigation::factory::new(
         kit.clone(),
-        ryo_language::author::concepts::keys::factory::new(kit.clone()),
-    );
-    crate::domain::navigation::factory::new(kit, roles.elements, roles.names, roles.symbols)
+        columns(kit.clone()),
+        crate::domain::spelling::factory::new(kit),
+    )
 }
 
 /// Production attribute paths with this test's selected recorder.
 pub(crate) fn attribute_paths(
     kit: impl Instruments,
 ) -> impl AttributePathsServicePort + Clone + Send + Sync {
-    let roles = wiring::roles(
-        kit.clone(),
-        ryo_language::author::concepts::keys::factory::new(kit.clone()),
-    );
     crate::domain::attribute_paths::factory::new(
         kit.clone(),
         file_view(
             kit.clone(),
             ryo_provider_fixtures::dictionaries(kit.clone()),
-            roles.elements.clone(),
+            columns(kit.clone()),
         ),
-        roles.elements,
+        columns(kit.clone()),
         ryo_provider_fixtures::cells(kit.clone()),
-        navigation(kit),
-        roles.names,
+        navigation(kit.clone()),
+        crate::domain::spelling::factory::new(kit),
     )
 }
 
 /// Production bindings with this test's selected recorder.
 pub(crate) fn bindings(kit: impl Instruments) -> impl BindingsServicePort + Clone + Send + Sync {
-    let roles = wiring::roles(
-        kit.clone(),
-        ryo_language::author::concepts::keys::factory::new(kit.clone()),
-    );
     crate::domain::bindings::factory::new(
         kit.clone(),
         file_view(
             kit.clone(),
             ryo_provider_fixtures::dictionaries(kit.clone()),
-            roles.elements.clone(),
+            columns(kit.clone()),
         ),
-        roles.elements,
+        columns(kit.clone()),
         ryo_provider_fixtures::cells(kit.clone()),
         navigation(kit.clone()),
         scopes(kit),
@@ -336,18 +338,14 @@ pub(crate) fn bindings(kit: impl Instruments) -> impl BindingsServicePort + Clon
 pub(crate) fn declarations(
     kit: impl Instruments,
 ) -> impl DeclarationsServicePort + Clone + Send + Sync {
-    let roles = wiring::roles(
-        kit.clone(),
-        ryo_language::author::concepts::keys::factory::new(kit.clone()),
-    );
     crate::domain::declarations::factory::new(
         kit.clone(),
         file_view(
             kit.clone(),
             ryo_provider_fixtures::dictionaries(kit.clone()),
-            roles.elements.clone(),
+            columns(kit.clone()),
         ),
-        roles.elements,
+        columns(kit.clone()),
         ryo_provider_fixtures::cells(kit.clone()),
         DeclarationReaders {
             implementations: implementations(kit.clone()),
@@ -364,38 +362,29 @@ pub(crate) fn declarations(
 pub(crate) fn implementations(
     kit: impl Instruments,
 ) -> impl ImplementationsServicePort + Clone + Send + Sync {
-    let roles = wiring::roles(
-        kit.clone(),
-        ryo_language::author::concepts::keys::factory::new(kit.clone()),
-    );
     crate::domain::implementations::factory::new(
         kit.clone(),
-        roles.elements,
+        columns(kit.clone()),
         navigation(kit.clone()),
-        roles.names,
-        ryo_language::author::concepts::notes::factory::new(kit),
+        crate::domain::spelling::factory::new(kit),
     )
 }
 
 /// Production imports with this test's selected recorder.
 pub(crate) fn imports(kit: impl Instruments) -> impl ImportsServicePort + Clone + Send + Sync {
-    let roles = wiring::roles(
-        kit.clone(),
-        ryo_language::author::concepts::keys::factory::new(kit.clone()),
-    );
     crate::domain::imports::factory::new(
         kit.clone(),
         file_view(
             kit.clone(),
             ryo_provider_fixtures::dictionaries(kit.clone()),
-            roles.elements.clone(),
+            columns(kit.clone()),
         ),
-        roles.elements,
+        columns(kit.clone()),
         ryo_provider_fixtures::cells(kit.clone()),
         scopes(kit.clone()),
         references(kit.clone()),
         ImportSpelling {
-            names: roles.names,
+            names: crate::domain::spelling::factory::new(kit.clone()),
             navigation: navigation(kit),
         },
     )
@@ -405,20 +394,16 @@ pub(crate) fn imports(kit: impl Instruments) -> impl ImportsServicePort + Clone 
 pub(crate) fn references(
     kit: impl Instruments,
 ) -> impl ReferencesServicePort + Clone + Send + Sync {
-    let roles = wiring::roles(
-        kit.clone(),
-        ryo_language::author::concepts::keys::factory::new(kit.clone()),
-    );
     crate::domain::references::factory::new(
         kit.clone(),
         file_view(
             kit.clone(),
             ryo_provider_fixtures::dictionaries(kit.clone()),
-            roles.elements.clone(),
+            columns(kit.clone()),
         ),
-        roles.elements,
+        columns(kit.clone()),
         ryo_provider_fixtures::cells(kit.clone()),
-        roles.names,
+        crate::domain::spelling::factory::new(kit.clone()),
         scopes(kit.clone()),
         navigation(kit),
     )
@@ -428,18 +413,14 @@ pub(crate) fn references(
 pub(crate) fn resolutions(
     kit: impl Instruments,
 ) -> impl ResolutionsServicePort + Clone + Send + Sync {
-    let roles = wiring::roles(
-        kit.clone(),
-        ryo_language::author::concepts::keys::factory::new(kit.clone()),
-    );
     crate::domain::resolutions::factory::new(
         kit.clone(),
         file_view(
             kit.clone(),
             ryo_provider_fixtures::dictionaries(kit.clone()),
-            roles.elements.clone(),
+            columns(kit.clone()),
         ),
-        roles.elements,
+        columns(kit.clone()),
         ryo_provider_fixtures::cells(kit.clone()),
         references(kit.clone()),
         declarations(kit.clone()),
@@ -451,21 +432,16 @@ pub(crate) fn resolutions(
 pub(crate) fn string_literals(
     kit: impl Instruments,
 ) -> impl StringLiteralsServicePort + Clone + Send + Sync {
-    let roles = wiring::roles(
-        kit.clone(),
-        ryo_language::author::concepts::keys::factory::new(kit.clone()),
-    );
     crate::domain::string_literals::factory::new(
         kit.clone(),
         file_view(
             kit.clone(),
             ryo_provider_fixtures::dictionaries(kit.clone()),
-            roles.elements.clone(),
+            columns(kit.clone()),
         ),
-        roles.elements,
+        columns(kit.clone()),
         ryo_provider_fixtures::cells(kit.clone()),
         scopes(kit.clone()),
-        roles.decoded,
         navigation(kit),
     )
 }
@@ -474,21 +450,17 @@ pub(crate) fn string_literals(
 pub(crate) fn visibilities(
     kit: impl Instruments,
 ) -> impl VisibilitiesServicePort + Clone + Send + Sync {
-    let roles = wiring::roles(
-        kit.clone(),
-        ryo_language::author::concepts::keys::factory::new(kit.clone()),
-    );
     crate::domain::visibilities::factory::new(
         kit.clone(),
         file_view(
             kit.clone(),
             ryo_provider_fixtures::dictionaries(kit.clone()),
-            roles.elements.clone(),
+            columns(kit.clone()),
         ),
-        roles.elements,
+        columns(kit.clone()),
         ryo_provider_fixtures::cells(kit.clone()),
         navigation(kit.clone()),
-        roles.names,
+        crate::domain::spelling::factory::new(kit.clone()),
         declarations(kit),
     )
 }

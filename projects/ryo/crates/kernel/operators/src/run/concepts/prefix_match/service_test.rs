@@ -22,12 +22,12 @@ use crate::run::types::PrefixPassInput;
 use crate::run::types::TextCarriage;
 use instrumentation::Off;
 use instrumentation::recording::{Recorder, Snapshot};
-use ryo_table::table::types::{Count, Position};
+use ryo_table::table::types::{ByteSpan, Count, Position};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Element;
-use ryo_tree::tree_read::types::{FileColumns, Presence};
+use ryo_tree::tree_read::types::{FileColumns, Presence, TokenDemand, TokenProjection, TokenText};
 
 #[test]
 fn resolve_text_respects_carriage_and_decoded_override() {
@@ -328,4 +328,49 @@ fn token_check() -> NodeCheck {
         needs_span: Presence::Absent,
         seed: None,
     }
+}
+
+#[test]
+fn deferred_out_of_range_text_fault_is_identical_only_on_read() {
+    let mut tree = crate::run_factory::empty_tree();
+    let source = OpenFileBytes::from(b"x".as_slice());
+    let mut faults = Vec::new();
+    for demand in [TokenDemand::WithTokens, TokenDemand::NodesOnly] {
+        let sink = tree.projected_writer(3.into(), demand, 1.into());
+        sink.enter_node(1.into(), 0.into(), 0.into());
+        sink.token(2.into(), 0.into(), 0.into(), 2.into());
+        sink.leave_node(1.into());
+        let read = sink.materialize_tokens([TokenProjection {
+            parent: 0.into(),
+            ordinal: 0.into(),
+            kind: 2.into(),
+            field: 0.into(),
+            span: ByteSpan {
+                start: 0.into(),
+                end: 2.into(),
+            },
+            text: TokenText::AsWritten,
+        }]);
+        let reader = super::factory::new(Off, read.lookup().clone());
+        assert_eq!(
+            reader.resolve_text(read.as_ref(), source, 1.into(), TextCarriage::Omitted),
+            Ok([].as_slice().into())
+        );
+        let mut carriage = [TextCarriage::Omitted; 3];
+        assert_eq!(
+            reader.validate_text_span(read.as_ref(), source, &carriage, 1.into()),
+            Ok(())
+        );
+        carriage[2] = TextCarriage::Carries;
+        assert_eq!(
+            reader.validate_text_span(read.as_ref(), source, &carriage, 1.into()),
+            Err(OperatorFault::InvalidSpan)
+        );
+        let error = reader
+            .resolve_text(read.as_ref(), source, 1.into(), TextCarriage::Carries)
+            .expect_err("read outside source");
+        assert_eq!(error, OperatorFault::InvalidSpan);
+        faults.push(error.to_string().into_bytes());
+    }
+    assert_eq!(faults, [b"invalid span", b"invalid span"]);
 }

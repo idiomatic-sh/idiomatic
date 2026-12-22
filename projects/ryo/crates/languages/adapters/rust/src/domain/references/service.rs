@@ -13,13 +13,18 @@ use super::types::PathName;
 use super::types::Usage;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::FileParts;
+use crate::domain::file_view::types::RustTree;
 use crate::domain::file_view::types::VisitScope;
 use crate::domain::navigation::interface::NavigationServicePort;
 use crate::domain::navigation::types::FoundPosition;
 use crate::domain::navigation::types::FoundSymbol;
 use crate::domain::nodes::types::Node;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::scopes::types::Namelessness;
+use crate::domain::spelling::interface::SpellingServicePort as Names;
+use crate::domain::spelling::types::Names as NameBuffer;
+use crate::domain::spelling::types::RustSpelling;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Containment;
 use crate::domain::syntax::types::Kind;
@@ -37,13 +42,7 @@ use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::ReferenceRow;
 use ryo_language::StaticCallRow;
-use ryo_language::Symbol;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::FirstToken;
-use ryo_language::author::concepts::element_reads::types::Tree;
-use ryo_language::author::concepts::names::interface::NamesServicePort as Names;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
 /// Rust references and their worker-bound policies.
 #[derive(Clone)]
 pub(super) struct ReferencesService<I, V, E, C, N, S, A> {
@@ -65,7 +64,7 @@ pub(super) struct ReferencesService<I, V, E, C, N, S, A> {
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     N: Names,
     S: ScopesServicePort,
@@ -96,14 +95,14 @@ impl<
 impl<
     I: Instruments,
     V: FileViewServicePort,
-    E: ElementReads,
+    E: Columns,
     C: Cells,
     N: Names,
     S: ScopesServicePort,
     A: NavigationServicePort,
 > ReferencesServicePort for ReferencesService<I, V, E, C, N, S, A>
 {
-    fn is_written_use(&self, tree: &Tree<'_>, at: Position) -> Usage {
+    fn is_written_use(&self, tree: &RustTree<'_>, at: Position) -> Usage {
         if self.navigation.kind(tree, self.navigation.parent(tree, at)) != Kind::Node(Node::Path)
             && self
                 .navigation
@@ -115,7 +114,7 @@ impl<
             Usage::Skipped
         }
     }
-    fn segments(&self, tree: &Tree<'_>, path: Position) -> impl Iterator<Item = Symbol> {
+    fn segments(&self, tree: &RustTree<'_>, path: Position) -> impl Iterator<Item = RustSpelling> {
         // Qualifiers nest inward. Start at the innermost path and walk back to the
         // requested path so long names need neither recursion nor a temporary Vec.
         let find = move |at, node| {
@@ -138,13 +137,11 @@ impl<
             .filter_map(move |at| {
                 let segment = find(at, Node::PathSegment)?;
                 let name = find(segment, Node::NameRef)?;
-                match self.elements.first_token_text(tree.elements, name) {
-                    FirstToken::Text(symbol) => Some(symbol),
-                    FirstToken::NoToken => None,
-                }
+                let spelling = self.elements.first_token(tree.elements, name);
+                (spelling != RustSpelling::Missing).then_some(spelling)
             })
     }
-    fn name(&self, tree: &Tree<'_>, symbols: &mut Symbols, path: Position) -> PathName {
+    fn name(&self, tree: &RustTree<'_>, symbols: &mut NameBuffer, path: Position) -> PathName {
         let mut parts = self.segments(tree, path).peekable();
         let Some(first) = parts.next() else {
             return PathName::Absent;
@@ -158,9 +155,9 @@ impl<
             self.names.push_text(symbols, NameText::from(SEPARATOR));
             self.names.push_name(symbols, tree.source, part);
         }
-        PathName::Named(self.names.end_name(symbols, tree.source, from))
+        PathName::Named(self.names.end_name(symbols, from))
     }
-    fn called(&self, tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> CallTarget {
+    fn called(&self, tree: &RustTree<'_>, symbols: &mut NameBuffer, at: Position) -> CallTarget {
         if self.navigation.kind(tree, at) == Kind::Node(Node::CallExpr) {
             let Some(callee) = Option::from(self.navigation.first_body(tree, at))
                 .filter(|each| self.navigation.kind(tree, *each) == Kind::Node(Node::PathExpr))
@@ -188,24 +185,20 @@ impl<
     }
     fn attribute_target(
         &self,
-        tree: &Tree<'_>,
-        symbols: &mut Symbols,
+        tree: &RustTree<'_>,
+        symbols: &mut NameBuffer,
         attribute: Position,
     ) -> AttributeTarget {
         let FoundPosition::Found(meta) = self.navigation.first_node(tree, attribute) else {
             return AttributeTarget::Absent;
         };
         match self.navigation.kind(tree, meta) {
-            Kind::Node(Node::CfgMeta) => AttributeTarget::Target(self.view.intern_derived(
-                symbols,
-                tree.source,
-                NameText::from(CFG),
-            )),
-            Kind::Node(Node::CfgAttrMeta) => AttributeTarget::Target(self.view.intern_derived(
-                symbols,
-                tree.source,
-                NameText::from(CFG_ATTR),
-            )),
+            Kind::Node(Node::CfgMeta) => {
+                AttributeTarget::Target(self.view.derived(symbols, NameText::from(CFG)))
+            }
+            Kind::Node(Node::CfgAttrMeta) => {
+                AttributeTarget::Target(self.view.derived(symbols, NameText::from(CFG_ATTR)))
+            }
             Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => {
                 let FoundPosition::Found(path) =
                     self.navigation.child(tree, meta, Kind::Node(Node::Path))
@@ -221,10 +214,10 @@ impl<
     }
     fn attribute_arguments(
         &self,
-        tree: &Tree<'_>,
-        symbols: &mut Symbols,
+        tree: &RustTree<'_>,
+        symbols: &mut NameBuffer,
         attribute: Position,
-    ) -> Symbol {
+    ) -> RustSpelling {
         let arguments =
             Option::from(self.navigation.first_node(tree, attribute)).and_then(|meta| {
                 if self.navigation.kind(tree, meta) == Kind::Node(Node::KeyValueMeta) {
@@ -259,18 +252,15 @@ impl<
                 ))
             });
         match arguments {
-            Some((from, to)) => self.view.intern_derived(
+            Some((from, to)) => self.view.derived(
                 symbols,
-                tree.source,
                 NameText::from(SymbolText::from((tree.source, from, to))),
             ),
             // A path-only attribute has an empty argument spelling, with no source range.
-            None => self
-                .view
-                .intern_derived(symbols, tree.source, NameText::from(NO_ARGUMENTS)),
+            None => self.view.derived(symbols, NameText::from(NO_ARGUMENTS)),
         }
     }
-    fn passed(&self, tree: &Tree<'_>, argument: Position) -> Symbol {
+    fn passed(&self, tree: &RustTree<'_>, argument: Position) -> RustSpelling {
         let mut current = argument;
         loop {
             match self.navigation.kind(tree, current) {
@@ -278,12 +268,12 @@ impl<
                     let FoundPosition::Found(path) =
                         self.navigation.child(tree, current, Kind::Node(Node::Path))
                     else {
-                        return Symbol::NO_SYMBOL;
+                        return RustSpelling::Missing;
                     };
                     let mut parts = self.segments(tree, path);
                     return match (parts.next(), parts.next()) {
                         (Some(only), None) => only,
-                        _ => Symbol::NO_SYMBOL,
+                        _ => RustSpelling::Missing,
                     };
                 }
                 Kind::Node(Node::RefExpr | Node::ParenExpr) => {}
@@ -294,12 +284,12 @@ impl<
                         FoundPosition::Found(_)
                     ) => {}
                 Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => {
-                    return Symbol::NO_SYMBOL;
+                    return RustSpelling::Missing;
                 }
             }
             match self.navigation.first_body(tree, current) {
                 FoundPosition::Found(inner) => current = inner,
-                FoundPosition::Absent => return Symbol::NO_SYMBOL,
+                FoundPosition::Absent => return RustSpelling::Missing,
             }
         }
     }

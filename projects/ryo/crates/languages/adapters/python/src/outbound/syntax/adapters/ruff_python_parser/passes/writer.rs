@@ -1,10 +1,9 @@
-//! The walker of the engine's node table: one source-order walk of the library's tree that writes every node as it opens, with the
-//! field it fills under its parent, and the tokens between the nodes, and keeps the typed node of each id.
+//! Write Ruff nodes in preorder, then project requested tokens from the same live parse.
 use super::super::constants::{ELSE_WITHOUT_EXCEPT, ELSE_WITHOUT_EXCEPT_CODE};
 use super::super::schemas;
 use super::super::types::{
-    ByteIndex, Depth, FieldSlotIndex, FutureAnnotations, ModuleWalkOutput, OpenWalked,
-    ParserRefusal, Said, Strings, TokenIndex, WalkInput, WalkState,
+    ByteIndex, Depth, FieldSlotIndex, FutureAnnotations, OpenWalked, ParserRefusal, Said, Strings,
+    WalkInput, WalkState,
 };
 use super::future;
 use super::lexical;
@@ -13,8 +12,8 @@ use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::{InterpolationServicePort as _, NodeServicePort};
 use crate::domain::node::types::ChildFields;
-use crate::domain::node::types::WalkBuffers;
 use crate::domain::node::types::{AnnotationSeed, Placed, StringSite};
+use crate::domain::node::types::{TypedNodes, WalkBuffers};
 use crate::domain::node_fields::interface::NodeFieldsServicePort;
 use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
 use crate::domain::syntax::constants::{
@@ -23,6 +22,7 @@ use crate::domain::syntax::constants::{
 };
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
+use ruff_python_ast::token::Token;
 use ruff_python_ast::visitor::source_order;
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{
@@ -32,7 +32,6 @@ use ruff_python_parser::Parsed;
 use ruff_text_size::{Ranged as _, TextSize};
 use ryo_language::DiagnosticMetadata;
 use ryo_language::DiagnosticPhase;
-use ryo_language::FieldCode;
 use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::Offset;
@@ -40,7 +39,9 @@ use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::TreeImpact;
 use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::types::FieldRequest;
+use ryo_language::{ByteSpan, ChildOrdinal, TokenDemand, TokenProjection, TokenText};
 
 /// Where an offset the library gives is in the text being walked, which starts at `origin` among the library's offsets.
 fn placed(origin: Offset, at: TextSize) -> Offset {
@@ -48,99 +49,98 @@ fn placed(origin: Offset, at: TextSize) -> Offset {
 }
 
 impl<Tree: TreeRead, I: Instruments, N: NodeFieldsServicePort, G: NodeServicePort, H>
-    RuffReader<'_, RuffPasses<I, N, G>, Tree, H, WalkState<'_>>
+    RuffReader<'_, RuffPasses<I, N, G>, Tree, H, WalkState<'_, '_>>
 {
-    /// Where the next token not written starts; the end of the text when every token is written.
-    fn next_start(&self) -> Offset {
-        self.state
-            .tokens
-            .get(self.state.next.0)
-            .map_or(self.state.length, |token| {
-                placed(self.state.origin, token.start())
-            })
-    }
-
-    /// Writes the white space between the last token written and `to`, as far as the next token, as one `whitespace` token: the
-    /// tokens read back the whole file.
-    fn fill(&mut self, to: Offset) {
-        let to = to.min(self.next_start());
-        if to > self.state.written {
-            self.builder.token(
-                syntax_types::kind_bits(Kind::Extra(Extra::Whitespace)),
-                FieldCode::from(0),
-                self.state.written,
-                to,
-            );
-            self.state.written = to;
-        }
-    }
-
-    /// Writes the next token, after the white space before it, with the field it fills under the open node. Its text stays in the
-    /// file: the table holds its span, and what the library decoded of a string is read from the typed node.
-    fn write_next(&mut self) {
-        let Some(token) = self.state.tokens.get(self.state.next.0) else {
-            return;
-        };
-        let token_start = token.start();
-        let token_end = token.end();
-        let token_kind = token.kind();
-        self.state.next.0 += 1;
-        self.fill(placed(self.state.origin, token_start));
-        let start = placed(self.state.origin, token_start).max(self.state.written);
-        let end = placed(self.state.origin, token_end).max(start);
-        let kind = schemas::token_kind(token_kind);
-        let field = if self.state.emit_fields == FieldRequest::Wanted {
-            match (self.state.open.last(), kind) {
-                (Some(open), Kind::Token(named)) => {
-                    self.config.nodes.token_field(open.node, token_kind, named)
-                }
-                (Some(_) | None, Kind::Node(_) | Kind::Token(_) | Kind::Extra(_)) => Field::None,
+    /// Merge Ruff's ordered tokens with the semantic node index from this visit. A boundary
+    /// either opens the next child or closes its parent. Gaps stop at both kinds of boundary.
+    pub(super) fn project_tokens(&mut self, first: Position, root: Position, tokens: &[Token]) {
+        let state = &mut self.state;
+        let nodes = &self.config.nodes;
+        let typed = &state.nodes;
+        let base = usize::from(nodes.index_of(first));
+        let mut parent = first;
+        let mut next = u32::from(first) + 1;
+        let mut ordinal = 0_u32;
+        let mut written = Offset::from(0);
+        let mut remaining = tokens.iter().peekable();
+        let projections = std::iter::from_fn(|| {
+            loop {
+                let index = usize::from(nodes.index_of(parent));
+                let node = *typed.get(index - base)?;
+                let end = if parent == first {
+                    state.length
+                } else {
+                    placed(state.origin, node.end())
+                };
+                let opening = next < u32::from(*state.buffers.ends.get(index)?);
+                let boundary = if opening {
+                    let child =
+                        typed.get(usize::from(nodes.index_of(Position::from(next))) - base)?;
+                    placed(state.origin, child.start())
+                } else {
+                    end
+                };
+                let start = remaining.peek().map_or(state.length, |lookahead| {
+                    placed(state.origin, lookahead.start())
+                });
+                let gap_end = start.min(boundary);
+                let (kind, field, to) = if written < gap_end {
+                    (Kind::Extra(Extra::Whitespace), Field::None, gap_end)
+                } else if let Some(token) = remaining.next_if(|token| {
+                    // A zero-width token on the closing edge belongs outside this node.
+                    if opening {
+                        placed(state.origin, token.end()) <= boundary
+                            && (!token.range().is_empty() || start != end)
+                    } else {
+                        parent == first || (start < end && placed(state.origin, token.end()) <= end)
+                    }
+                }) {
+                    let kind = schemas::token_kind(token.kind());
+                    let field = match (state.emit_fields, kind) {
+                        (FieldRequest::Wanted, Kind::Token(named)) => {
+                            nodes.token_field(node, token.kind(), named)
+                        }
+                        (FieldRequest::Unwanted, _)
+                        | (FieldRequest::Wanted, Kind::Node(_) | Kind::Extra(_)) => Field::None,
+                    };
+                    (kind, field, placed(state.origin, token.end()).max(written))
+                } else {
+                    if opening {
+                        state.buffers.ordinals.push(ChildOrdinal::from(ordinal + 1));
+                        parent = Position::from(next);
+                        next += 1;
+                        ordinal = 0;
+                    } else {
+                        ordinal = u32::from(state.buffers.ordinals.pop()?);
+                        parent = *state.buffers.parents.get(index)?;
+                    }
+                    continue;
+                };
+                let span = ByteSpan {
+                    start: written,
+                    end: to,
+                };
+                written = to;
+                let projection = TokenProjection {
+                    parent: Position::from(
+                        u32::from(root) + (u32::from(parent) - u32::from(first)),
+                    ),
+                    ordinal: ChildOrdinal::from(ordinal),
+                    kind: syntax_types::kind_bits(kind),
+                    field: nodes.field_code(field),
+                    span,
+                    text: TokenText::AsWritten,
+                };
+                ordinal += 1;
+                return Some(projection);
             }
-        } else {
-            Field::None
-        };
-        let field_code = self.config.nodes.field_code(field);
-        self.builder
-            .token(syntax_types::kind_bits(kind), field_code, start, end);
-        self.state.written = end;
-    }
-
-    /// Writes every token that ends at or before `at`: what comes before a node that starts there. A token of no length where the
-    /// innermost open node ends is outside that node, so it waits until the node is closed.
-    fn write_before(&mut self, at: Offset) {
-        let edge = self.state.ends.last().copied();
-        let origin = self.state.origin;
-        while self
-            .state
-            .tokens
-            .get(self.state.next.0)
-            .is_some_and(|token| {
-                placed(origin, token.end()) <= at
-                    && !(token.range().is_empty() && Some(placed(origin, token.start())) == edge)
-            })
-        {
-            self.write_next();
-        }
-    }
-
-    /// Writes every token that starts before `at` and ends at or before it: what is inside a node that ends there.
-    fn write_within(&mut self, at: Offset) {
-        let origin = self.state.origin;
-        while self
-            .state
-            .tokens
-            .get(self.state.next.0)
-            .is_some_and(|token| {
-                placed(origin, token.start()) < at && placed(origin, token.end()) <= at
-            })
-        {
-            self.write_next();
-        }
+        });
+        let _mixed = self.builder.materialize_tokens(projections);
     }
 }
 
 impl<'t, Tree: TreeRead, I: Instruments, N: NodeFieldsServicePort, G: NodeServicePort, H>
-    RuffReader<'_, RuffPasses<I, N, G>, Tree, H, WalkState<'t>>
+    RuffReader<'_, RuffPasses<I, N, G>, Tree, H, WalkState<'_, 't>>
 {
     /// The field `node` fills under the innermost open node, as that node's typed fields say it; none under no node. Children open
     /// in the order their fields were read, so the next field is tried first.
@@ -214,7 +214,7 @@ impl<'t, Tree: TreeRead, I: Instruments, N: NodeFieldsServicePort, G: NodeServic
 }
 
 impl<'t, Tree: TreeRead, I: Instruments, N: NodeFieldsServicePort, G: NodeServicePort, H>
-    SourceOrderVisitor<'t> for RuffReader<'_, RuffPasses<I, N, G>, Tree, H, WalkState<'t>>
+    SourceOrderVisitor<'t> for RuffReader<'_, RuffPasses<I, N, G>, Tree, H, WalkState<'_, 't>>
 {
     fn visit_interpolated_string_element(
         &mut self,
@@ -237,8 +237,9 @@ impl<'t, Tree: TreeRead, I: Instruments, N: NodeFieldsServicePort, G: NodeServic
         } else {
             placed(self.state.origin, node.start())
         };
-        self.write_before(start);
-        self.fill(start);
+        if self.state.demand == TokenDemand::WithTokens {
+            self.state.nodes.push(node);
+        }
         let field = if self.state.emit_fields == FieldRequest::Wanted {
             self.field_of(node)
         } else {
@@ -252,7 +253,7 @@ impl<'t, Tree: TreeRead, I: Instruments, N: NodeFieldsServicePort, G: NodeServic
             .copied()
             .unwrap_or(Strings::Formatted);
         // The id the table gives the node as it opens: the walk keeps it in the library's own node index.
-        let id = u32::try_from(self.state.parents.len()).unwrap_or(u32::MAX);
+        let id = u32::try_from(self.state.buffers.parents.len()).unwrap_or(u32::MAX);
         node.node_index().set(NodeIndex::from(id));
         let field_code = self.config.nodes.field_code(field);
         self.builder.enter_node(
@@ -265,14 +266,14 @@ impl<'t, Tree: TreeRead, I: Instruments, N: NodeFieldsServicePort, G: NodeServic
         }
         let at = Position::from(id);
         // The root of a file is its own parent; the root of a string's expression has the string for its parent.
-        self.state.parents.push(
+        self.state.buffers.parents.push(
             self.state
                 .open
                 .last()
                 .map_or_else(|| self.state.host.unwrap_or(at), |open| open.at),
         );
         if matches!(node, AnyNodeRef::ExprStringLiteral(_)) {
-            self.state.literals.push(StringSite {
+            self.state.buffers.strings.push(StringSite {
                 at,
                 seed: if self.state.annotating.0 > 0 {
                     AnnotationSeed::Annotation
@@ -281,12 +282,13 @@ impl<'t, Tree: TreeRead, I: Instruments, N: NodeFieldsServicePort, G: NodeServic
                 },
             });
         } else if matches!(node, AnyNodeRef::Alias(_)) {
-            self.state.imports.push(at);
+            self.state.buffers.imports.push(at);
         } else {
             // No other node is kept apart for the reader of the tree.
         }
         self.state
-            .subtree_ends
+            .buffers
+            .ends
             .push(Position::from(id.saturating_add(1)));
         let from = FieldSlotIndex(self.state.fields.len());
         if self.state.emit_fields == FieldRequest::Wanted {
@@ -309,38 +311,26 @@ impl<'t, Tree: TreeRead, I: Instruments, N: NodeFieldsServicePort, G: NodeServic
             self.state.strings.push(opened);
         }
         self.record_refusals(node);
-        self.state.ends.push(if root {
-            self.state.length
-        } else {
-            placed(self.state.origin, node.end())
-        });
         TraversalSignal::Traverse
     }
 
     fn leave_node(&mut self, node: AnyNodeRef<'t>) {
-        // Where the node ends, as it was placed when it opened.
-        let placed_end = self.state.ends.pop();
         if lexical::opens(node.kind()).is_some() {
             let _: Option<Strings> = self.state.strings.pop();
         }
-        // The node stays open while its last tokens are written: they are its own.
-        let end = if self.state.open.len() <= 1 {
-            while self.state.next.0 < self.state.tokens.len() {
-                self.write_next();
-            }
+        let end = if self.state.open.len() == 1 {
             self.state.length
         } else {
-            let end = placed_end.unwrap_or_else(|| placed(self.state.origin, node.end()));
-            self.write_within(end);
-            end
+            placed(self.state.origin, node.end())
         };
-        self.fill(end);
         if let Some(open) = self.state.open.pop() {
             self.state.fields.truncate(open.from.0);
-            let after = Position::from(u32::try_from(self.state.parents.len()).unwrap_or(u32::MAX));
+            let after =
+                Position::from(u32::try_from(self.state.buffers.parents.len()).unwrap_or(u32::MAX));
             if let Some(subtree_end) = self
                 .state
-                .subtree_ends
+                .buffers
+                .ends
                 .get_mut(usize::from(self.config.nodes.index_of(open.at)))
             {
                 *subtree_end = after;
@@ -352,14 +342,14 @@ impl<'t, Tree: TreeRead, I: Instruments, N: NodeFieldsServicePort, G: NodeServic
 
 /// Emits a parsed module into the native file tree.
 pub(super) trait ModuleWriterServicePort {
-    /// Write one module in source order and return its collected buffers.
+    /// Write one module and return additional parser refusals.
     fn write_module(
         &mut self,
         parsed: &Parsed<Mod>,
         input: &WalkInput<'_>,
         future: FutureAnnotations,
-        buffers: WalkBuffers,
-    ) -> ModuleWalkOutput;
+        buffers: &mut WalkBuffers,
+    ) -> Vec<ParserRefusal>;
 }
 
 impl<
@@ -375,14 +365,14 @@ impl<
         parsed: &Parsed<Mod>,
         input: &WalkInput<'_>,
         future: FutureAnnotations,
-        mut buffers: WalkBuffers,
-    ) -> ModuleWalkOutput {
+        buffers: &mut WalkBuffers,
+    ) -> Vec<ParserRefusal> {
         buffers.parents.clear();
         buffers.ends.clear();
         buffers.strings.clear();
         buffers.imports.clear();
         buffers.segments.clear();
-        buffers.open_ends.clear();
+        buffers.ordinals.clear();
         buffers.hosts.0.clear();
         let fields_capacity = if input.emit_fields == FieldRequest::Wanted {
             64_usize
@@ -395,41 +385,31 @@ impl<
             stringify!(::),
             stringify!(RuffPasses.write_module)
         )));
+        let demand = self.builder.token_demand();
+        self.builder.defer_tokens();
         let mut walker = self.with_write_state(WalkState {
-            tokens: parsed.tokens(),
-            next: TokenIndex(0),
-            written: Offset::from(0),
-            ends: buffers.open_ends,
+            nodes: TypedNodes::default(),
+            demand,
+            buffers,
             strings: Vec::new(),
             parsed_tokens: parsed.tokens(),
             refused: Vec::new(),
             future_annotations: future,
             annotations_deferred: future::annotations_deferred(future, input.source_kind),
             declarations: future::annotated_declarations(input.source_kind),
-            length: lexical::offset(ByteIndex(<&[u8]>::from(input.text).len())),
-            parents: buffers.parents,
-            subtree_ends: buffers.ends,
+            length: lexical::offset(ByteIndex(<&[u8]>::from(ByteSlice::from(&input.text)).len())),
             open: Vec::with_capacity(32),
             fields: ChildFields(Vec::with_capacity(fields_capacity)),
             origin: Offset::from(0),
             host: None,
             annotating: Depth(0),
-            literals: buffers.strings,
-            imports: buffers.imports,
             emit_fields: input.emit_fields,
         });
         walker.visit_mod(parsed.syntax());
-        let output = ModuleWalkOutput {
-            open_ends: walker.state.ends,
-            parents: walker.state.parents,
-            subtree_ends: walker.state.subtree_ends,
-            refused: walker.state.refused,
-            literals: walker.state.literals,
-            imports: walker.state.imports,
-            segments: buffers.segments,
-            hosts: buffers.hosts,
-        };
+        if demand == TokenDemand::WithTokens {
+            walker.project_tokens(Position::from(0), Position::from(0), parsed.tokens());
+        }
         kit.leave(mark, &[]);
-        output
+        walker.state.refused
     }
 }

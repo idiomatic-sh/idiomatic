@@ -8,12 +8,11 @@ use super::super::types::{
 };
 use super::SMALL_FILTER_SCAN_LIMIT;
 use super::predicates;
-use crate::compare::schema::ScalarCell;
-use crate::compare::types::Scalar;
+use crate::compare::concepts::scalar_vm::interface::RegisterMachineServicePort;
+use crate::compare::types::PredicateOutcome;
 use crate::kernels::concepts::band::schema::{BandSide, SplitPair};
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
-use crate::kernels::concepts::flat_eval::schema::{CompiledChecks, EmptySymbols, FlatVerdict};
-use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
+use crate::kernels::concepts::flat_eval::schema::{EmptySymbols, ScalarProgram};
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::PairDirection;
 use crate::operator_catalog::errors::OperatorFault;
@@ -61,8 +60,8 @@ impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
     BandAttempt<&BandInputs<'scan, 'read, 'cols, S, P>, &mut BandOutput<E, F>>
 where
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
-    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    P: FlatCompilerServicePort<'read>,
+    E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
     /// Pre-filter whichever sides carry an indexable single-source predicate and choose join direction.
@@ -152,7 +151,7 @@ where
         }));
         Ok(ChosenPartner {
             probe: PartnerProbe::SymbolIndex(index),
-            checks: CompiledChecks::default(),
+            checks: ScalarProgram::default(),
             key_match: KeyMatchKind::ExactSingle,
         })
     }
@@ -214,11 +213,9 @@ where
             .map_or_else(|| usize::from(driver.rows()), Vec::len);
         let non_file_pairs = predicates::non_file_equalities(&split.cross);
         let driver_checks = if driver_prefiltered.is_some() {
-            CompiledChecks::default()
+            ScalarProgram::default()
         } else {
-            self.read
-                .compiler
-                .compile_checks(&driver_preds, self.read.ctx.empty)
+            self.read.compiler.compile_checks(&driver_preds)
         };
         let partner_reach = match partner_side {
             BandSide::Left => self.read.ctx.reaches[0],
@@ -256,10 +253,7 @@ where
             driving_col,
             driver_checks,
             partner_checks: chosen.checks,
-            cross_checks: self
-                .read
-                .compiler
-                .compile_checks(&residual_cross, self.read.ctx.empty),
+            cross_checks: self.read.compiler.compile_checks(&residual_cross),
             driver_prefiltered,
             probe: chosen.probe,
             stop: sides.stop,
@@ -279,8 +273,8 @@ impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
     >
 where
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
-    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    P: FlatCompilerServicePort<'read>,
+    E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
     /// Evaluate partner/cross checks and emit (or buffer) one matched `(driver, partner)` pair.
@@ -290,16 +284,15 @@ where
         p_row: RowNumber,
         matched_pairs: &mut Vec<MatchedPair>,
     ) -> Result<PartnerStep, OperatorFault> {
-        let (inputs, plan) = self.read;
+        let (_, plan) = self.read;
         super::set_side(cur, plan.partner_side, p_row);
         if (!plan.partner_checks.is_empty()
-            && inputs.compiler.predicate()(&plan.partner_checks, &mut self.write.eval)
-                .evaluate(cur)?
-                != FlatVerdict::Holds)
+            && PredicateOutcome::from(self.write.eval.execute_program(&plan.partner_checks, cur)?)
+                != PredicateOutcome::Holds)
             || (!plan.cross_checks.is_empty()
-                && inputs.compiler.predicate()(&plan.cross_checks, &mut self.write.eval)
-                    .evaluate(cur)?
-                    != FlatVerdict::Holds)
+                && PredicateOutcome::from(
+                    self.write.eval.execute_program(&plan.cross_checks, cur)?,
+                ) != PredicateOutcome::Holds)
         {
             return Ok(PartnerStep::Continue);
         }
@@ -362,10 +355,11 @@ where
         }
         let mut cur = [RowNumber::from(0); 2];
         let mut kept = Vec::new();
-        let mut predicate = inputs.compiler.predicate()(&plan.driver_checks, &mut self.write.eval);
         for row in rows {
             super::set_side(&mut cur, plan.driver_side, row);
-            if predicate.evaluate(&cur)? == FlatVerdict::Holds {
+            if PredicateOutcome::from(self.write.eval.execute_program(&plan.driver_checks, &cur)?)
+                == PredicateOutcome::Holds
+            {
                 kept.push(row);
             }
         }
@@ -384,8 +378,8 @@ impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
     >
 where
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
-    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    P: FlatCompilerServicePort<'read>,
+    E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
     /// Stream partner rows against `driver_index` until exhausted or `ScanStep::Done`.
@@ -430,7 +424,7 @@ where
         p_row: RowNumber,
         state: &mut ScanPartnerState,
     ) -> Result<ScanStep, OperatorFault> {
-        let (inputs, plan, partner_cols) = self.read;
+        let (_, plan, partner_cols) = self.read;
         let Some(key) = super::hash_words(partner_cols.iter().map(|column| column.at(p_row)), None)
         else {
             return Ok(ScanStep::Continue);
@@ -440,9 +434,11 @@ where
         };
         super::set_side(&mut state.cur, plan.partner_side, p_row);
         if !plan.partner_checks.is_empty()
-            && inputs.compiler.predicate()(&plan.partner_checks, &mut self.write.eval)
-                .evaluate(&state.cur)?
-                != FlatVerdict::Holds
+            && PredicateOutcome::from(
+                self.write
+                    .eval
+                    .execute_program(&plan.partner_checks, &state.cur)?,
+            ) != PredicateOutcome::Holds
         {
             return Ok(ScanStep::Continue);
         }
@@ -459,9 +455,11 @@ where
             };
             super::set_side(&mut state.cur, plan.driver_side, d_row);
             if !plan.cross_checks.is_empty()
-                && inputs.compiler.predicate()(&plan.cross_checks, &mut self.write.eval)
-                    .evaluate(&state.cur)?
-                    != FlatVerdict::Holds
+                && PredicateOutcome::from(
+                    self.write
+                        .eval
+                        .execute_program(&plan.cross_checks, &state.cur)?,
+                ) != PredicateOutcome::Holds
             {
                 continue;
             }
@@ -504,8 +502,8 @@ impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
     >
 where
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
-    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    P: FlatCompilerServicePort<'read>,
+    E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
     /// Evaluate one driver row against `plan.probe`, emitting or buffering all accepted matches.
@@ -519,9 +517,9 @@ where
         let d_row = step.row;
         if step.filter == DriverFilter::CheckDriver && !plan.driver_checks.is_empty() {
             super::set_side(&mut state.cur, plan.driver_side, d_row);
-            let verdict = inputs.compiler.predicate()(&plan.driver_checks, &mut self.write.eval)
-                .evaluate(&state.cur)?;
-            if verdict != FlatVerdict::Holds {
+            let vm = &mut self.write.eval;
+            let cell = vm.execute_program(&plan.driver_checks, &state.cur)?;
+            if PredicateOutcome::from(cell) != PredicateOutcome::Holds {
                 return Ok(());
             }
         }
@@ -628,8 +626,8 @@ impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
     >
 where
     S: TableRead + 'cols,
-    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
-    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    P: FlatCompilerServicePort<'read>,
+    E: RegisterMachineServicePort + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
     /// Build a tiny `LocalHashIndex` on the surviving driver rows and stream-scan `partner` in

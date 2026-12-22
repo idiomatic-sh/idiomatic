@@ -8,7 +8,7 @@ use crate::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory, WordForm,
 };
 use crate::connection::errors::WalkError;
-use crate::connection::types::{FileRelation, ProjectUse, Recognition, WalkRequest};
+use crate::connection::types::{FileRelation, FillDemand, ProjectUse, Recognition, WalkRequest};
 
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 
@@ -16,6 +16,7 @@ use ryo_relations::terms::types::UnknownName;
 
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::TokenDemand;
 
 /// Lifecycle contract for per-worker scratch buffers reused across file walks.
 ///
@@ -42,6 +43,12 @@ pub trait WalkProviderServicePort: Fillers + Sized {
 
     /// Number of grammar kinds in this language's trees, sizing `FileTreeWriter` once per file.
     const KIND_COUNT: Count;
+
+    /// Providers with interleaved node and token IDs need tokens for ID projections.
+    const NODE_ID_DEMAND: TokenDemand = TokenDemand::NodesOnly;
+
+    /// Analysis required before the parser releases its input for this relation.
+    const FILL_DEMAND: fn(Relation) -> FillDemand = |_| FillDemand::Unwanted;
 
     /// Optional catalog capabilities promised by this language.
     fn capabilities(&self) -> &'static [OptionalCapability];

@@ -3,10 +3,9 @@
 use super::constants::{COMMENT_OPEN, UNCLOSED};
 use super::interface::ModfileServicePort;
 use super::interface::ModuleReadServicePort;
-use super::types::{DecodedToken, OpenedDirective, Piece, PieceKind};
+use super::types::{DirectiveParent, OpenedDirective, Piece, PieceKind};
 use crate::domain::extras::types::Extra;
 use crate::domain::grammar::types::ByteIndex;
-use crate::domain::modfile::interface::TreeOutputServicePort as Output;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use ryo_language::Count;
@@ -17,30 +16,7 @@ use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::author::types::ByteSlice;
-impl<Tree: TreeRead> Output for Tree {
-    fn enter(&mut self, kind: Kind, start: Offset) {
-        self.enter_node(syntax_types::kind_bits(kind), FieldCode::from(0_u16), start);
-    }
-
-    fn emit_token(&mut self, kind: Kind, start: Offset, end: Offset, decoded: DecodedToken<'_>) {
-        let field = FieldCode::from(0_u16);
-        match decoded {
-            DecodedToken::Decoded(text) => {
-                self.decoded_token(syntax_types::kind_bits(kind), field, start, end, text);
-            }
-            DecodedToken::Raw => self.token(syntax_types::kind_bits(kind), field, start, end),
-        }
-    }
-
-    fn leave(&mut self, end: Offset) {
-        self.leave_node(end);
-    }
-
-    fn report(&mut self, message: NameText<'_>, start: Offset, end: Offset) {
-        self.diagnose(start, end, message);
-    }
-}
-
+use ryo_language::{ByteSpan, ChildOrdinal, Position, TokenDemand, TokenProjection, TokenText};
 /// Reads a module file with one measurement covering the complete syntax output.
 #[derive(Debug)]
 pub(super) struct ModfileService<I, O = ()> {
@@ -78,7 +54,6 @@ fn byte_index(at: Count) -> ByteIndex {
 
 /// The pieces of one line of the file, its end included, which starts at `base`.
 fn collect_pieces(text: ByteSlice<'_>, base: Offset, found: &mut Vec<Piece>) {
-    found.clear();
     let line = <&[u8]>::from(text);
     let mut at = 0;
     let stop = line.len();
@@ -128,6 +103,8 @@ fn collect_pieces(text: ByteSlice<'_>, base: Offset, found: &mut Vec<Piece>) {
         };
         let end = end.min(stop);
         found.push(Piece {
+            parent: Position::from(0_u32),
+            ordinal: ChildOrdinal::from(0),
             kind,
             start: Offset::from(
                 base_u32.saturating_add(u32::from(offset(byte_index(Count::from(at))))),
@@ -145,7 +122,7 @@ impl<I: Instruments> ModfileServicePort for ModfileService<I> {
     fn instruments(&self) -> &Self::Recorder {
         &self.instruments
     }
-    type Reader<'a, Out: Output + 'a>
+    type Reader<'a, Out: TreeRead + 'a>
         = ModfileService<&'a I, &'a mut Out>
     where
         Self: 'a;
@@ -161,7 +138,7 @@ impl<'a, I: Instruments, M: ModfileServicePort<Recorder = I>, O> From<(&'a M, &'
         }
     }
 }
-impl<I: Instruments, O: Output> ModuleReadServicePort for ModfileService<&I, &mut O> {
+impl<I: Instruments, O: TreeRead> ModuleReadServicePort for ModfileService<&I, &mut O> {
     fn read(&mut self, text: ByteSlice<'_>) {
         let instruments = self.instruments;
         let measurement = instruments.enter(PointName::from(concat!(
@@ -171,8 +148,18 @@ impl<I: Instruments, O: Output> ModuleReadServicePort for ModfileService<&I, &mu
         )));
         let bytes = <&[u8]>::from(text);
         let end = offset(byte_index(Count::from(bytes.len())));
-        self.output
-            .enter(extra(Extra::ModFile), Offset::from(0_u32));
+        let demand = self.output.token_demand();
+        self.output.defer_tokens();
+        let field = FieldCode::from(0_u16);
+        self.output.enter_node(
+            syntax_types::kind_bits(extra(Extra::ModFile)),
+            field,
+            Offset::from(0_u32),
+        );
+        let mut parents = vec![DirectiveParent {
+            id: Position::from(0_u32),
+            next: ChildOrdinal::from(0),
+        }];
         let mut opened = OpenedDirective::Closed;
         let mut start = 0;
         let mut line_pieces = Vec::new();
@@ -181,37 +168,27 @@ impl<I: Instruments, O: Output> ModuleReadServicePort for ModfileService<&I, &mu
                 .get(start..)
                 .and_then(|rest| rest.iter().position(|byte| *byte == b'\n'))
                 .map_or(bytes.len(), |at| start + at + 1);
+            if demand == TokenDemand::NodesOnly {
+                line_pieces.clear();
+            }
+            let begin = line_pieces.len();
             collect_pieces(
                 ByteSlice::from(bytes.get(start..stop).unwrap_or_default()),
                 offset(byte_index(Count::from(start))),
                 &mut line_pieces,
             );
-            let content = |piece: &Piece| {
-                matches!(
-                    piece.kind,
-                    PieceKind::Word | PieceKind::Open | PieceKind::Close
-                )
-            };
-            let first = line_pieces.iter().position(content);
-            let last = line_pieces.iter().rposition(content);
-            let opening = opened == OpenedDirective::Closed
-                && last
-                    .and_then(|n| line_pieces.get(n))
-                    .is_some_and(|piece| piece.kind == PieceKind::Open);
-            let closing = matches!(opened, OpenedDirective::Open(_))
-                && first == last
-                && first
-                    .and_then(|n| line_pieces.get(n))
-                    .is_some_and(|piece| piece.kind == PieceKind::Close);
-            for (index, piece) in line_pieces.iter().enumerate() {
-                if first == Some(index) && !closing {
-                    if opening {
-                        self.output.enter(extra(Extra::ModLineBlock), piece.start);
-                        opened = OpenedDirective::Open(piece.start);
-                    } else {
-                        self.output.enter(extra(Extra::ModLine), piece.start);
-                    }
-                }
+            let line = line_pieces.get_mut(begin..).unwrap_or_default();
+            self.line(line, &mut opened, &mut parents);
+            start = stop;
+        }
+        if let OpenedDirective::Open(opened_at) = opened {
+            self.output.leave_node(end);
+            self.output
+                .diagnose(opened_at, end, NameText::from(UNCLOSED));
+        }
+        self.output.leave_node(end);
+        if demand == TokenDemand::WithTokens {
+            let tokens = line_pieces.into_iter().map(|piece| {
                 let kind = match piece.kind {
                     PieceKind::Space => Extra::Whitespace,
                     PieceKind::Word => Extra::ModWord,
@@ -219,22 +196,90 @@ impl<I: Instruments, O: Output> ModuleReadServicePort for ModfileService<&I, &mu
                     PieceKind::Close => Extra::ModRParen,
                     PieceKind::Comment => Extra::ModComment,
                 };
+                TokenProjection {
+                    parent: piece.parent,
+                    ordinal: piece.ordinal,
+                    kind: syntax_types::kind_bits(extra(kind)),
+                    field,
+                    span: ByteSpan {
+                        start: piece.start,
+                        end: piece.end,
+                    },
+                    text: TokenText::AsWritten,
+                }
+            });
+            let _mixed = self.output.materialize_tokens(tokens);
+        }
+        instruments.leave(measurement, &[]);
+    }
+}
+
+impl<I: Instruments, O: TreeRead> ModfileService<&I, &mut O> {
+    /// Keep leading and trailing trivia outside a directive, including block closers.
+    fn line(
+        &mut self,
+        line: &mut [Piece],
+        opened: &mut OpenedDirective,
+        parents: &mut Vec<DirectiveParent>,
+    ) {
+        let demand = self.output.token_demand();
+        let field = FieldCode::from(0_u16);
+        let content = |piece: &Piece| {
+            matches!(
+                piece.kind,
+                PieceKind::Word | PieceKind::Open | PieceKind::Close
+            )
+        };
+        let first = line.iter().position(content);
+        let last = line.iter().rposition(content);
+        let opening = *opened == OpenedDirective::Closed
+            && last
+                .and_then(|n| line.get(n))
+                .is_some_and(|piece| piece.kind == PieceKind::Open);
+        let closing = matches!(opened, OpenedDirective::Open(_))
+            && first == last
+            && first
+                .and_then(|n| line.get(n))
+                .is_some_and(|piece| piece.kind == PieceKind::Close);
+        for (index, piece) in line.iter_mut().enumerate() {
+            if first == Some(index) && !closing {
+                let kind = if opening {
+                    *opened = OpenedDirective::Open(piece.start);
+                    Extra::ModLineBlock
+                } else {
+                    Extra::ModLine
+                };
                 self.output
-                    .emit_token(extra(kind), piece.start, piece.end, DecodedToken::Raw);
-                if last == Some(index) && !opening {
-                    self.output.leave(piece.end);
-                    if closing {
-                        opened = OpenedDirective::Closed;
+                    .enter_node(syntax_types::kind_bits(extra(kind)), field, piece.start);
+                if demand == TokenDemand::WithTokens {
+                    if let Some(parent) = parents.last_mut() {
+                        parent.next = ChildOrdinal::from(u32::from(parent.next).saturating_add(1));
                     }
+                    parents.push(DirectiveParent {
+                        id: Position::from(
+                            u32::try_from(self.output.kind_codes().len().saturating_sub(1))
+                                .unwrap_or(u32::MAX),
+                        ),
+                        next: ChildOrdinal::from(0),
+                    });
                 }
             }
-            start = stop;
+            if demand == TokenDemand::WithTokens
+                && let Some(parent) = parents.last_mut()
+            {
+                piece.parent = parent.id;
+                piece.ordinal = parent.next;
+                parent.next = ChildOrdinal::from(u32::from(parent.next).saturating_add(1));
+            }
+            if last == Some(index) && !opening {
+                self.output.leave_node(piece.end);
+                if demand == TokenDemand::WithTokens {
+                    let _closed = parents.pop();
+                }
+                if closing {
+                    *opened = OpenedDirective::Closed;
+                }
+            }
         }
-        if let OpenedDirective::Open(opened_at) = opened {
-            self.output.leave(end);
-            self.output.report(NameText::from(UNCLOSED), opened_at, end);
-        }
-        self.output.leave(end);
-        instruments.leave(measurement, &[]);
     }
 }

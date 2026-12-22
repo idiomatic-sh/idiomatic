@@ -40,13 +40,13 @@ use ryo_language::connection::concepts::manifest_item::interface::Manifest;
 use ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort as ManifestItem;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
-use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::Recognition;
 use ryo_language::connection::types::VisitRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
 
 /// The sorted file IDs are app.ts (0), lib/index.ts (1), lib/package.json (2) and package.json (3).
@@ -262,6 +262,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
             file: FileId::from(0_u32),
             source: ByteSlice::from(text.as_bytes()),
             fields: FieldRequest::Unwanted,
+            fills: FillDemand::Unwanted,
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Wanted,

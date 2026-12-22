@@ -639,15 +639,15 @@ where
             incomplete: &incomplete,
             partial_presence,
         };
-        let eval_result =
-            Owner::Ready::from((owner, (&ready_input, retention, &mut *self.scratch)))
-                .evaluate_ready_entry(memos);
+        let ready = Owner::Ready::from((owner, (&ready_input, retention, &mut *self.scratch)));
+        let eval_result = owner
+            .observer()
+            .measure_leaf(CrossFilePoint::EvaluateBinding.into(), || {
+                ready.evaluate_ready_entry(memos)
+            });
         self.scratch.buffers.request_ended();
         self.scratch.buffers.ended();
-        let answer = match eval_result {
-            Ok(rule_answer) => rule_answer,
-            Err(refusal) => RuleAnswer::Refused(refusal),
-        };
+        let answer = eval_result.unwrap_or_else(RuleAnswer::Refused);
         Ok(CrossFileAnswer {
             request: entry.request,
             rule: entry.rule,

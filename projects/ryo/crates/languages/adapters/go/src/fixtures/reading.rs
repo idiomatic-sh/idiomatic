@@ -96,6 +96,10 @@ pub(crate) fn parser_with(
         grammar,
         shapes,
         order,
+        crate::domain::roles::factory::new(
+            QuietKit,
+            crate::domain::siblings::factory::new(QuietKit),
+        ),
     )
 }
 
@@ -110,6 +114,7 @@ pub(crate) fn tree_of(bytes: &[u8]) -> impl TreeRead {
 /// Attach the original bytes and a stable file identity.
 pub(crate) fn walked<'a>(table: &'a FileColumns, source: &'a [u8]) -> WalkedTree<'a> {
     WalkedTree {
+        lexical: None,
         table,
         source: ByteSlice::from(source),
         file: FileId::from(7_u32),

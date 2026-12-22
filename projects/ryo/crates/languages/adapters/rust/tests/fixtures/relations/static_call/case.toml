@@ -60,7 +60,7 @@ counts = {}
 
 [[points]]
 operation = "fill.static_call"
-point = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
+point = "ryo_rust::domain::rust_columns::service::RustColumnsService.first_token"
 # super::make and crate::service each have two segments. stop is a method.
 calls = 4
 counts = {}

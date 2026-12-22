@@ -17,3 +17,9 @@ cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-p
 This fixture measures the instrumentation call. Table's own PR exercises the actual index construction. The linked
 engine provides the full-program profiling gate. Heap, hardware events, syscalls and process-resource measurements
 are unavailable in this fixture. Its wall and CPU readings are observations, with no latency budget attached.
+
+Append `--self-time profile.tsv` to collect an exclusive profile after the
+capture passes verification. The normal report remains on stdout. For a
+custom workload, call `ryo_profiler::profile_exclusive` and inject a clone
+of its argument into each worker. Join the workers before returning. The result is an error if spans remain open or were abandoned. Each
+point in `observations.points` excludes nested spans on the same thread.

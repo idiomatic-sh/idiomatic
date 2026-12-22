@@ -1,7 +1,7 @@
 //! Unit cases for `FileViewService`.
 use super::interface::FileViewServicePort;
 use super::interface::SyntaxErrorRowsServicePort as _;
-use super::types::{TokenSpellings, TypeScriptFile};
+use super::types::TypeScriptFile;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::ReadIndexes;
@@ -143,7 +143,6 @@ where
         semantics: None,
         flow: None,
         patterns: None,
-        decoded: &TokenSpellings::default(),
     };
     let at = Position::from(1_u32);
     assert_eq!(

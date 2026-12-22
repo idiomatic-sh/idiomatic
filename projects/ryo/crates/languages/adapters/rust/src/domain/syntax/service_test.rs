@@ -5,9 +5,11 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::fields::interface::FieldsServicePort;
+use crate::domain::file_view::types::RustTree;
 use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::navigation::types::FoundPosition;
 use crate::domain::nodes::types::Node;
+use crate::domain::rust_columns::interface::RustColumnsServicePort as Columns;
 use crate::domain::syntax::types::Typeness;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::{QuietKit, Sample};
@@ -24,8 +26,6 @@ use ryo_language::Position;
 use ryo_language::TreeEventsServicePort as _;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
-use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
-use ryo_language::author::concepts::element_reads::types::Tree;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::FixedNames;
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
@@ -71,11 +71,11 @@ type Value = Answer;
 type Input = Question;
 type Failure = ();
 
-fn with_tree<T>(source: &str, ask: impl FnOnce(&Tree<'_>) -> Option<T>) -> Result<T, Failure> {
+fn with_tree<T>(source: &str, ask: impl FnOnce(&RustTree<'_>) -> Option<T>) -> Result<T, Failure> {
     let (elements, _symbols, _) =
         script::table_of(&trees::tree_of(source).expect("a tree is written for the source"));
-    ask(&Tree {
-        elements: &elements,
+    ask(&RustTree {
+        elements: elements.as_ref(),
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     })
@@ -83,9 +83,9 @@ fn with_tree<T>(source: &str, ask: impl FnOnce(&Tree<'_>) -> Option<T>) -> Resul
 }
 
 /// The first element of kind `wanted`.
-fn first(tree: &Tree<'_>, wanted: Kind) -> Option<Position> {
-    ElementReads::positions(
-        &ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+fn first(tree: &RustTree<'_>, wanted: Kind) -> Option<Position> {
+    Columns::positions(
+        &crate::fixtures::contracts::columns(QuietKit),
         tree.elements,
     )
     .find(|at| crate::fixtures::contracts::navigation(QuietKit).kind(tree, *at) == wanted)
@@ -273,6 +273,7 @@ fn check(service: &impl SyntaxServicePort) {
         .map(NameText::from)
         .collect::<Vec<_>>();
     let vocabulary = WalkVocabulary {
+        node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
         kinds: WalkKinds(expected),
         fields: FieldNames(
             include_str!("../../../tests/fixtures/field_names/expected.txt")

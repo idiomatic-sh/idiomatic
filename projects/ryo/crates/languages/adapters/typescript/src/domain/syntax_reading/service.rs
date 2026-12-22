@@ -6,14 +6,15 @@ use super::types::InternedText;
 use super::types::TypeScriptDecodedText;
 use super::types::WordSink;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{TokenOrdinal, TypeScriptFile};
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::WordBuffer;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{
-    FLOAT_NUMBER, LEGACY_OCTAL_PREFIX, NUMERIC_KIND, NUMERIC_VALUE, RECEIVER, REQUIRE,
+    COOKED_VALUE, FLOAT_NUMBER, LEGACY_OCTAL_PREFIX, NUMERIC_KIND, NUMERIC_VALUE, RECEIVER, REQUIRE,
 };
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, Leaf};
+use crate::domain::tokens::types::Token;
 use ryo_language::Dictionary;
 use ryo_language::Element;
 use ryo_language::FileSummary;
@@ -220,38 +221,28 @@ where
         file: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> TypeScriptDecodedText<'a> {
-        let Ok(index) = usize::try_from(u32::from(at)) else {
+        // An annotated binding may also own punctuation and intervening trivia.
+        if !matches!(
+            self.kind(file, at),
+            Kind::Token(
+                Token::Identifier
+                    | Token::JsxIdentifier
+                    | Token::PrivateIdentifier
+                    | Token::Keyword
+                    | Token::JsxText
+                    | Token::String
+                    | Token::Template
+            )
+        ) {
             return TypeScriptDecodedText::Absent;
-        };
-        let Some(token) = index.checked_sub(usize::from(FileSummary::from(file.table).nodes))
-        else {
-            return TypeScriptDecodedText::Absent;
-        };
-        let Ok(token_u32) = u32::try_from(token) else {
-            return TypeScriptDecodedText::Absent;
-        };
-        let Ok(found) = file
-            .decoded
-            .places
-            .binary_search_by_key(&TokenOrdinal(token_u32), |place| place.token)
-        else {
-            return TypeScriptDecodedText::Absent;
-        };
-        let Some(entry) = file.decoded.places.get(found).copied() else {
-            return TypeScriptDecodedText::Absent;
-        };
-        let Ok(from) = usize::try_from(u32::from(entry.start)) else {
-            return TypeScriptDecodedText::Absent;
-        };
-        let Ok(to) = usize::try_from(u32::from(entry.end)) else {
-            return TypeScriptDecodedText::Absent;
-        };
-        file.decoded
-            .texts
-            .0
-            .get(from..to)
-            .map(NameText::from)
-            .into()
+        }
+        match self
+            .lookup
+            .property_of(file.table, self.parent(file, at), COOKED_VALUE)
+        {
+            PropertyText::Recorded(text) => TypeScriptDecodedText::Decoded(text),
+            PropertyText::Unrecorded => TypeScriptDecodedText::Absent,
+        }
     }
 
     fn property_of<'a>(
