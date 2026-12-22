@@ -1,8 +1,8 @@
 //! Contract for narrow per-slot project observation and lazy source reads.
 
 use super::types::{
-    FinishedObservations, ReadMeasurement, ScannedDigests, SlotProjectInit, SlotProjectPhase,
-    WorkerReadFailures,
+    FinishedObservations, ReadMeasurement, ScannedDigests, SlotDisk, SlotProjectInit,
+    SlotProjectPhase, WorkerReadFailures,
 };
 use crate::domain::answer_codec::types::{ContentDigest, EncodedSlice};
 use crate::outbound::corpus::errors::CorpusError;
@@ -18,7 +18,7 @@ pub(crate) trait SlotObserverServicePort: Send + Sync {
     /// Corpus rooted once per dynamic-disk request.
     type Disk: CorpusOutboundPort;
     /// Bind the dynamic disk adapter when a request supplies its own root.
-    fn disk_for_root(&self, root: &RootPath) -> Option<Self::Disk>;
+    fn disk_for_root(&self, root: &RootPath) -> SlotDisk<Self::Disk>;
     /// Borrowed per-slot project and source observer passed into `ryo_engine`.
     type Observer<'a>: From<(&'a Self, SlotProjectInit<'a>)> + SlotObserverSessionServicePort
     where

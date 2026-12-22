@@ -1634,8 +1634,6 @@ trait ResetProfile {
     }
 }
 
-impl ResetProfile for InstrumentsOff {}
-
 impl ResetProfile for PackHitInstruments {
     fn reset_profile(&self) -> Result<(), String> {
         if let Some(profiler) = &self.profiler {

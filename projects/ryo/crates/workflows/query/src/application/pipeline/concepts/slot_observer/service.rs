@@ -4,7 +4,9 @@
 use super::interface::{SlotObserverServicePort, SlotObserverSessionServicePort};
 use super::types::ScannedDigests;
 use super::types::WorkerReadFailures;
-use super::types::{FinishedObservations, ReadMeasurement, SlotProjectInit, SlotProjectPhase};
+use super::types::{
+    FinishedObservations, ReadMeasurement, SlotDisk, SlotProjectInit, SlotProjectPhase,
+};
 use crate::application::pipeline::constants::{
     CHANGED_WHILE_READING_MESSAGE, DISK_OBSERVATION_LOG,
 };
@@ -96,12 +98,12 @@ where
     I: Instruments,
 {
     type Disk = DC;
-    fn disk_for_root(&self, root: &RootPath) -> Option<DC> {
+    fn disk_for_root(&self, root: &RootPath) -> SlotDisk<DC> {
         match self.sources.corpus.as_ref() {
             SelectedCorpus::DynamicDisk(port) => {
-                Some(port.for_root(RequestRoot::from(root.clone())))
+                SlotDisk::Dynamic(port.for_root(RequestRoot::from(root.clone())))
             }
-            SelectedCorpus::Disk(_, _) | SelectedCorpus::Memory(_) => None,
+            SelectedCorpus::Disk(_, _) | SelectedCorpus::Memory(_) => SlotDisk::Shared,
         }
     }
     type Observer<'a>
@@ -161,7 +163,7 @@ pub(super) struct SlotProjectObserverReader<'a, H: SlotObserverServicePort> {
     /// Effective root path for this slot.
     root: &'a RootPath,
     /// Per-slot rooted disk corpus initialized once when `DynamicDisk` is active.
-    slot_corpus: Option<H::Disk>,
+    slot_corpus: SlotDisk<H::Disk>,
     /// Paths supplied via `given_sources` or `beside` overlays.
     overlay_paths: &'a BTreeSet<FilePath>,
     /// Supplied entry inventory in input order.
@@ -240,8 +242,8 @@ impl<H: SlotObserverServicePort> SlotProjectObserverReader<'_, H> {
             }
         }
         let state = match &self.slot_corpus {
-            Some(port) => port.observe_entry(path),
-            None => self.host.observe_entry(self.root, path),
+            SlotDisk::Dynamic(port) => port.observe_entry(path),
+            SlotDisk::Shared => self.host.observe_entry(self.root, path),
         };
         self.record_observation(path, state);
         state
@@ -399,10 +401,11 @@ impl<H: SlotObserverServicePort> CrossFileSource for SlotProjectObserverReader<'
             HeldSource::Unavailable => return ProjectSource::Unavailable,
         };
         let read_res = match &self.slot_corpus {
-            Some(port) => port.read(entry_ref),
-            None => self
-                .host
-                .read_entry(self.root, entry_ref, ReadMeasurement::Unmeasured),
+            SlotDisk::Dynamic(port) => port.read(entry_ref),
+            SlotDisk::Shared => {
+                self.host
+                    .read_entry(self.root, entry_ref, ReadMeasurement::Unmeasured)
+            }
         };
         match read_res {
             Ok(version) => {
