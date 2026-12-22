@@ -1,4 +1,5 @@
 //! Immutable shared decision graph. All offsets are local to this program.
+use regex::bytes::Regex;
 use ryo_plan::pattern_plan::types::{CaptureMode, Navigation, PolicyRequest, Seal, Wrapper};
 use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
@@ -29,6 +30,12 @@ pub(crate) struct Edge {
 /// The residual checks for one sharing class.
 #[derive(Clone, Debug)]
 pub(crate) struct Continuation {
+    /// Required and forbidden patterns over the selected slice.
+    pub(crate) required: Vec<Regex>,
+    /// Patterns which exclude the node.
+    pub(crate) forbidden: Vec<Regex>,
+    /// Optional byte projection.
+    pub(crate) projection: Option<Regex>,
     /// Child windows.
     pub(crate) edges: Vec<Edge>,
     /// Whether this continuation carries any projected binding.
@@ -102,6 +109,8 @@ pub struct BoundCandidate {
 /// A condition which cannot be scheduled on a balanced source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScheduleError {
+    /// Malformed expression or missing capture group.
+    InvalidExpression,
     /// Conflicting source tests.
     ConflictingTests,
     /// An ancestor test requires information only available after it closes.

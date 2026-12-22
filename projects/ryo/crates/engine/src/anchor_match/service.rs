@@ -10,6 +10,7 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use ryo_language::walk::concepts::syntax_visit::schema::SyntaxNode;
+use ryo_language::{KindBits, TokenDemand};
 use ryo_plan::pattern_plan::types::{CaptureMode, Navigation, Seal};
 use ryo_table::table::types::Count;
 
@@ -204,6 +205,24 @@ fn activate(
 }
 
 impl<I: Instruments> SyntaxVisitServicePort for AnchorSinkWriter<'_, I> {
+    fn token_demand(&self, kind: KindBits) -> TokenDemand {
+        if self
+            .traversal
+            .program
+            .enter
+            .0
+            .get(usize::from(u16::from(kind)))
+            .is_some_and(|branch| {
+                !branch.any.any.is_empty()
+                    || !branch.any.exact.is_empty()
+                    || !branch.exact.is_empty()
+            })
+        {
+            TokenDemand::WithTokens
+        } else {
+            TokenDemand::NodesOnly
+        }
+    }
     fn enter(&mut self, node: SyntaxNode) {
         let _span = self.instruments.span(module_path!().into());
         if self.traversal.status.is_ok() {
@@ -295,13 +314,37 @@ impl<I: Instruments> SyntaxVisitServicePort for AnchorSinkWriter<'_, I> {
                     {
                         continue;
                     }
+                    if !code.required.iter().all(|test| test.is_match(bytes))
+                        || code.forbidden.iter().any(|test| test.is_match(bytes))
+                    {
+                        continue;
+                    }
+                    let mut projected = Vec::new();
                     let own = [BoundCandidate {
                         rule: 0,
                         id: node.id,
                         start: node.start,
                         end,
                     }];
-                    let bindings = if code.bind == CaptureMode::Project {
+                    let bindings = if let Some(pattern) = &code.projection {
+                        for found in pattern.captures_iter(bytes) {
+                            let span = found.get(1).ok_or(WalkError::Library)?;
+                            projected.push(BoundCandidate {
+                                rule: 0,
+                                id: node.id,
+                                start: node.start
+                                    + u32::try_from(span.start())
+                                        .map_err(|_err| WalkError::Library)?,
+                                end: node.start
+                                    + u32::try_from(span.end())
+                                        .map_err(|_err| WalkError::Library)?,
+                            });
+                        }
+                        if projected.is_empty() {
+                            continue;
+                        }
+                        projected.as_slice()
+                    } else if code.bind == CaptureMode::Project {
                         own.as_slice()
                     } else {
                         active

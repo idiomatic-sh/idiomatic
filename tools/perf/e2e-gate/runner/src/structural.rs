@@ -114,7 +114,7 @@ fn verify(worker: impl SyntaxStreamServicePort, language: LanguageName) {
         fixed: Vec::new(),
     };
     let planner = pattern_plan::factory::new(
-        pattern::factory::new(query_tokens::factory::new(kit), kit),
+        pattern::factory::new(query_tokens::factory::new(kit), Default::default(), kit),
         kit,
     );
     let plans=[

@@ -20,6 +20,7 @@ use ryo_plan::pattern_plan::{
     types::{MatchPlan, PatternFault, PolicyRequest},
 };
 use ryo_relations::description::types::{KindVocabulary, KindWord, LanguageName};
+use ryo_ryoql::pattern::types::PatternLibrary;
 use ryo_ryoql::{pattern, query_tokens};
 
 /// Resolve the captured rule before measurement.
@@ -31,7 +32,11 @@ pub(crate) fn plan(text: &str) -> Result<MatchPlan, PatternFault> {
         fixed: Vec::new(),
     };
     pattern_plan::factory::new(
-        pattern::factory::new(query_tokens::factory::new(Off), Off),
+        pattern::factory::new(
+            query_tokens::factory::new(Off),
+            PatternLibrary::default(),
+            Off,
+        ),
         Off,
     )
     .lower(text.into(), &vocabulary, 1_usize.into())
