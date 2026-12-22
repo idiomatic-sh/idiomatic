@@ -42,12 +42,12 @@ fn check(compiler: &impl PackCompileServicePort) {
 }
 
 #[test]
-fn refuses_ancestor_that_requires_future_bytes() {
+fn schedules_ancestor_that_requires_future_bytes() {
     let plan = lower("match n: item within nearest a: list where a.source = word; emit n;");
-    assert!(matches!(
-        super::factory::new(Off).compile(&[plan]),
-        Err(ScheduleError::OpenAncestor)
-    ));
+    let program = super::factory::new(Off)
+        .compile(&[plan])
+        .expect("delayed ancestor");
+    assert!(program.code[1].delayed);
 }
 
 #[test]

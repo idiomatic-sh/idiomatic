@@ -504,9 +504,10 @@ impl SyntaxVisitServicePort for GrammarTrace {
         TokenDemand::WithTokens
     }
     fn enter(&mut self, node: SyntaxNode) {
-        assert_eq!(
-            usize::try_from(node.id).expect("small source"),
-            self.nodes.len()
+        assert!(
+            self.nodes
+                .last()
+                .is_none_or(|(prior, _)| prior.id < node.id)
         );
         self.stack.push(self.nodes.len());
         self.nodes.push((node, 0));
@@ -534,14 +535,28 @@ where
             .expect("valid file");
         assert_eq!(acceptance, ryo_language::SyntaxAcceptance::Accepted);
         assert_eq!(trace.stack.len(), 0);
+        let mut full = GrammarTrace::default();
+        let status = Worker::Session::from((worker, &mut full))
+            .visit(source.as_bytes().into(), TokenDemand::WithTokens)
+            .expect("valid file");
+        assert_eq!(status, acceptance);
+        assert_eq!(full.stack.len(), 0);
+        for (id, (node, _)) in full.nodes.iter().enumerate() {
+            assert_eq!(usize::try_from(node.id), Ok(id));
+        }
+        let boundary = usize::from(worker.grammar().node_kinds);
+        full.nodes
+            .retain(|(node, _)| usize::try_from(node.kind).expect("kind") < boundary);
+        assert_eq!(trace.nodes, full.nodes);
         let (tree, scratch) = recorded_tree(source, QuietKit);
         let role = grammar.classify(&scratch.boundaries);
         let mut nodes = crate::outbound::syntax::fixtures::contract::positions(tree.as_ref())
             .filter(|at| tree.form_of(*at) == ElementForm::Node);
-        for (node, end) in &trace.nodes {
+        // The recorded tree numbers productions densely before its token segment.
+        for (index, (node, end)) in trace.nodes.iter().enumerate() {
             let at = nodes.next().expect("grammar node");
             let element = Element::from((tree.as_ref(), at));
-            assert_eq!(u32::from(at), node.id);
+            assert_eq!(usize::try_from(u32::from(at)), Ok(index));
             assert_eq!(node.kind, u32::from(u16::from(element.kind)));
             assert_eq!(node.start, u32::from(element.span.start));
             assert_eq!(*end, u32::from(element.span.end));

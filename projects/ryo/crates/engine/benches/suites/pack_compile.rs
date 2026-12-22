@@ -62,7 +62,7 @@ impl ReplayCase<RecordingKit> for PackCompileReplay {
                     sink.leave(u32::try_from(actual.1.len()).map_err(|_err| WalkError::Library)?);
                     sink.finish()
                 });
-            actual.is_ok_and(|hits|matches!(hits.as_slice(),[hit] if hit.rule==0 && hit.id==0 && hit.start==0 && usize::try_from(hit.end)==Ok(*expected)))
+            actual.is_ok_and(|hits|matches!(hits.as_slice(),[hit] if hit.rule==0 && matches!(hit.bindings.as_slice(),[binding] if binding.id==0 && binding.start==0 && usize::try_from(binding.end)==Ok(*expected))))
         };
         checks.check(
             "projection",

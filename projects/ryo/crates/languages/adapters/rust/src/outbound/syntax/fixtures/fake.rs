@@ -2,12 +2,14 @@
 use super::script;
 use super::script::Piece;
 use crate::domain::fields::interface::FieldsServicePort;
+use crate::domain::syntax::types::Directive;
 use crate::domain::syntax::types::LiteralDecoder;
 use crate::domain::syntax::types::ParserScratch;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::SyntaxAcceptance;
+use ryo_language::SyntaxProperty;
 use ryo_language::TokenDemand;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::author::types::ByteSlice;
@@ -17,6 +19,7 @@ use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 
 /// Fake syntax adapter that replays the scripted tree spelling the input.
@@ -25,6 +28,12 @@ pub(crate) struct SyntaxFake(pub(crate) Vec<Piece>);
 
 impl SyntaxOutboundPort for SyntaxFake {
     type Native<'a, F: FieldsServicePort + 'a, V: SyntaxVisitServicePort + 'a> = FailedSession;
+    fn fact(&self, _source: ByteSlice<'_>, _property: SyntaxProperty) -> SyntaxValue {
+        SyntaxValue::Absent
+    }
+    fn directives(&self, _source: ByteSlice<'_>, facts: &mut Vec<Directive>) {
+        facts.clear();
+    }
     fn string_decoder(&self) -> LiteralDecoder {
         crate::outbound::syntax::adapters::ra_ap_syntax::fixtures::decoder()
     }

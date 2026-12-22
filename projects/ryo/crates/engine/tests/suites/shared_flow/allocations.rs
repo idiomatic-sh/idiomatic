@@ -13,11 +13,11 @@ fn allocation_budget() {
         return;
     }
     let plan =
-        structural::plan("match x: root where x.source = abc; emit x suppress cover(whole);")
+        structural::plan("match x: root where x.source = abc; emit x suppress attributes(whole);")
             .expect("fixture");
     let compiler = pack_compile::factory::new(Off);
     let program = compiler.compile(&[plan]).expect("valid");
-    let worker = shared_flow::factory::new(Document, Whole, anchor_match::factory::new(Off), Off);
+    let worker = shared_flow::factory::new(&Document, &Whole, anchor_match::factory::new(Off), Off);
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {

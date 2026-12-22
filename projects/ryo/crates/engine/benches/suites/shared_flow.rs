@@ -43,8 +43,8 @@ impl ReplayCase<RecordingKit> for SharedFlowReplay {
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         shared_flow::factory::new(
-            Document,
-            Whole,
+            &Document,
+            &Whole,
             anchor_match::factory::new(Off),
             state.2.clone(),
         )

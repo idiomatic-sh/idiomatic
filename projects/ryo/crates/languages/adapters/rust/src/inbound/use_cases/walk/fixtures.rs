@@ -1,5 +1,9 @@
 //! Test support for the per-file `walk` use case including failed syntax reads
 //! and helper visitor for exercising `WalkUseCase::walk`.
+use crate::domain::syntax::types::Directive;
+use ryo_language::SyntaxProperty;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::syntax::types::LiteralDecoder;
 use crate::domain::syntax::types::ParserScratch;
@@ -157,6 +161,12 @@ impl AsRef<SourceWords> for FailingSyntax {
 
 impl RustSyntaxOutboundPort for FailingSyntax {
     type Native<'a, F: FieldsServicePort + 'a, V: SyntaxVisitServicePort + 'a> = FailedSession;
+    fn fact(&self, _source: ByteSlice<'_>, _property: SyntaxProperty) -> SyntaxValue {
+        SyntaxValue::Absent
+    }
+    fn directives(&self, _source: ByteSlice<'_>, facts: &mut Vec<Directive>) {
+        facts.clear();
+    }
     fn string_decoder(&self) -> LiteralDecoder {
         crate::outbound::syntax::adapters::ra_ap_syntax::fixtures::decoder()
     }

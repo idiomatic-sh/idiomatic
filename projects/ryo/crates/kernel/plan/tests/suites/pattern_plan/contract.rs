@@ -14,7 +14,7 @@ fn bound_projection() {
     let planner = crate::graph::patterns(Off, Off);
     let plan = planner
         .lower(
-            "match x: root where x.source = abc; emit x suppress cover(whole);".into(),
+            "match x: root where x.source = abc; emit x suppress attributes(whole);".into(),
             &vocabulary,
             1_usize.into(),
         )

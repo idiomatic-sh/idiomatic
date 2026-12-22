@@ -68,8 +68,16 @@ pub enum PatternAxis {
     Contains,
     /// Nearest matching ancestor.
     Nearest,
-    /// Later sibling.
+    /// Any enclosing production.
+    Ancestor,
+    /// The current element follows a witness.
     After,
+    /// The current element precedes a witness.
+    Before,
+    /// Immediately preceding sibling.
+    Prev,
+    /// Immediately following sibling.
+    Next,
 }
 
 /// Names can be supplied or left anonymous at any pattern depth.
@@ -156,6 +164,10 @@ pub struct MatchRule {
     pub root: WrittenPattern,
     /// Output binding.
     pub emit: WordText,
+    /// Endpoint of a composite range.
+    pub extent: WrittenExtent,
+    /// Conditions evaluated after the complete match.
+    pub conditions: Vec<WrittenComparison>,
     /// Optional per-emission demand.
     pub suppression: WrittenSuppression,
 }
@@ -189,4 +201,43 @@ pub enum PatternError {
     Rule(ByteOffset),
     /// Module identifier and byte offset in its declaration.
     Module(WordText, ByteOffset),
+}
+
+/// Position of the other endpoint relative to the first projected capture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WrittenExtent {
+    /// One original range.
+    Single,
+    /// Inclusive hull through the other binding.
+    Span(WordText),
+    /// Bytes separating this binding from the next.
+    Gap(WordText),
+}
+
+/// Scalar expression evaluated on one surviving set of bindings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WrittenValue {
+    /// Source literal.
+    Bytes(WordText),
+    /// Signed integral constant.
+    Number(Integer),
+    /// Named property of a binding.
+    Property(WordText, WordText),
+    /// Function with scalar arguments.
+    Call(WordText, Vec<WrittenValue>),
+    /// Integer addition.
+    Add(Box<Self>, Box<Self>),
+    /// Integer subtraction.
+    Subtract(Box<Self>, Box<Self>),
+}
+
+/// Comparison between two expressions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrittenComparison {
+    /// First operand.
+    pub left: WrittenValue,
+    /// Written comparison.
+    pub operator: WordText,
+    /// Second operand.
+    pub right: WrittenValue,
 }

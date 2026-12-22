@@ -29,6 +29,10 @@ fn check(planner: &impl PatternPlanServicePort) {
         lower("match x: root { bogus: item }; emit x;".into()),
         Err(PatternFault::Field(_))
     ));
+    assert!(matches!(
+        lower("match x: root; emit x suppress unknown(test);".into()),
+        Err(PatternFault::Suppression(_))
+    ));
     for bad in [
         "match x: absent; emit x;",
         "match x: root; emit y;",

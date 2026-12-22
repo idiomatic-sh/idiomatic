@@ -66,7 +66,7 @@ pub use ryo_relations::catalog::types::{
 pub use ryo_relations::cells::interface::{CellsServicePort, RelationsItem};
 pub use ryo_relations::cells::types::{FileId, Flag, Integer, NodeId, Value};
 pub use ryo_relations::description::interface::DescriptionServicePort;
-pub use ryo_relations::description::types::LanguageName;
+pub use ryo_relations::description::types::{LanguageName, SuppressionKind, SyntaxProperty};
 pub use ryo_relations::row_writer::types::{Missing, ReportText};
 pub use ryo_relations::rows::interface::RowsServicePort;
 pub use ryo_relations::terms::interface::TermsServicePort;

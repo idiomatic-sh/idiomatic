@@ -48,7 +48,14 @@ fn check(mut sink: impl AnchorSinkServicePort) {
         .finish()
         .expect("balanced")
         .iter()
-        .map(|hit| (hit.rule, hit.id, hit.start, hit.end))
+        .map(|hit| {
+            (
+                hit.rule,
+                hit.bindings[0].id,
+                hit.bindings[0].start,
+                hit.bindings[0].end,
+            )
+        })
         .collect();
     actual.sort_unstable();
     assert_eq!(
@@ -102,7 +109,7 @@ fn counts_all_prior_siblings_per_state() {
         .finish()
         .expect("balanced")
         .iter()
-        .map(|hit| (hit.id, hit.rule))
+        .map(|hit| (hit.bindings[0].id, hit.rule))
         .collect();
     assert_eq!(hits, [(3, 0), (5, 1), (5, 2), (7, 2)]);
 }
@@ -132,7 +139,49 @@ fn byte_predicates_and_each_captured_span_use_original_offsets() {
         .finish()
         .expect("balanced")
         .iter()
-        .map(|hit| (hit.rule, hit.start, hit.end))
+        .map(|hit| (hit.rule, hit.bindings[0].start, hit.bindings[0].end))
         .collect();
     assert_eq!(hits, [(0, 3, 5), (0, 6, 8)]);
+}
+
+#[test]
+fn wildcard_paths_stop_at_the_first_broken_wrapper() {
+    let plans = [
+        "step peel = wrap.inner; match root {member: through(peel)* x: _}; emit x;",
+        "match root {contains x: item}; emit x;",
+    ]
+    .map(service_test::lower);
+    let program = pack_compile::factory::new(Off)
+        .compile(&plans)
+        .expect("paths");
+    let matcher = super::factory::new(Off);
+    let mut sink = matcher.open(&program, b"".as_slice().into());
+    for (id, kind, field) in [
+        (0, 0, 0),
+        (1, 3, 1),
+        (2, 3, 2),
+        (3, 1, 2),
+        (4, 3, 2),
+        (5, 2, 2),
+    ] {
+        sink.enter(SyntaxNode {
+            id,
+            kind,
+            field,
+            start: 0,
+            ordinal: 0,
+            tag: 0,
+        });
+    }
+    for _ in 0_u32..6 {
+        sink.leave(0);
+    }
+    let mut hits: Vec<_> = sink
+        .finish()
+        .expect("balanced")
+        .into_iter()
+        .map(|hit| (hit.rule, hit.bindings[0].id))
+        .collect();
+    hits.sort_unstable();
+    assert_eq!(hits, [(0, 1), (0, 2), (0, 3), (1, 5)]);
 }

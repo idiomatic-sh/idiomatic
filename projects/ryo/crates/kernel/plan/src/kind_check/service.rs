@@ -32,7 +32,7 @@ struct VocabularySource<'a> {
     /// Projected name at the current step.
     name: QueryView<'a>,
     /// Vocabulary exposed by the source.
-    column: VocabularyColumn,
+    column: Option<VocabularyColumn>,
 }
 
 /// Default [`KindCheckServicePort`] implementation backed by injected collaborators and `Instruments`.
@@ -92,26 +92,34 @@ where
     }
 
     /// Only catalog tree readings introduce provider vocabulary.
-    fn base_columns(&self, base: RelationInput, relations: &[PlanRelation]) -> Columns<'static> {
+    fn base_columns<'a>(&self, base: RelationInput, relations: &'a [PlanRelation]) -> Columns<'a> {
         let index = usize::try_from(u32::from(base)).unwrap_or(usize::MAX);
-        let Some(PlanRelation {
-            source: RelationSource::Catalog(relation),
-            ..
-        }) = relations.get(index)
-        else {
+        let Some(relation) = relations.get(index) else {
             return Vec::new();
         };
-        match self.catalog.tree_reading(*relation) {
-            TreeReading::Nodes => vec![NamedColumn {
-                name: KIND_COLUMN.into(),
-                column: VocabularyColumn::Kind,
-            }],
-            TreeReading::Edges => vec![NamedColumn {
-                name: FIELD_COLUMN.into(),
-                column: VocabularyColumn::Field,
-            }],
-            TreeReading::Places | TreeReading::TokenLinks | TreeReading::Filled => Vec::new(),
-        }
+        let reading = match relation.source {
+            RelationSource::Catalog(id) => Some(self.catalog.tree_reading(id)),
+            RelationSource::Declared
+            | RelationSource::Hosted(_)
+            | RelationSource::Observation(_) => None,
+        };
+        relation
+            .shape
+            .as_ref()
+            .iter()
+            .map(|item| {
+                let name = item.name.as_ref();
+                let column = match (reading, name) {
+                    (Some(TreeReading::Nodes), KIND_COLUMN) => Some(VocabularyColumn::Kind),
+                    (Some(TreeReading::Edges), FIELD_COLUMN) => Some(VocabularyColumn::Field),
+                    _ => None,
+                };
+                NamedColumn {
+                    name: name.into(),
+                    column,
+                }
+            })
+            .collect()
     }
 
     /// Collect all kind-column words compared by `steps` in written walk order.
@@ -127,10 +135,11 @@ where
                 }
                 OperatorCall::Rows(_) => {}
                 OperatorCall::Union(args) => {
-                    for source in [args.left, args.right].iter().chain(&args.extra) {
-                        for column in input(&outputs, *source) {
-                            if !columns.contains(&column) {
-                                columns.push(column);
+                    columns.extend(input(&outputs, args.left));
+                    for source in std::iter::once(&args.right).chain(&args.extra) {
+                        for entry in &mut columns {
+                            if !input(&outputs, *source).any(|other| other == *entry) {
+                                entry.column = None;
                             }
                         }
                     }
@@ -275,7 +284,7 @@ struct NamedColumn<'a> {
     /// Name visible to the next operator.
     name: QueryView<'a>,
     /// Source vocabulary of the values.
-    column: VocabularyColumn,
+    column: Option<VocabularyColumn>,
 }
 
 /// Vocabulary-bearing names in a step's output.
@@ -322,12 +331,11 @@ fn selected<'a>(
         }
         SelectedColumns::Items(items) => {
             for item in items.as_ref() {
-                if let Some(column) = vocabulary_column(&item.value, select, &sources) {
-                    columns.push(NamedColumn {
-                        name: item.name.as_ref().into(),
-                        column,
-                    });
-                }
+                let column = vocabulary_column(&item.value, select, &sources);
+                columns.push(NamedColumn {
+                    name: item.name.as_ref().into(),
+                    column,
+                });
             }
         }
     }
@@ -385,11 +393,15 @@ fn vocabulary_column(
     let source = sources.iter().find(|source| {
         <&str>::from(source.name) == read.column.as_ref()
             && match &read.alias {
-                SourceAlias::Written(_) => source.alias == &read.alias,
-                SourceAlias::Unwritten => select.sources.len() == 1,
+                SourceAlias::Written(_) => {
+                    source.alias == &read.alias
+                        || (select.sources.len() == 1
+                            && matches!(source.alias, SourceAlias::Unwritten))
+                }
+                SourceAlias::Unwritten => true,
             }
     })?;
-    Some(source.column)
+    source.column
 }
 
 /// Extract literal kind words from a constant expression or list.

@@ -19,6 +19,12 @@ fn kind_check_accepts_and_refuses_exact_and_pattern_queries() {
 
     // Exact equality, inequality, membership, and pattern functions that match at least one kind.
     let accepted_queries = [
+        r#"let t = select kind, file, span from "syntax-tree";
+           let d = select kind, file, span from "defines";
+           let u = union(left=t, right=d);
+           let n = select file, span from u where kind = "function";
+           emit n subject file key(span);"#,
+        r#"let n = select d.file as file, d.span as span from "defines" as d join "syntax-tree" as t on d.file = t.file where kind = "function"; emit n subject file key(span);"#,
         "let n = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";\nemit n subject \"file\" key(\"span\");",
         "let n = select id, file, span from \"syntax-tree\" where kind = \"beta-row\";\nemit n subject \"file\" key(\"span\");",
         "let n = select id, file, span from \"syntax-tree\" where kind != \"alpha-item\";\nemit n subject \"file\" key(\"span\");",
@@ -54,9 +60,18 @@ fn kind_check_accepts_and_refuses_exact_and_pattern_queries() {
             "accepted query #{idx} must emit at least one heading"
         );
     }
+}
 
+#[test]
+fn rejects_unknown_provider_words() {
+    let service = lower_fixture::lower_service();
+    let kinds = cases::sample_kinds();
     // Refused exact, membership, and pattern words naming no kind of alpha, beta.
     let refused_cases = [
+        (
+            r#"let n = select t.file as file, t.span as span from "syntax-tree" as t join "defines" as d on d.file = t.file where kind = "gamma-item"; emit n subject file key(span);"#,
+            "kind `gamma-item` names no kind of alpha, beta",
+        ),
         (
             "let n = select id, file, span from \"syntax-tree\" where kind = \"gamma-declaration\";\nemit n subject \"file\" key(\"span\");",
             "kind `gamma-declaration` names no kind of alpha, beta",

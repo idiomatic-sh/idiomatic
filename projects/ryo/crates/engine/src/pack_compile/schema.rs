@@ -1,6 +1,9 @@
 //! Immutable shared decision graph. All offsets are local to this program.
 use regex::bytes::Regex;
-use ryo_plan::pattern_plan::types::{CaptureMode, Navigation, PolicyRequest, Seal, Wrapper};
+use ryo_language::SyntaxProperty;
+use ryo_plan::pattern_plan::types::{
+    CaptureMode, MatchCondition, MatchExtent, Navigation, PolicyRequest, Seal, Wrapper,
+};
 use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
@@ -21,8 +24,8 @@ pub(crate) struct Edge {
     pub(crate) axis: Navigation,
     /// Regular wrapper path.
     pub(crate) through: Option<Wrapper>,
-    /// Whether this edge carries the output.
-    pub(crate) output: CaptureMode,
+    /// Number of captures carried by each witness.
+    pub(crate) width: usize,
     /// Reduction at leave.
     pub(crate) seal: Seal,
 }
@@ -30,6 +33,10 @@ pub(crate) struct Edge {
 /// The residual checks for one sharing class.
 #[derive(Clone, Debug)]
 pub(crate) struct Continuation {
+    /// Dispatch kinds for determining the nearest enclosing production.
+    pub(crate) kinds: Vec<u32>,
+    /// Whether this terminal waits for an enclosing or following close.
+    pub(crate) delayed: bool,
     /// Required and forbidden patterns over the selected slice.
     pub(crate) required: Vec<Regex>,
     /// Patterns which exclude the node.
@@ -38,12 +45,12 @@ pub(crate) struct Continuation {
     pub(crate) projection: Option<Regex>,
     /// Child windows.
     pub(crate) edges: Vec<Edge>,
-    /// Whether this continuation carries any projected binding.
-    pub(crate) output: CaptureMode,
+    /// Number of captures in a complete binding.
+    pub(crate) width: usize,
     /// Which binding to deliver.
     pub(crate) bind: CaptureMode,
-    /// Whether any consumer needs delivery outside the immediate parent.
-    pub(crate) deep: bool,
+    /// Whether any consumer can start this state outside a child path.
+    pub(crate) independent: bool,
     /// Whether a parent has subscribed.
     pub(crate) used: bool,
     /// Optional start line.
@@ -86,7 +93,7 @@ pub struct AnchorProgram {
     /// Continuations indexed by their canonical state.
     pub(crate) code: Vec<Continuation>,
     /// Suppression requests in rule order.
-    pub(crate) flows: Vec<Option<PolicyRequest>>,
+    pub(crate) flows: Vec<CandidateFlow>,
     /// Whether any nested match needs preceding siblings.
     pub(crate) siblings: Vec<ContinuationId>,
     /// Whether start-line tests require a line counter.
@@ -117,4 +124,57 @@ pub enum ScheduleError {
     OpenAncestor,
     /// A wrapper or scope combination has no valid bound transition.
     InvalidPath,
+}
+
+/// One subscriber's operations on a surviving match.
+#[derive(Clone, Debug)]
+pub(crate) struct CandidateFlow {
+    /// Output interval.
+    pub(crate) extent: MatchExtent,
+    /// Typed tests over captured inputs.
+    pub(crate) conditions: Vec<Guard>,
+    /// Optional suppression demand.
+    pub(crate) suppression: Option<PolicyRequest>,
+}
+
+/// A catalog property requested for one operand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CatalogRead {
+    /// Binding in the candidate tuple.
+    pub(crate) slot: Count,
+    /// Closed provider property.
+    pub(crate) property: SyntaxProperty,
+}
+
+/// Pattern compilation is independent of the number of input files.
+#[derive(Clone, Debug)]
+pub(crate) struct Guard {
+    /// Unique reads required by this test.
+    pub(crate) reads: Vec<CatalogRead>,
+    /// Typed comparison.
+    pub(crate) condition: MatchCondition,
+    /// Compiled expression for regex comparisons.
+    pub(crate) pattern: Option<Regex>,
+}
+
+/// A captured range in source coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capture {
+    /// Slot in the compiled terminal.
+    pub slot: Count,
+    /// Preorder identity.
+    pub id: u32,
+    /// Inclusive start.
+    pub start: u32,
+    /// Exclusive end.
+    pub end: u32,
+}
+
+/// A complete set of correlated ranges, prior to candidate evaluation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnchorHit {
+    /// Terminal subscriber.
+    pub rule: usize,
+    /// Captures in dense slot order.
+    pub bindings: Vec<Capture>,
 }

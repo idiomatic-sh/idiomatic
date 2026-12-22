@@ -229,3 +229,41 @@ pub(super) enum DescriptionPoint {
     #[strum(serialize = "relations.description.columns")]
     Columns,
 }
+
+/// One catalog property requested on an already bound source range.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum SyntaxProperty {
+    /// Shape independent of source positions.
+    ExpressionKey,
+    /// Whether evaluation is free of side effects.
+    ExpressionPure,
+    /// Integer base.
+    NumericRadix,
+    /// Exact integer magnitude.
+    NumericValue,
+    /// Original digits, including separators.
+    NumericDigits,
+    /// Type suffix.
+    NumericSuffix,
+    /// Floating-point form.
+    NumericFloat,
+    /// Explicit numeric type width.
+    NumericWidth,
+    /// Decoded string content.
+    StringDecoded,
+    /// Raw literal form.
+    StringRaw,
+    /// Escapes in the literal.
+    StringEscaped,
+    /// Name of an annotation.
+    DecorationTarget,
+    /// Source arguments of an annotation.
+    DecorationArguments,
+}
+
+/// Suppression mechanisms shared by structural plans and providers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum SuppressionKind {
+    /// Scoped directives attached to syntax.
+    Attributes,
+}

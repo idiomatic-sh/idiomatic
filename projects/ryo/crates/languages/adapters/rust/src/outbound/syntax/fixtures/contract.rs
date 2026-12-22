@@ -518,8 +518,9 @@ fn check_tokens(built: &impl TreeRead, source: &[u8], prefix: usize) {
 }
 #[cfg(test)]
 mod tests {
-    //! The `syntax` port's contract holds an adapter to account: one that makes no elements fails it.
+    //! The syntax contract rejects an adapter that makes no elements.
     use crate::domain::fields::interface::FieldsServicePort;
+    use crate::domain::syntax::types::Directive;
     use crate::domain::syntax::types::LiteralDecoder;
     use crate::domain::syntax::types::ParserScratch;
     use crate::outbound::syntax::fixtures::fake::FailedSession;
@@ -533,12 +534,22 @@ mod tests {
     use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as SyntaxReadServicePort;
     use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
     use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
+    use ryo_language::{
+        SyntaxProperty, author::types::ByteSlice,
+        walk::concepts::syntax_stream::schema::SyntaxValue,
+    };
 
     /// An adapter that makes nothing of any source.
     struct Nothing;
 
     impl RustSyntaxOutboundPort for Nothing {
         type Native<'a, F: FieldsServicePort + 'a, V: SyntaxVisitServicePort + 'a> = FailedSession;
+        fn fact(&self, _source: ByteSlice<'_>, _property: SyntaxProperty) -> SyntaxValue {
+            SyntaxValue::Absent
+        }
+        fn directives(&self, _source: ByteSlice<'_>, facts: &mut Vec<Directive>) {
+            facts.clear();
+        }
         fn string_decoder(&self) -> LiteralDecoder {
             crate::outbound::syntax::adapters::ra_ap_syntax::fixtures::decoder()
         }

@@ -8,7 +8,7 @@ use ryo_engine::anchor_match::{
 use ryo_engine::pack_compile::{
     self,
     interface::PackCompileServicePort as _,
-    schema::{AnchorProgram, BoundCandidate},
+    schema::{AnchorHit, AnchorProgram},
 };
 use ryo_language::TokenDemand;
 use ryo_language::connection::errors::WalkError;
@@ -22,7 +22,7 @@ impl ReplayCase<RecordingKit> for AnchorMatchReplay {
     const OPERATION: OperationId = OperationId::new("engine.anchor_match");
     type Prepared = (AnchorProgram, Vec<u8>, RecordingKit);
     type Expected = usize;
-    type Output<'a> = Result<Vec<BoundCandidate>, WalkError>;
+    type Output<'a> = Result<Vec<AnchorHit>, WalkError>;
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
@@ -59,7 +59,7 @@ impl ReplayCase<RecordingKit> for AnchorMatchReplay {
     where
         Self::Prepared: 'a,
     {
-        let correct=actual.is_ok_and(|hits|matches!(hits.as_slice(),[hit] if hit.rule==0 && hit.id==0 && hit.start==0 && usize::try_from(hit.end)==Ok(*expected)));
+        let correct=actual.is_ok_and(|hits|matches!(hits.as_slice(),[hit] if hit.rule==0 && matches!(hit.bindings.as_slice(),[binding] if binding.id==0 && binding.start==0 && usize::try_from(binding.end)==Ok(*expected))));
         checks.check(
             "projection",
             if correct {
