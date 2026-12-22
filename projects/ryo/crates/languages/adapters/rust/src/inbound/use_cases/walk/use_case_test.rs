@@ -1262,19 +1262,39 @@ fn expression_compatibility_respects_cast_and_macro_boundaries() {
         Compatibility::from((&left, &right)) == Compatibility::Compatible
             && Compatibility::from((&right, &left)) == Compatibility::Compatible
     };
-    assert!(same("1", "1_u32"));
-    assert!(same("0x1", "1"));
-    assert!(!same("1u8", "1u16"));
-    assert!(!same("stringify!(1u8)", "stringify!(1u16)"));
-    assert!(!same("stringify!(1)", "stringify!(0x1)"));
-    assert!(same("{ 0.1f32 }", "{ 0.1 }"));
-    assert!(!same("0.1f32 as f64", "0.1 as f64"));
-    assert!(!same("(0.1f32) as f64", "(0.1) as f64"));
-    assert!(same("(1 as f64, 0.1f32)", "(1 as f64, 0.1)"));
-    assert!(same("m!((1)) + 0.1f32", "m!((1)) + 0.1"));
-    assert!(same("obj\x0B.field", "obj.field"));
-    assert!(same("x + 0.1f32", "x + 0.1"));
-    assert!(!same("0.1f32", "0.1f64"));
+    for (left, right, expected) in [
+        ("1", "1_u32", true),
+        ("0x1", "1", true),
+        ("1u8", "1u16", false),
+        ("stringify!(1u8)", "stringify!(1u16)", false),
+        ("stringify!(1)", "stringify!(0x1)", false),
+        ("{ 0.1f32 }", "{ 0.1 }", true),
+        ("0.1f32 as f64", "0.1 as f64", false),
+        ("(0.1f32) as f64", "(0.1) as f64", false),
+        ("f64::from(0.1f32)", "f64::from(0.1)", false),
+        ("f64::from(0.1f64)", "f64::from(0.1)", true),
+        ("f64::from(-(0.1f32))", "f64::from(-0.1)", false),
+        ("(0.1f32).to_bits()", "(0.1).to_bits()", false),
+        ("x.method(0.1f32)", "x.method(0.1)", false),
+        ("(0.1f32 + 0.2) as f64", "(0.1 + 0.2) as f64", false),
+        ("(0.1f32 + 0.2) as f64", "(0.1 + 0.2f32) as f64", true),
+        ("i64::from(!0u8)", "i64::from(!0)", false),
+        ("i64::from(!0i32)", "i64::from(!0)", true),
+        ("(!0u8) as u32", "(!0) as u32", false),
+        ("(!0u32) as u32", "(!0) as u32", true),
+        ("(!0u32) as u64", "(!0) as u64", false),
+        ("(!0i32) as u32", "(!0) as u32", true),
+        ("(x + 0.1f32) as f64", "(x + 0.1) as f64", true),
+        ("f(x + 0.1f32)", "f(x + 0.1)", true),
+        ("(x + 0.1f32).to_bits()", "(x + 0.1).to_bits()", true),
+        ("(1 as f64, 0.1f32)", "(1 as f64, 0.1)", true),
+        ("m!((1)) + 0.1f32", "m!((1)) + 0.1", true),
+        ("obj\x0B.field", "obj.field", true),
+        ("x + 0.1f32", "x + 0.1", true),
+        ("0.1f32", "0.1f64", false),
+    ] {
+        assert_eq!(same(left, right), expected, "{left} versus {right}");
+    }
 }
 
 /// Check expression structure and effects.

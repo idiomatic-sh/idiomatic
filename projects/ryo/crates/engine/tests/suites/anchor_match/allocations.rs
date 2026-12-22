@@ -2,6 +2,7 @@
 use crate::structural;
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
+use ryo_engine::anchor_match::schema::FileCoordinates;
 use ryo_engine::anchor_match::{
     self,
     interface::{AnchorMatchServicePort as _, AnchorSinkServicePort as _},
@@ -11,6 +12,7 @@ use ryo_engine::pack_compile::{
     interface::PackCompileServicePort as _,
     schema::{AnchorHit, Capture},
 };
+use ryo_language::NameText;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort as _;
 #[test]
 fn allocation_budget() {
@@ -20,16 +22,24 @@ fn allocation_budget() {
     let plan =
         structural::plan("match x: root where x.source = abc; emit x suppress attributes(whole);")
             .expect("fixture");
-    let compiler = pack_compile::factory::new(Off);
+    let compiler = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    );
     let program = compiler.compile(&[plan]).expect("valid");
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {
-        let matcher =
-            anchor_match::factory::new(anchor_match::concepts::transitions::factory::new(Off), Off);
-        let mut sink = matcher.open(&program, b"abc".as_slice().into());
+        let matcher = anchor_match::factory::new(
+            anchor_match::concepts::guards::factory::new(Off),
+            anchor_match::concepts::transitions::factory::new(Off),
+            Off,
+        );
+        let coordinates = FileCoordinates::from(NameText::from("sample"));
+        let mut sink = matcher.open(&program, b"abc".as_slice().into(), &coordinates);
         sink.enter(structural::root());
         sink.leave(3);
+        structural::require_no_requests(&mut sink).expect("structural projection");
         let hit = sink.finish().expect("balanced");
         assert_eq!(
             hit,

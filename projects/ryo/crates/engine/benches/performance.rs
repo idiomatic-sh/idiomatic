@@ -90,10 +90,16 @@ fn replay() -> Result<(), ReplayError> {
     let structural_case = Capture::manifest(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/structural/projection"),
     );
-    suite.run::<PackCompileReplay>(&structural_case)?;
+    suite.run::<PackCompileReplay<false>>(&structural_case)?;
+    suite.run::<PackCompileReplay<true>>(&structural_case)?;
     suite.run::<AnchorMatchReplay<false>>(&structural_case)?;
     suite.run::<AnchorMatchReplay<true>>(&structural_case)?;
-    suite.run::<SharedFlowReplay>(&structural_case)?;
+    suite.run::<SharedFlowReplay<false, false>>(&structural_case)?;
+    let comments = Capture::manifest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/structural/comments"),
+    );
+    suite.run::<SharedFlowReplay<true, false>>(&comments)?;
+    suite.run::<SharedFlowReplay<true, true>>(&comments)?;
     replay_services(&mut suite, &dir)?;
     suite.run_corpus_matrix_with::<ScreenPlan, _>(&dir, ScreenPlan::bind)?;
     suite.run_corpus_matrix_with::<BindAtoms, _>(&dir, BindAtoms::bind)?;

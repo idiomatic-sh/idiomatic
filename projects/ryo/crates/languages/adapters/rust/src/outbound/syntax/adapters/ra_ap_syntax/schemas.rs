@@ -610,6 +610,20 @@ fn number_parts(
         | SyntaxProperty::StringEscaped
         | SyntaxProperty::DecorationTarget
         | SyntaxProperty::DecorationItem
+        | SyntaxProperty::BindingId
+        | SyntaxProperty::BindingKind
+        | SyntaxProperty::BindingState
+        | SyntaxProperty::BindingAccess
+        | SyntaxProperty::BindingReads
+        | SyntaxProperty::BindingWrites
+        | SyntaxProperty::ScopeId
+        | SyntaxProperty::FlowReachable
+        | SyntaxProperty::FlowImplicitReturn
+        | SyntaxProperty::FlowExit
+        | SyntaxProperty::PatternStatus
+        | SyntaxProperty::PatternFlags
+        | SyntaxProperty::PatternCharacter
+        | SyntaxProperty::PatternClass
         | SyntaxProperty::DecorationArguments => return None,
     })
 }

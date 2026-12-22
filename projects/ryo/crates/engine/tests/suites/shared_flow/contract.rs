@@ -11,12 +11,20 @@ fn bound_projection() {
     let plan =
         structural::plan("match x: root where x.source = abc; emit x suppress attributes(whole);")
             .expect("fixture");
-    let compiler = pack_compile::factory::new(Off);
+    let compiler = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    );
     let program = compiler.compile(&[plan]).expect("valid");
     let worker = shared_flow::factory::new(
+        shared_flow::concepts::directives::factory::new(Off),
         &Document,
         &Whole,
-        anchor_match::factory::new(anchor_match::concepts::transitions::factory::new(Off), Off),
+        anchor_match::factory::new(
+            anchor_match::concepts::guards::factory::new(Off),
+            anchor_match::concepts::transitions::factory::new(Off),
+            Off,
+        ),
         Off,
     );
     let hit = worker

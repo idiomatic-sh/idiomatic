@@ -1,10 +1,17 @@
 //! State scoped to currently open grammar nodes.
-use crate::pack_compile::schema::{AnchorHit, AnchorProgram, Capture, ContinuationId};
+use crate::pack_compile::schema::{AnchorHit, AnchorProgram, Capture, ContinuationId, Guard};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_visit::schema::SyntaxNode;
 use ryo_plan::pattern_plan::types::Wrapper;
+
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    ExpressionKey, FloatPrecision, SyntaxValue,
+};
+use ryo_language::{NameText, SyntaxProperty};
 use ryo_table::table::types::Count;
+use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::ops::Range;
 /// A reduction scoped to one edge of a continuation.
 #[derive(Default, Debug)]
@@ -201,4 +208,75 @@ pub struct AnchorEntry<'a> {
     pub(super) reductions: &'a mut [Vec<Vec<Witnesses>>],
     /// Set of enabled states for this node.
     pub(super) enabled: &'a mut Enabled,
+}
+
+/// Native source index.
+type SourceIndex = usize;
+/// Source bytes.
+type SourceBytes = [u8];
+/// Signed scalar domain.
+type SignedValue = i64;
+/// One capture tuple and the operands available at this evaluation stage.
+#[derive(Debug)]
+pub struct GuardTest<'a> {
+    /// Compiled condition.
+    pub(crate) guard: &'a Guard,
+    /// Capture tuple.
+    pub(crate) bindings: &'a [Capture],
+    /// Original file bytes.
+    pub(crate) source: &'a SourceBytes,
+    /// File path and shared coordinate index.
+    pub(crate) file: &'a FileCoordinates<'a>,
+    /// Materialized properties.
+    pub(crate) values: &'a [(Count, SyntaxProperty, SyntaxValue)],
+    /// Result of a grouped expression when present.
+    pub(crate) maximum: Option<SignedValue>,
+}
+/// File identity and shared lazy newline index.
+#[derive(Debug)]
+pub struct FileCoordinates<'a> {
+    /// Relative path.
+    pub(crate) file: NameText<'a>,
+    /// Offsets of line starts.
+    pub(crate) starts: OnceCell<SourceLineOffsets>,
+}
+impl<'a> From<NameText<'a>> for FileCoordinates<'a> {
+    fn from(file: NameText<'a>) -> Self {
+        Self {
+            file,
+            starts: OnceCell::new(),
+        }
+    }
+}
+/// Start of each source line, including the first.
+#[derive(Debug)]
+pub(crate) struct SourceLineOffsets(pub(crate) Vec<SourceIndex>);
+impl From<&SourceBytes> for SourceLineOffsets {
+    fn from(source: &SourceBytes) -> Self {
+        Self(
+            std::iter::once(0)
+                .chain(
+                    source
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, byte)| (*byte == b'\n').then_some(index + 1)),
+                )
+                .collect(),
+        )
+    }
+}
+
+/// Canonical ordered bytes.
+type OrderKey = str;
+/// Borrowed scalar values never enter a symbol dictionary.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum GuardValue<'a> {
+    /// Byte slice in the rule or source.
+    Bytes(Cow<'a, SourceBytes>),
+    /// Coordinate or arithmetic result.
+    Number(SignedValue),
+    /// Contextual expression comparison.
+    Expression(&'a ExpressionKey),
+    /// Compare inferred floating literals at the precision of their peer.
+    Float(&'a OrderKey, &'a FloatPrecision),
 }

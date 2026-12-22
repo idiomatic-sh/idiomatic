@@ -16,6 +16,8 @@ pub trait SyntaxStreamServicePort: Sized {
         + From<(&'a Self, &'a mut Sink)>
     where
         Self: 'a;
+    /// File-relative properties this provider can resolve during a visit.
+    fn contextual(&self) -> &'static [SyntaxProperty];
     /// Vocabulary used to bind patterns before visiting any file.
     fn grammar(&self) -> WalkVocabulary;
     /// Bytes required to agree before the first context-dependent literal or comment.

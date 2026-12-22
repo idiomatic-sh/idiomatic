@@ -7,8 +7,12 @@ use crate::pack_compile::{
     service_test,
 };
 use instrumentation::Off;
+use ryo_language::NameText;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    CommentDemand, FactValue, FileFacts, RawComment,
+};
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Disposition, SuppressionRequest, SyntaxItem, SyntaxValue,
 };
@@ -27,11 +31,17 @@ use ryo_plan::pattern_plan::types::MatchValue;
 
 use std::cell::Cell;
 
-struct Grammar(Cell<usize>);
-struct Session<'a, S>(&'a mut S);
+#[derive(Default)]
+struct Grammar {
+    spelling: Cell<usize>,
+    hits: Cell<usize>,
+    contextual: Cell<usize>,
+    comments: Cell<usize>,
+}
+struct Session<'a, S>(&'a mut S, &'a Grammar);
 impl<'a, S> From<(&'a Grammar, &'a mut S)> for Session<'a, S> {
-    fn from((_, sink): (&'a Grammar, &'a mut S)) -> Self {
-        Self(sink)
+    fn from((grammar, sink): (&'a Grammar, &'a mut S)) -> Self {
+        Self(sink, grammar)
     }
 }
 impl SyntaxStreamServicePort for Grammar {
@@ -40,7 +50,7 @@ impl SyntaxStreamServicePort for Grammar {
         <&[u8]>::from(source).iter().copied()
     }
     fn fact(&self, _source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
-        self.0.set(self.0.get() + 1);
+        self.spelling.set(self.spelling.get() + 1);
         if property == SyntaxProperty::StringDecoded {
             SyntaxValue::Text(String::with_capacity(1024 * 1024))
         } else {
@@ -57,6 +67,9 @@ impl SyntaxStreamServicePort for Grammar {
             )
         }
     }
+    fn contextual(&self) -> &'static [SyntaxProperty] {
+        &[SyntaxProperty::BindingReads]
+    }
     fn grammar(&self) -> WalkVocabulary {
         WalkVocabulary::default()
     }
@@ -64,22 +77,62 @@ impl SyntaxStreamServicePort for Grammar {
 impl<S: SyntaxVisitServicePort> SyntaxSessionServicePort for Session<'_, S> {
     fn visit(
         &mut self,
-        _source: ByteSlice<'_>,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
         demand: TokenDemand,
-        _annotations: &mut Vec<ScopedAnnotation>,
+        facts: &mut FileFacts,
     ) -> Result<SyntaxAcceptance, WalkError> {
         assert_eq!(demand, TokenDemand::WithTokens);
-        self.0.enter(SyntaxNode {
-            id: 0,
-            kind: 5,
-            tag: 0,
-            field: 0,
-            ordinal: 0,
-            trivia: false,
-            significant: 0,
-            start: 0,
-        });
-        self.0.leave(1);
+        let input = str::from_utf8(source.into()).expect("fixture source");
+        let mut lines = input.split_inclusive('\n');
+        let mut offset = 0;
+        for line in &mut lines {
+            if line.starts_with(['a', 'b']) {
+                self.0.enter(SyntaxNode {
+                    id: offset,
+                    kind: 5,
+                    tag: 0,
+                    field: 0,
+                    ordinal: 0,
+                    trivia: false,
+                    significant: 0,
+                    start: offset,
+                });
+                self.0.leave(offset + 1);
+                self.1.hits.set(self.1.hits.get() + 1);
+            }
+            offset += u32::try_from(line.len()).expect("short input");
+        }
+        let comment_demand = self.0.requests(&mut facts.requests)?;
+        if comment_demand == CommentDemand::Requested {
+            self.1.comments.set(self.1.comments.get() + 1);
+            assert_ne!(file.0, "dormant");
+            for (start, _) in input.match_indices('#') {
+                let end = input
+                    .get(start..)
+                    .expect("comment offset")
+                    .find('\n')
+                    .map_or(input.len(), |length| start + length);
+                let start = u32::try_from(start).expect("fixture");
+                let end = u32::try_from(end).expect("fixture");
+                facts.comments.push(RawComment {
+                    span: ByteSpan {
+                        start: start.into(),
+                        end: end.into(),
+                    },
+                    body: ByteSpan {
+                        start: (start + 1).into(),
+                        end: end.into(),
+                    },
+                });
+            }
+        }
+        for read in &mut facts.requests {
+            self.1.contextual.set(self.1.contextual.get() + 1);
+            assert_ne!(file.0, "dormant");
+            assert_eq!(read.property, SyntaxProperty::BindingReads);
+            read.value = FactValue::Ready(SyntaxValue::Number(i64::from(file.0 == "used").into()));
+        }
         Ok(SyntaxAcceptance::Accepted)
     }
 }
@@ -109,23 +162,28 @@ fn computes_policy_facts_only_once_for_surviving_captures() {
         "match n: token word where n.text = a; emit n suppress attributes(keep);",
     ]
     .map(service_test::lower);
-    let program = pack_compile::factory::new(Off)
-        .compile(&plans)
-        .expect("compile");
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&plans)
+    .expect("compile");
     let calls = Cell::new(0);
     let policy = Policy(&calls);
-    let grammar = Grammar(Cell::new(0));
+    let grammar = Grammar::default();
     let worker = super::factory::new(
+        super::concepts::directives::factory::new(Off),
         &grammar,
         &policy,
         crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::guards::factory::new(Off),
             crate::anchor_match::concepts::transitions::factory::new(Off),
             Off,
         ),
         Off,
     );
     check(&worker, &program, &calls);
-    assert_eq!(grammar.0.get(), 0);
+    assert_eq!(grammar.spelling.get(), 0);
 }
 fn check(worker: &impl SharedFlowServicePort, program: &AnchorProgram, calls: &Cell<usize>) {
     assert_eq!(
@@ -182,6 +240,9 @@ impl SyntaxStreamServicePort for PairGrammar {
             _ => SyntaxValue::Absent,
         }
     }
+    fn contextual(&self) -> &'static [SyntaxProperty] {
+        &[]
+    }
     fn grammar(&self) -> WalkVocabulary {
         WalkVocabulary::default()
     }
@@ -189,9 +250,10 @@ impl SyntaxStreamServicePort for PairGrammar {
 impl<S: SyntaxVisitServicePort> SyntaxSessionServicePort for Pairs<'_, S> {
     fn visit(
         &mut self,
+        _file: NameText<'_>,
         _source: ByteSlice<'_>,
         _demand: TokenDemand,
-        _annotations: &mut Vec<ScopedAnnotation>,
+        facts: &mut FileFacts,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let node = |id, kind, field, start| SyntaxNode {
             id,
@@ -213,6 +275,10 @@ impl<S: SyntaxVisitServicePort> SyntaxSessionServicePort for Pairs<'_, S> {
             self.0.leave(start + 4);
         }
         self.0.leave(9);
+        assert_eq!(
+            self.0.requests(&mut facts.requests)?,
+            CommentDemand::Dormant
+        );
         Ok(SyntaxAcceptance::Accepted)
     }
 }
@@ -228,15 +294,20 @@ fn compares_only_correlated_bindings_then_projects_original_intervals() {
         "match list {member: a: item, inner: b: item} where a.column = 3 and b.column = 6; emit from_line(a,b);",
         "match list {member: a: item} where a.line = 1; emit through_line(a,a);",
     ].map(service_test::lower);
-    let program = pack_compile::factory::new(Off)
-        .compile(&plans)
-        .expect("compile");
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&plans)
+    .expect("compile");
     let calls = Cell::new(0);
     let policy = Policy(&calls);
     let worker = super::factory::new(
+        super::concepts::directives::factory::new(Off),
         &PairGrammar,
         &policy,
         crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::guards::factory::new(Off),
             crate::anchor_match::concepts::transitions::factory::new(Off),
             Off,
         ),
@@ -278,15 +349,20 @@ fn seals_following_and_enclosing_shapes_on_their_own_close() {
         "match a: item { not exists nearest list {inner: b: item where b.text = x} }; emit a;",
         "match a: item { ancestor root { count(has list) = 2 }, nearest b: list { inner: c: item where c.text = x } }; emit b;",
     ].map(service_test::lower);
-    let program = pack_compile::factory::new(Off)
-        .compile(&plans)
-        .expect("compile axes");
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&plans)
+    .expect("compile axes");
     let calls = Cell::new(0);
     let policy = Policy(&calls);
     let worker = super::factory::new(
+        super::concepts::directives::factory::new(Off),
         &PairGrammar,
         &policy,
         crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::guards::factory::new(Off),
             crate::anchor_match::concepts::transitions::factory::new(Off),
             Off,
         ),
@@ -327,15 +403,20 @@ fn filters_each_witness_before_grouping_interleaved_projections() {
         "match list { has a: item, has b: item } where max(a.numeric_value) = 1; emit b;",
         "match list { has a: item, has b: item } where a.numeric_value > 1 and max(a.numeric_value) = 2; emit b;",
     ].map(service_test::lower);
-    let program = pack_compile::factory::new(Off)
-        .compile(&plans)
-        .expect("compile");
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&plans)
+    .expect("compile");
     let calls = Cell::new(0);
     let policy = Policy(&calls);
     let worker = super::factory::new(
+        super::concepts::directives::factory::new(Off),
         &PairGrammar,
         &policy,
         crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::guards::factory::new(Off),
             crate::anchor_match::concepts::transitions::factory::new(Off),
             Off,
         ),
@@ -370,15 +451,20 @@ fn collection_projection_preserves_owner_in_both_condition_orders() {
         r#"match list {member: a: item} where a.decoration_item = "b" and max(a.numeric_value) = a.numeric_value; emit a;"#,
         r#"match list {member: a: item} where a.decoration_target = "group" and a.decoration_item = "b"; emit a;"#,
     ].map(service_test::lower);
-    let program = pack_compile::factory::new(Off)
-        .compile(&plans)
-        .expect("compile");
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&plans)
+    .expect("compile");
     let calls = Cell::new(0);
     let policy = Policy(&calls);
     let worker = super::factory::new(
+        super::concepts::directives::factory::new(Off),
         &PairGrammar,
         &policy,
         crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::guards::factory::new(Off),
             crate::anchor_match::concepts::transitions::factory::new(Off),
             Off,
         ),
@@ -408,16 +494,21 @@ fn oversized_strings_and_items_are_read_again_on_the_next_file() {
         r#"match n: token word where n.string_decoded = "a"; emit n;"#,
         r#"match n: token word where n.decoration_item = "a"; emit n;"#,
     ] {
-        let program = pack_compile::factory::new(Off)
-            .compile(&[service_test::lower(query)])
-            .expect("compile");
-        let grammar = Grammar(Cell::new(0));
+        let program = pack_compile::factory::new(
+            pack_compile::concepts::flow_compile::factory::new(&[], Off),
+            Off,
+        )
+        .compile(&[service_test::lower(query)])
+        .expect("compile");
+        let grammar = Grammar::default();
         let calls = Cell::new(0);
         let policy = Policy(&calls);
         let worker = super::factory::new(
+            super::concepts::directives::factory::new(Off),
             &grammar,
             &policy,
             crate::anchor_match::factory::new(
+                crate::anchor_match::concepts::guards::factory::new(Off),
                 crate::anchor_match::concepts::transitions::factory::new(Off),
                 Off,
             ),
@@ -431,7 +522,7 @@ fn oversized_strings_and_items_are_read_again_on_the_next_file() {
                 []
             );
         }
-        assert_eq!(grammar.0.get(), 2, "{query}");
+        assert_eq!(grammar.spelling.get(), 2, "{query}");
     }
 }
 
@@ -440,9 +531,12 @@ fn missing_set_operand_rejects_the_projection() {
     let plan = service_test::lower(
         "match n: list { has a: item, has b: item } where same_set(a.text,b.text) = 1; emit n;",
     );
-    let mut program = pack_compile::factory::new(Off)
-        .compile(&[plan])
-        .expect("compile");
+    let mut program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&[plan])
+    .expect("compile");
     let MatchValue::SameSet(_, right) = &mut program.flows[0].conditions[0].condition.left else {
         panic!("expected set guard")
     };
@@ -450,9 +544,11 @@ fn missing_set_operand_rejects_the_projection() {
     let calls = Cell::new(0);
     let policy = Policy(&calls);
     let worker = super::factory::new(
+        super::concepts::directives::factory::new(Off),
         &PairGrammar,
         &policy,
         crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::guards::factory::new(Off),
             crate::anchor_match::concepts::transitions::factory::new(Off),
             Off,
         ),
@@ -473,15 +569,20 @@ fn compares_sets_only_within_a_single_projection() {
         "match n: list { has a: item, inner: b: item } where same_set(a.text,b.text) = 1; emit n;",
     ]
     .map(service_test::lower);
-    let program = pack_compile::factory::new(Off)
-        .compile(&plans)
-        .expect("compile");
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&plans)
+    .expect("compile");
     let calls = Cell::new(0);
     let policy = Policy(&calls);
     let worker = super::factory::new(
+        super::concepts::directives::factory::new(Off),
         &PairGrammar,
         &policy,
         crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::guards::factory::new(Off),
             crate::anchor_match::concepts::transitions::factory::new(Off),
             Off,
         ),
@@ -496,4 +597,155 @@ fn compares_sets_only_within_a_single_projection() {
             .collect::<Vec<_>>(),
         [(0, 0), (0, 5)]
     );
+}
+
+#[test]
+fn comment_scopes_are_independent_and_only_consume_parsed_comments() {
+    let plans = ["one","two"].map(|name| service_test::lower(&format!(
+        r#"match n: token word where n.text = a; emit n suppress comments("{name}", "^(?:(?P<same>here)|(?P<next>next)|(?P<disable>off)|(?P<enable>on))(?: +(?P<list>.*?))?(?: *--.*)?$", "(?:^|,) *(?:[^,]*/)?(?P<name>[a-z]+) *");"#
+    )));
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&plans)
+    .expect("directive grammar");
+    let calls = Cell::new(0);
+    let policy = Policy(&calls);
+    let grammar = Grammar::default();
+    let worker = super::factory::new(
+        super::concepts::directives::factory::new(Off),
+        &grammar,
+        &policy,
+        crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::guards::factory::new(Off),
+            crate::anchor_match::concepts::transitions::factory::new(Off),
+            Off,
+        ),
+        Off,
+    );
+    for (source, expected) in [
+        ("a #here group/one -- why", vec![1_usize]),
+        ("#next one, two -- why\na", vec![]),
+        ("#next\n\na", vec![0, 1]),
+        ("#off\n#on one\na", vec![]),
+        ("#off two\n#on\na", vec![0]),
+        ("#off two\n#on two\na", vec![0, 1]),
+        ("a here one", vec![0, 1]),
+        ("#off one\na\n#on one\na #here two", vec![0, 1]),
+        ("#here\na", vec![0, 1]),
+        ("#next -- explanation\na", vec![]),
+    ] {
+        let hits = worker
+            .execute(&program, "active".into(), source.as_bytes().into())
+            .expect("visit");
+        assert_eq!(
+            hits.iter().map(|hit| hit.rule).collect::<Vec<_>>(),
+            expected,
+            "{source}"
+        );
+    }
+    assert_eq!(
+        worker
+            .execute(&program, "dormant".into(), b"b #here".as_slice().into())
+            .expect("no anchor"),
+        []
+    );
+    assert_eq!(calls.get(), 0);
+}
+
+#[test]
+fn contextual_answers_never_cross_files_with_identical_spelling() {
+    let grammar = Grammar::default();
+    let plan = service_test::lower(
+        "match n: token word where n.text = a and n.binding_reads = 1; emit n;",
+    );
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(grammar.contextual(), Off),
+        Off,
+    )
+    .compile(&[plan])
+    .expect("binding grammar");
+    let calls = Cell::new(0);
+    let policy = Policy(&calls);
+    let worker = super::factory::new(
+        super::concepts::directives::factory::new(Off),
+        &grammar,
+        &policy,
+        crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::guards::factory::new(Off),
+            crate::anchor_match::concepts::transitions::factory::new(Off),
+            Off,
+        ),
+        Off,
+    );
+    for (name, source, count) in [
+        ("used", "a", 1_usize),
+        ("unused", "a", 0),
+        ("dormant", "b", 0),
+    ] {
+        let hits = worker
+            .execute(&program, name.into(), source.as_bytes().into())
+            .expect("visit");
+        assert_eq!(hits.len(), count);
+    }
+    assert_eq!(grammar.spelling.get(), 0);
+}
+
+#[test]
+fn early_file_guard_precedes_contextual_and_comment_requests() {
+    check_file_guard(
+        r#"match n: token word where n.file matches "^used$" and n.binding_reads = 1; emit n suppress comments(one,"(?P<same>here)","(?P<name>.+)");"#,
+    );
+}
+
+#[test]
+fn early_file_guard_precedes_collection_and_comment_requests() {
+    check_file_guard(
+        r#"match n: token word where n.decoration_item != "a" and n.text = "a" and n.file matches "^used$" and n.binding_reads = 1; emit n suppress comments(one,"(?P<same>here)","(?P<name>.+)");"#,
+    );
+}
+
+fn check_file_guard(query: &str) {
+    let grammar = Grammar::default();
+    let plan = service_test::lower(query);
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(grammar.contextual(), Off),
+        Off,
+    )
+    .compile(&[plan])
+    .expect("valid pack");
+    assert_eq!(program.flows[0].early.len(), 1);
+    let policy = Policy(&Cell::new(0));
+    let worker = super::factory::new(
+        super::concepts::directives::factory::new(Off),
+        &grammar,
+        &policy,
+        crate::anchor_match::factory::new(
+            crate::anchor_match::concepts::guards::factory::new(Off),
+            crate::anchor_match::concepts::transitions::factory::new(Off),
+            Off,
+        ),
+        Off,
+    );
+    let source = b"a".as_slice();
+    assert_eq!(
+        worker
+            .execute(&program, "other".into(), source.into())
+            .expect("rejected by file"),
+        []
+    );
+    assert_eq!(grammar.hits.get(), 1);
+    assert_eq!(grammar.spelling.get(), 0);
+    assert_eq!(grammar.contextual.get(), 0);
+    assert_eq!(grammar.comments.get(), 0);
+    assert_eq!(
+        worker
+            .execute(&program, "used".into(), source.into())
+            .expect("same anchor")
+            .len(),
+        1
+    );
+    assert_eq!(grammar.contextual.get(), 1);
+    assert_eq!(grammar.comments.get(), 1);
 }

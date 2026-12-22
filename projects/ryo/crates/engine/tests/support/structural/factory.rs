@@ -1,7 +1,10 @@
 //! A one-production grammar for testing direct execution with borrowed file input.
 use instrumentation::Off;
+use ryo_language::ByteSpan;
+use ryo_language::NameText;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
+use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FileFacts, RawComment};
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Disposition, SuppressionRequest, SyntaxValue,
 };
@@ -58,6 +61,15 @@ pub(crate) fn root() -> SyntaxNode {
     }
 }
 
+/// Structural projections require neither contextual facts nor comments.
+pub(crate) fn require_no_requests(sink: &mut impl SyntaxVisitServicePort) -> Result<(), WalkError> {
+    let mut requests = Vec::new();
+    if sink.requests(&mut requests)? != CommentDemand::Dormant || !requests.is_empty() {
+        return Err(WalkError::Library);
+    }
+    Ok(())
+}
+
 /// Reader of one complete root.
 pub(crate) struct Document;
 /// Scoped visitor binding.
@@ -81,6 +93,9 @@ impl SyntaxStreamServicePort for Document {
         String::from_utf8(<&[u8]>::from(source).to_vec())
             .map_or(SyntaxValue::Absent, SyntaxValue::Text)
     }
+    fn contextual(&self) -> &'static [SyntaxProperty] {
+        &[]
+    }
     fn grammar(&self) -> WalkVocabulary {
         WalkVocabulary::default()
     }
@@ -88,16 +103,33 @@ impl SyntaxStreamServicePort for Document {
 impl<S: SyntaxVisitServicePort> SyntaxSessionServicePort for Visit<'_, S> {
     fn visit(
         &mut self,
+        _file: NameText<'_>,
         source: ByteSlice<'_>,
         demand: TokenDemand,
-        _annotations: &mut Vec<ScopedAnnotation>,
+        facts: &mut FileFacts,
     ) -> Result<SyntaxAcceptance, WalkError> {
         if demand != TokenDemand::NodesOnly {
             return Err(WalkError::WorkerMismatch);
         }
         self.0.enter(root());
-        self.0
-            .leave(u32::try_from(<&[u8]>::from(source).len()).map_err(|_err| WalkError::Library)?);
+        let bytes = <&[u8]>::from(source);
+        let end = u32::try_from(bytes.len()).map_err(|_err| WalkError::Library)?;
+        self.0.leave(end);
+        if self.0.requests(&mut facts.requests)? == CommentDemand::Requested
+            && let Some(index) = bytes.iter().position(|byte| *byte == b'#')
+        {
+            let start = u32::try_from(index).map_err(|_err| WalkError::Library)?;
+            facts.comments.push(RawComment {
+                span: ByteSpan {
+                    start: start.into(),
+                    end: end.into(),
+                },
+                body: ByteSpan {
+                    start: (start + 1).into(),
+                    end: end.into(),
+                },
+            });
+        }
         Ok(SyntaxAcceptance::Accepted)
     }
 }

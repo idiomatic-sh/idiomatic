@@ -1,25 +1,43 @@
 //! A nested-word transducer. The stack retains only active decisions,
 //! scoped reductions and projected captures.
+use super::concepts::guards::interface::GuardsServicePort;
 use super::concepts::transitions::interface::TransitionsServicePort;
 use super::interface::{AnchorMatchServicePort, AnchorSinkServicePort};
 use super::schema::{
     AnchorEntry, AnchorFrame, AnchorTraversal, Arena, LiveMatch, WaitingMatch, Witnesses,
 };
+use super::schema::{FileCoordinates, GuardTest};
 use super::schema::{Subscription, Subscriptions, WitnessDelivery};
 use crate::pack_compile::schema::{AnchorHit, AnchorProgram, Capture, Continuation, RuleBitset};
 
 use instrumentation::Instruments;
+use rustc_hash::FxHashSet;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest, FactValue};
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use ryo_language::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode};
-use ryo_language::{KindBits, TokenDemand};
+use ryo_language::{ByteSpan, KindBits, TokenDemand};
 use ryo_plan::pattern_plan::types::{CaptureMode, Navigation, Seal};
 use ryo_table::table::types::Count;
 use std::cell::RefCell;
 
+/// Only a completed request pass can release candidates.
+enum RequestPhase {
+    /// Collecting structural matches.
+    Visiting,
+    /// Early guards ran and the provider received all demands.
+    Requested,
+}
+
 /// Matcher bound to a single file.
-pub(super) struct AnchorSinkWriter<'a, I: Instruments, T> {
+pub(super) struct AnchorSinkWriter<'a, I: Instruments, T, G> {
+    /// Progress through the provider protocol.
+    phase: RequestPhase,
+    /// Early comparisons on captured input.
+    guards: &'a G,
+    /// Path and lazy line index.
+    file: &'a FileCoordinates<'a>,
     /// Indexed transition program.
     transitions: &'a T,
     /// Worker storage returned after a balanced visit.
@@ -32,7 +50,7 @@ pub(super) struct AnchorSinkWriter<'a, I: Instruments, T> {
     instruments: I,
 }
 
-impl<I: Instruments, T> Drop for AnchorSinkWriter<'_, I, T> {
+impl<I: Instruments, T, G> Drop for AnchorSinkWriter<'_, I, T, G> {
     fn drop(&mut self) {
         if let Some(started) = self.started.take() {
             self.instruments.leave(started, &[]);
@@ -285,8 +303,8 @@ fn accepts_local(
         && !code.forbidden.iter().any(|test| test.is_match(bytes))
 }
 
-impl<I: Instruments, T: TransitionsServicePort> SyntaxVisitServicePort
-    for AnchorSinkWriter<'_, I, T>
+impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> SyntaxVisitServicePort
+    for AnchorSinkWriter<'_, I, T, G>
 {
     #[inline]
     fn wants_fields(&self, parent: KindBits) -> bool {
@@ -326,6 +344,63 @@ impl<I: Instruments, T: TransitionsServicePort> SyntaxVisitServicePort
             TokenDemand::NodesOnly
         }
     }
+    fn requests(&mut self, output: &mut Vec<FactRequest>) -> Result<CommentDemand, WalkError> {
+        self.traversal.status?;
+        if !matches!(self.phase, RequestPhase::Visiting)
+            || self.traversal.depth != 0
+            || self.traversal.ignored_depth != 0
+        {
+            return Err(WalkError::Library);
+        }
+        let program = self.traversal.program;
+        let source = self.traversal.source;
+        self.traversal.emitted.retain(|hit| {
+            program.flows.get(hit.rule).is_none_or(|flow| {
+                flow.early.iter().all(|guard| {
+                    self.guards.accepts(GuardTest {
+                        guard,
+                        bindings: &hit.bindings,
+                        source: source.into(),
+                        file: self.file,
+                        values: &[],
+                        maximum: None,
+                    })
+                })
+            })
+        });
+        let mut demand = CommentDemand::Dormant;
+        let mut seen = FxHashSet::default();
+        for hit in &self.traversal.emitted {
+            let flow = self
+                .traversal
+                .program
+                .flows
+                .get(hit.rule)
+                .ok_or(WalkError::Library)?;
+            if flow.comment.is_some() {
+                demand = CommentDemand::Requested;
+            }
+            for read in &flow.contextual {
+                let capture = hit
+                    .bindings
+                    .get(usize::from(read.slot))
+                    .ok_or(WalkError::Library)?;
+                let span = ByteSpan {
+                    start: capture.start.into(),
+                    end: capture.end.into(),
+                };
+                if seen.insert((span, read.property)) {
+                    output.push(FactRequest {
+                        span,
+                        property: read.property,
+                        value: FactValue::Pending,
+                    });
+                }
+            }
+        }
+        self.phase = RequestPhase::Requested;
+        Ok(demand)
+    }
     #[inline]
     fn wants_children(&self, kind: KindBits) -> bool {
         self.traversal
@@ -345,6 +420,10 @@ impl<I: Instruments, T: TransitionsServicePort> SyntaxVisitServicePort
     #[inline]
     fn enter(&mut self, node: SyntaxNode) {
         let sink = &mut self.traversal;
+        if matches!(self.phase, RequestPhase::Requested) {
+            sink.status = Err(WalkError::Library);
+            return;
+        }
         if sink.status.is_ok() {
             sink.status = (|| {
                 if sink.program.lines {
@@ -406,9 +485,6 @@ impl<I: Instruments, T: TransitionsServicePort> SyntaxVisitServicePort
                 };
                 sink.ignored_depth = frame.gap;
                 let descendants = sink.arena.subscriptions.close(sink.program, frame)?;
-                if frame.live.is_empty() && frame.witnessed.is_empty() && frame.pending.is_empty() {
-                    return Ok(());
-                }
                 let node = frame.node;
                 let source = <&[u8]>::from(sink.source);
                 let (Ok(start), Ok(finish)) = (usize::try_from(node.start), usize::try_from(end))
@@ -418,6 +494,9 @@ impl<I: Instruments, T: TransitionsServicePort> SyntaxVisitServicePort
                 let Some(bytes) = source.get(start..finish) else {
                     return Err(WalkError::Library);
                 };
+                if frame.live.is_empty() && frame.witnessed.is_empty() && frame.pending.is_empty() {
+                    return Ok(());
+                }
 
                 for active in frame.live.drain(..).chain(frame.witnessed.drain(..)) {
                     let state = active.state;
@@ -495,12 +574,15 @@ impl<I: Instruments, T: TransitionsServicePort> SyntaxVisitServicePort
         }
     }
 }
-impl<I: Instruments, T: TransitionsServicePort> AnchorSinkServicePort
-    for AnchorSinkWriter<'_, I, T>
+impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> AnchorSinkServicePort
+    for AnchorSinkWriter<'_, I, T, G>
 {
     fn finish(mut self) -> Result<Vec<AnchorHit>, WalkError> {
         self.traversal.status?;
-        if self.traversal.depth != 0 || self.traversal.ignored_depth != 0 {
+        if !matches!(self.phase, RequestPhase::Requested)
+            || self.traversal.depth != 0
+            || self.traversal.ignored_depth != 0
+        {
             return Err(WalkError::Library);
         }
         *self.pool.borrow_mut() = std::mem::take(&mut self.traversal.arena);
@@ -509,7 +591,9 @@ impl<I: Instruments, T: TransitionsServicePort> AnchorSinkServicePort
 }
 
 /// Select the observer once for all files of a worker.
-pub(super) struct AnchorMatchService<I, T> {
+pub(super) struct AnchorMatchService<I, T, G> {
+    /// Predicate evaluator shared across both stages.
+    guards: G,
     /// Indexed transition program.
     transitions: T,
     /// Storage available to the next file.
@@ -518,25 +602,36 @@ pub(super) struct AnchorMatchService<I, T> {
     instruments: I,
 }
 
-impl<I: Instruments, T: TransitionsServicePort> AnchorMatchService<I, T> {
+impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> AnchorMatchService<I, T, G> {
     /// Bind a worker recorder.
-    pub(super) fn new(instruments: I, transitions: T) -> Self {
+    pub(super) fn new(instruments: I, guards: G, transitions: T) -> Self {
         Self {
             instruments,
+            guards,
             pool: RefCell::default(),
             transitions,
         }
     }
 }
-impl<I: Instruments, T: TransitionsServicePort> AnchorMatchServicePort
-    for AnchorMatchService<I, T>
+impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> AnchorMatchServicePort
+    for AnchorMatchService<I, T, G>
 {
+    fn matches_guard(&self, test: GuardTest<'_>) -> bool {
+        self.guards.accepts(test)
+    }
     type Sink<'a>
-        = AnchorSinkWriter<'a, I, T>
+        = AnchorSinkWriter<'a, I, T, G>
     where
         Self: 'a;
-    fn open<'a>(&'a self, program: &'a AnchorProgram, source: ByteSlice<'a>) -> Self::Sink<'a> {
+    fn open<'a>(
+        &'a self,
+        program: &'a AnchorProgram,
+        source: ByteSlice<'a>,
+        file: &'a FileCoordinates<'a>,
+    ) -> Self::Sink<'a> {
         Self::Sink::new(
+            &self.guards,
+            file,
             &self.transitions,
             &self.pool,
             program,
@@ -545,9 +640,13 @@ impl<I: Instruments, T: TransitionsServicePort> AnchorMatchServicePort
         )
     }
 }
-impl<'a, I: Instruments, T: TransitionsServicePort> AnchorSinkWriter<'a, I, T> {
+impl<'a, I: Instruments, T: TransitionsServicePort, G: GuardsServicePort>
+    AnchorSinkWriter<'a, I, T, G>
+{
     /// Start the file in the worker storage, which is returned at finish.
     pub(super) fn new(
+        guards: &'a G,
+        file: &'a FileCoordinates<'a>,
         transitions: &'a T,
         pool: &'a RefCell<Arena>,
         program: &'a AnchorProgram,
@@ -571,6 +670,9 @@ impl<'a, I: Instruments, T: TransitionsServicePort> AnchorSinkWriter<'a, I, T> {
         let width = program.reduction_width;
         arena.reductions.resize_with(width + 1, Vec::new);
         Self {
+            phase: RequestPhase::Visiting,
+            guards,
+            file,
             transitions,
             pool,
             started: Some(instruments.enter(module_path!().into())),

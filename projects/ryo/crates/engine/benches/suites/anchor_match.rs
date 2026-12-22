@@ -1,6 +1,7 @@
 //! Replay the captured structural projection and verify the independent answer.
 use crate::structural;
 use instrumentation::Off;
+use ryo_engine::anchor_match::schema::FileCoordinates;
 use ryo_engine::anchor_match::{
     self,
     interface::{AnchorMatchServicePort, AnchorSinkServicePort as _},
@@ -10,8 +11,10 @@ use ryo_engine::pack_compile::{
     interface::PackCompileServicePort as _,
     schema::{AnchorHit, AnchorProgram},
 };
+use ryo_language::NameText;
 use ryo_language::TokenDemand;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::CommentDemand;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort as _;
 use ryo_language::walk::concepts::syntax_visit::schema::ChildKinds;
 use ryo_replay::{
@@ -40,9 +43,12 @@ impl<const TRANSITIONS: bool> ReplayCase<RecordingKit> for AnchorMatchReplay<TRA
         let plan =
             structural::plan(&source).map_err(|error| ReplayError::new(format!("{error:?}")))?;
         let input = capture.file("source.txt")?.to_vec();
-        let program = pack_compile::factory::new(Off)
-            .compile(&[plan])
-            .map_err(|error| ReplayError::new(format!("{error:?}")))?;
+        let program = pack_compile::factory::new(
+            pack_compile::concepts::flow_compile::factory::new(&[], Off),
+            Off,
+        )
+        .compile(&[plan])
+        .map_err(|error| ReplayError::new(format!("{error:?}")))?;
         Ok(Preparation {
             prepared: (program, input, kit),
             expected: oracle
@@ -55,6 +61,7 @@ impl<const TRANSITIONS: bool> ReplayCase<RecordingKit> for AnchorMatchReplay<TRA
             visit(
                 state,
                 &anchor_match::factory::new(
+                    anchor_match::concepts::guards::factory::new(Off),
                     anchor_match::concepts::transitions::factory::new(state.2.clone()),
                     Off,
                 ),
@@ -63,6 +70,7 @@ impl<const TRANSITIONS: bool> ReplayCase<RecordingKit> for AnchorMatchReplay<TRA
             visit(
                 state,
                 &anchor_match::factory::new(
+                    anchor_match::concepts::guards::factory::new(Off),
                     anchor_match::concepts::transitions::factory::new(Off),
                     state.2.clone(),
                 ),
@@ -90,7 +98,8 @@ fn visit(
     state: &(AnchorProgram, Vec<u8>, RecordingKit),
     sessions: &impl AnchorMatchServicePort,
 ) -> Result<Vec<AnchorHit>, WalkError> {
-    let mut sink = sessions.open(&state.0, state.1.as_slice().into());
+    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let mut sink = sessions.open(&state.0, state.1.as_slice().into(), &coordinates);
     if sink.wants_children(0_u16.into())
         || !sink.begin_node(0_u16.into(), ChildKinds(0))
         || sink.wants_fields(0_u16.into())
@@ -101,5 +110,9 @@ fn visit(
     }
     sink.enter(structural::root());
     sink.leave(u32::try_from(state.1.len()).map_err(|_err| WalkError::Library)?);
+    let mut requests = Vec::new();
+    if sink.requests(&mut requests)? != CommentDemand::Dormant || !requests.is_empty() {
+        return Err(WalkError::Library);
+    }
     sink.finish()
 }

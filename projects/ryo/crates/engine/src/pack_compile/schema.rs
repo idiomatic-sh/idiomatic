@@ -158,6 +158,8 @@ pub struct AnchorProgram {
     pub(crate) code: Vec<Continuation>,
     /// Suppression requests in rule order.
     pub(crate) flows: Vec<CandidateFlow>,
+    /// Shared grammar for all comment policies in this pack.
+    pub(crate) comments: Option<CommentGrammar>,
     /// Whether start-line tests require a line counter.
     pub(crate) lines: bool,
 }
@@ -180,12 +182,23 @@ pub struct BoundCandidate {
 pub enum ScheduleError {
     /// Malformed expression or missing capture group.
     InvalidExpression,
+    /// The selected grammar cannot supply this contextual column.
+    UnsupportedProperty(SyntaxProperty),
     /// Conflicting source tests.
     ConflictingTests,
     /// An ancestor test requires information only available after it closes.
     OpenAncestor,
     /// A wrapper or scope combination has no valid bound transition.
     InvalidPath,
+}
+
+/// Compiled once for the entire pack.
+#[derive(Clone, Debug)]
+pub(crate) struct CommentGrammar {
+    /// Named action and list captures.
+    pub(crate) directive: Regex,
+    /// Named entry capture.
+    pub(crate) entry: Regex,
 }
 
 /// One subscriber's operations on a surviving match.
@@ -205,6 +218,10 @@ pub(crate) struct CandidateFlow {
     pub(crate) conditions: Vec<Guard>,
     /// Optional suppression demand.
     pub(crate) suppression: Option<PolicyRequest>,
+    /// Identifier in the pack's directive grammar.
+    pub(crate) comment: Option<DirectiveName>,
+    /// Reads that require the original parser context.
+    pub(crate) contextual: Vec<CatalogRead>,
 }
 
 /// A catalog property requested for one operand.
@@ -248,3 +265,6 @@ pub struct AnchorHit {
     /// Captures in dense slot order.
     pub bindings: Vec<Capture>,
 }
+
+/// Canonical pack spelling in a comment list.
+type DirectiveName = Box<str>;

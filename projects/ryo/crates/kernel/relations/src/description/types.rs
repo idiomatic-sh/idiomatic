@@ -275,6 +275,34 @@ pub enum SyntaxProperty {
     DecorationArguments,
     /// Individual decoration keys, with their original source ranges.
     DecorationItem,
+    /// Declaration start of the resolved symbol.
+    BindingId,
+    /// Declaration category.
+    BindingKind,
+    /// Resolution state of a reference.
+    BindingState,
+    /// Read or write access at this occurrence.
+    BindingAccess,
+    /// Number of reads of this symbol.
+    BindingReads,
+    /// Number of writes to this symbol.
+    BindingWrites,
+    /// Lexical scope identity.
+    ScopeId,
+    /// Whether control can reach the block.
+    FlowReachable,
+    /// Whether the block exits implicitly.
+    FlowImplicitReturn,
+    /// Exit category of the block.
+    FlowExit,
+    /// Parse outcome of a pattern literal.
+    PatternStatus,
+    /// Flags of a pattern literal.
+    PatternFlags,
+    /// Character leaves of a pattern with source ranges.
+    PatternCharacter,
+    /// Character classes of a pattern with source ranges.
+    PatternClass,
 }
 
 /// Suppression mechanisms shared by structural plans and providers.

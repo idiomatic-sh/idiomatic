@@ -1,8 +1,9 @@
 //! A parser and consumer bound before visiting a source.
+use crate::NameText;
 use crate::SyntaxAcceptance;
 use crate::author::types::ByteSlice;
 use crate::connection::errors::WalkError;
-use crate::walk::concepts::syntax_stream::schema::ScopedAnnotation;
+use crate::walk::concepts::syntax_stream::schema::FileFacts;
 
 use crate::TokenDemand;
 
@@ -15,8 +16,9 @@ pub trait SyntaxSessionServicePort {
     /// Reports a parser failure or offsets outside the event representation.
     fn visit(
         &mut self,
+        file: NameText<'_>,
         source: ByteSlice<'_>,
         demand: TokenDemand,
-        annotations: &mut Vec<ScopedAnnotation>,
+        facts: &mut FileFacts,
     ) -> Result<SyntaxAcceptance, WalkError>;
 }

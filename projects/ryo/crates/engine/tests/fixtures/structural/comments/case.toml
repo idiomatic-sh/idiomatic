@@ -1,0 +1,45 @@
+format = 1
+corpus = "Named directive"
+corpus_revision = "dd9e96cdb77950b7765765308a1d23e7c0b53e45"
+engine_revision = "dd9e96cdb77950b7765765308a1d23e7c0b53e45"
+workload = "A same-line named directive suppresses a root projection."
+producer = "Handwritten source and independent expected count."
+
+[[files]]
+path = "rule.txt"
+roles = ["input"]
+sha256 = "e72e367b5f97a33817272f956a3cdca93cf6679356f9e9343f5bed8b7ad2aefd"
+
+[[files]]
+path = "source.txt"
+roles = ["input"]
+sha256 = "6fef734823e73ccda18fa35c29cc18e7ad5a247588ba3b1588b415e832a21887"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+
+[components]
+"engine.guards" = "src/anchor_match/concepts/guards/service.rs"
+"engine.directives" = "src/shared_flow/concepts/directives/service.rs"
+
+[operations]
+"engine.guards" = 1
+"engine.directives" = 1
+
+[expected_outputs]
+"engine.guards" = ["projection"]
+"engine.directives" = ["projection"]
+
+[[points]]
+operation = "engine.directives"
+point = "ryo_engine::shared_flow::concepts::directives::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.guards"
+point = "ryo_engine::anchor_match::concepts::guards::service"
+calls = 1
+counts = {}

@@ -111,3 +111,5 @@ pub(super) const LEADING: Terminal = Terminal("leading");
 pub(super) const LINE_HEAD: Terminal = Terminal("line_head");
 /// Affirmative predicate value.
 pub(super) const YES: Terminal = Terminal("true");
+/// Raw comment policy.
+pub(super) const COMMENTS: &str = "comments";

@@ -2,6 +2,7 @@
 use super::constants::RUST_SOURCE_WORD_COLUMNS;
 use super::constants::{BOM, CONTEXTUAL};
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
+use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FileFacts};
 
 use super::passes::RustPassesReader;
 use super::types::{
@@ -501,10 +502,14 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
 {
     fn visit(
         &mut self,
+        file: NameText<'_>,
         source: ByteSlice<'_>,
         demand: TokenDemand,
-        annotations: &mut Vec<ScopedAnnotation>,
+        facts: &mut FileFacts,
     ) -> Result<SyntaxAcceptance, WalkError> {
+        if file.0.as_bytes().contains(&0) {
+            return Err(WalkError::Library);
+        }
         let kit = &self.parser.instruments;
         let span = kit.span(concat!(module_path!(), stringify!(.parse)).into());
         let bytes = <&[u8]>::from(source);
@@ -544,7 +549,7 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
                     next = next.checked_add(1).ok_or(WalkError::Library)?;
                 }
                 StrStep::Exit => {
-                    writer::close_scope(stack, &mut scopes, annotations, cursor.into())?;
+                    writer::close_scope(stack, &mut scopes, &mut facts.annotations, cursor.into())?;
                     self.sink.leave(cursor);
                 }
                 StrStep::Token {
@@ -582,6 +587,9 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
             return Err(WalkError::Library);
         }
 
+        if !recovered && self.sink.requests(&mut facts.requests)? == CommentDemand::Requested {
+            writer::comments(&lexed, bom, &mut facts.comments)?;
+        }
         Ok(if recovered {
             SyntaxAcceptance::Rejected
         } else {

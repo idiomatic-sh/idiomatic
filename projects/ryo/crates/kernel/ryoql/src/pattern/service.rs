@@ -411,6 +411,27 @@ where
             let name = self.read_name(cursor)?;
             require(cursor, Punctuation('('))?;
             let argument = self.read_name(cursor)?;
+            if name.as_ref() == words::COMMENTS {
+                if read_mark(cursor, Punctuation(')')).is_some() {
+                    self.read_keyword(cursor, words::FROM)?;
+                    let module = self.read_name(cursor)?;
+                    let source = self.library.0.get(&module).ok_or(cursor.position)?;
+                    let mut body = QueryCursor {
+                        original: source.as_ref().into(),
+                        position: 0_usize.into(),
+                    };
+                    self.read_keyword(&mut body, Terminal(words::COMMENTS))?;
+                    require(&mut body, Punctuation('('))?;
+                    let policy = self.read_comment_grammar(&mut body, argument)?;
+                    require(&mut body, Punctuation(';'))?;
+                    if !<&str>::from(read_space(&mut body)).is_empty() {
+                        return Err(cursor.position);
+                    }
+                    return Ok(policy);
+                }
+                require(cursor, Punctuation(','))?;
+                return self.read_comment_grammar(cursor, argument);
+            }
             let owner = if read_mark(cursor, Punctuation(',')).is_some() {
                 CaptureName::Named(self.read_name(cursor)?)
             } else {
@@ -426,6 +447,23 @@ where
             WrittenSuppression::Unconditional
         };
         Ok(suppression)
+    }
+
+    /// Inline and imported policies share the same capture grammar.
+    fn read_comment_grammar(
+        &self,
+        cursor: &mut QueryCursor<'_>,
+        argument: WordText,
+    ) -> Result<WrittenSuppression, ByteOffset> {
+        let directive = self.read_name(cursor)?;
+        require(cursor, Punctuation(','))?;
+        let entry = self.read_name(cursor)?;
+        require(cursor, Punctuation(')'))?;
+        Ok(WrittenSuppression::Comments {
+            rule: argument,
+            directive,
+            entry,
+        })
     }
 
     /// Read the terminal projection into the rule.

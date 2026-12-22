@@ -120,7 +120,9 @@ fn bind_clause(
             CaptureName::Anonymous => PolicyScope::Finding,
             CaptureName::Named(name) => PolicyScope::Binding(slot(&mut names, name)),
         },
-        WrittenSuppression::Unconditional => PolicyScope::Finding,
+        WrittenSuppression::Unconditional | WrittenSuppression::Comments { .. } => {
+            PolicyScope::Finding
+        }
     };
     let mut scope = Resolution {
         names,
@@ -141,16 +143,19 @@ fn bind_clause(
                 MatchValue::Between(_, _)
                     | MatchValue::Read(
                         _,
-                        MatchProperty::Fact(
-                            SyntaxProperty::StringDecoded
-                                | SyntaxProperty::DecorationItem
-                                | SyntaxProperty::DecorationTarget
-                                | SyntaxProperty::NumericDigits
-                                | SyntaxProperty::NumericSuffix,
-                        ),
+                        MatchProperty::File
+                            | MatchProperty::Fact(
+                                SyntaxProperty::StringDecoded
+                                    | SyntaxProperty::PatternFlags
+                                    | SyntaxProperty::PatternCharacter
+                                    | SyntaxProperty::DecorationItem
+                                    | SyntaxProperty::DecorationTarget
+                                    | SyntaxProperty::NumericDigits
+                                    | SyntaxProperty::NumericSuffix,
+                            ),
                     )
             )
-            && !matches!(&guard.left,MatchValue::Read(slot, MatchProperty::Text | MatchProperty::File)
+            && !matches!(&guard.left,MatchValue::Read(slot, MatchProperty::Text)
                     if binding_class(&root, *slot) == Some(MatchElement::Token))
         {
             return Err(PatternFault::Element);
@@ -162,6 +167,15 @@ fn bind_clause(
         conditions,
         suppression: match &clause.suppression {
             WrittenSuppression::Unconditional => EmissionPolicy::Unconditional,
+            WrittenSuppression::Comments {
+                rule: name,
+                directive,
+                entry,
+            } => EmissionPolicy::Comments {
+                rule: name.clone(),
+                directive: directive.clone(),
+                entry: entry.clone(),
+            },
             WrittenSuppression::Call(call) => EmissionPolicy::Suppress(PolicyRequest {
                 kind: match call.name.as_ref() {
                     words::ATTRIBUTES => SuppressionKind::Attributes,
@@ -539,6 +553,14 @@ fn domain(value: &MatchValue) -> Domain {
                 | SyntaxProperty::StringDecoded
                 | SyntaxProperty::DecorationTarget
                 | SyntaxProperty::DecorationItem
+                | SyntaxProperty::BindingKind
+                | SyntaxProperty::BindingState
+                | SyntaxProperty::BindingAccess
+                | SyntaxProperty::FlowExit
+                | SyntaxProperty::PatternStatus
+                | SyntaxProperty::PatternFlags
+                | SyntaxProperty::PatternCharacter
+                | SyntaxProperty::PatternClass
                 | SyntaxProperty::DecorationArguments,
             ),
         )
@@ -555,55 +577,64 @@ fn domain(value: &MatchValue) -> Domain {
     }
 }
 
+/// Bind a closed grammar or catalog column.
+fn property(word: &WordText) -> Result<MatchProperty, PatternFault> {
+    Ok(match word.as_ref() {
+        words::TEXT | words::SOURCE => MatchProperty::Text,
+        words::LINE | words::START_LINE => MatchProperty::Line,
+        words::END_LINE => MatchProperty::EndLine,
+        words::START => MatchProperty::Start,
+        words::END => MatchProperty::End,
+        words::COLUMN => MatchProperty::Column,
+        words::EXPRESSION_KEY => MatchProperty::Fact(SyntaxProperty::ExpressionKey),
+        words::EXPRESSION_PURE => MatchProperty::Fact(SyntaxProperty::ExpressionPure),
+        words::NUMERIC_RADIX => MatchProperty::Fact(SyntaxProperty::NumericRadix),
+        words::NUMERIC_VALUE => MatchProperty::Fact(SyntaxProperty::NumericValue),
+        words::NUMERIC_DIGITS => MatchProperty::Fact(SyntaxProperty::NumericDigits),
+        words::NUMERIC_SUFFIX => MatchProperty::Fact(SyntaxProperty::NumericSuffix),
+        words::NUMERIC_FLOAT => MatchProperty::Fact(SyntaxProperty::NumericFloat),
+        words::NUMERIC_INTEGER_GROUP => MatchProperty::Fact(SyntaxProperty::NumericIntegerGroup),
+        words::NUMERIC_FRACTION_GROUP => MatchProperty::Fact(SyntaxProperty::NumericFractionGroup),
+        words::NUMERIC_INTEGER_LENGTH => MatchProperty::Fact(SyntaxProperty::NumericIntegerLength),
+        words::NUMERIC_FRACTION_LENGTH => {
+            MatchProperty::Fact(SyntaxProperty::NumericFractionLength)
+        }
+        words::RANGE_END => MatchProperty::Fact(SyntaxProperty::RangeEnd),
+        words::NUMERIC_ORDER => MatchProperty::Fact(SyntaxProperty::NumericOrder),
+        words::RANGE_START => MatchProperty::Fact(SyntaxProperty::RangeStart),
+        words::NUMERIC_WIDTH => MatchProperty::Fact(SyntaxProperty::NumericWidth),
+        words::STRING_DECODED => MatchProperty::Fact(SyntaxProperty::StringDecoded),
+        words::STRING_RAW => MatchProperty::Fact(SyntaxProperty::StringRaw),
+        words::STRING_ESCAPED => MatchProperty::Fact(SyntaxProperty::StringEscaped),
+        words::FILE => MatchProperty::File,
+        words::BINDING_ID => MatchProperty::Fact(SyntaxProperty::BindingId),
+        words::BINDING_KIND => MatchProperty::Fact(SyntaxProperty::BindingKind),
+        words::BINDING_STATE => MatchProperty::Fact(SyntaxProperty::BindingState),
+        words::BINDING_ACCESS => MatchProperty::Fact(SyntaxProperty::BindingAccess),
+        words::BINDING_READS => MatchProperty::Fact(SyntaxProperty::BindingReads),
+        words::BINDING_WRITES => MatchProperty::Fact(SyntaxProperty::BindingWrites),
+        words::SCOPE_ID => MatchProperty::Fact(SyntaxProperty::ScopeId),
+        words::FLOW_REACHABLE => MatchProperty::Fact(SyntaxProperty::FlowReachable),
+        words::FLOW_IMPLICIT_RETURN => MatchProperty::Fact(SyntaxProperty::FlowImplicitReturn),
+        words::FLOW_EXIT => MatchProperty::Fact(SyntaxProperty::FlowExit),
+        words::PATTERN_STATUS => MatchProperty::Fact(SyntaxProperty::PatternStatus),
+        words::PATTERN_FLAGS => MatchProperty::Fact(SyntaxProperty::PatternFlags),
+        words::PATTERN_CHARACTER => MatchProperty::Fact(SyntaxProperty::PatternCharacter),
+        words::PATTERN_CLASS => MatchProperty::Fact(SyntaxProperty::PatternClass),
+
+        words::DECORATION_ITEM => MatchProperty::Fact(SyntaxProperty::DecorationItem),
+        words::DECORATION_TARGET => MatchProperty::Fact(SyntaxProperty::DecorationTarget),
+        words::DECORATION_ARGUMENTS => MatchProperty::Fact(SyntaxProperty::DecorationArguments),
+        _ => return Err(PatternFault::Element),
+    })
+}
+
 /// Bind and type-check a scalar expression.
 fn scalar(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<MatchValue, PatternFault> {
     Ok(match value {
         WrittenValue::Bytes(text) => MatchValue::Bytes(text.clone()),
         WrittenValue::Number(number) => MatchValue::Number(*number),
-        WrittenValue::Property(name, word) => MatchValue::Read(
-            slot(names, name),
-            match word.as_ref() {
-                words::TEXT | words::SOURCE => MatchProperty::Text,
-                words::LINE | words::START_LINE => MatchProperty::Line,
-                words::END_LINE => MatchProperty::EndLine,
-                words::START => MatchProperty::Start,
-                words::END => MatchProperty::End,
-                words::COLUMN => MatchProperty::Column,
-                words::EXPRESSION_KEY => MatchProperty::Fact(SyntaxProperty::ExpressionKey),
-                words::EXPRESSION_PURE => MatchProperty::Fact(SyntaxProperty::ExpressionPure),
-                words::NUMERIC_RADIX => MatchProperty::Fact(SyntaxProperty::NumericRadix),
-                words::NUMERIC_VALUE => MatchProperty::Fact(SyntaxProperty::NumericValue),
-                words::NUMERIC_DIGITS => MatchProperty::Fact(SyntaxProperty::NumericDigits),
-                words::NUMERIC_SUFFIX => MatchProperty::Fact(SyntaxProperty::NumericSuffix),
-                words::NUMERIC_FLOAT => MatchProperty::Fact(SyntaxProperty::NumericFloat),
-                words::NUMERIC_INTEGER_GROUP => {
-                    MatchProperty::Fact(SyntaxProperty::NumericIntegerGroup)
-                }
-                words::NUMERIC_FRACTION_GROUP => {
-                    MatchProperty::Fact(SyntaxProperty::NumericFractionGroup)
-                }
-                words::NUMERIC_INTEGER_LENGTH => {
-                    MatchProperty::Fact(SyntaxProperty::NumericIntegerLength)
-                }
-                words::NUMERIC_FRACTION_LENGTH => {
-                    MatchProperty::Fact(SyntaxProperty::NumericFractionLength)
-                }
-                words::RANGE_END => MatchProperty::Fact(SyntaxProperty::RangeEnd),
-                words::NUMERIC_ORDER => MatchProperty::Fact(SyntaxProperty::NumericOrder),
-                words::RANGE_START => MatchProperty::Fact(SyntaxProperty::RangeStart),
-                words::NUMERIC_WIDTH => MatchProperty::Fact(SyntaxProperty::NumericWidth),
-                words::STRING_DECODED => MatchProperty::Fact(SyntaxProperty::StringDecoded),
-                words::STRING_RAW => MatchProperty::Fact(SyntaxProperty::StringRaw),
-                words::STRING_ESCAPED => MatchProperty::Fact(SyntaxProperty::StringEscaped),
-                words::FILE => MatchProperty::File,
-                words::DECORATION_ITEM => MatchProperty::Fact(SyntaxProperty::DecorationItem),
-                words::DECORATION_TARGET => MatchProperty::Fact(SyntaxProperty::DecorationTarget),
-                words::DECORATION_ARGUMENTS => {
-                    MatchProperty::Fact(SyntaxProperty::DecorationArguments)
-                }
-                _ => return Err(PatternFault::Element),
-            },
-        ),
+        WrittenValue::Property(name, word) => MatchValue::Read(slot(names, name), property(word)?),
         WrittenValue::Add(lhs, rhs) | WrittenValue::Subtract(lhs, rhs) => {
             let left = Box::new(scalar(lhs, names)?);
             let right = Box::new(scalar(rhs, names)?);

@@ -1,5 +1,5 @@
 //! Candidate-scoped catalog values and policy inputs.
-use crate::{ByteSpan, Integer, NameText, SuppressionKind};
+use crate::{ByteSpan, Integer, NameText, SuppressionKind, SyntaxProperty};
 
 /// Byte ranges of a grammar annotation and the production it governs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,4 +132,53 @@ impl From<(&ExpressionKey, &ExpressionKey)> for Compatibility {
             Self::Distinct
         }
     }
+}
+
+/// Parser-owned delimiters and the unmodified inner text in source coordinates.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RawComment {
+    /// Whole comment.
+    pub span: ByteSpan,
+    /// Content without delimiters.
+    pub body: ByteSpan,
+}
+
+/// Whether a surviving projection uses a comment policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CommentDemand {
+    /// No applicable candidates.
+    Dormant,
+    /// Return parsed comments in source order.
+    Requested,
+}
+
+/// A missing value is distinct from an unanswered request.
+#[derive(Debug)]
+pub enum FactValue {
+    /// The provider must answer before releasing the syntax tree.
+    Pending,
+    /// Includes absence when the property is undefined on the capture.
+    Ready(SyntaxValue),
+}
+
+/// One file-relative property on a surviving binding.
+#[derive(Debug)]
+pub struct FactRequest {
+    /// Original captured bytes.
+    pub span: ByteSpan,
+    /// Requested column.
+    pub property: SyntaxProperty,
+    /// Answer from this parse only.
+    pub value: FactValue,
+}
+
+/// File-local answers returned before the parser releases its storage.
+#[derive(Debug, Default)]
+pub struct FileFacts {
+    /// Scopes attached to syntax.
+    pub annotations: Vec<ScopedAnnotation>,
+    /// Original comments when requested.
+    pub comments: Vec<RawComment>,
+    /// Context-sensitive reads.
+    pub requests: Vec<FactRequest>,
 }

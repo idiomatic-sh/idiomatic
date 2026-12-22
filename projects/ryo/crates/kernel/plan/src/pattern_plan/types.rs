@@ -192,6 +192,15 @@ pub enum EmissionPolicy {
     Unconditional,
     /// Run a policy over the projected slot.
     Suppress(PolicyRequest),
+    /// Pack-defined comment grammar.
+    Comments {
+        /// Rule identifier to match in the list.
+        rule: WordText,
+        /// Anchored action and list captures over the comment body.
+        directive: WordText,
+        /// Extract a name from each entry.
+        entry: WordText,
+    },
 }
 
 /// A file-local match followed by candidate publication.

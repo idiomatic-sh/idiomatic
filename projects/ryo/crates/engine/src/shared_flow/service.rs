@@ -1,12 +1,16 @@
 //! Surviving projections drive policy work. Rejected inputs publish nothing.
+use super::concepts::directives::interface::DirectivesServicePort;
 use super::interface::SharedFlowServicePort;
+use super::schema::{
+    DirectiveBatch, FactStorage, FileLocations, GuardEvaluation, SpellingCatalog, WindowMaximum,
+};
 use crate::anchor_match::interface::AnchorMatchServicePort;
 use crate::anchor_match::interface::AnchorSinkServicePort as _;
 use crate::pack_compile::schema::{
     AnchorHit, AnchorProgram, BoundCandidate, CandidateFlow, Capture, CatalogRead, Guard,
 };
 use instrumentation::Instruments;
-use rustc_hash::FxHashMap;
+
 use ryo_language::NameText;
 use ryo_language::SyntaxAcceptance;
 use ryo_language::TokenDemand;
@@ -17,73 +21,55 @@ use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServic
 use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    Compatibility, Disposition, ExpressionKey, FloatPrecision, LiteralKey, SuppressionRequest,
-    SyntaxItem, SyntaxValue,
+    Disposition, FileFacts, SuppressionRequest, SyntaxItem, SyntaxValue,
 };
+
+use crate::anchor_match::schema::{FileCoordinates, GuardTest, SourceLineOffsets};
 use ryo_language::{ByteSpan, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     Comparison, MatchExtent, MatchProperty, MatchValue, PolicyRequest, PolicyScope, Series,
 };
 use ryo_table::table::types::Count;
-use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
-use std::cmp::Ordering;
+
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Maximum of one correlated column and the predicate that consumes it.
-struct WindowMaximum<'a> {
-    /// Aggregate comparison.
-    guard: &'a Guard,
-    /// Empty for an undefined arithmetic result.
-    value: Option<SignedValue>,
+/// Borrowed file contents.
+type SourceBytes = [u8];
+/// Byte index into the borrowed source.
+type SourceIndex = usize;
+/// Original source offsets.
+type Coordinate = u32;
+/// Arithmetic in the signed expression domain.
+type SignedValue = i64;
+
+/// Facts already materialized for this capture tuple.
+type CatalogValues = [(Count, SyntaxProperty, SyntaxValue)];
+
+/// Pending rows paired with the facts materialized before expansion.
+type PendingRow = (AnchorHit, Vec<(Count, SyntaxProperty, SyntaxValue)>);
+/// A row was not expanded into new witnesses.
+type Retained = bool;
+/// Match a contiguous byte range in original coordinates.
+fn segment(source: &SourceBytes, start: Coordinate, end: Coordinate) -> Option<&SourceBytes> {
+    let (Ok(lo), Ok(hi)) = (usize::try_from(start), usize::try_from(end)) else {
+        return None;
+    };
+    source.get(lo..hi)
 }
 
-/// Bytes occupied by fact keys and values.
-type CatalogSize = usize;
-/// Facts depend exclusively on a property and its captured bytes. All returned
-/// spans are relative, so identical spellings can share the provider result.
-#[derive(Default)]
-struct Catalog {
-    /// Owned keys never retain the input file.
-    entries: FxHashMap<SyntaxProperty, FxHashMap<Box<SourceBytes>, SyntaxValue>>,
-    /// Bytes accounted for by the keys and values of this generation.
-    size: CatalogSize,
+/// Store line starts once for all guards and projections of the file.
+fn line_starts<'a>(file: &'a FileLocations<'_>, source: &SourceBytes) -> &'a [SourceIndex] {
+    &file
+        .file
+        .starts
+        .get_or_init(|| SourceLineOffsets::from(source))
+        .0
 }
-
-/// Heap storage owned by the value, with exact-sized slices.
-fn owned_bytes(value: &SyntaxValue) -> CatalogSize {
-    match value {
-        SyntaxValue::Text(text) => text.capacity(),
-        SyntaxValue::Expression(key) => {
-            key.shape.len()
-                + size_of_val(&*key.literals)
-                + key
-                    .literals
-                    .iter()
-                    .map(|literal| match literal {
-                        LiteralKey::Integer(suffix) => suffix.len(),
-                        LiteralKey::Single(_)
-                        | LiteralKey::Double(_)
-                        | LiteralKey::Inferred(..) => 0,
-                    })
-                    .sum::<CatalogSize>()
-        }
-        SyntaxValue::Items(items) => {
-            size_of_val(&**items) + items.iter().map(|item| item.key.len()).sum::<CatalogSize>()
-        }
-        SyntaxValue::FloatOrder { key, precision } => {
-            key.capacity()
-                + match precision {
-                    FloatPrecision::Inferred(single) => single.capacity(),
-                    FloatPrecision::Single | FloatPrecision::Double => 0,
-                }
-        }
-        SyntaxValue::Absent | SyntaxValue::Number(_) => 0,
-    }
-}
-
 /// File-local execution services.
-pub(super) struct SharedFlowService<'a, W, P, A, I> {
+pub(super) struct SharedFlowService<'a, W, P, A, D, I> {
+    /// Comment policy.
+    directives: D,
     /// Registered grammar.
     worker: &'a W,
     /// Pack policy.
@@ -91,18 +77,20 @@ pub(super) struct SharedFlowService<'a, W, P, A, I> {
     /// File-local matcher factory.
     sessions: A,
     /// Relative facts of this grammar worker.
-    catalog: RefCell<Catalog>,
+    catalog: RefCell<SpellingCatalog>,
     /// Caller measurements.
     instruments: I,
 }
-impl<'a, W, P, A, I> SharedFlowService<'a, W, P, A, I>
+impl<'a, W, P, A, D, I> SharedFlowService<'a, W, P, A, D, I>
 where
     I: Instruments,
+    D: DirectivesServicePort,
+    A: AnchorMatchServicePort,
 {
     /// Rotate before insertion. Oversized facts live only for their requesting row.
     fn read(
         &self,
-        cache: &mut Catalog,
+        cache: &mut SpellingCatalog,
         bytes: &SourceBytes,
         property: SyntaxProperty,
     ) -> SyntaxValue
@@ -121,7 +109,7 @@ where
         let size = bytes.len()
             + size_of::<Box<SourceBytes>>()
             + size_of::<SyntaxValue>()
-            + owned_bytes(&value);
+            + FactStorage::from(&value).0;
         if size <= budget {
             if cache.size + size > budget {
                 cache.entries.clear();
@@ -227,12 +215,73 @@ where
             },
         ))
     }
+    /// Read only the columns in this guard. An expanded collection schedules its own rows.
+    fn materialize(
+        &self,
+        guard: &Guard,
+        hit: &AnchorHit,
+        bindings: &[Capture],
+        state: &mut GuardEvaluation<'_, '_>,
+    ) -> Result<Retained, WalkError>
+    where
+        W: SyntaxStreamServicePort,
+    {
+        let GuardEvaluation {
+            flow,
+            source,
+            locations,
+            catalog,
+            pending,
+            values,
+        } = state;
+        let source = *source;
+        for &CatalogRead { slot, property } in &guard.reads {
+            if values
+                .iter()
+                .any(|(index, field, _)| (*index, *field) == (slot, property))
+            {
+                continue;
+            }
+            let capture = bindings.get(usize::from(slot)).ok_or(WalkError::Library)?;
+            let bytes =
+                segment(source.into(), capture.start, capture.end).ok_or(WalkError::Library)?;
+            let fact = if flow.contextual.contains(&CatalogRead { slot, property }) {
+                let span = ByteSpan {
+                    start: capture.start.into(),
+                    end: capture.end.into(),
+                };
+                locations
+                    .answers
+                    .get(&(span, property))
+                    .ok_or(WalkError::Library)?
+                    .clone()
+            } else {
+                self.read(catalog, bytes, property)
+            };
+            if let SyntaxValue::Items(elements) = &fact {
+                expand(pending, hit, *capture, property, elements, values)?;
+                return Ok(false);
+            }
+            values.push((slot, property, fact));
+        }
+        Ok(matches!(
+            guard.condition.left,
+            MatchValue::Maximum(_) | MatchValue::SameSet(..)
+        ) || self.sessions.matches_guard(GuardTest {
+            guard,
+            bindings: &hit.bindings,
+            source: source.into(),
+            file: &locations.file,
+            values,
+            maximum: None,
+        }))
+    }
     /// Expand and filter each correlated row before evaluating grouped predicates.
     fn select(
         &self,
         program: &AnchorProgram,
         source: ByteSlice<'_>,
-        locations: &Locations<'_>,
+        locations: &FileLocations<'_>,
         candidates: Vec<AnchorHit>,
     ) -> Result<Vec<BoundCandidate>, WalkError>
     where
@@ -240,6 +289,7 @@ where
         P: PolicyServicePort,
     {
         let mut published = Vec::new();
+        let mut governed = Vec::new();
         let policy_facts = OnceCell::new();
         let mut publish = |hit: &AnchorHit, flow: &CandidateFlow| -> Result<(), WalkError> {
             if let Some(candidate) = evaluate(flow, hit, locations, source.into()) {
@@ -255,7 +305,11 @@ where
                 {
                     return Ok(());
                 }
-                published.push(candidate);
+                if flow.comment.is_some() && !locations.comments.is_empty() {
+                    governed.push((candidate, hit.rule));
+                } else {
+                    published.push(candidate);
+                }
             }
             Ok(())
         };
@@ -273,40 +327,19 @@ where
                 values.clear();
                 values.extend(items);
                 for guard in &flow.conditions {
-                    for &CatalogRead { slot, property } in &guard.reads {
-                        if values
-                            .iter()
-                            .any(|(index, field, _)| (*index, *field) == (slot, property))
-                        {
-                            continue;
-                        }
-                        let capture = owners
-                            .as_ref()
-                            .unwrap_or(&hit.bindings)
-                            .get(usize::from(slot))
-                            .ok_or(WalkError::Library)?;
-                        let bytes = segment(source.into(), capture.start, capture.end)
-                            .ok_or(WalkError::Library)?;
-                        let fact = self.read(&mut catalog, bytes, property);
-                        if let SyntaxValue::Items(elements) = &fact {
-                            expand(&mut pending, &hit, *capture, property, elements, &values)?;
-                            continue 'candidate;
-                        }
-                        values.push((slot, property, fact));
-                    }
-                    if !matches!(
-                        guard.condition.left,
-                        MatchValue::Maximum(_) | MatchValue::SameSet(..)
-                    ) && holds(
+                    if !self.materialize(
                         guard,
-                        &hit.bindings,
-                        source.into(),
-                        locations,
-                        &values,
-                        None,
-                    )
-                    .is_none()
-                    {
+                        &hit,
+                        owners.as_ref().unwrap_or(&hit.bindings),
+                        &mut GuardEvaluation {
+                            flow,
+                            source,
+                            locations,
+                            catalog: &mut catalog,
+                            pending: &mut pending,
+                            values: &mut values,
+                        },
+                    )? {
                         continue 'candidate;
                     }
                 }
@@ -326,19 +359,28 @@ where
             let maxima = Self::windows(flow, &group, source.into());
             for (hit, facts) in group {
                 if maxima.iter().all(|WindowMaximum { guard, value }| {
-                    holds(
+                    self.sessions.matches_guard(GuardTest {
                         guard,
-                        &hit.bindings,
-                        source.into(),
-                        locations,
-                        &facts,
-                        *value,
-                    )
-                    .is_some()
+                        bindings: &hit.bindings,
+                        source: source.into(),
+                        file: &locations.file,
+                        values: &facts,
+                        maximum: *value,
+                    })
                 }) {
                     publish(&hit, flow)?;
                 }
             }
+        }
+        if !governed.is_empty() {
+            self.directives.apply(DirectiveBatch {
+                program,
+                source: source.into(),
+                starts: line_starts(locations, source.into()),
+                comments: &locations.comments,
+                rows: &mut governed,
+                published: &mut published,
+            })?;
         }
         Ok(published)
     }
@@ -381,8 +423,15 @@ where
             .collect()
     }
     /// Construct one worker.
-    pub(super) fn new(worker: &'a W, policy: &'a P, sessions: A, instruments: I) -> Self {
+    pub(super) fn new(
+        directives: D,
+        worker: &'a W,
+        policy: &'a P,
+        sessions: A,
+        instruments: I,
+    ) -> Self {
         Self {
+            directives,
             worker,
             policy,
             sessions,
@@ -391,12 +440,13 @@ where
         }
     }
 }
-impl<W, P, A, I> SharedFlowServicePort for SharedFlowService<'_, W, P, A, I>
+impl<W, P, A, D, I> SharedFlowServicePort for SharedFlowService<'_, W, P, A, D, I>
 where
     A: AnchorMatchServicePort,
     W: SyntaxStreamServicePort,
     P: PolicyServicePort,
     I: Instruments,
+    D: DirectivesServicePort,
 {
     type Policy = P;
     fn execute(
@@ -405,26 +455,23 @@ where
         file: NameText<'_>,
         source: ByteSlice<'_>,
     ) -> Result<Vec<BoundCandidate>, WalkError> {
-        let mut sink = self.sessions.open(program, source);
+        let coordinates = FileCoordinates::from(file);
+        let mut sink = self.sessions.open(program, source, &coordinates);
         let demand = if program.leaves {
             TokenDemand::WithTokens
         } else {
             TokenDemand::NodesOnly
         };
-        let mut annotations = Vec::new();
+        let mut facts = FileFacts::default();
         let status =
-            W::Session::from((self.worker, &mut sink)).visit(source, demand, &mut annotations)?;
+            W::Session::from((self.worker, &mut sink)).visit(file, source, demand, &mut facts)?;
         match status {
             SyntaxAcceptance::Rejected => return Err(WalkError::Rejected),
             SyntaxAcceptance::Undetermined => return Err(WalkError::Library),
             SyntaxAcceptance::Accepted => {}
         }
         let mut candidates = sink.finish()?;
-        let locations = Locations {
-            annotations,
-            file,
-            starts: OnceCell::new(),
-        };
+        let locations = FileLocations::try_from((coordinates, facts))?;
         // Guards over borrowed bytes and coordinates run before allocating a fact cache.
         candidates.retain(|hit| {
             program.flows.get(hit.rule).is_none_or(|flow| {
@@ -449,8 +496,6 @@ where
                             .all(|(left_byte, right_byte)| left_byte == right_byte);
                     }
                     true
-                }) && flow.early.iter().all(|guard| {
-                    holds(guard, &hit.bindings, source.into(), &locations, &[], None).is_some()
                 })
             })
         });
@@ -465,249 +510,11 @@ where
     }
 }
 
-/// Borrowed file contents.
-type SourceBytes = [u8];
-/// Original source offsets.
-type Coordinate = u32;
-/// Arithmetic in the signed expression domain.
-type SignedValue = i64;
-
-/// Canonical ordered bytes.
-type OrderKey = str;
-/// Borrowed scalar values never enter a symbol dictionary.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-enum Value<'a> {
-    /// Byte slice in the rule or source.
-    Bytes(Cow<'a, SourceBytes>),
-    /// Coordinate or arithmetic result.
-    Number(SignedValue),
-    /// Contextual expression comparison.
-    Expression(&'a ExpressionKey),
-    /// Compare inferred floating literals at the precision of their peer.
-    Float(&'a OrderKey, &'a FloatPrecision),
-}
-
-/// Match a contiguous byte range in original coordinates.
-fn segment(source: &SourceBytes, start: Coordinate, end: Coordinate) -> Option<&SourceBytes> {
-    let (Ok(lo), Ok(hi)) = (usize::try_from(start), usize::try_from(end)) else {
-        return None;
-    };
-    source.get(lo..hi)
-}
-
-/// Values already requested on one binding tuple.
-type CatalogValues = [(Count, SyntaxProperty, SyntaxValue)];
-
-/// Byte index into the borrowed source.
-type SourceIndex = usize;
-
-/// Line starts are indexed at most once on the first coordinate read.
-struct Locations<'a> {
-    /// Scopes recorded during the grammar visit.
-    annotations: Vec<ScopedAnnotation>,
-    /// Repository-relative path.
-    file: NameText<'a>,
-    /// Start offset of each line including the first.
-    starts: OnceCell<Vec<SourceIndex>>,
-}
-
-/// Store line starts once for all guards and projections of the file.
-fn line_starts<'a>(file: &'a Locations<'_>, source: &SourceBytes) -> &'a [SourceIndex] {
-    file.starts.get_or_init(|| {
-        std::iter::once(0)
-            .chain(
-                source
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, byte)| (*byte == b'\n').then_some(index + 1)),
-            )
-            .collect()
-    })
-}
-/// Read source locations only when needed by a candidate.
-fn property<'a>(
-    slot: Capture,
-    field: MatchProperty,
-    source: &'a SourceBytes,
-    file: &Locations<'a>,
-    values: &'a CatalogValues,
-) -> Option<Value<'a>> {
-    let number = match field {
-        MatchProperty::File => return Some(Value::Bytes(file.file.0.as_bytes().into())),
-        MatchProperty::Text => {
-            return Some(Value::Bytes(segment(source, slot.start, slot.end)?.into()));
-        }
-        MatchProperty::Fact(fact) => {
-            let (_, _, value) = values
-                .iter()
-                .find(|(index, property, _)| *index == slot.slot && *property == fact)?;
-            return match value {
-                SyntaxValue::Absent | SyntaxValue::Items(_) => None,
-                SyntaxValue::Number(value) => Some(Value::Number((*value).into())),
-                SyntaxValue::FloatOrder { key, precision } => Some(Value::Float(key, precision)),
-                SyntaxValue::Expression(key) => Some(Value::Expression(key)),
-                SyntaxValue::Text(text) => Some(Value::Bytes(text.as_bytes().into())),
-            };
-        }
-        MatchProperty::Start => i64::from(slot.start),
-        MatchProperty::End => i64::from(slot.end),
-        MatchProperty::Line | MatchProperty::EndLine | MatchProperty::Column => {
-            let position = if field == MatchProperty::EndLine {
-                slot.end.saturating_sub(1).max(slot.start)
-            } else {
-                slot.start
-            };
-            let Ok(offset) = usize::try_from(position) else {
-                return None;
-            };
-            if offset > source.len() {
-                return None;
-            }
-            let starts = line_starts(file, source);
-            let line = starts.partition_point(|start| *start <= offset);
-            let value = if field == MatchProperty::Column {
-                offset - *starts.get(line.checked_sub(1)?)? + 1
-            } else {
-                line
-            };
-            let Ok(number) = i64::try_from(value) else {
-                return None;
-            };
-            number
-        }
-    };
-    Some(Value::Number(number))
-}
-
-/// Undefined operations cannot satisfy a predicate, including inequality.
-fn scalar<'lhs>(
-    expr: &'lhs MatchValue,
-    bindings: &[Capture],
-    source: &'lhs SourceBytes,
-    file: &Locations<'lhs>,
-    values: &'lhs CatalogValues,
-    maximum: Option<SignedValue>,
-) -> Option<Value<'lhs>> {
-    let read = |index: Count| bindings.get(usize::from(index));
-    match expr {
-        MatchValue::Bytes(text) => Some(Value::Bytes(text.as_ref().as_bytes().into())),
-        MatchValue::Number(value) => Some(Value::Number(i64::from(*value))),
-        MatchValue::Read(index, field) => property(*read(*index)?, *field, source, file, values),
-        MatchValue::Between(lhs, rhs) => Some(Value::Bytes(
-            segment(source, read(*lhs)?.end, read(*rhs)?.start)?.into(),
-        )),
-        MatchValue::Maximum(_) | MatchValue::SameSet(..) => Some(Value::Number(maximum?)),
-        MatchValue::BitLength(input, base) => {
-            let Value::Bytes(digits) = scalar(input, bindings, source, file, values, maximum)?
-            else {
-                return None;
-            };
-            let Value::Number(base) = scalar(base, bindings, source, file, values, maximum)? else {
-                return None;
-            };
-            let Ok(base) = u32::try_from(base) else {
-                return None;
-            };
-            if !(2..=36).contains(&base) {
-                return None;
-            }
-            let Ok(text) = std::str::from_utf8(&digits) else {
-                return None;
-            };
-            let Ok(value) = u128::from_str_radix(&text.replace('_', Default::default()), base)
-            else {
-                return None;
-            };
-            Some(Value::Number(i64::from(value.bit_width())))
-        }
-        MatchValue::StripSuffix(input, prefix) | MatchValue::StripPrefix(input, prefix) => {
-            let Value::Bytes(text) = scalar(input, bindings, source, file, values, maximum)? else {
-                return None;
-            };
-            let bytes = prefix.as_ref().as_bytes();
-            Some(Value::Bytes(match text {
-                Cow::Borrowed(text) => if matches!(expr, MatchValue::StripPrefix(..)) {
-                    text.strip_prefix(bytes)?
-                } else {
-                    text.strip_suffix(bytes)?
-                }
-                .into(),
-                Cow::Owned(text) => if matches!(expr, MatchValue::StripPrefix(..)) {
-                    text.strip_prefix(bytes)?
-                } else {
-                    text.strip_suffix(bytes)?
-                }
-                .to_vec()
-                .into(),
-            }))
-        }
-        MatchValue::Add(left, right) | MatchValue::Subtract(left, right) => {
-            let Value::Number(lhs) = scalar(left, bindings, source, file, values, maximum)? else {
-                return None;
-            };
-            let Value::Number(rhs) = scalar(right, bindings, source, file, values, maximum)? else {
-                return None;
-            };
-            Some(Value::Number(if matches!(expr, MatchValue::Add(..)) {
-                lhs.checked_add(rhs)?
-            } else {
-                lhs.checked_sub(rhs)?
-            }))
-        }
-    }
-}
-
-/// Evaluate an already type-checked comparison.
-fn holds(
-    guard: &Guard,
-    bindings: &[Capture],
-    source: &SourceBytes,
-    file: &Locations<'_>,
-    values: &CatalogValues,
-    maximum: Option<SignedValue>,
-) -> Option<()> {
-    let test = &guard.condition;
-    let left = scalar(&test.left, bindings, source, file, values, maximum)?;
-    let right = scalar(&test.right, bindings, source, file, values, maximum)?;
-    let order = match (&left, &right) {
-        (Value::Expression(lhs), Value::Expression(rhs))
-            if Compatibility::from((*lhs, *rhs)) == Compatibility::Compatible =>
-        {
-            Ordering::Equal
-        }
-        (
-            Value::Float(_, FloatPrecision::Inferred(single)),
-            Value::Float(rhs, FloatPrecision::Single),
-        ) => single.as_str().cmp(rhs),
-        (
-            Value::Float(lhs, FloatPrecision::Single),
-            Value::Float(_, FloatPrecision::Inferred(single)),
-        ) => (*lhs).cmp(single.as_str()),
-        (Value::Float(lhs, _), Value::Float(rhs, _)) => lhs.cmp(rhs),
-        _ => left.cmp(&right),
-    };
-    match test.comparison {
-        Comparison::Equal => order == Ordering::Equal,
-        Comparison::Unequal => order != Ordering::Equal,
-        Comparison::Less => order == Ordering::Less,
-        Comparison::Greater => order == Ordering::Greater,
-        Comparison::AtMost => order != Ordering::Greater,
-        Comparison::AtLeast => order != Ordering::Less,
-        Comparison::Matches | Comparison::Excludes => {
-            let Value::Bytes(bytes) = left else {
-                return None;
-            };
-            guard.pattern.as_ref()?.is_match(&bytes) == (test.comparison == Comparison::Matches)
-        }
-    }
-    .then_some(())
-}
-
 /// Resolve the output interval only for surviving, ordered bindings.
 fn evaluate(
     flow: &CandidateFlow,
     hit: &AnchorHit,
-    file: &Locations<'_>,
+    file: &FileLocations<'_>,
     source: &SourceBytes,
 ) -> Option<BoundCandidate> {
     let first = hit.bindings.first()?;
@@ -759,9 +566,6 @@ fn evaluate(
         end,
     })
 }
-
-/// Pending rows paired with the facts materialized before expansion.
-type PendingRow = (AnchorHit, Vec<(Count, SyntaxProperty, SyntaxValue)>);
 
 /// Expand a collection inside its own binding. Coordinates remain relative
 /// to the original file, and sibling bindings keep their identities.

@@ -98,6 +98,12 @@ fn regex_requires_a_lexical_binding_after_reference_expansion() {
         r#"match n: fn where n.decoration_arguments matches "foo"; emit n;"#,
         "match n: fn { op: token plus } where n.op = minus; emit n;",
         r#"match n: fn where n.text matches "foo"; emit n;"#,
+        r#"match n: fn { op: token plus } where n.text excludes "foo"; emit n;"#,
+        r#"match n: fn where n.pattern_status matches "foo"; emit n;"#,
+        r#"match n: fn where n.pattern_class matches "foo"; emit n;"#,
+        "match n: fn where n.file matches 1; emit n;",
+        "match n: fn where n.pattern_flags excludes 1; emit n;",
+        "match n: fn where n.pattern_character matches 1; emit n;",
     ] {
         assert!(
             matches!(lower(source.into()), Err(PatternFault::Element)),
@@ -108,6 +114,9 @@ fn regex_requires_a_lexical_binding_after_reference_expansion() {
         r#"match n: fn where n.text = "foo"; emit n;"#,
         r#"match n: token ident where n.capture = "(foo)"; emit n;"#,
         r#"match n: fn where n.string_decoded matches "foo"; emit n;"#,
+        r#"match n: fn where n.file matches "^src/"; emit n;"#,
+        r#"match n: fn where n.pattern_flags excludes "i"; emit n;"#,
+        r#"match n: fn where n.pattern_character matches "[a-z]"; emit n;"#,
     ] {
         let _plan = lower(source.into()).expect("allowed text predicate");
     }

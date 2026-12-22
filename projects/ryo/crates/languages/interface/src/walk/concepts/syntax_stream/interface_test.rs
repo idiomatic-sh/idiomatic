@@ -1,12 +1,14 @@
 //! A worker borrows one output for multiple independent grammar visits.
 use super::interface::SyntaxStreamServicePort;
 use super::schema::SyntaxValue;
+use crate::NameText;
 use crate::SyntaxProperty;
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
-use crate::walk::concepts::syntax_stream::schema::ScopedAnnotation;
+use crate::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest, FileFacts};
+
 use crate::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use crate::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode};
 use crate::{KindBits, SyntaxAcceptance, TokenDemand};
@@ -28,6 +30,9 @@ impl SyntaxStreamServicePort for DocumentGrammar {
         }
         SyntaxValue::Absent
     }
+    fn contextual(&self) -> &'static [SyntaxProperty] {
+        &[]
+    }
     fn grammar(&self) -> WalkVocabulary {
         WalkVocabulary {
             node_kinds: 20_usize.into(),
@@ -43,9 +48,10 @@ impl<'a, Sink> From<(&'a DocumentGrammar, &'a mut Sink)> for DocumentSession<'a,
 impl<Sink: SyntaxVisitServicePort> SyntaxSessionServicePort for DocumentSession<'_, Sink> {
     fn visit(
         &mut self,
+        _file: NameText<'_>,
         source: ByteSlice<'_>,
         _demand: TokenDemand,
-        _annotations: &mut Vec<ScopedAnnotation>,
+        facts: &mut FileFacts,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let end =
             u32::try_from(<&[u8]>::from(source).len()).map_err(|_error| WalkError::Library)?;
@@ -63,6 +69,11 @@ impl<Sink: SyntaxVisitServicePort> SyntaxSessionServicePort for DocumentSession<
             start: 0,
         });
         self.1.leave(end);
+        assert_eq!(
+            self.1.requests(&mut facts.requests)?,
+            CommentDemand::Dormant
+        );
+        assert!(facts.requests.is_empty());
         Ok(SyntaxAcceptance::Accepted)
     }
 }
@@ -70,6 +81,9 @@ impl<Sink: SyntaxVisitServicePort> SyntaxSessionServicePort for DocumentSession<
 #[derive(Default)]
 struct Documents(Vec<u32>);
 impl SyntaxVisitServicePort for Documents {
+    fn requests(&mut self, _output: &mut Vec<FactRequest>) -> Result<CommentDemand, WalkError> {
+        Ok(CommentDemand::Dormant)
+    }
     fn wants_children(&self, _kind: KindBits) -> bool {
         false
     }
@@ -113,9 +127,10 @@ fn bound_worker_preserves_the_borrow_and_restarts_offsets() {
         for text in ["", "λ", "abc"] {
             assert_eq!(
                 session.visit(
+                    "sample".into(),
                     text.as_bytes().into(),
                     TokenDemand::NodesOnly,
-                    &mut Vec::new()
+                    &mut FileFacts::default()
                 ),
                 Ok(SyntaxAcceptance::Accepted)
             );
