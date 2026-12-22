@@ -81,28 +81,13 @@ fn command_with_version(label: &'static str) -> clap::Command {
     )
 }
 
-/// The stack each command runs on: Windows gives the main thread only 1 MiB, which inline ryo evaluation
-/// during `scaffold` or single-worker runs overflows in unoptimized builds. Only touched pages use memory.
-const COMMAND_STACK_BYTES: usize = 64 * 1024 * 1024;
-
 /// Parses the command line and runs the command it names, from `start` with `build`; a panic is reported as an internal
 /// error and ends as one.
 pub fn run(start: &str, build: &str) -> std::process::ExitCode {
     report_panics();
-    let outcome = std::thread::scope(|scope| {
-        let spawned = std::thread::Builder::new()
-            .stack_size(COMMAND_STACK_BYTES)
-            .spawn_scoped(scope, || {
-                run_from(std::env::args_os().collect(), start, build)
-            });
-        match spawned {
-            Ok(handle) => match handle.join() {
-                Ok(outcome) => outcome,
-                Err(_panic) => crate::outcome::Outcome::Error,
-            },
-            Err(_spawn) => crate::outcome::Outcome::Error,
-        }
-    });
+    let outcome =
+        std::panic::catch_unwind(|| run_from(std::env::args_os().collect(), start, build))
+            .unwrap_or(crate::outcome::Outcome::Error);
     crate::output::progress::settle();
     std::process::ExitCode::from(outcome)
 }
