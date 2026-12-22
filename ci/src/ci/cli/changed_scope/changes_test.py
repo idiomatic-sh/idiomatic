@@ -42,7 +42,7 @@ def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) ->
         "cross_os=[]",
         "coverage=[]",
         "perf_products=[]",
-        'skips=["check-lint","check-architecture","check-cross-os","check-cross-os-macos","check-coverage","check-gates","check-tests","check-msrv","crate","check-perf"]',
+        'skips=["check-lint","check-architecture","check-cross-os","check-coverage","check-gates","check-tests","check-msrv","crate","check-perf"]',
     ]
 
 
@@ -69,8 +69,8 @@ def test_a_ryo_only_pull_request_selects_only_affected_ryo_crates(capsys, monkey
     printed, said = capsys.readouterr()
     assert said == ""
     rows = (
-        '[{"product":"ryo","groups":"crate/engine","package":"idiomatic-sh-ryo-engine","macos_groups":"cross-os","first":true,"macos_writer":true},'
-        '{"product":"ryo","groups":"crate/sdk","package":"idiomatic-sh-ryo-sdk","macos_groups":"cross-os","first":false,"macos_writer":false}]'
+        '[{"product":"ryo","groups":"crate/engine","package":"idiomatic-sh-ryo-engine","first":true},'
+        '{"product":"ryo","groups":"crate/sdk","package":"idiomatic-sh-ryo-sdk","first":false}]'
     )
     assert printed.splitlines() == [
         'products=["ryo"]',
@@ -93,8 +93,8 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     assert run(["--event=workflow_dispatch", "--product=tastemaker"], job()) == 0
     rows = (
-        '[{"product":"tastemaker","groups":"crate/core","package":"idiomatic-sh-tastemaker-core","macos_groups":"cross-os","first":true,"macos_writer":true},'
-        '{"product":"tastemaker","groups":"crate/cli","package":"idiomatic-sh-tastemaker","macos_groups":"cross-os","first":false,"macos_writer":false}]'
+        '[{"product":"tastemaker","groups":"crate/core","package":"idiomatic-sh-tastemaker-core","first":true},'
+        '{"product":"tastemaker","groups":"crate/cli","package":"idiomatic-sh-tastemaker","first":false}]'
     )
     assert output.read_text().splitlines() == [
         "before=1",

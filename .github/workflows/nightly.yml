@@ -1,4 +1,4 @@
-# The groups planner selects slow suites, including product opt-ins for model-check and fuzz.
+# The groups planner selects Linux suites and all macOS crates for the requested products.
 name: nightly
 on:
   schedule:
@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       rows: ${{ steps.groups.outputs.rows }}
+      macos: ${{ steps.groups.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,6 +55,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
+        if: runner.os == 'Linux'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         if: matrix.profile == 'full'
         with:
@@ -141,3 +143,75 @@ jobs:
             target/benchmark/
           if-no-files-found: ignore
           retention-days: 7
+  cross-os:
+    name: nightly (${{ matrix.package }}, macos-26)
+    needs: groups
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include: ${{ fromJSON(needs.groups.outputs.macos) }}
+    runs-on: macos-26
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: matrix.product == 'tastemaker' && matrix.crate == 'cli'
+        with:
+          node-version: "24.22.2"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: matrix.product == 'tastemaker' && matrix.crate == 'cli'
+        with:
+          go-version: "1.26.5"
+          cache: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12.16"
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.13.8"
+          enable-cache: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          RUSTC_WRAPPER: ""  # Cargo metadata runs before the tool installer.
+        with:
+          cache-bin: false
+          cache-workspace-crates: true
+          shared-key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}
+          add-job-id-key: false
+          save-if: ${{ matrix.first }}
+          workspaces: projects/${{ matrix.product }} -> ../../target
+      - id: cargo_bin_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-cross-${{ matrix.product }}-${{ contains(matrix.groups, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - run: uv run --script tools/install.py --profile pr-cross --no-build
+        env:
+          API: ${{ contains(matrix.groups, ',api') }}
+          GH_TOKEN: ${{ github.token }}
+      - if: matrix.writer && steps.cargo_bin_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: cargo-bin-pr-cross-${{ matrix.product }}-${{ contains(matrix.groups, ',api') }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: require('./.github/scripts/sccache-gha.js')
+      - env:
+          PRODUCT: ${{ matrix.product }}
+          CI_PACKAGES: ${{ matrix.package }}
+          CHECK_GROUPS: ${{ matrix.groups }}
+        run: uv run --project ci --locked ci acceptance_test suite --hosted --timings --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"

@@ -110,28 +110,20 @@ class Service:
         )
 
     def crate_rows(self, crates: tuple[CrateTarget, ...]) -> list[dict[str, str | bool]]:
-        """All crate matrices use the same rows. Choose one cache writer per product and macOS tool profile."""
+        """Choose one cache writer per product for each crate matrix."""
         products = {item.product for item in crates}
         packages = {product: dict(self.manifest.crates(product)) for product in products}
-        api = {product: self.groups.api_package(product) for product in products}
         seen_products = set()
-        seen_profiles = set()
         rows = []
         for item in crates:
-            package = packages[item.product][item.crate]
-            macos = "cross-os,api" if package == api[item.product] else "cross-os"
-            profile = (item.product, macos)
             rows.append(
                 {
                     **item.shard(),
-                    "package": package,
-                    "macos_groups": macos,
+                    "package": packages[item.product][item.crate],
                     "first": item.product not in seen_products,
-                    "macos_writer": profile not in seen_profiles,
                 }
             )
             seen_products.add(item.product)
-            seen_profiles.add(profile)
         return rows
 
     def msrv_rows(self, plan: Plan) -> list[dict[str, str]]:

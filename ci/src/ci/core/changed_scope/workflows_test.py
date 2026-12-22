@@ -59,7 +59,6 @@ SUITE_FEATURES = {
     "check-lint": "lint_architecture",
     "check-architecture": "lint_architecture",
     "check-cross-os": "acceptance_test",
-    "check-cross-os-macos": "acceptance_test",
     "check-coverage": "coverage",
     "check-gates": "lint_code",
     "check-tests": "unit_test",
@@ -770,7 +769,7 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
         }
     ]
     # Fetch full history for merge-base comparisons.
-    for diffing in ("changes", "pull-request", "root", "check-cross-os", "check-cross-os-macos", "crate", "check-perf"):
+    for diffing in ("changes", "pull-request", "root", "check-cross-os", "crate", "check-perf"):
         checkout = next(step for step in jobs[diffing]["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         assert checkout.get("with", {}).get("fetch-depth") == 0, diffing
     # No raw `${{ github.base_ref }}`, `${{ inputs.product }}`, `${{ matrix.product }}`, or `${{ matrix.crate }}` interpolation inside any `run:` step of check.yml.
@@ -879,7 +878,7 @@ def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
     on = workflow["on" if "on" in workflow else True]
     assert on["schedule"] == [{"cron": "0 3 * * *"}]
     assert "workflow_dispatch" in on
-    assert list(workflow["jobs"]) == ["groups", "check"]
+    assert list(workflow["jobs"]) == ["groups", "check", "cross-os"]
     (planner,) = [step for step in workflow["jobs"]["groups"]["steps"] if "run" in step]
     assert planner["run"] == 'uv run --project ci --locked ci changed_scope suites --product="$INPUT_PRODUCT"'
     assert planner["env"] == {"INPUT_PRODUCT": "${{ inputs.product }}"}
@@ -933,6 +932,58 @@ def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
             "run": NIGHTLY_CHECK,
         }
     ]
+
+
+def test_nightly_checks_every_selected_crate_on_macos() -> None:
+    jobs = yaml.safe_load(read(DIRECTORY / "nightly.yml"))["jobs"]
+    assert jobs["groups"]["outputs"]["macos"] == "${{ steps.groups.outputs.macos }}"
+    job = jobs["cross-os"]
+    assert job["needs"] == "groups"
+    assert job["runs-on"] == "macos-26"
+    assert job["strategy"] == {
+        "fail-fast": False,
+        "max-parallel": 5,
+        "matrix": {"include": "${{ fromJSON(needs.groups.outputs.macos) }}"},
+    }
+    assert job["defaults"]["run"]["shell"] == "bash"
+    steps = job["steps"]
+    assert steps[0]["with"]["fetch-depth"] == 0
+    (mold,) = [step for step in jobs["check"]["steps"] if "setup-mold" in step.get("uses", "")]
+    assert mold["if"] == "runner.os == 'Linux'"
+    assert not any("setup-mold" in step.get("uses", "") for step in steps)
+    for action in ("actions/setup-node@", "actions/setup-go@"):
+        setup = next(step for step in steps if step.get("uses", "").startswith(action))
+        assert setup["if"] == "matrix.product == 'tastemaker' && matrix.crate == 'cli'"
+    (cache,) = [step["with"] for step in steps if step.get("uses", "").startswith("Swatinem/rust-cache@")]
+    assert cache["save-if"] == "${{ matrix.first }}"
+    assert cache["shared-key"] == "${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}"
+    assert cache["workspaces"] == "projects/${{ matrix.product }} -> ../../target"
+    install = next(step for step in steps if "tools/install.py" in step.get("run", ""))
+    assert install["run"] == "uv run --script tools/install.py --profile pr-cross --no-build"
+    assert install["env"]["API"] == "${{ contains(matrix.groups, ',api') }}"
+    restore, save = [step for step in steps if step.get("uses", "").startswith("actions/cache/")]
+    assert restore["id"] == "cargo_bin_cache"
+    assert restore["with"] == save["with"]
+    assert all(
+        field in save["with"]["key"] for field in ("matrix.product", install["env"]["API"], "runner.os", "runner.arch")
+    )
+    assert save["if"] == "matrix.writer && steps.cargo_bin_cache.outputs.cache-hit != 'true'"
+    assert steps[-1] == {
+        "env": {
+            "PRODUCT": "${{ matrix.product }}",
+            "CI_PACKAGES": "${{ matrix.package }}",
+            "CHECK_GROUPS": "${{ matrix.groups }}",
+        },
+        "run": 'uv run --project ci --locked ci acceptance_test suite --hosted --timings --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"',
+    }
+    planner = groups_composition.build_suites()
+    for product in PRODUCTS:
+        rows = planner.cross_os_rows(product)
+        assert [(row["crate"], row["package"]) for row in rows] == list(manifest_factory.new(ROOT).crates(product))
+        api = suites_factory.new(ROOT).api_package(product)
+        assert [row["groups"] for row in rows] == [
+            "cross-os,api" if row["package"] == api else "cross-os" for row in rows
+        ]
 
 
 def test_nightly_verification_caches_and_crash_upload_are_scoped() -> None:
@@ -1194,7 +1245,6 @@ def test_shared_tastemaker_definitions_lint_and_check_architecture_across_produc
     assert selection.release_test_rows(plan) == selection.workspace_rows(plan) == []
     assert changes_composition.matrix().jobs(plan.skips) == (
         "check-cross-os",
-        "check-cross-os-macos",
         "check-coverage",
         "check-gates",
         "check-tests",
@@ -1259,15 +1309,12 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
         "fail-fast": False,
         "matrix": {"crate": cross_os, "runner": ["ubuntu-26.04-arm", "windows-2025"]},
     }
-    macos = jobs["check-cross-os-macos"]
-    assert macos["runs-on"] == "macos-26"
-    assert macos["strategy"] == {"fail-fast": False, "max-parallel": 5, "matrix": {"crate": cross_os}}
-    for job, groups in ((cross, "cross-os"), (macos, "${{ matrix.crate.macos_groups }}")):
-        assert job["steps"][-1]["env"] == {
-            "PRODUCT": "${{ matrix.crate.product }}",
-            "CI_PACKAGES": "${{ matrix.crate.package }}",
-            "CHECK_GROUPS": groups,
-        }
+    assert "macos-26" not in read(DIRECTORY / "check.yml")
+    assert cross["steps"][-1]["env"] == {
+        "PRODUCT": "${{ matrix.crate.product }}",
+        "CI_PACKAGES": "${{ matrix.crate.package }}",
+        "CHECK_GROUPS": "cross-os",
+    }
     selection = changes_composition.build_changes()
     for product in ("ryo", "tastemaker", "asymptote"):
         plan = selection.run(ChangesRequest("workflow_dispatch", product))
@@ -1275,9 +1322,7 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
         assert [(row["groups"], row["package"]) for row in rows] == [
             (f"crate/{short}", package) for short, package in manifest_factory.new(ROOT).crates(product)
         ]
-        for row in rows:
-            api = row["package"] == suites_factory.new(ROOT).api_package(product)
-            assert row["macos_groups"] == ("cross-os,api" if api else "cross-os")
+        assert all(set(row) == {"product", "groups", "package", "first"} for row in rows)
 
 
 def test_manual_release_tags_verified_main_and_publishes_only_from_tags() -> None:
@@ -1330,16 +1375,12 @@ def test_manual_release_tags_verified_main_and_publishes_only_from_tags() -> Non
 def test_cached_merge_checks_select_their_profiles_and_groups() -> None:
     jobs = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]
     cross = jobs["check-cross-os"]
-    macos = jobs["check-cross-os-macos"]
-    install = next(step for step in macos["steps"] if "tools/install.py" in step.get("run", ""))
-    assert install["env"]["API"] == "${{ contains(matrix.crate.macos_groups, ',api') }}"
     assert all("API" not in step.get("env", {}) for step in cross["steps"])
     assert cross["runs-on"] == "${{ matrix.runner }}"
-    assert cross["defaults"]["run"]["shell"] == macos["defaults"]["run"]["shell"] == "bash"
+    assert cross["defaults"]["run"]["shell"] == "bash"
     assert jobs["check-gates"]["steps"][-1]["env"]["CHECK_GROUPS"] == "${{ matrix.suite }}"
     for name, profile, groups, key in [
         ("check-cross-os", "pr-cross", '"$CHECK_GROUPS"', ""),
-        ("check-cross-os-macos", "pr-cross", '"$CHECK_GROUPS"', ""),
         ("check-gates", "pr-gates", '"$CHECK_GROUPS"', "gates-${{ matrix.suite }}-"),
         ("check-tests", "pr-tests", '"$CHECK_GROUPS"', "tests-${{ matrix.suite }}-"),
         ("check-coverage", "pr-coverage", "coverage", "llvm-cov-"),
@@ -1348,19 +1389,18 @@ def test_cached_merge_checks_select_their_profiles_and_groups() -> None:
         ("check-perf", "pr-perf", None, "perf-"),
     ]:
         job = jobs[name]
-        if job not in (cross, macos):
+        if job is not cross:
             assert job["runs-on"] == "ubuntu-26.04"
         steps = job["steps"]
         product = (
             "${{ matrix.workspace.product }}" if "workspace" in job["strategy"]["matrix"] else "${{ matrix.product }}"
         )
-        if job in (cross, macos):
+        if job is cross:
             product = "${{ matrix.crate.product }}"
         assert steps[-1]["env"]["PRODUCT"] == product
         scoped = [step for step in steps if "CI_PACKAGES" in step.get("env", {})]
         scopes = {
             "check-cross-os": "${{ matrix.crate.package }}",
-            "check-cross-os-macos": "${{ matrix.crate.package }}",
             "check-gates": "${{ matrix.workspace.packages }}",
             "check-coverage": "${{ matrix.package }}",
             "crate": "${{ matrix.package }}",
@@ -1384,7 +1424,6 @@ def test_cached_merge_checks_select_their_profiles_and_groups() -> None:
         )
         writers = {
             "check-cross-os": "${{ matrix.crate.first }}",
-            "check-cross-os-macos": "${{ matrix.crate.first }}",
             "crate": "${{ matrix.first }}",
             "check-coverage": "${{ matrix.first }}",
         }
@@ -2056,14 +2095,9 @@ def test_check_caches_have_one_writer_per_key_and_no_automatic_uv_saves():
                 continue
             key = step["with"]["key"]
             assert "cache-hit" in step["if"]
-            if name in {"check-cross-os", "check-cross-os-macos"}:
-                writer = "first"
-                if name == "check-cross-os-macos":
-                    install = next(s for s in job["steps"] if "tools/install.py" in s.get("run", ""))
-                    assert install["env"]["API"] in key
-                    writer = "macos_writer"
+            if name == "check-cross-os":
                 assert all(field in key for field in ("matrix.crate.product", "runner.os", "runner.arch"))
-                assert step["if"] == f"matrix.crate.{writer} && steps.cargo_bin_cache.outputs.cache-hit != 'true'"
+                assert step["if"] == "matrix.crate.first && steps.cargo_bin_cache.outputs.cache-hit != 'true'"
             elif name in {"crate", "check-coverage", "check-gates", "check-tests"}:
                 assert step["if"] == "strategy.job-index == 0 && steps.cargo_bin_cache.outputs.cache-hit != 'true'"
             elif "strategy" in job:

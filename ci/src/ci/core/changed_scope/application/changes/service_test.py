@@ -344,7 +344,7 @@ def test_harness_exercises_one_crate_per_product_without_workspace_checks(path):
     assert plan.crates == CANARIES
     assert plan.skips == ("coverage", "gates", "tests", "msrv", "performance")
     assert selection.workspace_rows(plan) == selection.release_test_rows(plan) == []
-    assert all(row["first"] and row["macos_writer"] for row in selection.crate_rows(plan.crates))
+    assert all(row["first"] for row in selection.crate_rows(plan.crates))
 
 
 def test_a_missing_canary_fails_closed():
@@ -387,18 +387,13 @@ def test_canary_overlap_and_readers_keep_each_crate_once():
     assert len(set(plan.crates)) == len(plan.crates) == 6
 
 
-def test_only_an_api_package_adds_the_macos_group():
+def test_workspace_changes_include_all_release_suites():
     selection = job("projects/ryo/Cargo.toml")
     selection = replace(
         selection,
-        groups=FakeGroups({"ryo": {"python-release", "memory"}}, api_packages={"ryo": "idiomatic-sh-ryo-engine"}),
+        groups=FakeGroups({"ryo": {"python-release", "memory"}}),
     )
     plan = selection.execute(Request("pull_request", ""))
-    assert [row["macos_groups"] for row in selection.crate_rows(plan.crates)] == [
-        "cross-os",
-        "cross-os,api",
-        "cross-os",
-    ]
     assert selection.workspace_rows(plan) == [
         {
             "product": "ryo",
@@ -433,26 +428,13 @@ def test_memory_is_deduplicated_only_within_the_owning_product():
     ]
 
 
-@pytest.mark.parametrize(
-    ("api", "macos"),
-    [
-        ("idiomatic-sh-ryo-sdk", "cross-os,api"),
-        ("idiomatic-sh-ryo-engine", "cross-os,api"),
-        ("idiomatic-sh-ryo-table", "cross-os"),
-    ],
-)
-def test_macos_api_follows_the_reverse_dependency_closure(api, macos):
+def test_workspace_and_crate_rows_follow_the_reverse_dependency_closure():
     selection = job("projects/ryo/crates/engine/src/lib.rs")
-    selection = replace(selection, groups=FakeGroups({"ryo": set()}, api_packages={"ryo": api}))
     (row,) = selection.workspace_rows(selection.execute(Request("pull_request", "")))
     assert row["packages"] == "idiomatic-sh-ryo-engine,idiomatic-sh-ryo-sdk"
     rows = selection.crate_rows(selection.execute(Request("pull_request", "")).crates)
     assert [item["package"] for item in rows] == row["packages"].split(",")
     assert [item["first"] for item in rows] == [True, False]
-    assert [item["macos_writer"] for item in rows] == [True, macos == "cross-os,api"]
-    assert [item["package"] for item in rows if item["macos_groups"] == "cross-os,api"] == (
-        [api] if macos == "cross-os,api" else []
-    )
 
 
 @pytest.mark.parametrize(

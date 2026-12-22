@@ -726,7 +726,7 @@ def required_binaries(tool: dict) -> set[str]:
 def check_selections(planner, name, product, profile, groups, job):
     if name == "check-cross-os":
         return [(profile, "cross-os")]
-    if name == "check-cross-os-macos":
+    if name == "cross-os":
         # Exercise the API-enabled macOS row even before a workspace opts in.
         return [(profile, "cross-os"), (profile + "-api", "cross-os,api")]
     if name == "check-perf":
@@ -762,6 +762,7 @@ def provided_binaries(profile: str) -> set[str]:
 
 def test_check_profiles_provide_every_binary_in_their_asymptote_groups() -> None:
     jobs = yaml.safe_load((ROOT / ".github/workflows/check.yml").read_text())["jobs"]
+    jobs["cross-os"] = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]["cross-os"]
     planner = composition.build_changes()
     for name, job in jobs.items():
         checks = [step["run"] for step in job["steps"] if " suite --hosted" in step.get("run", "")]

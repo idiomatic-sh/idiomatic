@@ -3,15 +3,15 @@ from ...interface import MatrixOutboundPort
 from ...types import Rows
 
 JOBS = {
-    "lint": ("check-lint",),
-    "architecture": ("check-architecture",),
-    "cross-os": ("check-cross-os", "check-cross-os-macos"),
-    "coverage": ("check-coverage",),
-    "gates": ("check-gates",),
-    "tests": ("check-tests",),
-    "msrv": ("check-msrv",),
-    "crate": ("crate",),
-    "performance": ("check-perf",),
+    "lint": "check-lint",
+    "architecture": "check-architecture",
+    "cross-os": "check-cross-os",
+    "coverage": "check-coverage",
+    "gates": "check-gates",
+    "tests": "check-tests",
+    "msrv": "check-msrv",
+    "crate": "crate",
+    "performance": "check-perf",
 }
 RUNNERS = {"x86_64": "ubuntu-26.04", "arm64": "ubuntu-26.04-arm"}
 
@@ -19,7 +19,7 @@ RUNNERS = {"x86_64": "ubuntu-26.04", "arm64": "ubuntu-26.04-arm"}
 class GithubAdapter(MatrixOutboundPort):
     def jobs(self, operations: tuple[str, ...]) -> tuple[str, ...]:
         try:
-            return tuple(job for name in operations for job in JOBS[name])
+            return tuple(JOBS[name] for name in operations)
         except KeyError as error:
             raise MatrixError(f"Unknown verification operation {error}") from error
 
