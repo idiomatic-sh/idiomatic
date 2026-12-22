@@ -3,19 +3,29 @@ use super::constants::{
     ALLOCATOR_RETAIN_BYTES, ARENA_RETAIN_ITEMS, NOT_UTF8, TYPESCRIPT_SOURCE_WORD_COLUMNS,
 };
 use super::passes::SyntaxOxcWriterReader;
+use super::passes::context::ContextServicePort as _;
 use super::passes::flow::OxcGraphCollectionServicePort as _;
 use super::passes::patterns::PatternCollectionServicePort as _;
 use super::passes::projection::TokenProjectionServicePort as _;
 use super::passes::semantics::SemanticFactsServicePort as _;
+use super::passes::stream::StreamServicePort as _;
 use super::passes::writer::SiblingFieldsServicePort as _;
 use super::schemas;
 use super::types::{LiveProgram, OxcBuffers};
+use crate::domain::field_holding::interface::FieldHoldingServicePort;
 use crate::domain::file_view::types::{ParserScratch, PatternFacts, SemanticFacts, WalkBuffers};
 use crate::domain::numbered_fields::interface::NumberedFieldsServicePort;
+use crate::types::ParserRoles;
+use oxc_span::SourceType;
+use ryo_language::SyntaxProperty;
+use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::FileFacts;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 
 use crate::domain::syntax::types::{Dialect, ScriptPath};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use oxc_allocator::Allocator;
+use oxc_allocator::{Allocator, AllocatorPool};
 use oxc_ast_visit::Visit as _;
 use oxc_parser::config::RuntimeParserConfig;
 use oxc_parser::{Parser, ParserReturn};
@@ -44,12 +54,15 @@ use ryo_language::{TreeLookupServicePort as Lookup, author::types::ValidatedSour
 use core::mem;
 
 /// The Oxc syntax adapter.
-#[derive(Debug)]
-pub(super) struct SyntaxOxcParserAdapter<I, T, F, R, D> {
+pub(super) struct SyntaxOxcParserAdapter<I, T, F, R, D, H> {
+    /// Sessions are short-lived, the worker retains the parse arena across files.
+    arena: AllocatorPool,
     /// Selected number formatter shared with the syntax reader.
     decoder: D,
     /// Worker-bound child role classifier.
     roles: R,
+    /// Resolves placed child ordinals during streaming.
+    holding: H,
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Supplies the script text for regular-expression parsing.
@@ -58,12 +71,20 @@ pub(super) struct SyntaxOxcParserAdapter<I, T, F, R, D> {
     lookup: F,
 }
 
-impl<I, T, F, R, D> SyntaxOxcParserAdapter<I, T, F, R, D> {
+impl<I, T, F, R, D, H> SyntaxOxcParserAdapter<I, T, F, R, D, H> {
     /// Bind the services selected by the worker.
-    pub(super) const fn new(instruments: I, decoder: D, roles: R, source: T, lookup: F) -> Self {
+    pub(super) fn new(
+        instruments: I,
+        decoder: D,
+        roles: ParserRoles<R, H>,
+        source: T,
+        lookup: F,
+    ) -> Self {
         Self {
+            arena: AllocatorPool::new(1),
             decoder,
-            roles,
+            roles: roles.numbered,
+            holding: roles.holding,
             instruments,
             source,
             lookup,
@@ -73,6 +94,8 @@ impl<I, T, F, R, D> SyntaxOxcParserAdapter<I, T, F, R, D> {
 
 /// The parser factory selects the borrowed analysis and pattern passes.
 pub(super) trait OxcPassSession<I, T, F> {
+    /// Decoder of a captured expression.
+    type Expression<'a>;
     /// Read facts using the worker's observer, source reader and dictionary.
     type Pass<'a>: From<(&'a I, &'a T, &'a F)>
     where
@@ -80,6 +103,14 @@ pub(super) trait OxcPassSession<I, T, F> {
         I: 'a,
         T: 'a,
         F: 'a;
+}
+
+/// Parser-local traversals selected by the adapter factory.
+pub(super) trait NativeSession {
+    /// Arena-borrowed pass for events and contextual answers.
+    type Reader<'a, 'ast, I: 'a, V: 'a, H: 'a>
+    where
+        'ast: 'a;
 }
 
 /// The parser factory binds the visitor for one live program.
@@ -120,21 +151,22 @@ impl<
     I: Instruments,
     D: Decoded + Send + Sync + 'static,
     R: NumberedFieldsServicePort<Instruments = I>,
+    H: FieldHoldingServicePort<Instruments = I>,
     T: Trees + Send + Sync + 'static,
     F: Lookup,
-> SyntaxReadServicePort<I> for SyntaxOxcParserAdapter<I, T, F, R, D>
+> SyntaxReadServicePort<I> for SyntaxOxcParserAdapter<I, T, F, R, D, H>
 {
     type Scratch = ParserScratch<OxcBuffers>;
     fn scratch(&self) -> Self::Scratch {
         ParserScratch::default()
     }
-    type Reader<'a, Tree: TreeRead> = SyntaxOxcParserReader<'a, Tree, I, T, F, R, D>;
+    type Reader<'a, Tree: TreeRead> = SyntaxOxcParserReader<'a, Tree, I, T, F, R, D, H>;
 }
 
 /// A single visit to a file using the worker's parser storage.
-pub(super) struct SyntaxOxcParserReader<'a, Tree, I, T, F, R, D> {
+pub(super) struct SyntaxOxcParserReader<'a, Tree, I, T, F, R, D, H> {
     /// Parser and instruments selected by the worker.
-    parser: &'a SyntaxOxcParserAdapter<I, T, F, R, D>,
+    parser: &'a SyntaxOxcParserAdapter<I, T, F, R, D, H>,
     /// The walk resolves the grammar for the current file before reading.
     dialect: Option<Dialect>,
     /// Numbered syntax output.
@@ -143,16 +175,16 @@ pub(super) struct SyntaxOxcParserReader<'a, Tree, I, T, F, R, D> {
     buffers: &'a mut ParserScratch<OxcBuffers>,
 }
 
-impl<'a, Tree, I, T, F, R, D>
+impl<'a, Tree, I, T, F, R, D, H>
     From<(
-        &'a SyntaxOxcParserAdapter<I, T, F, R, D>,
+        &'a SyntaxOxcParserAdapter<I, T, F, R, D, H>,
         &'a mut Tree,
         &'a mut ParserScratch<OxcBuffers>,
-    )> for SyntaxOxcParserReader<'a, Tree, I, T, F, R, D>
+    )> for SyntaxOxcParserReader<'a, Tree, I, T, F, R, D, H>
 {
     fn from(
         (parser, builder, buffers): (
-            &'a SyntaxOxcParserAdapter<I, T, F, R, D>,
+            &'a SyntaxOxcParserAdapter<I, T, F, R, D, H>,
             &'a mut Tree,
             &'a mut ParserScratch<OxcBuffers>,
         ),
@@ -166,17 +198,17 @@ impl<'a, Tree, I, T, F, R, D>
     }
 }
 
-impl<'a, Tree, I, T, F, R, D>
+impl<'a, Tree, I, T, F, R, D, H>
     From<(
-        &'a SyntaxOxcParserAdapter<I, T, F, R, D>,
+        &'a SyntaxOxcParserAdapter<I, T, F, R, D, H>,
         &'a mut Tree,
         &'a mut ParserScratch<OxcBuffers>,
         Dialect,
-    )> for SyntaxOxcParserReader<'a, Tree, I, T, F, R, D>
+    )> for SyntaxOxcParserReader<'a, Tree, I, T, F, R, D, H>
 {
     fn from(
         (parser, builder, buffers, dialect): (
-            &'a SyntaxOxcParserAdapter<I, T, F, R, D>,
+            &'a SyntaxOxcParserAdapter<I, T, F, R, D, H>,
             &'a mut Tree,
             &'a mut ParserScratch<OxcBuffers>,
             Dialect,
@@ -196,9 +228,10 @@ impl<
     I: Instruments,
     D: Decoded + Send + Sync + 'static,
     R: NumberedFieldsServicePort<Instruments = I>,
+    H: FieldHoldingServicePort<Instruments = I>,
     T: Trees + Send + Sync + 'static,
     F: Lookup,
-> BoundSyntaxServicePort for SyntaxOxcParserReader<'_, Tree, I, T, F, R, D>
+> BoundSyntaxServicePort for SyntaxOxcParserReader<'_, Tree, I, T, F, R, D, H>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let dialect = self
@@ -276,7 +309,7 @@ impl<
     }
 }
 
-impl<I: Instruments, T, F, R, D> SyntaxOxcParserAdapter<I, T, F, R, D> {
+impl<I: Instruments, T, F, R, D, H> SyntaxOxcParserAdapter<I, T, F, R, D, H> {
     /// Resolve the writer positions after Oxc assigns semantic IDs.
     fn analyze_program(&self, live: LiveProgram<'_>, buffers: &mut WalkBuffers) {
         let mark = self.instruments.enter(PointName::from(concat!(
@@ -350,12 +383,26 @@ impl<
     I: Instruments,
     D: Decoded + Send + Sync + 'static,
     R: NumberedFieldsServicePort<Instruments = I>,
+    H: FieldHoldingServicePort<Instruments = I>,
     T: Trees + Send + Sync + 'static,
     F: Lookup,
-> SyntaxOutboundPort for SyntaxOxcParserAdapter<I, T, F, R, D>
+> SyntaxOutboundPort for SyntaxOxcParserAdapter<I, T, F, R, D, H>
 {
+    type Native<'a, V: SyntaxVisitServicePort + 'a> = NativeSyntaxSessionService<'a, Self, V>;
+    fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(.), stringify!(fact)).into(),
+            || {
+                schemas::fact::<<Self as OxcPassSession<I, T, F>>::Expression<'_>>(
+                    &self.arena.get(),
+                    source,
+                    property,
+                )
+            },
+        )
+    }
     type Projection = OxcBuffers;
-    type Script<'a, Tree: TreeRead> = SyntaxOxcParserReader<'a, Tree, I, T, F, R, D>;
+    type Script<'a, Tree: TreeRead> = SyntaxOxcParserReader<'a, Tree, I, T, F, R, D, H>;
     fn release(&self) -> fn(&mut Self::Projection) {
         release
     }
@@ -428,5 +475,70 @@ impl<I, R, D, Tree: TreeRead> SyntaxOxcWriterReader<'_, '_, I, R, D, Tree> {
         if readable < length {
             self.builder.diagnose(readable, length, NOT_UTF8.into());
         }
+    }
+}
+
+/// One native visit on the registered worker.
+pub(super) struct NativeSyntaxSessionService<'a, W, V> {
+    /// Owner of the reusable parse arena.
+    worker: &'a W,
+    /// Matcher bound for the duration of the source borrow.
+    sink: &'a mut V,
+}
+impl<'a, W, V> From<(&'a W, &'a mut V)> for NativeSyntaxSessionService<'a, W, V> {
+    fn from((worker, sink): (&'a W, &'a mut V)) -> Self {
+        Self { worker, sink }
+    }
+}
+impl<I: Instruments, T, F, R, D, H: FieldHoldingServicePort, V: SyntaxVisitServicePort>
+    SyntaxSessionServicePort
+    for NativeSyntaxSessionService<'_, SyntaxOxcParserAdapter<I, T, F, R, D, H>, V>
+{
+    fn visit(
+        &mut self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        demand: TokenDemand,
+        facts: &mut FileFacts,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        let source = str::from_utf8(source.into()).map_err(|_error| WalkError::Rejected)?;
+        let dialect =
+            SourceType::from_path(<&str>::from(file)).map_err(|_error| WalkError::Unsupported)?;
+        let dialect = if dialect.is_typescript() {
+            dialect
+        } else {
+            dialect.with_jsx(true)
+        };
+        // AllocatorGuard resets the worker arena on every exit, including rejection.
+        let arena = self.worker.arena.get();
+        let instruments = &self.worker.instruments;
+
+        let tokens = demand == TokenDemand::WithTokens;
+        if tokens && lexical_demand(source.into()) == TokenDemand::NodesOnly {
+            return Err(WalkError::Rejected);
+        }
+        let parsed = instruments.measure_leaf(
+            concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
+            || {
+                Parser::new(&arena, source, dialect)
+                    .with_options(schemas::parse_options())
+                    .with_config(RuntimeParserConfig::new(tokens))
+                    .parse()
+            },
+        );
+        if parsed.panicked || !parsed.diagnostics.is_empty() {
+            return Err(WalkError::Rejected);
+        }
+        let mut reader = <Self as NativeSession>::Reader::from((
+            instruments,
+            &parsed,
+            &*arena,
+            &mut *self.sink,
+            &self.worker.holding,
+        ));
+        reader.stream(demand)?;
+        let comments = reader.sink.requests(&mut facts.requests)?;
+        reader.resolve(facts, comments)?;
+        Ok(SyntaxAcceptance::Accepted)
     }
 }

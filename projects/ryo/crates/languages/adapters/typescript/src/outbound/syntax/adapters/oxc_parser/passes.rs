@@ -1,16 +1,210 @@
 //! Borrowed traversals of the current Oxc program.
-use super::types::OxcBuffers;
+use super::types::{Context, OxcBuffers};
+use crate::domain::fields::types::FieldStart;
 use crate::domain::file_view::types::{ParserScratch, WalkBuffers};
+use crate::domain::nodes::types::Node;
+use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::Decorator;
 use oxc_parser::ParserReturn;
 use ryo_language::connection::types::{FieldRequest, FillDemand, WalkRequest};
+use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxItem};
 use ryo_language::{Count, NameText, Offset, TokenDemand};
+use std::iter::Peekable;
 
+/// Oxc wrappers whose child order or nesting differs from `ESTree`.
+/// Both destinations receive the same typed grammar callbacks.
+macro_rules! estree_children {
+    () => {
+        fn visit_binding_property(&mut self, it: &BindingProperty<'ast>) {
+            self.enter_node(AstKind::BindingProperty(self.alloc(it)));
+            if source_order(it.value.span(), it.key.span()) == Ordering::Less {
+                self.visit_binding_pattern(&it.value);
+                self.visit_property_key(&it.key);
+            } else {
+                self.visit_property_key(&it.key);
+                self.visit_binding_pattern(&it.value);
+            }
+            self.close();
+        }
+
+        fn visit_object_property(&mut self, it: &ObjectProperty<'ast>) {
+            self.enter_node(AstKind::ObjectProperty(self.alloc(it)));
+            if source_order(it.value.span(), it.key.span()) == Ordering::Less {
+                self.visit_expression(&it.value);
+                self.visit_property_key(&it.key);
+            } else {
+                self.visit_property_key(&it.key);
+                self.visit_expression(&it.value);
+            }
+            self.close();
+        }
+
+        fn visit_assignment_target_property_property(
+            &mut self,
+            it: &AssignmentTargetPropertyProperty<'ast>,
+        ) {
+            self.enter_node(AstKind::AssignmentTargetPropertyProperty(self.alloc(it)));
+            if source_order(it.binding.span(), it.name.span()) == Ordering::Less {
+                self.visit_assignment_target_maybe_default(&it.binding);
+                self.visit_property_key(&it.name);
+            } else {
+                self.visit_property_key(&it.name);
+                self.visit_assignment_target_maybe_default(&it.binding);
+            }
+            self.close();
+        }
+
+        fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'ast>) {
+            let it = self.alloc(it);
+            self.enter_node(AstKind::VariableDeclarator(it));
+            let previous = self.hold;
+            self.binding = Some(OxcBinding {
+                decorators: &[],
+                end: it.type_annotation.as_ref().map(|ty| ty.span.end.into()),
+            });
+            self.visit_binding_pattern(&it.id);
+            self.hold = previous;
+            if let Some(ty) = &it.type_annotation {
+                self.visit_ts_type_annotation(ty);
+            }
+            self.close();
+            if let Some(init) = &it.init {
+                self.visit_expression(init);
+            }
+            self.close();
+        }
+
+        fn visit_formal_parameter(&mut self, it: &FormalParameter<'ast>) {
+            let it = self.alloc(it);
+            let property = it.accessibility.is_some() || it.readonly || it.r#override;
+            if property {
+                self.begin(Node::TSParameterProperty, it.span, None, Context::Ordinary);
+            }
+            let assignment = it.initializer.is_some();
+            if property {
+                self.visit_decorators(&it.decorators);
+            }
+            if assignment {
+                if !property {
+                    self.binding = Some(OxcBinding {
+                        end: None,
+                        decorators: &it.decorators,
+                    });
+                }
+                self.begin(
+                    Node::AssignmentPattern,
+                    Span::new(it.pattern.span().start, it.span.end),
+                    Some(AstKind::FormalParameter(it)),
+                    Context::Ordinary,
+                );
+                if let Some(binding) = self.binding.take() {
+                    for decorator in binding.decorators {
+                        self.visit_decorator(decorator);
+                    }
+                }
+            }
+            let end = it
+                .type_annotation
+                .as_ref()
+                .map(|ty| ty.span.end)
+                .or_else(|| {
+                    it.optional.then(|| {
+                        if assignment {
+                            it.pattern.span().end + 1
+                        } else {
+                            it.span.end
+                        }
+                    })
+                });
+            let previous = self.hold;
+            self.binding = Some(OxcBinding {
+                end: end.map(Offset::from),
+                decorators: if property || assignment {
+                    &[]
+                } else {
+                    &it.decorators
+                },
+            });
+            self.visit_binding_pattern(&it.pattern);
+            self.hold = previous;
+            if let Some(ty) = &it.type_annotation {
+                self.visit_ts_type_annotation(ty);
+            }
+            self.close();
+            if let Some(value) = &it.initializer {
+                self.visit_expression(value);
+                self.close();
+            }
+            if property {
+                self.close();
+            }
+        }
+
+        fn visit_formal_parameter_rest(&mut self, it: &FormalParameterRest<'ast>) {
+            self.visit_decorators(&it.decorators);
+            let previous = self.hold;
+            self.binding = Some(OxcBinding {
+                end: it.type_annotation.as_ref().map(|ty| ty.span.end.into()),
+                decorators: &[],
+            });
+            self.visit_binding_rest_element(&it.rest);
+            self.hold = previous;
+            if let Some(ty) = &it.type_annotation {
+                self.visit_ts_type_annotation(ty);
+            }
+            self.close();
+        }
+
+        fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'ast>) {
+            self.enter_node(AstKind::ArrowFunctionExpression(self.alloc(it)));
+            if let Some(params) = &it.type_parameters {
+                self.visit_ts_type_parameter_declaration(params);
+            }
+            self.visit_formal_parameters(&it.params);
+            if let Some(ty) = &it.return_type {
+                self.visit_ts_type_annotation(ty);
+            }
+            if let Some(expr) = it.get_expression() {
+                self.visit_expression(expr);
+            } else {
+                self.visit_function_body(&it.body);
+            }
+            self.close();
+        }
+
+        fn visit_template_literal(&mut self, it: &TemplateLiteral<'ast>) {
+            self.enter_node(AstKind::TemplateLiteral(self.alloc(it)));
+            let mut expressions = it.expressions.iter();
+            for quasi in &it.quasis {
+                self.visit_template_element(quasi);
+                if let Some(expr) = expressions.next() {
+                    self.visit_expression(expr);
+                }
+            }
+            self.close();
+        }
+
+        fn visit_ts_template_literal_type(&mut self, it: &TSTemplateLiteralType<'ast>) {
+            self.enter_node(AstKind::TSTemplateLiteralType(self.alloc(it)));
+            let mut types = it.types.iter();
+            for quasi in &it.quasis {
+                self.visit_template_element(quasi);
+                if let Some(ty) = types.next() {
+                    self.visit_ts_type(ty);
+                }
+            }
+            self.close();
+        }
+    };
+}
+
+pub(super) mod context;
 pub(super) mod flow;
 pub(super) mod patterns;
 pub(super) mod projection;
 pub(super) mod semantics;
+pub(super) mod stream;
 pub(super) mod writer;
 
 /// The observer, source reader and spelling lookup for this file.
@@ -124,6 +318,156 @@ impl<'a, 'ast, I, R, D, Tree>
             cursor: 0_u32.into(),
             binding: None,
             hold: None,
+        }
+    }
+}
+
+/// Borrowed visitors selected in the parser factory.
+pub(super) trait Visitors {
+    /// Open production stack and merged lexemes.
+    type Grammar<'a, 'ast, Sink: 'a, Roles: 'a, L: Iterator>;
+    /// Requested pattern leaf collector.
+    type Pattern<'a>;
+}
+/// The source and live parse remain borrowed through candidate resolution.
+pub(super) struct NativeReader<'a, 'ast, I, V, H> {
+    /// Per-worker measurements.
+    pub(super) instruments: &'a I,
+    /// Live syntax, lexemes and trivia.
+    pub(super) parsed: &'a ParserReturn<'ast>,
+    /// Arena shared with requested pattern parses.
+    pub(super) arena: &'ast Allocator,
+    /// Placed field roles.
+    pub(super) holding: &'a H,
+    /// Engine matcher.
+    pub(super) sink: &'a mut V,
+}
+
+impl<'a, 'ast, I, V, H>
+    From<(
+        &'a I,
+        &'a ParserReturn<'ast>,
+        &'ast Allocator,
+        &'a mut V,
+        &'a H,
+    )> for NativeReader<'a, 'ast, I, V, H>
+{
+    fn from(
+        (instruments, parsed, arena, sink, holding): (
+            &'a I,
+            &'a ParserReturn<'ast>,
+            &'ast Allocator,
+            &'a mut V,
+            &'a H,
+        ),
+    ) -> Self {
+        Self {
+            instruments,
+            parsed,
+            arena,
+            holding,
+            sink,
+        }
+    }
+}
+
+/// Native source spelling.
+type SourceText = str;
+/// Byte boundary in the live program.
+type Boundary = u32;
+/// Preorder or sibling position.
+type Index = u32;
+/// Position among the placed children.
+type Placed = usize;
+/// A production-specific field condition.
+type Criterion = bool;
+/// Tag in the registered grammar.
+type Tag = u16;
+
+/// Only the open ancestors and the next lexeme are retained.
+pub(super) struct Stream<'a, 'ast, V, H, L: Iterator> {
+    /// Shared positional grammar.
+    holding: &'a H,
+    /// Consumer of balanced events.
+    sink: &'a mut V,
+    /// Borrowed source for lexical classification.
+    source: &'ast SourceText,
+    /// Program end including trivia.
+    length: Boundary,
+    /// File token subscription.
+    demand: TokenDemand,
+    /// Next source-ordered token.
+    lexemes: Peekable<L>,
+    /// Open productions.
+    stack: Vec<Frame>,
+    /// Next preorder position.
+    id: Index,
+    /// Pending decorated binding.
+    binding: Option<OxcBinding<'ast>>,
+    /// Depth awaiting a type annotation.
+    hold: Option<Count>,
+}
+
+/// Child coordinates include omitted tokens and productions.
+struct Frame {
+    /// Parent production.
+    node: Node,
+    /// Exclusive end offset.
+    end: Boundary,
+    /// Lexical refinement.
+    context: Context,
+    /// Whether child roles are requested.
+    fields: Criterion,
+    /// Optional clause boundaries.
+    clauses: [Option<FieldStart>; 3],
+    /// Exported and local names coincide.
+    shared: Criterion,
+    /// Shorthand value already visited.
+    defaulted: Criterion,
+    /// Number of positional children.
+    placed: Placed,
+    /// Number of children including trivia.
+    ordinal: Index,
+    /// Number of non-trivia children.
+    significant: Index,
+}
+
+/// Collect requested leaves with offsets relative to the complete literal.
+pub(super) struct Leaves<'a> {
+    /// Original literal.
+    source: &'a SourceText,
+    /// Requested decoded characters.
+    characters: Option<Vec<SyntaxItem>>,
+    /// Requested bracket expressions.
+    classes: Option<Vec<SyntaxItem>>,
+}
+/// Delimited preorder preserves grouping while discarding trivia and source offsets.
+pub(super) struct ExpressionReader<'a> {
+    /// Spelling of the captured expression.
+    pub(super) source: &'a SourceText,
+    /// Length-delimited node names and values.
+    pub(super) shape: Shape,
+}
+impl<'a> From<&'a SourceText> for ExpressionReader<'a> {
+    fn from(source: &'a SourceText) -> Self {
+        Self {
+            source,
+            shape: String::new(),
+        }
+    }
+}
+/// Serialized structural identity.
+type Shape = String;
+/// Finish a captured key without exposing its concrete visitor.
+pub(super) trait ExpressionKeyServicePort {
+    /// Transfer the completed shape to the matcher.
+    fn finish(self) -> ExpressionKey;
+}
+impl ExpressionKeyServicePort for ExpressionReader<'_> {
+    fn finish(self) -> ExpressionKey {
+        ExpressionKey {
+            shape: self.shape.into(),
+            literals: Box::new([]),
         }
     }
 }

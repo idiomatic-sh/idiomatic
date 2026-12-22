@@ -64,3 +64,11 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Dispatch manifest readers for the TypeScript project model.
 pub(crate) struct TypeScriptManifests;
+
+/// Field classifiers selected once when the parser worker opens.
+pub(crate) struct ParserRoles<R, H> {
+    /// Role assignment for the numbered walk.
+    pub(crate) numbered: R,
+    /// Grammar placement shared by the two readers.
+    pub(crate) holding: H,
+}

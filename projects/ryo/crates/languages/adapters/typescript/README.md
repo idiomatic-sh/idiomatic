@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-typescript
 
-Ryo’s TypeScript provider reads `.ts`, `.mts`, `.cts` and `.tsx` files so queries can trace declarations and imports. It recognizes JSX in `.tsx` files. This workspace example uses the private development dependency `ryo_provider_fixtures`. Applications select the services at registration.
+Ryo’s TypeScript provider streams grammar events for TypeScript and JavaScript files, including JSX and TSX. It resolves binding, control-flow and regular-expression facts only for surviving matches. This workspace example uses the private development dependency `ryo_provider_fixtures`. Applications select the services at registration.
 
 ## Usage example
 
@@ -16,6 +16,8 @@ use ryo_language::connection::types::{FillDemand, Recognition};
 use ryo_language::Relation;
 use ryo_language::project::types::{FlowRoles, TextRoles};
 use ryo_language::walk::concepts::registrar;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
 use ryo_provider_fixtures as provider;
 
 #[derive(Clone, Copy)]
@@ -73,6 +75,8 @@ fn main() -> Result<(), FixedNamesError> {
     let path = SourcePath::from("src/App.tsx");
     assert_eq!(typescript.as_ref().walk.recognizes(path), Recognition::Reads);
     let walk = typescript.as_ref().walk.as_ref();
+    let worker = walk.try_worker().expect("registered grammar");
+    assert!(worker.contextual().contains(&ryo_language::SyntaxProperty::BindingId));
     assert_eq!(walk.fill_demand(Relation::Function), FillDemand::Unwanted);
     assert_eq!(walk.fill_demand(Relation::FlowEdge), FillDemand::Wanted);
     Ok(())

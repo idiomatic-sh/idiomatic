@@ -26,7 +26,7 @@ jsonc-parser = { version = "=0.34.0", features = ["serde"] }
 # serde_yaml is deprecated; this is its continuation, maintained by The YAML Organization.
 yaml_serde = "=0.10.7"
 strum.workspace = true
-oxc_allocator = "=0.142.0"
+oxc_allocator = { version = "=0.142.0", features = ["pool"] }
 oxc_ast = "=0.142.0"
 oxc_ast_visit = "=0.142.0"
 oxc_syntax = "=0.142.0"

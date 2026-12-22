@@ -3560,6 +3560,255 @@ mod structural {
         };
         use std::cell::Cell;
 
+        fn register_typescript<K: Instruments>(
+            kit: K,
+        ) -> Result<
+            (
+                Arc<impl NumberedServicePort<Worker: SyntaxStreamServicePort + PolicyServicePort>>,
+                LanguageName,
+            ),
+            String,
+        > {
+            let mut selected_walk = None;
+            let registry = LanguageRegistrations::instrumented(kit);
+            let _registered = registry
+                .with_connections(|wiring| -> Result<_, FixedNamesError> {
+                    let kit = wiring.kit().clone();
+                    let words = wiring.dictionaries().clone();
+                    let lookup = TreesServicePort::lookup(wiring.trees()).clone();
+                    let cells = wiring.cells();
+                    let terms = wiring.terms();
+                    let selected = ryo_language::factory::new(
+                        kit.clone(),
+                        move || ProjectDependencies {
+                            files: files::factory::new(kit.clone()),
+                            context: project_context::factory::new(kit.clone()),
+                        },
+                        move |observer: K| TextRoles {
+                            dictionaries: words.clone(),
+                            lookup: lookup.clone(),
+                            cells: cells.clone(),
+                            source: default_source_trees(observer.clone(), terms.clone()),
+                            diagnostics: diagnostics::factory::new(
+                                observer.clone(),
+                                words.clone(),
+                                cells.clone(),
+                            ),
+                            relations: FlowRoles {
+                                terms: terms.clone(),
+                                flow_words: flow::factory::new(observer.clone()),
+                                keys: keys::factory::new(observer.clone()),
+                                flow_source: default_source_trees(observer.clone(), terms.clone()),
+                                decoded: decoded::factory::new(observer),
+                            },
+                        },
+                    );
+                    let connection = ryo_typescript::factory::new(
+                        selected,
+                        wiring.dictionaries().clone(),
+                        wiring.cells(),
+                        wiring.catalog(),
+                        wiring.description(),
+                        &wiring.registrar(),
+                    )?;
+                    selected_walk = Some((
+                        connection.as_ref().walk.clone(),
+                        connection.as_ref().identity.name.clone(),
+                    ));
+                    Ok(vec![connection])
+                })
+                .map_err(|error| format!("register TypeScript {error:?}"))?;
+            selected_walk.ok_or_else(|| "TypeScript registration missing".to_owned())
+        }
+
+        #[test]
+        fn typescript_stream_contract() {
+            let kit = ExclusiveProfiler::default();
+            let (walk, language) = register_typescript(kit.clone()).unwrap();
+            let worker = walk.try_worker().unwrap();
+            let vocab = vocabulary(&worker, language);
+            let planner = pattern_plan::factory::new(
+                pattern::factory::new(
+                    query_tokens::factory::new(kit.clone()),
+                    Default::default(),
+                    kit.clone(),
+                ),
+                kit.clone(),
+            );
+            let compiler = pack_compile::factory::new(
+                pack_compile::concepts::flow_compile::factory::new(
+                    worker.contextual(),
+                    kit.clone(),
+                ),
+                kit.clone(),
+            );
+            let executor = shared_flow::factory::new(
+                shared_flow::concepts::directives::factory::new(kit.clone()),
+                &worker,
+                &worker,
+                ryo_engine::anchor_match::factory::new(
+                    ryo_engine::anchor_match::concepts::guards::factory::new(kit.clone()),
+                    ryo_engine::anchor_match::concepts::transitions::factory::new(kit.clone()),
+                    kit.clone(),
+                ),
+                kit.clone(),
+            );
+            let run = |rule: &str, path: &str, source: &str| {
+                let plan = planner
+                    .lower(rule.into(), &vocab, worker.grammar().node_kinds)
+                    .expect(rule);
+                let pack = compiler.compile(&[plan]).expect(rule);
+                executor
+                    .execute(&pack, path.into(), source.as_bytes().into())
+                    .map(|hits| {
+                        hits.into_iter()
+                            .map(|hit| source[hit.start as usize..hit.end as usize].to_owned())
+                            .collect::<Vec<_>>()
+                    })
+            };
+            let calls = |suffix: &str| {
+                kit.snapshot()
+                    .unwrap()
+                    .points
+                    .iter()
+                    .filter(|(point, _)| point.contains("oxc_parser") && point.ends_with(suffix))
+                    .map(|(_, metric)| metric.calls)
+                    .sum::<u64>()
+            };
+            let counts = || {
+                [
+                    calls(".semantic"),
+                    calls(".cfg"),
+                    calls(".comments"),
+                    calls(".pattern"),
+                ]
+            };
+            let baseline = kit.snapshot().unwrap();
+            let guarded_pattern = r#"match n: literal where n.file matches "^used" and n.pattern_status = "parsed"; emit n;"#;
+            assert!(
+                run(guarded_pattern, "other.js", "/hello/;")
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(
+                run(guarded_pattern, "used.js", "hello();")
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(counts(), [0, 0, 0, 0]);
+            let guarded = r#"match n: identifier where n.file matches "^used" and n.binding_reads = 1 and n.flow_reachable = 1; emit n suppress comments(one,"(?P<same>here)","(?P<name>.+)");"#;
+            for (path, src) in [
+                ("used.ts", "42; // here"),
+                ("other.ts", "let x=0; x; // here"),
+            ] {
+                assert!(run(guarded, path, src).unwrap().is_empty());
+                assert_eq!(counts(), [0, 0, 0, 0]);
+            }
+            assert_eq!(run(guarded, "used.ts", "let x=0; x;").unwrap(), ["x", "x"]);
+            assert_eq!(counts(), [1, 1, 1, 0]);
+            let check = |rule: &str, source: &str, expected: &[&str]| {
+                assert_eq!(
+                    run(rule, "used.ts", source).expect(rule),
+                    expected,
+                    "{rule} in {source}"
+                );
+            };
+            check(
+                r#"match n: identifier where n.binding_id = 4 and n.binding_kind = "let" and n.binding_state = "unique-declaration" and n.binding_access = "read" and n.binding_reads = 1 and n.binding_writes = 1 and n.scope_id = 0; emit n;"#,
+                "let x=0; x=1; x;",
+                &["x"],
+            );
+            assert_eq!(counts(), [2, 1, 1, 0]);
+            check(
+                r#"match x: literal where x.numeric_radix = 16 and x.numeric_value = 15 and x.numeric_width = 64; emit x;"#,
+                "[0xf,15,0x10];",
+                &["0xf"],
+            );
+            check(
+                r#"match x: literal where x.string_decoded = "hello" and x.string_escaped = 1; emit x;"#,
+                r#"['hello','h\x65llo'];"#,
+                &[r#"'h\x65llo'"#],
+            );
+            check(
+                r#"match x: "binary-expression" {left: a: _, right: b: _} where a.expression_key = b.expression_key and x.op = "punctuator"; emit x;"#,
+                "x===x; x===y; f(1)===f(0x1);",
+                &["x===x", "f(1)===f(0x1)"],
+            );
+            check(
+                r#"match x: token "identifier-token" where x.text = "test"; emit x;"#,
+                "test(1);",
+                &["test"],
+            );
+            check(
+                r#"match x: literal where x.pattern_status = "parsed" and x.pattern_flags = "gi"; emit x;"#,
+                "/[ab]/gi;",
+                &["/[ab]/gi"],
+            );
+            assert_eq!(counts(), [2, 1, 1, 1]);
+            check(
+                r#"match x: literal where x.pattern_character = "a"; emit x;"#,
+                "/[ab]/gi;",
+                &["a"],
+            );
+            check(
+                r#"match x: literal where x.pattern_class = "[ab]"; emit x;"#,
+                "/[ab]/gi;",
+                &["[ab]"],
+            );
+            check(
+                r#"match x: identifier where x.binding_access = "declaration" and x.binding_reads = 1; emit x;"#,
+                "const n: number = 1; function f(x: number){return x + n;}",
+                &["n: number", "x: number"],
+            );
+            let unreachable =
+                r#"match x: "expression-statement" where x.flow_reachable = 0; emit x;"#;
+            check(unreachable, "function f(){return; dead();}", &["dead();"]);
+            check(unreachable, "while(true){} dead();", &["dead();"]);
+            check(unreachable, "while(true){if(x) break;} alive();", &[]);
+            check(
+                unreachable,
+                "function f(){while(true){} dead();} alive();",
+                &["dead();"],
+            );
+            check(unreachable, "if(x){while(true){}} alive();", &[]);
+            check(
+                r#"match x: "return-statement" where x.flow_exit = "return" and x.flow_implicit_return = 0; emit x;"#,
+                "function f(){return 1;}",
+                &["return 1;"],
+            );
+            check(
+                r#"match x: "expression-statement" where x.flow_implicit_return = 1; emit x;"#,
+                "function f(){use();}",
+                &["use();"],
+            );
+            let directives = r#"match n: identifier; emit n suppress comments("one", "^ *(?:(?P<same>here)|(?P<next>next)|(?P<disable>off)|(?P<enable>on))(?: +(?P<list>.*?))?$", "(?:^|,) *(?P<name>[a-z]+) *");"#;
+            check(
+                directives,
+                "\u{feff}// next one\r\na;\r\nb; // here one\r\n/* off one */ c;\nd; /* on one */ e;\nf; // here two",
+                &["e", "f"],
+            );
+            for (point, metric) in &kit.snapshot().unwrap().points {
+                if point.contains("symbols.intern")
+                    || point.contains("encode-row")
+                    || point.contains("encode_row")
+                    || point.contains("NumberedFieldsService")
+                    || point.contains("SyntaxOxcParserAdapter.read")
+                {
+                    assert_eq!(
+                        metric.calls,
+                        baseline.points.get(point).map_or(0, |prior| prior.calls),
+                        "{point}"
+                    );
+                }
+            }
+            for (path, source) in [("bad.js", "let = ;"), ("bad.ts", "let a: = 1;")] {
+                assert_eq!(
+                    run(guarded, path, source),
+                    Err(ryo_language::connection::errors::WalkError::Rejected)
+                );
+            }
+        }
+
         struct Filter<'a>(&'a Cell<usize>);
         impl PolicyServicePort for Filter<'_> {
             type Facts = usize;

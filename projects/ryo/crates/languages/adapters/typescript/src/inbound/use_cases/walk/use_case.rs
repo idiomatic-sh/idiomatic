@@ -27,6 +27,8 @@ use crate::outbound::embedded::types::Markup;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::types::{TypescriptPoint, WalkNotes};
+use ryo_language::SuppressionKind;
+use ryo_language::SyntaxProperty;
 use ryo_language::author::types::{
     ByteSlice, Bytes, SourcePath, SyntaxCompleteness, ValidatedSource,
 };
@@ -46,10 +48,18 @@ use ryo_language::connection::types::{
     ProjectUse, Recognition, WalkRequest,
 };
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::{
     ReadServicePort as _, SyntaxReadServicePort,
 };
+use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
+use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    Disposition, FileFacts, ScopedAnnotation, SuppressionRequest,
+};
+use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::{
     WalkProviderServicePort, WalkServicePort as WalkUseCase,
 };
@@ -59,6 +69,7 @@ use ryo_language::{
     RelationsItem, ReportText, RowsServicePort, TableFillServicePort as TableFill, TextCarriage,
     TreeReadServicePort as TreeRead, UnknownName,
 };
+use ryo_language::{SyntaxAcceptance, TokenDemand};
 use strum::EnumCount as _;
 
 /// Keep script offsets and line endings aligned with the host, masking all other bytes.
@@ -683,5 +694,100 @@ where
 
     fn vocabulary(&self) -> WalkVocabulary {
         self.ports.vocabulary.vocabulary()
+    }
+}
+
+impl<S: SyntaxOutboundPort, E, H, N, I: Instruments, L, F, R, K: SyntaxServicePort, T, M, Q>
+    SyntaxStreamServicePort for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
+{
+    type Session<'a, V: SyntaxVisitServicePort + 'a>
+        = SyntaxSessionService<'a, Self, V>
+    where
+        Self: 'a;
+    fn grammar(&self) -> WalkVocabulary {
+        self.ports.vocabulary.vocabulary()
+    }
+    fn contextual(&self) -> &'static [SyntaxProperty] {
+        &[
+            SyntaxProperty::BindingId,
+            SyntaxProperty::BindingKind,
+            SyntaxProperty::BindingState,
+            SyntaxProperty::BindingAccess,
+            SyntaxProperty::BindingReads,
+            SyntaxProperty::BindingWrites,
+            SyntaxProperty::ScopeId,
+            SyntaxProperty::FlowReachable,
+            SyntaxProperty::FlowImplicitReturn,
+            SyntaxProperty::FlowExit,
+            SyntaxProperty::PatternStatus,
+            SyntaxProperty::PatternFlags,
+            SyntaxProperty::PatternCharacter,
+            SyntaxProperty::PatternClass,
+        ]
+    }
+    fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
+        <&[u8]>::from(source)
+            .iter()
+            .copied()
+            .take_while(|byte| byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'$'))
+    }
+    fn fact(&self, source: ByteSlice<'_>, property: SyntaxProperty) -> SyntaxValue {
+        self.ports.syntax.fact(source, property)
+    }
+}
+
+/// Borrows the registered worker and the engine sink for one visit.
+pub(super) struct SyntaxSessionService<'a, W, V> {
+    /// Worker that retains the parser arena.
+    worker: &'a W,
+    /// Destination for grammar events.
+    sink: &'a mut V,
+}
+impl<'a, W, V> From<(&'a W, &'a mut V)> for SyntaxSessionService<'a, W, V> {
+    fn from((worker, sink): (&'a W, &'a mut V)) -> Self {
+        Self { worker, sink }
+    }
+}
+impl<S: SyntaxOutboundPort, E, H, N, I: Instruments, L, F, R, K, T, M, Q, V: SyntaxVisitServicePort>
+    SyntaxSessionServicePort
+    for SyntaxSessionService<
+        '_,
+        WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>,
+        V,
+    >
+{
+    fn visit(
+        &mut self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        demand: TokenDemand,
+        facts: &mut FileFacts,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        S::Native::from((&self.worker.ports.syntax, &mut *self.sink))
+            .visit(file, source, demand, facts)
+    }
+}
+
+/// Comment policies belong to the pack. This grammar has no suppression attributes.
+impl<P> PolicyServicePort for WalkProviderService<P> {
+    type Facts = ();
+    fn prepare(
+        &self,
+        source: ByteSlice<'_>,
+        annotations: &[ScopedAnnotation],
+        (): &mut Self::Facts,
+    ) {
+        debug_assert!(
+            annotations
+                .iter()
+                .all(|it| usize::try_from(u32::from(it.owner.end))
+                    .is_ok_and(|end| end <= <&[u8]>::from(source).len())),
+            "annotation outside the source"
+        );
+    }
+    fn decide(&self, (): &Self::Facts, request: SuppressionRequest<'_>) -> Disposition {
+        match request.kind {
+            SuppressionKind::Attributes => Disposition::Publish,
+        }
     }
 }

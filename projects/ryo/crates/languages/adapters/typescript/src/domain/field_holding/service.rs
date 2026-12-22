@@ -1,7 +1,7 @@
 //! Implementation of `FieldHoldingServicePort`: TypeScript-ESTree property roles split by grammatical category.
 use super::interface::FieldHoldingServicePort;
 use crate::domain::field_placing::interface::FieldPlacingServicePort;
-use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Lastness, Sharing};
+use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Lastness, Ordinal, Sharing};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use ryo_language::Instruments;
@@ -518,6 +518,15 @@ where
 {
     type Instruments = I;
 
+    fn positional(&self, holder: Node, at: Ordinal) -> Field {
+        if let Some(role) = uniform_role(holder) {
+            return role;
+        }
+        if let Some(roles) = positional_roles(holder) {
+            return self.placing.nth(roles, at);
+        }
+        Field::None
+    }
     fn type_parameter(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field {
         let placing = &self.placing;
         let mark = self.instruments.enter(PointName::from(concat!(

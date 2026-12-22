@@ -1,6 +1,6 @@
 //! Merge parser lexemes and trivia lazily while the Oxc program is live.
 use super::super::schemas;
-use super::super::types::{Context, Ownership, OxcGap};
+use super::super::types::{Context, OxcGap};
 use super::SyntaxOxcWriterReader;
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types as syntax_types;
@@ -16,11 +16,11 @@ use ryo_language::{
 };
 
 /// Refine lexemes whose grammar depends on the containing node.
-fn lexical_kind(owner: Ownership, kind: Kind) -> Kind {
+pub(super) fn lexical_kind(context: Context, kind: Kind) -> Kind {
     let Kind::Token(token) = kind else {
         return kind;
     };
-    let token = match (owner.context, token) {
+    let token = match (context, token) {
         (Context::JsxName, Token::Identifier | Token::Keyword) => Token::JsxIdentifier,
         (Context::JsxString, Token::String) => Token::JsxText,
         (Context::ImportOptions, Token::Identifier) => Token::Keyword,
@@ -145,7 +145,7 @@ impl<I: Instruments, R, D, Tree: TreeRead> TokenProjectionServicePort
                 Some(TokenProjection {
                     parent: owner.parent,
                     ordinal: ordinal.into(),
-                    kind: syntax_types::kind_bits(lexical_kind(owner, kind)),
+                    kind: syntax_types::kind_bits(lexical_kind(owner.context, kind)),
                     field: 0_u16.into(),
                     span: ByteSpan {
                         start: span.start.into(),
