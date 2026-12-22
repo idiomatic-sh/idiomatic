@@ -184,3 +184,36 @@ pub(crate) struct PackVersion {
     /// Encoded snapshot layout.
     pub(crate) payload: VersionLabel,
 }
+
+/// Wire format.
+#[derive(Clone)]
+pub(crate) struct PreparedWireFormat<W, O> {
+    /// Binary representation and checked cursor operations.
+    pub(crate) wire: W,
+    /// Operator primitives shared by both pool formats.
+    pub(crate) operators: O,
+}
+/// `PreparedInstructions`.
+#[derive(Clone)]
+pub(crate) struct PreparedInstructions<L, S> {
+    /// Logical and prepared operator calls.
+    pub(crate) calls: L,
+    /// Prepared operations and scalar expressions.
+    pub(crate) steps: S,
+}
+/// Plan pools.
+#[derive(Clone)]
+pub(crate) struct PreparedPlanPools<PreparedInstructions, P> {
+    /// `PreparedInstructions`.
+    pub(crate) instructions: PreparedInstructions,
+    /// Syntax prefixes shared by the plan.
+    pub(crate) prefixes: P,
+}
+/// Plan format.
+#[derive(Clone)]
+pub(crate) struct PreparedPlanFormat<PreparedWireFormat, PreparedPlanPools> {
+    /// Wire format.
+    pub(crate) encoding: PreparedWireFormat,
+    /// Plan pools.
+    pub(crate) pools: PreparedPlanPools,
+}

@@ -1,5 +1,8 @@
 //! Composition constructor for [`PreparedCodecServicePort`].
 
+use super::super::super::types::{
+    PreparedInstructions, PreparedPlanFormat, PreparedPlanPools, PreparedWireFormat,
+};
 use super::interface::PreparedCodecServicePort;
 use super::service::PreparedCodecService;
 use crate::domain::pack_cache::concepts::call_codec::interface::CallCodecServicePort;
@@ -26,5 +29,14 @@ where
     P: PrefixCodecServicePort<Instruments = I> + Clone,
     I: Instruments,
 {
-    PreparedCodecService::new(wire, operators, calls, steps, prefixes, instruments)
+    PreparedCodecService::new(
+        PreparedPlanFormat {
+            encoding: PreparedWireFormat { wire, operators },
+            pools: PreparedPlanPools {
+                instructions: PreparedInstructions { calls, steps },
+                prefixes,
+            },
+        },
+        instruments,
+    )
 }

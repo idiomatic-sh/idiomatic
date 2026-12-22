@@ -19,6 +19,7 @@ use super::types::{
     RowLimit, RunReport, RunRequest, Runner, WorkerCount, WorkerPool, Workers,
 };
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::language::types::{WorkerFactories, WorkerNames};
 use crate::domain::query::types::{Cell, CellNumber, RyoQlQuery, Slot};
 use crate::query::{LanguageBundle as _, RelationLookup, RelationName, RelationReading};
 use crate::{cases, factory};
@@ -1751,12 +1752,17 @@ impl LinkedServicePort for MiniProjectEngine {
 fn mini_languages<K>(
     kit: K,
 ) -> LanguageRegistrations<
-    K,
-    impl InternServicePort<Instruments = K>,
-    impl TreesServicePort,
-    impl SymbolTableServicePort + Clone + Send + Sync + 'static,
-    impl WalkEngineServicePort + 'static,
-    impl LinkedServicePort + 'static,
+    ProviderWiring<
+        K,
+        WorkerFactories<
+            impl TreesServicePort,
+            WorkerNames<
+                impl InternServicePort<Instruments = K>,
+                impl SymbolTableServicePort + Clone + Send + Sync + 'static,
+            >,
+        >,
+    >,
+    LanguageConnection<impl WalkEngineServicePort + 'static, impl LinkedServicePort + 'static>,
 >
 where
     K: Instruments,
@@ -2149,7 +2155,7 @@ fn rejects() {
 /// exercising every public wiring accessor (`kit`, `dictionaries`, `trees`, `symbols`, `cells`,
 /// `catalog`, `description`, `terms`, `registrar`) just as official language crates do.
 fn build_connection_from_wiring<K, Words, Trees, Syms, Wk, F>(
-    wiring: &ProviderWiring<K, Words, Trees, Syms>,
+    wiring: &ProviderWiring<K, WorkerFactories<Trees, WorkerNames<Words, Syms>>>,
     name: &str,
     make_worker: F,
 ) -> Result<

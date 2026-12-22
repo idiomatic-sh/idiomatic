@@ -54,7 +54,13 @@ path = "src/main.rs"
 lto = "fat"
 codegen-units = 1
 
-# The two nine-language runner instantiations exceed the linker's 4 GiB
+# The nine-language runner can exceed the linker's 4 GiB
 # .debug_str limit even with line tables. Tests inherit this dev profile.
 [profile.dev.package.e2e-shootout]
 debug = false
+
+[profile.dev-release]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+strip = "debuginfo"

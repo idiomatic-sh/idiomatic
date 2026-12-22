@@ -63,20 +63,35 @@ struct LanguageSelection {
 
 /// Pure engine-plan preparation and shard-routing service.
 #[derive(Clone, Debug)]
-pub(super) struct EnginePlanService<C, D, A, R, I> {
+pub(super) struct EnginePlanService<PlanPolicy, I> {
+    /// Plan policy.
+    policy: PlanPolicy,
+    /// Measurement adapter bound by the composing root.
+    instruments: I,
+}
+/// Relation metadata.
+pub(super) struct RelationMetadata<C, D> {
     /// Relation catalog for static relation metadata.
     catalog: C,
     /// Relation description metadata distinguishing engine vs language relations.
     description: D,
+}
+/// Request policy.
+pub(super) struct RequestPolicy<A, R> {
     /// Request admission service converting typed parameters to kernel constants.
     admit: A,
     /// Routing service providing file weights and bin packing.
     route: R,
-    /// Measurement adapter bound by the composing root.
-    instruments: I,
+}
+/// Plan policy.
+pub(super) struct PlanPolicy<RelationMetadata, RequestPolicy> {
+    /// Relation metadata.
+    relations: RelationMetadata,
+    /// Request policy.
+    requests: RequestPolicy,
 }
 
-impl<C, D, A, R, I> EnginePlanService<C, D, A, R, I>
+impl<C, D, A, R, I> EnginePlanService<PlanPolicy<RelationMetadata<C, D>, RequestPolicy<A, R>>, I>
 where
     C: CatalogServicePort,
     D: DescriptionServicePort,
@@ -93,10 +108,13 @@ where
         instruments: I,
     ) -> Self {
         Self {
-            catalog,
-            description,
-            admit,
-            route,
+            policy: PlanPolicy {
+                relations: RelationMetadata {
+                    catalog,
+                    description,
+                },
+                requests: RequestPolicy { admit, route },
+            },
             instruments,
         }
     }
@@ -138,7 +156,11 @@ where
                     break;
                 }
                 let w = route_files.get(usize::from(file_idx)).map_or(1_u64, |rf| {
-                    self.route.file_weight(rf.length, rf.distinct_bindings).0
+                    self.policy
+                        .requests
+                        .route
+                        .file_weight(rf.length, rf.distinct_bindings)
+                        .0
                 });
                 let next_weight = acc_weight.saturating_add(u128::from(w));
                 if next_weight > target_weight {
@@ -189,7 +211,11 @@ impl<'a, P, L> From<(&'a P, &'a L)> for LanguagePlanReader<'a, P, L> {
 }
 
 impl<C, D, A, R, I, L> LanguagePlanServicePort
-    for LanguagePlanReader<'_, EnginePlanService<C, D, A, R, I>, L>
+    for LanguagePlanReader<
+        '_,
+        EnginePlanService<PlanPolicy<RelationMetadata<C, D>, RequestPolicy<A, R>>, I>,
+        L,
+    >
 where
     C: CatalogServicePort,
     D: DescriptionServicePort,
@@ -230,9 +256,10 @@ where
             let project = reg.project.as_ref();
             let mut supplies = Vec::new();
             let mut offers = Vec::new();
-            for &relation in self.plan.catalog.all() {
+            for &relation in self.plan.policy.relations.catalog.all() {
                 let coverage = walk.coverage(relation);
-                let is_engine = self.plan.description.class_of(relation) == Class::Engine;
+                let is_engine =
+                    self.plan.policy.relations.description.class_of(relation) == Class::Engine;
                 let supply = if projections.contains(&relation) {
                     Supply::Tree
                 } else if is_engine {
@@ -342,7 +369,8 @@ where
     }
 }
 
-impl<C, D, A, R, I> EnginePlanServicePort for EnginePlanService<C, D, A, R, I>
+impl<C, D, A, R, I> EnginePlanServicePort
+    for EnginePlanService<PlanPolicy<RelationMetadata<C, D>, RequestPolicy<A, R>>, I>
 where
     C: CatalogServicePort + Send + Sync,
     D: DescriptionServicePort + Send + Sync,
@@ -371,7 +399,11 @@ where
                 .iter()
                 .map(|(name, value)| Parameter {
                     name: name.clone(),
-                    value: self.admit.parameter_value_to_constant(value),
+                    value: self
+                        .policy
+                        .requests
+                        .admit
+                        .parameter_value_to_constant(value),
                 })
                 .collect();
             let obs = observations
@@ -584,7 +616,12 @@ where
                 selection_per_file.push(sel_num);
             }
 
-            let mut shards = self.route.pack_shards(&route_files, policy.shard_budget).0;
+            let mut shards = self
+                .policy
+                .requests
+                .route
+                .pack_shards(&route_files, policy.shard_budget)
+                .0;
             self.stagger_shards(&mut shards, &route_files);
             RoutedShards {
                 selections,

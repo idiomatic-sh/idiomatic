@@ -18,16 +18,16 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Dispatches cross-file rule shards across an injected [`SchedulerOutboundPort`] and merges shard answers
 /// in deterministic shard order.
 #[derive(Debug)]
-pub(super) struct SpreadService<S, R, I> {
+pub(super) struct SpreadService<S, I> {
     /// Injected worker scheduler selection.
-    scheduler: SelectedScheduler<S, R>,
+    scheduler: S,
     /// Optional closed-project cross-file shard cap.
     cap: ShardCap,
     /// Injected measurement kit.
     instruments: I,
 }
 
-impl<S, R, I> SpreadService<S, R, I>
+impl<S, R, I> SpreadService<SelectedScheduler<S, R>, I>
 where
     S: Deref<Target: SchedulerOutboundPort> + Send + Sync,
     R: Deref<Target: SchedulerOutboundPort> + Send + Sync,
@@ -73,7 +73,7 @@ impl<'a, Service, F> From<(&'a Service, F)> for SpreadWriter<'a, Service, F> {
     }
 }
 
-impl<S, R, T, I> ShardSpreadServicePort<T> for SpreadService<S, R, I>
+impl<S, R, T, I> ShardSpreadServicePort<T> for SpreadService<SelectedScheduler<S, R>, I>
 where
     S: Deref<Target: SchedulerOutboundPort> + Send + Sync,
     R: Deref<Target: SchedulerOutboundPort> + Send + Sync,
@@ -93,7 +93,7 @@ where
     }
 }
 
-impl<S, R, T, I> SpreadServicePort<T> for SpreadService<S, R, I>
+impl<S, R, T, I> SpreadServicePort<T> for SpreadService<SelectedScheduler<S, R>, I>
 where
     S: Deref<Target: SchedulerOutboundPort> + Send + Sync,
     R: Deref<Target: SchedulerOutboundPort> + Send + Sync,
@@ -123,7 +123,8 @@ where
     }
 }
 
-impl<S, R, T, I, F> DispatchServicePort<T> for SpreadWriter<'_, SpreadService<S, R, I>, F>
+impl<S, R, T, I, F> DispatchServicePort<T>
+    for SpreadWriter<'_, SpreadService<SelectedScheduler<S, R>, I>, F>
 where
     S: Deref<Target: SchedulerOutboundPort> + Send + Sync,
     R: Deref<Target: SchedulerOutboundPort> + Send + Sync,
@@ -165,7 +166,8 @@ where
     }
 }
 
-impl<S, R, T, I, F> SpreadDispatchServicePort<T> for SpreadWriter<'_, SpreadService<S, R, I>, F>
+impl<S, R, T, I, F> SpreadDispatchServicePort<T>
+    for SpreadWriter<'_, SpreadService<SelectedScheduler<S, R>, I>, F>
 where
     S: Deref<Target: SchedulerOutboundPort> + Send + Sync,
     R: Deref<Target: SchedulerOutboundPort> + Send + Sync,

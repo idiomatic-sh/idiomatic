@@ -9,7 +9,7 @@ use super::constants::{
 use crate::domain::admit::types::ResolvedObservations;
 use crate::domain::admit::types::{
     AdmittedRuleSpec, HostRelation, ObservationBinding, ParameterValue, QueryApplicability,
-    ResolvedSourceLanguage, SlotIndex, SourceLanguage,
+    ResolvedSourceLanguage, SourceLanguage,
 };
 use crate::domain::answer_codec::types::{
     ContentDigest, DigestKey, ExecutableFlagTag, FileModeBits, ScopeRuleSeed,
@@ -23,7 +23,7 @@ use crate::outbound::corpus::types::{
 };
 use crate::outbound::path_globs::types::{Glob, SortedPaths};
 use crate::outbound::query_headings::types::Message;
-use crate::outbound::scheduler::types::SelectedScheduler;
+
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{CountName, OutcomeName, PointName};
@@ -33,6 +33,7 @@ use ryo_engine::scan::concepts::file_relations::types::CatalogSnapshot;
 use ryo_engine::scan::types::{
     ExecutablePermission as EngineExecutable, InputReadFailure, OpenCounters, ScanCounters,
 };
+
 use ryo_engine::screen::types::ScreenRequirements;
 use ryo_language::author::types::{
     EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState, ProjectDependency,
@@ -50,6 +51,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Condvar, Mutex};
+
+/// Outcome of probing owner and worker dispatch before any files are processed.
+pub(crate) struct SchedulerVerification<E>(pub(crate) Result<(), E>);
 
 /// The outbound port named by an I/O failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -124,7 +128,7 @@ pub(crate) enum UnclaimedPolicy {
     Report,
 }
 
-/// Linked language selection for [`super::interface::PipelineServicePort::build_source_words`].
+/// Linked language selection for [`super::interface::BatchServicePort::build_source_words`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum SourceWordsLanguage {
     /// Classifier bound to a specific linked language number.
@@ -201,8 +205,7 @@ pub(crate) struct CachedAdmission {
     pub(crate) requirements: Arc<ScreenRequirements>,
 }
 
-/// Cached pair of loaded [`Programs`] and shared [`ScreenRequirements`] returned by
-/// `session_state_get`.
+/// Resident programs and their screening requirements.
 #[derive(Debug)]
 pub(crate) struct CachedProgramGroup {
     /// Lowered shared programs for this compatible group.
@@ -393,22 +396,12 @@ pub(crate) enum HeldSource {
     Unavailable,
 }
 
-/// Whether a post-read file stamp agreed with the admission-time stamp.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum StampMatch {
-    /// Observed stamp matched admission (or no stamp was recorded).
-    Matched,
-    /// Observed stamp differed from admission.
-    Changed,
-}
-
-/// Whether worker reads should compute per-file content digests for cross-file lazy verification.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DigestRecording {
-    /// Compute and retain per-file content digests in parallel.
-    Record,
-    /// Skip content digesting when no cross-file rules are present.
-    Skip,
+/// The earliest failed scan in canonical file order, independent of worker scheduling.
+pub(super) struct WorkerScanFailure {
+    /// Position in the slot's sorted file list.
+    pub(super) file_index: FileIndex,
+    /// The failing path and the engine's file-level diagnostic.
+    pub(super) reason: Message,
 }
 
 /// Content digest computed in parallel by a worker when reading a deferred disk file.
@@ -439,9 +432,9 @@ pub(super) struct RecordedObservations {
 }
 
 /// Bounded in-session LRU cache holding at most [`super::constants::SESSION_CACHE`] admitted program groups.
-pub(super) struct SessionCache {
+pub(crate) struct SessionCache {
     /// Synchronized LRU admission and catalog digest cache state.
-    pub(super) entries: Mutex<SessionCacheState>,
+    pub(crate) entries: Mutex<SessionCacheState>,
 }
 
 /// Bounded per-slot physical disk observation log capped at [`super::constants::DISK_OBSERVATION_LOG`].
@@ -510,14 +503,6 @@ pub(crate) struct RuleGlobs<G> {
     pub include: G,
     /// Rule-level exclude globs.
     pub exclude: G,
-}
-
-/// Compiled request-level and per-rule globs for one admitted slot.
-pub(super) struct CompiledSlotGlobs<G> {
-    /// Request-level include glob filter.
-    pub(super) request: G,
-    /// Per-rule include and exclude glob filters.
-    pub(super) rules: Vec<RuleGlobs<G>>,
 }
 
 /// Admitted runnable slot ready for cache lookup, rule loading, and scanning.
@@ -609,45 +594,6 @@ pub(crate) struct BatchCounters {
     pub cache_reasons: BTreeMap<SessionFailureReason, Count>,
 }
 
-/// One pending slot awaiting `LoadOutboundPort::load` paired with its session cache key.
-#[derive(Clone, Copy)]
-pub(super) struct PendingAdmission {
-    /// Zero-based index inside the pending slot slice.
-    pub(super) pending_index: SlotIndex,
-    /// Deterministic admission cache key.
-    pub(super) cache_key: DigestKey,
-}
-
-/// Unpacked inventory paths, walk unreadables, and stamped entries.
-pub(super) struct ExtractedInventory {
-    /// Base repository paths in walk or listed order.
-    pub(super) paths: Vec<FilePath>,
-    /// Files reported unread during inventory collection.
-    pub(super) unread: Vec<Unread>,
-    /// Stamped entries indexed by path.
-    pub(super) entries: BTreeMap<FilePath, OwnedCorpusEntry>,
-}
-
-/// Aggregated outcomes and worker handovers produced by parallel scan shards.
-pub(super) struct ScanShardOutputs<S: WorkerTablesServicePort> {
-    /// All per-file outcomes sorted by file index.
-    pub(super) file_outcomes: Vec<FileOutcomes<S::Answers>>,
-    /// Sealed worker handovers for cross-file evaluation.
-    pub(super) handovers: Vec<Handover<S>>,
-    /// Worker-time read failures observed when reading deferred disk files.
-    pub(super) read_failures: BTreeMap<FileIndex, HeldReadFailure>,
-    /// Per-file content digests computed in parallel by workers for cross-file read verification.
-    pub(super) file_digests: BTreeMap<FileIndex, ContentDigest>,
-}
-
-/// The earliest failed scan in canonical file order, independent of worker scheduling.
-pub(super) struct WorkerScanFailure {
-    /// Position in the slot's sorted file list.
-    pub(super) file_index: FileIndex,
-    /// The failing path and the engine's file-level diagnostic.
-    pub(super) reason: Message,
-}
-
 /// Output of one worker batch: file outcomes, sealed handover, scan counters, and open counters.
 pub(super) struct ShardWorkerResult<S: WorkerTablesServicePort> {
     /// Earliest failed scan in this worker batch. A failure invalidates the slot.
@@ -669,86 +615,119 @@ pub(super) struct ShardWorkerResult<S: WorkerTablesServicePort> {
 }
 
 /// Domain services and captured relation metadata shared by one query pipeline session.
-pub(crate) struct PipelineDomain<Ad, Ac, Ki, Bd, Rt, Ep, Cat> {
+pub(crate) struct PipelineDomain<PipelineAdmission, Planning> {
+    /// Admission and cache keys.
+    pub(crate) admission: PipelineAdmission,
+    /// Planning.
+    pub(crate) planning: Planning,
+}
+
+/// Admission and cache keys.
+pub(crate) struct PipelineAdmission<Admit, ScopeKeys> {
     /// Request admission and compatible-group partitioning.
-    pub(crate) admit: Ad,
+    pub(crate) admit: Admit,
+    /// Cache keys.
+    pub(crate) keys: ScopeKeys,
+}
+
+/// Cache keys.
+pub(crate) struct ScopeKeys<AnswerCodec, KeyInputs> {
     /// Answer payload framing and scope/file key derivation.
-    pub(crate) answer_codec: Ac,
+    pub(crate) answer_codec: AnswerCodec,
     /// Rule/catalog/host/project key input hashing.
-    pub(crate) key_inputs: Ki,
-    /// Batched per-file and cross-file answer decoding.
-    pub(crate) batch_decode: Bd,
+    pub(crate) key_inputs: KeyInputs,
+}
+
+/// Planning.
+pub(crate) struct Planning<PipelineRouting, PipelineAnswers> {
+    /// Routing.
+    pub(crate) routing: PipelineRouting,
+    /// Answers.
+    pub(crate) answers: PipelineAnswers,
+}
+
+/// Routing.
+pub(crate) struct PipelineRouting<Route, EnginePlan> {
     /// Overlay merging, shard packing, and request host table building.
-    pub(crate) route: Rt,
+    pub(crate) route: Route,
     /// Language preparation, rule packing, slot scheduling, and shard routing.
-    pub(crate) engine_plan: Ep,
+    pub(crate) engine_plan: EnginePlan,
+}
+
+/// Answers.
+pub(crate) struct PipelineAnswers<Catalog, BatchDecode> {
     /// Static relation catalog for project scope and provenance queries.
-    pub(crate) catalog: Cat,
+    pub(crate) catalog: Catalog,
+    /// Batched per-file and cross-file answer decoding.
+    pub(crate) batch_decode: BatchDecode,
     /// Pre-captured catalog metadata snapshot for scan vocabulary construction.
     pub(crate) catalog_snapshot: CatalogSnapshot,
 }
+
 /// Selected storage adapters (corpus, narrow slot-observer host, and cache) for static-dispatch wiring.
-pub(crate) struct SelectedStorage<DiskCo, MemCo, DiscCa, MemCa, FileCa, ObsHost> {
-    /// Selected repository file corpus adapter shared with `observer_host`.
-    pub(crate) corpus: Arc<SelectedCorpus<DiskCo, MemCo>>,
-    /// Narrow per-slot observer host bound only to `corpus` and `answer_codec`.
-    pub(crate) observer_host: ObsHost,
+pub(crate) struct SelectedStorage<Inventory, Cache> {
+    /// Inventory.
+    pub(crate) inventory: Inventory,
     /// Selected cross-run cache adapter.
-    pub(crate) cache: SelectedCache<DiscCa, MemCa, FileCa>,
+    pub(crate) cache: Cache,
 }
+
+/// Inventory.
+pub(crate) struct Inventory<Corpus, ObserverHost> {
+    /// Selected repository file corpus adapter shared with `observer_host`.
+    pub(crate) corpus: Corpus,
+    /// Narrow per-slot observer host bound only to `corpus` and `answer_codec`.
+    pub(crate) observer_host: ObserverHost,
+}
+
 /// Selected runtime adapters (session report, refusal, and scheduler) bundled for static-dispatch wiring.
-pub(crate) struct SelectedRuntime<OffSr, LineSr, NodeSr, Rf, RfFn, SeqSh, RaySh> {
-    /// Selected per-round tally reporter.
-    pub(crate) session_report: SelectedSessionReport<OffSr, LineSr, NodeSr>,
-    /// Selected refused-query attribution port or closure.
-    pub(crate) refusal: SelectedRefusal<Rf, RfFn>,
+pub(crate) struct SelectedRuntime<Reporting, Scheduler> {
+    /// Reporting.
+    pub(crate) reporting: Reporting,
     /// Selected worker scheduler.
-    pub(crate) scheduler: SelectedScheduler<SeqSh, RaySh>,
+    pub(crate) scheduler: Scheduler,
 }
+
+/// Reporting.
+pub(crate) struct Reporting<SessionReport, Refusal> {
+    /// Selected per-round tally reporter.
+    pub(crate) session_report: SessionReport,
+    /// Selected refused-query attribution port or closure.
+    pub(crate) refusal: Refusal,
+}
+
 /// Core non-dispatched engine and port collaborators passed to [`super::factory::new`].
-pub(crate) struct CorePipelineParts<Cf, Sc, Lg, Ld, Pg> {
+pub(crate) struct CorePipelineParts<Engines, RuleSelection> {
+    /// Engines.
+    pub(crate) engines: Engines,
+    /// Rule Selection.
+    pub(crate) rules: RuleSelection,
+}
+
+/// Engines.
+pub(crate) struct Engines<Scan, CrossFile> {
     /// Per-file scan engine.
-    pub(crate) scan: Sc,
+    pub(crate) scan: Scan,
     /// Cross-file evaluation engine.
-    pub(crate) cross_file: Cf,
+    pub(crate) cross_file: CrossFile,
+}
+
+/// Rule Selection.
+pub(crate) struct RuleSelection<Language, Loading> {
     /// Linked languages port.
-    pub(crate) language: Lg,
+    pub(crate) language: Language,
+    /// Loading.
+    pub(crate) loading: Loading,
+}
+
+/// Loading.
+pub(crate) struct Loading<Load, PathGlobs> {
     /// Compatible-group rule loader.
-    pub(crate) load: Ld,
+    pub(crate) load: Load,
     /// Path glob matcher.
-    pub(crate) path_globs: Pg,
+    pub(crate) path_globs: PathGlobs,
 }
-/// Collaborator ports and engine services owned by one pipeline session.
-pub(crate) struct PipelineParts<Cf, Sc, Lg, Ld, Pg, Co, Ca, Sr, Rf, Sh> {
-    /// Per-file scan engine.
-    pub(crate) scan: Sc,
-    /// Cross-file evaluation engine.
-    pub(crate) cross_file: Cf,
-    /// Linked languages port.
-    pub(crate) language: Lg,
-    /// Compatible-group rule loader.
-    pub(crate) load: Ld,
-    /// Repository file corpus.
-    pub(crate) corpus: Co,
-    /// Path glob matcher.
-    pub(crate) path_globs: Pg,
-    /// Cross-run cache port.
-    pub(crate) cache: Ca,
-    /// Per-round tally reporter.
-    pub(crate) session_report: Sr,
-    /// Refused-query attribution port.
-    pub(crate) refusal: Rf,
-    /// Worker scheduler.
-    pub(crate) scheduler: Sh,
-}
-/// Synchronized concurrency state for giant-file admission bounding during parallel scan.
-#[derive(Default)]
-pub(super) struct GiantGateState {
-    /// Number of workers currently expanding a giant file.
-    pub(super) active: Count,
-    /// Giant files deferred while all permits were occupied.
-    pub(super) deferred: VecDeque<FileIndex>,
-}
+
 /// Static dispatch over the workflow's selected cache adapters without trait objects.
 #[derive(Debug)]
 pub(crate) enum SelectedCache<D, M, F> {
@@ -786,4 +765,32 @@ pub(crate) enum SelectedRefusal<U, F> {
     Port(U),
     /// Caller-supplied refusal attribution closure.
     Custom(F),
+}
+
+/// Whether a post-read file stamp agreed with the admission-time stamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StampMatch {
+    /// Observed stamp matched admission (or no stamp was recorded).
+    Matched,
+    /// Observed stamp differed from admission.
+    Changed,
+}
+/// Synchronized concurrency state for giant-file admission bounding during parallel scan.
+#[derive(Default)]
+pub(super) struct GiantGateState {
+    /// Number of workers currently expanding a giant file.
+    pub(super) active: Count,
+    /// Giant files deferred while all permits were occupied.
+    pub(super) deferred: VecDeque<FileIndex>,
+}
+/// Persistent session state. Engine selections never enter the session type.
+pub(crate) struct QuerySession<I> {
+    /// Measurement kit for a complete round.
+    pub(crate) instruments: I,
+    /// Bounded program and catalog admission cache.
+    pub(crate) session: SessionCache,
+    /// Default retention policy.
+    pub(crate) row_keeping: RowKeeping,
+    /// Whether to report unclaimed files.
+    pub(crate) unclaimed_policy: UnclaimedPolicy,
 }

@@ -119,49 +119,64 @@ impl HostTablesServicePort for RequestHostsReader {
     }
 }
 
-/// Pure file routing and host-table construction service bound to its engine scan family.
-pub(super) struct RouteService<F, P: 'static, L, O, I> {
-    /// Static per-language syntax reader openers shared with the scan family handle.
-    openers: Arc<O>,
-    /// Measurement adapter bound by the composing root.
-    instruments: I,
-    /// Table store factory type witness.
-    stores: PhantomData<F>,
-    /// Shared-reference project tables type witness (requires only `P: Sync`).
-    project: PhantomData<&'static P>,
-    /// Line/column locator type witness.
+/// Whole-file readers with their line and column locator type.
+pub(super) struct LocatedOpeners<O, L> {
+    /// Reader implementation retained for the session.
+    openers: O,
+    /// Position resolver used by these readers.
     locate: PhantomData<L>,
 }
-
-impl<F, P: 'static, L, O, I: Clone> Clone for RouteService<F, P, L, O, I> {
+/// Readers for the project tables exposed to file workers.
+pub(super) struct ProjectOpeners<R, P: 'static> {
+    /// Readers with language-specific positions.
+    readers: R,
+    /// Shared-reference project tables require only Sync.
+    project: PhantomData<&'static P>,
+}
+/// Openers selected for one table store implementation.
+pub(super) struct StoreOpeners<R, F> {
+    /// Reader resources shared across workers.
+    project: R,
+    /// Table store created for each worker.
+    stores: PhantomData<F>,
+}
+/// Pure file routing and host-table construction service bound to its engine scan family.
+pub(super) struct RouteService<R, I> {
+    /// All workers share one set of immutable readers.
+    readers: Arc<R>,
+    /// Recording kit.
+    instruments: I,
+}
+impl<R, I: Clone> Clone for RouteService<R, I> {
     fn clone(&self) -> Self {
         Self {
-            openers: Arc::clone(&self.openers),
+            readers: Arc::clone(&self.readers),
             instruments: self.instruments.clone(),
-            stores: PhantomData,
-            project: PhantomData,
-            locate: PhantomData,
         }
     }
 }
-
-impl<F, P: 'static, L, O, I> RouteService<F, P, L, O, I>
-where
-    I: Instruments,
+impl<F, P: 'static, L, O, I: Instruments>
+    RouteService<StoreOpeners<ProjectOpeners<LocatedOpeners<O, L>, P>, F>, I>
 {
-    /// Bind this service to the caller's language openers and measurement adapter.
+    /// Bind the language readers and measurement kit to this scan family.
     pub(super) fn new(openers: O, instruments: I) -> Self {
         Self {
-            openers: Arc::new(openers),
+            readers: Arc::new(StoreOpeners {
+                project: ProjectOpeners {
+                    readers: LocatedOpeners {
+                        openers,
+                        locate: PhantomData,
+                    },
+                    project: PhantomData,
+                },
+                stores: PhantomData,
+            }),
             instruments,
-            stores: PhantomData,
-            project: PhantomData,
-            locate: PhantomData,
         }
     }
 }
-
-impl<F, P, L, O, I> ScanFamilyServicePort for RouteService<F, P, L, O, I>
+impl<F, P, L, O, I> ScanFamilyServicePort
+    for RouteService<StoreOpeners<ProjectOpeners<LocatedOpeners<O, L>, P>, F>, I>
 where
     F: TablesServicePort + Send + Sync,
     P: ProjectTablesServicePort<I> + 'static,
@@ -177,11 +192,12 @@ where
     type Instruments = I;
 
     fn openers(&self) -> &Self::Openers {
-        self.openers.as_ref()
+        &self.readers.project.readers.openers
     }
 }
 
-impl<F, P, L, O, I> RouteServicePort for RouteService<F, P, L, O, I>
+impl<F, P, L, O, I> RouteServicePort
+    for RouteService<StoreOpeners<ProjectOpeners<LocatedOpeners<O, L>, P>, F>, I>
 where
     F: TablesServicePort + Send + Sync,
     P: ProjectTablesServicePort<I> + 'static,

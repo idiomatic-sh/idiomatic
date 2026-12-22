@@ -6,15 +6,17 @@ use super::constants::{
     MAX_SCAN_SHARDS, SESSION_CACHE,
 };
 use super::errors::PipelineError;
-use super::interface::{CheckedPipelineServicePort as _, PipelineServicePort};
+use super::interface::{BatchServicePort, CheckedPipelineServicePort as _};
 use super::service;
 use super::types::CorpusQueryRequests;
 use super::types::{
     CaseSource, CheckedBatchResult, CorePipelineParts, Corpus, CorpusQueryRequest,
-    DiskObservationLog, GiantGateState, MaxConcurrentGiantFiles, MaxScanShards, NamedQuery,
-    PipelineDomain, PipelineParts, PipelineReport, Port, RecordedObservations, SelectedCache,
-    SelectedCorpus, SelectedRefusal, SelectedRuntime, SelectedSessionReport, SelectedStorage,
-    SessionCache, SessionCacheState, UnclaimedPolicy, Unread,
+    DiskObservationLog, Engines, GiantGateState, Inventory, Loading, MaxConcurrentGiantFiles,
+    MaxScanShards, NamedQuery, PipelineAdmission as ScopeAdmission, PipelineAnswers,
+    PipelineDomain, PipelineReport, PipelineRouting, Planning, Port, RecordedObservations,
+    Reporting, RuleSelection, ScopeKeys, SelectedCache, SelectedCorpus, SelectedRefusal,
+    SelectedRuntime, SelectedSessionReport, SelectedStorage, SessionCache, SessionCacheState,
+    UnclaimedPolicy, Unread,
 };
 use crate::cases_test::full_stack::FullProgramsLoad;
 use crate::cases_test::language::{EmptyLinkedProject, EmptyWalk};
@@ -175,7 +177,7 @@ trait TestExecute {
     ) -> Vec<Result<PipelineReport, PipelineError>>;
 }
 
-impl<P: PipelineServicePort> TestExecute for P {
+impl<P: BatchServicePort> TestExecute for P {
     fn execute(
         &self,
         requests: Vec<CorpusQueryRequest>,
@@ -835,14 +837,38 @@ where
     )
 }
 
-/// Builds a `PipelineServicePort` wired to all Q1 domain services with the supplied `route` service.
+/// Collaborator ports and engine services owned by one pipeline session.
+struct PipelineParts<Cf, Sc, Lg, Ld, Pg, Co, Ca, Sr, Rf, Sh> {
+    /// Per-file scan engine.
+    scan: Sc,
+    /// Cross-file evaluation engine.
+    cross_file: Cf,
+    /// Linked languages port.
+    language: Lg,
+    /// Compatible-group rule loader.
+    load: Ld,
+    /// Repository file corpus.
+    corpus: Co,
+    /// Path glob matcher.
+    path_globs: Pg,
+    /// Cross-run cache port.
+    cache: Ca,
+    /// Per-round tally reporter.
+    session_report: Sr,
+    /// Refused-query attribution port.
+    refusal: Rf,
+    /// Worker scheduler.
+    scheduler: Sh,
+}
+
+/// Builds a `BatchServicePort` wired to all Q1 domain services with the supplied `route` service.
 fn test_pipeline<Cf, Sc, Lg, Ld, Co, Pg, Ca, Sr, Rf, Sh, Rt, I>(
     route: Rt,
     parts: PipelineParts<Cf, Sc, Lg, Ld, Pg, Co, Ca, Sr, Rf, Sh>,
     keeping: RowKeeping,
     policy: UnclaimedPolicy,
     instruments: I,
-) -> impl PipelineServicePort
+) -> impl BatchServicePort
 where
     I: Instruments,
     Cf: CrossFileServicePort<Instruments = I>,
@@ -890,35 +916,52 @@ where
     .capture();
     let answer_codec = Arc::new(answer_codec);
     let domain = PipelineDomain {
-        admit,
-        answer_codec: Arc::clone(&answer_codec),
-        key_inputs,
-        batch_decode,
-        route,
-        engine_plan,
-        catalog_snapshot,
-        catalog: cat,
+        admission: ScopeAdmission {
+            admit,
+            keys: ScopeKeys {
+                answer_codec: Arc::clone(&answer_codec),
+                key_inputs,
+            },
+        },
+        planning: Planning {
+            routing: PipelineRouting { route, engine_plan },
+            answers: PipelineAnswers {
+                catalog: cat,
+                batch_decode,
+                catalog_snapshot,
+            },
+        },
     };
     let core = CorePipelineParts {
-        scan: parts.scan,
-        cross_file: parts.cross_file,
-        language: parts.language,
-        load: parts.load,
-        path_globs: parts.path_globs,
+        engines: Engines {
+            scan: parts.scan,
+            cross_file: parts.cross_file,
+        },
+        rules: RuleSelection {
+            language: parts.language,
+            loading: Loading {
+                load: parts.load,
+                path_globs: parts.path_globs,
+            },
+        },
     };
     let corpus = Arc::new(SelectedCorpus::<Co, Co>::Memory(parts.corpus));
     let observer_host =
         slot_observer_factory::new(Arc::clone(&corpus), answer_codec, instruments.clone());
     let storage = SelectedStorage {
-        corpus,
-        observer_host,
+        inventory: Inventory {
+            corpus,
+            observer_host,
+        },
         cache: SelectedCache::<Ca, Ca, Ca>::Discard(parts.cache),
     };
     let runtime = SelectedRuntime {
-        session_report: SelectedSessionReport::<Sr, Sr, Sr>::Off(parts.session_report),
-        refusal: SelectedRefusal::<Rf, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
-            parts.refusal,
-        ),
+        reporting: Reporting {
+            session_report: SelectedSessionReport::<Sr, Sr, Sr>::Off(parts.session_report),
+            refusal: SelectedRefusal::<Rf, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
+                parts.refusal,
+            ),
+        },
         scheduler: SelectedScheduler::<Arc<Sh>, Arc<Sh>>::Sequential(Arc::new(parts.scheduler)),
     };
     super::factory::new(core, storage, runtime, domain, keeping, policy, instruments)
@@ -1050,7 +1093,7 @@ fn pipeline_retains_slot_order_and_reports_the_publication_decision() {
     );
 }
 
-fn check(service: &impl PipelineServicePort, cache: &CacheFake, scans: &AtomicUsize) {
+fn check(service: &impl BatchServicePort, cache: &CacheFake, scans: &AtomicUsize) {
     let valid = matrix_request(vec![("a.txt", "hello")]);
     let mut invalid = valid.clone();
     let relation = HostRelation {
@@ -1098,7 +1141,7 @@ fn check(service: &impl PipelineServicePort, cache: &CacheFake, scans: &AtomicUs
             gate: G,
         ) -> CheckedBatchResult<PipelineError, E2>
         where
-            P: PipelineServicePort,
+            P: BatchServicePort,
             G: FnOnce() -> Result<(), E2> + Send,
             E2: Send,
         {
@@ -3421,7 +3464,7 @@ fn closed_inventory_listed_is_honored_including_empty_and_extra_paths() {
     check_unsorted_listed_inventory(&svc, &state);
 }
 
-fn check_unsorted_listed_inventory(svc: &impl PipelineServicePort, state: &ScriptedCrossFileState) {
+fn check_unsorted_listed_inventory(svc: &impl BatchServicePort, state: &ScriptedCrossFileState) {
     let mut listed_req =
         two_rule_cross_file_request(Corpus::Disk(CorpusListing::Walked), PathBuf::from("/repo"));
     listed_req.project_inputs.inventory = ClosedInventory::Listed(PathList::from(vec![

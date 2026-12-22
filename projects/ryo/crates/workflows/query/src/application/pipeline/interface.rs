@@ -2,6 +2,7 @@
 
 use super::concepts::slot_observer::interface::SlotObserverSessionServicePort;
 use super::errors::PipelineError;
+use super::types::QuerySession;
 use super::types::{
     AdmittedSlot, BatchCounters, CheckedBatchResult, CorpusQueryRequests, ExecutedSlotReport,
     LoadedGroupState, SourceWordsLanguage,
@@ -10,10 +11,21 @@ use crate::domain::route::concepts::engine_plan::types::PreparedLanguage;
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::types::{BuildIdentityLookup, CachePersistence, Kept};
 use crate::outbound::session_report::types::FormattedSessionReport;
+use instrumentation::Instruments;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 
-/// Execute ordered batches using the collaborators and cache bound to this session.
+/// The session owns program reuse, per-request defaults and round accounting.
 pub(crate) trait PipelineServicePort: Send + Sync {
+    /// Session instrumentation.
+    type Kit: Instruments;
+    /// Transfer the bounded state without cloning caches or the recording kit.
+    fn into_session(self) -> QuerySession<Self::Kit>;
+}
+
+/// Execute ordered batches using the collaborators and cache bound to this session.
+pub(crate) trait BatchServicePort: Send + Sync {
+    /// Session controller shared across batches.
+    type Controller: PipelineServicePort;
     /// Compiled path-glob matcher type produced by the bound globs port.
     type Globs;
 

@@ -2,8 +2,11 @@
 
 use super::constants::MISSING_PARAMETER_MESSAGE;
 use super::types::{Boundary, FailedPort, RuleIdList};
+use super::types::{QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome, QueryCacheSnapshot};
 use crate::application::pipeline::errors::PipelineError;
 use crate::domain::decode::types::QueryPlurality;
+use crate::outbound::cache::errors::CacheError;
+use crate::outbound::cache::types::{BuildIdentityLookup, CachePersistence, Kept};
 use crate::outbound::memory::errors::MemoryError;
 use ryo_plan::lower::schema::RuleId;
 use ryo_relations::description::types::{HostColumnName, HostKind, HostRelationName, LanguageName};
@@ -229,6 +232,64 @@ impl From<MemoryError> for Boundary<QueryError> {
         Self(QueryError::Io {
             what: FailedPort::Memory,
             reason: error.to_string(),
+        })
+    }
+}
+
+impl From<(CachePersistence, Result<Kept, CacheError>)>
+    for Boundary<Result<QueryCacheSnapshot, QueryError>>
+{
+    fn from(input: (CachePersistence, Result<Kept, CacheError>)) -> Self {
+        let (persistence, result) = input;
+        let persistence = Boundary::from(persistence).0;
+        Self(match result {
+            Ok(kept) => {
+                let mut scopes = Vec::with_capacity(kept.scopes.len());
+                for entry in kept.scopes {
+                    scopes.push(Boundary::from(entry).0);
+                }
+                Ok(QueryCacheSnapshot {
+                    scopes,
+                    persistence,
+                })
+            }
+            Err(err) => Err(QueryError::Io {
+                what: FailedPort::Cache,
+                reason: err.to_string(),
+            }),
+        })
+    }
+}
+impl From<(CachePersistence, Result<(), CacheError>)>
+    for Boundary<Result<QueryCacheKeepOutcome, QueryError>>
+{
+    fn from(input: (CachePersistence, Result<(), CacheError>)) -> Self {
+        let (persistence, result) = input;
+        Self(match result {
+            Ok(()) => Ok(match persistence {
+                CachePersistence::Active => QueryCacheKeepOutcome::Kept,
+                CachePersistence::Discard => QueryCacheKeepOutcome::Discarded,
+            }),
+            Err(err) => Err(QueryError::Io {
+                what: FailedPort::Cache,
+                reason: err.to_string(),
+            }),
+        })
+    }
+}
+impl From<Result<BuildIdentityLookup, CacheError>>
+    for Boundary<Result<QueryBuildIdentity, QueryError>>
+{
+    fn from(input: Result<BuildIdentityLookup, CacheError>) -> Self {
+        Self(match input {
+            Ok(BuildIdentityLookup::Present(identity)) => Ok(QueryBuildIdentity::Tagged(
+                QueryBuildTag(identity.as_ref().to_owned()),
+            )),
+            Ok(BuildIdentityLookup::Absent) => Ok(QueryBuildIdentity::Unscoped),
+            Err(err) => Err(QueryError::Io {
+                what: FailedPort::Cache,
+                reason: err.to_string(),
+            }),
         })
     }
 }

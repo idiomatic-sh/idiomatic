@@ -1,6 +1,9 @@
 //! Direct binary wire encoding and decoding for [`PreparedSnapshot`].
 
 use super::super::super::types::{CallPool, PackDecodeFault};
+use super::super::super::types::{
+    PreparedInstructions, PreparedPlanFormat, PreparedPlanPools, PreparedWireFormat,
+};
 use super::super::call_codec::interface::CallCodecServicePort;
 use super::super::operator_codec::interface::OperatorCodecServicePort;
 use super::super::pack_wire::interface::PackWireServicePort;
@@ -32,42 +35,42 @@ use ryo_table::table::types::CellWord;
 /// Write a discriminant tag via the bound wire codec.
 macro_rules! put_tag {
     ($self:expr, $encoded:expr, $tag:expr) => {
-        $self.wire.write_tag($encoded, WireTag($tag))
+        $self.wire().write_tag($encoded, WireTag($tag))
     };
 }
 
 /// Read a discriminant tag via the bound wire codec.
 macro_rules! get_tag {
     ($self:expr, $unread:expr) => {
-        $self.wire.read_tag($unread)?.0
+        $self.wire().read_tag($unread)?.0
     };
 }
 
 /// Write a `u32` field via the bound wire codec.
 macro_rules! put_u32 {
     ($self:expr, $encoded:expr, $value:expr) => {
-        $self.wire.write_u32($encoded, WireU32($value))
+        $self.wire().write_u32($encoded, WireU32($value))
     };
 }
 
 /// Read a `u32` field via the bound wire codec.
 macro_rules! get_u32 {
     ($self:expr, $unread:expr) => {
-        $self.wire.read_u32($unread)?.0
+        $self.wire().read_u32($unread)?.0
     };
 }
 
 /// Write a collection length prefix via the bound wire codec.
 macro_rules! put_len {
     ($self:expr, $encoded:expr, $len:expr) => {
-        $self.wire.write_len($encoded, WireLen($len))
+        $self.wire().write_len($encoded, WireLen($len))
     };
 }
 
 /// Read a length-prefixed vector using a bounded header capacity.
 macro_rules! read_vec {
     ($self:expr, $unread:expr, $elem:expr) => {{
-        let header = $self.wire.read_vec_header($unread)?;
+        let header = $self.wire().read_vec_header($unread)?;
         let mut out = Vec::with_capacity(header.prealloc.0);
         for _ in 0..header.count.0 {
             out.push($elem);
@@ -76,23 +79,18 @@ macro_rules! read_vec {
     }};
 }
 
+/// Codecs used together for a prepared snapshot.
+type BoundPreparedFormat<W, O, L, S, P> =
+    PreparedPlanFormat<PreparedWireFormat<W, O>, PreparedPlanPools<PreparedInstructions<L, S>, P>>;
+
 /// [`PreparedCodecServicePort`] implementation bound to the load recorder and pack format.
 #[derive(Debug, Clone)]
-pub(super) struct PreparedCodecService<W, O, L, S, P, I> {
-    /// Binary representation and checked cursor operations.
-    wire: W,
-    /// Operator primitives shared by both pool formats.
-    operators: O,
-    /// Logical and prepared operator calls.
-    calls: L,
-    /// Prepared operations and scalar expressions.
-    steps: S,
-    /// Syntax prefixes shared by the plan.
-    prefixes: P,
+pub(super) struct PreparedCodecService<I, PreparedPlanFormat> {
     /// Recorder supplied by the composition root.
     instruments: I,
+    /// Plan format.
+    format: PreparedPlanFormat,
 }
-
 impl<
     W: PackWireServicePort<Instruments = I>,
     O: OperatorCodecServicePort<Instruments = I>,
@@ -100,27 +98,19 @@ impl<
     S: StepCodecServicePort<Instruments = I>,
     P: PrefixCodecServicePort<Instruments = I>,
     I: Instruments,
-> PreparedCodecService<W, O, L, S, P, I>
+> PreparedCodecService<I, BoundPreparedFormat<W, O, L, S, P>>
 {
     /// Bind the dependencies once for all groups.
-    pub(super) const fn new(
-        wire: W,
-        operators: O,
-        calls: L,
-        steps: S,
-        prefixes: P,
-        instruments: I,
-    ) -> Self {
+    pub(super) const fn new(format: BoundPreparedFormat<W, O, L, S, P>, instruments: I) -> Self {
         Self {
-            wire,
-            operators,
-            calls,
-            steps,
-            prefixes,
             instruments,
+            format,
         }
     }
-
+    /// Binary primitives shared by the plan pools.
+    const fn wire(&self) -> &W {
+        &self.format.encoding.wire
+    }
     /// Write a slice of `u32`-convertible values.
     fn put_u32s<T>(&self, encoded: &mut WireOwnedBytes, values: &[T])
     where
@@ -143,12 +133,12 @@ impl<
     /// Write [`InputNumber`].
     fn enc_input_num(&self, encoded: &mut WireOwnedBytes, num: InputNumber) {
         let raw = u64::try_from(usize::from(num)).unwrap_or(u64::MAX);
-        self.wire.write_u64(encoded, WireU64(raw));
+        self.wire().write_u64(encoded, WireU64(raw));
     }
 
     /// Read [`InputNumber`].
     fn dec_input_num(&self, unread: &mut WireBytes<'_>) -> Result<InputNumber, PackDecodeFault> {
-        let raw = self.wire.read_u64(unread)?.0;
+        let raw = self.wire().read_u64(unread)?.0;
         usize::try_from(raw)
             .map(InputNumber::from)
             .map_err(|_err| PackDecodeFault::InvalidDomain)
@@ -173,7 +163,7 @@ impl<
     fn enc_patterns(&self, encoded: &mut WireOwnedBytes, patterns: &[PatternString]) {
         put_len!(self, encoded, patterns.len());
         for pat in patterns {
-            self.wire.write_str(encoded, WireStr(pat.0.as_str()));
+            self.wire().write_str(encoded, WireStr(pat.0.as_str()));
         }
     }
 
@@ -185,7 +175,7 @@ impl<
         Ok(read_vec!(
             self,
             unread,
-            PatternString(self.wire.read_string(unread)?.0)
+            PatternString(self.wire().read_string(unread)?.0)
         ))
     }
 
@@ -199,7 +189,7 @@ impl<
 
     /// Read a vector of [`InputDemand`]s.
     fn dec_demands(&self, unread: &mut WireBytes<'_>) -> Result<Vec<InputDemand>, PackDecodeFault> {
-        let header = self.wire.read_vec_header(unread)?;
+        let header = self.wire().read_vec_header(unread)?;
         let mut items = Vec::with_capacity(header.prealloc.0);
         for _ in 0..header.count.0 {
             items.push(self.dec_demand(unread)?);
@@ -219,7 +209,7 @@ impl<
             Demand::Key { column, key } => {
                 put_tag!(self, encoded, 2_u8);
                 put_u32!(self, encoded, u32::from(*column));
-                self.wire.write_u64(encoded, WireU64(u64::from(*key)));
+                self.wire().write_u64(encoded, WireU64(u64::from(*key)));
             }
         }
     }
@@ -232,7 +222,7 @@ impl<
             1_u8 => Demand::Exists,
             2_u8 => Demand::Key {
                 column: ColumnNumber::from(get_u32!(self, unread)),
-                key: CellWord::from(self.wire.read_u64(unread)?.0),
+                key: CellWord::from(self.wire().read_u64(unread)?.0),
             },
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
@@ -241,6 +231,7 @@ impl<
 
     /// Write [`StepSummary`].
     fn enc_summary(&self, encoded: &mut WireOwnedBytes, summary: &StepSummary) {
+        let operators = &self.format.encoding.operators;
         match &summary.gate {
             Gate::AllOf(set) => {
                 put_tag!(self, encoded, 0_u8);
@@ -278,13 +269,14 @@ impl<
         for test in &summary.tests {
             self.enc_input_num(encoded, test.input);
             put_u32!(self, encoded, u32::from(test.column));
-            self.operators.enc_function(encoded, test.function);
+            operators.enc_function(encoded, test.function);
             self.put_u32s(encoded, &test.literals);
         }
     }
 
     /// Read [`StepSummary`].
     fn dec_summary(&self, unread: &mut WireBytes<'_>) -> Result<StepSummary, PackDecodeFault> {
+        let operators = &self.format.encoding.operators;
         let gate = match get_tag!(self, unread) {
             0_u8 => Gate::AllOf(self.dec_input_set(unread)?),
             1_u8 => Gate::AnyOf(self.dec_input_set(unread)?),
@@ -297,7 +289,7 @@ impl<
             2_u8 => RowFailure::UnlessLocated(ColumnNumber::from(get_u32!(self, unread))),
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
-        let col_header = self.wire.read_vec_header(unread)?;
+        let col_header = self.wire().read_vec_header(unread)?;
         let mut columns = Vec::with_capacity(col_header.prealloc.0);
         for _ in 0..col_header.count.0 {
             columns.push(match get_tag!(self, unread) {
@@ -309,12 +301,12 @@ impl<
                 _ => return Err(PackDecodeFault::InvalidPayload),
             });
         }
-        let test_header = self.wire.read_vec_header(unread)?;
+        let test_header = self.wire().read_vec_header(unread)?;
         let mut tests = Vec::with_capacity(test_header.prealloc.0);
         for _ in 0..test_header.count.0 {
             let input = self.dec_input_num(unread)?;
             let column = ColumnNumber::from(get_u32!(self, unread));
-            let function = self.operators.dec_function(unread)?;
+            let function = operators.dec_function(unread)?;
             let literals: Vec<TextId> = self.get_u32s(unread)?;
             tests.push(StepTest {
                 input,
@@ -337,6 +329,7 @@ impl<
         encoded: &mut WireOwnedBytes,
         src: &BoundSource,
     ) -> Result<(), PackFrameFault> {
+        let operators = &self.format.encoding.operators;
         match src {
             BoundSource::Node(id) => {
                 put_tag!(self, encoded, 0_u8);
@@ -344,8 +337,8 @@ impl<
             }
             BoundSource::Catalog { relation, slot } => {
                 put_tag!(self, encoded, 1_u8);
-                self.operators.enc_relation(encoded, *relation)?;
-                self.operators.enc_count(encoded, *slot);
+                operators.enc_relation(encoded, *relation)?;
+                operators.enc_count(encoded, *slot);
             }
             BoundSource::Tree {
                 relation,
@@ -354,8 +347,8 @@ impl<
                 columns,
             } => {
                 put_tag!(self, encoded, 2_u8);
-                self.operators.enc_relation(encoded, *relation)?;
-                self.operators.enc_count(encoded, *slot);
+                operators.enc_relation(encoded, *relation)?;
+                operators.enc_count(encoded, *slot);
                 let form_tag = match form {
                     TreeForm::Edges => 0_u8,
                     TreeForm::Elements => 1_u8,
@@ -372,15 +365,16 @@ impl<
 
     /// Read [`BoundSource`].
     fn dec_source(&self, unread: &mut WireBytes<'_>) -> Result<BoundSource, PackDecodeFault> {
+        let operators = &self.format.encoding.operators;
         match get_tag!(self, unread) {
             0_u8 => Ok(BoundSource::Node(PlanNodeId::from(get_u32!(self, unread)))),
             1_u8 => Ok(BoundSource::Catalog {
-                relation: self.operators.dec_relation(unread)?,
-                slot: self.operators.dec_count(unread)?,
+                relation: operators.dec_relation(unread)?,
+                slot: operators.dec_count(unread)?,
             }),
             2_u8 => {
-                let relation = self.operators.dec_relation(unread)?;
-                let slot = self.operators.dec_count(unread)?;
+                let relation = operators.dec_relation(unread)?;
+                let slot = operators.dec_count(unread)?;
                 let form = match get_tag!(self, unread) {
                     0_u8 => TreeForm::Edges,
                     1_u8 => TreeForm::Elements,
@@ -406,6 +400,8 @@ impl<
         encoded: &mut WireOwnedBytes,
         node: &BoundNodeSnapshot,
     ) -> Result<(), PackFrameFault> {
+        let operators = &self.format.encoding.operators;
+        let steps = &self.format.pools.instructions.steps;
         put_u32!(self, encoded, node.call_id.0);
         put_u32!(self, encoded, node.shape_id.0);
         self.put_u32s(encoded, &node.node_inputs);
@@ -421,7 +417,7 @@ impl<
             ConsumersSnapshot::Shared => 2_u8,
         };
         put_tag!(self, encoded, cons);
-        self.operators.enc_count(encoded, node.consumers_total);
+        operators.enc_count(encoded, node.consumers_total);
         put_len!(self, encoded, node.node_producers.len());
         for &prod in &node.node_producers {
             match prod {
@@ -461,19 +457,20 @@ impl<
             OptionalPreparedStep::Absent => put_tag!(self, encoded, 0_u8),
             OptionalPreparedStep::Step(step) => {
                 put_tag!(self, encoded, 1_u8);
-                self.steps.enc_prepared_step(encoded, step);
+                steps.enc_prepared_step(encoded, step);
             }
         }
         match &node.node_fault {
             OptionalNodeFault::Absent => put_tag!(self, encoded, 0_u8),
             OptionalNodeFault::Fault(fault) => {
                 put_tag!(self, encoded, 1_u8);
-                self.operators.enc_fault(encoded, fault);
+                operators.enc_fault(encoded, fault);
             }
         }
         self.enc_scope(encoded, node.step_lifetime);
-        self.steps.enc_profile(encoded, &node.node_profile);
-        self.wire.write_u8(encoded, WireU8(node.node_stop_flags.0));
+        steps.enc_profile(encoded, &node.node_profile);
+        self.wire()
+            .write_u8(encoded, WireU8(node.node_stop_flags.0));
         match &node.node_stop_deps {
             StopDepsSnapshot::None => put_tag!(self, encoded, 0_u8),
             StopDepsSnapshot::One(id) => {
@@ -499,10 +496,12 @@ impl<
 
     /// Read [`BoundNodeSnapshot`].
     fn dec_node(&self, unread: &mut WireBytes<'_>) -> Result<BoundNodeSnapshot, PackDecodeFault> {
+        let operators = &self.format.encoding.operators;
+        let steps = &self.format.pools.instructions.steps;
         let call_id = CallPoolId(get_u32!(self, unread));
         let shape_id = ShapePoolId(get_u32!(self, unread));
         let node_inputs = self.get_u32s(unread)?;
-        let src_header = self.wire.read_vec_header(unread)?;
+        let src_header = self.wire().read_vec_header(unread)?;
         let mut node_sources = Vec::with_capacity(src_header.prealloc.0);
         for _ in 0..src_header.count.0 {
             node_sources.push(self.dec_source(unread)?);
@@ -515,8 +514,8 @@ impl<
             2_u8 => ConsumersSnapshot::Shared,
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
-        let consumers_total = self.operators.dec_count(unread)?;
-        let prod_header = self.wire.read_vec_header(unread)?;
+        let consumers_total = operators.dec_count(unread)?;
+        let prod_header = self.wire().read_vec_header(unread)?;
         let mut node_producers = Vec::with_capacity(prod_header.prealloc.0);
         for _ in 0..prod_header.count.0 {
             node_producers.push(match get_tag!(self, unread) {
@@ -535,24 +534,24 @@ impl<
                 _ => return Err(PackDecodeFault::InvalidPayload),
             });
         }
-        let shape_header = self.wire.read_vec_header(unread)?;
+        let shape_header = self.wire().read_vec_header(unread)?;
         let mut input_shapes = Vec::with_capacity(shape_header.prealloc.0);
         for _ in 0..shape_header.count.0 {
             input_shapes.push(ShapePoolId(get_u32!(self, unread)));
         }
         let step_binding = match get_tag!(self, unread) {
             0_u8 => OptionalPreparedStep::Absent,
-            1_u8 => OptionalPreparedStep::Step(self.steps.dec_prepared_step(unread)?),
+            1_u8 => OptionalPreparedStep::Step(steps.dec_prepared_step(unread)?),
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
         let node_fault = match get_tag!(self, unread) {
             0_u8 => OptionalNodeFault::Absent,
-            1_u8 => OptionalNodeFault::Fault(self.operators.dec_fault(unread)?),
+            1_u8 => OptionalNodeFault::Fault(operators.dec_fault(unread)?),
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
         let step_lifetime = self.dec_scope(unread)?;
-        let node_profile = self.steps.dec_profile(unread)?;
-        let node_stop_flags = StopFlagsBits(self.wire.read_u8(unread)?.0);
+        let node_profile = steps.dec_profile(unread)?;
+        let node_stop_flags = StopFlagsBits(self.wire().read_u8(unread)?.0);
         let node_stop_deps = match get_tag!(self, unread) {
             0_u8 => StopDepsSnapshot::None,
             1_u8 => StopDepsSnapshot::One(PlanNodeId::from(get_u32!(self, unread))),
@@ -592,7 +591,7 @@ impl<
     S: StepCodecServicePort<Instruments = I>,
     P: PrefixCodecServicePort<Instruments = I>,
     I: Instruments,
-> PreparedCodecServicePort for PreparedCodecService<W, O, L, S, P, I>
+> PreparedCodecServicePort for PreparedCodecService<I, BoundPreparedFormat<W, O, L, S, P>>
 {
     type Instruments = I;
 
@@ -637,29 +636,31 @@ impl<
         encoded: &mut WireOwnedBytes,
         snap: &PreparedSnapshot,
     ) -> Result<(), PackFrameFault> {
+        let operators = &self.format.encoding.operators;
+        let calls = &self.format.pools.instructions.calls;
+        let prefixes = &self.format.pools.prefixes;
         self.instruments.measure_result(
             concat!(module_path!(), stringify!(::enc_prepared)).into(),
             || {
-                self.operators.enc_shapes(encoded, &snap.shapes);
+                operators.enc_shapes(encoded, &snap.shapes);
                 self.enc_patterns(encoded, &snap.regexes);
                 put_len!(self, encoded, snap.globs.len());
                 for glob in &snap.globs {
                     self.enc_patterns(encoded, &glob.compiled_patterns);
                     put_len!(self, encoded, glob.interpreted.len());
                     for item in &glob.interpreted {
-                        self.wire
+                        self.wire()
                             .write_str(encoded, WireStr(item.glob_pattern.0.as_str()));
                         put_u32!(self, encoded, item.required_start.0);
                         put_u32!(self, encoded, item.required_end.0);
                     }
                 }
-                self.calls
-                    .enc_calls(encoded, CallPool::Prepared, &snap.calls);
+                calls.enc_calls(encoded, CallPool::Prepared, &snap.calls);
                 put_len!(self, encoded, snap.symbol_sets.len());
                 for words in &snap.symbol_sets {
                     put_len!(self, encoded, words.0.len());
                     for word in &words.0 {
-                        self.wire.write_u64(encoded, WireU64(word.0));
+                        self.wire().write_u64(encoded, WireU64(word.0));
                     }
                 }
                 put_len!(self, encoded, snap.nodes.len());
@@ -675,7 +676,7 @@ impl<
                 put_len!(self, encoded, snap.refused.len());
                 for fault in &snap.refused {
                     put_u32!(self, encoded, u32::from(fault.rule));
-                    self.operators.enc_fault(encoded, &fault.fault);
+                    operators.enc_fault(encoded, &fault.fault);
                 }
                 let emit_tag = match snap.emission {
                     EmissionModeSnapshot::AdHoc => 0_u8,
@@ -688,12 +689,12 @@ impl<
                     put_u32!(self, encoded, u32::from(sub.target_column));
                     put_u32!(self, encoded, u32::from(sub.entry_id));
                     let raw = u64::try_from(usize::from(sub.keyed_source)).unwrap_or(u64::MAX);
-                    self.wire.write_u64(encoded, WireU64(raw));
+                    self.wire().write_u64(encoded, WireU64(raw));
                     put_u32!(self, encoded, u32::from(sub.keyed_col));
                     self.put_u32s(encoded, &sub.external_nodes);
                     self.put_u32s(encoded, &sub.subgraph_nodes);
                 }
-                self.prefixes.enc_prefix(encoded, &snap.prefix);
+                prefixes.enc_prefix(encoded, &snap.prefix);
                 Ok(())
             },
         )
@@ -703,7 +704,9 @@ impl<
         &self,
         unread: &mut WireBytes<'_>,
     ) -> Result<PreparedSnapshot, PackDecodeFault> {
-        let shapes = read_vec!(self, unread, self.operators.dec_shape(unread)?);
+        let operators = &self.format.encoding.operators;
+        let prefixes = &self.format.pools.prefixes;
+        let shapes = read_vec!(self, unread, operators.dec_shape(unread)?);
         let regexes = self.dec_patterns(unread)?;
         let globs = read_vec!(
             self,
@@ -714,21 +717,25 @@ impl<
                     self,
                     unread,
                     InterpretedGlobSnapshot {
-                        glob_pattern: PatternString(self.wire.read_string(unread)?.0),
+                        glob_pattern: PatternString(self.wire().read_string(unread)?.0),
                         required_start: GlobByteOffset(get_u32!(self, unread)),
                         required_end: GlobByteOffset(get_u32!(self, unread)),
                     }
                 ),
             }
         );
-        let calls = read_vec!(self, unread, self.calls.dec_call(unread)?);
+        let calls = read_vec!(
+            self,
+            unread,
+            self.format.pools.instructions.calls.dec_call(unread)?
+        );
         let symbol_sets = read_vec!(
             self,
             unread,
             WordList(read_vec!(
                 self,
                 unread,
-                SnapshotWord(self.wire.read_u64(unread)?.0)
+                SnapshotWord(self.wire().read_u64(unread)?.0)
             ))
         );
         let nodes = read_vec!(self, unread, self.dec_node(unread)?);
@@ -746,7 +753,7 @@ impl<
             unread,
             RuleFault {
                 rule: RuleOrdinal::from(get_u32!(self, unread)),
-                fault: self.operators.dec_fault(unread)?,
+                fault: operators.dec_fault(unread)?,
             }
         );
         let emission = match get_tag!(self, unread) {
@@ -758,7 +765,7 @@ impl<
             let target_node = PlanNodeId::from(get_u32!(self, unread));
             let target_column = ColumnNumber::from(get_u32!(self, unread));
             let entry_id = PlanNodeId::from(get_u32!(self, unread));
-            let raw_src = self.wire.read_u64(unread)?.0;
+            let raw_src = self.wire().read_u64(unread)?.0;
             let keyed_source = SourceOrdinal::from(
                 usize::try_from(raw_src).map_err(|_err| PackDecodeFault::InvalidDomain)?,
             );
@@ -773,7 +780,7 @@ impl<
                 subgraph_nodes: self.get_u32s(unread)?,
             }
         });
-        let prefix = self.prefixes.dec_prefix(unread)?;
+        let prefix = prefixes.dec_prefix(unread)?;
         Ok(PreparedSnapshot {
             shapes,
             regexes,

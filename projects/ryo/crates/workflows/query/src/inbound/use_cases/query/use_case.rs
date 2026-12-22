@@ -4,19 +4,20 @@
 use super::constants::EMPTY_PIPELINE_RESULT_MESSAGE;
 use super::errors::QueryError;
 use super::interface::QueryUseCase;
-use super::types::QueryKeptScopes;
 use super::types::{
     BatchQueryOutcomes, BatchQueryRequest, BatchQueryRequests, Boundary, FailedPort, MaxRows,
-    PlannedRowsRequest, QueryBatchReport, QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome,
+    PlannedRowsRequest, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
     QueryCacheSnapshot, QueryDiagnostic, QueryNumber, QueryReport, QueryRoundTally,
     QuerySessionLine, QueryUseCaseOutcome, QueryUseCasePoint, RowsCount, RunReport, RunRequest,
     SelectedHeadings, SessionReportOutput,
 };
+use super::types::{
+    QueryExecution, QueryKeptScopes, QueryOperationsReader, QueryOperationsServicePort,
+    RowProjection,
+};
 use crate::application::budget::interface::{BudgetScopeServicePort as _, BudgetServicePort};
 use crate::application::budget::types::{BudgetCapturePolicy, BudgetGateFailure, BudgetGateMode};
-use crate::application::pipeline::interface::{
-    CheckedPipelineServicePort as _, PipelineServicePort,
-};
+use crate::application::pipeline::interface::{BatchServicePort, CheckedPipelineServicePort as _};
 use crate::application::pipeline::types::CorpusQueryRequests;
 use crate::application::pipeline::types::{
     Corpus, CorpusQueryRequest, NamedQuery, PipelineReport, UnclaimedPolicy,
@@ -25,8 +26,7 @@ use crate::domain::admit::types::{QueryApplicability, SourceLanguage};
 use crate::domain::decode::interface::DecodeServicePort;
 use crate::domain::decode::types::QueryColumnHeadings;
 use crate::domain::decode::types::{QueryPlurality, RowLimit};
-use crate::outbound::cache::types::BuildIdentityLookup;
-use crate::outbound::cache::types::{CachePersistence, Kept};
+use crate::outbound::cache::types::Kept;
 use crate::outbound::corpus::types::{
     ClosedInventory, CorpusListing, ProjectAuthorityInputs, RepositorySource,
 };
@@ -44,52 +44,40 @@ use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use ryo_table::table::types::ColumnName;
 use std::collections::BTreeMap;
 
-/// Static collaborator environment bound to [`QueryUseCaseImpl`].
-pub(super) trait QueryEnv: Send + Sync {
-    /// Query execution pipeline shared across batches and rows projections.
-    type Pipeline: PipelineServicePort;
-    /// Default query headings port.
-    type Headings: QueryHeadingsOutboundPort;
-    /// Caller-supplied heading resolution hook.
-    type CustomHeadings: Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync;
-    /// Union-heading tabular row decoder.
-    type Decode: DecodeServicePort;
-    /// Unified resident-memory budget guard shared across `query`, `rows`, `check_budget`, and
-    /// cross-file evaluation.
-    type Budget: BudgetServicePort;
-    /// Caller-selected measurement recorder.
-    type Instruments: Instruments;
+/// Unified query execution, tabular projection, budget check, and session reporting.
+pub(super) struct QueryUseCaseImpl<Q: QueryOperationsServicePort, I: Instruments> {
+    /// Bound services.
+    parts: Q,
+    /// Records batch and single query measurements.
+    instruments: I,
 }
 
-/// Unified query execution, tabular projection, budget check, and session reporting use case.
-pub(super) struct QueryUseCaseImpl<E: QueryEnv> {
-    /// Pipeline shared across batches and rows projections.
-    pipeline: E::Pipeline,
-    /// Query headings resolver (empty adapter or caller-supplied hook).
-    headings: SelectedHeadings<E::Headings, E::CustomHeadings>,
-    /// Union-heading row projection domain service.
-    decode: E::Decode,
-    /// Unified resident-memory budget guard.
-    budget: E::Budget,
-    /// Caller-selected measurement recorder.
-    instruments: E::Instruments,
-}
-
-impl<E: QueryEnv> QueryUseCaseImpl<E> {
-    /// Constructs the unified `query` use-case implementation with its bound collaborators.
-    #[must_use = "invoke the constructed query use case"]
+impl<P, B, H, F, D, I>
+    QueryUseCaseImpl<
+        QueryOperationsReader<QueryExecution<P, B>, RowProjection<SelectedHeadings<H, F>, D>>,
+        I,
+    >
+where
+    P: BatchServicePort,
+    B: BudgetServicePort,
+    H: QueryHeadingsOutboundPort,
+    F: Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync,
+    D: DecodeServicePort,
+    I: Instruments,
+{
+    /// Bind execution and result projection for this session.
     pub(super) const fn new(
-        pipeline: E::Pipeline,
-        headings: SelectedHeadings<E::Headings, E::CustomHeadings>,
-        decode: E::Decode,
-        budget: E::Budget,
-        instruments: E::Instruments,
+        pipeline: P,
+        budget: B,
+        headings: SelectedHeadings<H, F>,
+        decode: D,
+        instruments: I,
     ) -> Self {
         Self {
-            pipeline,
-            headings,
-            decode,
-            budget,
+            parts: QueryOperationsReader {
+                execution: QueryExecution { pipeline, budget },
+                rows: RowProjection { headings, decode },
+            },
             instruments,
         }
     }
@@ -99,7 +87,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
         &self,
         query: &RyoQlQuery,
     ) -> Result<Vec<ColumnName>, QueryDiagnostic> {
-        match &self.headings {
+        match &self.parts.rows.headings {
             SelectedHeadings::Port(port) => match port.headings(query) {
                 Ok(items) => {
                     let mut columns = Vec::with_capacity(items.len());
@@ -204,7 +192,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
     ) -> RunReport {
         let point = PointName::from(QueryUseCasePoint::RowsReport);
         let start = self.instruments.enter(point);
-        let projected = self.decode.project_rows(
+        let projected = self.parts.rows.decode.project_rows(
             heading_names,
             &report.decoded.rows,
             RowLimit::from(limit),
@@ -244,8 +232,8 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
         let planned = self.prepare_request(&request, plurality)?;
         let mem_point = PointName::from(QueryUseCasePoint::RowsMemory);
         let mem_start = self.instruments.enter(mem_point);
-        let mut budget_scope = <E::Budget as BudgetServicePort>::Scope::from((
-            &self.budget,
+        let mut budget_scope = <B as BudgetServicePort>::Scope::from((
+            &self.parts.execution.budget,
             BudgetCapturePolicy::ReadLimit,
         ));
         let limit_reading = budget_scope.capture();
@@ -263,7 +251,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
             limit: captured_limit,
             point: mem_point,
         };
-        if let Err(failure) = self.budget.publish_gate(gate_mode)() {
+        if let Err(failure) = self.parts.execution.budget.publish_gate(gate_mode)() {
             return Err(match failure {
                 BudgetGateFailure::Unreadable(err) => QueryError::Io {
                     what: FailedPort::Memory,
@@ -277,9 +265,10 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
             });
         }
 
-        let gate = self.budget.publish_gate(gate_mode);
-        let checked = <E::Pipeline as PipelineServicePort>::Checked::from((&self.pipeline, gate))
-            .execute_checked(CorpusQueryRequests(vec![planned.query_request]));
+        let gate = self.parts.execution.budget.publish_gate(gate_mode);
+        let checked =
+            <P as BatchServicePort>::Checked::from((&self.parts.execution.pipeline, gate))
+                .execute_checked(CorpusQueryRequests(vec![planned.query_request]));
         let round_tally = Boundary::from(checked.round_tally).0;
         let mut answers = checked.results;
         let Some(first) = answers.pop() else {
@@ -326,9 +315,10 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
         for req in requests {
             internal_requests.push(CorpusQueryRequest::from(req));
         }
-        let gate = self.budget.publish_gate(gate_mode);
-        let checked = <E::Pipeline as PipelineServicePort>::Checked::from((&self.pipeline, gate))
-            .execute_checked(CorpusQueryRequests(internal_requests));
+        let gate = self.parts.execution.budget.publish_gate(gate_mode);
+        let checked =
+            <P as BatchServicePort>::Checked::from((&self.parts.execution.pipeline, gate))
+                .execute_checked(CorpusQueryRequests(internal_requests));
         let gate_err = match checked.publish_gate {
             Ok(()) => None,
             Err(BudgetGateFailure::Unreadable(err)) => Some(QueryError::Io {
@@ -382,7 +372,19 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
     }
 }
 
-impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
+impl<P, B, H, F, D, I> QueryUseCase
+    for QueryUseCaseImpl<
+        QueryOperationsReader<QueryExecution<P, B>, RowProjection<SelectedHeadings<H, F>, D>>,
+        I,
+    >
+where
+    P: BatchServicePort,
+    B: BudgetServicePort,
+    H: QueryHeadingsOutboundPort,
+    F: Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync,
+    D: DecodeServicePort,
+    I: Instruments,
+{
     fn query(&self, request: BatchQueryRequest) -> Result<QueryReport, QueryError> {
         match self
             .query_batch_with_tally(BatchQueryRequests(vec![request]))
@@ -412,8 +414,8 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
                 plans.push(key.clone());
             }
         }
-        let mut budget_scope = <E::Budget as BudgetServicePort>::Scope::from((
-            &self.budget,
+        let mut budget_scope = <B as BudgetServicePort>::Scope::from((
+            &self.parts.execution.budget,
             BudgetCapturePolicy::Effective,
         ));
         let gate_mode = match budget_scope.capture() {
@@ -421,7 +423,7 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
                 let mode = BudgetGateMode::WithinUnmeasured {
                     limit: captured_limit,
                 };
-                match self.budget.publish_gate(mode)() {
+                match self.parts.execution.budget.publish_gate(mode)() {
                     Ok(()) => Ok(mode),
                     Err(BudgetGateFailure::Unreadable(err)) => Err(QueryError::Io {
                         what: FailedPort::Memory,
@@ -496,11 +498,15 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
     }
 
     fn check_budget(&self) -> Result<BudgetCheck, QueryError> {
-        self.budget.budget().map_err(|err| Boundary::from(err).0)
+        self.parts
+            .execution
+            .budget
+            .budget()
+            .map_err(|err| Boundary::from(err).0)
     }
 
     fn session_report(&self) -> SessionReportOutput {
-        match self.pipeline.session_report() {
+        match self.parts.execution.pipeline.session_report() {
             FormattedSessionReport::Text(line) => {
                 SessionReportOutput::Line(QuerySessionLine(line.as_ref().to_owned()))
             }
@@ -509,55 +515,32 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
     }
 
     fn cache_read(&self) -> Result<QueryCacheSnapshot, QueryError> {
-        let persistence = Boundary::from(self.pipeline.cache_persistence()).0;
-        match self.pipeline.cache_read() {
-            Ok(kept) => {
-                let mut scopes = Vec::with_capacity(kept.scopes.len());
-                for entry in kept.scopes {
-                    scopes.push(Boundary::from(entry).0);
-                }
-                Ok(QueryCacheSnapshot {
-                    scopes,
-                    persistence,
-                })
-            }
-            Err(err) => Err(QueryError::Io {
-                what: FailedPort::Cache,
-                reason: err.to_string(),
-            }),
-        }
+        Boundary::from((
+            self.parts.execution.pipeline.cache_persistence(),
+            self.parts.execution.pipeline.cache_read(),
+        ))
+        .0
     }
 
     fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, QueryError> {
-        let persistence = self.pipeline.cache_persistence();
-        let kept = Kept::from(scopes.0);
-        match self.pipeline.cache_keep(&kept) {
-            Ok(()) => Ok(match persistence {
-                CachePersistence::Active => QueryCacheKeepOutcome::Kept,
-                CachePersistence::Discard => QueryCacheKeepOutcome::Discarded,
-            }),
-            Err(err) => Err(QueryError::Io {
-                what: FailedPort::Cache,
-                reason: err.to_string(),
-            }),
-        }
+        Boundary::from((
+            self.parts.execution.pipeline.cache_persistence(),
+            self.parts
+                .execution
+                .pipeline
+                .cache_keep(&Kept::from(scopes.0)),
+        ))
+        .0
     }
 
     fn cache_build_identity(&self) -> Result<QueryBuildIdentity, QueryError> {
-        match self.pipeline.cache_build_identity() {
-            Ok(BuildIdentityLookup::Present(identity)) => Ok(QueryBuildIdentity::Tagged(
-                QueryBuildTag(identity.as_ref().to_owned()),
-            )),
-            Ok(BuildIdentityLookup::Absent) => Ok(QueryBuildIdentity::Unscoped),
-            Err(err) => Err(QueryError::Io {
-                what: FailedPort::Cache,
-                reason: err.to_string(),
-            }),
-        }
+        Boundary::from(self.parts.execution.pipeline.cache_build_identity()).0
     }
 
     fn verify_scheduler(&self) -> Result<(), QueryError> {
-        self.pipeline
+        self.parts
+            .execution
+            .pipeline
             .verify_scheduler()
             .map_err(|err| Boundary::from(err).0)
     }

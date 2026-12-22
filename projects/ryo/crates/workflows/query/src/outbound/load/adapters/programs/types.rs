@@ -46,3 +46,25 @@ pub(super) enum DiskCacheProbe {
     /// Corrupt, incompatible, or invalid pack file on disk; remove if recompilation fails to overwrite.
     Corrupt,
 }
+
+/// Compiler.
+pub(super) struct Compiler<L, K> {
+    /// Underlying rule-pack compilation closure.
+    pub(super) loader: L,
+    /// Derives the canonical cache key for one `(LoadBuildIdentity, LoadGroup)`.
+    pub(super) key_of: K,
+}
+/// Frames.
+pub(super) struct Frames<E, D> {
+    /// Encodes and frames refusal-free compiled programs for persistence.
+    pub(super) encode: E,
+    /// Validates and decodes persisted `.ryopack` frames back into programs.
+    pub(super) decode: D,
+}
+/// Program storage.
+pub(super) struct ProgramStorage<Compiler, Frames> {
+    /// Compiler.
+    pub(super) compiler: Compiler,
+    /// Frames.
+    pub(super) frames: Frames,
+}
