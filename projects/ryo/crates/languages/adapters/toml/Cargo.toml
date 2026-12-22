@@ -16,14 +16,14 @@ autotests = false
 name = "ryo_toml"
 
 [dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.3.4" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0" }
 strum.workspace = true
 toml_parser = "=1.1.7"
 # The `toml` crate's recoverable parse is what says a document's errors of meaning: the parser above leaves them to its consumer.
 toml.workspace = true
 
 [dev-dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.3.4", features = ["testing"] }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0", features = ["testing"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 dhat.workspace = true
