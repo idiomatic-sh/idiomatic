@@ -12,7 +12,16 @@ class NextestAdapter(DefaultsOutboundPort):
     def run(self, request: Defaults, packages: PackagesResult) -> int:
         try:
             return subprocess.run(
-                ["cargo", "nextest", "run", *package_args(packages), "--locked"], check=False
+                [
+                    "cargo",
+                    "nextest",
+                    "run",
+                    *package_args(packages),
+                    "--locked",
+                    "--failure-output",
+                    "immediate-final",
+                ],
+                check=False,
             ).returncode
         except OSError as exc:
             raise DefaultsError("Could not launch the default test suite") from exc
