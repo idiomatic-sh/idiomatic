@@ -14,7 +14,7 @@ use ryo_operators::compare::types::PlanConstant;
 use ryo_operators::compare::types::PlanExpression;
 use ryo_operators::compare::types::PredicateOutcome;
 use ryo_operators::compare::types::SourceAlias;
-use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::{RowCondition, SelectedColumns};
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::SelectArguments;
 use ryo_relations::catalog::interface::CatalogServicePort;
@@ -27,6 +27,8 @@ use ryo_ryoql::query_tokens::types::QueryView;
 struct VocabularySource<'a> {
     /// Written alias in this select.
     alias: &'a SourceAlias,
+    /// Projected name at the current step.
+    name: QueryView<'a>,
     /// Vocabulary exposed by the source.
     column: VocabularyColumn,
 }
@@ -90,45 +92,56 @@ where
     /// Collect all kind-column words compared by `steps` in written walk order.
     fn asked_kinds(&self, steps: &[OperatorCall], relations: &[PlanRelation]) -> Vec<AskedKind> {
         let mut found = Vec::new();
+        let mut outputs: Vec<Vec<(QueryView<'_>, VocabularyColumn)>> =
+            Vec::with_capacity(steps.len());
         for step in steps {
-            let OperatorCall::Select(select) = step else {
-                continue;
-            };
-            let sources: Vec<VocabularySource<'_>> = select
-                .sources
-                .iter()
-                .filter_map(|source| {
-                    let Some(OperatorCall::Base(input)) = steps.get(usize::from(source.step))
-                    else {
-                        return None;
-                    };
-                    let index = usize::try_from(u32::from(*input)).unwrap_or(usize::MAX);
-                    let Some(PlanRelation {
-                        source: RelationSource::Catalog(relation),
-                        ..
-                    }) = relations.get(index)
-                    else {
-                        return None;
-                    };
-                    let column = match self.catalog.tree_reading(*relation) {
-                        TreeReading::Nodes => VocabularyColumn::Kind,
-                        TreeReading::Edges => VocabularyColumn::Field,
-                        TreeReading::Places | TreeReading::TokenLinks | TreeReading::Filled => {
-                            return None;
+            let mut columns = Vec::new();
+            if let OperatorCall::Base(input) = step {
+                let index = usize::try_from(u32::from(*input)).unwrap_or(usize::MAX);
+                if let Some(PlanRelation {
+                    source: RelationSource::Catalog(relation),
+                    ..
+                }) = relations.get(index)
+                {
+                    match self.catalog.tree_reading(*relation) {
+                        TreeReading::Nodes => {
+                            columns.push((KIND_COLUMN.into(), VocabularyColumn::Kind));
                         }
-                    };
-                    Some(VocabularySource {
-                        alias: &source.alias,
-                        column,
-                    })
-                })
-                .collect();
-            if sources.is_empty() {
-                continue;
+                        TreeReading::Edges => {
+                            columns.push((FIELD_COLUMN.into(), VocabularyColumn::Field));
+                        }
+                        TreeReading::Places | TreeReading::TokenLinks | TreeReading::Filled => {}
+                    }
+                }
             }
-            if let RowCondition::Tested(condition) = &select.condition {
-                walk_expression(condition.as_ref(), select, &sources, &mut found);
+            if let OperatorCall::Select(select) = step {
+                let mut sources = Vec::new();
+                for source in &select.sources {
+                    if let Some(input) = outputs.get(usize::from(source.step)) {
+                        sources.extend(input.iter().map(|&(name, column)| VocabularySource {
+                            alias: &source.alias,
+                            name,
+                            column,
+                        }));
+                    }
+                }
+                if let RowCondition::Tested(condition) = &select.condition {
+                    walk_expression(condition.as_ref(), select, &sources, &mut found);
+                }
+                match &select.columns {
+                    SelectedColumns::All => {
+                        columns.extend(sources.iter().map(|source| (source.name, source.column)));
+                    }
+                    SelectedColumns::Items(items) => {
+                        for item in items.as_ref() {
+                            if let Some(column) = vocabulary_column(&item.value, select, &sources) {
+                                columns.push((item.name.as_ref().into(), column));
+                            }
+                        }
+                    }
+                }
             }
+            outputs.push(columns);
         }
         found
     }
@@ -200,15 +213,14 @@ fn vocabulary_column(
     let PlanExpression::Column(read) = expr else {
         return None;
     };
-    let source = sources.iter().find(|source| match &read.alias {
-        SourceAlias::Written(_) => source.alias == &read.alias,
-        SourceAlias::Unwritten => select.sources.len() == 1,
+    let source = sources.iter().find(|source| {
+        <&str>::from(source.name) == read.column.as_ref()
+            && match &read.alias {
+                SourceAlias::Written(_) => source.alias == &read.alias,
+                SourceAlias::Unwritten => select.sources.len() == 1,
+            }
     })?;
-    let name = match source.column {
-        VocabularyColumn::Kind => KIND_COLUMN,
-        VocabularyColumn::Field => FIELD_COLUMN,
-    };
-    (read.column.as_ref() == name).then_some(source.column)
+    Some(source.column)
 }
 
 /// Extract literal kind words from a constant expression or list.

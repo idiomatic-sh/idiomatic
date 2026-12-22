@@ -253,3 +253,26 @@ fn child_fields_use_the_edge_vocabulary_in_judgment_and_pack_lowering() {
         }
     }
 }
+
+#[test]
+fn derived_fields_retain_their_vocabulary_across_renames() {
+    let service = lower_fixture::lower_service();
+    for column in ["field", "file"] {
+        let query = format!(
+            r#"
+          let edges = select child, file, {column} as role from "syntax-child";
+          let renamed = select e.role as field, e.child as child, e.file as file from edges as e;
+          let result = select child, file from renamed where field = "no-such-field";
+          emit result subject file key(child);"#
+        );
+        let result = service.judge(&cases::check_query(&query), &cases::sample_kinds());
+        if column == "field" {
+            assert!(
+                matches!(result, Err(PlanError::UnknownField(_))),
+                "{result:?}"
+            );
+        } else {
+            drop(result.expect("renaming ordinary text does not give it a vocabulary"));
+        }
+    }
+}
