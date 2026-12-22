@@ -21,8 +21,8 @@ fn check(planner: &impl PatternPlanServicePort) {
     let lower = |source| planner.lower(source, &vocabulary, 3_usize.into());
     let plan = lower("match x: root { items: list { count(member: item) > 7 } }; emit x;".into())
         .expect("bound plan");
-    assert_eq!(plan.root.capture, CaptureMode::Project);
-    let edge = &plan.root.edges[0];
+    assert_eq!(plan.first.root.capture, CaptureMode::Project);
+    let edge = &plan.first.root.edges[0];
     assert_eq!(edge.navigation, Navigation::Field(1_u16.into()));
     assert_eq!(edge.target.edges[0].seal, Seal::MoreThan(7_usize.into()));
     assert!(matches!(

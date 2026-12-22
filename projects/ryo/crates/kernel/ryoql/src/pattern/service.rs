@@ -4,8 +4,8 @@ use super::interface::PatternServicePort;
 use super::types::{
     CaptureName, ElementClass, MatchRule, NodeProperty, PatternAxis, PatternDefinition,
     PatternEdge, PatternError, PatternHead, PatternLibrary, PatternPath, Quantifier,
-    StepDefinition, SuppressionCall, WrapperStep, WrittenComparison, WrittenExtent, WrittenPattern,
-    WrittenSuppression, WrittenValue,
+    StepDefinition, SuppressionCall, WrapperStep, WrittenClause, WrittenComparison, WrittenExtent,
+    WrittenPattern, WrittenSuppression, WrittenValue,
 };
 use crate::query_tokens::interface::QueryTokensServicePort;
 use crate::query_tokens::schema::QueryCursor;
@@ -263,6 +263,8 @@ where
             PatternAxis::Contains
         } else if self.consume_keyword(cursor, words::AFTER).is_some() {
             PatternAxis::After
+        } else if self.consume_keyword(cursor, words::PARENT).is_some() {
+            PatternAxis::Parent
         } else if self.consume_keyword(cursor, words::NEAREST).is_some() {
             PatternAxis::Nearest
         } else if self.consume_keyword(cursor, words::ANCESTOR).is_some() {
@@ -386,8 +388,17 @@ where
             let name = self.read_name(cursor)?;
             require(cursor, Punctuation('('))?;
             let argument = self.read_name(cursor)?;
+            let owner = if read_mark(cursor, Punctuation(',')).is_some() {
+                CaptureName::Named(self.read_name(cursor)?)
+            } else {
+                CaptureName::Anonymous
+            };
             require(cursor, Punctuation(')'))?;
-            WrittenSuppression::Call(SuppressionCall { name, argument })
+            WrittenSuppression::Call(SuppressionCall {
+                name,
+                argument,
+                owner,
+            })
         } else {
             WrittenSuppression::Unconditional
         };
@@ -485,6 +496,21 @@ where
             }
             require(cursor, Punctuation(';'))?;
         }
+        let first = self.read_clause(cursor)?;
+        let mut alternatives = Vec::new();
+        while !<&str>::from(read_space(cursor)).is_empty() {
+            alternatives.push(self.read_clause(cursor)?);
+        }
+        Ok(MatchRule {
+            patterns,
+            steps,
+            first,
+            alternatives,
+        })
+    }
+
+    /// Every match has its own bindings, predicates and projection.
+    fn read_clause(&self, cursor: &mut QueryCursor<'_>) -> Result<WrittenClause, PatternError> {
         self.read_keyword(cursor, words::MATCH)?;
         let mut conditions = Vec::new();
         let root = self.read_shape(cursor, &mut conditions)?;
@@ -494,12 +520,7 @@ where
         let extent = self.read_projection(cursor, &mut emit)?;
         let suppression = self.read_suppression(cursor)?;
         require(cursor, Punctuation(';'))?;
-        if !<&str>::from(read_space(cursor)).is_empty() {
-            return Err(cursor.position.into());
-        }
-        Ok(MatchRule {
-            patterns,
-            steps,
+        Ok(WrittenClause {
             root,
             emit,
             extent,

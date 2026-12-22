@@ -249,6 +249,20 @@ pub enum SyntaxProperty {
     NumericFloat,
     /// Explicit numeric type width.
     NumericWidth,
+    /// Inclusive lower bound of an integer or range.
+    RangeStart,
+    /// Sortable key for a signed numeric constant.
+    NumericOrder,
+    /// Inclusive upper bound of an integer or range.
+    RangeEnd,
+    /// Numeric fraction length.
+    NumericFractionLength,
+    /// Numeric integer length.
+    NumericIntegerLength,
+    /// Numeric fraction group.
+    NumericFractionGroup,
+    /// Numeric integer group.
+    NumericIntegerGroup,
     /// Decoded string content.
     StringDecoded,
     /// Raw literal form.
@@ -259,6 +273,8 @@ pub enum SyntaxProperty {
     DecorationTarget,
     /// Source arguments of an annotation.
     DecorationArguments,
+    /// Individual decoration keys, with their original source ranges.
+    DecorationItem,
 }
 
 /// Suppression mechanisms shared by structural plans and providers.

@@ -69,6 +69,8 @@ pub enum Navigation {
     Descendant,
     /// Nearest matching ancestor.
     Nearest,
+    /// Immediate enclosing node.
+    Parent,
     /// Any enclosing production.
     Ancestor,
     /// The current element follows a witness.
@@ -153,6 +155,15 @@ pub struct StructuralMatch {
     pub capture: CaptureMode,
 }
 
+/// Scope used to resolve a policy request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PolicyScope {
+    /// The final diagnostic range.
+    Finding,
+    /// An enclosing capture.
+    Binding(Count),
+}
+
 /// Pack-defined suppression request.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PolicyRequest {
@@ -160,6 +171,8 @@ pub struct PolicyRequest {
     pub kind: SuppressionKind,
     /// Parameter retained for the first surviving candidate.
     pub argument: WordText,
+    /// Scope anchor, when distinct from the emitted range.
+    pub owner: PolicyScope,
 }
 
 /// Demand attached to a successful projection.
@@ -174,6 +187,15 @@ pub enum EmissionPolicy {
 /// A file-local match followed by candidate publication.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MatchPlan {
+    /// One required branch.
+    pub first: MatchClause,
+    /// Further ways of deriving a result of this rule.
+    pub alternatives: Vec<MatchClause>,
+}
+
+/// A single projection over a bound pattern.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MatchClause {
     /// Root matching shape.
     pub root: StructuralMatch,
     /// Projection of the bound ranges.
@@ -200,6 +222,8 @@ pub enum MatchExtent {
 pub enum MatchProperty {
     /// Candidate-local provider fact.
     Fact(SyntaxProperty),
+    /// Logical file name.
+    File,
     /// Original source.
     Text,
     /// Byte start.
@@ -212,6 +236,17 @@ pub enum MatchProperty {
     EndLine,
     /// One-based byte column.
     Column,
+}
+
+/// Numeric columns over the witnesses of a single projected binding.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Series {
+    /// One numeric fact per row.
+    Column(Count, SyntaxProperty),
+    /// Row-wise subtraction.
+    Difference(Box<Self>, Box<Self>),
+    /// Maximum in preceding rows by ascending key. The first row seeds itself.
+    PriorMax(Box<Self>, Box<Self>),
 }
 
 /// Typed scalar expression over a candidate.
@@ -227,6 +262,12 @@ pub enum MatchValue {
     Between(Count, Count),
     /// Remove one exact prefix.
     StripPrefix(Box<Self>, WordText),
+    /// Remove an exact suffix.
+    StripSuffix(Box<Self>, WordText),
+    /// Significant bits of an unsigned string in the supplied radix.
+    BitLength(Box<Self>, Box<Self>),
+    /// Largest value across witnesses for a projected binding.
+    Maximum(Series),
     /// Checked sum.
     Add(Box<Self>, Box<Self>),
     /// Checked difference.

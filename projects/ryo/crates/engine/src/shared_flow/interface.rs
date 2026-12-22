@@ -1,5 +1,6 @@
 //! Execute a compiled pack under a single borrowed file.
 use crate::pack_compile::schema::{AnchorProgram, BoundCandidate};
+use ryo_language::NameText;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
@@ -16,6 +17,7 @@ pub trait SharedFlowServicePort {
     fn execute(
         &self,
         program: &AnchorProgram,
+        file: NameText<'_>,
         source: ByteSlice<'_>,
     ) -> Result<Vec<BoundCandidate>, WalkError>;
 }

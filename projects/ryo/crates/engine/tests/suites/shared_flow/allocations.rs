@@ -22,7 +22,7 @@ fn allocation_budget() {
     let before = HeapStats::get();
     {
         let hit = worker
-            .execute(&program, b"abc".as_slice().into())
+            .execute(&program, "src/lib.rs".into(), b"abc".as_slice().into())
             .expect("published");
         assert_eq!(
             hit,

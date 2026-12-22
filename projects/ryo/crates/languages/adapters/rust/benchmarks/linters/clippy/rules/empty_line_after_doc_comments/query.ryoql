@@ -1,6 +1,21 @@
-import lint_attributes from "rust/clippy/lint-attributes";
-import empty_line_after from "rust/clippy/empty-line-after";
-let found = empty_line_after();
-let after = select l.head as id, l.file as file, l.span as span from found as l join "syntax-tree" as r on l.stop = r.id where r.kind = "comment";
-let violations = lint_attributes(candidates=after, names="(?:^|,)\s*(?:clippy::(?:empty_line_after_doc_comments|suspicious|all))\s*(?:,|$)");
-emit violations subject file key(span);
+import pattern item from "rust/clippy/item";
+match n: @item {
+    not exists parent "extern-item-list"
+} where n.excludes = "\n[ \t]*\r?\n\s*#\[\s*(?:derive|test)\b"
+    and n.capture = "^(?:(?://[^\n]*|#\[[^\n]*\])[ \t]*\r?\n[ \t]*)*((?:/{3}(?:[^/\n][^\n]*)?|/\*\*(?s:.*?)\*/)(?:[ \t]*\r?\n\s*(?://[^\n]*|#\[[^\n]*\]))*[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*)\r?\n"
+    and n.text excludes "(?m)^\s*#\[\s*(?:derive|test)\b";
+emit n suppress attributes("clippy::empty_line_after_doc_comments,clippy::suspicious,clippy::all");
+
+match n: @item {
+    not exists parent "extern-item-list",
+    has d: attr where d.matches = "^#\[\s*(?:derive|test)\b"
+} where n.capture = "^((?:///(?:[^/\n][^\n]*)?|/\*\*(?s:.*?)\*/)[ \t]*\r?\n)\s*\n"
+    and between(n,d) matches "#\[";
+emit n suppress attributes("clippy::empty_line_after_doc_comments,clippy::suspicious,clippy::all");
+
+match n: token comment {
+    next g: token whitespace where g.capture = "^([ \t]*\r?\n)[ \t]*\r?\n",
+    last after a: token comment where a.matches = "^///(?:[^/]|$)",
+    before item: @item
+} where n.matches = "^//[^/]" and between(a,n) matches "^\s*$" and between(n,item) matches "^\s*$";
+emit span(a,g) suppress attributes("clippy::empty_line_after_doc_comments,clippy::suspicious,clippy::all",item);

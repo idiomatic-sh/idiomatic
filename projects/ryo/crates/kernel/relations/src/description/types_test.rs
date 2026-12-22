@@ -21,11 +21,19 @@ fn closed_structural_demands_are_compact_and_distinct() {
         SyntaxProperty::NumericSuffix,
         SyntaxProperty::NumericFloat,
         SyntaxProperty::NumericWidth,
+        SyntaxProperty::RangeStart,
+        SyntaxProperty::NumericOrder,
+        SyntaxProperty::RangeEnd,
+        SyntaxProperty::NumericFractionLength,
+        SyntaxProperty::NumericIntegerLength,
+        SyntaxProperty::NumericFractionGroup,
+        SyntaxProperty::NumericIntegerGroup,
         SyntaxProperty::StringDecoded,
         SyntaxProperty::StringRaw,
         SyntaxProperty::StringEscaped,
         SyntaxProperty::DecorationTarget,
         SyntaxProperty::DecorationArguments,
+        SyntaxProperty::DecorationItem,
     ];
     assert_eq!(size_of_val(&properties), properties.len());
     assert_eq!(size_of_val(&SuppressionKind::Attributes), 0);

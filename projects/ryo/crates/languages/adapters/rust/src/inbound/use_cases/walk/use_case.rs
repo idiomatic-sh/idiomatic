@@ -1,7 +1,7 @@
 //! The provider recognizes Rust files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
 use crate::domain::syntax::constants::WARNINGS;
-use crate::domain::syntax::types::Directive;
+use crate::domain::syntax::types::{Directive, Level};
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
@@ -624,14 +624,13 @@ impl<S: RustSyntaxOutboundPort, N, I, F, H, M, V, D, L, A, Y, Reset> PolicyServi
                 })
                 .min_by_key(|fact| u32::from(fact.span.end) - u32::from(fact.span.start))
         };
-        if [nearest(false), nearest(true)]
-            .iter()
-            .flatten()
-            .any(|fact| fact.effect == Disposition::Suppress)
-        {
-            Disposition::Suppress
-        } else {
-            Disposition::Publish
+        match nearest(false).map_or(Level::Warn, |fact| fact.effect) {
+            Level::Silent => Disposition::Suppress,
+
+            Level::Warn if nearest(true).is_some_and(|fact| fact.effect == Level::Silent) => {
+                Disposition::Suppress
+            }
+            Level::Warn | Level::Error => Disposition::Publish,
         }
     }
 }

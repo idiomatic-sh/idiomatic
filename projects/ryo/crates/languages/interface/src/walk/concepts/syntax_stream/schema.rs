@@ -10,6 +10,8 @@ pub enum SyntaxValue {
     Number(Integer),
     /// Textual or structural key.
     Text(String),
+    /// One value and relative source range for each member of a collection.
+    Items(Vec<SyntaxItem>),
 }
 
 /// A policy observes a range without permission to replace it.
@@ -30,4 +32,13 @@ pub enum Disposition {
     Publish,
     /// Suppress this candidate.
     Suppress,
+}
+
+/// One element of a candidate-local collection.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SyntaxItem {
+    /// Relative to the original capture.
+    pub span: ByteSpan,
+    /// Canonical element key.
+    pub key: String,
 }

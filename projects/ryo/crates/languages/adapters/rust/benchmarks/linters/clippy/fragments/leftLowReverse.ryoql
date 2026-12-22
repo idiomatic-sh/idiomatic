@@ -1,0 +1,1 @@
+pattern leftLowReverse = "bin-expr" { rhs: a: _, op: l: token "r-angle" | gteq, lhs: b: literal | "prefix-expr" | "paren-expr" };

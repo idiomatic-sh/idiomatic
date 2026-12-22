@@ -86,5 +86,7 @@ pub(super) const BOM: &str = "\u{feff}";
 
 /// Suppressing level names.
 pub(super) const SILENT_LEVELS: [&str; 2] = ["allow", "expect"];
-/// Explicitly enabled levels.
-pub(super) const ENABLED_LEVELS: [&str; 3] = ["warn", "deny", "forbid"];
+/// The default diagnostic level.
+pub(super) const WARN_LEVEL: &str = "warn";
+/// Explicit error levels.
+pub(super) const ERROR_LEVELS: [&str; 2] = ["deny", "forbid"];

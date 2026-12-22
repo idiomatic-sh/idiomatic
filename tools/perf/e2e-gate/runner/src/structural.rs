@@ -109,6 +109,7 @@ fn verify(worker: impl SyntaxStreamServicePort + PolicyServicePort, language: La
             .collect(),
         fixed: Vec::new(),
     };
+    check_cases(&worker, &vocab);
     let planner = pattern_plan::factory::new(
         pattern::factory::new(query_tokens::factory::new(kit), Default::default(), kit),
         kit,
@@ -132,14 +133,14 @@ fn verify(worker: impl SyntaxStreamServicePort + PolicyServicePort, language: La
     );
     assert!(
         executor
-            .execute(&pack, b"fn f() {}".as_slice().into())
+            .execute(&pack, "src/lib.rs".into(), b"fn f() {}".as_slice().into())
             .expect("valid source")
             .is_empty()
     );
     assert_eq!(calls.get(), 0);
     let text = "fn add(a:i32,b:i32)->i32{a+b}";
     let output = executor
-        .execute(&pack, text.as_bytes().into())
+        .execute(&pack, "src/lib.rs".into(), text.as_bytes().into())
         .expect("valid source");
     let spans: Vec<_> = output
         .iter()
@@ -148,7 +149,11 @@ fn verify(worker: impl SyntaxStreamServicePort + PolicyServicePort, language: La
     assert_eq!(spans, [(0, text), (1, "a+b"), (2, "add")]);
     assert_eq!(calls.get(), 1);
 
-    let malformed = executor.execute(&pack, b"fn broken(a:i32,b:i32){a+b".as_slice().into());
+    let malformed = executor.execute(
+        &pack,
+        "src/lib.rs".into(),
+        b"fn broken(a:i32,b:i32){a+b".as_slice().into(),
+    );
     assert!(matches!(
         malformed,
         Err(ryo_language::connection::errors::WalkError::Library)
@@ -176,9 +181,13 @@ fn verify(worker: impl SyntaxStreamServicePort + PolicyServicePort, language: La
             .compile(&[lower(rule), lower(r#"match y: token ident; emit y;"#)])
             .unwrap();
         let source = b"fn a(){}fn b(){} fn c(){}".as_slice();
-        let single = native.execute(&alone, source.into()).unwrap();
+        let single = native
+            .execute(&alone, "src/lib.rs".into(), source.into())
+            .unwrap();
         assert_eq!(single.len(), 1);
-        let packed = native.execute(&mixed, source.into()).unwrap();
+        let packed = native
+            .execute(&mixed, "src/lib.rs".into(), source.into())
+            .unwrap();
         assert!(packed.iter().any(|hit| hit.rule == 1));
         assert_eq!(
             single,
@@ -200,7 +209,9 @@ fn verify(worker: impl SyntaxStreamServicePort + PolicyServicePort, language: La
     fn b(){let x=0xf_u8;let t="#[allow(tool::sample)]";let s=r"hello"; x=(x);}
     // #[allow(tool::sample)]
     "###;
-    let hits = native.execute(&facts, source.as_bytes().into()).unwrap();
+    let hits = native
+        .execute(&facts, "src/lib.rs".into(), source.as_bytes().into())
+        .unwrap();
     assert_eq!(
         hits.iter()
             .map(|hit| &source[hit.start as usize..hit.end as usize])
@@ -208,4 +219,116 @@ fn verify(worker: impl SyntaxStreamServicePort + PolicyServicePort, language: La
         ["0xf_u8", r#"r"hello""#, "#![allow(tool::sample)]", "x=(x)"]
     );
     assert_eq!(hits[0].start as usize, source.rfind("0xf_u8").unwrap());
+}
+
+#[derive(Deserialize)]
+struct Cases {
+    cases: Vec<Example>,
+}
+
+#[derive(Deserialize)]
+struct Example {
+    name: String,
+    files: BTreeMap<String, String>,
+    expected: Vec<Expected>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Expected {
+    file: String,
+    start: u32,
+    end: u32,
+}
+
+fn check_cases(
+    worker: &(impl SyntaxStreamServicePort + PolicyServicePort),
+    vocab: &KindVocabulary,
+) {
+    let pack = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../projects/ryo/crates/languages/adapters/rust/benchmarks/linters/clippy");
+    let kit = InstrumentsOff;
+    let rules = discover_rule_names(&pack).unwrap();
+    assert_eq!(rules.len(), 70);
+    let mut library = pattern::types::PatternLibrary::default();
+    for entry in fs::read_dir(pack.join("fragments")).unwrap() {
+        let file = entry.unwrap().path();
+        let key = format!(
+            "rust/clippy/{}",
+            file.file_stem().unwrap().to_str().unwrap()
+        );
+        library
+            .0
+            .insert(key.into(), fs::read_to_string(&file).unwrap().into());
+    }
+    let planner = pattern_plan::factory::new(
+        pattern::factory::new(query_tokens::factory::new(kit), library, kit),
+        kit,
+    );
+    let grammar = worker.grammar();
+    let mut plans = Vec::new();
+    let mut owners = Vec::new();
+    let mut failures = Vec::new();
+    for name in &rules {
+        let query = fs::read_to_string(pack.join("rules").join(name).join("query.ryoql")).unwrap();
+        match planner.lower(query.as_str().into(), vocab, grammar.node_kinds) {
+            Ok(plan) => {
+                owners.push(name);
+                plans.push(plan);
+            }
+            Err(error) => failures.push(format!("{name}: {error:?}")),
+        }
+    }
+    let program = pack_compile::factory::new(kit)
+        .compile(&plans)
+        .expect("valid pack");
+    let executor = shared_flow::factory::new(
+        worker,
+        worker,
+        ryo_engine::anchor_match::factory::new(kit),
+        kit,
+    );
+    let mut total = 0;
+    let mut passed = 0;
+    for name in &rules {
+        let tests: Cases = toml::from_str(
+            &fs::read_to_string(pack.join("rules").join(name).join("cases.toml")).unwrap(),
+        )
+        .unwrap();
+        for mut case in tests.cases {
+            total += 1;
+            if !owners.contains(&name) {
+                continue;
+            }
+            let mut actual = Vec::new();
+            for (file, source) in case.files {
+                let hits = executor
+                    .execute(&program, file.as_str().into(), source.as_bytes().into())
+                    .unwrap_or_else(|err| panic!("{name}/{}: {err:?}", case.name));
+                for hit in hits {
+                    if owners[hit.rule] == name {
+                        actual.push(Expected {
+                            file: file.clone(),
+                            start: hit.start,
+                            end: hit.end,
+                        });
+                    }
+                }
+            }
+            actual.sort();
+            case.expected.sort();
+            if actual == case.expected {
+                passed += 1;
+            } else {
+                failures.push(format!(
+                    "{name}/{}: {actual:?} expected {:?}",
+                    case.name, case.expected
+                ));
+            }
+        }
+    }
+    for failure in failures {
+        eprintln!("{failure}");
+    }
+    eprintln!("{passed}/{total} cases passed");
+    assert_eq!((passed, total), (1015, 1015));
 }

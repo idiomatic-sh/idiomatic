@@ -48,7 +48,7 @@ impl ReplayCase<RecordingKit> for SharedFlowReplay {
             anchor_match::factory::new(Off),
             state.2.clone(),
         )
-        .execute(&state.0, state.1.as_slice().into())
+        .execute(&state.0, "src/lib.rs".into(), state.1.as_slice().into())
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

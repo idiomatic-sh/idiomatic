@@ -15,6 +15,6 @@ fn bound_projection() {
     let result = parser
         .parse("match x: root where x.source = abc; emit x suppress cover(whole);".into())
         .expect("structural pattern");
-    assert_eq!(result.emit.as_ref(), "x");
-    assert_eq!(result.root.properties.len(), 1);
+    assert_eq!(result.first.emit.as_ref(), "x");
+    assert_eq!(result.first.root.properties.len(), 1);
 }

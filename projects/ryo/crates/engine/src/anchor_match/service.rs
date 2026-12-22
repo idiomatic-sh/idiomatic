@@ -293,7 +293,10 @@ fn enclosing(
         for (edge, hold) in terminal.edges.iter().zip(&mut waiting.active.edges) {
             if !hold.closed
                 && edge.target == state
-                && matches!(edge.axis, Navigation::Ancestor | Navigation::Nearest)
+                && matches!(
+                    edge.axis,
+                    Navigation::Ancestor | Navigation::Parent | Navigation::Nearest
+                )
             {
                 witness(edge, hold, node, bindings);
             }
@@ -317,11 +320,17 @@ fn seal_scope(
             .ok_or(WalkError::Library)?;
         let mut outstanding = false;
         for (edge, hold) in code.edges.iter().zip(&mut waiting.active.edges) {
-            if !matches!(edge.axis, Navigation::Ancestor | Navigation::Nearest) || hold.closed {
+            if !matches!(
+                edge.axis,
+                Navigation::Ancestor | Navigation::Parent | Navigation::Nearest
+            ) || hold.closed
+            {
                 continue;
             }
             let target = program.code.get(edge.target.0).ok_or(WalkError::Library)?;
-            if edge.axis == Navigation::Nearest && target.kinds.contains(&frame.node.kind) {
+            if edge.axis == Navigation::Parent
+                || (edge.axis == Navigation::Nearest && target.kinds.contains(&frame.node.kind))
+            {
                 hold.closed = true;
             } else {
                 outstanding |= stack
@@ -363,6 +372,7 @@ fn satisfied(code: &Continuation, active: &LiveMatch, phase: ScopePhase) -> Opti
                 && matches!(
                     edge.axis,
                     Navigation::Ancestor
+                        | Navigation::Parent
                         | Navigation::Nearest
                         | Navigation::Before
                         | Navigation::Next

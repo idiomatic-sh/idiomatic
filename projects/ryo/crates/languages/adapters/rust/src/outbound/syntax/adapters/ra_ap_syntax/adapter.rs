@@ -1,28 +1,31 @@
 //! Stream rust-analyzer events directly into the file writer bound for this visit.
 use super::constants::RUST_SOURCE_WORD_COLUMNS;
-use super::constants::{BOM, ENABLED_LEVELS, SILENT_LEVELS};
+use super::constants::{BOM, ERROR_LEVELS, SILENT_LEVELS, WARN_LEVEL};
+
 use super::passes::RustPassesReader;
 use super::types::{GrammarHeader, GrammarParent};
+use crate::domain::fact_extraction::constants::RAW_PREFIX;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::fields::types::SiblingContext;
 use crate::domain::labels::types::{Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
-use crate::domain::numeric_literals::constants::{BASES, F32_SUFFIX, F64_SUFFIX};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax::types::LexemeText;
 use crate::domain::syntax::types::LiteralDecoder;
-use crate::domain::syntax::types::{Directive, DirectiveName};
+use crate::domain::syntax::types::{Directive, DirectiveName, Level};
 use ra_ap_parser::TopEntryPoint;
 use ra_ap_parser::{LexedStr, Output, Step as ParserStep, StrStep};
 use ra_ap_syntax::SyntaxKind;
-use ra_ap_syntax::ast::{Attr, Expr, IntNumber};
-use ra_ap_syntax::{NodeOrToken, WalkEvent};
+use ra_ap_syntax::ast::Attr;
+use ra_ap_syntax::ast::{Expr, Meta, String as StringToken, TokenTree};
+use ra_ap_syntax::{AstToken as _, NodeOrToken, SyntaxElement, TextRange};
 use ryo_language::SyntaxAcceptance;
 use ryo_language::SyntaxProperty;
 use ryo_language::TokenDemand;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxItem;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use ryo_language::walk::concepts::syntax_visit::schema::SyntaxNode;
@@ -32,8 +35,7 @@ use super::passes::writer::SourceStreamServicePort;
 use super::schemas;
 use crate::domain::syntax::types::{OpaqueMacros, ParserScratch};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use ra_ap_syntax::ast::LiteralKind;
-use ra_ap_syntax::{AstNode as _, AstToken as _, Edition, SourceFile};
+use ra_ap_syntax::{AstNode as _, Edition, SourceFile};
 use ryo_language::ByteSpan;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 use ryo_language::author::types::ValidatedSource;
@@ -44,7 +46,7 @@ use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::Disposition;
+
 use ryo_language::{
     FileSummary, Instruments, NameText, PointName, TreeReadServicePort as TreeRead,
 };
@@ -91,7 +93,7 @@ where
         let Ok(text) = std::str::from_utf8(source.into()) else {
             return SyntaxValue::Absent;
         };
-        catalog(text, property).unwrap_or(SyntaxValue::Absent)
+        catalog(LexemeText(text), property).unwrap_or(SyntaxValue::Absent)
     }
     fn directives(&self, source: ByteSlice<'_>, facts: &mut Vec<Directive>) {
         directives(source, facts);
@@ -524,9 +526,11 @@ fn directives(source: ByteSlice<'_>, result: &mut Vec<Directive>) {
             continue;
         };
         let effect = if SILENT_LEVELS.contains(&name.as_str()) {
-            Disposition::Suppress
-        } else if ENABLED_LEVELS.contains(&name.as_str()) {
-            Disposition::Publish
+            Level::Silent
+        } else if name == WARN_LEVEL {
+            Level::Warn
+        } else if ERROR_LEVELS.contains(&name.as_str()) {
+            Level::Error
         } else {
             continue;
         };
@@ -563,63 +567,24 @@ fn directives(source: ByteSlice<'_>, result: &mut Vec<Directive>) {
     }
 }
 
-/// Encoded shape of a captured expression.
-type ExpressionKey = String;
-/// UTF-8 spelling of a captured production.
-type Spelling = str;
-
-/// Normalize token boundaries, integer magnitudes and transparent grouping.
-fn expression_key(expr: &Expr) -> ExpressionKey {
-    let mut key = String::new();
-    for event in expr.syntax().preorder_with_tokens() {
-        let token = match event {
-            WalkEvent::Enter(NodeOrToken::Node(node)) => {
-                if node.kind() != SyntaxKind::PAREN_EXPR {
-                    key.push('(');
-                }
-                continue;
-            }
-            WalkEvent::Leave(NodeOrToken::Node(node)) => {
-                if node.kind() != SyntaxKind::PAREN_EXPR {
-                    key.push(')');
-                }
-                continue;
-            }
-            WalkEvent::Enter(NodeOrToken::Token(token)) => token,
-            WalkEvent::Leave(NodeOrToken::Token(_)) => continue,
-        };
-        if token.kind().is_trivia()
-            || (matches!(token.kind(), SyntaxKind::L_PAREN | SyntaxKind::R_PAREN)
-                && token
-                    .parent()
-                    .is_some_and(|node| node.kind() == SyntaxKind::PAREN_EXPR))
-        {
-            continue;
-        }
-        if let Some(number) = IntNumber::cast(token.clone())
-            && let Ok(value) = number.value()
-        {
-            key.push_str(&value.to_string());
-            if let Some(suffix) = number.suffix() {
-                key.push_str(suffix);
-            }
-        } else {
-            key.push_str(token.text());
-        }
-        key.push('\0');
-    }
-    key
-}
-
-/// Project only the requested property of the successful binding.
-fn catalog(text: &Spelling, property: SyntaxProperty) -> Option<SyntaxValue> {
-    let flag = |value| SyntaxValue::Number(if value { 1_i64.into() } else { 0_i64.into() });
+/// Normalized path key for an attribute member.
+type DecorationKey = String;
+/// UTF-8 spelling of a captured path.
+type PathText = str;
+/// Read a requested decoration or expression property.
+fn catalog(input: LexemeText<'_>, property: SyntaxProperty) -> Option<SyntaxValue> {
+    let text = input.0;
     if matches!(
         property,
-        SyntaxProperty::DecorationTarget | SyntaxProperty::DecorationArguments
+        SyntaxProperty::DecorationTarget
+            | SyntaxProperty::DecorationItem
+            | SyntaxProperty::DecorationArguments
     ) {
         let root = SourceFile::parse(text, Edition::CURRENT).tree();
         let attr = root.syntax().descendants().find_map(Attr::cast)?;
+        if property == SyntaxProperty::DecorationItem {
+            return decoration_items(&attr).map(SyntaxValue::Items);
+        }
         return Some(SyntaxValue::Text(
             if property == SyntaxProperty::DecorationTarget {
                 attr.path()?.to_string()
@@ -628,117 +593,157 @@ fn catalog(text: &Spelling, property: SyntaxProperty) -> Option<SyntaxValue> {
             },
         ));
     }
-    let parsed = Expr::parse(text, Edition::CURRENT);
-    if !parsed.errors().is_empty() {
-        return None;
-    }
-    let expr = Expr::cast(parsed.syntax_node())?;
-    if property == SyntaxProperty::ExpressionKey {
-        return Some(SyntaxValue::Text(expression_key(&expr)));
-    }
-    if property == SyntaxProperty::ExpressionPure {
-        return Some(flag(!expr.syntax().descendants().any(|node| {
-            matches!(
-                node.kind(),
-                SyntaxKind::CALL_EXPR
-                    | SyntaxKind::METHOD_CALL_EXPR
-                    | SyntaxKind::MACRO_EXPR
-                    | SyntaxKind::MACRO_CALL
-                    | SyntaxKind::CLOSURE_EXPR
-                    | SyntaxKind::TRY_EXPR
-                    | SyntaxKind::AWAIT_EXPR
-            )
-        })));
-    }
-    let Expr::Literal(literal) = expr else {
-        return None;
-    };
-    literal_property(text, property, &literal.kind())
+    schemas::expression_property(input, property)
 }
-
-/// Decode literal components using the grammar's own token boundaries.
-fn literal_property(
-    text: &Spelling,
-    property: SyntaxProperty,
-    kind: &LiteralKind,
-) -> Option<SyntaxValue> {
-    let flag = |value| SyntaxValue::Number(if value { 1_i64.into() } else { 0_i64.into() });
-    let (radix, digits, suffix, float) = match kind {
-        LiteralKind::String(string) => {
-            return Some(match property {
-                SyntaxProperty::StringDecoded => {
-                    let Ok(decoded) = string.value() else {
-                        return None;
-                    };
-                    SyntaxValue::Text(decoded.into_owned())
-                }
-                SyntaxProperty::StringRaw => flag(text.starts_with('r')),
-                SyntaxProperty::StringEscaped => {
-                    flag(!text.starts_with('r') && text.contains('\\'))
-                }
-                SyntaxProperty::ExpressionKey
-                | SyntaxProperty::ExpressionPure
-                | SyntaxProperty::NumericRadix
-                | SyntaxProperty::NumericValue
-                | SyntaxProperty::NumericDigits
-                | SyntaxProperty::NumericSuffix
-                | SyntaxProperty::NumericFloat
-                | SyntaxProperty::NumericWidth
-                | SyntaxProperty::DecorationTarget
-                | SyntaxProperty::DecorationArguments => return None,
-            });
-        }
-        LiteralKind::IntNumber(number) => {
-            if property == SyntaxProperty::NumericValue {
-                let Ok(value) = number.value() else {
-                    return None;
-                };
-                let Ok(integer) = i64::try_from(value) else {
-                    return None;
-                };
-                return Some(SyntaxValue::Number(integer.into()));
-            }
-            let (prefix, digits, suffix) = number.split_into_parts();
-            let radix = if prefix.is_empty() {
-                10_i64
-            } else {
-                i64::from(BASES.iter().find(|(base, _)| *base == prefix)?.1)
-            };
-            (
-                radix,
-                digits,
-                suffix,
-                matches!(suffix, F32_SUFFIX | F64_SUFFIX),
-            )
-        }
-        LiteralKind::FloatNumber(number) => {
-            let (digits, suffix) = number.split_into_parts();
-            (10, digits, suffix, true)
-        }
-        LiteralKind::ByteString(_)
-        | LiteralKind::CString(_)
-        | LiteralKind::Char(_)
-        | LiteralKind::Byte(_)
-        | LiteralKind::Bool(_) => return None,
-    };
-    Some(match property {
-        SyntaxProperty::NumericDigits => SyntaxValue::Text(digits.to_owned()),
-        SyntaxProperty::NumericSuffix => SyntaxValue::Text(suffix.to_owned()),
-        SyntaxProperty::NumericRadix => SyntaxValue::Number(radix.into()),
-        SyntaxProperty::NumericFloat => flag(float),
-        SyntaxProperty::NumericWidth => {
-            let Ok(width) = suffix.get(1..)?.parse::<i64>() else {
+/// Canonical path spelling without trivia or identifier escaping.
+fn path_key(parts: &[SyntaxElement]) -> Option<DecorationKey> {
+    let mut key = String::new();
+    let mut rest = parts;
+    while let Some((part, tail)) = rest.split_first() {
+        if !key.is_empty() || part.kind() == SyntaxKind::COLON {
+            let [first, second, more @ ..] = rest else {
                 return None;
             };
-            SyntaxValue::Number(width.into())
+            if first.kind() != SyntaxKind::COLON
+                || second.kind() != SyntaxKind::COLON
+                || first.text_range().end() != second.text_range().start()
+                || more.is_empty()
+            {
+                return None;
+            }
+            key.push(':');
+            key.push(':');
+            rest = more;
+        } else {
+            rest = tail;
+            let word = part.as_token()?.text();
+            key.push_str(word.strip_prefix(RAW_PREFIX).unwrap_or(word));
+            continue;
         }
-        SyntaxProperty::ExpressionKey
-        | SyntaxProperty::ExpressionPure
-        | SyntaxProperty::NumericValue
-        | SyntaxProperty::StringDecoded
-        | SyntaxProperty::StringRaw
-        | SyntaxProperty::StringEscaped
-        | SyntaxProperty::DecorationTarget
-        | SyntaxProperty::DecorationArguments => return None,
+        let (name, suffix) = rest.split_first()?;
+        let word = name.as_token()?.text();
+        key.push_str(word.strip_prefix(RAW_PREFIX).unwrap_or(word));
+        rest = suffix;
+    }
+    (!key.is_empty()).then_some(key)
+}
+
+/// Build the canonical key of a leaf, preserving decoded string contents.
+fn leaf(
+    mut key: DecorationKey,
+    value: Option<&SyntaxElement>,
+    range: TextRange,
+) -> Option<SyntaxItem> {
+    if let Some(value) = value {
+        if !value.kind().is_literal()
+            && !matches!(value.kind(), SyntaxKind::TRUE_KW | SyntaxKind::FALSE_KW)
+        {
+            return None;
+        }
+        if let Some(string) = StringToken::cast(value.as_token()?.clone()) {
+            key.push('=');
+            let Ok(decoded) = string.value() else {
+                return None;
+            };
+            key.push_str(&decoded);
+        }
+    }
+    Some(SyntaxItem {
+        key,
+        span: ByteSpan {
+            start: u32::from(range.start()).into(),
+            end: u32::from(range.end()).into(),
+        },
     })
+}
+
+/// Visit a comma-separated metadata list. Reject invalid lists atomically.
+fn members(tree: &TokenTree, parent: &PathText, result: &mut Vec<SyntaxItem>) -> Option<()> {
+    let children: Vec<_> = tree
+        .syntax()
+        .children_with_tokens()
+        .filter(|part| !part.kind().is_trivia())
+        .collect();
+    let [open, inner @ .., close] = children.as_slice() else {
+        return None;
+    };
+    if open.kind() != SyntaxKind::L_PAREN || close.kind() != SyntaxKind::R_PAREN {
+        return None;
+    }
+    for parts in inner.split(|part| part.kind() == SyntaxKind::COMMA) {
+        if parts.is_empty() {
+            continue;
+        }
+        let first = parts.first()?;
+        let last = parts.last()?;
+        if parts.len() == 1
+            && (first.kind().is_literal()
+                || matches!(first.kind(), SyntaxKind::TRUE_KW | SyntaxKind::FALSE_KW))
+        {
+            continue;
+        }
+        let (path, value, group) = match parts {
+            [prefix @ .., eq, value] if eq.kind() == SyntaxKind::EQ => (prefix, Some(value), None),
+            [prefix @ .., item] if item.kind() == SyntaxKind::TOKEN_TREE => (
+                prefix,
+                None,
+                Some(TokenTree::cast(item.as_node()?.clone())?),
+            ),
+            path => (path, None, None),
+        };
+        let mut key = parent.to_owned();
+        key.push('/');
+        key.push_str(&path_key(path)?);
+        if let Some(list) = group {
+            members(&list, &key, result)?;
+        } else {
+            result.push(leaf(
+                key,
+                value,
+                first.text_range().cover(last.text_range()),
+            )?);
+        }
+    }
+    Some(())
+}
+
+/// Enumerate a parsed decoration's path or recursively scoped members.
+fn decoration_items(attr: &Attr) -> Option<Vec<SyntaxItem>> {
+    let mut meta = attr.meta()?;
+    if let Meta::UnsafeMeta(wrapper) = meta {
+        meta = wrapper.meta()?;
+    }
+    let mut key = String::new();
+    for token in meta
+        .path()?
+        .syntax()
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+    {
+        if !token.kind().is_trivia() {
+            key.push_str(
+                token
+                    .text()
+                    .strip_prefix(RAW_PREFIX)
+                    .unwrap_or(token.text()),
+            );
+        }
+    }
+    let mut items = Vec::new();
+    match meta {
+        Meta::TokenTreeMeta(list) => members(&list.token_tree()?, &key, &mut items)?,
+        Meta::PathMeta(_) => items.push(leaf(key, None, attr.syntax().text_range())?),
+        Meta::KeyValueMeta(pair) => {
+            let Expr::Literal(literal) = pair.expr()? else {
+                return None;
+            };
+            items.push(leaf(
+                key,
+                Some(&literal.token().into()),
+                attr.syntax().text_range(),
+            )?);
+        }
+        Meta::CfgMeta(_) | Meta::CfgAttrMeta(_) | Meta::UnsafeMeta(_) => return None,
+    }
+    Some(items)
 }

@@ -129,6 +129,8 @@ pub enum ScheduleError {
 /// One subscriber's operations on a surviving match.
 #[derive(Clone, Debug)]
 pub(crate) struct CandidateFlow {
+    /// Rule owning this projection.
+    pub(crate) rule: usize,
     /// Output interval.
     pub(crate) extent: MatchExtent,
     /// Typed tests over captured inputs.

@@ -41,8 +41,9 @@ impl ReplayCase<RecordingKit> for PatternReplay {
     where
         Self::Prepared: 'a,
     {
-        let correct = actual
-            .is_ok_and(|rule| rule.emit.as_ref() == expected && rule.root.properties.len() == 1);
+        let correct = actual.is_ok_and(|rule| {
+            rule.first.emit.as_ref() == expected && rule.first.root.properties.len() == 1
+        });
         checks.check(
             "projection",
             if correct {
