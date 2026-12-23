@@ -1,5 +1,5 @@
 //! Balanced events delivered under a source borrow.
-use super::schema::{ChildKinds, SyntaxNode};
+use super::schema::{ChildKinds, SyntaxNode, VisitDecision};
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest};
 use crate::{KindBits, TokenDemand};
@@ -12,7 +12,8 @@ type SyntaxEnd = u32;
 
 /// Sink for one balanced preorder traversal. The source outlives all callbacks.
 pub trait SyntaxVisitServicePort {
-    /// Gather file-relative reads once, after the last closing event.
+    /// Replace output after the last closing event. Requests are strictly ordered
+    /// by (span.start, span.end, property), with no duplicate keys.
     ///
     /// # Errors
     ///
@@ -22,13 +23,18 @@ pub trait SyntaxVisitServicePort {
     fn wants_fields(&self, parent: KindBits) -> Requested;
     /// Whether the opening event needs an operator tag.
     fn wants_tag(&self, kind: KindBits) -> Requested;
+    /// Whether any of the supplied lexical kinds is reachable at the current parent.
+    /// Skipped tokens still occupy their original preorder and sibling positions.
+    fn wants_tokens(&self, possible: ChildKinds) -> Requested;
+    /// A complete element with no child events.
+    fn visit_leaf(&mut self, node: SyntaxNode, end: SyntaxEnd);
     /// Requested token kinds. Skipping delivery preserves preorder ids and ordinals.
     fn token_demand(&self, kind: KindBits) -> TokenDemand;
-    /// Which productions need direct child kinds from grammar lookahead.
+    /// Whether a production can activate child transitions or subscriptions.
     fn wants_children(&self, kind: KindBits) -> Requested;
-    /// Begin a production. A false return opens an ignored level, balanced
-    /// by leave. Otherwise supply its resolved fields with enter.
-    fn begin_node(&mut self, kind: KindBits, children: ChildKinds) -> Requested;
+    /// Begin a production. Only Enter and Descend require a matching leave.
+    /// `SkipSubtree` consumes one sibling position and opens no level.
+    fn begin_node(&mut self, kind: KindBits, children: ChildKinds) -> VisitDecision;
     /// Open the next element with its resolved role and operator.
     fn enter(&mut self, node: SyntaxNode);
     /// Close the innermost open element.

@@ -184,6 +184,7 @@ impl Fillers for PooledFillWalk {
         }
         fn vocabulary(&self) -> WalkVocabulary {
             WalkVocabulary {
+                grammar: Vec::new(),
                 roots: Vec::new(),
                 node_kinds: 0_usize.into(),
                 kinds: WalkKinds(vec![NameText::from("blank"), NameText::from("root"), NameText::from("function")]),

@@ -219,6 +219,7 @@ pub(crate) fn find_rows(steps: &[OperatorCall]) -> &RowsArguments {
 pub(crate) fn sample_kinds() -> KindVocabularies {
     KindVocabularies(vec![
         KindVocabulary {
+            grammar: Vec::new(),
             roots: Vec::new(),
             language: LanguageName::from(String::from("alpha")),
             kinds: vec![
@@ -231,6 +232,7 @@ pub(crate) fn sample_kinds() -> KindVocabularies {
             fixed: Vec::new(),
         },
         KindVocabulary {
+            grammar: Vec::new(),
             roots: Vec::new(),
             language: LanguageName::from(String::from("beta")),
             kinds: vec![

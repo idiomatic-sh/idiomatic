@@ -1847,6 +1847,7 @@ fn catalog_plan_relation(relation: Relation) -> PlanRelation {
 fn c3a_linked_language() -> LinkedLanguage {
     LinkedLanguage {
         vocabulary: KindVocabulary {
+            grammar: Vec::new(),
             roots: Vec::new(),
             language: LanguageName::from("c3a-test".to_owned()),
             kinds: KINDS

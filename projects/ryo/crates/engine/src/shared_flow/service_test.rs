@@ -97,12 +97,14 @@ impl<S: SyntaxVisitServicePort> SyntaxSessionServicePort for Session<'_, S> {
         demand: TokenDemand,
         facts: &mut FileFacts,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        assert_eq!(demand, TokenDemand::WithTokens);
+        if demand == TokenDemand::NodesOnly {
+            assert!(file.0 == "other" || !<&[u8]>::from(source).contains(&b'a'));
+        }
         let input = str::from_utf8(source.into()).expect("fixture source");
         let mut lines = input.split_inclusive('\n');
         let mut offset = 0;
         for line in &mut lines {
-            if line.starts_with(['a', 'b']) {
+            if demand == TokenDemand::WithTokens && line.starts_with(['a', 'b']) {
                 self.0.enter(SyntaxNode {
                     id: offset,
                     kind: 5,
@@ -181,7 +183,7 @@ fn computes_policy_facts_only_once_for_surviving_captures() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&plans)
+    .compile(&[], &plans)
     .expect("compile");
     let calls = Cell::new(0);
     let policy = Policy(&calls);
@@ -321,7 +323,7 @@ fn compares_only_correlated_bindings_then_projects_original_intervals() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&plans)
+    .compile(&[], &plans)
     .expect("compile");
     let calls = Cell::new(0);
     let policy = Policy(&calls);
@@ -377,7 +379,7 @@ fn seals_following_and_enclosing_shapes_on_their_own_close() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&plans)
+    .compile(&[], &plans)
     .expect("compile axes");
     let calls = Cell::new(0);
     let policy = Policy(&calls);
@@ -436,7 +438,7 @@ fn filters_each_witness_before_grouping_interleaved_projections() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&plans)
+    .compile(&[], &plans)
     .expect("compile");
     let calls = Cell::new(0);
     let policy = Policy(&calls);
@@ -494,7 +496,7 @@ fn collection_projection_preserves_owner_in_both_condition_orders() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&plans)
+    .compile(&[], &plans)
     .expect("compile");
     let calls = Cell::new(0);
     let policy = Policy(&calls);
@@ -538,7 +540,7 @@ fn oversized_strings_and_items_are_read_again_on_the_next_file() {
             pack_compile::concepts::flow_compile::factory::new(&[], Off),
             Off,
         )
-        .compile(&[service_test::lower(query)])
+        .compile(&[], &[service_test::lower(query)])
         .expect("compile");
         let grammar = Grammar::default();
         let calls = Cell::new(0);
@@ -576,7 +578,7 @@ fn missing_set_operand_rejects_the_projection() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&[plan])
+    .compile(&[], &[plan])
     .expect("compile");
     let MatchValue::SameSet(_, right) = &mut program.flows[0].conditions[0].condition.left else {
         panic!("expected set guard")
@@ -615,7 +617,7 @@ fn compares_sets_only_within_a_single_projection() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&plans)
+    .compile(&[], &plans)
     .expect("compile");
     let calls = Cell::new(0);
     let policy = Policy(&calls);
@@ -651,7 +653,7 @@ fn comment_scopes_are_independent_and_only_consume_parsed_comments() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&plans)
+    .compile(&[], &plans)
     .expect("directive grammar");
     let calls = Cell::new(0);
     let policy = Policy(&calls);
@@ -708,7 +710,7 @@ fn contextual_answers_never_cross_files_with_identical_spelling() {
         pack_compile::concepts::flow_compile::factory::new(grammar.contextual(), Off),
         Off,
     )
-    .compile(&[plan])
+    .compile(&[], &[plan])
     .expect("binding grammar");
     let calls = Cell::new(0);
     let policy = Policy(&calls);
@@ -758,9 +760,10 @@ fn check_file_guard(query: &str) {
         pack_compile::concepts::flow_compile::factory::new(grammar.contextual(), Off),
         Off,
     )
-    .compile(&[plan])
+    .compile(&[], &[plan])
     .expect("valid pack");
-    assert_eq!(program.flows[0].early.len(), 1);
+    assert_eq!(program.flows[0].file.len(), 1);
+    assert!(program.flows[0].early.is_empty());
     let policy = Policy(&Cell::new(0));
     let worker = super::factory::new(
         super::concepts::directives::factory::new(Off),
@@ -781,7 +784,7 @@ fn check_file_guard(query: &str) {
             .expect("rejected by file"),
         []
     );
-    assert_eq!(grammar.hits.get(), 1);
+    assert_eq!(grammar.hits.get(), 0);
     assert_eq!(grammar.spelling.get(), 0);
     assert_eq!(grammar.contextual.get(), 0);
     assert_eq!(grammar.comments.get(), 0);
@@ -800,7 +803,7 @@ fn check_file_guard(query: &str) {
 fn void_path_distinguishes_empty_and_value_exits() {
     let evaluator = super::concepts::flow_reachability::factory::new(Off);
     let owner = Capture {
-        field_index: 0_usize.into(),
+        field_index: 0_u32.into(),
         slot: 0_usize.into(),
         id: 1,
         start: 2,
@@ -841,7 +844,7 @@ fn spelling_cache_respects_the_file_and_reuses_identical_captures() {
         pack_compile::concepts::flow_compile::factory::new(grammar.contextual(), Off),
         Off,
     )
-    .compile(&[plan])
+    .compile(&[], &[plan])
     .expect("spelling grammar");
     let calls = Cell::new(0);
     let policy = Policy(&calls);

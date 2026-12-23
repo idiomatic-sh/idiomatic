@@ -1,5 +1,6 @@
 //! Static vocabulary and language identity types.
 
+use crate::GrammarClosure;
 use crate::author::types::FixedNames;
 use ryo_relations::{catalog::types::NameRef, terms::types::UnknownName};
 use ryo_table::table::types::{Count, NameText};
@@ -48,6 +49,8 @@ pub struct FieldNames(pub Vec<NameText<'static>>);
 /// Static names declared once for a language: kinds, fields, and fixed words.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WalkVocabulary {
+    /// Static production bounds indexed by grammar kind.
+    pub grammar: Vec<GrammarClosure>,
     /// Grammar productions that span an entire file.
     pub roots: Vec<NameText<'static>>,
     /// Width of the leading grammar node range. Text-bearing property leaves are classified separately.

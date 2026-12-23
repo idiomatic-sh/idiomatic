@@ -86,6 +86,7 @@ impl<I: Instruments> VocabularyServicePort for VocabularyService<I> {
                 stringify!(VocabularyExport.project)
             )),
             || KindVocabulary {
+                grammar: names.grammar,
                 roots: names
                     .roots
                     .iter()

@@ -1,7 +1,7 @@
 //! Project one live syntax segment and its optional token suffix.
 use super::super::constants::{BOM, ERROR_LEVELS, SILENT_LEVELS, WARN_LEVEL};
 use super::super::schemas;
-use super::super::types::{Event, GrammarParent, Step};
+use super::super::types::{Event, FieldDemand, GrammarHeader, GrammarParent, Step};
 use super::RustPassesReader;
 use super::arguments;
 use super::arguments::ParseServicePort as _;
@@ -724,4 +724,30 @@ pub(in super::super) fn comments(
         });
     }
     Ok(())
+}
+/// Whether direct children need field resolution.
+type RoleDemand = bool;
+
+/// Start a child list with independent grammar and delivery ordinals.
+pub(in super::super) fn open_parent(
+    start: Offset,
+    element: Kind,
+    header: GrammarHeader,
+    fields: RoleDemand,
+) -> GrammarParent {
+    GrammarParent {
+        start,
+        fields: if fields {
+            FieldDemand::Resolve
+        } else {
+            FieldDemand::Ignore
+        },
+        kind: element,
+        ordinal: 0_u32.into(),
+        significant: 0_u32.into(),
+        next: 0_u32.into(),
+        prior: Precedence::Alone,
+        trees: Precedence::Alone,
+        header,
+    }
 }

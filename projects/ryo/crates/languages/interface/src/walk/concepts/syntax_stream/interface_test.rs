@@ -10,7 +10,7 @@ use crate::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
 use crate::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest, FileFacts};
 
 use crate::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
-use crate::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode};
+use crate::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode, VisitDecision};
 use crate::{KindBits, SyntaxAcceptance, TokenDemand};
 
 struct DocumentGrammar(u32);
@@ -42,6 +42,7 @@ impl SyntaxStreamServicePort for DocumentGrammar {
     }
     fn grammar(&self) -> WalkVocabulary {
         WalkVocabulary {
+            grammar: Vec::new(),
             roots: Vec::new(),
             node_kinds: 20_usize.into(),
             ..WalkVocabulary::default()
@@ -65,7 +66,7 @@ impl<Sink: SyntaxVisitServicePort> SyntaxSessionServicePort for DocumentSession<
             u32::try_from(<&[u8]>::from(source).len()).map_err(|_error| WalkError::Library)?;
         let kind = u16::try_from(self.0.0).expect("fixture kind").into();
         assert!(!self.1.wants_children(kind));
-        assert!(self.1.begin_node(kind, ChildKinds(0)));
+        assert_eq!(self.1.begin_node(kind, ChildKinds(0)), VisitDecision::Enter);
         self.1.enter(SyntaxNode {
             id: 0,
             kind: self.0.0,
@@ -95,8 +96,21 @@ impl SyntaxVisitServicePort for Documents {
     fn wants_children(&self, _kind: KindBits) -> bool {
         false
     }
-    fn begin_node(&mut self, _kind: KindBits, _children: ChildKinds) -> bool {
-        true
+    fn wants_tokens(&self, _possible: ChildKinds) -> bool {
+        false
+    }
+    fn visit_leaf(&mut self, node: SyntaxNode, end: u32) {
+        if self.begin_node(
+            u16::try_from(node.kind).expect("valid kind").into(),
+            ChildKinds(0),
+        ) == VisitDecision::Enter
+        {
+            self.enter(node);
+        }
+        self.leave(end);
+    }
+    fn begin_node(&mut self, _kind: KindBits, _children: ChildKinds) -> VisitDecision {
+        VisitDecision::Enter
     }
     fn wants_fields(&self, _parent: KindBits) -> bool {
         true

@@ -27,6 +27,7 @@ use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
 fn single_kind_lang(kind: &str) -> [LinkedLanguage; 1] {
     [LinkedLanguage {
         vocabulary: KindVocabulary {
+            grammar: Vec::new(),
             roots: Vec::new(),
             language: LanguageName::from("sample".to_owned()),
             kinds: vec![KindWord::from(kind.to_owned())],

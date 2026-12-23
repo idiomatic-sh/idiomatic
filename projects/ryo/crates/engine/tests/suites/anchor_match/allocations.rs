@@ -26,7 +26,7 @@ fn allocation_budget() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     );
-    let program = compiler.compile(&[plan]).expect("valid");
+    let program = compiler.compile(&[], &[plan]).expect("valid");
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {
@@ -46,7 +46,7 @@ fn allocation_budget() {
             [AnchorHit {
                 rule: 0,
                 bindings: vec![Capture {
-                    field_index: 0_usize.into(),
+                    field_index: 0_u32.into(),
                     slot: 0_usize.into(),
                     id: 0,
                     start: 0,

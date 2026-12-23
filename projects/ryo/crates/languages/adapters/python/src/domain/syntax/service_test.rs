@@ -127,6 +127,7 @@ fn check(service: &impl SyntaxServicePort) {
         ByteSlice::default()
     );
     let vocabulary = WalkVocabulary {
+        grammar: Vec::new(),
         roots: vec!["module".into()],
         node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
         kinds: WalkKinds(

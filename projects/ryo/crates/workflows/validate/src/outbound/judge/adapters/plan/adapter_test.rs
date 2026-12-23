@@ -29,6 +29,7 @@ fn passes_contract() {
 
 fn demo_kinds() -> KindVocabularies {
     KindVocabularies(vec![KindVocabulary {
+        grammar: Vec::new(),
         roots: Vec::new(),
         language: LanguageName::from(String::from("demo")),
         kinds: vec![KindWord::from(String::from("function_item"))],

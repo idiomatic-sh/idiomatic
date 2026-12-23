@@ -17,7 +17,7 @@ fn check(service: impl TransitionsServicePort) {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&[plan])
+    .compile(&[], &[plan])
     .expect("program");
     let matcher = anchor_match::factory::new(
         anchor_match::concepts::guards::factory::new(Off),

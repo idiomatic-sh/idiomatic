@@ -1,11 +1,14 @@
 //! Immutable shared decision graph. All offsets are local to this program.
+use aho_corasick::dfa::DFA;
 use regex::bytes::Regex;
-use ryo_language::SyntaxProperty;
+use rustc_hash::FxHashMap;
+use ryo_language::{SyntaxProperty, TokenDemand};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, MatchCondition, MatchExtent, Navigation, PolicyRequest, Seal, Wrapper,
 };
-use ryo_table::table::types::Count;
+use ryo_table::table::types::{Count, Position};
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 /// Index of a shared continuation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -18,6 +21,8 @@ pub(crate) struct RuleBitset(pub(crate) Vec<u64>);
 /// Field and scope transition from the current node to a nested witness.
 #[derive(Clone, Debug)]
 pub(crate) struct Edge {
+    /// Counter for an unconditional, unbound sibling or descendant kind set.
+    pub(crate) counter: Option<usize>,
     /// Intervening productions that mask this descendant subscription.
     pub(crate) stops: Vec<u32>,
     /// Target continuation.
@@ -57,6 +62,10 @@ pub(crate) enum ReductionStart {
 /// The residual checks for one sharing class.
 #[derive(Clone, Debug)]
 pub(crate) struct Continuation {
+    /// Can observe lexical events.
+    pub(crate) lexical: TokenDemand,
+    /// Register shared by states whose kind domains are disjoint.
+    pub(crate) register: usize,
     /// Dispatch kinds for determining the nearest enclosing production.
     pub(crate) kinds: Vec<u32>,
     /// Whether this terminal waits for an enclosing or following close.
@@ -96,7 +105,7 @@ pub(crate) struct Continuation {
     /// Exact spelling for productions that also require child reductions.
     pub(crate) source: Option<Vec<u8>>,
     /// Terminal subscribers.
-    pub(crate) emit: RuleBitset,
+    pub(crate) emit: Vec<DispatchWord>,
 }
 
 /// Nonempty intersection word in a kind or tag branch.
@@ -108,17 +117,59 @@ pub(crate) struct DispatchWord {
     pub(crate) bits: u64,
 }
 
+/// Child transition with its activation dependency. Unconditional routes
+/// belong to independent arms deferred until a direct witness arrives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Route {
+    /// A state that must be active on the parent.
+    pub(crate) owner: Option<usize>,
+    /// Incoming field requirement.
+    pub(crate) axis: Navigation,
+    /// State enabled on this child.
+    pub(crate) target: ContinuationId,
+    /// Slot to forward when the child is a transparent wrapper.
+    pub(crate) wrapper: Option<(usize, Wrapper)>,
+}
+
 /// Operator dispatch at entry.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TagSwitch {
+    /// Kinds reachable independently of the parent.
+    pub(crate) starts: Vec<ContinuationId>,
+    /// Kind and state pairs enabled only inside a particular scope.
+    pub(crate) scopes: Vec<(usize, ContinuationId)>,
+    /// Productions requiring direct-child lookahead.
+    pub(crate) lookahead: bool,
+    /// Kinds whose children carry field constraints.
+    pub(crate) fields: bool,
+    /// Can this grammar kind denote a token or trivia?
+    pub(crate) token: bool,
+    /// Local tests reached without an incoming path.
+    pub(crate) standalone: Vec<ContinuationId>,
+    /// Pure local tests with no spelling constraint.
+    pub(crate) local: Vec<ContinuationId>,
+    /// Exact local states keyed by their entire spelling.
+    pub(crate) spelling: FxHashMap<Vec<u8>, Vec<ContinuationId>>,
+    /// Possible spelling lengths modulo 64.
+    pub(crate) lengths: u64,
+    /// Sibling counters advanced at close.
+    pub(crate) preceding: Vec<usize>,
+    /// Preorder counters advanced at entry.
+    pub(crate) nested: Vec<usize>,
     /// Smallest sibling history necessary to observe this leaf kind.
     pub(crate) minimum_history: usize,
     /// Exact incoming child transitions independent of local reductions.
-    pub(crate) triggered: Vec<Vec<(Navigation, ContinuationId)>>,
+    pub(crate) triggered: Vec<usize>,
+    /// Interned child routes. Group zero is empty.
+    pub(crate) routes: Vec<Route>,
+    /// Bounds of each unique child route list in the flat store.
+    pub(crate) ranges: Vec<Range<usize>>,
     /// Direct reductions receiving their first and subsequent successful witnesses.
-    pub(crate) receivers: BTreeMap<usize, Vec<(ContinuationId, usize)>>,
+    pub(crate) receivers: Vec<Vec<(ContinuationId, usize, bool)>>,
+    /// One-based receiver group number by completed state.
+    pub(crate) groups: Vec<u32>,
     /// Child transitions grouped by mandatory child kinds.
-    pub(crate) demands: Vec<(u64, u64)>,
+    pub(crate) demands: Vec<ContinuationId>,
     /// Union of child transitions of these roots.
     pub(crate) triggers: u64,
     /// Unconstrained independent arms, intersected once at compile time.
@@ -133,25 +184,44 @@ pub(crate) struct TagSwitch {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct KindSwitch(pub(crate) Vec<TagSwitch>);
 
+/// Direct lookahead and continuations reachable strictly below one production.
+#[derive(Clone, Debug)]
+pub(crate) struct Subtree {
+    /// Direct grammar bounds, including lexical events.
+    pub(crate) children: u64,
+    /// Indexed demands that could start at a descendant.
+    pub(crate) states: Vec<DispatchWord>,
+}
+
 /// Shared pack, executable without a relational plan or syntax tree.
 #[derive(Clone, Debug, Default)]
 pub struct AnchorProgram {
+    /// Missing entries have unrestricted grammar reachability.
+    pub(crate) subtrees: Vec<Option<Subtree>>,
+    /// Lexical kinds modulo the transition word size.
+    pub(crate) tokens: u64,
+    /// State closure of each terminal subscriber.
+    pub(crate) dependencies: Vec<Vec<DispatchWord>>,
+    /// States demanding lexical coordinates.
+    pub(crate) lexical: RuleBitset,
+    /// Counters shared by edges observing the same kinds.
+    pub(crate) counters: Vec<(Navigation, ContinuationId)>,
     /// Maximum reduction count of one state.
     pub(crate) reduction_width: usize,
     /// States that need no parent subscription.
     pub(crate) independent: RuleBitset,
-    /// Whether any arm consumes token leaves.
-    pub(crate) leaves: bool,
-    /// Kinds reachable independently of the parent.
-    pub(crate) starts: Vec<usize>,
-    /// Kind and state pairs enabled only inside a particular scope.
-    pub(crate) scopes: Vec<Vec<(usize, ContinuationId)>>,
-    /// Direct child demand by parent and child grammar index.
-    pub(crate) children: Vec<Vec<bool>>,
-    /// Productions requiring direct-child lookahead.
-    pub(crate) lookahead: Vec<bool>,
-    /// Kinds whose children carry field constraints.
-    pub(crate) fields: Vec<bool>,
+    /// A single overlapping search for every arm's literal clauses.
+    pub(crate) search: Option<DFA>,
+    /// Unique spellings in pattern id order during compilation.
+    pub(crate) literals: Vec<Vec<u8>>,
+    /// Number of indexed kinds with descendant requests.
+    pub(crate) descendant_limit: usize,
+    /// Number of indexed kinds with scoped targets.
+    pub(crate) scoped_limit: usize,
+    /// Upper bound of scope opener indices.
+    pub(crate) scope_limit: usize,
+    /// Upper bound of deferred branch indices.
+    pub(crate) demand_limit: usize,
     /// Entry decisions.
     pub(crate) enter: KindSwitch,
     /// Continuations indexed by their canonical state.
@@ -204,10 +274,14 @@ pub(crate) struct CommentGrammar {
 /// One subscriber's operations on a surviving match.
 #[derive(Clone, Debug)]
 pub(crate) struct CandidateFlow {
+    /// Conjunction of disjunctions of necessary source pattern ids.
+    pub(crate) clauses: Vec<Vec<usize>>,
     /// Rule owning this projection.
     pub(crate) rule: usize,
     /// Output interval.
     pub(crate) extent: MatchExtent,
+    /// Tests independent of all captures.
+    pub(crate) file: Vec<Guard>,
     /// Tests independent of catalog facts and expansion.
     pub(crate) early: Vec<Guard>,
     /// A collection can project subranges of an original capture.
@@ -248,7 +322,7 @@ pub(crate) struct Guard {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capture {
     /// Position among the witnesses for this field.
-    pub field_index: Count,
+    pub field_index: Position,
     /// Slot in the compiled terminal.
     pub slot: Count,
     /// Preorder identity.

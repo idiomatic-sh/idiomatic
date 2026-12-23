@@ -4,12 +4,14 @@ use super::concepts::flow_compile::interface::FlowCompileServicePort;
 use super::interface::PackCompileServicePort;
 use super::schema::{
     AnchorProgram, Continuation, ContinuationId, DispatchWord, Edge, ReductionStart, Retention,
-    RuleBitset, ScheduleError, TagSwitch,
+    RuleBitset, ScheduleError, Subtree, TagSwitch,
 };
+use aho_corasick::dfa::DFA;
 use instrumentation::Instruments;
 use regex::bytes::Regex;
 use rustc_hash::FxHashMap;
-use ryo_language::KindBits;
+use ryo_language::GrammarClosure;
+use ryo_language::{KindBits, TokenDemand};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgePath, MatchElement, MatchPlan, Navigation, Seal, StructuralMatch,
     StructuralTest,
@@ -73,7 +75,22 @@ fn dependencies<'a>(
             .code
             .get_mut(target.0)
             .ok_or(ScheduleError::InvalidPath)?;
+        let counter = (matches!(edge.navigation, Navigation::After | Navigation::Descendant)
+            && stops.is_empty()
+            && edge.target.tests.is_empty()
+            && child.edges.is_empty()
+            && child.width == 0)
+            .then(|| {
+                let key = (edge.navigation, target);
+                if let Some(slot) = program.counters.iter().position(|used| *used == key) {
+                    slot
+                } else {
+                    program.counters.push(key);
+                    program.counters.len() - 1
+                }
+            });
         match edge.navigation {
+            Navigation::After | Navigation::Descendant if counter.is_some() => {}
             Navigation::Ancestor | Navigation::Parent | Navigation::Nearest => {
                 child.independent = true;
             }
@@ -102,6 +119,7 @@ fn dependencies<'a>(
             kinds |= 1_u64 << (u16::from(step.kind) % 64);
         }
         edges.push(Edge {
+            counter,
             stops,
             kinds,
             target,
@@ -125,10 +143,11 @@ fn minimum_history(edges: &[Edge]) -> HistoryLength {
     edges
         .iter()
         .filter(|edge| {
-            matches!(
-                edge.axis,
-                Navigation::After | Navigation::Prev | Navigation::Prior | Navigation::Leading
-            )
+            edge.counter.is_none()
+                && matches!(
+                    edge.axis,
+                    Navigation::After | Navigation::Prev | Navigation::Prior | Navigation::Leading
+                )
         })
         .map(|edge| match edge.seal {
             Seal::Exists | Seal::First | Seal::Last => 1,
@@ -149,6 +168,9 @@ fn intern<'a>(
         return Ok(*state);
     }
     let edges = dependencies(shape, program, seen)?;
+    if edges.iter().any(|edge| edge.target.0 >= program.code.len()) {
+        return Err(ScheduleError::InvalidPath);
+    }
     let state = ContinuationId(program.code.len());
     let mut tag = None;
     let mut bytes = None;
@@ -184,7 +206,7 @@ fn intern<'a>(
         }
     }
     install(program, shape, state, tag.map(Vec::as_slice))?;
-    program.leaves |= shape.element != MatchElement::Node;
+
     program.lines |= line.is_some();
     let width = edges.iter().map(|edge| edge.width).sum::<usize>()
         + usize::from(shape.capture != CaptureMode::Local);
@@ -195,6 +217,8 @@ fn intern<'a>(
             .iter()
             .map(|kind| u32::from(u16::from(*kind)))
             .collect(),
+        lexical: token_demand(shape, &edges),
+        register: 0,
         required_kinds: mandatory_kinds(&edges),
         reduction: if requires_child(&edges) {
             ReductionStart::Child
@@ -226,14 +250,16 @@ fn intern<'a>(
         descendant_slots: edges
             .iter()
             .enumerate()
-            .filter_map(|(slot, edge)| (edge.axis == Navigation::Descendant).then_some(slot))
+            .filter_map(|(slot, edge)| {
+                (edge.axis == Navigation::Descendant && edge.counter.is_none()).then_some(slot)
+            })
             .collect(),
         edges,
         bind: shape.capture,
         line,
         line_head,
         peers: Vec::new(),
-        emit: RuleBitset::default(),
+        emit: Vec::new(),
     });
     let _previous = seen.insert(shape, state);
     Ok(state)
@@ -242,7 +268,11 @@ fn intern<'a>(
 impl<F: FlowCompileServicePort, I: Instruments> PackCompileServicePort
     for PackCompileService<F, I>
 {
-    fn compile(&self, plans: &[MatchPlan]) -> Result<AnchorProgram, ScheduleError> {
+    fn compile(
+        &self,
+        grammar: &[GrammarClosure],
+        plans: &[MatchPlan],
+    ) -> Result<AnchorProgram, ScheduleError> {
         let _span = self.instruments.span(module_path!().into());
         let mut seen = FxHashMap::default();
         let mut program = AnchorProgram::default();
@@ -258,17 +288,24 @@ impl<F: FlowCompileServicePort, I: Instruments> PackCompileServicePort
                 .get_mut(root.0)
                 .ok_or(ScheduleError::InvalidPath)?;
             terminal.independent = true;
-            let word = index / 64;
-            terminal.emit.0.resize(word + 1, 0);
-            let bits = terminal
-                .emit
-                .0
-                .get_mut(word)
-                .ok_or(ScheduleError::InvalidPath)?;
-            *bits |= 1_u64 << (index % 64);
+            dispatch(&mut terminal.emit, ContinuationId(index));
             self.flows.compile_flow(&mut program, rule, plan)?;
         }
+        if !program.literals.is_empty() {
+            program.search = Some(
+                DFA::new(std::mem::take(&mut program.literals))
+                    .map_err(|_error| ScheduleError::InvalidExpression)?,
+            );
+        }
+        for (id, code) in program.code.iter().enumerate() {
+            if code.lexical == TokenDemand::WithTokens {
+                insert(&mut program.lexical, ContinuationId(id))?;
+            }
+        }
         schedule(&mut program)?;
+        fold_grammar(&mut program, grammar)?;
+        program.dependencies = dependencies_by_flow(&program)?;
+        self.flows.schedule(&mut program)?;
         Ok(program)
     }
 }
@@ -330,6 +367,9 @@ fn schedule_siblings(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
     for state in &mut program.code {
         let mut needed = Vec::new();
         for edge in &state.edges {
+            if edge.counter.is_some() && edge.axis == Navigation::Descendant {
+                continue;
+            }
             let chain = previous
                 .get(edge.target.0)
                 .ok_or(ScheduleError::InvalidPath)?;
@@ -364,6 +404,14 @@ fn schedule_siblings(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
         previous.push(needed);
     }
     schedule_parents(&mut program.code, &previous)?;
+    schedule_scopes(program, &previous)
+}
+
+/// Index independent and dynamically scoped roots by incoming kind.
+fn schedule_scopes(
+    program: &mut AnchorProgram,
+    previous: &[PeerChain],
+) -> Result<(), ScheduleError> {
     for (index, state) in program.code.iter().enumerate() {
         let mut schedule = |id: ContinuationId,
                             scope: Option<&Continuation>,
@@ -381,11 +429,16 @@ fn schedule_siblings(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
                         let owner =
                             usize::try_from(parent).map_err(|_err| ScheduleError::InvalidPath)?;
                         let starts = program
-                            .scopes
+                            .enter
+                            .0
                             .get_mut(owner)
                             .ok_or(ScheduleError::InvalidPath)?;
+                        program.scope_limit = program.scope_limit.max(owner + 1);
                         for &kind in kinds {
-                            starts.push((
+                            program.scoped_limit = program.scoped_limit.max(
+                                usize::try_from(kind).map_err(|_e| ScheduleError::InvalidPath)? + 1,
+                            );
+                            starts.scopes.push((
                                 usize::try_from(kind).map_err(|_err| ScheduleError::InvalidPath)?,
                                 target,
                             ));
@@ -396,10 +449,13 @@ fn schedule_siblings(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
                     for &kind in kinds {
                         let child =
                             usize::try_from(kind).map_err(|_err| ScheduleError::InvalidPath)?;
-                        *program
-                            .starts
+                        program
+                            .enter
+                            .0
                             .get_mut(child)
-                            .ok_or(ScheduleError::InvalidPath)? = 1;
+                            .ok_or(ScheduleError::InvalidPath)?
+                            .starts
+                            .push(target);
                     }
                 }
             }
@@ -446,140 +502,72 @@ fn schedule(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
         if index >= program.enter.0.len() {
             program.enter.0.resize_with(index + 1, TagSwitch::default);
         }
+        let branch = program
+            .enter
+            .0
+            .get_mut(index)
+            .ok_or(ScheduleError::InvalidPath)?;
+        branch.fields = true;
+        branch.lookahead = true;
     }
-    program.starts.resize(program.enter.0.len(), 0);
-    program.scopes.resize_with(program.enter.0.len(), Vec::new);
-    schedule_siblings(program)?;
-    schedule_children(program)?;
-    for branch in &mut program.enter.0 {
-        branch.any.retain(|word| word.bits != 0);
-        for word in &branch.any {
-            let bits = word.bits
-                & program
-                    .independent
-                    .0
-                    .get(word.index)
-                    .ok_or(ScheduleError::InvalidPath)?;
-            if bits != 0 {
-                branch.roots.push(DispatchWord {
-                    index: word.index,
-                    bits,
-                });
-            }
+    for edge in program
+        .code
+        .iter()
+        .flat_map(|state| &state.edges)
+        .filter(|edge| edge.axis == Navigation::Descendant && edge.counter.is_none())
+    {
+        for &kind in &program
+            .code
+            .get(edge.target.0)
+            .ok_or(ScheduleError::InvalidPath)?
+            .kinds
+        {
+            program.descendant_limit = program
+                .descendant_limit
+                .max(usize::try_from(kind).map_err(|_e| ScheduleError::InvalidPath)? + 1);
         }
     }
-
-    for targets in &mut program.scopes {
-        targets.sort_unstable_by_key(|(kind, state)| (*kind, state.0));
-        targets.dedup();
-    }
-    for state in &program.code {
-        for stop in state.edges.iter().flat_map(|edge| &edge.stops) {
-            let index = usize::try_from(*stop).map_err(|_e| ScheduleError::InvalidPath)?;
-            if index >= program.starts.len() {
-                program.starts.resize(index + 1, 0);
-            }
-            *program
-                .starts
-                .get_mut(index)
-                .ok_or(ScheduleError::InvalidPath)? = 1;
-        }
-    }
-    Ok(())
-}
-
-/// Index direct child requirements and the fields needed by their parents.
-fn schedule_children(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
-    let size = program.enter.0.len();
-    program.fields.resize(size, false);
-    program.lookahead.resize(size, false);
-    program.children.resize_with(size, || vec![false; size]);
-    for branch in &mut program.enter.0 {
-        branch.minimum_history = usize::MAX;
-    }
-    for (id, state) in program.code.iter().enumerate() {
-        let triggered = deferrable(program, state, id);
-        for &parent in &state.kinds {
-            let index = usize::try_from(parent).map_err(|_e| ScheduleError::InvalidPath)?;
+    for (slot, &(axis, target)) in program.counters.iter().enumerate() {
+        for &kind in &program
+            .code
+            .get(target.0)
+            .ok_or(ScheduleError::InvalidPath)?
+            .kinds
+        {
+            let index = usize::try_from(kind).map_err(|_err| ScheduleError::InvalidPath)?;
             let branch = program
                 .enter
                 .0
                 .get_mut(index)
                 .ok_or(ScheduleError::InvalidPath)?;
-            branch.minimum_history = branch.minimum_history.min(state.minimum_history);
-            let lazy = triggered && defer(branch, ContinuationId(id), state);
-            if state.required_kinds != 0 {
-                *program
-                    .lookahead
-                    .get_mut(index)
-                    .ok_or(ScheduleError::InvalidPath)? = true;
+            if axis == Navigation::After {
+                branch.preceding.push(slot);
+            } else {
+                branch.starts.push(target);
+                branch.nested.push(slot);
             }
-            if lazy && branch.triggered.is_empty() {
-                branch.triggered.resize_with(size, Vec::new);
+        }
+    }
+    schedule_siblings(program)?;
+    for branch in &mut program.enter.0 {
+        let targets = &mut branch.scopes;
+        targets.sort_unstable_by_key(|(kind, state)| (*kind, state.0));
+        targets.dedup();
+    }
+    for (id, state) in program.code.iter().enumerate() {
+        let target = ContinuationId(id);
+        for stop in state.edges.iter().flat_map(|edge| &edge.stops) {
+            let index = usize::try_from(*stop).map_err(|_e| ScheduleError::InvalidPath)?;
+            if index >= program.enter.0.len() {
+                program.enter.0.resize_with(index + 1, TagSwitch::default);
             }
-            let mut observe = |child: ProgramIndex, axis, target| -> Result<(), ScheduleError> {
-                if lazy {
-                    let group = branch
-                        .triggered
-                        .get_mut(child)
-                        .ok_or(ScheduleError::InvalidPath)?;
-                    if !group.contains(&(axis, target)) {
-                        group.push((axis, target));
-                    }
-                }
-                Ok(())
-            };
-            let row = program
-                .children
+            program
+                .enter
+                .0
                 .get_mut(index)
-                .ok_or(ScheduleError::InvalidPath)?;
-            for (slot, edge) in state.edges.iter().enumerate() {
-                if matches!(edge.axis, Navigation::Field(_)) {
-                    *program
-                        .fields
-                        .get_mut(index)
-                        .ok_or(ScheduleError::InvalidPath)? = true;
-                }
-                if matches!(edge.axis, Navigation::Child | Navigation::Field(_)) {
-                    if lazy {
-                        branch
-                            .receivers
-                            .entry(edge.target.0)
-                            .or_default()
-                            .push((ContinuationId(id), slot));
-                    }
-                    let target = program
-                        .code
-                        .get(edge.target.0)
-                        .ok_or(ScheduleError::InvalidPath)?;
-                    for &kind in &target.kinds {
-                        let child =
-                            usize::try_from(kind).map_err(|_e| ScheduleError::InvalidPath)?;
-                        *row.get_mut(child).ok_or(ScheduleError::InvalidPath)? = true;
-                        observe(child, edge.axis, edge.target)?;
-                    }
-                }
-                if let Some(wrapper) = edge.through {
-                    *program
-                        .fields
-                        .get_mut(usize::from(u16::from(wrapper.kind)))
-                        .ok_or(ScheduleError::InvalidPath)? = true;
-                    *row.get_mut(usize::from(u16::from(wrapper.kind)))
-                        .ok_or(ScheduleError::InvalidPath)? = true;
-                }
-            }
-            for &(_, peer) in &state.peers {
-                for &kind in &program
-                    .code
-                    .get(peer.0)
-                    .ok_or(ScheduleError::InvalidPath)?
-                    .kinds
-                {
-                    let child = usize::try_from(kind).map_err(|_e| ScheduleError::InvalidPath)?;
-                    *row.get_mut(child).ok_or(ScheduleError::InvalidPath)? = true;
-                    observe(child, Navigation::Child, peer)?;
-                }
-            }
+                .ok_or(ScheduleError::InvalidPath)?
+                .starts
+                .push(target);
         }
     }
     Ok(())
@@ -587,25 +575,10 @@ fn schedule_children(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
 
 /// Direct-child interest.
 type ChildMask = u64;
-/// The arm moved out of the root switch.
+/// Kind index in a compiled continuation.
+type KindIndex = u32;
+/// At least one witness must arrive before reduction.
 type Deferred = bool;
-
-/// Index of a kind or state in the compiled program.
-type ProgramIndex = usize;
-
-/// Delay only reductions guaranteed to need a direct witness.
-fn deferrable(program: &AnchorProgram, state: &Continuation, id: ProgramIndex) -> Deferred {
-    // A required direct edge cannot succeed on an empty child stream.
-    // Sibling and descendant listeners must already exist at entry.
-    program
-        .independent
-        .0
-        .get(id / 64)
-        .is_some_and(|word| word & (1 << (id % 64)) != 0)
-        && state.retention == Retention::Terminal
-        && state.reduction == ReductionStart::Child
-}
-
 /// A multi-kind edge can imply a single bit only when all choices share it.
 fn mandatory_kinds(edges: &[Edge]) -> ChildMask {
     edges
@@ -641,30 +614,6 @@ fn requires_child(edges: &[Edge]) -> Deferred {
             )
     })
 }
-/// Only untagged arms may enter at their first direct child.
-fn defer(branch: &mut TagSwitch, id: ContinuationId, state: &Continuation) -> Deferred {
-    let bit = 1_u64 << (id.0 % 64);
-    let Some(word) = branch
-        .any
-        .iter_mut()
-        .find(|word| word.index == id.0 / 64 && word.bits & bit != 0)
-    else {
-        return false;
-    };
-    word.bits &= !bit;
-    if let Some((_, mask)) = branch
-        .demands
-        .iter_mut()
-        .find(|(required, _)| *required == state.required_kinds)
-    {
-        *mask |= state.children;
-    } else {
-        branch.demands.push((state.required_kinds, state.children));
-    }
-    branch.triggers |= state.children;
-    true
-}
-
 /// Install one state in each selected kind and operator bucket.
 fn install(
     program: &mut AnchorProgram,
@@ -679,6 +628,10 @@ fn install(
             arms.resize_with(index + 1, TagSwitch::default);
         }
         let choices = arms.get_mut(index).ok_or(ScheduleError::InvalidPath)?;
+        choices.token |= shape.element != MatchElement::Node;
+        if choices.token {
+            program.tokens |= 1 << (index % 64);
+        }
         if let Some(kinds) = tag {
             for operator in kinds {
                 dispatch(
@@ -689,6 +642,106 @@ fn install(
         } else {
             dispatch(&mut choices.any, state);
         }
+    }
+    Ok(())
+}
+
+/// Sibling adjacency depends on lexical ordinals even when neither end
+/// of the relation consumes a token.
+fn token_demand(shape: &StructuralMatch, edges: &[Edge]) -> TokenDemand {
+    if shape.element != MatchElement::Node
+        || edges.iter().any(|edge| {
+            matches!(
+                edge.axis,
+                Navigation::Prev | Navigation::Prior | Navigation::Next | Navigation::Leading
+            )
+        })
+    {
+        TokenDemand::WithTokens
+    } else {
+        TokenDemand::NodesOnly
+    }
+}
+
+/// Transitive dependency words in topological order. File admission is a union
+/// of already compiled words and never walks the continuation graph.
+fn dependencies_by_flow(program: &AnchorProgram) -> Result<Vec<Vec<DispatchWord>>, ScheduleError> {
+    let mut closures: Vec<RuleBitset> = Vec::with_capacity(program.code.len());
+    let mut flows = vec![Vec::new(); program.flows.len()];
+    for (id, code) in program.code.iter().enumerate() {
+        let mut closure = RuleBitset::default();
+        insert(&mut closure, ContinuationId(id))?;
+        for edge in &code.edges {
+            let required = closures
+                .get(edge.target.0)
+                .ok_or(ScheduleError::InvalidPath)?;
+            for (word, bits) in closure.0.iter_mut().zip(&required.0) {
+                *word |= bits;
+            }
+        }
+        for word in &code.emit {
+            let mut pending = word.bits;
+            while pending != 0 {
+                let bit = usize::try_from(pending.trailing_zeros())
+                    .map_err(|_e| ScheduleError::InvalidPath)?;
+                let flow = flows
+                    .get_mut(word.index * 64 + bit)
+                    .ok_or(ScheduleError::InvalidPath)?;
+                for (index, &bits) in closure.0.iter().enumerate() {
+                    if bits != 0 {
+                        flow.push(DispatchWord { index, bits });
+                    }
+                }
+                pending &= pending - 1;
+            }
+        }
+        closures.push(closure);
+    }
+    Ok(flows)
+}
+
+/// Compile exact descendant reachability into the same state space as admission.
+/// A direct-only transition cannot fire below an ignored parent. Include scoped
+/// and descendant targets even before their owning subscriptions open.
+fn fold_grammar(
+    program: &mut AnchorProgram,
+    grammar: &[GrammarClosure],
+) -> Result<(), ScheduleError> {
+    for row in grammar {
+        let root = usize::from(row.root);
+        if root >= program.subtrees.len() {
+            program.subtrees.resize_with(root + 1, || None);
+        }
+        let slot = program
+            .subtrees
+            .get_mut(root)
+            .ok_or(ScheduleError::InvalidPath)?;
+        if slot.is_some()
+            || row
+                .children
+                .iter()
+                .any(|kind| !row.descendants.contains(kind))
+        {
+            return Err(ScheduleError::InvalidPath);
+        }
+        let children = row
+            .children
+            .iter()
+            .fold(0, |mask, kind| mask | (1 << (kind % 64)));
+        let mut states = Vec::new();
+        let contains =
+            |kind: &KindIndex| u16::try_from(*kind).is_ok_and(|id| row.descendants.contains(&id));
+        for (index, code) in program.code.iter().enumerate() {
+            if code.kinds.iter().any(contains)
+                || code
+                    .edges
+                    .iter()
+                    .any(|edge| edge.stops.iter().any(contains))
+            {
+                dispatch(&mut states, ContinuationId(index));
+            }
+        }
+        *slot = Some(Subtree { children, states });
     }
     Ok(())
 }

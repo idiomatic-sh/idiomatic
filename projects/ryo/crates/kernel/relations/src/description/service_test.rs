@@ -74,6 +74,7 @@ fn host_columns_and_language_vocabularies_keep_the_declared_spellings() {
     assert_eq!(relation.name.as_ref(), "events");
     assert_eq!(relation.columns[0].name.as_ref(), "code");
     let words = KindVocabularies(vec![KindVocabulary {
+        grammar: Vec::new(),
         roots: Vec::new(),
         language: String::from("sample-language").into(),
         kinds: vec![String::from("identifier").into()],

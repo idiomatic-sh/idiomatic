@@ -15,7 +15,7 @@ fn bound_projection() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     );
-    let program = compiler.compile(&[plan]).expect("valid");
+    let program = compiler.compile(&[], &[plan]).expect("valid");
     let worker = shared_flow::factory::new(
         shared_flow::concepts::directives::factory::new(Off),
         shared_flow::concepts::flow_reachability::factory::new(Off),

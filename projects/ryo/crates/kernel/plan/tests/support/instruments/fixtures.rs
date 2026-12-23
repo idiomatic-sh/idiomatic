@@ -76,6 +76,7 @@ pub(crate) fn plan_service(
 /// Build neutral syntax kind vocabularies containing `alpha_node`.
 pub(crate) fn alpha_kinds() -> KindVocabularies {
     KindVocabularies(vec![KindVocabulary {
+        grammar: Vec::new(),
         roots: Vec::new(),
         language: LanguageName::from(String::from("alpha")),
         kinds: vec![KindWord::from(String::from("alpha_node"))],

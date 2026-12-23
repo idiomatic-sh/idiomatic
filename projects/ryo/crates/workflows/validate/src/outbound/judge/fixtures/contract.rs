@@ -16,6 +16,7 @@ pub(crate) fn check(adapter: &impl JudgeOutboundPort) {
     assert!(u64::from(judged.steps) > 0);
 
     let matching_kinds = KindVocabularies(vec![KindVocabulary {
+        grammar: Vec::new(),
         roots: Vec::new(),
         language: LanguageName::from(String::from("demo")),
         kinds: vec![KindWord::from(String::from("function_item"))],
@@ -28,6 +29,7 @@ pub(crate) fn check(adapter: &impl JudgeOutboundPort) {
     assert!(u64::from(matched.steps) > 0);
 
     let mismatched_kinds = KindVocabularies(vec![KindVocabulary {
+        grammar: Vec::new(),
         roots: Vec::new(),
         language: LanguageName::from(String::from("demo")),
         kinds: vec![KindWord::from(String::from("struct_item"))],

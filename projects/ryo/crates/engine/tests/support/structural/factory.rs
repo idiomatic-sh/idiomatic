@@ -31,6 +31,7 @@ use ryo_ryoql::{pattern, query_tokens};
 /// Resolve the captured rule before measurement.
 pub(crate) fn plan(text: &str) -> Result<MatchPlan, PatternFault> {
     let vocabulary = KindVocabulary {
+        grammar: Vec::new(),
         roots: Vec::new(),
         language: LanguageName::from(String::from("unit")),
         kinds: vec![KindWord::from(String::from("root"))],

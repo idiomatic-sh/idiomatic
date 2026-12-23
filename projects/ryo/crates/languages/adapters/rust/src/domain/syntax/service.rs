@@ -1,7 +1,11 @@
 //! Rust syntax vocabulary and tree navigation.
 
-use super::types;
+use super::types::{self, Kind};
+use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use ryo_language::GrammarClosure;
+use strum::IntoEnumIterator as _;
 
 use ryo_language::CellsServicePort as Cells;
 use ryo_language::Element;
@@ -110,6 +114,7 @@ impl<K: Fn() -> FieldNames, Q: TreeLookup, I: Instruments, C: Cells> SyntaxServi
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            grammar: grammar(),
             roots: vec![<&str>::from(Node::SourceFile).into()],
             node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
             kinds: kind_names(&self.instruments),
@@ -117,4 +122,78 @@ impl<K: Fn() -> FieldNames, Q: TreeLookup, I: Instruments, C: Cells> SyntaxServi
             fixed: FixedNames(Vec::new()),
         }
     }
+}
+
+/// Static bounds for the native grammar. Include trivia and contextual tokens
+/// independently of the enclosing node's spelling.
+fn grammar() -> Vec<GrammarClosure> {
+    let code = |node| u16::from(types::kind_bits(Kind::Node(node)));
+    let kinds = |nodes: &[Node]| {
+        nodes
+            .iter()
+            .copied()
+            .map(Kind::Node)
+            .chain(Token::iter().map(Kind::Token))
+            .chain(Extra::iter().map(Kind::Extra))
+            .map(|kind| u16::from(types::kind_bits(kind)))
+            .collect::<Vec<_>>()
+    };
+    let mut rows = Vec::new();
+    let mut closed = |root, children: &[Node], descendants: &[Node]| {
+        rows.push(GrammarClosure {
+            root: code(root),
+            children: kinds(children),
+            descendants: kinds(descendants),
+        });
+    };
+
+    for node in [Node::Name, Node::NameRef, Node::Lifetime, Node::Abi] {
+        closed(node, &[], &[]);
+    }
+    closed(Node::TokenTree, &[Node::TokenTree], &[Node::TokenTree]);
+    let paths = [
+        Node::UseTree,
+        Node::UseTreeList,
+        Node::Path,
+        Node::PathSegment,
+        Node::NameRef,
+        Node::Rename,
+        Node::Name,
+    ];
+    closed(
+        Node::UseTree,
+        &[Node::Path, Node::UseTreeList, Node::Rename],
+        &paths,
+    );
+    closed(Node::UseTreeList, &[Node::UseTree], &paths);
+    // Attribute values accept expressions and types admit const blocks,
+    // so either can contain items, including other attributed declarations.
+    let nested = Node::iter()
+        .filter(|node| *node != Node::SourceFile)
+        .collect::<Vec<_>>();
+    closed(
+        Node::Use,
+        &[Node::Attr, Node::Visibility, Node::UseTree],
+        &nested,
+    );
+    closed(
+        Node::Attr,
+        &[
+            Node::CfgAttrMeta,
+            Node::CfgMeta,
+            Node::KeyValueMeta,
+            Node::PathMeta,
+            Node::TokenTreeMeta,
+            Node::UnsafeMeta,
+        ],
+        &nested,
+    );
+    closed(Node::TypeAlias, &nested, &nested);
+    closed(Node::WhereClause, &[Node::WherePred], &nested);
+    closed(
+        Node::GenericParamList,
+        &[Node::TypeParam, Node::LifetimeParam, Node::ConstParam],
+        &nested,
+    );
+    rows
 }

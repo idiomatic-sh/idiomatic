@@ -404,6 +404,8 @@ pub(super) struct Stream<'a, 'ast, V, H, L: Iterator> {
     lexemes: Peekable<L>,
     /// Open productions.
     stack: Vec<Frame>,
+    /// The next close belongs to an already delivered leaf.
+    leaf: Criterion,
     /// Next preorder position.
     id: Index,
     /// Pending decorated binding.

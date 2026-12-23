@@ -16,7 +16,7 @@ fn check(service: &impl DirectivesServicePort) {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&[plan])
+    .compile(&[], &[plan])
     .expect("program");
     let mut rows = [65537_u32, 2, 16_777_216, 2, 255, 256, 0]
         .into_iter()

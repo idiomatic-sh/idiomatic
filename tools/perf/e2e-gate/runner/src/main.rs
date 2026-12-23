@@ -3401,6 +3401,7 @@ mod structural {
     fn vocabulary(worker: &impl SyntaxStreamServicePort, language: LanguageName) -> KindVocabulary {
         let grammar = worker.grammar();
         KindVocabulary {
+            grammar: grammar.grammar,
             roots: grammar
                 .roots
                 .iter()
@@ -3532,7 +3533,7 @@ mod structural {
             pack_compile::concepts::flow_compile::factory::new(worker.contextual(), kit.clone()),
             kit.clone(),
         )
-        .compile(&plans)
+        .compile(&vocab.grammar, &plans)
         .map_err(|err| format!("compile {err:?}"))?;
         let execute = |files: &[&str]| -> Result<(Vec<CanonicalFinding>, usize), String> {
             let worker = walk.try_worker().map_err(|e| format!("{e:?}"))?;
@@ -3637,6 +3638,7 @@ mod structural {
                 kit,
             );
             let vocabulary = KindVocabulary {
+                grammar: Vec::new(),
                 language: LanguageName::from("json".to_owned()),
                 roots: vec![KindWord::from("json-text".to_owned())],
                 kinds: ["json-text", "member"]
@@ -3738,7 +3740,7 @@ mod structural {
                 let plan = planner
                     .lower(rule.into(), &vocab, worker.grammar().node_kinds)
                     .expect(rule);
-                let pack = compiler.compile(&[plan]).expect(rule);
+                let pack = compiler.compile(&vocab.grammar, &[plan]).expect(rule);
                 executor
                     .execute(&pack, path.into(), source.as_bytes().into())
                     .map(|hits| {
@@ -4014,7 +4016,7 @@ mod structural {
                 pack_compile::concepts::flow_compile::factory::new(worker.contextual(), kit),
                 kit,
             )
-            .compile(&plans)
+            .compile(&vocab.grammar, &plans)
             .expect("valid pack");
             let calls = Cell::new(0);
             let filter = Filter(&calls);
@@ -4084,9 +4086,12 @@ mod structural {
                 r#"match x: "fn" {next "fn"}; emit x;"#,
                 r#"match x: "fn" {prev "fn"}; emit x;"#,
             ] {
-                let alone = compiler.compile(&[lower(rule)]).unwrap();
+                let alone = compiler.compile(&vocab.grammar, &[lower(rule)]).unwrap();
                 let mixed = compiler
-                    .compile(&[lower(rule), lower(r#"match y: token ident; emit y;"#)])
+                    .compile(
+                        &vocab.grammar,
+                        &[lower(rule), lower(r#"match y: token ident; emit y;"#)],
+                    )
                     .unwrap();
                 let source = b"fn a(){}fn b(){} fn c(){}".as_slice();
                 let single = native
@@ -4105,7 +4110,7 @@ mod structural {
                         .collect::<Vec<_>>()
                 );
             }
-            let facts=compiler.compile(&[
+            let facts=compiler.compile(&vocab.grammar, &[
         lower(r#"match x: literal where x.numeric_radix = 16 and x.numeric_value = 15 and x.numeric_width = 8; emit x suppress attributes("tool::sample");"#),
         lower(r#"match x: literal where x.string_decoded = "hello"; emit x;"#),
         lower(r#"match x: attr where x.decoration_target = "allow"; emit x;"#),
@@ -4225,7 +4230,7 @@ mod structural {
                 ),
                 kit.clone(),
             )
-            .compile(&plans)
+            .compile(&vocab.grammar, &plans)
             .expect("valid pack");
             let executor = shared_flow::factory::new(
                 shared_flow::concepts::directives::factory::new(kit.clone()),
@@ -4368,6 +4373,11 @@ mod structural {
                 ),
                 (
                     "eslint.no-this-before-super",
+                    "class A extends B { constructor() { try { return; } finally { super(this.a); } } }",
+                    1,
+                ),
+                (
+                    "eslint.no-this-before-super",
                     "class A extends B { constructor(){ super(a ? this.x : 1); } }",
                     1,
                 ),
@@ -4444,6 +4454,61 @@ mod structural {
                     0,
                 ),
                 ("eslint.no-unused-vars", "let n = 0; n++; n = n + 1;", 1),
+                (
+                    "eslint.no-unused-vars",
+                    "export let n=0; while(cond){run(()=>{n++;});}",
+                    0,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "export let {n}=obj; while(cond){run(()=>{n++;});}",
+                    0,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "export let { x = () => { while (cond) { let n = 0; run(() => { n++; }); } } } = obj;",
+                    1,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "export function fn(){} while(cond){run(()=>{fn++;});}",
+                    0,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "export class C{} while(cond){run(()=>{C++;});}",
+                    0,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "while(cond){run((n, used)=>{n++; log(used);});}",
+                    0,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "while(cond){use({set value(n){n++;}});}",
+                    0,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "while (cond) { let n = 0; run(() => { n++; }); }",
+                    1,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "while (cond) { run((n) => { n++; }); run(() => { let m = 0; m++; }); }",
+                    2,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "while (cond) { run((n) => { while (more) { n++; } }); }",
+                    0,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "while (cond) { let n = 0; run(() => { n++; }); log(n); }",
+                    0,
+                ),
                 (
                     "eslint.no-unused-vars",
                     "while (cond) { let n = 0; n++; n++; }",

@@ -63,6 +63,7 @@ where
 fn bench_language() -> LinkedLanguage {
     LinkedLanguage {
         vocabulary: KindVocabulary {
+            grammar: Vec::new(),
             roots: Vec::new(),
             language: LanguageName::from("alpha".to_owned()),
             kinds: Vec::new(),

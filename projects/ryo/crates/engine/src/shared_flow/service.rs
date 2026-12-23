@@ -15,7 +15,7 @@ use instrumentation::Instruments;
 
 use ryo_language::NameText;
 use ryo_language::SyntaxAcceptance;
-use ryo_language::TokenDemand;
+
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
@@ -367,7 +367,7 @@ where
         }
         for ((rule, ..), group) in groups {
             let flow = program.flows.get(rule).ok_or(WalkError::Library)?;
-            let maxima = Self::windows(flow, &group, source.into());
+            let maxima = Self::windows(flow, &group, source.into())?;
             for (hit, facts) in group {
                 if maxima.iter().all(|WindowMaximum { guard, value }| {
                     self.sessions.matches_guard(GuardTest {
@@ -461,7 +461,7 @@ where
         flow: &'g CandidateFlow,
         group: &[PendingRow],
         source: &SourceBytes,
-    ) -> Vec<WindowMaximum<'g>> {
+    ) -> Result<Vec<WindowMaximum<'g>>, WalkError> {
         flow.conditions
             .iter()
             .filter_map(|guard| {
@@ -475,33 +475,31 @@ where
                             })
                             .collect::<Option<BTreeSet<_>>>()
                     };
-                    return Some(WindowMaximum {
+                    return Some(Ok(WindowMaximum {
                         guard,
                         value: column(lhs)
                             .zip(column(rhs))
                             .map(|(left, right)| i64::from(left == right)),
-                    });
+                    }));
                 }
                 if let MatchValue::DistinctCount(input) = &guard.condition.left {
-                    let value = Self::column(input, group).and_then(|column| {
-                        let Ok(size) =
+                    let value = Self::column(input, group)
+                        .map(|column| {
                             i64::try_from(column.into_iter().collect::<BTreeSet<_>>().len())
-                        else {
-                            return None;
-                        };
-                        Some(size)
-                    });
-                    return Some(WindowMaximum { guard, value });
+                                .map_err(|_err| WalkError::Library)
+                        })
+                        .transpose();
+                    return Some(value.map(|value| WindowMaximum { guard, value }));
                 }
                 let MatchValue::Maximum(input) = &guard.condition.left else {
                     return None;
                 };
                 let maximum =
                     Self::column(input, group).and_then(|column| column.into_iter().max());
-                Some(WindowMaximum {
+                Some(Ok(WindowMaximum {
                     guard,
                     value: maximum,
-                })
+                }))
             })
             .collect()
     }
@@ -573,11 +571,7 @@ impl<
     ) -> Result<Vec<BoundCandidate>, WalkError> {
         let coordinates = FileCoordinates::from(file);
         let mut sink = self.sessions.open(program, source, &coordinates);
-        let demand = if program.leaves {
-            TokenDemand::WithTokens
-        } else {
-            TokenDemand::NodesOnly
-        };
+        let demand = sink.file_token_demand();
         let mut facts = FileFacts {
             diagnose: diagnostics.is_some(),
             ..FileFacts::default()

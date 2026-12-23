@@ -1,5 +1,6 @@
 //! Answer deduplicated file-relative reads after the last grammar event.
 use super::super::constants as words;
+
 use super::flow;
 use super::{LiteralReader, NativeReader, PatternInput, Visitors};
 
@@ -20,8 +21,8 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     CommentDemand, FactRequest, FactValue, FileFacts, RawComment, SyntaxItem, SyntaxItemKey,
     SyntaxValue,
 };
-use ryo_language::{ByteSpan, Flag, Instruments, SyntaxProperty as Property};
-use std::collections::{BTreeMap, BTreeSet};
+use ryo_language::{ByteSpan, Count, Flag, Instruments, SyntaxProperty as Property};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Only requests surviving the engine guards reach this pass.
 pub(in super::super) trait ContextServicePort {
@@ -68,11 +69,11 @@ impl<I: Instruments, V, H> ContextServicePort for NativeReader<'_, '_, I, V, H> 
             return Ok(());
         }
 
-        let mut reads = BTreeMap::<ByteSpan, Vec<&mut FactRequest>>::new();
+        let reads = facts.requests.as_mut_slice();
         let mut bindings = facts.diagnose;
         let mut cfg = false;
         let mut reach = false;
-        for read in &mut facts.requests {
+        for read in reads.iter() {
             match read.property {
                 Property::PatternStatus
                 | Property::PatternFlags
@@ -120,16 +121,14 @@ impl<I: Instruments, V, H> ContextServicePort for NativeReader<'_, '_, I, V, H> 
                 | Property::DecorationArguments
                 | Property::DecorationItem => return Err(WalkError::Unsupported),
             }
-            reads.entry(read.span).or_default().push(read);
         }
+
         if !bindings && !cfg {
-            self.literals(&mut reads);
-            reads.retain(|_, group| {
-                group
-                    .iter()
-                    .any(|read| matches!(read.value, FactValue::Pending))
-            });
-            if reads.is_empty() {
+            self.literals(reads);
+            if reads
+                .iter()
+                .all(|read| !matches!(read.value, FactValue::Pending))
+            {
                 return Ok(());
             }
         }
@@ -191,9 +190,20 @@ fn binding_span(semantic: &Semantic<'_>, node: &AstNode<'_>) -> Span {
     span
 }
 
+/// Consume the ordered slice in one linear pass. Oxc visits outer nodes
+/// before equal-start children and can revisit a span through transparent
+/// wrappers. Index only requested spans, never the parser's nodes.
+fn groups(reads: &mut [FactRequest]) -> HashMap<ByteSpan, &mut [FactRequest]> {
+    reads
+        .chunk_by_mut(|left, right| left.span == right.span)
+        .filter_map(|group| Some((group.first()?.span, group)))
+        .collect()
+}
+
 impl<I: Instruments, V, H> NativeReader<'_, '_, I, V, H> {
     /// Resolve literal requests without allocating a symbol or scope table.
-    fn literals(&self, reads: &mut BTreeMap<ByteSpan, Vec<&mut FactRequest>>) {
+    fn literals(&self, reads: &mut [FactRequest]) {
+        let mut spans = groups(reads);
         let program = &self.parsed.program;
         let source = program.source_text;
         let mut collect = |kind: AstKind<'_>| {
@@ -210,7 +220,7 @@ impl<I: Instruments, V, H> NativeReader<'_, '_, I, V, H> {
                 return;
             }
             let span = kind.span();
-            let Some(group) = reads.get_mut(&bytes(span)) else {
+            let Some(group) = spans.get_mut(&bytes(span)) else {
                 return;
             };
 
@@ -224,7 +234,7 @@ impl<I: Instruments, V, H> NativeReader<'_, '_, I, V, H> {
                     },
                 );
             }
-            for read in group {
+            for read in group.iter_mut() {
                 if matches!(read.value, FactValue::Pending) {
                     let value = if read.property == Property::StringDecoded {
                         decoded(kind).map(text)
@@ -244,12 +254,14 @@ impl<I: Instruments, V, H> NativeReader<'_, '_, I, V, H> {
         &self,
         semantic: &Semantic<'_>,
         live: &[Flag],
-        mut reads: BTreeMap<ByteSpan, Vec<&mut FactRequest>>,
-    ) {
+        reads: &mut [FactRequest],
+    ) -> Vec<Count> {
+        let mut entries = Vec::new();
         let mut counts = AccessCounts::default();
+        let mut spans = groups(reads);
         for node in semantic.nodes().iter() {
             let span = bytes(binding_span(semantic, node));
-            if let Some(group) = reads.get_mut(&span) {
+            if let Some(group) = spans.get_mut(&span) {
                 if group.iter().any(|read| {
                     matches!(read.value, FactValue::Pending)
                         && matches!(
@@ -272,21 +284,25 @@ impl<I: Instruments, V, H> NativeReader<'_, '_, I, V, H> {
                         },
                     );
                 }
-                for read in group {
+                for read in group.iter_mut() {
                     if matches!(read.value, FactValue::Pending)
                         && let Some(value) =
                             answer(semantic, node, read.property, live, &mut counts)
                     {
+                        if read.property == Property::FlowPath {
+                            entries.push(semantic.nodes().cfg_id(node.id()).index().into());
+                        }
                         read.value = FactValue::Ready(value);
                     }
                 }
             }
         }
-        for read in reads.into_values().flatten() {
+        for read in reads {
             if matches!(read.value, FactValue::Pending) {
                 read.value = FactValue::Ready(SyntaxValue::Absent);
             }
         }
+        entries
     }
 }
 /// A transparent parent and an identifier can have the same span.
