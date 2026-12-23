@@ -37,7 +37,7 @@ fn allocation_budget() {
             anchor_match::concepts::transitions::factory::new(Off),
             Off,
         );
-        let coordinates = FileCoordinates::from(NameText::from("sample"));
+        let coordinates = FileCoordinates::from((NameText::from("sample"), b"".as_slice()));
         let mut sink = matcher.open(&program, b"abc".as_slice().into(), &coordinates);
         sink.enter(structural::root());
         sink.leave(3);

@@ -19,6 +19,8 @@ struct DocumentSession<'a, Sink>(&'a DocumentGrammar, &'a mut Sink);
 impl SyntaxStreamServicePort for DocumentGrammar {
     type Storage = ();
     type Session<'a, Sink: SyntaxVisitServicePort + 'a> = DocumentSession<'a, Sink>;
+    const BINDING_BYTES: &'static [u8] = &[];
+
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         <&[u8]>::from(source).iter().copied()
     }
@@ -96,8 +98,8 @@ impl SyntaxVisitServicePort for Documents {
     fn wants_children(&self, _kind: KindBits) -> bool {
         false
     }
-    fn wants_tokens(&self, _possible: ChildKinds) -> bool {
-        false
+    fn token_kinds(&self) -> ChildKinds {
+        ChildKinds(0)
     }
     fn visit_leaf(&mut self, node: SyntaxNode, end: u32) {
         if self.begin_node(
@@ -118,7 +120,7 @@ impl SyntaxVisitServicePort for Documents {
     fn wants_tag(&self, _kind: KindBits) -> bool {
         true
     }
-    fn token_demand(&self, _kind: KindBits) -> TokenDemand {
+    fn token_demand(&self, _kind: KindBits, _: u32, _: u32) -> TokenDemand {
         TokenDemand::NodesOnly
     }
     fn enter(&mut self, node: SyntaxNode) {

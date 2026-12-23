@@ -4,7 +4,7 @@ use super::concepts::flow_compile::interface::FlowCompileServicePort;
 use super::interface::PackCompileServicePort;
 use super::schema::{
     AnchorProgram, Continuation, ContinuationId, DispatchWord, Edge, ReductionStart, Retention,
-    RuleBitset, ScheduleError, Subtree, TagSwitch,
+    RuleBitset, ScheduleError, SiblingHistory, SpellingBucket, Subtree, TagSwitch, TokenRoutes,
 };
 use aho_corasick::dfa::DFA;
 use instrumentation::Instruments;
@@ -16,6 +16,15 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgePath, MatchElement, MatchPlan, Navigation, Seal, StructuralMatch,
     StructuralTest,
 };
+
+use std::ops::BitOrAssign;
+
+impl BitOrAssign for TokenRoutes {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.kinds |= rhs.kinds;
+        self.spellings |= rhs.spellings;
+    }
+}
 
 /// Index a compiled state in the dense switch.
 fn insert(bits: &mut RuleBitset, state: ContinuationId) -> Result<(), ScheduleError> {
@@ -132,31 +141,8 @@ fn dependencies<'a>(
     Ok(edges)
 }
 
-/// Number of completed siblings in the current scope.
-type HistoryLength = usize;
 /// Kind masks paired with the states that consume those kinds.
 type PeerChain = Vec<(u64, ContinuationId)>;
-
-/// A single prior match can satisfy several edges. Each individual count
-/// must still fit in the retained history before this state can start.
-fn minimum_history(edges: &[Edge]) -> HistoryLength {
-    edges
-        .iter()
-        .filter(|edge| {
-            edge.counter.is_none()
-                && matches!(
-                    edge.axis,
-                    Navigation::After | Navigation::Prev | Navigation::Prior | Navigation::Leading
-                )
-        })
-        .map(|edge| match edge.seal {
-            Seal::Exists | Seal::First | Seal::Last => 1,
-            Seal::MoreThan(bound) => usize::from(bound).saturating_add(1),
-            Seal::Count(bound) => usize::from(bound),
-            Seal::Absent => 0,
-        })
-        .fold(0, HistoryLength::max)
-}
 
 /// Intern a pattern after all child dependencies. State identity is structural.
 fn intern<'a>(
@@ -225,7 +211,7 @@ fn intern<'a>(
         } else {
             ReductionStart::Entry
         },
-        minimum_history: minimum_history(&edges),
+        history: SiblingHistory::from(edges.as_slice()),
         delayed: edges.iter().any(|edge| {
             matches!(
                 edge.axis,
@@ -243,6 +229,7 @@ fn intern<'a>(
         independent: false,
         retention: Retention::Terminal,
         width,
+        tokens: TokenRoutes::default(),
         children: edges
             .iter()
             .filter(|edge| matches!(edge.axis, Navigation::Child | Navigation::Field(_)))
@@ -419,11 +406,11 @@ fn schedule_scopes(
          -> Result<(), ScheduleError> {
             let siblings = previous.get(id.0).ok_or(ScheduleError::InvalidPath)?;
             for target in siblings.iter().map(|pair| pair.1).chain(root) {
-                let kinds = &program
+                let incoming = program
                     .code
                     .get(target.0)
-                    .ok_or(ScheduleError::InvalidPath)?
-                    .kinds;
+                    .ok_or(ScheduleError::InvalidPath)?;
+                let kinds = &incoming.kinds;
                 if let Some(outer) = scope {
                     for &parent in &outer.kinds {
                         let owner =
@@ -445,7 +432,11 @@ fn schedule_scopes(
                         }
                     }
                 } else {
-                    insert(&mut program.independent, target)?;
+                    // A counter observes the kind at close without running the
+                    // continuation shared with unrelated direct-child queries.
+                    if root == Some(target) || incoming.retention == Retention::Siblings {
+                        insert(&mut program.independent, target)?;
+                    }
                     for &kind in kinds {
                         let child =
                             usize::try_from(kind).map_err(|_err| ScheduleError::InvalidPath)?;
@@ -549,6 +540,7 @@ fn schedule(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
         }
     }
     schedule_siblings(program)?;
+    schedule_tokens(program)?;
     for branch in &mut program.enter.0 {
         let targets = &mut branch.scopes;
         targets.sort_unstable_by_key(|(kind, state)| (*kind, state.0));
@@ -742,6 +734,44 @@ fn fold_grammar(
             }
         }
         *slot = Some(Subtree { children, states });
+    }
+    Ok(())
+}
+
+/// Compute lexical demand after sibling dependencies have been propagated.
+fn schedule_tokens(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
+    // Wildcard node kinds can fill an entire child word. Keep the lexical
+    // domain separate so they cannot awaken unrelated token transitions.
+    let lexical = program
+        .code
+        .iter()
+        .map(|code| {
+            let kinds = code.kinds.iter().try_fold(0_u64, |mask, &kind| {
+                let index = usize::try_from(kind).map_err(|_error| ScheduleError::InvalidPath)?;
+                let branch = program
+                    .enter
+                    .0
+                    .get(index)
+                    .ok_or(ScheduleError::InvalidPath)?;
+                Ok::<_, ScheduleError>(mask | (u64::from(branch.token) << (kind % 64)))
+            })?;
+            let spellings = if kinds == 0 {
+                0
+            } else {
+                SpellingBucket::try_from(code)?.0
+            };
+            Ok(TokenRoutes { kinds, spellings })
+        })
+        .collect::<Result<Vec<_>, ScheduleError>>()?;
+    for state in &mut program.code {
+        let direct = state
+            .edges
+            .iter()
+            .filter(|edge| matches!(edge.axis, Navigation::Child | Navigation::Field(_)))
+            .map(|edge| edge.target);
+        for target in direct.chain(state.peers.iter().map(|&(_, peer)| peer)) {
+            state.tokens |= *lexical.get(target.0).ok_or(ScheduleError::InvalidPath)?;
+        }
     }
     Ok(())
 }

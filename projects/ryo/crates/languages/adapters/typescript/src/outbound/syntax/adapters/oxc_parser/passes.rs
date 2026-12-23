@@ -10,6 +10,7 @@ use oxc_parser::ParserReturn;
 use oxc_regular_expression::Options;
 use ryo_language::connection::types::{FieldRequest, FillDemand, WalkRequest};
 use ryo_language::walk::concepts::syntax_stream::schema::ExpressionKey;
+use ryo_language::walk::concepts::syntax_visit::schema::ChildKinds;
 use ryo_language::{Count, NameText, Offset, TokenDemand};
 use std::iter::Peekable;
 
@@ -400,6 +401,8 @@ pub(super) struct Stream<'a, 'ast, V, H, L: Iterator> {
     length: Boundary,
     /// File token subscription.
     demand: TokenDemand,
+    /// Kinds that may occur in the gaps between structural children.
+    lexical: ChildKinds,
     /// Next source-ordered token.
     lexemes: Peekable<L>,
     /// Open productions.

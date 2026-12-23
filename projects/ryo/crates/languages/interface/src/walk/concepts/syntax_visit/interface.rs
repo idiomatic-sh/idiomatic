@@ -23,13 +23,14 @@ pub trait SyntaxVisitServicePort {
     fn wants_fields(&self, parent: KindBits) -> Requested;
     /// Whether the opening event needs an operator tag.
     fn wants_tag(&self, kind: KindBits) -> Requested;
-    /// Whether any of the supplied lexical kinds is reachable at the current parent.
+    /// Lexical kinds reachable at the current parent, using the child-kind encoding.
+    /// Refresh after each delivered leaf, which can activate demand for a sibling.
     /// Skipped tokens still occupy their original preorder and sibling positions.
-    fn wants_tokens(&self, possible: ChildKinds) -> Requested;
+    fn token_kinds(&self) -> ChildKinds;
     /// A complete element with no child events.
     fn visit_leaf(&mut self, node: SyntaxNode, end: SyntaxEnd);
-    /// Requested token kinds. Skipping delivery preserves preorder ids and ordinals.
-    fn token_demand(&self, kind: KindBits) -> TokenDemand;
+    /// Resolve the exact kind and spelling at this byte range. Skipping delivery preserves preorder ids and ordinals.
+    fn token_demand(&self, kind: KindBits, start: SyntaxEnd, end: SyntaxEnd) -> TokenDemand;
     /// Whether a production can activate child transitions or subscriptions.
     fn wants_children(&self, kind: KindBits) -> Requested;
     /// Begin a production. Only Enter and Descend require a matching leave.

@@ -1,8 +1,8 @@
 //! Indexed transitions between open scopes.
 use super::interface::TransitionsServicePort;
 use crate::anchor_match::schema::{
-    AnchorEntry, AnchorFrame, AnchorOpening, Enabled, LeafEntry, LiveMatch, MatchedSibling,
-    Subscription, Subscriptions, WaitingMatch, WitnessDelivery, Witnesses,
+    AnchorEntry, AnchorFrame, AnchorOpening, Enabled, HistoryDecision, LeafEntry, LiveMatch,
+    MatchedSibling, Subscription, Subscriptions, WaitingMatch, WitnessDelivery, Witnesses,
 };
 use crate::pack_compile::schema::{
     AnchorProgram, Capture, Continuation, ContinuationId, DispatchWord, Edge, ReductionStart,
@@ -131,7 +131,7 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
         let Some(branch) = program.enter.0.get(index) else {
             return Ok(());
         };
-        let plain = if enabled.active == enabled.generation {
+        let plain = if enabled.head != 0 {
             &branch.any
         } else {
             &branch.roots
@@ -150,8 +150,7 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
                     let code = program.code.get(state.0).ok_or(WalkError::Library)?;
                     if code.reduction == ReductionStart::Child
                         || code.required_kinds != 0
-                        || code.minimum_history
-                            > stack.last().map_or(0, |parent| parent.previous.len())
+                        || HistoryDecision::from((stack, &code.history)) == HistoryDecision::Reject
                         || code
                             .source
                             .as_ref()
@@ -188,11 +187,11 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
             entry.enabled,
         )?;
         frame.generation = entry.enabled.generation;
-        frame.dynamic = entry.enabled.active == frame.generation;
+        frame.head = entry.enabled.head;
         frame.children = frame.inherited.iter().fold(0, |mask, sub| mask | sub.kinds);
         let mut registers = false;
         if let Some(branch) = entry.program.enter.0.get(index) {
-            for &(required, mask) in entry
+            for &(required, mask, tokens) in entry
                 .enabled
                 .demands
                 .get(index)
@@ -200,9 +199,10 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
             {
                 if frame.available & required == required {
                     frame.children |= mask;
+                    frame.tokens |= tokens;
                 }
             }
-            let plain = if entry.enabled.active == entry.enabled.generation {
+            let plain = if entry.enabled.head != 0 {
                 &branch.any
             } else {
                 &branch.roots
@@ -225,15 +225,16 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
         std::mem::swap(&mut frame.words, &mut entry.enabled.words);
         if let Some(starts) = entry.subscriptions.scopes.get(index) {
             for &(target, state) in starts {
-                entry.subscriptions.tokens += usize::from(
-                    entry
-                        .program
-                        .enter
-                        .0
-                        .get(target)
-                        .ok_or(WalkError::Library)?
-                        .token,
-                );
+                if entry
+                    .program
+                    .enter
+                    .0
+                    .get(target)
+                    .ok_or(WalkError::Library)?
+                    .token
+                {
+                    entry.subscriptions.lexical |= 1 << (target % 64);
+                }
                 *entry
                     .subscriptions
                     .demand
@@ -248,15 +249,7 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
             }
         }
         if registers {
-            subscribe(
-                entry.program,
-                frame,
-                depth,
-                &mut entry.subscriptions.tokens,
-                &mut entry.subscriptions.demand,
-                &mut entry.subscriptions.descendants,
-                &mut entry.subscriptions.registered,
-            )?;
+            subscribe(entry.program, frame, depth, entry.subscriptions)?;
         }
         Ok(())
     }
@@ -289,11 +282,11 @@ fn enable(
     if enabled.relevant.get(index).ok_or(WalkError::Library)? & (1 << (state.0 % 64)) == 0 {
         return Ok(());
     }
-    let (generation, word) = enabled.words.get_mut(index).ok_or(WalkError::Library)?;
+    let (generation, word, next) = enabled.words.get_mut(index).ok_or(WalkError::Library)?;
     if *generation != enabled.generation {
         *generation = enabled.generation;
         *word = *program.independent.0.get(index).ok_or(WalkError::Library)?;
-        enabled.active = enabled.generation;
+        *next = std::mem::replace(&mut enabled.head, index + 1);
     }
     *word |= 1_u64 << (state.0 % 64);
     Ok(())
@@ -339,6 +332,7 @@ fn select(
     subscriptions: &Subscriptions,
     enabled: &mut Enabled,
 ) -> Result<(), WalkError> {
+    enabled.head = 0;
     enabled.generation = enabled
         .generation
         .checked_add(1)
@@ -540,10 +534,11 @@ fn activate(
                 .as_ref()
                 .is_some_and(|expected| !suffix.starts_with(expected))
                 || frame.available & code.required_kinds != code.required_kinds
-                || code.minimum_history > stack.last().map_or(0, |parent| parent.previous.len())
+                || HistoryDecision::from((stack, &code.history)) == HistoryDecision::Reject
             {
                 continue;
             }
+            frame.tokens |= code.tokens;
             if code.reduction == ReductionStart::Child {
                 frame.record(code.register, usize::MAX)?;
                 frame.children |= code.children;
@@ -566,11 +561,15 @@ fn subscribe(
     program: &AnchorProgram,
     frame: &AnchorFrame,
     depth: StackDepth,
-    tokens: &mut StackDepth,
-    demand: &mut [StackDepth],
-    buckets: &mut [Vec<Subscription>],
-    registered: &mut Vec<StackDepth>,
+    subscriptions: &mut Subscriptions,
 ) -> Result<(), WalkError> {
+    let Subscriptions {
+        lexical,
+        demand,
+        descendants,
+        registered,
+        ..
+    } = subscriptions;
     for (active, live) in frame.live.iter().enumerate() {
         let code = program.code.get(live.state.0).ok_or(WalkError::Library)?;
         for &edge in &code.descendant_slots {
@@ -579,9 +578,11 @@ fn subscribe(
             for &kind in &target.kinds {
                 let index = usize::try_from(kind).map_err(|_err| WalkError::Library)?;
                 *demand.get_mut(index).ok_or(WalkError::Library)? += 1;
-                *tokens += usize::from(program.enter.0.get(index).ok_or(WalkError::Library)?.token);
+                if program.enter.0.get(index).ok_or(WalkError::Library)?.token {
+                    *lexical |= 1 << (index % 64);
+                }
                 registered.push(index);
-                buckets
+                descendants
                     .get_mut(index)
                     .ok_or(WalkError::Library)?
                     .push(Subscription {
@@ -776,7 +777,7 @@ impl Enabled {
         program: &AnchorProgram,
         word: &DispatchWord,
     ) -> Result<Selection, WalkError> {
-        let &(generation, bits) = self.words.get(word.index).ok_or(WalkError::Library)?;
+        let &(generation, bits, _) = self.words.get(word.index).ok_or(WalkError::Library)?;
         Ok(word.bits
             & self.relevant.get(word.index).ok_or(WalkError::Library)?
             & if generation == self.generation {

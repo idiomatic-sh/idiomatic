@@ -2,7 +2,8 @@
 use super::interface::GuardsServicePort;
 use crate::anchor_match::schema::{
     AnchorEmission, AnchorFrame, AnchorPreparation, AnchorProjection, AnchorSettlement, Arena,
-    FileCoordinates, GuardTest, GuardValue, LiveMatch, SourceLineOffsets, WaitingMatch, Witnesses,
+    BindingPrefix, FileCoordinates, GuardTest, GuardValue, LiveMatch, Reduction, SourceLineOffsets,
+    WaitingMatch, Witnesses,
 };
 use crate::pack_compile::schema::{AnchorHit, AnchorProgram, Capture, Continuation, Guard};
 use aho_corasick::{Anchored, automaton::Automaton as _};
@@ -54,7 +55,7 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
         arena
             .enabled
             .words
-            .resize(program.independent.0.len(), (0, 0));
+            .resize(program.independent.0.len(), (0, 0, 0));
         arena.nested.clear();
         arena.nested.resize(program.counters.len(), 0);
         let width = program.reduction_width;
@@ -157,8 +158,10 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
     #[inline]
     fn project(&self, input: AnchorProjection<'_>) -> Result<bool, WalkError> {
         let AnchorProjection {
-            reduction,
-            closed,
+            mut reduction,
+            nested,
+            ancestors,
+            reductions,
             product,
             code,
             node,
@@ -168,12 +171,26 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
             end,
             rows,
         } = input;
-        let phase = if closed {
+        let phase = if ancestors.is_empty() {
             ScopePhase::Closed
         } else {
             ScopePhase::Local
         };
-        if reduction.is_some_and(|active| satisfied(code, active, phase).is_none())
+        let local = match &mut reduction {
+            Reduction::Local => true,
+            Reduction::Active(active) => {
+                // Subtract the preorder totals recorded at entry to exclude prior siblings.
+                for (edge, hold) in code.edges.iter().zip(&mut active.edges) {
+                    if edge.axis == Navigation::Descendant
+                        && let Some(slot) = edge.counter
+                    {
+                        hold.count = *nested.get(slot).ok_or(WalkError::Library)? - hold.count;
+                    }
+                }
+                satisfied(code, active, phase).is_some()
+            }
+        };
+        let rejected = !local
             || code
                 .source
                 .as_ref()
@@ -186,21 +203,42 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
                         .ok_or(WalkError::Library)?,
                 ))
             || code.required.iter().any(|test| !test.is_match(bytes))
-            || code.forbidden.iter().any(|test| test.is_match(bytes))
-        {
-            return Ok(false);
+            || code.forbidden.iter().any(|test| test.is_match(bytes));
+        if !rejected {
+            capture(code, node, end, bytes, rows)?;
         }
-        capture(code, node, end, bytes, rows)?;
-        if code.projection.is_some() && rows.is_empty() {
-            return Ok(false);
+        let accepted = !rejected && (code.projection.is_none() || !rows.is_empty());
+        if let Reduction::Active(active) = reduction {
+            if accepted {
+                let depth = ancestors.len();
+                if code.delayed
+                    && let Some(parent) = ancestors.last_mut()
+                {
+                    for edge in &code.edges {
+                        if matches!(edge.axis, Navigation::Before | Navigation::Next) {
+                            parent.children |= edge.kinds;
+                        }
+                    }
+                    parent.pending.push(WaitingMatch {
+                        parent: depth,
+                        node,
+                        active,
+                        bindings: rows.clone(),
+                    });
+                    return Ok(false);
+                }
+                combine(code, &active, rows, product);
+            }
+            if !active.edges.is_empty() {
+                reductions
+                    .get_mut(active.edges.len())
+                    .ok_or(WalkError::Library)?
+                    .push(active.edges);
+            }
         }
-        if let Some(active) = reduction
-            && (closed || !code.delayed)
-        {
-            combine(code, active, rows, product);
-        }
-        Ok(true)
+        Ok(accepted)
     }
+
     fn requests(
         &self,
         program: &AnchorProgram,
@@ -259,11 +297,23 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
                 if code.width == 0 {
                     return Err(WalkError::Library);
                 }
-                for row in bindings.chunks_exact(code.width) {
+                let flow = program.flows.get(rule).ok_or(WalkError::Library)?;
+                'rows: for row in bindings.chunks_exact(code.width) {
                     ordered.clear();
                     ordered.extend_from_slice(row);
                     ordered.sort_unstable_by_key(|capture| capture.slot);
-                    let flow = program.flows.get(rule).ok_or(WalkError::Library)?;
+                    let prefix = |slot: Count| {
+                        let item = ordered.get(usize::from(slot)).ok_or(WalkError::Library)?;
+                        let text =
+                            segment(source, item.start, item.end).ok_or(WalkError::Library)?;
+                        Ok::<_, WalkError>(BindingPrefix::from((file, text)).0)
+                    };
+                    for pair in &flow.same_binding {
+                        let (lhs, rhs) = (prefix(pair.left)?, prefix(pair.right)?);
+                        if !lhs.starts_with(rhs) && !rhs.starts_with(lhs) {
+                            continue 'rows;
+                        }
+                    }
                     if flow.early.iter().all(|guard| {
                         self.accepts(GuardTest {
                             guard,
@@ -572,10 +622,10 @@ fn line_head(prefix: &SourceBytes) -> Indented {
 fn prepare_demand(program: &AnchorProgram, arena: &mut Arena) -> Result<(), WalkError> {
     let words = &arena.enabled.relevant;
     let active = words.iter().any(|bits| *bits != 0);
-    arena.subscriptions.active = active;
-    arena.subscriptions.descend.clear();
-    arena
-        .subscriptions
+    let subscriptions = &mut arena.subscriptions;
+    subscriptions.active = active;
+    subscriptions.descend.clear();
+    subscriptions
         .descend
         .extend(program.subtrees.iter().map(|row| {
             row.as_ref().map_or(active, |row| {
@@ -586,39 +636,30 @@ fn prepare_demand(program: &AnchorProgram, arena: &mut Arena) -> Result<(), Walk
                 })
             })
         }));
-    arena.subscriptions.demand.clear();
-    arena
-        .subscriptions
-        .demand
-        .extend(program.enter.0.iter().map(|branch| {
-            usize::from(branch.starts.iter().any(|state| {
-                arena
-                    .enabled
-                    .relevant
-                    .get(state.0 / 64)
-                    .is_some_and(|bits| bits & (1 << (state.0 % 64)) != 0)
-            }))
-        }));
-    arena.subscriptions.lexical = arena
-        .subscriptions
+    let relevant = |id: SourceIndex| {
+        words
+            .get(id / 64)
+            .is_some_and(|bits| bits & (1 << (id % 64)) != 0)
+    };
+    subscriptions.demand.clear();
+    subscriptions.demand.extend(
+        program
+            .enter
+            .0
+            .iter()
+            .map(|branch| usize::from(branch.starts.iter().any(|state| relevant(state.0)))),
+    );
+    subscriptions.lexical = subscriptions
         .demand
         .iter()
         .zip(&program.enter.0)
         .enumerate()
         .filter(|(_, (count, branch))| branch.token && **count != 0)
         .fold(0, |bits, (index, _)| bits | (1 << (index % 64)));
-    let relevant = |id: SourceIndex| {
-        arena
-            .enabled
-            .relevant
-            .get(id / 64)
-            .is_some_and(|bits| bits & (1 << (id % 64)) != 0)
-    };
-    arena
-        .subscriptions
+    subscriptions
         .scopes
         .resize_with(program.scope_limit, Vec::new);
-    for (scope, starts) in arena.subscriptions.scopes.iter_mut().zip(&program.enter.0) {
+    for (scope, starts) in subscriptions.scopes.iter_mut().zip(&program.enter.0) {
         scope.clear();
         scope.extend(
             starts
@@ -637,13 +678,14 @@ fn prepare_demand(program: &AnchorProgram, arena: &mut Arena) -> Result<(), Walk
         for state in branch.demands.iter().filter(|state| relevant(state.0)) {
             {
                 let code = program.code.get(state.0).ok_or(WalkError::Library)?;
-                if let Some((_, mask)) = demands
+                if let Some((_, mask, tokens)) = demands
                     .iter_mut()
-                    .find(|(required, _)| *required == code.required_kinds)
+                    .find(|(required, _, _)| *required == code.required_kinds)
                 {
                     *mask |= code.children;
+                    *tokens |= code.tokens;
                 } else {
-                    demands.push((code.required_kinds, code.children));
+                    demands.push((code.required_kinds, code.children, code.tokens));
                 }
             }
         }

@@ -24,7 +24,7 @@ fn check(service: impl TransitionsServicePort) {
         service,
         Off,
     );
-    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let coordinates = FileCoordinates::from((NameText::from("sample"), b"".as_slice()));
     let mut sink = matcher.open(&program, b"".as_slice().into(), &coordinates);
     for (id, kind) in [(0, 0), (1, 2)] {
         sink.enter(SyntaxNode {

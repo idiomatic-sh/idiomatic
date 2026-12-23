@@ -102,3 +102,7 @@ pub(crate) const CONTEXTUAL: &[SyntaxProperty] = &[
     SyntaxProperty::PatternReference,
     SyntaxProperty::BindingTarget,
 ];
+
+/// Unescaped identifier bytes that preserve their value during name resolution.
+pub(crate) const IDENTIFIER_BYTES: &[u8] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$";

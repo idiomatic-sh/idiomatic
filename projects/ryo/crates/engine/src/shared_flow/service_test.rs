@@ -52,6 +52,8 @@ impl<'a, S> From<(&'a Grammar, &'a mut S, &'a mut ())> for Session<'a, S> {
 impl SyntaxStreamServicePort for Grammar {
     type Storage = ();
     type Session<'a, S: SyntaxVisitServicePort + 'a> = Session<'a, S>;
+    const BINDING_BYTES: &'static [u8] = &[];
+
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         <&[u8]>::from(source).iter().copied()
     }
@@ -236,6 +238,8 @@ impl<'a, S> From<(&'a PairGrammar, &'a mut S, &'a mut ())> for Pairs<'a, S> {
 impl SyntaxStreamServicePort for PairGrammar {
     type Storage = ();
     type Session<'a, S: SyntaxVisitServicePort + 'a> = Pairs<'a, S>;
+    const BINDING_BYTES: &'static [u8] = &[];
+
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         <&[u8]>::from(source).iter().copied()
     }

@@ -18,7 +18,7 @@ fn check(guards: &impl GuardsServicePort) {
     )
     .compile(&[], &[plan])
     .expect("valid column");
-    let file = FileCoordinates::from(NameText::from("sample"));
+    let file = FileCoordinates::from((NameText::from("sample"), b"".as_slice()));
     for start in [2, 3] {
         let bindings = [Capture {
             field_index: 0_u32.into(),

@@ -3863,6 +3863,11 @@ mod structural {
                 &["test"],
             );
             check(
+                "match c: token block { next token punctuator }; emit c;",
+                "f(/*c*/)",
+                &["/*c*/"],
+            );
+            check(
                 r#"match x: literal where x.pattern_status = "valid" and x.pattern_flags = "gi"; emit x;"#,
                 "/[ab]/gi;",
                 &["/[ab]/gi"],

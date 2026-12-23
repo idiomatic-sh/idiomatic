@@ -18,11 +18,11 @@ use crate::domain::tokens::types::Token;
 use core::cmp::Ordering;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    ArrowFunctionExpression, AssignmentTargetPropertyProperty, BindingProperty, FormalParameter,
-    FormalParameterRest, ObjectProperty, Program, TSAccessibility, TSImportTypeQualifiedName,
-    TSInterfaceDeclaration, TSQualifiedName, TSTemplateLiteralType, TSTypeAliasDeclaration,
-    TSTypeAnnotation, TSTypeParameterDeclaration, TSTypeParameterInstantiation, TSTypeReference,
-    TemplateLiteral, VariableDeclarator,
+    Argument, ArrowFunctionExpression, AssignmentTargetPropertyProperty, BindingProperty,
+    Expression, FormalParameter, FormalParameterRest, ObjectProperty, Program, TSAccessibility,
+    TSImportTypeQualifiedName, TSInterfaceDeclaration, TSQualifiedName, TSTemplateLiteralType,
+    TSTypeAliasDeclaration, TSTypeAnnotation, TSTypeParameterDeclaration,
+    TSTypeParameterInstantiation, TSTypeReference, TemplateLiteral, VariableDeclarator,
 };
 use oxc_ast_visit::Visit;
 use oxc_span::{GetSpan as _, Span};
@@ -32,6 +32,7 @@ use ryo_language::walk::concepts::syntax_visit::{
     schema::{ChildKinds, SyntaxNode, VisitDecision},
 };
 use ryo_language::{Count, FieldCode, Instruments, NameText, Offset, TokenDemand};
+use strum::IntoEnumIterator as _;
 
 /// Walk one program before its arena is released.
 pub(in super::super) trait StreamServicePort {
@@ -127,6 +128,14 @@ impl<'a, 'ast, V, H, L: Iterator>
             source,
             length,
             demand,
+            lexical: ChildKinds(
+                Token::iter()
+                    .map(Kind::Token)
+                    .chain(Extra::iter().map(Kind::Extra))
+                    .fold(0, |bits, kind| {
+                        bits | (1 << (u16::from(syntax_types::kind_bits(kind)) % 64))
+                    }),
+            ),
             lexemes: lexemes.peekable(),
             stack: Vec::new(),
             id: 0,
@@ -284,6 +293,57 @@ impl Frame {
     }
 }
 
+/// Direct `ESTree` children of expression productions, including the unwrapped
+/// callee and spread arguments. Lexical gaps can contain trivia and punctuation.
+fn children(kind: AstKind<'_>) -> ChildKinds {
+    let bit = |element| 1_u64 << (u16::from(syntax_types::kind_bits(element)) % 64);
+    let node = |it| bit(Kind::Node(it));
+    let child = |element: AstKind<'_>| schemas::node_kind(element).map_or(u64::MAX, node);
+    let expression = |it: &Expression<'_>| {
+        let inner = AstKind::from_expression(it.without_parentheses());
+        child(inner)
+    };
+    let arguments = |args: &[Argument<'_>]| {
+        args.iter().fold(0, |mask, arg| {
+            mask | arg
+                .as_expression()
+                .map_or_else(|| node(Node::SpreadElement), expression)
+        })
+    };
+    let nodes = if let AstKind::CallExpression(it) = kind {
+        expression(&it.callee)
+            | arguments(&it.arguments)
+            | it.type_arguments
+                .as_deref()
+                .map_or(0, |args| child(AstKind::TSTypeParameterInstantiation(args)))
+    } else if let AstKind::NewExpression(it) = kind {
+        expression(&it.callee)
+            | arguments(&it.arguments)
+            | it.type_arguments
+                .as_deref()
+                .map_or(0, |args| child(AstKind::TSTypeParameterInstantiation(args)))
+    } else if let AstKind::BinaryExpression(it) = kind {
+        expression(&it.left) | expression(&it.right)
+    } else if let AstKind::LogicalExpression(it) = kind {
+        expression(&it.left) | expression(&it.right)
+    } else if let AstKind::StaticMemberExpression(it) = kind {
+        expression(&it.object) | child(AstKind::IdentifierName(&it.property))
+    } else if let AstKind::ComputedMemberExpression(it) = kind {
+        expression(&it.object) | expression(&it.expression)
+    } else if let AstKind::PrivateFieldExpression(it) = kind {
+        expression(&it.object) | child(AstKind::PrivateIdentifier(&it.field))
+    } else if let AstKind::ExpressionStatement(it) = kind {
+        expression(&it.expression)
+    } else if let AstKind::UnaryExpression(it) = kind {
+        expression(&it.argument)
+    } else if let AstKind::ConditionalExpression(it) = kind {
+        expression(&it.test) | expression(&it.consequent) | expression(&it.alternate)
+    } else {
+        return ChildKinds(u64::MAX);
+    };
+    ChildKinds(nodes)
+}
+
 /// The grammar names operator tokens by lexical category.
 fn tag(kind: Option<AstKind<'_>>) -> Tag {
     let visibility = |access| match access {
@@ -359,17 +419,7 @@ impl<'ast, V: SyntaxVisitServicePort, H: FieldHoldingServicePort, L: Iterator<It
         {
             return;
         }
-        if !self.sink.wants_tokens(ChildKinds(u64::MAX)) {
-            while let Some((_, kind)) = self.lexemes.next_if(|it| it.0.start < end) {
-                parent.ordinal += 1;
-                parent.significant += u32::from(!matches!(
-                    kind,
-                    Kind::Extra(_) | Kind::Token(Token::Block | Token::Line)
-                ));
-                self.id += 1;
-            }
-            return;
-        }
+        let mut wanted = self.sink.token_kinds();
         while let Some((span, kind)) = self.lexemes.next_if(|it| it.0.start < end) {
             let kind = projection::lexical_kind(parent.context, kind);
             let bits = syntax_types::kind_bits(kind);
@@ -377,7 +427,9 @@ impl<'ast, V: SyntaxVisitServicePort, H: FieldHoldingServicePort, L: Iterator<It
                 kind,
                 Kind::Extra(_) | Kind::Token(Token::Block | Token::Line)
             );
-            if self.sink.token_demand(bits) == TokenDemand::WithTokens {
+            if wanted.0 & (1 << (u16::from(bits) % 64)) != 0
+                && self.sink.token_demand(bits, span.start, span.end) == TokenDemand::WithTokens
+            {
                 let operator = parent.fields
                     && !trivia
                     && matches!(
@@ -409,6 +461,7 @@ impl<'ast, V: SyntaxVisitServicePort, H: FieldHoldingServicePort, L: Iterator<It
                     },
                     span.end,
                 );
+                wanted = self.sink.token_kinds();
             }
             parent.ordinal += 1;
             parent.significant += u32::from(!trivia);
@@ -440,9 +493,7 @@ impl<'ast, V: SyntaxVisitServicePort, H: FieldHoldingServicePort, L: Iterator<It
                         }
                         let lexical =
                             syntax_types::kind_bits(projection::lexical_kind(context, *kind));
-                        !self
-                            .sink
-                            .wants_tokens(ChildKinds(1 << (u16::from(lexical) % 64)))
+                        self.sink.token_kinds().0 & (1 << (u16::from(lexical) % 64)) == 0
                     })))
     }
     /// Open a grammar production, even when only its descendants are observable.
@@ -459,7 +510,9 @@ impl<'ast, V: SyntaxVisitServicePort, H: FieldHoldingServicePort, L: Iterator<It
         let decision = if leaf {
             VisitDecision::Enter
         } else {
-            self.sink.begin_node(bits, ChildKinds(u64::MAX))
+            let nodes = native.map_or(ChildKinds(u64::MAX), children);
+            self.sink
+                .begin_node(bits, ChildKinds(nodes.0 | self.lexical.0))
         };
         let requested = decision == VisitDecision::Enter;
         let mut event = SyntaxNode {

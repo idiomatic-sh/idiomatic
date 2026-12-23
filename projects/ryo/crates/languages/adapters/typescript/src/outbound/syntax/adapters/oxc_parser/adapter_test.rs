@@ -957,11 +957,11 @@ impl SyntaxVisitServicePort for Events {
     fn wants_tag(&self, _: KindBits) -> bool {
         true
     }
-    fn token_demand(&self, _: KindBits) -> TokenDemand {
+    fn token_demand(&self, _: KindBits, _: u32, _: u32) -> TokenDemand {
         TokenDemand::WithTokens
     }
-    fn wants_tokens(&self, _possible: ChildKinds) -> bool {
-        true
+    fn token_kinds(&self) -> ChildKinds {
+        ChildKinds(u64::MAX)
     }
     fn visit_leaf(&mut self, node: SyntaxNode, end: u32) {
         if self.begin_node(

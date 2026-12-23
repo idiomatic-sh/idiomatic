@@ -531,8 +531,8 @@ impl SyntaxVisitServicePort for GrammarTrace {
     fn wants_children(&self, _kind: KindBits) -> bool {
         false
     }
-    fn wants_tokens(&self, _possible: ChildKinds) -> bool {
-        true
+    fn token_kinds(&self) -> ChildKinds {
+        ChildKinds(u64::MAX)
     }
     fn visit_leaf(&mut self, node: SyntaxNode, end: u32) {
         if self.begin_node(
@@ -557,7 +557,7 @@ impl SyntaxVisitServicePort for GrammarTrace {
     fn wants_tag(&self, _kind: KindBits) -> bool {
         true
     }
-    fn token_demand(&self, _kind: KindBits) -> TokenDemand {
+    fn token_demand(&self, _kind: KindBits, _: u32, _: u32) -> TokenDemand {
         TokenDemand::WithTokens
     }
     fn enter(&mut self, node: SyntaxNode) {
