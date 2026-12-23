@@ -1,6 +1,7 @@
 //! State scoped to currently open grammar nodes.
 use crate::pack_compile::schema::{
-    AnchorHit, AnchorProgram, Capture, Continuation, ContinuationId, Guard,
+    AnchorHit, AnchorProgram, Capture, Continuation, ContinuationId, Guard, SiblingHistory,
+    TokenRoutes,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -39,6 +40,33 @@ pub(super) struct LiveMatch {
     pub(super) edges: Vec<Witnesses>,
 }
 
+/// Sibling evidence is final when the next element starts.
+#[derive(PartialEq, Eq)]
+pub(super) enum HistoryDecision {
+    /// All counter seals and the minimum retained length are satisfied.
+    Admit,
+    /// At least one required sibling condition is impossible.
+    Reject,
+}
+
+impl From<(&[AnchorFrame], &SiblingHistory)> for HistoryDecision {
+    /// Test the parent counters before allocating any reductions.
+    #[inline]
+    fn from((stack, demand): (&[AnchorFrame], &SiblingHistory)) -> HistoryDecision {
+        let parent = stack.last();
+        if demand.retained > parent.map_or(0, |frame| frame.previous.len())
+            || demand.counted.iter().any(|test| {
+                let count = parent.and_then(|frame| frame.preceding.get(test.slot));
+                !test.allowed.contains(count.unwrap_or(&0))
+            })
+        {
+            Self::Reject
+        } else {
+            Self::Admit
+        }
+    }
+}
+
 /// Stack frame for an open production.
 #[derive(Debug)]
 pub(super) struct AnchorFrame {
@@ -46,12 +74,16 @@ pub(super) struct AnchorFrame {
     pub(super) node: SyntaxNode,
     /// Line at entry.
     pub(super) line: Count,
+    /// Lexical subscriptions before this scope opened.
+    pub(super) lexical: u64,
     /// First descendant subscription installed by this scope.
     pub(super) mark: usize,
     /// Depth of unobserved scopes immediately above this frame.
     pub(super) gap: usize,
     /// Available direct kinds supplied by grammar lookahead.
     pub(super) available: u64,
+    /// Lexical transitions contributed by active states on this frame.
+    pub(super) tokens: TokenRoutes,
     /// Direct child transitions can start here.
     pub(super) children: u64,
     /// Inherited transitions through consecutive wrappers only.
@@ -59,13 +91,13 @@ pub(super) struct AnchorFrame {
 
     /// Counts of preceding direct children by compiled kind set.
     pub(super) preceding: Vec<usize>,
-    /// At least one incoming transition was activated.
-    pub(super) dynamic: bool,
+    /// One-based head of the selected word chain at entry.
+    pub(super) head: usize,
     /// Unique opening event, including across worker reuse.
     pub(super) generation: usize,
 
     /// Local subscription words retained until the complete spelling is known.
-    pub(super) words: Vec<(usize, u64)>,
+    pub(super) words: Vec<(usize, u64, usize)>,
     /// Sparse state directory. Each entry stores its opening event and reduction index.
     pub(super) positions: Vec<(usize, usize)>,
     /// Flat storage for preceding sibling captures at this depth.
@@ -155,10 +187,8 @@ pub(super) struct Subscriptions {
     pub(super) descend: Vec<bool>,
     /// Unrestricted productions can contain any relevant continuation.
     pub(super) active: bool,
-    /// Token kinds admitted at every parent.
+    /// File roots and currently open lexical subscriptions.
     pub(super) lexical: u64,
-    /// Active scoped requests and descendant subscriptions.
-    pub(super) tokens: usize,
     /// File-specific scope openings.
     pub(super) scopes: Vec<Vec<(usize, ContinuationId)>>,
     /// Root demand plus the number of active requests for each kind.
@@ -174,15 +204,15 @@ pub(super) struct Subscriptions {
 #[derive(Debug, Default)]
 pub(super) struct Enabled {
     /// Admitted lazy child transitions grouped by required child masks.
-    pub(super) demands: Vec<Vec<(u64, u64)>>,
+    pub(super) demands: Vec<Vec<(u64, u64, TokenRoutes)>>,
     /// States contributing to at least one admitted terminal in this file.
     pub(super) relevant: Vec<u64>,
     /// Current event, advanced even for an event with no incoming edges.
     pub(super) generation: usize,
-    /// Last generation with an incoming edge.
-    pub(super) active: usize,
-    /// Generation and union of selected and independent bits by program word.
-    pub(super) words: Vec<(usize, u64)>,
+    /// One-based head of the selected word chain.
+    pub(super) head: usize,
+    /// Generation, active bits and previous touched word by program word.
+    pub(super) words: Vec<(usize, u64, usize)>,
 }
 
 /// Stack and reduction storage retained by the worker.
@@ -281,17 +311,45 @@ pub struct GuardTest<'a> {
 pub struct FileCoordinates<'a> {
     /// Relative path.
     pub(crate) file: NameText<'a>,
+    /// Verbatim binding bytes indexed by the high two bits.
+    pub(super) alphabet: [u64; 4],
     /// Offsets of line starts.
     pub(crate) starts: OnceCell<SourceLineOffsets>,
 }
-impl<'a> From<NameText<'a>> for FileCoordinates<'a> {
-    fn from(file: NameText<'a>) -> Self {
+impl<'a> From<(NameText<'a>, &[u8])> for FileCoordinates<'a> {
+    fn from((file, bytes): (NameText<'a>, &[u8])) -> Self {
+        let mut alphabet = [0_u64; 4];
+        for &byte in bytes {
+            if let Some(word) = alphabet.get_mut(usize::from(byte / 64)) {
+                *word |= 1 << (byte % 64);
+            }
+        }
         Self {
             file,
+            alphabet,
             starts: OnceCell::new(),
         }
     }
 }
+
+/// Verbatim portion of a binding spelling, up to a possible escape or annotation.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct BindingPrefix<'a>(pub(super) &'a [u8]);
+
+impl<'a> From<(&FileCoordinates<'_>, &'a [u8])> for BindingPrefix<'a> {
+    fn from((file, text): (&FileCoordinates<'_>, &'a [u8])) -> Self {
+        let length = text
+            .iter()
+            .take_while(|&&byte| {
+                file.alphabet
+                    .get(usize::from(byte / 64))
+                    .is_some_and(|word| word & (1 << (byte % 64)) != 0)
+            })
+            .count();
+        Self(text.split_at(length).0)
+    }
+}
+
 /// Start of each source line, including the first.
 #[derive(Debug)]
 pub(crate) struct SourceLineOffsets(pub(crate) Vec<SourceIndex>);
@@ -361,13 +419,26 @@ pub struct AnchorPreparation<'a> {
     pub(super) arena: &'a mut Arena,
 }
 
+/// Witnesses supplied to a local predicate.
+#[derive(Debug)]
+pub(super) enum Reduction {
+    /// The continuation has no edges.
+    Local,
+    /// The scope has accumulated witness counts and bindings.
+    Active(LiveMatch),
+}
+
 /// Complete source bounds and result buffer for one local test.
 #[derive(Debug)]
 pub struct AnchorProjection<'a> {
     /// Local witnesses if this continuation has edges.
-    pub(super) reduction: Option<&'a LiveMatch>,
-    /// No further enclosing witnesses are possible.
-    pub(super) closed: bool,
+    pub(super) reduction: Reduction,
+    /// Preorder totals at the close of the current scope.
+    pub(super) nested: &'a [usize],
+    /// Enclosing scopes that can still contribute witnesses.
+    pub(super) ancestors: &'a mut [AnchorFrame],
+    /// Reduction slots available for reuse.
+    pub(super) reductions: &'a mut [Vec<Vec<Witnesses>>],
     /// Scratch for the product of child captures.
     pub(super) product: &'a mut Vec<Capture>,
     /// Source tests.
@@ -443,4 +514,30 @@ pub(super) struct AnchorClosing<'a, 'file> {
     pub(super) path: &'a mut AnchorTraversal<'file>,
     /// Position, spelling and coordinates of the closing element.
     pub(super) event: Completed<'file>,
+}
+
+impl From<SyntaxNode> for AnchorFrame {
+    fn from(node: SyntaxNode) -> Self {
+        Self {
+            node,
+            line: Count(1),
+            inherited: Vec::new(),
+            available: u64::MAX,
+            children: 0,
+            tokens: TokenRoutes::default(),
+            gap: 0,
+            mark: 0,
+            lexical: 0,
+            preceding: Vec::new(),
+            head: 0,
+            generation: 0,
+            positions: Vec::new(),
+            words: Vec::new(),
+            history: Vec::new(),
+            live: Vec::new(),
+            witnessed: Vec::new(),
+            previous: Vec::new(),
+            pending: Vec::new(),
+        }
+    }
 }

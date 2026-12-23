@@ -569,7 +569,7 @@ impl<
         source: ByteSlice<'_>,
         diagnostics: Option<&mut Vec<ByteSpan>>,
     ) -> Result<Vec<BoundCandidate>, WalkError> {
-        let coordinates = FileCoordinates::from(file);
+        let coordinates = FileCoordinates::from((file, W::BINDING_BYTES));
         let mut sink = self.sessions.open(program, source, &coordinates);
         let demand = sink.file_token_demand();
         let mut facts = FileFacts {

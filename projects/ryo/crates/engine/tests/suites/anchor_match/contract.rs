@@ -29,7 +29,7 @@ fn bound_projection() {
         anchor_match::concepts::transitions::factory::new(Off),
         Off,
     );
-    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let coordinates = FileCoordinates::from((NameText::from("sample"), b"".as_slice()));
     let mut sink = matcher.open(&program, b"abc".as_slice().into(), &coordinates);
     sink.enter(structural::root());
     sink.leave(3);
@@ -71,7 +71,7 @@ fn requests_are_unique_and_ordered_by_start_end_and_property() {
         anchor_match::concepts::transitions::factory::new(Off),
         Off,
     );
-    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let coordinates = FileCoordinates::from((NameText::from("sample"), b"".as_slice()));
     let mut sink = matcher.open(&program, b"abc".as_slice().into(), &coordinates);
     sink.enter(structural::root());
     let mut child = structural::root();

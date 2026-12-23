@@ -559,6 +559,8 @@ where
         = SyntaxSessionService<'a, Self, Sink>
     where
         Self: 'a;
+    const BINDING_BYTES: &'static [u8] = &[];
+
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         // Parentheses may be transparent. Stop before comments or numeric
         // tokens whose spelling depends on the other side's type.

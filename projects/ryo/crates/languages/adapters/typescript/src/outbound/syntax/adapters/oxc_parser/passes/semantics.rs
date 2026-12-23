@@ -8,13 +8,13 @@ use crate::domain::file_view::types::{
 use crate::domain::packages::constants::EMPTY;
 use oxc_ast::AstKind;
 use oxc_semantic::SemanticBuilderReturn;
-use oxc_semantic::{NodeId, Semantic};
+use oxc_semantic::{AstNodes, Semantic};
 use oxc_span::GetSpan as _;
 use oxc_span::Span;
-use ryo_language::Count;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowSite};
 use ryo_language::{ByteSpan, Instruments, Offset, PointName, Position};
+use ryo_language::{Count, Flag};
 
 /// Read semantic facts from the current program.
 pub(in super::super) trait SemanticFactsServicePort {
@@ -99,64 +99,69 @@ pub(super) fn project_sites(
     semantic: &Semantic<'_>,
     output: &mut FileFlow,
     mut pending: Vec<Count>,
+    origins: &[Count],
 ) -> Result<(), WalkError> {
     let nodes = semantic.nodes();
-    let mut reached = vec![false; output.blocks.len()];
-    let mut keep = vec![false; nodes.len()];
-    let mut subtree = vec![false; nodes.len()];
+    let native = output
+        .blocks
+        .len()
+        .checked_sub(origins.len())
+        .ok_or(WalkError::Library)?;
+    let mut occupied = vec![Flag::Lowered; native];
+    for node in nodes.iter() {
+        let block = nodes.cfg_id(node.id()).index();
+        *occupied.get_mut(block).ok_or(WalkError::Library)? = Flag::Raised;
+    }
+    let mut reached = vec![Flag::Lowered; output.blocks.len()];
+    let mut subtree = vec![Flag::Lowered; nodes.len()];
     while let Some(index) = pending.pop() {
-        if std::mem::replace(reached.get_mut(index.0).ok_or(WalkError::Library)?, true) {
+        if std::mem::replace(
+            reached.get_mut(index.0).ok_or(WalkError::Library)?,
+            Flag::Raised,
+        ) == Flag::Raised
+        {
             continue;
         }
         let block = output.blocks.get(index.0).ok_or(WalkError::Library)?;
         pending.extend(block.edges.iter().map(|edge| edge.1));
         // Copies of a cleanup retain the native block as the operand origin.
-        if let Some(member) = block.members.first() {
-            let origin = nodes.cfg_id(NodeId::new(member.0)).index();
-            if origin != index.0 {
-                pending.push(origin.into());
+        if let Some(copy) = index.0.checked_sub(native) {
+            let origin = origins.get(copy).ok_or(WalkError::Library)?;
+            if *occupied.get(origin.0).ok_or(WalkError::Library)? == Flag::Raised {
+                pending.push(*origin);
             }
-        }
-        for id in &block.members {
-            *keep.get_mut(id.0).ok_or(WalkError::Library)? = true;
         }
         for id in &block.instructions {
-            *subtree.get_mut(id.0).ok_or(WalkError::Library)? = true;
+            *subtree.get_mut(id.0).ok_or(WalkError::Library)? = Flag::Raised;
         }
     }
-    for node in nodes.iter() {
-        let id = node.id().index();
-        let parent = nodes.parent_id(node.id()).index();
-        if *subtree.get(parent).ok_or(WalkError::Library)? {
-            *subtree.get_mut(id).ok_or(WalkError::Library)? = true;
-        }
-        if *subtree.get(id).ok_or(WalkError::Library)? {
-            *keep.get_mut(id).ok_or(WalkError::Library)? = true;
-        }
-        if *keep.get(id).ok_or(WalkError::Library)? {
-            let mut ancestor = nodes.parent_id(node.id());
-            while !std::mem::replace(
-                keep.get_mut(ancestor.index()).ok_or(WalkError::Library)?,
-                true,
-            ) {
-                ancestor = nodes.parent_id(ancestor);
-            }
-        }
-    }
-    let mut positions = vec![Count(0); nodes.len()];
-    let mut ordinals = vec![Count(0); output.blocks.len()];
+    let keep = retained_sites(nodes, &reached, &mut subtree)?;
+    // Native ids are in preorder. Only retained ids need an output position,
+    // and every retained parent precedes its children.
+    let positions: Vec<_> = keep
+        .iter()
+        .enumerate()
+        .filter_map(|(id, kept)| (*kept == Flag::Raised).then_some(id))
+        .collect();
+    output.sites.reserve_exact(positions.len());
+    let position = |id| {
+        positions
+            .binary_search(&id)
+            .map(Count)
+            .map_err(|_error| WalkError::Library)
+    };
     for (node, retained) in nodes.iter().zip(&keep) {
-        if !retained {
+        if *retained == Flag::Lowered {
             continue;
         }
         let block = nodes.cfg_id(node.id()).index();
-        let ordinal = ordinals.get_mut(block).ok_or(WalkError::Library)?;
-        let index = *ordinal;
-        ordinal.0 += 1;
-
-        *positions
-            .get_mut(node.id().index())
-            .ok_or(WalkError::Library)? = output.sites.len().into();
+        let members = &mut output
+            .blocks
+            .get_mut(block)
+            .ok_or(WalkError::Library)?
+            .members;
+        let index = Count(members.len());
+        members.push(output.sites.len().into());
         output.sites.push(FlowSite {
             operator: if let AstKind::LogicalExpression(expr) = node.kind() {
                 expr.operator.as_str()
@@ -170,21 +175,56 @@ pub(super) fn project_sites(
                 end: node.span().end.into(),
             },
             kind: schemas::node_kind(node.kind()).map_or(EMPTY, Into::into),
-            parent: *positions
-                .get(nodes.parent_id(node.id()).index())
-                .ok_or(WalkError::Library)?,
+            parent: position(nodes.parent_id(node.id()).index())?,
             block: block.into(),
             ordinal: index,
         });
     }
+    let (originals, copies) = output.blocks.split_at_mut(native);
+    for (block, origin) in copies.iter_mut().zip(origins) {
+        let source = originals.get(origin.0).ok_or(WalkError::Library)?;
+        block.members.clone_from(&source.members);
+    }
     for (block, live) in output.blocks.iter_mut().zip(reached) {
-        if !live {
-            block.members.retain(|id| keep.get(id.0) == Some(&true));
+        if live == Flag::Lowered {
             block.instructions.clear();
         }
-        for id in block.members.iter_mut().chain(&mut block.instructions) {
-            *id = *positions.get(id.0).ok_or(WalkError::Library)?;
+        for id in &mut block.instructions {
+            *id = position(id.0)?;
         }
     }
     Ok(())
+}
+
+/// Preserve each instruction subtree and all ancestors needed by selectors.
+fn retained_sites(
+    nodes: &AstNodes<'_>,
+    reached: &[Flag],
+    subtree: &mut [Flag],
+) -> Result<Vec<Flag>, WalkError> {
+    let mut keep = vec![Flag::Lowered; nodes.len()];
+    for node in nodes.iter() {
+        let id = node.id().index();
+        let parent = nodes.parent_id(node.id()).index();
+        if *subtree.get(parent).ok_or(WalkError::Library)? == Flag::Raised {
+            *subtree.get_mut(id).ok_or(WalkError::Library)? = Flag::Raised;
+        }
+        let block = nodes.cfg_id(node.id()).index();
+        if *reached.get(block).ok_or(WalkError::Library)? == Flag::Raised
+            || *subtree.get(id).ok_or(WalkError::Library)? == Flag::Raised
+        {
+            *keep.get_mut(id).ok_or(WalkError::Library)? = Flag::Raised;
+        }
+        if *keep.get(id).ok_or(WalkError::Library)? == Flag::Raised {
+            let mut ancestor = nodes.parent_id(node.id());
+            while std::mem::replace(
+                keep.get_mut(ancestor.index()).ok_or(WalkError::Library)?,
+                Flag::Raised,
+            ) == Flag::Lowered
+            {
+                ancestor = nodes.parent_id(ancestor);
+            }
+        }
+    }
+    Ok(keep)
 }

@@ -134,14 +134,14 @@ fn visit(
     state: &(AnchorProgram, Vec<u8>, RecordingKit),
     sessions: &impl AnchorMatchServicePort,
 ) -> Result<Vec<AnchorHit>, WalkError> {
-    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let coordinates = FileCoordinates::from((NameText::from("sample"), b"".as_slice()));
     let mut sink = sessions.open(&state.0, state.1.as_slice().into(), &coordinates);
-    if sink.wants_tokens(ChildKinds(u64::MAX))
+    if sink.token_kinds() != ChildKinds(0)
         || sink.wants_children(0_u16.into())
         || sink.begin_node(0_u16.into(), ChildKinds(1)) != VisitDecision::Enter
         || sink.wants_fields(0_u16.into())
         || sink.wants_tag(0_u16.into())
-        || sink.token_demand(u16::MAX.into()) != TokenDemand::NodesOnly
+        || sink.token_demand(u16::MAX.into(), 0, 0) != TokenDemand::NodesOnly
     {
         return Err(WalkError::Library);
     }

@@ -1,6 +1,10 @@
 //! Immutable shared decision graph. All offsets are local to this program.
 use aho_corasick::dfa::DFA;
 use regex::bytes::Regex;
+use regex_syntax::{
+    ParserBuilder,
+    hir::{Look, literal::Extractor},
+};
 use rustc_hash::FxHashMap;
 use ryo_language::{SyntaxProperty, TokenDemand};
 use ryo_plan::pattern_plan::types::{
@@ -8,7 +12,7 @@ use ryo_plan::pattern_plan::types::{
 };
 use ryo_table::table::types::{Count, Position};
 use std::collections::BTreeMap;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 /// Index of a shared continuation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -37,6 +41,49 @@ pub(crate) struct Edge {
     pub(crate) kinds: u64,
     /// Reduction at leave.
     pub(crate) seal: Seal,
+}
+
+/// An exact interval over the completed siblings in a single kind set.
+#[derive(Clone, Debug)]
+pub(crate) struct PriorCount {
+    /// Index into the parent frame's counters.
+    pub(crate) slot: usize,
+    /// Counts satisfying the original seal.
+    pub(crate) allowed: RangeInclusive<usize>,
+}
+
+/// Evidence available before opening the current production.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SiblingHistory {
+    /// A single retained sibling can satisfy more than one edge.
+    pub(crate) retained: usize,
+    /// Unbound kind sets have exact counts, including for negative seals.
+    pub(crate) counted: Vec<PriorCount>,
+}
+
+impl From<&[Edge]> for SiblingHistory {
+    fn from(edges: &[Edge]) -> Self {
+        let mut history = Self::default();
+        for edge in edges.iter().filter(|edge| {
+            matches!(
+                edge.axis,
+                Navigation::After | Navigation::Prev | Navigation::Prior | Navigation::Leading
+            )
+        }) {
+            let allowed = match edge.seal {
+                Seal::Exists | Seal::First | Seal::Last => 1..=usize::MAX,
+                Seal::MoreThan(bound) => usize::from(bound).saturating_add(1)..=usize::MAX,
+                Seal::Count(bound) => usize::from(bound)..=usize::from(bound),
+                Seal::Absent => 0..=0,
+            };
+            if let Some(slot) = edge.counter {
+                history.counted.push(PriorCount { slot, allowed });
+            } else {
+                history.retained = history.retained.max(*allowed.start());
+            }
+        }
+        history
+    }
 }
 
 /// How far to retain a successful witness.
@@ -74,14 +121,16 @@ pub(crate) struct Continuation {
     pub(crate) required_kinds: u64,
     /// No reductions are needed until a direct child succeeds.
     pub(crate) reduction: ReductionStart,
-    /// Minimum number of prior witnesses needed by any viable match.
-    pub(crate) minimum_history: usize,
+    /// Completed sibling requirements at entry.
+    pub(crate) history: SiblingHistory,
     /// Required and forbidden patterns over the selected slice.
     pub(crate) required: Vec<Regex>,
     /// Patterns which exclude the node.
     pub(crate) forbidden: Vec<Regex>,
     /// Optional byte projection.
     pub(crate) projection: Option<Regex>,
+    /// Lexical subset of the direct and sibling routes, independent of node collisions.
+    pub(crate) tokens: TokenRoutes,
     /// A direct transition can observe the next child.
     pub(crate) children: u64,
     /// Edge slots that install descendant subscriptions.
@@ -131,6 +180,56 @@ pub(crate) struct Route {
     pub(crate) wrapper: Option<(usize, Wrapper)>,
 }
 
+/// Two independent necessary conditions for a lexical transition.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TokenRoutes {
+    /// Incoming kind modulo the dispatch word size.
+    pub(crate) kinds: u64,
+    /// Possible complete spellings among the active routes.
+    pub(crate) spellings: u64,
+}
+
+/// One bit per spelling bucket. Collisions are resolved by the exact switch.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SpellingBucket(pub(crate) u64);
+impl From<&[u8]> for SpellingBucket {
+    fn from(bytes: &[u8]) -> Self {
+        let first = bytes.first().copied().unwrap_or(0);
+        Self(1 << ((usize::from(first) ^ bytes.len().wrapping_mul(17)) % 64))
+    }
+}
+
+impl TryFrom<&Continuation> for SpellingBucket {
+    type Error = ScheduleError;
+
+    fn try_from(code: &Continuation) -> Result<Self, Self::Error> {
+        if let Some(text) = &code.source {
+            return Ok(Self::from(text.as_slice()));
+        }
+        let mut mask = u64::MAX;
+        for pattern in &code.required {
+            let hir = ParserBuilder::new()
+                .utf8(false)
+                .build()
+                .parse(pattern.as_str())
+                .map_err(|_error| ScheduleError::InvalidExpression)?;
+            let looks = hir.properties().look_set_prefix();
+            if looks.contains(Look::Start) && hir.properties().look_set_suffix().contains(Look::End)
+            {
+                let literals = Extractor::new().extract(&hir);
+                if literals.is_exact()
+                    && let Some(words) = literals.literals()
+                {
+                    mask &= words
+                        .iter()
+                        .fold(0, |bits, word| bits | Self::from(word.as_bytes()).0);
+                }
+            }
+        }
+        Ok(Self(mask))
+    }
+}
+
 /// Operator dispatch at entry.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TagSwitch {
@@ -146,8 +245,8 @@ pub(crate) struct TagSwitch {
     pub(crate) token: bool,
     /// Local tests reached without an incoming path.
     pub(crate) standalone: Vec<ContinuationId>,
-    /// Pure local tests with no spelling constraint.
-    pub(crate) local: Vec<ContinuationId>,
+    /// Local tests reached only through incoming transitions.
+    pub(crate) local: RuleBitset,
     /// Exact local states keyed by their entire spelling.
     pub(crate) spelling: FxHashMap<Vec<u8>, Vec<ContinuationId>>,
     /// Possible spelling lengths modulo 64.
@@ -160,6 +259,8 @@ pub(crate) struct TagSwitch {
     pub(crate) minimum_history: usize,
     /// Exact incoming child transitions independent of local reductions.
     pub(crate) triggered: Vec<usize>,
+    /// Admissible spelling buckets by direct transition group.
+    pub(crate) spellings: Vec<u64>,
     /// Interned child routes. Group zero is empty.
     pub(crate) routes: Vec<Route>,
     /// Bounds of each unique child route list in the flat store.
@@ -271,6 +372,15 @@ pub(crate) struct CommentGrammar {
     pub(crate) entry: Regex,
 }
 
+/// Two capture slots related by binding identity.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BindingPair {
+    /// Left operand.
+    pub(crate) left: Count,
+    /// Right operand.
+    pub(crate) right: Count,
+}
+
 /// One subscriber's operations on a surviving match.
 #[derive(Clone, Debug)]
 pub(crate) struct CandidateFlow {
@@ -282,6 +392,8 @@ pub(crate) struct CandidateFlow {
     pub(crate) extent: MatchExtent,
     /// Tests independent of all captures.
     pub(crate) file: Vec<Guard>,
+    /// Pairs whose unexpanded captures must denote the same binding.
+    pub(crate) same_binding: Vec<BindingPair>,
     /// Tests independent of catalog facts and expansion.
     pub(crate) early: Vec<Guard>,
     /// A collection can project subranges of an original capture.

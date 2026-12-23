@@ -84,6 +84,8 @@ impl<'a, S> From<(&'a Document, &'a mut S, &'a mut ())> for Visit<'a, S> {
 impl SyntaxStreamServicePort for Document {
     type Storage = ();
     type Session<'a, S: SyntaxVisitServicePort + 'a> = Visit<'a, S>;
+    const BINDING_BYTES: &'static [u8] = &[];
+
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         <&[u8]>::from(source).iter().copied()
     }

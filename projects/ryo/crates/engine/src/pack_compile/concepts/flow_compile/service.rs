@@ -2,8 +2,9 @@
 use super::interface::FlowCompileServicePort;
 use crate::pack_compile::constants as words;
 use crate::pack_compile::schema::{
-    AnchorProgram, CandidateFlow, CatalogRead, CommentGrammar, Continuation, ContinuationId,
-    DispatchWord, Guard, ReductionStart, Retention, Route, ScheduleError, TagSwitch,
+    AnchorProgram, BindingPair, CandidateFlow, CatalogRead, CommentGrammar, Continuation,
+    ContinuationId, DispatchWord, Guard, ReductionStart, Retention, Route, ScheduleError,
+    SpellingBucket, TagSwitch,
 };
 use instrumentation::Instruments;
 use regex::bytes::Regex;
@@ -98,6 +99,7 @@ impl<I: Instruments> FlowCompileServicePort for FlowCompileService<I> {
                 MatchValue::Read(_, MatchProperty::File)
             ) && matches!(guard.condition.right, MatchValue::Bytes(_))
         });
+        let same_binding = binding_pairs(&conditions, &projected);
         let mut contextual = Vec::new();
         for read in conditions.iter().flat_map(|guard| &guard.reads) {
             if (requires_context(read.property) || self.contextual.contains(&read.property))
@@ -123,6 +125,7 @@ impl<I: Instruments> FlowCompileServicePort for FlowCompileService<I> {
         let clauses = requirements(plan, &mut program.literals)?;
         program.flows.push(CandidateFlow {
             clauses,
+            same_binding,
             file,
             contextual,
             comment,
@@ -248,14 +251,18 @@ fn guarantees(hir: &Hir, names: &[&Pattern]) -> Required {
     }
 }
 
-/// Check the same byte mode used to execute the expression.
-fn required_capture(pattern: &Pattern, names: &[&Pattern]) -> Result<Regex, ScheduleError> {
-    let hir = ParserBuilder::new()
+/// Use the execution grammar for both directive validation and literal extraction.
+fn parse_pattern(pattern: &Pattern) -> Result<Hir, ScheduleError> {
+    ParserBuilder::new()
         .utf8(false)
         .build()
         .parse(pattern)
-        .map_err(|_error| ScheduleError::InvalidExpression)?;
-    if !guarantees(&hir, names) {
+        .map_err(|_error| ScheduleError::InvalidExpression)
+}
+
+/// Check the same byte mode used to execute the expression.
+fn required_capture(pattern: &Pattern, names: &[&Pattern]) -> Result<Regex, ScheduleError> {
+    if !guarantees(&parse_pattern(pattern)?, names) {
         return Err(ScheduleError::InvalidExpression);
     }
     Regex::new(pattern).map_err(|_error| ScheduleError::InvalidExpression)
@@ -395,12 +402,7 @@ fn necessary(
                 clauses.push(vec![literal(words, text.as_ref().as_bytes())]);
             }
             StructuralTest::Matches(pattern) | StructuralTest::Capture(pattern) => {
-                let hir = ParserBuilder::new()
-                    .utf8(false)
-                    .build()
-                    .parse(pattern.as_ref())
-                    .map_err(|_error| ScheduleError::InvalidExpression)?;
-                regex_requirements(&hir, words, clauses);
+                regex_requirements(&parse_pattern(pattern.as_ref())?, words, clauses);
             }
             StructuralTest::Source(_)
             | StructuralTest::Tag(_)
@@ -481,7 +483,7 @@ fn index_children(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
                 .0
                 .get_mut(index)
                 .ok_or(ScheduleError::InvalidPath)?;
-            branch.minimum_history = branch.minimum_history.min(state.minimum_history);
+            branch.minimum_history = branch.minimum_history.min(state.history.retained);
             branch.triggers |= state.children;
             let local = state.edges.is_empty() && state.children == 0;
             let moved = (local || triggered) && remove_entry(branch, ContinuationId(id));
@@ -503,16 +505,17 @@ fn index_children(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
                         .entry(word.clone())
                         .or_default()
                         .push(ContinuationId(id));
+                } else if program
+                    .independent
+                    .0
+                    .get(id / 64)
+                    .is_some_and(|word| word & (1 << (id % 64)) != 0)
+                {
+                    branch.standalone.push(ContinuationId(id));
                 } else {
-                    if program
-                        .independent
-                        .0
-                        .get(id / 64)
-                        .is_some_and(|word| word & (1 << (id % 64)) != 0)
-                    {
-                        branch.standalone.push(ContinuationId(id));
-                    }
-                    branch.local.push(ContinuationId(id));
+                    let words = &mut branch.local.0;
+                    words.resize(id / 64 + 1, 0);
+                    *words.last_mut().ok_or(ScheduleError::InvalidPath)? |= 1 << (id % 64);
                 }
             }
             branch.lookahead |= state.children != 0
@@ -711,6 +714,21 @@ fn finish(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
                 *group = *assigned;
             }
         }
+        for range in &branch.ranges {
+            let mut mask = 0;
+            for route in branch
+                .routes
+                .get(range.clone())
+                .ok_or(ScheduleError::InvalidPath)?
+            {
+                let target = program
+                    .code
+                    .get(route.target.0)
+                    .ok_or(ScheduleError::InvalidPath)?;
+                mask |= SpellingBucket::try_from(target)?.0;
+            }
+            branch.spellings.push(mask);
+        }
         branch.any.retain(|word| word.bits != 0);
         for word in &branch.any {
             let bits = word.bits
@@ -729,4 +747,26 @@ fn finish(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
     }
 
     Ok(())
+}
+
+/// Expansion can replace an operand's source span, so only compare unchanged names.
+fn binding_pairs(conditions: &[Guard], projected: &[Count]) -> Vec<BindingPair> {
+    let mut same_binding = Vec::new();
+    for guard in conditions {
+        let binding = MatchProperty::Fact(SyntaxProperty::BindingId);
+        if guard.condition.comparison == Comparison::Equal
+            && let (MatchValue::Read(left, lhs), MatchValue::Read(right, rhs)) =
+                (&guard.condition.left, &guard.condition.right)
+            && *lhs == binding
+            && *rhs == binding
+            && !projected.contains(left)
+            && !projected.contains(right)
+        {
+            same_binding.push(BindingPair {
+                left: *left,
+                right: *right,
+            });
+        }
+    }
+    same_binding
 }

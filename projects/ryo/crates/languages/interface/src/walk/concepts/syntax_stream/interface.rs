@@ -11,6 +11,10 @@ type PrefixByte = u8;
 
 /// Grammar-only streaming capability of a registered worker.
 pub trait SyntaxStreamServicePort: Sized {
+    /// Leading bytes that represent themselves in a binding's name.
+    /// A grammar with no binding identity property has an empty alphabet.
+    const BINDING_BYTES: &'static [u8];
+
     /// Reusable parser storage owned by a single execution worker.
     type Storage: Default;
     /// A source reader borrowing the worker and consumer for the entire session.

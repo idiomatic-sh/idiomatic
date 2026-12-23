@@ -24,9 +24,19 @@ pub(crate) fn lower(source: &str) -> MatchPlan {
         grammar: Vec::new(),
         roots: Vec::new(),
         language: LanguageName::from(String::from("unit")),
-        kinds: ["root", "list", "item", "wrap", "gap", "word", "plus"]
-            .map(|name| KindWord::from(name.to_owned()))
-            .to_vec(),
+        kinds: [
+            "root",
+            "list",
+            "item",
+            "wrap",
+            "gap",
+            "word",
+            "plus",
+            "block",
+            "punctuator",
+        ]
+        .map(|name| KindWord::from(name.to_owned()))
+        .to_vec(),
         fields: ["", "member", "inner"]
             .map(|name| FieldWord::from(name.to_owned()))
             .to_vec(),
@@ -56,7 +66,7 @@ fn wrapper_above_every_matched_kind_can_forward_a_witness() {
         anchor_match::concepts::transitions::factory::new(Off),
         Off,
     );
-    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let coordinates = FileCoordinates::from((NameText::from("sample"), b"".as_slice()));
     let mut sink = matcher.open(&program, b"x".as_slice().into(), &coordinates);
     for (id, kind, field) in [(0, 0, 0), (1, 3, 1), (2, 1, 2)] {
         sink.enter(SyntaxNode {
@@ -137,7 +147,7 @@ fn lookahead_requires_all_mandatory_kinds_before_requesting_children() {
         anchor_match::concepts::transitions::factory::new(Off),
         Off,
     );
-    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let coordinates = FileCoordinates::from((NameText::from("sample"), b"".as_slice()));
     let mut sink = matcher.open(&program, b"".as_slice().into(), &coordinates);
     assert!(sink.wants_children(1_u16.into()));
     assert!(!sink.wants_children(2_u16.into()));
@@ -222,7 +232,7 @@ fn static_direct_children_exclude_impossible_arms_without_runtime_lookahead() {
         anchor_match::concepts::transitions::factory::new(Off),
         Off,
     );
-    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let coordinates = FileCoordinates::from((NameText::from("sample"), b"".as_slice()));
     let mut sink = matcher.open(&program, b"".as_slice().into(), &coordinates);
     let unknown = ChildKinds(u64::MAX);
     assert_eq!(sink.begin_node(1_u16.into(), unknown), VisitDecision::Enter);

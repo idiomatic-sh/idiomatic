@@ -16,7 +16,9 @@ use crate::domain::language::constants::{
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::constants::{CONTEXTUAL, FLOW_OPERATORS, NO_CONFIGURATION};
+use crate::domain::syntax::constants::{
+    CONTEXTUAL, FLOW_OPERATORS, IDENTIFIER_BYTES, NO_CONFIGURATION,
+};
 use crate::domain::syntax::types::{
     self as syntax_types, Dialect, Kind, MaskedScript, PatternNode, ScriptSource, ScriptStretches,
 };
@@ -169,12 +171,9 @@ where
     Q: Send + Sync + 'static,
 {
     fn claims(&self, path: SourcePath<'_>) -> Recognition {
-        if self.ports.vue.claims(path) == Recognition::Reads
-            || self.ports.svelte.claims(path) == Recognition::Reads
-        {
-            Recognition::Reads
-        } else {
-            Recognition::Declines
+        match self.ports.vue.claims(path) {
+            Recognition::Reads => Recognition::Reads,
+            Recognition::Declines => self.ports.svelte.claims(path),
         }
     }
 
@@ -237,12 +236,9 @@ where
     const KIND_COUNT: Count = Count(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        if self.ports.language.recognizes(path) == Recognition::Reads
-            || self.claims(path) == Recognition::Reads
-        {
-            Recognition::Reads
-        } else {
-            Recognition::Declines
+        match self.ports.language.recognizes(path) {
+            Recognition::Reads => Recognition::Reads,
+            Recognition::Declines => self.claims(path),
         }
     }
 
@@ -710,6 +706,8 @@ impl<S: SyntaxOutboundPort, E, H, N, I: Instruments, L, F, R, K: SyntaxServicePo
     fn contextual(&self) -> &'static [SyntaxProperty] {
         CONTEXTUAL
     }
+    const BINDING_BYTES: &'static [u8] = IDENTIFIER_BYTES;
+
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         <&[u8]>::from(source)
             .iter()

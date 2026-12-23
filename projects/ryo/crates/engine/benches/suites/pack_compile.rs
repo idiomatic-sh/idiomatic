@@ -77,7 +77,8 @@ impl<const FLOW: bool> ReplayCase<RecordingKit> for PackCompileReplay<FLOW> {
                 .0
                 .map_err(|_err| WalkError::Library)
                 .and_then(|program| {
-                    let coordinates = FileCoordinates::from(NameText::from("sample"));
+                    let coordinates =
+                        FileCoordinates::from((NameText::from("sample"), b"".as_slice()));
                     let mut sink = sessions.open(&program, actual.1.into(), &coordinates);
                     sink.enter(structural::root());
                     sink.leave(u32::try_from(actual.1.len()).map_err(|_err| WalkError::Library)?);

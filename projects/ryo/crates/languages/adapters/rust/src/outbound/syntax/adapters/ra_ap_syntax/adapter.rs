@@ -455,12 +455,12 @@ impl<I, F: FieldsServicePort, S: SyntaxVisitServicePort> GrammarSyntaxSessionSer
         let significant = u32::from(parent.significant);
         parent.ordinal = (ordinal + 1).into();
         parent.significant = (significant + u32::from(!kind.is_trivia())).into();
-        if demand == TokenDemand::NodesOnly || !self.sink.wants_tokens(ChildKinds(u64::MAX)) {
+        if demand == TokenDemand::NodesOnly || self.sink.token_kinds() == ChildKinds(0) {
             return;
         }
         let token = schemas::kind_of(kind);
         let bits = syntax_types::kind_bits(token);
-        if self.sink.token_demand(bits) == TokenDemand::WithTokens {
+        if self.sink.token_demand(bits, start, cursor) == TokenDemand::WithTokens {
             let field = if parent.fields == FieldDemand::Resolve {
                 u32::from(u16::from(
                     self.fields

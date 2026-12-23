@@ -404,7 +404,7 @@ fn connect(
     cfg: &ControlFlowGraph,
     nodes: &AstNodes<'_>,
     output: &mut FileFlow,
-) -> Result<(), WalkError> {
+) -> Result<Vec<Count>, WalkError> {
     let regions = cleanup_regions(nodes, cfg)?;
     let mut copies = BTreeMap::new();
     for index in cfg.graph().node_indices() {
@@ -464,6 +464,19 @@ fn connect(
             .ok_or(WalkError::Library)?
             .edges = edges;
     }
+    link_copies(cfg, output, &regions, copies)
+}
+
+/// Copied cleanups keep their native syntax identity. Member lists are
+/// populated only after projecting the requested paths.
+fn link_copies(
+    cfg: &ControlFlowGraph,
+    output: &mut FileFlow,
+    regions: &BTreeMap<BlockNodeId, BlockNodeId>,
+    copies: BTreeMap<Continuation, Count>,
+) -> Result<Vec<Count>, WalkError> {
+    let native = cfg.graph().node_count();
+    let mut origins = vec![Count(0); output.blocks.len() - native];
     for (transfer, entry) in copies {
         let body = transfer.body();
         let after = regions.get(&body).ok_or(WalkError::Library)?.index();
@@ -490,9 +503,13 @@ fn connect(
                 }
                 true
             });
+            let destination = entry.0 + source - body.index();
+            *origins
+                .get_mut(destination - native)
+                .ok_or(WalkError::Library)? = source.into();
             let block = output
                 .blocks
-                .get_mut(entry.0 + source - body.index())
+                .get_mut(destination)
                 .ok_or(WalkError::Library)?;
             if !edges.iter().any(|(edge, _)| *edge == FlowEdge::Control) {
                 block.end = match transfer {
@@ -507,7 +524,7 @@ fn connect(
             block.edges = edges;
         }
     }
-    Ok(())
+    Ok(origins)
 }
 
 /// An implicit return with no intervening statement bounds the cleanup region.
@@ -526,7 +543,7 @@ fn interrupted_branch(
 }
 
 /// Keep syntax identities and graph edges independent of any path query.
-fn project(semantic: &Semantic<'_>, output: &mut FileFlow) -> Result<(), WalkError> {
+fn project(semantic: &Semantic<'_>, output: &mut FileFlow) -> Result<Vec<Count>, WalkError> {
     let cfg = semantic.cfg().ok_or(WalkError::Library)?;
     let graph = cfg.graph();
     for index in graph.node_indices() {
@@ -569,16 +586,7 @@ fn project(semantic: &Semantic<'_>, output: &mut FileFlow) -> Result<(), WalkErr
             members: Vec::new(),
         });
     }
-    let nodes = semantic.nodes();
-    for node in nodes.iter() {
-        output
-            .blocks
-            .get_mut(nodes.cfg_id(node.id()).index())
-            .ok_or(WalkError::Library)?
-            .members
-            .push(node.id().index().into());
-    }
-    connect(cfg, nodes, output)
+    connect(cfg, semantic.nodes(), output)
 }
 
 /// Trace only requested reachability, including non-breaking loops.
@@ -738,8 +746,8 @@ impl<I: Instruments, V, H> GraphServicePort for NativeReader<'_, '_, I, V, H> {
         let live = reachable_blocks(&semantic, reach)?;
         let entries = self.fill(&semantic, &live, reads);
         if !entries.is_empty() {
-            project(&semantic, output)?;
-            super::semantics::project_sites(&semantic, output, entries)?;
+            let origins = project(&semantic, output)?;
+            super::semantics::project_sites(&semantic, output, entries, &origins)?;
         }
         Ok(())
     }
