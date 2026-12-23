@@ -23,7 +23,7 @@ fn bound_projection() {
         Off,
     );
     let program = compiler
-        .compile(std::slice::from_ref(&plan))
+        .compile(&[], std::slice::from_ref(&plan))
         .expect("valid");
     let matcher = anchor_match::factory::new(
         anchor_match::concepts::guards::factory::new(Off),
@@ -41,7 +41,7 @@ fn bound_projection() {
         [AnchorHit {
             rule: 0,
             bindings: vec![Capture {
-                field_index: 0_usize.into(),
+                field_index: 0_u32.into(),
                 slot: 0_usize.into(),
                 id: 0,
                 start: 0,

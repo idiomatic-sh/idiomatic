@@ -242,6 +242,7 @@ where
             let walk = reg.walk.as_ref();
             let vocab = walk.vocabulary();
             let kinds_vocab = KindVocabulary {
+                grammar: vocab.grammar,
                 roots: vocabulary_words(&vocab.roots),
                 language: reg.identity.name.clone(),
                 kinds: vocabulary_words(&vocab.kinds.0),

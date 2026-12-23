@@ -52,13 +52,13 @@ impl<const FLOW: bool> ReplayCase<RecordingKit> for PackCompileReplay<FLOW> {
                     pack_compile::concepts::flow_compile::factory::new(&[], state.2.clone()),
                     Off,
                 );
-                PackCompileServicePort::compile(&compiler, std::slice::from_ref(&state.0))
+                PackCompileServicePort::compile(&compiler, &[], std::slice::from_ref(&state.0))
             } else {
                 let compiler = pack_compile::factory::new(
                     pack_compile::concepts::flow_compile::factory::new(&[], Off),
                     state.2.clone(),
                 );
-                PackCompileServicePort::compile(&compiler, std::slice::from_ref(&state.0))
+                PackCompileServicePort::compile(&compiler, &[], std::slice::from_ref(&state.0))
             },
             state.1.as_slice(),
         )

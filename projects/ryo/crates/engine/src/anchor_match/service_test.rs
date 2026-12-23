@@ -3,13 +3,13 @@ use super::interface::{AnchorMatchServicePort as _, AnchorSinkServicePort};
 use crate::anchor_match::schema::FileCoordinates;
 use crate::pack_compile::{self, interface::PackCompileServicePort as _, service_test};
 use instrumentation::Off;
-use ryo_language::NameText;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::CommentDemand;
 use ryo_language::walk::concepts::syntax_visit::{
     interface::SyntaxVisitServicePort as _,
-    schema::{ChildKinds, SyntaxNode},
+    schema::{ChildKinds, SyntaxNode, VisitDecision},
 };
+use ryo_language::{GrammarClosure, NameText};
 
 #[test]
 fn closes_correlated_reductions_and_emits_captured_children() {
@@ -21,12 +21,16 @@ fn closes_correlated_reductions_and_emits_captured_children() {
         "match x: list {not exists contains item}; emit x;",
         "step peel = wrap.inner; match x: root {member: through(peel)* y: list}; emit y;",
         "match x: list {count(member: item) > 2}; emit x;",
+        "match x: item {count(after item) = 1}; emit x;",
+        "match x: root {count(contains item) = 2}; emit x;",
+        "match x: item {not exists contains item}; emit x;",
+        "match x: list {last member: y: item} where y.field_index = 1; emit y;",
     ].map(service_test::lower);
     let program = pack_compile::factory::new(
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&plans)
+    .compile(&[], &plans)
     .expect("compile");
     let matcher = super::factory::new(
         super::concepts::guards::factory::new(Off),
@@ -80,7 +84,12 @@ fn check(mut sink: impl AnchorSinkServicePort) {
             (1, 4, 2, 3),
             (2, 4, 2, 3),
             (3, 4, 2, 3),
-            (5, 2, 0, 3)
+            (5, 2, 0, 3),
+            (7, 4, 2, 3),
+            (8, 0, 0, 3),
+            (9, 3, 0, 1),
+            (9, 4, 2, 3),
+            (10, 4, 2, 3)
         ]
     );
 }
@@ -91,7 +100,7 @@ fn refuses_unbalanced_stream() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&[])
+    .compile(&[], &[])
     .expect("empty");
     let matcher = super::factory::new(
         super::concepts::guards::factory::new(Off),
@@ -115,7 +124,7 @@ fn refuses_to_publish_unfiltered_hits_without_requests() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&[plan])
+    .compile(&[], &[plan])
     .expect("compile");
     let matcher = super::factory::new(
         super::concepts::guards::factory::new(Off),
@@ -149,7 +158,7 @@ fn counts_all_prior_siblings_per_state() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&plans)
+    .compile(&[], &plans)
     .expect("compile");
     let matcher = super::factory::new(
         super::concepts::guards::factory::new(Off),
@@ -195,7 +204,7 @@ fn byte_predicates_and_each_captured_span_use_original_offsets() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&plans)
+    .compile(&[], &plans)
     .expect("compile");
     let matcher = super::factory::new(
         super::concepts::guards::factory::new(Off),
@@ -236,7 +245,7 @@ fn wildcard_paths_stop_at_the_first_broken_wrapper() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&plans)
+    .compile(&[], &plans)
     .expect("paths");
     let matcher = super::factory::new(
         super::concepts::guards::factory::new(Off),
@@ -290,7 +299,7 @@ fn skipped_scopes_preserve_sibling_boundaries_and_descendant_subscriptions() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&plans)
+    .compile(&[], &plans)
     .expect("paths");
     let matcher = super::factory::new(
         super::concepts::guards::factory::new(Off),
@@ -312,10 +321,19 @@ fn skipped_scopes_preserve_sibling_boundaries_and_descendant_subscriptions() {
     sink.enter(node(0, 0));
     sink.enter(node(1, 2));
     sink.leave(0);
-    assert!(!sink.begin_node(3_u16.into(), ChildKinds(1 << 3)));
-    assert!(!sink.begin_node(3_u16.into(), ChildKinds(1 << 2)));
+    assert_eq!(
+        sink.begin_node(3_u16.into(), ChildKinds(1 << 3)),
+        VisitDecision::Descend
+    );
+    assert_eq!(
+        sink.begin_node(3_u16.into(), ChildKinds(1 << 2)),
+        VisitDecision::Descend
+    );
     for id in [4, 5] {
-        assert!(sink.begin_node(2_u16.into(), ChildKinds(0)));
+        assert_eq!(
+            sink.begin_node(2_u16.into(), ChildKinds(0)),
+            VisitDecision::Enter
+        );
         sink.enter(node(id, 2));
         sink.leave(0);
     }
@@ -344,7 +362,7 @@ fn following_sibling_demand_is_local_to_the_direct_parent() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&plans)
+    .compile(&[], &plans)
     .expect("paths");
     let matcher = super::factory::new(
         super::concepts::guards::factory::new(Off),
@@ -397,7 +415,7 @@ fn prior_ignores_trivia_sharing_a_significant_ordinal() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&plans)
+    .compile(&[], &plans)
     .expect("compile");
     let matcher = super::factory::new(
         super::concepts::guards::factory::new(Off),
@@ -440,7 +458,7 @@ fn unwitnessed_frames_validate_source_bounds_with_or_without_lookahead() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&[plan])
+    .compile(&[], &[plan])
     .expect("compile");
     let matcher = super::factory::new(
         super::concepts::guards::factory::new(Off),
@@ -451,7 +469,10 @@ fn unwitnessed_frames_validate_source_bounds_with_or_without_lookahead() {
         for (start, end) in [(1, 0), (0, 2)] {
             let coordinates = FileCoordinates::from(NameText::from("sample"));
             let mut sink = matcher.open(&program, b"x".as_slice().into(), &coordinates);
-            assert!(sink.begin_node(1_u16.into(), available));
+            assert_eq!(
+                sink.begin_node(1_u16.into(), available),
+                VisitDecision::Enter
+            );
             sink.enter(SyntaxNode {
                 id: 0,
                 kind: 1,
@@ -469,5 +490,78 @@ fn unwitnessed_frames_validate_source_bounds_with_or_without_lookahead() {
             ));
             assert!(matches!(sink.finish(), Err(WalkError::Library)));
         }
+    }
+}
+
+#[test]
+fn subtree_demand_follows_admission_and_unknown_grammar_remains_open() {
+    let plan = service_test::lower(
+        "match n: root {not exists contains root} where n.source = abc; emit n;",
+    );
+    let grammar = [
+        GrammarClosure {
+            root: 1,
+            children: vec![0],
+            descendants: vec![0],
+        },
+        GrammarClosure {
+            root: 2,
+            children: vec![64],
+            descendants: vec![64],
+        },
+    ];
+    let program = pack_compile::factory::new(
+        pack_compile::concepts::flow_compile::factory::new(&[], Off),
+        Off,
+    )
+    .compile(&grammar, &[plan])
+    .expect("valid");
+    let matcher = super::factory::new(
+        super::concepts::guards::factory::new(Off),
+        super::concepts::transitions::factory::new(Off),
+        Off,
+    );
+    let coordinates = FileCoordinates::from(NameText::from("sample"));
+    let unknown = ChildKinds(u64::MAX);
+    for source in [b"abc", b"xyz", b"abc"] {
+        let mut sink = matcher.open(&program, source.as_slice().into(), &coordinates);
+        assert_eq!(
+            sink.begin_node(2_u16.into(), unknown),
+            VisitDecision::SkipSubtree
+        );
+        if source == b"abc" {
+            assert_eq!(
+                sink.begin_node(3_u16.into(), unknown),
+                VisitDecision::Descend
+            );
+            assert_eq!(
+                sink.begin_node(1_u16.into(), unknown),
+                VisitDecision::Descend
+            );
+            assert_eq!(sink.begin_node(0_u16.into(), unknown), VisitDecision::Enter);
+            sink.enter(SyntaxNode {
+                id: 2,
+                kind: 0,
+                tag: 0,
+                field: 0,
+                ordinal: 0,
+                significant: 0,
+                start: 0,
+                trivia: false,
+            });
+            sink.leave(3);
+            sink.leave(3);
+            sink.leave(3);
+        } else {
+            assert_eq!(
+                sink.begin_node(1_u16.into(), unknown),
+                VisitDecision::SkipSubtree
+            );
+        }
+        assert_eq!(sink.requests(&mut Vec::new()), Ok(CommentDemand::Dormant));
+        assert_eq!(
+            sink.finish().expect("complete").len(),
+            usize::from(source == b"abc")
+        );
     }
 }

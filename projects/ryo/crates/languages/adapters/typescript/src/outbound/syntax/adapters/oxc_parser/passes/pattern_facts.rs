@@ -143,7 +143,7 @@ pub(super) trait PatternFactsServicePort {
         source: &Spelling,
         owner: Span,
         input: &PatternInput<'_>,
-        group: &mut [&mut FactRequest],
+        group: &mut [FactRequest],
     );
 }
 impl<I, V, H> PatternFactsServicePort for NativeReader<'_, '_, I, V, H> {
@@ -153,7 +153,7 @@ impl<I, V, H> PatternFactsServicePort for NativeReader<'_, '_, I, V, H> {
         source: &Spelling,
         owner: Span,
         input: &PatternInput<'_>,
-        group: &mut [&mut FactRequest],
+        group: &mut [FactRequest],
     ) {
         let flag_start = input.options.flags_span_offset;
         let parsed = if input.constructor {

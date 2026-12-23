@@ -193,6 +193,7 @@ impl<Words: InternServicePort<Instruments = InstrumentsOff>> Fillers for AllocDe
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            grammar: Vec::new(),
             roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![

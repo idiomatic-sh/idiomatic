@@ -295,6 +295,7 @@ impl<
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            grammar: Vec::new(),
             roots: Vec::new(),
             node_kinds: 2_usize.into(),
             kinds: WalkKinds(vec![

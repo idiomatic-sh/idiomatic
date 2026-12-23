@@ -1,7 +1,8 @@
 //! Replay the captured structural projection and verify the independent answer.
 use crate::structural;
 use instrumentation::Off;
-use ryo_engine::anchor_match::schema::FileCoordinates;
+use ryo_engine::anchor_match::concepts::transitions::interface::TransitionsServicePort;
+use ryo_engine::anchor_match::schema::{AnchorEntry, FileCoordinates, LeafEntry, WitnessDelivery};
 use ryo_engine::anchor_match::{
     self,
     interface::{AnchorMatchServicePort, AnchorSinkServicePort as _},
@@ -16,10 +17,37 @@ use ryo_language::TokenDemand;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::CommentDemand;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort as _;
-use ryo_language::walk::concepts::syntax_visit::schema::ChildKinds;
+use ryo_language::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode, VisitDecision};
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
+use std::cell::Cell;
+/// Check actual entry, leaf evaluation and witness delivery on the measured worker.
+struct ObservedTransitions<'a, T> {
+    /// Production transitions under the selected recorder.
+    inner: T,
+    /// Entries, evaluated leaves and delivered witnesses, in that order.
+    calls: &'a Cell<[usize; 3]>,
+}
+
+impl<T: TransitionsServicePort> TransitionsServicePort for ObservedTransitions<'_, T> {
+    fn enter(&self, entry: AnchorEntry<'_>) -> Result<(), WalkError> {
+        let [opens, leaves, deliveries] = self.calls.get();
+        self.calls.set([opens + 1, leaves, deliveries]);
+        TransitionsServicePort::enter(&self.inner, entry)
+    }
+    fn leaf(&self, entry: LeafEntry<'_, '_>) -> Result<(), WalkError> {
+        let [opens, leaves, deliveries] = self.calls.get();
+        self.calls.set([opens, leaves + 1, deliveries]);
+        TransitionsServicePort::leaf(&self.inner, entry)
+    }
+    fn deliver(&self, result: WitnessDelivery<'_>) -> Result<(), WalkError> {
+        let [opens, leaves, deliveries] = self.calls.get();
+        self.calls.set([opens, leaves, deliveries + 1]);
+        TransitionsServicePort::deliver(&self.inner, result)
+    }
+}
+
 /// One independently selected service replay.
 pub(crate) struct AnchorMatchReplay<const TRANSITIONS: bool>;
 impl<const TRANSITIONS: bool> ReplayCase<RecordingKit> for AnchorMatchReplay<TRANSITIONS> {
@@ -47,7 +75,7 @@ impl<const TRANSITIONS: bool> ReplayCase<RecordingKit> for AnchorMatchReplay<TRA
             pack_compile::concepts::flow_compile::factory::new(&[], Off),
             Off,
         )
-        .compile(&[plan])
+        .compile(&[], &[plan])
         .map_err(|error| ReplayError::new(format!("{error:?}")))?;
         Ok(Preparation {
             prepared: (program, input, kit),
@@ -58,14 +86,22 @@ impl<const TRANSITIONS: bool> ReplayCase<RecordingKit> for AnchorMatchReplay<TRA
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         if TRANSITIONS {
-            visit(
+            let calls = Cell::default();
+            let result = visit(
                 state,
                 &anchor_match::factory::new(
                     anchor_match::concepts::guards::factory::new(Off),
-                    anchor_match::concepts::transitions::factory::new(state.2.clone()),
+                    ObservedTransitions {
+                        inner: anchor_match::concepts::transitions::factory::new(state.2.clone()),
+                        calls: &calls,
+                    },
                     Off,
                 ),
-            )
+            )?;
+            if calls.get() != [1, 1, 1] {
+                return Err(WalkError::Library);
+            }
+            Ok(result)
         } else {
             visit(
                 state,
@@ -100,8 +136,9 @@ fn visit(
 ) -> Result<Vec<AnchorHit>, WalkError> {
     let coordinates = FileCoordinates::from(NameText::from("sample"));
     let mut sink = sessions.open(&state.0, state.1.as_slice().into(), &coordinates);
-    if sink.wants_children(0_u16.into())
-        || !sink.begin_node(0_u16.into(), ChildKinds(0))
+    if sink.wants_tokens(ChildKinds(u64::MAX))
+        || sink.wants_children(0_u16.into())
+        || sink.begin_node(0_u16.into(), ChildKinds(1)) != VisitDecision::Enter
         || sink.wants_fields(0_u16.into())
         || sink.wants_tag(0_u16.into())
         || sink.token_demand(u16::MAX.into()) != TokenDemand::NodesOnly
@@ -109,6 +146,13 @@ fn visit(
         return Err(WalkError::Library);
     }
     sink.enter(structural::root());
+    sink.visit_leaf(
+        SyntaxNode {
+            id: 1,
+            ..structural::root()
+        },
+        0,
+    );
     sink.leave(u32::try_from(state.1.len()).map_err(|_err| WalkError::Library)?);
     let mut requests = Vec::new();
     if sink.requests(&mut requests)? != CommentDemand::Dormant || !requests.is_empty() {

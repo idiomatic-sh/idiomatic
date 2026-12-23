@@ -163,6 +163,7 @@ fn assert_ab_and_ba_order(root_a: &str, root_b: &str, checked_b: &CheckedQuery) 
 fn success_observations() {
     let checked = fixtures::checked_sample(SAMPLE_ROOT);
     let kinds = KindVocabularies(vec![KindVocabulary {
+        grammar: Vec::new(),
         roots: Vec::new(),
         language: LanguageName::from(String::from("demo")),
         kinds: vec![KindWord::from(String::from("function_item"))],
@@ -710,6 +711,7 @@ fn duplicate_named_declarations_resolve_first_match() {
 
 fn multi_language_unknown_kind_lists_all_languages() {
     let vocab = |lang: &str, kind: &str| KindVocabulary {
+        grammar: Vec::new(),
         roots: Vec::new(),
         language: LanguageName::from(lang.to_owned()),
         kinds: vec![KindWord::from(kind.to_owned())],

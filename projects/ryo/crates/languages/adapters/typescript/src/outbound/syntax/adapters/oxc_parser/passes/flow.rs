@@ -1,8 +1,8 @@
 //! Project the live Oxc CFG onto positions assigned during the syntax walk.
-use super::super::schemas;
+
 use super::{NativeReader, SyntaxOxcPassReader};
 use crate::domain::file_view::types::FlowFacts;
-use crate::domain::packages::constants::EMPTY;
+
 use oxc_ast::AstKind;
 use oxc_cfg::graph::visit::{Control, DfsEvent, EdgeRef as _};
 use oxc_cfg::graph::{Direction, visit};
@@ -13,11 +13,10 @@ use oxc_cfg::{
 use oxc_semantic::AstNode;
 use oxc_semantic::SemanticBuilder;
 use oxc_semantic::{AstNodes, Semantic};
-use oxc_span::GetSpan as _;
 use ryo_language::SyntaxProperty as Property;
 use ryo_language::walk::concepts::syntax_stream::schema::FactRequest;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowBlock, FlowEnd, FlowSite};
+use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowBlock, FlowEnd};
 use ryo_language::{ByteSpan, connection::errors::WalkError};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -572,30 +571,12 @@ fn project(semantic: &Semantic<'_>, output: &mut FileFlow) -> Result<(), WalkErr
     }
     let nodes = semantic.nodes();
     for node in nodes.iter() {
-        let block = nodes.cfg_id(node.id()).index();
-        let members = &mut output
+        output
             .blocks
-            .get_mut(block)
+            .get_mut(nodes.cfg_id(node.id()).index())
             .ok_or(WalkError::Library)?
-            .members;
-        output.sites.push(FlowSite {
-            operator: if let AstKind::LogicalExpression(expr) = node.kind() {
-                expr.operator.as_str()
-            } else if let AstKind::BinaryExpression(expr) = node.kind() {
-                expr.operator.as_str()
-            } else {
-                EMPTY
-            },
-            span: ByteSpan {
-                start: node.span().start.into(),
-                end: node.span().end.into(),
-            },
-            kind: schemas::node_kind(node.kind()).map_or(EMPTY, Into::into),
-            parent: nodes.parent_id(node.id()).index().into(),
-            block: block.into(),
-            ordinal: members.len().into(),
-        });
-        members.push(node.id().index().into());
+            .members
+            .push(node.id().index().into());
     }
     connect(cfg, nodes, output)
 }
@@ -710,7 +691,7 @@ pub(super) trait GraphServicePort {
         diagnose: Requested,
         diagnostics: &mut Vec<ByteSpan>,
         output: &mut FileFlow,
-        reads: BTreeMap<ByteSpan, Vec<&mut FactRequest>>,
+        reads: &mut [FactRequest],
         cfg: Requested,
         reach: Requested,
     ) -> Result<(), WalkError>;
@@ -722,7 +703,7 @@ impl<I: Instruments, V, H> GraphServicePort for NativeReader<'_, '_, I, V, H> {
         diagnose: Requested,
         diagnostics: &mut Vec<ByteSpan>,
         output: &mut FileFlow,
-        reads: BTreeMap<ByteSpan, Vec<&mut FactRequest>>,
+        reads: &mut [FactRequest],
         cfg: Requested,
         reach: Requested,
     ) -> Result<(), WalkError> {
@@ -754,15 +735,12 @@ impl<I: Instruments, V, H> GraphServicePort for NativeReader<'_, '_, I, V, H> {
             self.instruments.leave(graph, &[]);
         }
         self.instruments.leave(mark, &[]);
-        if reads
-            .values()
-            .flatten()
-            .any(|read| read.property == Property::FlowPath)
-        {
-            project(&semantic, output)?;
-        }
         let live = reachable_blocks(&semantic, reach)?;
-        self.fill(&semantic, &live, reads);
+        let entries = self.fill(&semantic, &live, reads);
+        if !entries.is_empty() {
+            project(&semantic, output)?;
+            super::semantics::project_sites(&semantic, output, entries)?;
+        }
         Ok(())
     }
 }

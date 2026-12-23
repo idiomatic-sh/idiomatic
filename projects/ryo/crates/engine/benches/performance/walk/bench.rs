@@ -472,6 +472,7 @@ where
             NameText::from("ident"),
         ]);
         WalkVocabulary {
+            grammar: Vec::new(),
             roots: Vec::new(),
             node_kinds: 2_usize.into(),
             kinds,

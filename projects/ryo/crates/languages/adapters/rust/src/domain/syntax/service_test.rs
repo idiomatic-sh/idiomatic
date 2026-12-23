@@ -272,7 +272,10 @@ fn check(service: &impl SyntaxServicePort) {
         .lines()
         .map(NameText::from)
         .collect::<Vec<_>>();
+    let declared = service.vocabulary();
+    assert_ne!(declared.grammar, []);
     let vocabulary = WalkVocabulary {
+        grammar: declared.grammar.clone(),
         roots: vec!["source-file".into()],
         node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
         kinds: WalkKinds(expected),
@@ -284,7 +287,7 @@ fn check(service: &impl SyntaxServicePort) {
         ),
         fixed: FixedNames(Vec::new()),
     };
-    assert_eq!(service.vocabulary(), vocabulary);
+    assert_eq!(declared, vocabulary);
 }
 
 #[test]

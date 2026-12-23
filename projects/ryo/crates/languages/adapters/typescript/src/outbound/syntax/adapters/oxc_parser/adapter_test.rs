@@ -20,10 +20,10 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use oxc_allocator::Allocator;
 use ryo_language::Count;
 use ryo_language::ExpressionShape;
-use ryo_language::KindBits;
 use ryo_language::SyntaxAcceptance;
 use ryo_language::SyntaxProperty;
 use ryo_language::author::types::{ByteSlice, ValidatedSource};
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort as _;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{FieldRequest, FillDemand, WalkRequest};
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort as _;
@@ -31,12 +31,13 @@ use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest, FileFacts};
 use ryo_language::walk::concepts::syntax_visit::{
     interface::SyntaxVisitServicePort,
-    schema::{ChildKinds, SyntaxNode},
+    schema::{ChildKinds, SyntaxNode, VisitDecision},
 };
 use ryo_language::{
     FieldCode, Position, PropertyText, TokenState, TokenText, TreeEventsServicePort as _,
     TreeReportsServicePort as _,
 };
+use ryo_language::{GrammarClosure, KindBits};
 
 use ryo_language::FileSummary;
 use ryo_language::Instruments;
@@ -97,6 +98,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("numeric_exact_distinguishes_rounding_from_spelling"),
         word: Word::Succeeds,
         input: || Input::Projection(numeric_exact_distinguishes_rounding_from_spelling),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("skipping_a_type_preserves_the_next_sibling_and_lexeme"),
+        word: Word::Succeeds,
+        input: || Input::Projection(skipping_a_type_preserves_the_next_sibling_and_lexeme),
         expect: Expect::Value(String::new()),
     },
     Case {
@@ -931,7 +938,11 @@ fn incomplete_template_cannot_own_invalid_utf8_suffix() {
 
 #[derive(Default)]
 struct Events {
+    grammar: Vec<GrammarClosure>,
+    skip: Option<KindBits>,
     nodes: Vec<(SyntaxNode, u32)>,
+    masks: Vec<ChildKinds>,
+    next: Option<ChildKinds>,
     stack: Vec<usize>,
     requests: usize,
 }
@@ -949,11 +960,53 @@ impl SyntaxVisitServicePort for Events {
     fn token_demand(&self, _: KindBits) -> TokenDemand {
         TokenDemand::WithTokens
     }
-    fn begin_node(&mut self, _: KindBits, _: ChildKinds) -> bool {
+    fn wants_tokens(&self, _possible: ChildKinds) -> bool {
         true
     }
+    fn visit_leaf(&mut self, node: SyntaxNode, end: u32) {
+        if self.begin_node(
+            u16::try_from(node.kind).expect("valid kind").into(),
+            ChildKinds(0),
+        ) == VisitDecision::Enter
+        {
+            self.enter(node);
+        }
+        self.leave(end);
+    }
+    fn begin_node(&mut self, kind: KindBits, children: ChildKinds) -> VisitDecision {
+        self.next = Some(children);
+        if self.skip == Some(kind) {
+            VisitDecision::SkipSubtree
+        } else {
+            VisitDecision::Enter
+        }
+    }
     fn enter(&mut self, node: SyntaxNode) {
-        assert_eq!(usize::try_from(node.id), Ok(self.nodes.len()));
+        let kind = u16::try_from(node.kind).expect("kind");
+        for (depth, &owner) in self.stack.iter().rev().enumerate() {
+            let root = self.nodes[owner].0.kind;
+            if let Some(row) = self.grammar.iter().find(|row| u32::from(row.root) == root) {
+                assert!(
+                    row.descendants.contains(&kind),
+                    "missing descendant {kind} under {root}"
+                );
+                assert!(
+                    depth != 0 || row.children.contains(&kind),
+                    "missing child {kind} under {root}"
+                );
+            }
+        }
+        if self.skip.is_none() {
+            assert_eq!(usize::try_from(node.id), Ok(self.nodes.len()));
+        }
+        if let Some(&parent) = self.stack.last() {
+            assert_ne!(
+                self.masks[parent].0 & (1 << (node.kind % 64)),
+                0,
+                "{node:?}"
+            );
+        }
+        self.masks.push(self.next.take().unwrap_or(ChildKinds(0)));
         self.stack.push(self.nodes.len());
         self.nodes.push((node, 0));
     }
@@ -973,6 +1026,11 @@ fn native_stream_preserves_the_grammar() {
     let adapter = recording_adapter(&log);
     for (path, source) in [
         ("file.js", "a + b;"),
+        (
+            "file.ts",
+            "interface I<T extends X> extends Y<T> { [key: string]: NS.Box<T> } type A<B> = { [call()]: B }; let v: I<A<string>>;",
+        ),
+        ("file.ts", "async function f() { await using x = g(); }"),
         ("file.jsx", "const C = <div title='value'/>;"),
         ("file.ts", "const {x=1}=obj; function f<T>(x:T){return x;}"),
         ("file.tsx", "const C = (p: Props) => <p>{p.name}</p>;"),
@@ -1029,7 +1087,10 @@ where
     Worker: SyntaxOutboundPort<Projection = OxcBuffers>
         + SyntaxReadServicePort<OxcPassLog, Scratch = ParserScratch<OxcBuffers>>,
 {
-    let mut events = Events::default();
+    let mut events = Events {
+        grammar: contracts::walk().vocabulary().grammar,
+        ..Events::default()
+    };
     let mut facts = FileFacts::default();
     assert_eq!(
         native_visit(adapter, &mut events, path, source, &mut facts),
@@ -1157,4 +1218,53 @@ fn numeric_exact_distinguishes_rounding_from_spelling() {
             "{source}"
         );
     }
+}
+
+fn skipping_a_type_preserves_the_next_sibling_and_lexeme() {
+    let adapter = recording_adapter(&OxcPassLog::default());
+    let source = "type A<T> = { x: T }; /* after */ const value = 1;";
+    let mut full = Events::default();
+    let mut pruned = Events {
+        skip: Some(syntax_types::kind_bits(Kind::Node(
+            Node::TSTypeAliasDeclaration,
+        ))),
+        ..Events::default()
+    };
+    for events in [&mut full, &mut pruned] {
+        assert_eq!(
+            native_visit(
+                &adapter,
+                events,
+                "file.ts",
+                source,
+                &mut FileFacts::default()
+            ),
+            Ok(SyntaxAcceptance::Accepted)
+        );
+    }
+    let suffix = |events: &Events| {
+        events
+            .nodes
+            .iter()
+            .skip(1)
+            .map(|(node, end)| {
+                (
+                    node.kind,
+                    node.start,
+                    *end,
+                    node.ordinal,
+                    node.significant,
+                    node.field,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let after = full.nodes[1].1;
+    assert_eq!(
+        suffix(&pruned),
+        suffix(&full)
+            .into_iter()
+            .filter(|entry| entry.1 >= after)
+            .collect::<Vec<_>>()
+    );
 }

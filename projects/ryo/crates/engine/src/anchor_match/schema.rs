@@ -1,5 +1,7 @@
 //! State scoped to currently open grammar nodes.
-use crate::pack_compile::schema::{AnchorHit, AnchorProgram, Capture, ContinuationId, Guard};
+use crate::pack_compile::schema::{
+    AnchorHit, AnchorProgram, Capture, Continuation, ContinuationId, Guard,
+};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_visit::schema::SyntaxNode;
@@ -55,8 +57,17 @@ pub(super) struct AnchorFrame {
     /// Inherited transitions through consecutive wrappers only.
     pub(super) inherited: Vec<Subscription>,
 
-    /// Active child-dependent states, before any reduction is needed.
-    pub(super) latent: Vec<ContinuationId>,
+    /// Counts of preceding direct children by compiled kind set.
+    pub(super) preceding: Vec<usize>,
+    /// At least one incoming transition was activated.
+    pub(super) dynamic: bool,
+    /// Unique opening event, including across worker reuse.
+    pub(super) generation: usize,
+
+    /// Local subscription words retained until the complete spelling is known.
+    pub(super) words: Vec<(usize, u64)>,
+    /// Sparse state directory. Each entry stores its opening event and reduction index.
+    pub(super) positions: Vec<(usize, usize)>,
     /// Flat storage for preceding sibling captures at this depth.
     pub(super) history: Vec<Capture>,
     /// Independent reductions materialized by a completed direct witness.
@@ -111,7 +122,10 @@ pub(super) struct Subscription {
 }
 
 /// Mutable state of one traversal.
+#[derive(Debug)]
 pub(super) struct AnchorTraversal<'a> {
+    /// Path and lazy line coordinates.
+    pub(super) file: &'a FileCoordinates<'a>,
     /// Immutable machine.
     pub(super) program: &'a AnchorProgram,
     /// Source bytes retained by the caller.
@@ -137,6 +151,16 @@ pub(super) struct AnchorTraversal<'a> {
 /// All allocations surviving a completed visit. Only open scopes occupy slots.
 #[derive(Default, Debug)]
 pub(super) struct Subscriptions {
+    /// Admitted continuations can occur strictly below each grammar production.
+    pub(super) descend: Vec<bool>,
+    /// Unrestricted productions can contain any relevant continuation.
+    pub(super) active: bool,
+    /// Token kinds admitted at every parent.
+    pub(super) lexical: u64,
+    /// Active scoped requests and descendant subscriptions.
+    pub(super) tokens: usize,
+    /// File-specific scope openings.
+    pub(super) scopes: Vec<Vec<(usize, ContinuationId)>>,
     /// Root demand plus the number of active requests for each kind.
     pub(super) demand: Vec<usize>,
     /// Scoped roots and sibling targets indexed by kind.
@@ -149,6 +173,10 @@ pub(super) struct Subscriptions {
 /// Sparse bitset. Each event writes only the words reached by its incoming edges.
 #[derive(Debug, Default)]
 pub(super) struct Enabled {
+    /// Admitted lazy child transitions grouped by required child masks.
+    pub(super) demands: Vec<Vec<(u64, u64)>>,
+    /// States contributing to at least one admitted terminal in this file.
+    pub(super) relevant: Vec<u64>,
     /// Current event, advanced even for an event with no incoming edges.
     pub(super) generation: usize,
     /// Last generation with an incoming edge.
@@ -158,8 +186,12 @@ pub(super) struct Enabled {
 }
 
 /// Stack and reduction storage retained by the worker.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub(super) struct Arena {
+    /// Sibling and enclosing predicates selected on the current leaf.
+    pub(super) relations: Vec<LiveMatch>,
+    /// Reusable presence bits indexed by literal id.
+    pub(super) present: Vec<bool>,
     /// Reachable states for one event, indexed by compiled program counter.
     pub(super) enabled: Enabled,
     /// Live kind subscriptions.
@@ -170,6 +202,12 @@ pub(super) struct Arena {
     pub(super) stack: Vec<AnchorFrame>,
     /// Reusable intermediate ranges for the current reduction.
     pub(super) bindings: Vec<Capture>,
+    /// Running preorder totals for unbound descendant counts.
+    pub(super) nested: Vec<usize>,
+    /// Per-file result of invariant predicates by subscriber.
+    pub(super) admitted: Vec<bool>,
+    /// One tuple ordered by operand slot.
+    pub(super) ordered: Vec<Capture>,
     /// Product of correlated child choices.
     pub(super) product: Vec<Capture>,
 }
@@ -187,6 +225,8 @@ pub struct WitnessDelivery<'a> {
     pub(super) pending: &'a mut [WaitingMatch],
     /// Available reduction records.
     pub(super) reductions: &'a mut [Vec<Vec<Witnesses>>],
+    /// Admitted continuation bits for the current file.
+    pub(super) relevant: &'a [u64],
     /// Completed state.
     pub(super) state: ContinuationId,
     /// Completed input.
@@ -206,6 +246,10 @@ pub struct AnchorEntry<'a> {
     pub(super) subscriptions: &'a mut Subscriptions,
     /// Available reduction records.
     pub(super) reductions: &'a mut [Vec<Vec<Witnesses>>],
+    /// Original source bytes starting at this node.
+    pub(super) suffix: &'a [u8],
+    /// Running preorder totals at this opening event.
+    pub(super) nested: &'a [usize],
     /// Set of enabled states for this node.
     pub(super) enabled: &'a mut Enabled,
 }
@@ -279,4 +323,124 @@ pub(super) enum GuardValue<'a> {
     Expression(&'a ExpressionKey),
     /// Compare inferred floating literals at the precision of their peer.
     Float(&'a OrderKey, &'a FloatPrecision),
+}
+
+/// One terminal's rows and output storage borrowed only until delivery.
+#[derive(Debug)]
+pub struct AnchorEmission<'a> {
+    /// Compiled subscribers.
+    pub(super) program: &'a AnchorProgram,
+    /// Complete structural match.
+    pub(super) code: &'a Continuation,
+    /// Candidate capture rows.
+    pub(super) bindings: &'a [Capture],
+    /// File-invariant predicate results.
+    pub(super) admitted: &'a [bool],
+    /// File being examined.
+    pub(super) file: &'a FileCoordinates<'a>,
+    /// Source coordinates addressed by the captures.
+    pub(super) source: &'a [u8],
+    /// Reusable ordering scratch.
+    pub(super) ordered: &'a mut Vec<Capture>,
+    /// Accepted rows.
+    pub(super) out: &'a mut Vec<AnchorHit>,
+}
+/// Inputs available before a production closes.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct AnchorOpening<'a> {
+    /// Source starting at the node.
+    pub(super) suffix: &'a [u8],
+    /// Descendant counters at entry.
+    pub(super) nested: &'a [usize],
+}
+
+/// Per-file workspace initialized by the guard evaluator.
+#[derive(Debug)]
+pub struct AnchorPreparation<'a> {
+    /// Reused worker arrays.
+    pub(super) arena: &'a mut Arena,
+}
+
+/// Complete source bounds and result buffer for one local test.
+#[derive(Debug)]
+pub struct AnchorProjection<'a> {
+    /// Local witnesses if this continuation has edges.
+    pub(super) reduction: Option<&'a LiveMatch>,
+    /// No further enclosing witnesses are possible.
+    pub(super) closed: bool,
+    /// Scratch for the product of child captures.
+    pub(super) product: &'a mut Vec<Capture>,
+    /// Source tests.
+    pub(super) code: &'a Continuation,
+    /// Current element.
+    pub(super) node: SyntaxNode,
+    /// Original source.
+    pub(super) source: &'a [u8],
+    /// Complete spelling.
+    pub(super) bytes: &'a [u8],
+    /// First line.
+    pub(super) line: Count,
+    /// Exclusive end.
+    pub(super) end: u32,
+    /// Captured ranges.
+    pub(super) rows: &'a mut Vec<Capture>,
+}
+
+/// Enclosing evidence available at the close of one scope.
+#[derive(Debug)]
+pub struct AnchorSettlement<'a> {
+    /// File-invariant predicate results.
+    pub(super) admitted: &'a [bool],
+    /// File being examined.
+    pub(super) file: &'a FileCoordinates<'a>,
+    /// Source coordinates addressed by the captures.
+    pub(super) source: &'a [u8],
+    /// Reusable ordering scratch.
+    pub(super) ordered: &'a mut Vec<Capture>,
+    /// Accepted rows.
+    pub(super) out: &'a mut Vec<AnchorHit>,
+    /// Indexed program.
+    pub(super) program: &'a AnchorProgram,
+    /// Remaining path.
+    pub(super) ancestors: &'a mut [AnchorFrame],
+    /// Scope being closed.
+    pub(super) frame: &'a mut AnchorFrame,
+    /// Row expansion.
+    pub(super) product: &'a mut Vec<Capture>,
+    /// Reusable edge slots.
+    pub(super) reductions: &'a mut [Vec<Vec<Witnesses>>],
+}
+
+/// A complete grammar element whose only possible witnesses are external.
+#[derive(Debug)]
+pub struct LeafEntry<'a, 'file> {
+    /// Active traversal.
+    pub(super) traversal: &'a mut AnchorTraversal<'file>,
+    /// Incoming position.
+    pub(super) node: SyntaxNode,
+    /// Complete text.
+    pub(super) bytes: &'a [u8],
+}
+
+/// Complete coordinates of a selected syntax event.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Completed<'a> {
+    /// Position at entry.
+    pub(super) node: SyntaxNode,
+    /// Position at exit.
+    pub(super) end: u32,
+    /// Original spelling.
+    pub(super) bytes: &'a [u8],
+    /// One-based line at entry.
+    pub(super) line: Count,
+    /// There is no owner frame for a leaf.
+    pub(super) leaf: bool,
+}
+
+/// One close event with exclusive access to the active path.
+pub(super) struct AnchorClosing<'a, 'file> {
+    /// Open frames and output for this file.
+    pub(super) path: &'a mut AnchorTraversal<'file>,
+    /// Position, spelling and coordinates of the closing element.
+    pub(super) event: Completed<'file>,
 }

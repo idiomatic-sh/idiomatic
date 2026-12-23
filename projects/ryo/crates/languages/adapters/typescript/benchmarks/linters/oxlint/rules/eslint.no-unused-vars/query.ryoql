@@ -4,6 +4,7 @@ pattern signature = "method-definition" | property { has mod: token keyword | "i
 pattern module = "ts-module-declaration" { id: literal };
 pattern global = "ts-module-declaration" { id: g: identifier where g.text = "global" };
 pattern reference = r: identifier;
+pattern iterationBoundary = "function-declaration" | "function-expression" | "arrow-function-expression" | "for-statement" | "for-in-statement" | "for-of-statement" | "while-statement" | "do-while-statement";
 pattern loop = "for-statement" | "for-in-statement" | "for-of-statement" | "while-statement" | "do-while-statement";
 pattern update = "expression-statement" { expression: "update-expression" | "assignment-expression" { has target: identifier, contains outside("call-expression" | "new-expression" | "function-expression" | "arrow-function-expression") @reference } };
 match "variable-declarator" { id: @name, not exists ancestor "export-named-declaration" { declaration: "variable-declaration" }, not exists ancestor @global, not exists ancestor "for-in-statement" | "for-of-statement" { body: "return-statement" } } where x.binding_reads = 0 and x.binding_id = n.start and n.file excludes "\.d\..*ts$";
@@ -72,5 +73,14 @@ exclude n;
 match program | "block-statement" { body: "variable-declaration" { declarations: "variable-declarator" { id: @name } }, not exists ancestor @loop, contains outside("function-declaration" | "for-statement" | "for-in-statement" | "for-of-statement" | "while-statement" | "do-while-statement") @update } where x.binding_id = target.binding_id and target.binding_access != "read" and x.binding_id = r.binding_id and r.binding_access != "write" and count_distinct(r.start) = x.binding_reads and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
-match @callable { params: @name, not exists parent @signature, not exists ancestor @loop, contains outside("function-declaration" | "for-statement" | "for-in-statement" | "for-of-statement" | "while-statement" | "do-while-statement") @update } where x.binding_id = target.binding_id and target.binding_access != "read" and x.binding_id = r.binding_id and r.binding_access != "write" and count_distinct(r.start) = x.binding_reads and n.file excludes "\.d\..*ts$";
+match @callable { params: @name, not exists parent @signature, contains outside("function-declaration" | "for-statement" | "for-in-statement" | "for-of-statement" | "while-statement" | "do-while-statement") @update } where x.binding_id = target.binding_id and target.binding_access != "read" and x.binding_id = r.binding_id and r.binding_access != "write" and count_distinct(r.start) = x.binding_reads and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
+
+match "expression-statement" { ancestor @loop, not exists nearest @iterationBoundary { has keyword: token keyword where keyword.matches = "^(for|while|do)$" }, expression: "update-expression" | "assignment-expression" { has target: identifier { has n: token "identifier-token" where n.excludes = "^_" }, contains outside("call-expression" | "new-expression" | "function-expression" | "arrow-function-expression") @reference } } where n.binding_declaration = "primary" and target.binding_kind != "const" and target.binding_kind != "parameter" and target.binding_kind != "function" and target.binding_kind != "class" and target.binding_access != "read" and target.binding_id = r.binding_id and r.binding_access != "write" and count_distinct(r.start) = target.binding_reads and n.file excludes "\.d\..*ts$";
+emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
+
+match "export-named-declaration" { declaration: "variable-declaration" { declarations: "variable-declarator" { id: n: identifier } } } where n.binding_declaration = "primary";
+exclude n;
+
+match "export-named-declaration" { declaration: "variable-declaration" { declarations: "variable-declarator" { id: "object-pattern" | "array-pattern" { contains outside("arrow-function-expression" | "function-expression" | "class-expression" | "ts-type-annotation") n: identifier } } } } where n.binding_access = "declaration" and n.binding_declaration = "primary";
+exclude n;

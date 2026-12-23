@@ -6,6 +6,10 @@ use ryo_plan::pattern_plan::types::MatchClause;
 type RuleIndex = usize;
 /// Schedule projections against the selected provider.
 pub trait FlowCompileServicePort: Send + Sync {
+    /// Index the admitted roots and child reductions after all flows are known.
+    /// # Errors
+    /// Reject malformed dependencies.
+    fn schedule(&self, program: &mut AnchorProgram) -> Result<(), ScheduleError>;
     /// Append one flow in terminal order.
     ///
     /// # Errors

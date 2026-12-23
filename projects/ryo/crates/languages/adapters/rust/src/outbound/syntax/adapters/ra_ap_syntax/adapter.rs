@@ -1,16 +1,12 @@
 //! Stream rust-analyzer events directly into the file writer bound for this visit.
 use super::constants::{BOM, CONTEXTUAL, RUST_SOURCE_WORD_COLUMNS};
-use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
-use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FileFacts};
-
 use super::passes::RustPassesReader;
 use super::types::{
     FieldDemand, GrammarHeader, GrammarParent, GrammarPosition, GrammarScratch, HeaderIndex,
 };
 use crate::domain::fact_extraction::constants::RAW_PREFIX;
 use crate::domain::fields::interface::FieldsServicePort;
-use crate::domain::labels::types::{Field, Precedence};
-
+use crate::domain::labels::types::Field;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Directive, Kind, LexemeText, LiteralDecoder};
 use ra_ap_parser::{LexedStr, Output, Step as ParserStep, StrStep, TopEntryPoint};
@@ -19,9 +15,11 @@ use ra_ap_syntax::ast::{Attr, Expr, Meta, String as StringToken, TokenTree};
 use ra_ap_syntax::{AstToken as _, NodeOrToken, SyntaxElement, TextRange};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{SyntaxItem, SyntaxItemKey, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    CommentDemand, FileFacts, ScopedAnnotation, SyntaxItem, SyntaxItemKey, SyntaxValue,
+};
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
-use ryo_language::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode};
+use ryo_language::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode, VisitDecision};
 use ryo_language::{SyntaxAcceptance, SyntaxProperty, TokenDemand};
 
 use super::passes::arguments::ArgumentExpansionServicePort;
@@ -268,33 +266,6 @@ fn empty_header() -> GrammarHeader {
     }
 }
 
-/// Whether direct children need field resolution.
-type RoleDemand = bool;
-
-/// Start a child list with independent grammar and delivery ordinals.
-fn open_parent(
-    start: Boundary,
-    element: Kind,
-    header: GrammarHeader,
-    fields: RoleDemand,
-) -> GrammarParent {
-    GrammarParent {
-        start: start.into(),
-        fields: if fields {
-            FieldDemand::Resolve
-        } else {
-            FieldDemand::Ignore
-        },
-        kind: element,
-        ordinal: 0_u32.into(),
-        significant: 0_u32.into(),
-        next: 0_u32.into(),
-        prior: Precedence::Alone,
-        trees: Precedence::Alone,
-        header,
-    }
-}
-
 /// Original input offset or preorder position.
 type Boundary = u32;
 impl<I: Instruments, D> SyntaxRaApSyntaxAdapter<I, D> {
@@ -432,9 +403,10 @@ impl<I, F: FieldsServicePort, S: SyntaxVisitServicePort> GrammarSyntaxSessionSer
         header: GrammarHeader,
         id: Boundary,
         start: Boundary,
-    ) {
+    ) -> VisitDecision {
         let bits = syntax_types::kind_bits(element);
-        let requested = self.sink.begin_node(bits, header.kinds);
+        let decision = self.sink.begin_node(bits, header.kinds);
+        let requested = decision == VisitDecision::Enter;
         let mut ordinal = 0;
         let mut significant = 0;
         let mut field = 0;
@@ -464,7 +436,9 @@ impl<I, F: FieldsServicePort, S: SyntaxVisitServicePort> GrammarSyntaxSessionSer
             });
         }
         let fields = requested && self.sink.wants_fields(bits);
-        stack.push(open_parent(start, element, header, fields));
+        // Retain the boundary of a skipped attribute for its owner's directives.
+        stack.push(writer::open_parent(start.into(), element, header, fields));
+        decision
     }
     /// Keep ordinals independent of token subscriptions.
     #[inline]
@@ -475,7 +449,15 @@ impl<I, F: FieldsServicePort, S: SyntaxVisitServicePort> GrammarSyntaxSessionSer
         id: Boundary,
         start: Boundary,
         cursor: Boundary,
+        demand: TokenDemand,
     ) {
+        let ordinal = u32::from(parent.ordinal);
+        let significant = u32::from(parent.significant);
+        parent.ordinal = (ordinal + 1).into();
+        parent.significant = (significant + u32::from(!kind.is_trivia())).into();
+        if demand == TokenDemand::NodesOnly || !self.sink.wants_tokens(ChildKinds(u64::MAX)) {
+            return;
+        }
         let token = schemas::kind_of(kind);
         let bits = syntax_types::kind_bits(token);
         if self.sink.token_demand(bits) == TokenDemand::WithTokens {
@@ -487,17 +469,19 @@ impl<I, F: FieldsServicePort, S: SyntaxVisitServicePort> GrammarSyntaxSessionSer
             } else {
                 0
             };
-            self.sink.enter(SyntaxNode {
-                id,
-                kind: u32::from(u16::from(bits)),
-                tag: 0,
-                field,
-                ordinal: u32::from(parent.ordinal),
-                trivia: kind.is_trivia(),
-                significant: u32::from(parent.significant),
-                start,
-            });
-            self.sink.leave(cursor);
+            self.sink.visit_leaf(
+                SyntaxNode {
+                    id,
+                    kind: u32::from(u16::from(bits)),
+                    tag: 0,
+                    field,
+                    ordinal,
+                    trivia: kind.is_trivia(),
+                    significant,
+                    start,
+                },
+                cursor,
+            );
         }
     }
 }
@@ -536,25 +520,41 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
         let mut scopes = Vec::new();
         let mut cursor = 0_u32;
         let mut next = 0_u32;
+        let mut skipped = 0_usize;
         let mut recovered = lexed.errors().next().is_some();
         let mut deliver = |step: StrStep<'_>| -> Result<(), WalkError> {
             match step {
                 StrStep::Enter { kind } => {
-                    let element = schemas::kind_of(kind);
                     let header = if self.contextual(kind).is_some() {
                         ahead.next().ok_or(WalkError::Library)?
                     } else {
                         empty_header()
                     };
-                    self.open(stack, element, header, next, cursor);
+                    if skipped != 0
+                        || self.open(stack, schemas::kind_of(kind), header, next, cursor)
+                            == VisitDecision::SkipSubtree
+                    {
+                        skipped += 1;
+                    }
                     if next == 0 {
                         cursor = bom;
                     }
                     next = next.checked_add(1).ok_or(WalkError::Library)?;
                 }
                 StrStep::Exit => {
-                    writer::close_scope(stack, &mut scopes, &mut facts.annotations, cursor.into())?;
-                    self.sink.leave(cursor);
+                    let visible = skipped == 0;
+                    skipped = skipped.saturating_sub(1);
+                    if skipped == 0 {
+                        writer::close_scope(
+                            stack,
+                            &mut scopes,
+                            &mut facts.annotations,
+                            cursor.into(),
+                        )?;
+                        if visible {
+                            self.sink.leave(cursor);
+                        }
+                    }
                 }
                 StrStep::Token {
                     text: spelling,
@@ -566,13 +566,9 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
                             u32::try_from(spelling.len()).map_err(|_error| WalkError::Library)?,
                         )
                         .ok_or(WalkError::Library)?;
-                    let parent = stack.last_mut().ok_or(WalkError::Library)?;
-                    if demand == TokenDemand::WithTokens {
-                        self.deliver_token(parent, kind, next, start, cursor);
-                    }
-                    parent.ordinal = (u32::from(parent.ordinal) + 1).into();
-                    if !kind.is_trivia() {
-                        parent.significant = (u32::from(parent.significant) + 1).into();
+                    if skipped == 0 {
+                        let parent = stack.last_mut().ok_or(WalkError::Library)?;
+                        self.deliver_token(parent, kind, next, start, cursor, demand);
                     }
                     next = next.checked_add(1).ok_or(WalkError::Library)?;
                 }
@@ -587,7 +583,7 @@ impl<I: Instruments, D, F: FieldsServicePort, S: SyntaxVisitServicePort> SyntaxS
             }
         });
         status?;
-        if !whole || !stack.is_empty() || ahead.len() != 0 {
+        if !whole || skipped != 0 || !stack.is_empty() || ahead.len() != 0 {
             return Err(WalkError::Library);
         }
 

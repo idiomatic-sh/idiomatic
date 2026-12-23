@@ -47,6 +47,7 @@ cargo_metadata = "=0.23.1"
 winnow = "=0.7.15"
 cucumber = "=0.23.0"
 tokio = { version = "=1.53.1", features = ["macros", "rt"] }
+aho-corasick = "=1.1.5"
 regex = "=1.13.1"
 regex-syntax = { version = "=0.8.11", default-features = false, features = ["std", "unicode"] }
 regex-automata = { version = "=0.4.18", default-features = false, features = ["std", "meta", "hybrid", "unicode"] }

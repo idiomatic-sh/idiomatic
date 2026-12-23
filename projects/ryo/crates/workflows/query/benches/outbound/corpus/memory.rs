@@ -618,6 +618,7 @@ impl WalkEngineServicePort for SampleWalk {
     }
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            grammar: Vec::new(),
             roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![NameText::from("entry"), NameText::from("comment")]),
@@ -661,6 +662,7 @@ impl<I: Instruments> LanguagePortServicePort for SampleLanguage<I> {
 
     fn kind_vocabularies(&self) -> KindVocabularies {
         KindVocabularies(vec![KindVocabulary {
+            grammar: Vec::new(),
             roots: Vec::new(),
             language: LanguageName::from("sample".to_owned()),
             kinds: vec![

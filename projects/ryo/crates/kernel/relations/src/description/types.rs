@@ -115,9 +115,26 @@ pub struct HostedRelation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KindVocabularies(pub Vec<KindVocabulary>);
 
+/// Production position in the language kind table.
+type GrammarIndex = u16;
+
+/// Grammar bounds in vocabulary order. Both sets include lexical kinds.
+/// A production without a declaration permits every kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrammarClosure {
+    /// Root production index.
+    pub root: GrammarIndex,
+    /// Possible immediate children.
+    pub children: Vec<GrammarIndex>,
+    /// Possible proper descendants, including immediate children.
+    pub descendants: Vec<GrammarIndex>,
+}
+
 /// Kind vocabulary in the description contract.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KindVocabulary {
+    /// Static production bounds supplied by the grammar.
+    pub grammar: Vec<GrammarClosure>,
     /// Grammar productions that span an entire file.
     pub roots: Vec<KindWord>,
     /// Language that owns these spellings.
@@ -233,7 +250,9 @@ pub(super) enum DescriptionPoint {
 }
 
 /// One catalog property requested on an already bound source range.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, strum::EnumCount, strum::EnumIter)]
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, strum::EnumCount, strum::EnumIter,
+)]
 pub enum SyntaxProperty {
     /// Shape independent of source positions.
     ExpressionKey,

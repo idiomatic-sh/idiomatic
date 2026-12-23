@@ -20,7 +20,7 @@ fn allocation_budget() {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     );
-    let program = compiler.compile(&[plan]).expect("valid");
+    let program = compiler.compile(&[], &[plan]).expect("valid");
     let _profiler = Profiler::builder().testing().build();
 
     let worker = shared_flow::factory::new(

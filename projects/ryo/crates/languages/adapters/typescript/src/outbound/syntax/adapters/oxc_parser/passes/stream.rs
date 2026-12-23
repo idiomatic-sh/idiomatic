@@ -5,7 +5,7 @@ use super::super::types::Context;
 use super::Visitors;
 use super::projection;
 use super::writer::{self, source_order};
-use super::{Boundary, Frame, Placed, SourceText, Stream, Tag};
+use super::{Boundary, Criterion, Frame, Placed, SourceText, Stream, Tag};
 use super::{NativeReader, OxcBinding};
 use crate::domain::extras::types::Extra;
 use crate::domain::field_holding::interface::FieldHoldingServicePort;
@@ -19,15 +19,17 @@ use core::cmp::Ordering;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
     ArrowFunctionExpression, AssignmentTargetPropertyProperty, BindingProperty, FormalParameter,
-    FormalParameterRest, ObjectProperty, TSAccessibility, TSTemplateLiteralType, TemplateLiteral,
-    VariableDeclarator,
+    FormalParameterRest, ObjectProperty, Program, TSAccessibility, TSImportTypeQualifiedName,
+    TSInterfaceDeclaration, TSQualifiedName, TSTemplateLiteralType, TSTypeAliasDeclaration,
+    TSTypeAnnotation, TSTypeParameterDeclaration, TSTypeParameterInstantiation, TSTypeReference,
+    TemplateLiteral, VariableDeclarator,
 };
 use oxc_ast_visit::Visit;
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_visit::{
     interface::SyntaxVisitServicePort,
-    schema::{ChildKinds, SyntaxNode},
+    schema::{ChildKinds, SyntaxNode, VisitDecision},
 };
 use ryo_language::{Count, FieldCode, Instruments, NameText, Offset, TokenDemand};
 
@@ -130,6 +132,7 @@ impl<'a, 'ast, V, H, L: Iterator>
             id: 0,
             binding: None,
             hold: None,
+            leaf: false,
         }
     }
 }
@@ -281,61 +284,6 @@ impl Frame {
     }
 }
 
-/// A mask of possible direct children. Open expression and statement lists
-/// span every bit of the modulo-64 vocabulary. Closed productions can rule
-/// out entire arms before the matcher materializes a frame.
-fn children(node: Node, demand: TokenDemand) -> ChildKinds {
-    let bit = |kind| 1_u64 << (u16::from(syntax_types::kind_bits(kind)) % 64);
-    let mut mask = if demand == TokenDemand::WithTokens {
-        bit(Kind::Extra(Extra::Whitespace))
-            | bit(Kind::Token(Token::Line))
-            | bit(Kind::Token(Token::Block))
-            | bit(Kind::Token(Token::Punctuator))
-            | bit(Kind::Token(Token::Keyword))
-    } else {
-        0
-    };
-    let possible: &[Node] = match (node, demand) {
-        (Node::Literal, TokenDemand::WithTokens) => {
-            for token in [
-                Token::Boolean,
-                Token::Numeric,
-                Token::Null,
-                Token::String,
-                Token::RegularExpression,
-                Token::JsxText,
-            ] {
-                mask |= bit(Kind::Token(token));
-            }
-            &[]
-        }
-        (
-            Node::Literal
-            | Node::EmptyStatement
-            | Node::DebuggerStatement
-            | Node::ThisExpression
-            | Node::Super,
-            _,
-        ) => &[],
-        (Node::VariableDeclaration, _) => &[Node::VariableDeclarator],
-        (Node::MetaProperty | Node::BreakStatement | Node::ContinueStatement, _) => {
-            &[Node::Identifier]
-        }
-        (Node::TryStatement, _) => &[Node::BlockStatement, Node::CatchClause],
-        (Node::Identifier, _) => {
-            if demand == TokenDemand::WithTokens {
-                mask |= bit(Kind::Token(Token::Identifier));
-            }
-            &[Node::Decorator, Node::TSTypeAnnotation]
-        }
-        _ => return ChildKinds(u64::MAX),
-    };
-    for child in possible {
-        mask |= bit(Kind::Node(*child));
-    }
-    ChildKinds(mask)
-}
-
 /// The grammar names operator tokens by lexical category.
 fn tag(kind: Option<AstKind<'_>>) -> Tag {
     let visibility = |access| match access {
@@ -404,6 +352,24 @@ impl<'ast, V: SyntaxVisitServicePort, H: FieldHoldingServicePort, L: Iterator<It
         let Some(parent) = self.stack.last_mut() else {
             return;
         };
+        if self
+            .lexemes
+            .peek()
+            .is_none_or(|(span, _)| span.start >= end)
+        {
+            return;
+        }
+        if !self.sink.wants_tokens(ChildKinds(u64::MAX)) {
+            while let Some((_, kind)) = self.lexemes.next_if(|it| it.0.start < end) {
+                parent.ordinal += 1;
+                parent.significant += u32::from(!matches!(
+                    kind,
+                    Kind::Extra(_) | Kind::Token(Token::Block | Token::Line)
+                ));
+                self.id += 1;
+            }
+            return;
+        }
         while let Some((span, kind)) = self.lexemes.next_if(|it| it.0.start < end) {
             let kind = projection::lexical_kind(parent.context, kind);
             let bits = syntax_types::kind_bits(kind);
@@ -430,17 +396,19 @@ impl<'ast, V: SyntaxVisitServicePort, H: FieldHoldingServicePort, L: Iterator<It
                 } else {
                     Field::None
                 };
-                self.sink.enter(SyntaxNode {
-                    id: self.id,
-                    kind: u16::from(bits).into(),
-                    tag: 0,
-                    field: u16::from(FieldCode::from(field)).into(),
-                    ordinal: parent.ordinal,
-                    significant: parent.significant,
-                    start: span.start,
-                    trivia,
-                });
-                self.sink.leave(span.end);
+                self.sink.visit_leaf(
+                    SyntaxNode {
+                        id: self.id,
+                        kind: u16::from(bits).into(),
+                        tag: 0,
+                        field: u16::from(FieldCode::from(field)).into(),
+                        ordinal: parent.ordinal,
+                        significant: parent.significant,
+                        start: span.start,
+                        trivia,
+                    },
+                    span.end,
+                );
             }
             parent.ordinal += 1;
             parent.significant += u32::from(!trivia);
@@ -448,6 +416,35 @@ impl<'ast, V: SyntaxVisitServicePort, H: FieldHoldingServicePort, L: Iterator<It
         }
     }
 
+    /// A native leaf may still own a requested lexical child. An index
+    /// signature name wraps its annotation despite projecting as Identifier.
+    fn leaf_event(&mut self, node: Node, span: Span, context: Context) -> Criterion {
+        let needs_children = self
+            .sink
+            .wants_children(syntax_types::kind_bits(Kind::Node(node)));
+        self.binding.is_none()
+            && matches!(
+                node,
+                Node::Identifier
+                    | Node::Literal
+                    | Node::ThisExpression
+                    | Node::Super
+                    | Node::EmptyStatement
+                    | Node::DebuggerStatement
+            )
+            && (self.demand == TokenDemand::NodesOnly
+                || (!needs_children
+                    && self.lexemes.peek().is_some_and(|(token, kind)| {
+                        if *token != span {
+                            return false;
+                        }
+                        let lexical =
+                            syntax_types::kind_bits(projection::lexical_kind(context, *kind));
+                        !self
+                            .sink
+                            .wants_tokens(ChildKinds(1 << (u16::from(lexical) % 64)))
+                    })))
+    }
     /// Open a grammar production, even when only its descendants are observable.
     fn begin(&mut self, node: Node, span: Span, native: Option<AstKind<'ast>>, context: Context) {
         self.cover(
@@ -457,12 +454,14 @@ impl<'ast, V: SyntaxVisitServicePort, H: FieldHoldingServicePort, L: Iterator<It
                 .map_or(span.start, |it| it.span.start),
         );
         let bits = syntax_types::kind_bits(Kind::Node(node));
-        let available = if self.sink.wants_children(bits) {
-            children(node, self.demand)
+        let leaf = !matches!(native, Some(AstKind::TSIndexSignatureName(_)))
+            && self.leaf_event(node, span, context);
+        let decision = if leaf {
+            VisitDecision::Enter
         } else {
-            ChildKinds(u64::MAX)
+            self.sink.begin_node(bits, ChildKinds(u64::MAX))
         };
-        let requested = self.sink.begin_node(bits, available);
+        let requested = decision == VisitDecision::Enter;
         let mut event = SyntaxNode {
             id: self.id,
             kind: u16::from(bits).into(),
@@ -488,9 +487,31 @@ impl<'ast, V: SyntaxVisitServicePort, H: FieldHoldingServicePort, L: Iterator<It
                 .into();
             }
         }
+        if decision == VisitDecision::SkipSubtree {
+            if self.demand == TokenDemand::WithTokens {
+                while self
+                    .lexemes
+                    .next_if(|(token, _)| token.start < span.end)
+                    .is_some()
+                {
+                    self.id += 1;
+                }
+            }
+            self.leaf = true;
+            return;
+        }
         if requested {
             if self.sink.wants_tag(bits) {
                 event.tag = tag(native);
+            }
+            if leaf {
+                self.sink.visit_leaf(event, span.end);
+                if self.demand == TokenDemand::WithTokens {
+                    let _covered = self.lexemes.next();
+                    self.id += 1;
+                }
+                self.leaf = true;
+                return;
             }
             self.sink.enter(event);
         }
@@ -516,6 +537,9 @@ impl<'ast, V: SyntaxVisitServicePort, H: FieldHoldingServicePort, L: Iterator<It
     }
     /// Consume the last tokens owned by this frame.
     fn close(&mut self) {
+        if std::mem::take(&mut self.leaf) {
+            return;
+        }
         if let Some(frame) = self.stack.last() {
             let end = frame.end;
             self.cover(end);
@@ -590,6 +614,9 @@ impl<'ast, V: SyntaxVisitServicePort, H: FieldHoldingServicePort, L: Iterator<It
             _ => Context::Ordinary,
         };
         self.begin(node, span, Some(kind), context);
+        if self.leaf {
+            return;
+        }
         if let Some(binding) = self.binding.take() {
             for decorator in binding.decorators {
                 self.visit_decorator(decorator);
@@ -610,6 +637,89 @@ impl<'ast, V: SyntaxVisitServicePort, H: FieldHoldingServicePort, L: Iterator<It
         if schemas::node_kind(kind).is_some() && self.hold != Some(Count::from(self.stack.len())) {
             self.close();
         }
+    }
+    // Oxc's default enter_node callback cannot cancel recursion. Own the
+    // child calls for productions with a closed, non-leaf grammar.
+    fn visit_program(&mut self, it: &Program<'ast>) {
+        self.enter_node(AstKind::Program(self.alloc(it)));
+        if !self.leaf {
+            if let Some(hashbang) = &it.hashbang {
+                self.visit_hashbang(hashbang);
+            }
+            self.visit_directives(&it.directives);
+            self.visit_statements(&it.body);
+        }
+        self.close();
+    }
+    fn visit_ts_type_annotation(&mut self, it: &TSTypeAnnotation<'ast>) {
+        self.enter_node(AstKind::TSTypeAnnotation(self.alloc(it)));
+        if !self.leaf {
+            self.visit_ts_type(&it.type_annotation);
+        }
+        self.close();
+    }
+    fn visit_ts_type_parameter_instantiation(&mut self, it: &TSTypeParameterInstantiation<'ast>) {
+        self.enter_node(AstKind::TSTypeParameterInstantiation(self.alloc(it)));
+        if !self.leaf {
+            self.visit_ts_types(&it.params);
+        }
+        self.close();
+    }
+    fn visit_ts_type_parameter_declaration(&mut self, it: &TSTypeParameterDeclaration<'ast>) {
+        self.enter_node(AstKind::TSTypeParameterDeclaration(self.alloc(it)));
+        if !self.leaf {
+            self.visit_ts_type_parameters(&it.params);
+        }
+        self.close();
+    }
+    fn visit_ts_type_reference(&mut self, it: &TSTypeReference<'ast>) {
+        self.enter_node(AstKind::TSTypeReference(self.alloc(it)));
+        if !self.leaf {
+            self.visit_ts_type_name(&it.type_name);
+            if let Some(args) = &it.type_arguments {
+                self.visit_ts_type_parameter_instantiation(args);
+            }
+        }
+        self.close();
+    }
+    fn visit_ts_qualified_name(&mut self, it: &TSQualifiedName<'ast>) {
+        self.enter_node(AstKind::TSQualifiedName(self.alloc(it)));
+        if !self.leaf {
+            self.visit_ts_type_name(&it.left);
+            self.visit_identifier_name(&it.right);
+        }
+        self.close();
+    }
+    fn visit_ts_import_type_qualified_name(&mut self, it: &TSImportTypeQualifiedName<'ast>) {
+        self.enter_node(AstKind::TSImportTypeQualifiedName(self.alloc(it)));
+        if !self.leaf {
+            self.visit_ts_import_type_qualifier(&it.left);
+            self.visit_identifier_name(&it.right);
+        }
+        self.close();
+    }
+    fn visit_ts_type_alias_declaration(&mut self, it: &TSTypeAliasDeclaration<'ast>) {
+        self.enter_node(AstKind::TSTypeAliasDeclaration(self.alloc(it)));
+        if !self.leaf {
+            self.visit_binding_identifier(&it.id);
+            if let Some(params) = &it.type_parameters {
+                self.visit_ts_type_parameter_declaration(params);
+            }
+            self.visit_ts_type(&it.type_annotation);
+        }
+        self.close();
+    }
+    fn visit_ts_interface_declaration(&mut self, it: &TSInterfaceDeclaration<'ast>) {
+        self.enter_node(AstKind::TSInterfaceDeclaration(self.alloc(it)));
+        if !self.leaf {
+            self.visit_binding_identifier(&it.id);
+            if let Some(params) = &it.type_parameters {
+                self.visit_ts_type_parameter_declaration(params);
+            }
+            self.visit_ts_interface_heritages(&it.extends);
+            self.visit_ts_interface_body(&it.body);
+        }
+        self.close();
     }
     estree_children!();
 }

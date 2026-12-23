@@ -1,5 +1,5 @@
 //! Transition scheduling on a balanced stream.
-use crate::anchor_match::schema::{AnchorEntry, WitnessDelivery};
+use crate::anchor_match::schema::{AnchorEntry, LeafEntry, WitnessDelivery};
 use ryo_language::connection::errors::WalkError;
 /// Open reachable states and deliver their complete witnesses.
 pub trait TransitionsServicePort {
@@ -7,6 +7,10 @@ pub trait TransitionsServicePort {
     /// # Errors
     /// Reject missing frames and invalid program indices.
     fn enter(&self, entry: AnchorEntry<'_>) -> Result<(), WalkError>;
+    /// Select incoming subscriptions and evaluate sibling edges on a leaf.
+    /// # Errors
+    /// Reject invalid routes.
+    fn leaf(&self, entry: LeafEntry<'_, '_>) -> Result<(), WalkError>;
     /// Reduce a completed match into waiting scopes.
     /// # Errors
     /// Reject expired subscriptions.

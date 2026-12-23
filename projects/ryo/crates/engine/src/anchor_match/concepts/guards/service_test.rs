@@ -16,12 +16,12 @@ fn check(guards: &impl GuardsServicePort) {
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
         Off,
     )
-    .compile(&[plan])
+    .compile(&[], &[plan])
     .expect("valid column");
     let file = FileCoordinates::from(NameText::from("sample"));
     for start in [2, 3] {
         let bindings = [Capture {
-            field_index: 0_usize.into(),
+            field_index: 0_u32.into(),
             slot: 0_usize.into(),
             id: 0,
             start,

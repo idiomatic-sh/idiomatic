@@ -48,7 +48,7 @@ impl<const COMMENTS: bool, const GUARDS: bool> ReplayCase<RecordingKit>
             pack_compile::concepts::flow_compile::factory::new(&[], Off),
             Off,
         )
-        .compile(&[plan])
+        .compile(&[], &[plan])
         .map_err(|error| ReplayError::new(format!("{error:?}")))?;
         Ok(Preparation {
             prepared: (program, input, kit),
@@ -158,7 +158,7 @@ impl ReplayCase<RecordingKit> for ReachabilityReplay {
             prepared: (
                 graph,
                 Region {
-                    field_index: 0_usize.into(),
+                    field_index: 0_u32.into(),
                     slot: 0_usize.into(),
                     id: 0,
                     start: 0,

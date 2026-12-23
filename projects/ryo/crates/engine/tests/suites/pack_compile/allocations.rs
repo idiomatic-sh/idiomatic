@@ -30,7 +30,7 @@ fn allocation_budget() {
     let before = HeapStats::get();
     {
         let program = compiler
-            .compile(std::slice::from_ref(&plan))
+            .compile(&[], std::slice::from_ref(&plan))
             .expect("valid");
         let matcher = anchor_match::factory::new(
             anchor_match::concepts::guards::factory::new(Off),
@@ -48,7 +48,7 @@ fn allocation_budget() {
             [AnchorHit {
                 rule: 0,
                 bindings: vec![Capture {
-                    field_index: 0_usize.into(),
+                    field_index: 0_u32.into(),
                     slot: 0_usize.into(),
                     id: 0,
                     start: 0,
@@ -61,6 +61,7 @@ fn allocation_budget() {
     assert_eq!(after.curr_bytes, before.curr_bytes);
     assert!(
         after.total_blocks - before.total_blocks <= 32,
-        "allocation budget exceeded"
+        "allocation budget exceeded {}",
+        after.total_blocks - before.total_blocks
     );
 }

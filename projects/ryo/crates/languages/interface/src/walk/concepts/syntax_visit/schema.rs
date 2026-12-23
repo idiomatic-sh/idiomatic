@@ -25,3 +25,14 @@ pub struct SyntaxNode {
     /// Original byte offset in the borrowed source.
     pub start: u32,
 }
+
+/// Engine decision at the start of a production.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VisitDecision {
+    /// Supply the opening node, visit children and leave.
+    Enter,
+    /// Visit children and leave without an opening event.
+    Descend,
+    /// Advance the parent position and consume the subtree without callbacks.
+    SkipSubtree,
+}

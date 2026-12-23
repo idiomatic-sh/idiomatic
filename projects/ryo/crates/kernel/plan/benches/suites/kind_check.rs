@@ -157,6 +157,7 @@ fn load_kinds(capture: &Capture) -> Result<KindVocabularies, ReplayError> {
         .map(|word| KindWord::from(word.to_owned()))
         .collect();
     Ok(KindVocabularies(vec![KindVocabulary {
+        grammar: Vec::new(),
         roots: Vec::new(),
         language: LanguageName::from(String::from("corpus")),
         kinds,
