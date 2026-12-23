@@ -6,9 +6,10 @@ use regex_syntax::{
     hir::{Look, literal::Extractor},
 };
 use rustc_hash::FxHashMap;
-use ryo_language::{SyntaxProperty, TokenDemand};
+use ryo_language::walk::concepts::syntax_visit::schema::SyntaxDemand;
+use ryo_language::{KindBits, SyntaxProperty, TokenDemand};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, MatchCondition, MatchExtent, Navigation, PolicyRequest, Seal, Wrapper,
+    CaptureMode, MatchCondition, MatchExtent, MatchValue, Navigation, PolicyRequest, Seal, Wrapper,
 };
 use ryo_table::table::types::{Count, Position};
 use std::collections::BTreeMap;
@@ -26,7 +27,7 @@ pub(crate) struct RuleBitset(pub(crate) Vec<u64>);
 #[derive(Clone, Debug)]
 pub(crate) struct Edge {
     /// Counter for an unconditional, unbound sibling or descendant kind set.
-    pub(crate) counter: Option<usize>,
+    pub(crate) counter: EdgeCounter,
     /// Intervening productions that mask this descendant subscription.
     pub(crate) stops: Vec<u32>,
     /// Target continuation.
@@ -34,7 +35,7 @@ pub(crate) struct Edge {
     /// Which events can witness this edge.
     pub(crate) axis: Navigation,
     /// Regular wrapper path.
-    pub(crate) through: Option<Wrapper>,
+    pub(crate) through: ChildPath,
     /// Number of captures carried by each witness.
     pub(crate) width: usize,
     /// Kind mask of targets and permitted wrappers.
@@ -76,7 +77,7 @@ impl From<&[Edge]> for SiblingHistory {
                 Seal::Count(bound) => usize::from(bound)..=usize::from(bound),
                 Seal::Absent => 0..=0,
             };
-            if let Some(slot) = edge.counter {
+            if let EdgeCounter::Slot(slot) = edge.counter {
                 history.counted.push(PriorCount { slot, allowed });
             } else {
                 history.retained = history.retained.max(*allowed.start());
@@ -116,7 +117,7 @@ pub(crate) struct Continuation {
     /// Dispatch kinds for determining the nearest enclosing production.
     pub(crate) kinds: Vec<u32>,
     /// Whether this terminal waits for an enclosing or following close.
-    pub(crate) delayed: bool,
+    pub(crate) delayed: MatchSettlement,
     /// Necessary direct children whose entire kind domain maps to one bit.
     pub(crate) required_kinds: u64,
     /// No reductions are needed until a direct child succeeds.
@@ -128,7 +129,7 @@ pub(crate) struct Continuation {
     /// Patterns which exclude the node.
     pub(crate) forbidden: Vec<Regex>,
     /// Optional byte projection.
-    pub(crate) projection: Option<Regex>,
+    pub(crate) projection: CaptureRange,
     /// Lexical subset of the direct and sibling routes, independent of node collisions.
     pub(crate) tokens: TokenRoutes,
     /// A direct transition can observe the next child.
@@ -142,17 +143,17 @@ pub(crate) struct Continuation {
     /// Which binding to deliver.
     pub(crate) bind: CaptureMode,
     /// Whether any consumer can start this state outside a child path.
-    pub(crate) independent: bool,
+    pub(crate) independent: StartMode,
     /// Lifetime of a completed witness.
     pub(crate) retention: Retention,
     /// Optional start line.
-    pub(crate) line: Option<Count>,
+    pub(crate) line: LineFilter,
     /// Match the first non-whitespace element on a line.
-    pub(crate) line_head: bool,
+    pub(crate) line_head: SyntaxDemand,
     /// Backward sibling demand for direct child transitions.
     pub(crate) peers: Vec<(u64, ContinuationId)>,
     /// Exact spelling for productions that also require child reductions.
-    pub(crate) source: Option<Vec<u8>>,
+    pub(crate) source: SourceFilter,
     /// Terminal subscribers.
     pub(crate) emit: Vec<DispatchWord>,
 }
@@ -171,13 +172,13 @@ pub(crate) struct DispatchWord {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Route {
     /// A state that must be active on the parent.
-    pub(crate) owner: Option<usize>,
+    pub(crate) owner: RouteOwner,
     /// Incoming field requirement.
     pub(crate) axis: Navigation,
     /// State enabled on this child.
     pub(crate) target: ContinuationId,
     /// Slot to forward when the child is a transparent wrapper.
-    pub(crate) wrapper: Option<(usize, Wrapper)>,
+    pub(crate) wrapper: Forwarding,
 }
 
 /// Two independent necessary conditions for a lexical transition.
@@ -203,7 +204,7 @@ impl TryFrom<&Continuation> for SpellingBucket {
     type Error = ScheduleError;
 
     fn try_from(code: &Continuation) -> Result<Self, Self::Error> {
-        if let Some(text) = &code.source {
+        if let SourceFilter::Exact(text) = &code.source {
             return Ok(Self::from(text.as_slice()));
         }
         let mut mask = u64::MAX;
@@ -238,11 +239,11 @@ pub(crate) struct TagSwitch {
     /// Kind and state pairs enabled only inside a particular scope.
     pub(crate) scopes: Vec<(usize, ContinuationId)>,
     /// Productions requiring direct-child lookahead.
-    pub(crate) lookahead: bool,
+    pub(crate) lookahead: SyntaxDemand,
     /// Kinds whose children carry field constraints.
-    pub(crate) fields: bool,
+    pub(crate) fields: SyntaxDemand,
     /// Can this grammar kind denote a token or trivia?
-    pub(crate) token: bool,
+    pub(crate) token: SyntaxDemand,
     /// Local tests reached without an incoming path.
     pub(crate) standalone: Vec<ContinuationId>,
     /// Local tests reached only through incoming transitions.
@@ -266,7 +267,7 @@ pub(crate) struct TagSwitch {
     /// Bounds of each unique child route list in the flat store.
     pub(crate) ranges: Vec<Range<usize>>,
     /// Direct reductions receiving their first and subsequent successful witnesses.
-    pub(crate) receivers: Vec<Vec<(ContinuationId, usize, bool)>>,
+    pub(crate) receivers: Vec<Vec<(ContinuationId, usize, RouteOwner)>>,
     /// One-based receiver group number by completed state.
     pub(crate) groups: Vec<u32>,
     /// Child transitions grouped by mandatory child kinds.
@@ -298,7 +299,7 @@ pub(crate) struct Subtree {
 #[derive(Clone, Debug, Default)]
 pub struct AnchorProgram {
     /// Missing entries have unrestricted grammar reachability.
-    pub(crate) subtrees: Vec<Option<Subtree>>,
+    pub(crate) subtrees: Vec<GrammarBounds>,
     /// Lexical kinds modulo the transition word size.
     pub(crate) tokens: u64,
     /// State closure of each terminal subscriber.
@@ -312,7 +313,7 @@ pub struct AnchorProgram {
     /// States that need no parent subscription.
     pub(crate) independent: RuleBitset,
     /// A single overlapping search for every arm's literal clauses.
-    pub(crate) search: Option<DFA>,
+    pub(crate) search: LiteralSearch,
     /// Unique spellings in pattern id order during compilation.
     pub(crate) literals: Vec<Vec<u8>>,
     /// Number of indexed kinds with descendant requests.
@@ -330,9 +331,9 @@ pub struct AnchorProgram {
     /// Suppression requests in rule order.
     pub(crate) flows: Vec<CandidateFlow>,
     /// Shared grammar for all comment policies in this pack.
-    pub(crate) comments: Option<CommentGrammar>,
+    pub(crate) comments: CommentSyntax,
     /// Whether start-line tests require a line counter.
-    pub(crate) lines: bool,
+    pub(crate) lines: SyntaxDemand,
 }
 
 /// A projected node in the caller's borrowed file.
@@ -397,15 +398,14 @@ pub(crate) struct CandidateFlow {
     /// Tests independent of catalog facts and expansion.
     pub(crate) early: Vec<Guard>,
     /// A collection can project subranges of an original capture.
-    pub(crate) collection: bool,
+    pub(crate) collection: RowExpansion,
     /// This flow needs grouped witnesses.
-    pub(crate) aggregate: bool,
+    pub(crate) aggregate: WindowGrouping,
     /// Typed tests over captured inputs.
     pub(crate) conditions: Vec<Guard>,
     /// Optional suppression demand.
-    pub(crate) suppression: Option<PolicyRequest>,
-    /// Identifier in the pack's directive grammar.
-    pub(crate) comment: Option<DirectiveName>,
+    pub(crate) suppression: PublicationPolicy,
+
     /// Reads that require the original parser context.
     pub(crate) contextual: Vec<CatalogRead>,
 }
@@ -427,7 +427,7 @@ pub(crate) struct Guard {
     /// Typed comparison.
     pub(crate) condition: MatchCondition,
     /// Compiled expression for regex comparisons.
-    pub(crate) pattern: Option<Regex>,
+    pub(crate) pattern: GuardPattern,
 }
 
 /// A captured range in source coordinates.
@@ -456,3 +456,300 @@ pub struct AnchorHit {
 
 /// Canonical pack spelling in a comment list.
 type DirectiveName = Box<str>;
+
+/// Compiled evidence consumed by an edge.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum EdgeCounter {
+    /// Inspect each qualifying child.
+    Witnesses,
+    /// Read the shared count.
+    Slot(usize),
+}
+/// Grammar path to a subscribed child.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ChildPath {
+    /// Match immediate children.
+    Direct,
+    /// Repeat this wrapper before matching.
+    Through(Wrapper),
+}
+/// Earliest phase at which a match can be reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MatchSettlement {
+    /// Complete at this node.
+    Local,
+    /// Wait for adjacent or enclosing evidence.
+    Enclosing,
+}
+/// Byte range contributed by a capture.
+#[derive(Clone, Debug)]
+pub(crate) enum CaptureRange {
+    /// Use the entire node.
+    Whole,
+    /// Keep the single required group.
+    Group(Regex),
+}
+/// Source of activation for a continuation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartMode {
+    /// An incoming edge is required.
+    Dependent,
+    /// A root or ancestor subscriber also uses the state.
+    Independent,
+}
+/// Start line constraint.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LineFilter {
+    /// Admit any line.
+    Any,
+    /// Require this one-based line number.
+    Exact(Count),
+}
+/// Byte comparison at a node boundary.
+#[derive(Clone, Debug)]
+pub(crate) enum SourceFilter {
+    /// No spelling constraint.
+    Any,
+    /// Only the specified bytes qualify.
+    Exact(Vec<u8>),
+}
+/// Activation required on the parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RouteOwner {
+    /// Activate on first qualifying witness.
+    Child,
+    /// The parent already opened this register.
+    Register(usize),
+}
+/// Subscription installed by a route.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Forwarding {
+    /// No repeated wrapper.
+    Direct,
+    /// Repeat this edge through its designated field.
+    Repeat(usize, Wrapper),
+}
+/// Static grammar information for one kind.
+#[derive(Clone, Debug)]
+pub(crate) enum GrammarBounds {
+    /// Descendant kinds are unrestricted.
+    Unrestricted,
+    /// A closed set of descendant kinds.
+    Known(Subtree),
+}
+/// Pack-wide search for required literals.
+#[derive(Clone, Debug, Default)]
+pub(crate) enum LiteralSearch {
+    /// No clauses require a spelling.
+    #[default]
+    Unconstrained,
+    /// Scan all spellings together.
+    Scan(Box<DFA>),
+}
+/// Grammar shared by subscribers to comment directives.
+#[derive(Clone, Debug, Default)]
+pub(crate) enum CommentSyntax {
+    /// No comment directives are consulted.
+    #[default]
+    Unused,
+    /// Parse directives with these compiled expressions.
+    Parse(CommentGrammar),
+}
+/// Number of output rows per input tuple.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowExpansion {
+    /// Preserve one correlated input.
+    Single,
+    /// Expand projected elements.
+    Collection,
+}
+/// Scope for aggregate evaluation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowGrouping {
+    /// Test each row independently.
+    Row,
+    /// Partition rows by projection identity.
+    Window,
+}
+/// Exactly one policy governs each emitted row.
+#[derive(Clone, Debug)]
+pub(crate) enum PublicationPolicy {
+    /// Publish without consulting policy data.
+    Unconditional,
+    /// Test the declared language policy.
+    Suppress(PolicyRequest),
+    /// Process directives for the named rule.
+    Comments(DirectiveName),
+}
+/// Operation for a compiled comparison.
+#[derive(Clone, Debug)]
+pub(crate) enum GuardPattern {
+    /// Compare typed operands.
+    Scalar,
+    /// Compare bytes against a compiled pattern.
+    Regex(Regex),
+}
+/// Operator dispatch for one production.
+#[derive(Clone, Copy)]
+pub(super) enum TagSelection<'a> {
+    /// No operator qualifier.
+    Any,
+    /// Install only the selected operators.
+    Exact(&'a [KindBits]),
+}
+/// Where a positive parent predicate can start.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ParentScope {
+    /// No positive direct parent condition.
+    Unrestricted,
+    /// Start under this parent.
+    Required(ContinuationId),
+}
+/// Root subscription and its enclosing scope.
+pub(super) enum RootSchedule<'a> {
+    /// Start at any matching kind.
+    Global,
+    /// Start the state and its preceding siblings under this scope.
+    Scoped(&'a Continuation),
+    /// Only preceding siblings are needed in this scope.
+    Peers(&'a Continuation),
+}
+
+/// Source of the necessary literal constraint.
+#[derive(PartialEq, Eq, Copy, Clone)]
+pub(super) enum LiteralOrigin {
+    /// A single-node match already indexes this spelling.
+    Local,
+    /// The enclosing match also requires this spelling.
+    Nested,
+}
+
+/// All relevant evidence can be acquired starting at the first matching child.
+impl From<&[Edge]> for ReductionStart {
+    fn from(edges: &[Edge]) -> Self {
+        if edges.iter().all(|edge| {
+            matches!(edge.through, ChildPath::Direct)
+                && matches!(
+                    edge.axis,
+                    Navigation::Child
+                        | Navigation::Field(_)
+                        | Navigation::Parent
+                        | Navigation::Ancestor
+                        | Navigation::Nearest
+                )
+        }) && edges.iter().any(|edge| {
+            matches!(edge.axis, Navigation::Child | Navigation::Field(_))
+                && matches!(
+                    edge.seal,
+                    Seal::Exists | Seal::First | Seal::Last | Seal::MoreThan(_)
+                )
+        }) {
+            ReductionStart::Child
+        } else {
+            ReductionStart::Entry
+        }
+    }
+}
+
+/// A positive parent edge starts only on direct children of a live owner.
+impl From<&Continuation> for ParentScope {
+    fn from(state: &Continuation) -> Self {
+        state
+            .edges
+            .iter()
+            .find(|edge| {
+                edge.axis == Navigation::Parent
+                    && matches!(
+                        edge.seal,
+                        Seal::Exists | Seal::First | Seal::Last | Seal::MoreThan(_)
+                    )
+            })
+            .map_or(ParentScope::Unrestricted, |edge| {
+                ParentScope::Required(edge.target)
+            })
+    }
+}
+
+/// A collection replaces its owner with a sequence of projected coordinates.
+impl From<&CatalogRead> for RowExpansion {
+    fn from(read: &CatalogRead) -> Self {
+        if matches!(
+            read.property,
+            SyntaxProperty::FlowPath
+                | SyntaxProperty::BindingTarget
+                | SyntaxProperty::DecorationItem
+                | SyntaxProperty::PatternCharacter
+                | SyntaxProperty::PatternReference
+                | SyntaxProperty::PatternIssue
+                | SyntaxProperty::PatternSequence
+                | SyntaxProperty::BindingDeclaration
+                | SyntaxProperty::PatternClass
+        ) {
+            RowExpansion::Collection
+        } else {
+            RowExpansion::Single
+        }
+    }
+}
+
+/// Delay only reductions guaranteed to need a direct witness.
+impl From<(&AnchorProgram, &Continuation, ContinuationId)> for ReductionStart {
+    fn from(
+        (program, state, ContinuationId(id)): (&AnchorProgram, &Continuation, ContinuationId),
+    ) -> Self {
+        // A required direct edge cannot succeed on an empty child stream.
+        // Sibling and descendant listeners must already exist at entry.
+        if program
+            .independent
+            .0
+            .get(id / 64)
+            .is_some_and(|word| word & (1 << (id % 64)) != 0)
+            && state.retention == Retention::Terminal
+            && state.reduction == ReductionStart::Child
+        {
+            ReductionStart::Child
+        } else {
+            ReductionStart::Entry
+        }
+    }
+}
+impl From<&[Edge]> for MatchSettlement {
+    fn from(edges: &[Edge]) -> Self {
+        if edges.iter().any(|edge| {
+            matches!(
+                edge.axis,
+                Navigation::Parent
+                    | Navigation::Nearest
+                    | Navigation::Ancestor
+                    | Navigation::Before
+                    | Navigation::Next
+            )
+        }) {
+            Self::Enclosing
+        } else {
+            Self::Local
+        }
+    }
+}
+impl From<&[Guard]> for WindowGrouping {
+    fn from(conditions: &[Guard]) -> Self {
+        if conditions.iter().any(|guard| {
+            matches!(
+                guard.condition.left,
+                MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::SameSet(..)
+            )
+        }) {
+            Self::Window
+        } else {
+            Self::Row
+        }
+    }
+}
+impl From<(usize, ChildPath)> for Forwarding {
+    fn from((slot, path): (usize, ChildPath)) -> Self {
+        match path {
+            ChildPath::Direct => Forwarding::Direct,
+            ChildPath::Through(step) => Forwarding::Repeat(slot, step),
+        }
+    }
+}

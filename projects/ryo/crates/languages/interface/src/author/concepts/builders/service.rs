@@ -1,13 +1,17 @@
 //! Stateless service implementing `Builders` over a `TableBuilder`.
+#[cfg(test)]
 use super::constants::EMPTY_TOKEN;
 use super::interface::BuildersServicePort;
 use super::types::{DecodedBuffer, ElementPlacement, Parent};
 use crate::author::concepts::diagnostics::constants::UNSPECIFIED_CODE;
 use crate::author::concepts::diagnostics::types::Diagnostics;
 use crate::author::concepts::element_reads::interface::ElementReadsServicePort;
+use crate::author::concepts::element_reads::types::ExpansionBoundary;
 #[cfg(test)]
 use crate::author::concepts::element_reads::types::KindSum;
 use crate::author::concepts::element_reads::types::Numbers;
+#[cfg(test)]
+use crate::author::concepts::element_reads::types::RegionSource;
 use crate::author::concepts::element_reads::types::{
     BuilderEngine, DecodedProperty, DecodedRetention, ElementPropertyKey, Elements, OpenElement,
     SourceOrder, TableBuilder, TableWriting,
@@ -244,7 +248,8 @@ where
                     elements,
                     symbols,
                     source,
-                    logical_source: None,
+                    #[cfg(test)]
+                    logical_source: RegionSource::File,
                     writing: TableWriting::Writes,
                 })
             },
@@ -298,7 +303,7 @@ fn push(
     let inner = &mut elements.0;
     inner.kind.values.push(kind);
     inner.flags.values.push(flags);
-    if inner.engine.expanded_from.is_none()
+    if inner.engine.expanded_from == ExpansionBoundary::Native
         && inner
             .start
             .values
@@ -323,19 +328,20 @@ fn push(
 impl<I, R, S: SymbolTableServicePort> BuildersService<I, R, S> {
     /// Interns token text from either logical embedded bytes or the physical file source.
     fn token_name(&self, engine: &mut BuilderEngine<'_>, start: Offset, end: Offset) -> Symbol {
-        if let Some(logical) = engine.logical_source {
+        #[cfg(test)]
+        if let RegionSource::Logical(logical) = engine.logical_source {
             let start_index = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
             let end_index = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
             let bytes = <&[u8]>::from(logical)
                 .get(start_index..end_index)
                 .unwrap_or(&[]);
             let text = std::str::from_utf8(bytes).unwrap_or(EMPTY_TOKEN);
-            self.table
-                .intern_derived(engine.symbols, engine.source, NameText::from(text))
-        } else {
-            self.table
-                .intern_source(engine.symbols, engine.source, start, end)
+            return self
+                .table
+                .intern_derived(engine.symbols, engine.source, NameText::from(text));
         }
+        self.table
+            .intern_source(engine.symbols, engine.source, start, end)
     }
 }
 /// Records a diagnostic with explicit phase, impact, and code metadata.
@@ -466,7 +472,7 @@ fn clear_elements(elements: &mut Elements) {
     clear_and_shrink_vec(&mut inner.engine.open, trigger_sparse, retain_sparse);
     clear_and_shrink_vec(inner.engine.notes.as_mut(), trigger_bytes, retain_bytes);
     clear(&mut inner.engine.diagnostics);
-    inner.engine.expanded_from = None;
+    inner.engine.expanded_from = ExpansionBoundary::Native;
     inner.engine.syntax_acceptance = SyntaxAcceptance::Undetermined;
 }
 

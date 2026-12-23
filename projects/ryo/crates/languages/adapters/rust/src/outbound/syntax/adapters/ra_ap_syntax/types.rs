@@ -2,9 +2,12 @@
 use crate::domain::labels::types::Precedence;
 use crate::domain::syntax::types::Kind;
 use ra_ap_syntax::SyntaxKind;
-use ryo_language::Offset;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::StreamTotals;
 use ryo_language::walk::concepts::syntax_visit::schema::ChildKinds;
 use ryo_language::{ChildOrdinal, KindBits};
+use ryo_language::{Offset, Position};
 
 /// A parser event and its segment-relative byte position.
 #[derive(Clone, Copy)]
@@ -61,7 +64,7 @@ pub(super) struct GrammarHeader {
     /// Total direct grammar children for last-child roles.
     pub(super) children: ChildOrdinal,
     /// Child count before a grammar separator, if present.
-    pub(super) boundary: Option<ChildOrdinal>,
+    pub(super) boundary: GrammarSeparator,
 }
 
 /// Resolve incoming roles on direct children.
@@ -118,4 +121,57 @@ pub(super) struct GrammarScratch {
     pub(super) trace: Vec<GrammarPosition>,
     /// Open parents in delivery order.
     pub(super) stack: Vec<GrammarParent>,
+}
+
+/// Events observed before acceptance or a stream error.
+pub(super) struct GrammarDelivery {
+    /// Completion of the grammar.
+    pub(super) result: Result<SyntaxAcceptance, WalkError>,
+    /// Events consumed so far.
+    pub(super) totals: StreamTotals,
+}
+
+/// Separator observed during lookahead for a grammar production.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum GrammarSeparator {
+    /// This production has no separator.
+    Unseparated,
+    /// First ordinal following the separator.
+    At(ChildOrdinal),
+}
+
+/// Where a segment will be written.
+#[derive(Clone, Copy)]
+pub(super) enum SegmentHost {
+    /// The source file.
+    File,
+    /// A macro invocation in the source.
+    Macro(Position),
+}
+/// Rejected inputs to the macro argument parser.
+#[derive(Debug)]
+pub(super) enum MacroFailure {
+    /// A missing event or invalid offset.
+    Range,
+    /// Invalid or incomplete argument syntax.
+    Syntax,
+}
+
+/// Why a capture has no value for a requested property.
+#[derive(Debug)]
+pub(super) enum PropertyFailure {
+    /// Malformed syntax or missing delimiters.
+    Syntax,
+    /// The requested property does not apply.
+    Inapplicable,
+    /// Value outside the numeric property domain.
+    Number,
+}
+/// Numeric family of the captured literal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NumericForm {
+    /// Integral literal.
+    Integer,
+    /// Floating-point literal or suffix.
+    Float,
 }

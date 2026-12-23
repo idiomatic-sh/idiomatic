@@ -7,3 +7,12 @@
 /// `Ok(RenderOutcome::Unsupported(RenderReason::from(NoSyntaxRenderer)))`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NoSyntaxRenderer;
+
+/// Rendering capability of a syntax provider.
+#[derive(Debug)]
+pub enum SyntaxRendering<C> {
+    /// No syntax renderer is registered.
+    Unsupported,
+    /// Callback for the provider's syntax model.
+    Supported(C),
+}

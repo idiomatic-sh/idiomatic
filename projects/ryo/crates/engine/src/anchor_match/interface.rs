@@ -8,13 +8,14 @@ use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePor
 use crate::pack_compile::schema::AnchorProgram;
 use ryo_language::author::types::ByteSlice;
 
-/// The predicate succeeded on this binding tuple.
-type Accepted = bool;
+use crate::anchor_match::schema::GuardFailure;
 
 /// Opens independent matchers for the lifetime of a file.
 pub trait AnchorMatchServicePort {
     /// Evaluate a predicate on an expanded or materialized tuple.
-    fn matches_guard(&self, test: GuardTest<'_>) -> Accepted;
+    /// # Errors
+    /// Report an undefined operand or an unsatisfied comparison.
+    fn matches_guard(&self, test: GuardTest<'_>) -> Result<(), GuardFailure>;
     /// Traversal retaining a borrow of the caller's source.
     type Sink<'a>: AnchorSinkServicePort
     where

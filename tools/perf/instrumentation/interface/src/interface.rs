@@ -79,6 +79,9 @@ pub trait Instruments: Clone + Send + Sync + 'static {
     /// State returned by an entry and consumed by its corresponding exit.
     type Start;
 
+    /// Compile event counting out of unobserved traversals.
+    const COUNTS: bool = true;
+
     /// Open the named span on the current thread.
     #[track_caller]
     fn enter(&self, point: PointName) -> Self::Start;

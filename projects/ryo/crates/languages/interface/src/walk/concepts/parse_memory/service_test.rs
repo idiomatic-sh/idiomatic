@@ -692,11 +692,11 @@ fn naming_routing_contract_checks_passing_and_failing_cases() {
         NamingContractError::NamedUnrecognizedFailed(WalkError::Library)
     );
     assert_eq!(
-        service::refusal(None),
+        service::refusal(Ok(())),
         Err(NamingContractError::DetectedUnrecognizedNotRefused),
     );
     assert_eq!(
-        service::refusal(Some(WalkError::WorkerMismatch)),
+        service::refusal(Err(WalkError::WorkerMismatch)),
         Err(NamingContractError::DetectedUnrecognizedFailed(
             WalkError::WorkerMismatch
         )),

@@ -1,6 +1,6 @@
 //! Evaluate a correlated guard on original source coordinates.
 use super::interface::GuardsServicePort;
-use crate::anchor_match::schema::{FileCoordinates, GuardTest};
+use crate::anchor_match::schema::{FileCoordinates, GuardFailure, GuardTest};
 use crate::pack_compile::{
     self, interface::PackCompileServicePort as _, schema::Capture, service_test,
 };
@@ -34,9 +34,13 @@ fn check(guards: &impl GuardsServicePort) {
                 source: b"a\n b",
                 file: &file,
                 values: &[],
-                maximum: None
+                maximum: Err(GuardFailure::Undefined)
             }),
-            start == 3
+            if start == 3 {
+                Ok(())
+            } else {
+                Err(GuardFailure::Mismatch)
+            }
         );
     }
 }

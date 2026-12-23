@@ -19,6 +19,7 @@ use crate::connection::concepts::fillers::interface::FillersServicePort as Fille
 use crate::connection::concepts::fillers::interface::SyntaxRenderer;
 use crate::connection::concepts::fillers::interface::{NamedFills, SyntaxWriter};
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
+use crate::connection::concepts::fillers::types::SyntaxRendering;
 use crate::connection::concepts::fixed;
 use crate::connection::concepts::fixed::interface::FixedServicePort as _;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -404,17 +405,18 @@ macro_rules! no_fillers_except_token_link_group {
 
 impl<I: Instruments, D: Dictionaries> SyntaxRenderer<MockWalk<I, D>> for MockWalk<I, D> {
     type Callback = SyntaxWriter<Self>;
-    const RENDER: Option<SyntaxWriter<Self>> = Some(|worker, file, request, words| {
-        file.seen_renders.push(request.node);
-        match u32::from(request.node) {
-            0_u32 => Ok(RenderOutcome::Rendered(
-                worker.1.intern(words, TextBytes::from(&b"rendered"[..])),
-            )),
-            1_u32 => Ok(RenderOutcome::NotApplicable),
-            2_u32 => Ok(RenderOutcome::Unsupported(RenderReason::from(7_u8))),
-            _ => Err(WalkError::Library),
-        }
-    });
+    const RENDER: SyntaxRendering<SyntaxWriter<Self>> =
+        SyntaxRendering::Supported(|worker, file, request, words| {
+            file.seen_renders.push(request.node);
+            match u32::from(request.node) {
+                0_u32 => Ok(RenderOutcome::Rendered(
+                    worker.1.intern(words, TextBytes::from(&b"rendered"[..])),
+                )),
+                1_u32 => Ok(RenderOutcome::NotApplicable),
+                2_u32 => Ok(RenderOutcome::Unsupported(RenderReason::from(7_u8))),
+                _ => Err(WalkError::Library),
+            }
+        });
 }
 
 impl<I: Instruments, D: Dictionaries> Fillers for MockWalk<I, D> {

@@ -146,8 +146,8 @@ macro_rules! reads {
         }
 
         impl<Kit: $crate::connection::concepts::manifest::interface::ManifestServicePort> $crate::connection::concepts::manifest_item::interface::ManifestRoute<$relation, $derived, Kit> for $item {
-            const ROUTE: ::core::option::Option<$crate::connection::concepts::manifest::interface::ManifestReader<$relation,$derived,Kit>> =
-                ::core::option::Option::Some(<$item as $crate::connection::concepts::manifest_item::interface::ManifestItemServicePort<Kit>>::READER);
+            const ROUTE: $crate::connection::concepts::manifest::types::ManifestSelection<$crate::connection::concepts::manifest::interface::ManifestReader<$relation,$derived,Kit>> =
+                $crate::connection::concepts::manifest::types::ManifestSelection::Declared(<$item as $crate::connection::concepts::manifest_item::interface::ManifestItemServicePort<Kit>>::READER);
         }
     };
 }

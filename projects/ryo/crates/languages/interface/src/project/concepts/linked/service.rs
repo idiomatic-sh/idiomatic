@@ -8,6 +8,7 @@ use crate::author::types::{
 };
 use crate::connection::concepts::declared::types::WantedMatch;
 use crate::connection::concepts::manifest::interface::{ManifestReader, ManifestServicePort};
+use crate::connection::concepts::manifest::types::ManifestSelection;
 use crate::connection::concepts::manifest::types::{
     ManifestInput, PerFileSupport, ProjectRequest, Resolved, SupportAnswer,
 };
@@ -90,7 +91,7 @@ macro_rules! manifest_readings {
                     let supported=language.project.$module::<M>();
                     if let SupportAnswer::Reads(registered) = <&SupportAnswer<_>>::from(&supported) {
                         let item = <D::$variant as ManifestRoute<ryo_relations::catalog::schema::$variant,P::Derived,M>>::ROUTE;
-                        let ManifestReader::Declared { read, .. } = item.as_ref().unwrap_or(registered);
+                        let ManifestReader::Declared { read, .. } = match &item { ManifestSelection::Registered => registered, ManifestSelection::Declared(reader) => reader };
                         read(&language.manifests,input,symbols,(&mut *out).into());
                     }
                 }
@@ -151,7 +152,7 @@ where
     CatalogMembership: From<[R; 0]>,
     ProjectFileRows: Rows<R::Row>,
 {
-    const ROUTE: Option<ManifestReader<R, D, I>> = None;
+    const ROUTE: ManifestSelection<ManifestReader<R, D, I>> = ManifestSelection::Registered;
 }
 impl<
     P: ProjectUseCase,

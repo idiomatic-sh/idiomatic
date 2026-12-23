@@ -2,7 +2,7 @@
 use super::interface::{AuthorServicePort, FrozenVocabulary};
 use super::types::{
     ByteSlice, Bytes, EntryObservation, InvalidSequences, InvalidWidth, ObservedEntries, SourceRun,
-    SourceRuns, ValidatedSource,
+    SourceRuns, ValidatedSource, ValidationState,
 };
 use crate::author::concepts::symbol_table::types::SymbolText;
 use crate::author::schema::CheckedNames;
@@ -153,7 +153,7 @@ impl From<Vec<EntryObservation>> for ObservedEntries {
 
 impl<'a> From<ByteSlice<'a>> for ValidatedSource<'a> {
     fn from(input: ByteSlice<'a>) -> Self {
-        if let Some(source) = input.1 {
+        if let ValidationState::Validated(source) = input.1 {
             return Self {
                 bytes: source.bytes,
                 prefix: source.prefix,
@@ -193,7 +193,7 @@ impl<'a> From<ByteSlice<'a>> for ValidatedSource<'a> {
 
 impl<'a> From<&'a ValidatedSource<'a>> for ByteSlice<'a> {
     fn from(source: &'a ValidatedSource<'a>) -> Self {
-        Self(source.bytes, Some(source))
+        Self(source.bytes, ValidationState::Validated(source))
     }
 }
 
@@ -251,7 +251,7 @@ impl Iterator for InvalidSequences<'_> {
 impl<'a> From<&'a [u8]> for ByteSlice<'a> {
     #[inline]
     fn from(bytes: &'a [u8]) -> Self {
-        Self(bytes, None)
+        Self(bytes, ValidationState::Raw)
     }
 }
 

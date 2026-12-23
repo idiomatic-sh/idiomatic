@@ -60,9 +60,9 @@ pub(super) struct LiveProgram<'ast> {
     /// Original syntax and source allocated for this visit.
     pub(super) program: &'ast Program<'ast>,
     /// Synthetic `ESTree` nodes have no Oxc identity.
-    pub(super) native: Vec<Option<AstKind<'ast>>>,
+    pub(super) native: Vec<Production<'ast>>,
     /// Worker storage for the inverse mapping from semantic ID to writer position.
-    pub(super) positions: &'ast mut Vec<Option<Position>>,
+    pub(super) positions: &'ast mut Vec<NodeProjection>,
 }
 
 /// Parser allocations retained by one worker.
@@ -75,7 +75,7 @@ pub(crate) struct OxcBuffers {
     /// Consecutive ranges between child nodes in source order.
     pub(crate) owners: Vec<Ownership>,
     /// Numbered position of each visible Oxc semantic node.
-    pub(crate) positions: Vec<Option<Position>>,
+    pub(crate) positions: Vec<NodeProjection>,
     /// Token siblings already projected for each parent.
     pub(crate) token_counts: Vec<ChildOrdinal>,
 }
@@ -108,20 +108,18 @@ pub(super) struct Carrier<'a> {
     /// The carrier's extent.
     pub span: Span,
     /// How the source writes the pattern.
-    pub form: PatternForm,
-    /// How the source writes the flags.
-    pub flags: PatternFlags<'a>,
+    pub form: PatternForm<'a>,
 }
 
 /// How the source writes a pattern.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum PatternForm {
+pub(super) enum PatternForm<'a> {
     /// Between the slashes of a pattern literal, at this extent.
-    Literal(Span),
+    Literal(Span, Span),
     /// As a string literal, the first argument of a call of `RegExp` with resolved global/local origin.
-    Constructor(PatternOrigin),
+    Constructor(PatternOrigin, PatternFlags<'a>),
     /// Not at all: the first argument of a call of `RegExp` is no string, and the carrier is the string its second argument is.
-    Flags,
+    Flags(PatternFlags<'a>),
 }
 
 /// How far a carrier is read: a pattern the global constructor or a literal reads is written whole; any other is only checked.
@@ -136,12 +134,59 @@ pub(super) enum PatternReach {
 /// How the source writes the flags of a pattern.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum PatternFlags<'a> {
-    /// After the closing slash of a literal, at this extent.
-    Bare(Span),
     /// As a string literal at this extent, with decoded text borrowed from `FileColumns`.
     Quoted(Span, NameText<'a>),
     /// Not at all: the call takes no second argument.
     Absent,
     /// As an argument the source does not settle.
     Unknown,
+}
+
+/// Origin of a production in the grammar traversal.
+#[derive(Clone, Copy)]
+pub(super) enum Production<'a> {
+    /// A synthesized wrapper or identifier with no Oxc node.
+    Synthetic,
+    /// A source production with native identity.
+    Native(AstKind<'a>),
+}
+
+/// Projection of a semantic node into the emitted syntax.
+#[derive(Clone, Copy)]
+pub(crate) enum NodeProjection {
+    /// No syntax node was emitted.
+    Omitted,
+    /// Position in the file projection.
+    Written(Position),
+}
+/// A different semantic node with the same span can still satisfy a read.
+pub(super) enum FactMiss {
+    /// This property does not apply to the node.
+    Property,
+    /// No stable declaration or initializer exists.
+    Binding,
+    /// The expression is not a static string.
+    Dynamic,
+    /// No valid regular expression carrier exists.
+    Pattern,
+    /// The block has no requested fact.
+    Block,
+}
+
+/// A transparent parser wrapper emits no grammar event of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NodeMapping {
+    /// Only the children are observable.
+    Transparent,
+    /// Emit this grammar node.
+    Emit(Node),
+}
+
+/// Source coordinates for a pattern, flags or diagnostic.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum PatternLocation {
+    /// The source spells this part.
+    Written(Span),
+    /// No source range is available.
+    Unwritten,
 }

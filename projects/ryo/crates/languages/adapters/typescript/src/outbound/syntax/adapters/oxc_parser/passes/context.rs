@@ -1,8 +1,9 @@
 //! Answer deduplicated file-relative reads after the last grammar event.
 use super::super::constants as words;
 
-use super::flow;
-use super::{LiteralReader, NativeReader, PatternInput, Visitors};
+use super::super::types::FactMiss;
+use super::flow::{self, GraphDemand};
+use super::{LiteralReader, NativeReader, PatternBody, PatternCarrier, PatternInput, Visitors};
 
 use super::flow::GraphServicePort as _;
 use super::pattern_facts::PatternFactsServicePort as _;
@@ -21,8 +22,9 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     CommentDemand, FactRequest, FactValue, FileFacts, RawComment, SyntaxItem, SyntaxItemKey,
     SyntaxValue,
 };
+use ryo_language::walk::concepts::syntax_stream::schema::{DiagnosticDemand, FileAnalysis};
 use ryo_language::{ByteSpan, Count, Flag, Instruments, SyntaxProperty as Property};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Only requests surviving the engine guards reach this pass.
 pub(in super::super) trait ContextServicePort {
@@ -65,12 +67,12 @@ impl<I: Instruments, V, H> ContextServicePort for NativeReader<'_, '_, I, V, H> 
                 },
             );
         }
-        if facts.requests.is_empty() && !facts.diagnose {
+        if facts.requests.is_empty() && facts.diagnose == DiagnosticDemand::FactsOnly {
             return Ok(());
         }
 
         let reads = facts.requests.as_mut_slice();
-        let mut bindings = facts.diagnose;
+        let mut bindings = facts.diagnose == DiagnosticDemand::Include;
         let mut cfg = false;
         let mut reach = false;
         for read in reads.iter() {
@@ -132,13 +134,23 @@ impl<I: Instruments, V, H> ContextServicePort for NativeReader<'_, '_, I, V, H> 
                 return Ok(());
             }
         }
+        facts.analysis = if cfg {
+            FileAnalysis::ControlFlow
+        } else {
+            FileAnalysis::Semantic
+        };
         self.resolve_graph(
             facts.diagnose,
             &mut facts.diagnostics,
             &mut facts.flow,
             reads,
-            cfg,
-            reach,
+            if reach {
+                GraphDemand::Reachability
+            } else if cfg {
+                GraphDemand::ControlFlow
+            } else {
+                GraphDemand::Bindings
+            },
         )
     }
 }
@@ -190,20 +202,18 @@ fn binding_span(semantic: &Semantic<'_>, node: &AstNode<'_>) -> Span {
     span
 }
 
-/// Consume the ordered slice in one linear pass. Oxc visits outer nodes
-/// before equal-start children and can revisit a span through transparent
-/// wrappers. Index only requested spans, never the parser's nodes.
-fn groups(reads: &mut [FactRequest]) -> HashMap<ByteSpan, &mut [FactRequest]> {
-    reads
-        .chunk_by_mut(|left, right| left.span == right.span)
-        .filter_map(|group| Some((group.first()?.span, group)))
-        .collect()
+/// Native nodes can revisit a span in any order. Borrow its contiguous run
+/// directly from the engine's (span, property) ordering.
+fn span_group_mut(reads: &mut [FactRequest], span: ByteSpan) -> &mut [FactRequest] {
+    let first = reads.partition_point(|read| read.span < span);
+    let (_, tail) = reads.split_at_mut(first);
+    let length = tail.partition_point(|read| read.span == span);
+    tail.split_at_mut(length).0
 }
 
 impl<I: Instruments, V, H> NativeReader<'_, '_, I, V, H> {
     /// Resolve literal requests without allocating a symbol or scope table.
     fn literals(&self, reads: &mut [FactRequest]) {
-        let mut spans = groups(reads);
         let program = &self.parsed.program;
         let source = program.source_text;
         let mut collect = |kind: AstKind<'_>| {
@@ -220,12 +230,13 @@ impl<I: Instruments, V, H> NativeReader<'_, '_, I, V, H> {
                 return;
             }
             let span = kind.span();
-            let Some(group) = spans.get_mut(&bytes(span)) else {
+            let group = span_group_mut(reads, bytes(span));
+            if group.is_empty() {
                 return;
-            };
+            }
 
             if matches!(kind, AstKind::RegExpLiteral(_))
-                && let Some(input) = literal(source, span)
+                && let Ok(input) = literal(source, span)
             {
                 self.instruments.measure_leaf(
                     concat!(module_path!(), stringify!(.), stringify!(pattern)).into(),
@@ -241,7 +252,7 @@ impl<I: Instruments, V, H> NativeReader<'_, '_, I, V, H> {
                     } else if read.property == Property::StringEscaped {
                         decoded(kind).map(|_| number(span.source_text(source).contains('\\')))
                     } else {
-                        None
+                        Err(FactMiss::Property)
                     };
                     read.value = FactValue::Ready(value.unwrap_or(SyntaxValue::Absent));
                 }
@@ -258,10 +269,10 @@ impl<I: Instruments, V, H> NativeReader<'_, '_, I, V, H> {
     ) -> Vec<Count> {
         let mut entries = Vec::new();
         let mut counts = AccessCounts::default();
-        let mut spans = groups(reads);
         for node in semantic.nodes().iter() {
             let span = bytes(binding_span(semantic, node));
-            if let Some(group) = spans.get_mut(&span) {
+            let group = span_group_mut(reads, span);
+            if !group.is_empty() {
                 if group.iter().any(|read| {
                     matches!(read.value, FactValue::Pending)
                         && matches!(
@@ -274,8 +285,8 @@ impl<I: Instruments, V, H> NativeReader<'_, '_, I, V, H> {
                                 | Property::PatternClass
                                 | Property::PatternSequence
                         )
-                }) && let Some(BindingDestination { kind, .. }) = target(semantic, node.kind())
-                    && let Some(carrier) = carrier(semantic, kind)
+                }) && let Ok(BindingDestination { kind, .. }) = target(semantic, node.kind())
+                    && let Ok(carrier) = carrier(semantic, kind)
                 {
                     self.instruments.measure_leaf(
                         concat!(module_path!(), stringify!(.), stringify!(pattern)).into(),
@@ -286,8 +297,7 @@ impl<I: Instruments, V, H> NativeReader<'_, '_, I, V, H> {
                 }
                 for read in group.iter_mut() {
                     if matches!(read.value, FactValue::Pending)
-                        && let Some(value) =
-                            answer(semantic, node, read.property, live, &mut counts)
+                        && let Ok(value) = answer(semantic, node, read.property, live, &mut counts)
                     {
                         if read.property == Property::FlowPath {
                             entries.push(semantic.nodes().cfg_id(node.id()).index().into());
@@ -312,7 +322,7 @@ fn answer(
     property: Property,
     live: &[Flag],
     counts: &mut AccessCounts,
-) -> Option<SyntaxValue> {
+) -> Result<SyntaxValue, FactMiss> {
     if matches!(
         property,
         Property::BindingDepth
@@ -322,7 +332,9 @@ fn answer(
     ) {
         let BindingDestination { kind, depth } = target(semantic, node.kind())?;
         if property == Property::BindingDepth {
-            return matches!(node.kind(), AstKind::IdentifierReference(_)).then(|| number(depth));
+            return matches!(node.kind(), AstKind::IdentifierReference(_))
+                .then(|| number(depth))
+                .ok_or(FactMiss::Property);
         }
         if property == Property::StringDecoded {
             return decoded(kind).map(text);
@@ -339,7 +351,7 @@ fn answer(
         return destination(kind, depth);
     }
     if property == Property::ScopeId {
-        return Some(number(node.scope_id().raw().get()));
+        return Ok(number(node.scope_id().raw().get()));
     }
     if matches!(
         property,
@@ -356,12 +368,12 @@ fn binding(
     node: &AstNode<'_>,
     property: Property,
     counts: &mut AccessCounts,
-) -> Option<SyntaxValue> {
+) -> Result<SyntaxValue, FactMiss> {
     let scopes = semantic.scoping();
     let (symbol, access) = if let AstKind::IdentifierReference(id) = node.kind() {
-        let reference = scopes.get_reference(id.reference_id.get()?);
+        let reference = scopes.get_reference(id.reference_id.get().ok_or(FactMiss::Binding)?);
         if property == Property::BindingState && reference.symbol_id().is_none() {
-            return Some(SyntaxValue::BindingState(
+            return Ok(SyntaxValue::BindingState(
                 if bindings::BUILTINS.contains(&id.name.as_str()) {
                     BindingState::Builtin
                 } else {
@@ -379,13 +391,13 @@ fn binding(
     } else if let AstKind::BindingIdentifier(id) = node.kind() {
         (id.symbol_id.get(), BindingAccess::Declaration)
     } else {
-        return None;
+        return Err(FactMiss::Binding);
     };
     if property == Property::BindingAccess {
-        return Some(SyntaxValue::BindingAccess(access));
+        return Ok(SyntaxValue::BindingAccess(access));
     }
-    let symbol = symbol?;
-    Some(match (property, scopes.symbol_flags(symbol)) {
+    let symbol = symbol.ok_or(FactMiss::Binding)?;
+    Ok(match (property, scopes.symbol_flags(symbol)) {
         (Property::BindingDeclaration, _) => {
             let primary = scopes.symbol_span(symbol);
             let declarations = std::iter::once(primary).chain(
@@ -455,7 +467,7 @@ fn binding(
                 .map(|reference| i64::from(reference.is_write()))
                 .sum()
         })),
-        _ => return None,
+        _ => return Err(FactMiss::Binding),
     })
 }
 
@@ -469,53 +481,63 @@ struct BindingDestination<'a> {
 }
 
 /// Resolve a stable initializer chain.
-fn target<'a>(semantic: &Semantic<'a>, mut kind: AstKind<'a>) -> Option<BindingDestination<'a>> {
+fn target<'a>(
+    semantic: &Semantic<'a>,
+    mut kind: AstKind<'a>,
+) -> Result<BindingDestination<'a>, FactMiss> {
     let scopes = semantic.scoping();
     let mut seen = BTreeSet::new();
     let mut depth = 0;
     while let AstKind::IdentifierReference(id) = kind {
-        let Some(symbol) = scopes.get_reference(id.reference_id.get()?).symbol_id() else {
+        let Some(symbol) = scopes
+            .get_reference(id.reference_id.get().ok_or(FactMiss::Binding)?)
+            .symbol_id()
+        else {
             break;
         };
         if !seen.insert(symbol)
             || !scopes.symbol_redeclarations(symbol).is_empty()
             || scopes.symbol_is_mutated(symbol)
         {
-            return None;
+            return Err(FactMiss::Binding);
         }
         let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind() else {
-            return None;
+            return Err(FactMiss::Binding);
         };
         if !matches!(decl.id, BindingPattern::BindingIdentifier(_)) {
-            return None;
+            return Err(FactMiss::Binding);
         }
-        let init = decl.init.as_ref()?;
+        let init = decl.init.as_ref().ok_or(FactMiss::Binding)?;
         if decl.span.end != init.span().end {
-            return None;
+            return Err(FactMiss::Binding);
         }
         kind = AstKind::from_expression(init);
         depth += 1;
     }
-    Some(BindingDestination { kind, depth })
+    Ok(BindingDestination { kind, depth })
 }
 
 /// Static string content after language escape processing.
-fn decoded(kind: AstKind<'_>) -> Option<&Spelling> {
+fn decoded(kind: AstKind<'_>) -> Result<&Spelling, FactMiss> {
     if let AstKind::StringLiteral(it) = kind {
-        return Some(it.value.as_str());
+        return Ok(it.value.as_str());
     }
     let AstKind::TemplateLiteral(it) = kind else {
-        return None;
+        return Err(FactMiss::Dynamic);
     };
     if !it.is_no_substitution_template() {
-        return None;
+        return Err(FactMiss::Dynamic);
     }
-    let cooked = it.quasis.first()?.value.cooked.as_ref()?;
-    Some(cooked.as_str())
+    let cooked = it
+        .quasis
+        .first()
+        .and_then(|quasi| quasi.value.cooked.as_ref())
+        .ok_or(FactMiss::Dynamic)?;
+    Ok(cooked.as_str())
 }
 
 /// Identify native carriers before allocating any parser storage.
-fn carrier<'a>(semantic: &Semantic<'a>, kind: AstKind<'a>) -> Option<PatternInput<'a>> {
+fn carrier<'a>(semantic: &Semantic<'a>, kind: AstKind<'a>) -> Result<PatternInput<'a>, FactMiss> {
     let source = semantic.source_text();
     if let AstKind::RegExpLiteral(it) = kind {
         return literal(source, it.span);
@@ -525,35 +547,43 @@ fn carrier<'a>(semantic: &Semantic<'a>, kind: AstKind<'a>) -> Option<PatternInpu
     } else if let AstKind::NewExpression(it) = kind {
         (&it.callee, &it.arguments)
     } else {
-        return None;
+        return Err(FactMiss::Pattern);
     };
     if !matches!(callee,Expression::Identifier(id) if id.name==REGEXP_CONSTRUCTOR)
         && !callee.as_member_expression().is_some_and(|member|member.static_property_name()==Some(REGEXP_CONSTRUCTOR)&&matches!(member.object(),Expression::Identifier(id) if matches!(id.name.as_str(),words::GLOBAL_THIS|words::GLOBAL|words::WINDOW))) {
-        return None;
+        return Err(FactMiss::Pattern);
     }
     let resolve = |arg: &'a Argument<'a>| {
-        target(semantic, AstKind::from_expression(arg.as_expression()?))
-            .map(|destination| destination.kind)
+        target(
+            semantic,
+            AstKind::from_expression(arg.as_expression().ok_or(FactMiss::Pattern)?),
+        )
+        .map(|destination| destination.kind)
     };
-    let body = args
-        .first()
-        .and_then(resolve)
-        .filter(|it| decoded(*it).is_some());
+    let body = args.first().and_then(|arg| match resolve(arg) {
+        Ok(it) if decoded(it).is_ok() => Some(it),
+        _ => None,
+    });
     let flags = if let Some(arg) = args.get(1) {
         Some(resolve(arg)?)
     } else {
         None
     };
-    Some(PatternInput {
+    Ok(PatternInput {
         body: body.map_or(words::EMPTY_PATTERN, |it| it.span().source_text(source)),
         flags: if let Some(it) = flags {
             decoded(it)?
         } else {
             EMPTY
         },
-        quoted: flags.map(|it| it.span().source_text(source)),
-        constructor: true,
-        known: body.is_some() || args.is_empty(),
+        carrier: flags.map_or(PatternCarrier::Constructor, |it| {
+            PatternCarrier::WithFlags(it.span().source_text(source))
+        }),
+        body_kind: if body.is_some() || args.is_empty() {
+            PatternBody::Static
+        } else {
+            PatternBody::Dynamic
+        },
         options: Options {
             pattern_span_offset: body.map_or(0, |it| it.span().start),
             flags_span_offset: flags.map_or(0, |it| it.span().start),
@@ -562,46 +592,47 @@ fn carrier<'a>(semantic: &Semantic<'a>, kind: AstKind<'a>) -> Option<PatternInpu
 }
 
 /// Expose initializer coordinates separately from alias depth and cooked text.
-fn destination(kind: AstKind<'_>, depth: Magnitude) -> Option<SyntaxValue> {
+fn destination(kind: AstKind<'_>, depth: Magnitude) -> Result<SyntaxValue, FactMiss> {
     if depth == 0 {
-        return None;
+        return Err(FactMiss::Binding);
     }
     if let AstKind::IdentifierReference(id) = kind {
-        return Some(text(id.name.as_str()));
+        return Ok(text(id.name.as_str()));
     }
     if let AstKind::NewExpression(call) = kind {
         let Expression::Identifier(name) = &call.callee else {
-            return None;
+            return Err(FactMiss::Binding);
         };
-        return Some(SyntaxValue::Text(format!("new {}", name.name)));
+        return Ok(SyntaxValue::Text(format!("new {}", name.name)));
     }
     let key = if matches!(kind, AstKind::StringLiteral(_)) {
         words::STRING_TARGET
     } else if matches!(kind, AstKind::TemplateLiteral(_)) {
         words::TEMPLATE_TARGET
     } else {
-        return None;
+        return Err(FactMiss::Binding);
     };
-    Some(SyntaxValue::Items(Box::new([SyntaxItem {
+    Ok(SyntaxValue::Items(Box::new([SyntaxItem {
         span: bytes(kind.span()),
         key: SyntaxItemKey::Text(key.into()),
     }])))
 }
 /// Borrow the body and flags of a regex literal.
-fn literal(source: &Spelling, span: Span) -> Option<PatternInput<'_>> {
+fn literal(source: &Spelling, span: Span) -> Result<PatternInput<'_>, FactMiss> {
     let (body, flags) = span
         .source_text(source)
-        .strip_prefix('/')?
-        .rsplit_once('/')?;
+        .strip_prefix('/')
+        .ok_or(FactMiss::Pattern)?
+        .rsplit_once('/')
+        .ok_or(FactMiss::Pattern)?;
     let Ok(size) = u32::try_from(flags.len()) else {
-        return None;
+        return Err(FactMiss::Pattern);
     };
-    Some(PatternInput {
+    Ok(PatternInput {
         body,
         flags,
-        quoted: None,
-        constructor: false,
-        known: true,
+        carrier: PatternCarrier::Literal,
+        body_kind: PatternBody::Static,
         options: Options {
             pattern_span_offset: span.start + 1,
             flags_span_offset: span.end - size,

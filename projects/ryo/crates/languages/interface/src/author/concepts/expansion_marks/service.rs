@@ -1,6 +1,7 @@
 //! Services implementing `ExpansionMarks` and test-only embedded traversal helpers.
 use super::interface::ExpansionMarksServicePort;
 use crate::author::concepts::element_reads::interface::ElementReadsServicePort;
+use crate::author::concepts::element_reads::types::ExpansionBoundary;
 
 use crate::author::concepts::element_reads::types::{OpenElement, TableBuilder, TableWriting};
 use instrumentation::{Instruments, PointName};
@@ -41,7 +42,9 @@ where
             stringify!(ExpansionMarksService.adopt)
         )));
         let at = self.reads.end_of(elements);
-        let _first: &mut Position = elements.0.engine.expanded_from.get_or_insert(at);
+        if elements.0.engine.expanded_from == ExpansionBoundary::Native {
+            elements.0.engine.expanded_from = ExpansionBoundary::Adopted(at);
+        }
         let next = self.reads.children(elements, host).count();
         elements.0.engine.open.push(OpenElement {
             position: host,
@@ -76,11 +79,10 @@ where
         let elements = &mut *engine.elements;
         let _popped: Option<OpenElement> = elements.0.engine.open.pop();
         let end = u32::from(self.reads.end_of(elements));
-        let added_u32 = elements
-            .0
-            .engine
-            .expanded_from
-            .map_or(0_u32, |from| end.saturating_sub(u32::from(from)));
+        let added_u32 = match elements.0.engine.expanded_from {
+            ExpansionBoundary::Native => 0_u32,
+            ExpansionBoundary::Adopted(from) => end.saturating_sub(u32::from(from)),
+        };
         let added = Count::from(usize::try_from(added_u32).unwrap_or(usize::MAX));
         let inner = &mut elements.0;
         inner.kind.added = added;

@@ -46,6 +46,7 @@ use ryo_language::author::types::ToolMessage;
 use ryo_language::connection::concepts::manifest::interface::ManifestReader;
 use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestSelection;
 use ryo_language::connection::concepts::manifest::types::ProjectRequest;
 use ryo_language::connection::concepts::manifest::types::Refused;
 use ryo_language::connection::concepts::manifest::types::Resolved;
@@ -60,13 +61,22 @@ use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::project::concepts::provider::types::NoPerFileReader as NoPerFileProject;
 use std::marker::PhantomData;
 
+/// The last component of a project manifest path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ManifestBasename<'a> {
+    /// A filename that a reader can claim.
+    Named(NameText<'a>),
+    /// An empty path or a trailing separator has no filename.
+    Missing,
+}
+
 /// A single bound reader contributes facts only for the basenames it claims.
 trait ReadMatchingServicePort: ManifestReadingOutboundPort {
     /// Runs one manifest reader over `manifest` when its basename matches, recording facts or a deduplicated refusal.
     fn read_matching(
         &self,
         candidates: &[FilePath],
-        file_name: Option<NameText<'_>>,
+        file_name: ManifestBasename<'_>,
         manifest: &ManifestFile,
         facts: &mut Vec<Fact>,
         refused: &mut Vec<Refused>,
@@ -80,15 +90,18 @@ where
     fn read_matching(
         &self,
         candidates: &[FilePath],
-        file_name: Option<NameText<'_>>,
+        file_name: ManifestBasename<'_>,
         manifest: &ManifestFile,
         facts: &mut Vec<Fact>,
         refused: &mut Vec<Refused>,
     ) {
+        let ManifestBasename::Named(file_name) = file_name else {
+            return;
+        };
         if !self
             .claims()
             .iter()
-            .any(|name| Some(<&str>::from(*name)) == file_name.map(<&str>::from))
+            .any(|name| <&str>::from(*name) == <&str>::from(file_name))
         {
             return;
         }
@@ -189,12 +202,10 @@ where
             .collect();
         let mut facts = Vec::new();
         for manifest in request.manifests {
-            let file_name = manifest
-                .path
-                .as_ref()
-                .rsplit(SEPARATOR)
-                .next()
-                .map(NameText::from);
+            let file_name = match manifest.path.as_ref().rsplit(SEPARATOR).next() {
+                Some(name) if !name.is_empty() => ManifestBasename::Named(name.into()),
+                _ => ManifestBasename::Missing,
+            };
             self.ports.npm.read_matching(
                 &candidates,
                 file_name,
@@ -327,7 +338,7 @@ where
     CatalogMembership: From<[R; 0]>,
     ProjectFileRows: RowsServicePort<R::Row>,
 {
-    const ROUTE: Option<ManifestReader<R, D, I>> = None;
+    const ROUTE: ManifestSelection<ManifestReader<R, D, I>> = ManifestSelection::Registered;
 }
 
 impl<P, I: ManifestServicePort> ManifestPlan<P, I> for TypeScriptManifests

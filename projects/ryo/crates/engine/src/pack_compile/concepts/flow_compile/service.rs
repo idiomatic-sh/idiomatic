@@ -2,9 +2,10 @@
 use super::interface::FlowCompileServicePort;
 use crate::pack_compile::constants as words;
 use crate::pack_compile::schema::{
-    AnchorProgram, BindingPair, CandidateFlow, CatalogRead, CommentGrammar, Continuation,
-    ContinuationId, DispatchWord, Guard, ReductionStart, Retention, Route, ScheduleError,
-    SpellingBucket, TagSwitch,
+    AnchorProgram, BindingPair, CandidateFlow, CatalogRead, ChildPath, CommentGrammar,
+    CommentSyntax, Continuation, ContinuationId, DispatchWord, Forwarding, Guard, GuardPattern,
+    LiteralOrigin, PublicationPolicy, ReductionStart, Retention, Route, RouteOwner, RowExpansion,
+    ScheduleError, SourceFilter, SpellingBucket, StartMode, TagSwitch, WindowGrouping,
 };
 use instrumentation::Instruments;
 use regex::bytes::Regex;
@@ -12,16 +13,16 @@ use regex_syntax::{
     ParserBuilder,
     hir::{Hir, HirKind, literal::Extractor},
 };
+use ryo_language::walk::concepts::syntax_visit::schema::SyntaxDemand;
 use ryo_language::{Count, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     Comparison, EmissionPolicy, MatchClause, MatchProperty, MatchValue, Navigation, Seal, Series,
-    StructuralMatch, StructuralTest, Wrapper,
+    StructuralMatch, StructuralTest,
 };
 
 /// Output rule ordinal.
 type RuleIndex = usize;
-/// Required on every successful path.
-type Required = bool;
+
 /// A pack-defined expression.
 type Pattern = str;
 /// Compile the demand of each emission arm.
@@ -60,12 +61,12 @@ impl<I: Instruments> FlowCompileServicePort for FlowCompileService<I> {
                 let MatchValue::Bytes(pattern_text) = &condition.right else {
                     return Err(ScheduleError::InvalidExpression);
                 };
-                Some(
+                GuardPattern::Regex(
                     Regex::new(pattern_text.as_ref())
                         .map_err(|_error| ScheduleError::InvalidExpression)?,
                 )
             } else {
-                None
+                GuardPattern::Scalar
             };
             let mut reads = Vec::new();
             demands(&condition.left, &mut reads);
@@ -79,19 +80,20 @@ impl<I: Instruments> FlowCompileServicePort for FlowCompileService<I> {
         let projected: Vec<_> = conditions
             .iter()
             .flat_map(|guard| &guard.reads)
-            .filter(|read| expands(read))
+            .filter(|read| RowExpansion::from(*read) == RowExpansion::Collection)
             .map(|read| read.slot)
             .collect();
         let collection = !projected.is_empty();
-        let aggregate = conditions.iter().any(|guard| {
-            matches!(
-                guard.condition.left,
-                MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::SameSet(..)
-            )
+        let aggregate = WindowGrouping::from(conditions.as_slice());
+        conditions.sort_by_key(|guard| {
+            !guard
+                .reads
+                .iter()
+                .any(|read| RowExpansion::from(read) == RowExpansion::Collection)
         });
-        conditions.sort_by_key(|guard| !guard.reads.iter().any(expands));
         let (early, conditions): (Vec<_>, Vec<_>) = conditions.into_iter().partition(|guard| {
-            early(&guard.condition.left, &projected) && early(&guard.condition.right, &projected)
+            early(&guard.condition.left, &projected).is_ok()
+                && early(&guard.condition.right, &projected).is_ok()
         });
         let (file, early) = early.into_iter().partition(|guard| {
             matches!(
@@ -102,7 +104,8 @@ impl<I: Instruments> FlowCompileServicePort for FlowCompileService<I> {
         let same_binding = binding_pairs(&conditions, &projected);
         let mut contextual = Vec::new();
         for read in conditions.iter().flat_map(|guard| &guard.reads) {
-            if (requires_context(read.property) || self.contextual.contains(&read.property))
+            if (requires_context(read.property) == SyntaxDemand::Resolve
+                || self.contextual.contains(&read.property))
                 && !contextual.contains(read)
             {
                 if !self.contextual.contains(&read.property) {
@@ -111,16 +114,17 @@ impl<I: Instruments> FlowCompileServicePort for FlowCompileService<I> {
                 contextual.push(*read);
             }
         }
-        let comment = if let EmissionPolicy::Comments {
-            rule: name,
-            directive,
-            entry,
-        } = &plan.suppression
-        {
-            install_comments(program, directive.as_ref(), entry.as_ref())?;
-            Some(name.as_ref().into())
-        } else {
-            None
+        let suppression = match &plan.suppression {
+            EmissionPolicy::Comments {
+                rule: name,
+                directive,
+                entry,
+            } => {
+                install_comments(program, directive.as_ref(), entry.as_ref())?;
+                PublicationPolicy::Comments(name.as_ref().into())
+            }
+            EmissionPolicy::Unconditional => PublicationPolicy::Unconditional,
+            EmissionPolicy::Suppress(request) => PublicationPolicy::Suppress(request.clone()),
         };
         let clauses = requirements(plan, &mut program.literals)?;
         program.flows.push(CandidateFlow {
@@ -128,40 +132,24 @@ impl<I: Instruments> FlowCompileServicePort for FlowCompileService<I> {
             same_binding,
             file,
             contextual,
-            comment,
+            suppression,
             early,
-            collection,
+            collection: if collection {
+                RowExpansion::Collection
+            } else {
+                RowExpansion::Single
+            },
             aggregate,
             rule,
             extent: plan.extent,
             conditions,
-            suppression: match &plan.suppression {
-                EmissionPolicy::Unconditional | EmissionPolicy::Comments { .. } => None,
-                EmissionPolicy::Suppress(request) => Some(request.clone()),
-            },
         });
         Ok(())
     }
 }
 
-/// A collection replaces its owner with a sequence of projected coordinates.
-fn expands(read: &CatalogRead) -> Required {
-    matches!(
-        read.property,
-        SyntaxProperty::FlowPath
-            | SyntaxProperty::BindingTarget
-            | SyntaxProperty::DecorationItem
-            | SyntaxProperty::PatternCharacter
-            | SyntaxProperty::PatternReference
-            | SyntaxProperty::PatternIssue
-            | SyntaxProperty::PatternSequence
-            | SyntaxProperty::BindingDeclaration
-            | SyntaxProperty::PatternClass
-    )
-}
-
 /// Expansion rewrites only the participating slots, preserving their field positions.
-fn early(value: &MatchValue, collection: &[Count]) -> Required {
+fn early(value: &MatchValue, collection: &[Count]) -> Result<(), SyntaxDemand> {
     match value {
         MatchValue::Read(_, MatchProperty::File | MatchProperty::FieldIndex)
         | MatchValue::Bytes(_)
@@ -176,16 +164,21 @@ fn early(value: &MatchValue, collection: &[Count]) -> Required {
             !collection.contains(left) && !collection.contains(right)
         }
         MatchValue::StripPrefix(input, _) | MatchValue::StripSuffix(input, _) => {
-            early(input, collection)
+            return early(input, collection);
         }
         MatchValue::BitLength(left, right)
         | MatchValue::Add(left, right)
-        | MatchValue::Subtract(left, right) => early(left, collection) && early(right, collection),
+        | MatchValue::Subtract(left, right) => {
+            early(left, collection)?;
+            return early(right, collection);
+        }
     }
+    .then_some(())
+    .ok_or(SyntaxDemand::Resolve)
 }
 
 /// Keep the division between spelling and parse-dependent facts exhaustive.
-fn requires_context(property: SyntaxProperty) -> Required {
+fn requires_context(property: SyntaxProperty) -> SyntaxDemand {
     match property {
         SyntaxProperty::BindingId
         | SyntaxProperty::BindingKind
@@ -207,7 +200,7 @@ fn requires_context(property: SyntaxProperty) -> Required {
         | SyntaxProperty::PatternSequence
         | SyntaxProperty::FlowPath
         | SyntaxProperty::BindingDeclaration
-        | SyntaxProperty::PatternClass => true,
+        | SyntaxProperty::PatternClass => SyntaxDemand::Resolve,
         SyntaxProperty::ExpressionKey
         | SyntaxProperty::ExpressionPure
         | SyntaxProperty::NumericRadix
@@ -230,25 +223,27 @@ fn requires_context(property: SyntaxProperty) -> Required {
         | SyntaxProperty::StringEscaped
         | SyntaxProperty::DecorationTarget
         | SyntaxProperty::DecorationArguments
-        | SyntaxProperty::DecorationItem => false,
+        | SyntaxProperty::DecorationItem => SyntaxDemand::Skip,
     }
 }
 
 /// A concatenation must visit every part. A choice may take any one branch.
-fn guarantees(hir: &Hir, names: &[&Pattern]) -> Required {
+fn guarantees(hir: &Hir, names: &[&Pattern]) -> Result<(), ScheduleError> {
     match hir.kind() {
         HirKind::Capture(group) => {
             group
                 .name
                 .as_deref()
                 .is_some_and(|name| names.contains(&name))
-                || guarantees(&group.sub, names)
+                || guarantees(&group.sub, names).is_ok()
         }
-        HirKind::Repetition(repeat) => repeat.min > 0 && guarantees(&repeat.sub, names),
-        HirKind::Concat(parts) => parts.iter().any(|part| guarantees(part, names)),
-        HirKind::Alternation(parts) => parts.iter().all(|part| guarantees(part, names)),
+        HirKind::Repetition(repeat) => repeat.min > 0 && guarantees(&repeat.sub, names).is_ok(),
+        HirKind::Concat(parts) => parts.iter().any(|part| guarantees(part, names).is_ok()),
+        HirKind::Alternation(parts) => parts.iter().all(|part| guarantees(part, names).is_ok()),
         HirKind::Empty | HirKind::Literal(_) | HirKind::Class(_) | HirKind::Look(_) => false,
     }
+    .then_some(())
+    .ok_or(ScheduleError::InvalidExpression)
 }
 
 /// Use the execution grammar for both directive validation and literal extraction.
@@ -262,9 +257,8 @@ fn parse_pattern(pattern: &Pattern) -> Result<Hir, ScheduleError> {
 
 /// Check the same byte mode used to execute the expression.
 fn required_capture(pattern: &Pattern, names: &[&Pattern]) -> Result<Regex, ScheduleError> {
-    if !guarantees(&parse_pattern(pattern)?, names) {
-        return Err(ScheduleError::InvalidExpression);
-    }
+    guarantees(&parse_pattern(pattern)?, names)
+        .map_err(|_error| ScheduleError::InvalidExpression)?;
     Regex::new(pattern).map_err(|_error| ScheduleError::InvalidExpression)
 }
 
@@ -274,12 +268,12 @@ fn install_comments(
     directive: &Pattern,
     entry: &Pattern,
 ) -> Result<(), ScheduleError> {
-    if let Some(grammar) = &program.comments {
+    if let CommentSyntax::Parse(grammar) = &program.comments {
         if grammar.directive.as_str() != directive || grammar.entry.as_str() != entry {
             return Err(ScheduleError::ConflictingTests);
         }
     } else {
-        program.comments = Some(CommentGrammar {
+        program.comments = CommentSyntax::Parse(CommentGrammar {
             directive: required_capture(
                 directive,
                 &[words::SAME, words::NEXT, words::DISABLE, words::ENABLE],
@@ -392,13 +386,15 @@ fn regex_requirements(hir: &Hir, words: &mut Vec<Vec<Octet>>, clauses: &mut Vec<
 /// zero-count edge contributes no requirements, including from its subtree.
 fn necessary(
     shape: &StructuralMatch,
-    local: Required,
+    origin: LiteralOrigin,
     words: &mut Vec<Vec<Octet>>,
     clauses: &mut Vec<Vec<RuleIndex>>,
 ) -> Result<(), ScheduleError> {
     for test in &shape.tests {
         match test {
-            StructuralTest::Source(text) if text.as_ref().len() >= 2 && !local => {
+            StructuralTest::Source(text)
+                if text.as_ref().len() >= 2 && origin == LiteralOrigin::Nested =>
+            {
                 clauses.push(vec![literal(words, text.as_ref().as_bytes())]);
             }
             StructuralTest::Matches(pattern) | StructuralTest::Capture(pattern) => {
@@ -413,7 +409,7 @@ fn necessary(
     }
     for edge in &shape.edges {
         if !matches!(edge.seal, Seal::Absent | Seal::Count(Count(0))) {
-            necessary(&edge.target, false, words, clauses)?;
+            necessary(&edge.target, LiteralOrigin::Nested, words, clauses)?;
         }
     }
     Ok(())
@@ -427,7 +423,16 @@ fn requirements(
     words: &mut Vec<Vec<Octet>>,
 ) -> Result<Vec<Vec<RuleIndex>>, ScheduleError> {
     let mut clauses = Vec::new();
-    necessary(&plan.root, plan.root.edges.is_empty(), words, &mut clauses)?;
+    necessary(
+        &plan.root,
+        if plan.root.edges.is_empty() {
+            LiteralOrigin::Local
+        } else {
+            LiteralOrigin::Nested
+        },
+        words,
+        &mut clauses,
+    )?;
     for test in &plan.conditions {
         if test.comparison == Comparison::Equal
             && let (MatchValue::Read(_, MatchProperty::Text), MatchValue::Bytes(text))
@@ -475,7 +480,8 @@ fn schedule_children(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
 fn index_children(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
     let size = program.enter.0.len();
     for (id, state) in program.code.iter().enumerate() {
-        let triggered = deferrable(program, state, id);
+        let triggered =
+            ReductionStart::from((&*program, state, ContinuationId(id))) == ReductionStart::Child;
         for &parent in &state.kinds {
             let index = usize::try_from(parent).map_err(|_e| ScheduleError::InvalidPath)?;
             let branch = program
@@ -486,7 +492,7 @@ fn index_children(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
             branch.minimum_history = branch.minimum_history.min(state.history.retained);
             branch.triggers |= state.children;
             let local = state.edges.is_empty() && state.children == 0;
-            let moved = (local || triggered) && remove_entry(branch, ContinuationId(id));
+            let moved = (local || triggered) && remove_entry(branch, ContinuationId(id)).is_ok();
             let lazy = moved && triggered;
             if lazy {
                 program.demand_limit = program.demand_limit.max(index + 1);
@@ -494,11 +500,11 @@ fn index_children(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
             }
             if moved
                 && !lazy
-                && (state.independent
+                && (state.independent == StartMode::Independent
                     || state.retention != Retention::Terminal
                     || !state.emit.is_empty())
             {
-                if let Some(word) = &state.source {
+                if let SourceFilter::Exact(word) = &state.source {
                     branch.lengths |= 1 << (word.len() % 64);
                     branch
                         .spelling
@@ -518,18 +524,18 @@ fn index_children(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
                     *words.last_mut().ok_or(ScheduleError::InvalidPath)? |= 1 << (id % 64);
                 }
             }
-            branch.lookahead |= state.children != 0
-                || !state.descendant_slots.is_empty()
-                || !branch.scopes.is_empty();
-            if state.children != 0 && branch.triggered.is_empty() {
-                branch.triggered.resize(size, 0);
-                branch.ranges.push(0..0);
-            }
-            let owner = (!lazy).then_some(state.register);
+            branch.prepare_children(state, size);
+            let owner = if lazy {
+                RouteOwner::Child
+            } else {
+                RouteOwner::Register(state.register)
+            };
             for (slot, edge) in state.edges.iter().enumerate() {
-                branch.fields |= matches!(edge.axis, Navigation::Field(_));
+                if matches!(edge.axis, Navigation::Field(_)) {
+                    branch.fields = SyntaxDemand::Resolve;
+                }
                 if matches!(edge.axis, Navigation::Child | Navigation::Field(_)) {
-                    branch.receive(edge.target, ContinuationId(id), slot, lazy)?;
+                    branch.receive(edge.target, ContinuationId(id), slot, owner)?;
                     let target = program
                         .code
                         .get(edge.target.0)
@@ -538,22 +544,17 @@ fn index_children(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
                         let child =
                             usize::try_from(kind).map_err(|_e| ScheduleError::InvalidPath)?;
 
-                        branch.observe(
-                            owner,
-                            child,
-                            edge.axis,
-                            edge.target,
-                            edge.through.map(|step| (slot, step)),
-                        )?;
+                        let forwarding = Forwarding::from((slot, edge.through));
+                        branch.observe(owner, child, edge.axis, edge.target, forwarding)?;
                     }
                 }
-                if let Some(wrapper) = edge.through {
+                if let ChildPath::Through(wrapper) = edge.through {
                     branch.observe(
                         owner,
                         usize::from(u16::from(wrapper.kind)),
                         edge.axis,
                         edge.target,
-                        Some((slot, wrapper)),
+                        Forwarding::Repeat(slot, wrapper),
                     )?;
                 }
             }
@@ -566,7 +567,7 @@ fn index_children(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
                 {
                     let child = usize::try_from(kind).map_err(|_e| ScheduleError::InvalidPath)?;
 
-                    branch.observe(owner, child, Navigation::Child, peer, None)?;
+                    branch.observe(owner, child, Navigation::Child, peer, Forwarding::Direct)?;
                 }
             }
         }
@@ -575,13 +576,24 @@ fn index_children(program: &mut AnchorProgram) -> Result<(), ScheduleError> {
 }
 
 impl TagSwitch {
+    /// Allocate child dispatch only when a transition can use it.
+    fn prepare_children(&mut self, state: &Continuation, size: ProgramIndex) {
+        if state.children != 0 || !state.descendant_slots.is_empty() || !self.scopes.is_empty() {
+            self.lookahead = SyntaxDemand::Resolve;
+        }
+        if state.children != 0 && self.triggered.is_empty() {
+            self.triggered.resize(size, 0);
+            self.ranges.push(0..0);
+        }
+    }
+
     /// Allocate receiver lists only for states that have direct subscribers.
     fn receive(
         &mut self,
         target: ContinuationId,
         state: ContinuationId,
         slot: ProgramIndex,
-        lazy: Deferred,
+        owner: RouteOwner,
     ) -> Result<(), ScheduleError> {
         if self.groups.len() <= target.0 {
             self.groups.resize(target.0 + 1, 0);
@@ -598,17 +610,17 @@ impl TagSwitch {
         self.receivers
             .get_mut(usize::try_from(*group - 1).map_err(|_err| ScheduleError::InvalidPath)?)
             .ok_or(ScheduleError::InvalidPath)?
-            .push((state, slot, lazy));
+            .push((state, slot, owner));
         Ok(())
     }
     /// Share identical child paths for independently activated arms.
     fn observe(
         &mut self,
-        owner: Option<ProgramIndex>,
+        owner: RouteOwner,
         child: ProgramIndex,
         axis: Navigation,
         target: ContinuationId,
-        wrapper: Option<WrapperSlot>,
+        wrapper: Forwarding,
     ) -> Result<(), ScheduleError> {
         let group = self
             .triggered
@@ -653,41 +665,22 @@ impl TagSwitch {
     }
 }
 
-/// Edge slot and repeating wrapper.
-type WrapperSlot = (ProgramIndex, Wrapper);
-
-/// The arm moved out of the root switch.
-type Deferred = bool;
-
 /// Index of a kind or state in the compiled program.
 type ProgramIndex = usize;
 
-/// Delay only reductions guaranteed to need a direct witness.
-fn deferrable(program: &AnchorProgram, state: &Continuation, id: ProgramIndex) -> Deferred {
-    // A required direct edge cannot succeed on an empty child stream.
-    // Sibling and descendant listeners must already exist at entry.
-    program
-        .independent
-        .0
-        .get(id / 64)
-        .is_some_and(|word| word & (1 << (id % 64)) != 0)
-        && state.retention == Retention::Terminal
-        && state.reduction == ReductionStart::Child
-}
-
 /// Only untagged arms may enter at their first direct child.
-fn remove_entry(branch: &mut TagSwitch, id: ContinuationId) -> Deferred {
+fn remove_entry(branch: &mut TagSwitch, id: ContinuationId) -> Result<(), ContinuationId> {
     let bit = 1_u64 << (id.0 % 64);
     let Some(word) = branch
         .any
         .iter_mut()
         .find(|word| word.index == id.0 / 64 && word.bits & bit != 0)
     else {
-        return false;
+        return Err(id);
     };
     word.bits &= !bit;
 
-    true
+    Ok(())
 }
 
 /// Finalize sharing only once all scopes and parent dependencies are known.

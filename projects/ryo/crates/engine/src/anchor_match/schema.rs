@@ -1,8 +1,9 @@
 //! State scoped to currently open grammar nodes.
 use crate::pack_compile::schema::{
-    AnchorHit, AnchorProgram, Capture, Continuation, ContinuationId, Guard, SiblingHistory,
-    TokenRoutes,
+    AnchorHit, AnchorProgram, Capture, Continuation, ContinuationId, DispatchWord, Guard,
+    SiblingHistory, TokenRoutes,
 };
+use instrumentation::MeasurementCount;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_visit::schema::SyntaxNode;
@@ -11,6 +12,7 @@ use ryo_plan::pattern_plan::types::Wrapper;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     ExpressionKey, FloatPrecision, SyntaxValue,
 };
+use ryo_language::walk::concepts::syntax_visit::schema::SyntaxDemand;
 use ryo_language::{NameText, SyntaxProperty};
 use ryo_table::table::types::Count;
 use std::borrow::Cow;
@@ -24,11 +26,9 @@ pub(super) struct Witnesses {
     /// Candidate slots carried through this edge.
     pub(super) slots: Vec<Capture>,
     /// The nearest enclosing production has closed.
-    pub(super) closed: bool,
-    /// Earliest matched preorder id.
-    pub(super) first: Option<u32>,
-    /// Latest matched preorder id.
-    pub(super) last: Option<u32>,
+    pub(super) phase: ScopePhase,
+    /// Id selected by the first or last seal.
+    pub(super) selected: WitnessPosition,
 }
 
 /// Active continuation and its local counters.
@@ -150,12 +150,14 @@ pub(super) struct Subscription {
     /// Requested target.
     pub(super) state: ContinuationId,
     /// Repeated wrapper, absent for descendants.
-    pub(super) wrapper: Option<Wrapper>,
+    pub(super) wrapper: SubscriptionPath,
 }
 
 /// Mutable state of one traversal.
 #[derive(Debug)]
 pub(super) struct AnchorTraversal<'a> {
+    /// File totals survive arena recycling.
+    pub(super) totals: AnchorMatchTotals,
     /// Path and lazy line coordinates.
     pub(super) file: &'a FileCoordinates<'a>,
     /// Immutable machine.
@@ -184,9 +186,9 @@ pub(super) struct AnchorTraversal<'a> {
 #[derive(Default, Debug)]
 pub(super) struct Subscriptions {
     /// Admitted continuations can occur strictly below each grammar production.
-    pub(super) descend: Vec<bool>,
+    pub(super) descend: Vec<SyntaxDemand>,
     /// Unrestricted productions can contain any relevant continuation.
-    pub(super) active: bool,
+    pub(super) active: SyntaxDemand,
     /// File roots and currently open lexical subscriptions.
     pub(super) lexical: u64,
     /// File-specific scope openings.
@@ -221,7 +223,7 @@ pub(super) struct Arena {
     /// Sibling and enclosing predicates selected on the current leaf.
     pub(super) relations: Vec<LiveMatch>,
     /// Reusable presence bits indexed by literal id.
-    pub(super) present: Vec<bool>,
+    pub(super) present: Vec<SpellingPresence>,
     /// Reachable states for one event, indexed by compiled program counter.
     pub(super) enabled: Enabled,
     /// Live kind subscriptions.
@@ -235,7 +237,7 @@ pub(super) struct Arena {
     /// Running preorder totals for unbound descendant counts.
     pub(super) nested: Vec<usize>,
     /// Per-file result of invariant predicates by subscriber.
-    pub(super) admitted: Vec<bool>,
+    pub(super) admitted: Vec<GuardVerdict>,
     /// One tuple ordered by operand slot.
     pub(super) ordered: Vec<Capture>,
     /// Product of correlated child choices.
@@ -245,6 +247,8 @@ pub(super) struct Arena {
 /// Completed continuation and its currently subscribed scopes.
 #[derive(Debug)]
 pub struct WitnessDelivery<'a> {
+    /// Counts on the active traversal.
+    pub(super) totals: &'a mut AnchorMatchTotals,
     /// Compiled graph.
     pub(super) program: &'a AnchorProgram,
     /// Enclosing scopes.
@@ -268,6 +272,8 @@ pub struct WitnessDelivery<'a> {
 /// Input for a single grammar transition.
 #[derive(Debug)]
 pub struct AnchorEntry<'a> {
+    /// Counts on the active traversal.
+    pub(super) totals: &'a mut AnchorMatchTotals,
     /// Compiled transitions.
     pub(super) program: &'a AnchorProgram,
     /// Open frames including the new node.
@@ -304,7 +310,7 @@ pub struct GuardTest<'a> {
     /// Materialized properties.
     pub(crate) values: &'a [(Count, SyntaxProperty, SyntaxValue)],
     /// Result of a grouped expression when present.
-    pub(crate) maximum: Option<SignedValue>,
+    pub(crate) maximum: Result<SignedValue, GuardFailure>,
 }
 /// File identity and shared lazy newline index.
 #[derive(Debug)]
@@ -393,7 +399,7 @@ pub struct AnchorEmission<'a> {
     /// Candidate capture rows.
     pub(super) bindings: &'a [Capture],
     /// File-invariant predicate results.
-    pub(super) admitted: &'a [bool],
+    pub(super) admitted: &'a [GuardVerdict],
     /// File being examined.
     pub(super) file: &'a FileCoordinates<'a>,
     /// Source coordinates addressed by the captures.
@@ -404,8 +410,10 @@ pub struct AnchorEmission<'a> {
     pub(super) out: &'a mut Vec<AnchorHit>,
 }
 /// Inputs available before a production closes.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(super) struct AnchorOpening<'a> {
+    /// Counts on the active traversal.
+    pub(super) totals: &'a mut AnchorMatchTotals,
     /// Source starting at the node.
     pub(super) suffix: &'a [u8],
     /// Descendant counters at entry.
@@ -461,7 +469,7 @@ pub struct AnchorProjection<'a> {
 #[derive(Debug)]
 pub struct AnchorSettlement<'a> {
     /// File-invariant predicate results.
-    pub(super) admitted: &'a [bool],
+    pub(super) admitted: &'a [GuardVerdict],
     /// File being examined.
     pub(super) file: &'a FileCoordinates<'a>,
     /// Source coordinates addressed by the captures.
@@ -505,7 +513,7 @@ pub(super) struct Completed<'a> {
     /// One-based line at entry.
     pub(super) line: Count,
     /// There is no owner frame for a leaf.
-    pub(super) leaf: bool,
+    pub(super) leaf: EventKind,
 }
 
 /// One close event with exclusive access to the active path.
@@ -540,4 +548,249 @@ impl From<SyntaxNode> for AnchorFrame {
             pending: Vec::new(),
         }
     }
+}
+
+/// Per-file observations for structural matching.
+#[derive(Debug, Default)]
+pub(super) struct AnchorMatchTotals {
+    /// Rules surviving the file guards.
+    pub(super) rules_admitted: u64,
+    /// Roots pruned by the visitor.
+    pub(super) subtrees_skipped: u64,
+    /// Opening events received.
+    pub(super) nodes_entered: u64,
+    /// Leaf callbacks received.
+    pub(super) leaves_visited: u64,
+    /// Live reduction records opened.
+    pub(super) matches_opened: u64,
+    /// Indexed child routes examined.
+    pub(super) routes_checked: u64,
+    /// Completed states submitted for projection.
+    pub(super) accepts: u64,
+    /// Structural hits transferred to the caller.
+    pub(super) hits_emitted: u64,
+}
+
+/// Individual events recorded at the end of each file.
+#[derive(Debug)]
+pub(super) enum AnchorMatchCount {
+    /// Total rules admitted.
+    RulesAdmitted(u64),
+    /// Total subtrees skipped.
+    SubtreesSkipped(u64),
+    /// Total nodes entered.
+    NodesEntered(u64),
+    /// Total leaves visited.
+    LeavesVisited(u64),
+    /// Total matches opened.
+    MatchesOpened(u64),
+    /// Total routes checked.
+    RoutesChecked(u64),
+    /// Total accepts.
+    Accepts(u64),
+    /// Total hits emitted.
+    HitsEmitted(u64),
+}
+
+impl From<AnchorMatchCount> for MeasurementCount {
+    fn from(event: AnchorMatchCount) -> Self {
+        let (name, amount) = match event {
+            AnchorMatchCount::RulesAdmitted(value) => (stringify!(rules_admitted), value),
+            AnchorMatchCount::SubtreesSkipped(value) => (stringify!(subtrees_skipped), value),
+            AnchorMatchCount::NodesEntered(value) => (stringify!(nodes_entered), value),
+            AnchorMatchCount::LeavesVisited(value) => (stringify!(leaves_visited), value),
+            AnchorMatchCount::MatchesOpened(value) => (stringify!(matches_opened), value),
+            AnchorMatchCount::RoutesChecked(value) => (stringify!(routes_checked), value),
+            AnchorMatchCount::Accepts(value) => (stringify!(accepts), value),
+            AnchorMatchCount::HitsEmitted(value) => (stringify!(hits_emitted), value),
+        };
+        Self {
+            name: name.into(),
+            value: amount.into(),
+        }
+    }
+}
+
+/// The recorder owns the start until the traversal is dropped.
+pub(super) enum Measurement<S> {
+    /// Open for this file.
+    Active(S),
+    /// The start has been consumed.
+    Closed,
+}
+/// Only a completed request pass can release candidates.
+pub(super) enum RequestPhase {
+    /// Collecting structural matches.
+    Visiting,
+    /// Early guards ran and the provider received all demands.
+    Requested,
+}
+
+/// Dispatch state selected for an opening production or a leaf.
+pub(super) struct SelectedWords<'a> {
+    /// Head of the linked selection.
+    pub(super) head: usize,
+    /// Generation of the active register set.
+    pub(super) generation: usize,
+    /// Indexed dispatch words.
+    pub(super) words: &'a [(usize, u64, usize)],
+}
+impl<'a> TryFrom<&'a AnchorClosing<'_, '_>> for SelectedWords<'a> {
+    type Error = WalkError;
+    fn try_from(closing: &'a AnchorClosing<'_, '_>) -> Result<Self, Self::Error> {
+        let arena = &closing.path.arena;
+        if closing.event.leaf == EventKind::Leaf {
+            let enabled = &arena.enabled;
+            Ok(Self {
+                head: enabled.head,
+                generation: enabled.generation,
+                words: &enabled.words,
+            })
+        } else {
+            let frame = arena
+                .stack
+                .get(closing.path.depth)
+                .ok_or(WalkError::Library)?;
+            Ok(Self {
+                head: frame.head,
+                generation: frame.generation,
+                words: &frame.words,
+            })
+        }
+    }
+}
+
+/// Bits selected from one dispatch word.
+pub(super) struct DispatchBits(pub(super) u64);
+impl TryFrom<(&Enabled, &AnchorProgram, &DispatchWord)> for DispatchBits {
+    type Error = WalkError;
+    #[inline]
+    fn try_from(
+        (enabled, program, word): (&Enabled, &AnchorProgram, &DispatchWord),
+    ) -> Result<Self, Self::Error> {
+        let &(generation, bits, _) = enabled.words.get(word.index).ok_or(WalkError::Library)?;
+        let selected = if generation == enabled.generation {
+            bits
+        } else {
+            *program
+                .independent
+                .0
+                .get(word.index)
+                .ok_or(WalkError::Library)?
+        };
+        Ok(Self(
+            word.bits & enabled.relevant.get(word.index).ok_or(WalkError::Library)? & selected,
+        ))
+    }
+}
+
+/// Source byte position.
+type Coordinate = u32;
+/// Storage available at event completion.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum EventKind {
+    /// No stack frame.
+    Leaf,
+    /// Open subtree.
+    Branch,
+}
+impl<'file> TryFrom<(ByteSlice<'file>, SyntaxNode, Count, Coordinate, EventKind)>
+    for Completed<'file>
+{
+    type Error = WalkError;
+    /// Validate bounds for every delivery, even an unwitnessed production.
+    fn try_from(
+        (source, node, line, end, leaf): (
+            ByteSlice<'file>,
+            SyntaxNode,
+            Count,
+            Coordinate,
+            EventKind,
+        ),
+    ) -> Result<Self, Self::Error> {
+        let source = <&[u8]>::from(source);
+        let start = usize::try_from(node.start).map_err(|_e| WalkError::Library)?;
+        let finish = usize::try_from(end).map_err(|_e| WalkError::Library)?;
+        let bytes = source.get(start..finish).ok_or(WalkError::Library)?;
+        Ok(Completed {
+            node,
+            end,
+            bytes,
+            line,
+            leaf,
+        })
+    }
+}
+
+/// Outcome of a correlated guard or file admission.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GuardVerdict {
+    /// The row can advance.
+    Admit,
+    /// At least one required predicate failed.
+    Reject,
+}
+/// Reason a guard cannot match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuardFailure {
+    /// The original source range cannot be read.
+    Range,
+    /// The expression has no value on this tuple.
+    Undefined,
+    /// The comparison failed.
+    Mismatch,
+}
+/// Availability of enclosing witnesses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ScopePhase {
+    /// Enclosing scopes can still contribute.
+    #[default]
+    Local,
+    /// No more witnesses are possible.
+    Closed,
+}
+/// A witness selected by its preorder id.
+#[derive(Default, Debug)]
+pub(super) enum WitnessPosition {
+    /// No witness selected yet.
+    #[default]
+    Empty,
+    /// Preorder id for the current selection.
+    Selected(u32),
+}
+/// How a subscription follows a child.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum SubscriptionPath {
+    /// All descendants qualify.
+    Descendant,
+    /// Only the designated field qualifies.
+    Wrapped(Wrapper),
+}
+/// Literal match in the file admission scan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SpellingPresence {
+    /// No occurrence so far.
+    Missing,
+    /// At least one match.
+    Found,
+}
+
+impl From<&[GuardVerdict]> for AnchorMatchTotals {
+    fn from(admitted: &[GuardVerdict]) -> Self {
+        Self {
+            rules_admitted: admitted
+                .iter()
+                .map(|value| u64::from(*value == GuardVerdict::Admit))
+                .sum(),
+            ..Self::default()
+        }
+    }
+}
+
+/// Only grammar nodes propagate subscriptions to a later child.
+pub(super) enum SubscriptionTarget<'a> {
+    /// The event cannot have children.
+    Leaf,
+    /// Append qualifying subscriptions to the open frame.
+    Children(&'a mut Vec<Subscription>),
 }

@@ -106,40 +106,43 @@ where
             .enter(PointName::from(LanguagePoint::KeyClasses));
         self.keys.clear_keys(self.index);
         self.classes.0.clear();
-        let assigned = (|| -> Option<()> {
+        let assigned = (|| {
             let index = &mut *self.index;
             let classes = &mut *self.classes;
             let count = usize::from(count);
             if u32::try_from(count.saturating_sub(1)).is_err()
                 || classes.0.try_reserve(count).is_err()
             {
-                return None;
+                return KeyBatch::Partial;
             }
             classes.0.resize(count, StructuralKeySlot::Skipped);
             for raw in (0..count).rev() {
                 let Ok(position) = u32::try_from(raw) else {
-                    return None;
+                    return KeyBatch::Partial;
                 };
                 let at = Position::from(position);
                 index.scratch.clear();
                 let action = (self.build)(at, index, &classes.0);
                 if index.state == KeyState::Partial {
-                    return None;
+                    return KeyBatch::Partial;
                 }
                 match action {
                     KeyStep::Skipped => {}
-                    KeyStep::Refused => return None,
+                    KeyStep::Refused => return KeyBatch::Partial,
                     KeyStep::Built => {
-                        *classes.0.get_mut(raw)? = match self.keys.intern_key(index, at) {
+                        let Some(slot) = classes.0.get_mut(raw) else {
+                            return KeyBatch::Partial;
+                        };
+                        *slot = match self.keys.intern_key(index, at) {
                             InternedKey::Representative(rep) => StructuralKeySlot::Class(rep),
-                            InternedKey::Refused => return None,
+                            InternedKey::Refused => return KeyBatch::Partial,
                         }
                     }
                 }
             }
-            Some(())
+            KeyBatch::Complete
         })();
-        let result = if assigned.is_some() {
+        let result = if assigned == KeyBatch::Complete {
             self.index.state = KeyState::Complete;
             KeyBatch::Complete
         } else {

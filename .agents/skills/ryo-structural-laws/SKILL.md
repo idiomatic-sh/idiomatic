@@ -113,3 +113,21 @@ queries or providers**:
    for invalid syntax/kinds/banned shapes, (b) positive match test, (c) negative
    anti-false-positive test, and (d) dormancy test asserting zero lazy fact
    calls on non-candidate or early-rejected files.
+
+## 5. Engine-first cross-language optimization
+
+- Put demand, ordering, reuse and pruning in the engine. Publish static
+  child-kind closures through `KindVocabulary`. Adapters supply native facts
+  and honor `VisitDecision`, including balanced descent and subtree skips.
+  Never duplicate reachability tables or query policy in providers.
+- The engine sorts and deduplicates `FactRequest` by span and property once.
+  Consume contiguous groups directly. Do not sort again or build span maps.
+- Name decisions and absence with closed domain enums. Production fields,
+  type aliases and signatures must avoid bare `bool` and `Option`, except
+  where a foreign trait fixes the signature.
+- Inject `Instruments` through the worker factory. Use typed point and count
+  enums and per-file integer counters. Report `MeasurementCount` values once
+  through `leave` on completion or rejection. Keep parser and stream clocks
+  disjoint. Never open spans per item. Use `measure_leaf` for opt-in timing.
+  Verify named totals in replay and the exclusive profile. Investigate points
+  above one million calls. Never build a separate counter executable.

@@ -1,18 +1,23 @@
 //! Borrowed traversals of the current Oxc program.
+use super::types::Production;
 use super::types::{Context, OxcBuffers};
-use crate::domain::fields::types::FieldStart;
+use crate::domain::extras::types::Extra;
+use crate::domain::fields::types::{ClauseStart, Sharing};
 use crate::domain::file_view::types::{ParserScratch, WalkBuffers};
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
+use crate::domain::tokens::types::Token;
 use oxc_allocator::Allocator;
-use oxc_ast::AstKind;
 use oxc_ast::ast::Decorator;
 use oxc_parser::ParserReturn;
 use oxc_regular_expression::Options;
 use ryo_language::connection::types::{FieldRequest, FillDemand, WalkRequest};
-use ryo_language::walk::concepts::syntax_stream::schema::ExpressionKey;
+use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, StreamTotals};
 use ryo_language::walk::concepts::syntax_visit::schema::ChildKinds;
+use ryo_language::walk::concepts::syntax_visit::schema::SyntaxDemand;
 use ryo_language::{Count, NameText, Offset, TokenDemand};
 use std::iter::Peekable;
+use strum::IntoEnumIterator as _;
 
 /// Oxc wrappers whose child order or nesting differs from `ESTree`.
 /// Both destinations receive the same typed grammar callbacks.
@@ -61,9 +66,14 @@ macro_rules! estree_children {
             let it = self.alloc(it);
             self.enter_node(AstKind::VariableDeclarator(it));
             let previous = self.hold;
-            self.binding = Some(OxcBinding {
+            self.binding = BindingVisit::Pending(OxcBinding {
                 decorators: &[],
-                end: it.type_annotation.as_ref().map(|ty| ty.span.end.into()),
+                end: it
+                    .type_annotation
+                    .as_ref()
+                    .map_or(BindingEnd::Native, |ty| {
+                        BindingEnd::Extended(ty.span.end.into())
+                    }),
             });
             self.visit_binding_pattern(&it.id);
             self.hold = previous;
@@ -81,7 +91,12 @@ macro_rules! estree_children {
             let it = self.alloc(it);
             let property = it.accessibility.is_some() || it.readonly || it.r#override;
             if property {
-                self.begin(Node::TSParameterProperty, it.span, None, Context::Ordinary);
+                self.begin(
+                    Node::TSParameterProperty,
+                    it.span,
+                    Production::Synthetic,
+                    Context::Ordinary,
+                );
             }
             let assignment = it.initializer.is_some();
             if property {
@@ -89,18 +104,18 @@ macro_rules! estree_children {
             }
             if assignment {
                 if !property {
-                    self.binding = Some(OxcBinding {
-                        end: None,
+                    self.binding = BindingVisit::Pending(OxcBinding {
+                        end: BindingEnd::Native,
                         decorators: &it.decorators,
                     });
                 }
                 self.begin(
                     Node::AssignmentPattern,
                     Span::new(it.pattern.span().start, it.span.end),
-                    Some(AstKind::FormalParameter(it)),
+                    Production::Native(AstKind::FormalParameter(it)),
                     Context::Ordinary,
                 );
-                if let Some(binding) = self.binding.take() {
+                if let BindingVisit::Pending(binding) = std::mem::take(&mut self.binding) {
                     for decorator in binding.decorators {
                         self.visit_decorator(decorator);
                     }
@@ -120,8 +135,10 @@ macro_rules! estree_children {
                     })
                 });
             let previous = self.hold;
-            self.binding = Some(OxcBinding {
-                end: end.map(Offset::from),
+            self.binding = BindingVisit::Pending(OxcBinding {
+                end: end.map_or(BindingEnd::Native, |offset| {
+                    BindingEnd::Extended(offset.into())
+                }),
                 decorators: if property || assignment {
                     &[]
                 } else {
@@ -146,8 +163,13 @@ macro_rules! estree_children {
         fn visit_formal_parameter_rest(&mut self, it: &FormalParameterRest<'ast>) {
             self.visit_decorators(&it.decorators);
             let previous = self.hold;
-            self.binding = Some(OxcBinding {
-                end: it.type_annotation.as_ref().map(|ty| ty.span.end.into()),
+            self.binding = BindingVisit::Pending(OxcBinding {
+                end: it
+                    .type_annotation
+                    .as_ref()
+                    .map_or(BindingEnd::Native, |ty| {
+                        BindingEnd::Extended(ty.span.end.into())
+                    }),
                 decorators: &[],
             });
             self.visit_binding_rest_element(&it.rest);
@@ -235,7 +257,7 @@ pub(super) struct SyntaxOxcWriterReader<'a, 'ast, I, R, D, Tree> {
     /// Reusable parser state.
     pub(super) projection: &'a mut OxcBuffers,
     /// Oxc nodes indexed by their assigned writer position.
-    pub(super) native: Vec<Option<AstKind<'ast>>>,
+    pub(super) native: Vec<Production<'ast>>,
     /// Validated text for checking transformed names.
     pub(super) prefix: NameText<'ast>,
     /// Original byte length including any malformed suffix.
@@ -249,9 +271,9 @@ pub(super) struct SyntaxOxcWriterReader<'a, 'ast, I, R, D, Tree> {
     /// End of the last covered source interval.
     pub(super) cursor: Offset,
     /// Changes to the next binding node.
-    pub(super) binding: Option<OxcBinding<'ast>>,
+    binding: BindingVisit<'ast>,
     /// Depth of the binding awaiting an annotation.
-    pub(super) hold: Option<Count>,
+    hold: BindingClose,
 }
 
 /// `ESTree` includes these Oxc siblings in the next binding.
@@ -259,7 +281,7 @@ pub(super) struct OxcBinding<'a> {
     /// Decorators on the binding itself.
     pub(super) decorators: &'a [Decorator<'a>],
     /// Extended end of an annotated or optional binding.
-    pub(super) end: Option<Offset>,
+    end: BindingEnd,
 }
 
 impl<'a, I, T, F> From<(&'a I, &'a T, &'a F)> for SyntaxOxcPassReader<'a, I, T, F> {
@@ -319,8 +341,8 @@ impl<'a, 'ast, I, R, D, Tree>
             fills: request.fills,
             fields: request.fields,
             cursor: 0_u32.into(),
-            binding: None,
-            hold: None,
+            binding: BindingVisit::Idle,
+            hold: BindingClose::Ordinary,
         }
     }
 }
@@ -384,10 +406,56 @@ type Boundary = u32;
 type Index = u32;
 /// Position among the placed children.
 type Placed = usize;
-/// A production-specific field condition.
-type Criterion = bool;
-/// Tag in the registered grammar.
-type Tag = u16;
+/// Whether the visitor still owes the sink a closing event.
+#[derive(Default, Clone, Copy, Eq, PartialEq)]
+enum DeliveryState {
+    /// Visit the children before closing.
+    #[default]
+    Open,
+    /// A leaf or skipped subtree is complete.
+    Complete,
+}
+/// How shorthand properties assign the next field.
+#[derive(PartialEq, Eq)]
+enum PropertyPhase {
+    /// No shorthand value encountered.
+    Initial,
+    /// Assignment supplied the value already.
+    Defaulted,
+}
+/// Effects of a captured expression.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExpressionEffect {
+    /// No evaluation effects observed.
+    Pure,
+    /// At least one effectful expression.
+    Observable,
+}
+/// An annotation or optional marker extends a binding's native span.
+#[derive(Clone, Copy)]
+enum BindingEnd {
+    /// Keep the parser end.
+    Native,
+    /// Include the annotation.
+    Extended(Offset),
+}
+/// Work awaiting the next binding production.
+#[derive(Default)]
+enum BindingVisit<'a> {
+    /// No pending decorators or annotation.
+    #[default]
+    Idle,
+    /// Visit decorators after opening this production.
+    Pending(OxcBinding<'a>),
+}
+/// Which invocation closes the current binding.
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum BindingClose {
+    /// Ordinary visit.
+    Ordinary,
+    /// Wait until the enclosing annotation at this depth finishes.
+    Annotation(Count),
+}
 
 /// Only the open ancestors and the next lexeme are retained.
 pub(super) struct Stream<'a, 'ast, V, H, L: Iterator> {
@@ -405,16 +473,18 @@ pub(super) struct Stream<'a, 'ast, V, H, L: Iterator> {
     lexical: ChildKinds,
     /// Next source-ordered token.
     lexemes: Peekable<L>,
+    /// Lexical callbacks and pruned roots.
+    totals: StreamTotals,
     /// Open productions.
     stack: Vec<Frame>,
     /// The next close belongs to an already delivered leaf.
-    leaf: Criterion,
+    leaf: DeliveryState,
     /// Next preorder position.
     id: Index,
     /// Pending decorated binding.
-    binding: Option<OxcBinding<'ast>>,
+    binding: BindingVisit<'ast>,
     /// Depth awaiting a type annotation.
-    hold: Option<Count>,
+    hold: BindingClose,
 }
 
 /// Child coordinates include omitted tokens and productions.
@@ -426,13 +496,13 @@ struct Frame {
     /// Lexical refinement.
     context: Context,
     /// Whether child roles are requested.
-    fields: Criterion,
+    fields: SyntaxDemand,
     /// Optional clause boundaries.
-    clauses: [Option<FieldStart>; 3],
+    clauses: [ClauseStart; 3],
     /// Exported and local names coincide.
-    shared: Criterion,
+    shared: Sharing,
     /// Shorthand value already visited.
-    defaulted: Criterion,
+    defaulted: PropertyPhase,
     /// Number of positional children.
     placed: Placed,
     /// Number of children including trivia.
@@ -448,13 +518,11 @@ pub(super) struct PatternInput<'a> {
     /// Decoded flags.
     pub(super) flags: &'a SourceText,
     /// Quoted flag argument for the constructor parser.
-    pub(super) quoted: Option<&'a SourceText>,
+    pub(super) carrier: PatternCarrier<'a>,
     /// Parser coordinates in the original file.
     pub(super) options: Options,
-    /// Whether string escape decoding precedes pattern parsing.
-    pub(super) constructor: Criterion,
     /// Whether the body was statically available.
-    pub(super) known: Criterion,
+    pub(super) body_kind: PatternBody,
 }
 
 /// Collect pattern syntax nodes in preorder.
@@ -478,14 +546,14 @@ pub(super) struct ExpressionReader<'a> {
     /// Length-delimited node names and values.
     pub(super) shape: Shape,
     /// No calls or mutations in this expression.
-    pub(super) pure: Criterion,
+    pub(super) effect: ExpressionEffect,
 }
 impl<'a> From<&'a SourceText> for ExpressionReader<'a> {
     fn from(source: &'a SourceText) -> Self {
         Self {
             source,
             shape: String::new(),
-            pure: true,
+            effect: ExpressionEffect::Pure,
         }
     }
 }
@@ -495,13 +563,13 @@ type Shape = String;
 pub(super) trait ExpressionKeyServicePort {
     /// Transfer the completed shape to the matcher.
     /// No evaluated side effects.
-    fn pure(&self) -> Criterion;
+    fn effect(&self) -> ExpressionEffect;
     /// Transfer structural identity.
     fn finish(self) -> ExpressionKey;
 }
 impl ExpressionKeyServicePort for ExpressionReader<'_> {
-    fn pure(&self) -> Criterion {
-        self.pure
+    fn effect(&self) -> ExpressionEffect {
+        self.effect
     }
     fn finish(self) -> ExpressionKey {
         ExpressionKey {
@@ -509,4 +577,62 @@ impl ExpressionKeyServicePort for ExpressionReader<'_> {
             literals: Box::new([]),
         }
     }
+}
+
+impl<'a, 'ast, V, H, L: Iterator>
+    From<(&'a mut V, &'a H, &'ast SourceText, Boundary, TokenDemand, L)>
+    for Stream<'a, 'ast, V, H, L>
+{
+    fn from(
+        (sink, holding, source, length, demand, lexemes): (
+            &'a mut V,
+            &'a H,
+            &'ast SourceText,
+            Boundary,
+            TokenDemand,
+            L,
+        ),
+    ) -> Self {
+        Self {
+            sink,
+            holding,
+            source,
+            length,
+            demand,
+            lexical: ChildKinds(
+                Token::iter()
+                    .map(Kind::Token)
+                    .chain(Extra::iter().map(Kind::Extra))
+                    .fold(0, |bits, kind| {
+                        bits | (1 << (u16::from(syntax_types::kind_bits(kind)) % 64))
+                    }),
+            ),
+            lexemes: lexemes.peekable(),
+            totals: StreamTotals::default(),
+            stack: Vec::new(),
+            id: 0,
+            binding: BindingVisit::Idle,
+            hold: BindingClose::Ordinary,
+            leaf: DeliveryState::Open,
+        }
+    }
+}
+
+/// Parser input and flag spelling for a regular expression.
+#[derive(Clone, Copy)]
+pub(super) enum PatternCarrier<'a> {
+    /// Slash-delimited literal.
+    Literal,
+    /// A constructor without an explicit flag argument.
+    Constructor,
+    /// A constructor with a string argument for flags.
+    WithFlags(&'a SourceText),
+}
+/// Whether the body is available to the parser.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PatternBody {
+    /// Static body or an omitted argument.
+    Static,
+    /// Only the flag argument can be analyzed.
+    Dynamic,
 }

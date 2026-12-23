@@ -3,15 +3,16 @@ use super::concepts::directives::interface::DirectivesServicePort;
 use super::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use super::interface::SharedFlowServicePort;
 use super::schema::{
-    DirectiveBatch, FactDomain, FactStorage, FileLocations, GuardEvaluation, ItemText, Projections,
-    SpellingCatalog, WindowMaximum,
+    CandidateProjection, DirectiveBatch, FactDomain, FactStorage, FileLineIndex, FileLocations,
+    GuardEvaluation, ItemText, OutputIdentity, Projections, SpellingCatalog, WindowMaximum,
 };
+use super::schema::{DiagnosticOutput, SharedFlowCount, SharedFlowTotals};
 use crate::anchor_match::interface::AnchorMatchServicePort;
 use crate::anchor_match::interface::AnchorSinkServicePort as _;
 use crate::pack_compile::schema::{
     AnchorHit, AnchorProgram, BoundCandidate, CandidateFlow, Capture, CatalogRead, Guard,
 };
-use instrumentation::Instruments;
+use instrumentation::{Instruments, PointName};
 
 use ryo_language::NameText;
 use ryo_language::SyntaxAcceptance;
@@ -23,10 +24,12 @@ use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServic
 use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, FileFacts, SuppressionRequest, SyntaxItem, SyntaxValue,
+    DiagnosticDemand, Disposition, FileAnalysis, FileFacts, SuppressionRequest, SyntaxItem,
+    SyntaxValue,
 };
 
-use crate::anchor_match::schema::{FileCoordinates, GuardTest, SourceLineOffsets};
+use crate::anchor_match::schema::{FileCoordinates, GuardFailure, GuardTest, GuardVerdict};
+use crate::pack_compile::schema::{PublicationPolicy, RowExpansion, WindowGrouping};
 use ryo_language::{ByteSpan, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     Comparison, MatchExtent, MatchProperty, MatchValue, PolicyRequest, PolicyScope, Series,
@@ -36,10 +39,21 @@ use std::cell::{OnceCell, RefCell};
 
 use std::collections::{BTreeMap, BTreeSet};
 
+/// File measurement owned by this operation.
+enum SharedFlowPoint {
+    /// One invocation including rejected inputs.
+    Execute,
+}
+impl From<SharedFlowPoint> for PointName {
+    fn from(point: SharedFlowPoint) -> Self {
+        match point {
+            SharedFlowPoint::Execute => module_path!().into(),
+        }
+    }
+}
 /// Borrowed file contents.
 type SourceBytes = [u8];
-/// Byte index into the borrowed source.
-type SourceIndex = usize;
+
 /// Original source offsets.
 type Coordinate = u32;
 /// Arithmetic in the signed expression domain.
@@ -50,24 +64,19 @@ type CatalogValues = [(Count, SyntaxProperty, SyntaxValue)];
 
 /// Pending rows paired with the facts materialized before expansion.
 type PendingRow = (AnchorHit, Vec<(Count, SyntaxProperty, SyntaxValue)>);
-/// A row was not expanded into new witnesses.
-type Retained = bool;
+
 /// Match a contiguous byte range in original coordinates.
-fn segment(source: &SourceBytes, start: Coordinate, end: Coordinate) -> Option<&SourceBytes> {
+fn segment(
+    source: &SourceBytes,
+    start: Coordinate,
+    end: Coordinate,
+) -> Result<&SourceBytes, GuardFailure> {
     let (Ok(lo), Ok(hi)) = (usize::try_from(start), usize::try_from(end)) else {
-        return None;
+        return Err(GuardFailure::Range);
     };
-    source.get(lo..hi)
+    source.get(lo..hi).ok_or(GuardFailure::Range)
 }
 
-/// Store line starts once for all guards and projections of the file.
-fn line_starts<'a>(file: &'a FileLocations<'_>, source: &SourceBytes) -> &'a [SourceIndex] {
-    &file
-        .file
-        .starts
-        .get_or_init(|| SourceLineOffsets::from(source))
-        .0
-}
 /// File-local execution services.
 pub(super) struct SharedFlowService<'a, W: SyntaxStreamServicePort, P, A, D, G, I> {
     /// Comment policy.
@@ -133,29 +142,35 @@ where
         value
     }
     /// Evaluate a numeric window only on this terminal's correlated witnesses.
-    fn column(input: &Series, rows: &[PendingRow]) -> Option<Vec<SignedValue>> {
+    fn column(input: &Series, rows: &[PendingRow]) -> Result<Vec<SignedValue>, GuardFailure> {
         let read = |expr| Self::column(expr, rows);
         match input {
             Series::Start(slot) => rows
                 .iter()
-                .map(|(row, _)| Some(i64::from(row.bindings.get(usize::from(*slot))?.start)))
+                .map(|(row, _)| {
+                    row.bindings
+                        .get(usize::from(*slot))
+                        .map(|item| i64::from(item.start))
+                        .ok_or(GuardFailure::Undefined)
+                })
                 .collect(),
             Series::Column(slot, field) => rows
                 .iter()
                 .map(|(_, facts)| {
                     let (_, _, SyntaxValue::Number(number)) = facts
                         .iter()
-                        .find(|(index, property, _)| index == slot && property == field)?
+                        .find(|(index, property, _)| index == slot && property == field)
+                        .ok_or(GuardFailure::Undefined)?
                     else {
-                        return None;
+                        return Err(GuardFailure::Undefined);
                     };
-                    Some(i64::from(*number))
+                    Ok(i64::from(*number))
                 })
                 .collect(),
             Series::Difference(lhs, rhs) => read(lhs)?
                 .into_iter()
                 .zip(read(rhs)?)
-                .map(|(left, right)| left.checked_sub(right))
+                .map(|(left, right)| left.checked_sub(right).ok_or(GuardFailure::Undefined))
                 .collect(),
             Series::PriorMax(values, keys) => {
                 let mut output = read(values)?;
@@ -170,7 +185,7 @@ where
                     *value = maximum.unwrap_or(current);
                     maximum = Some(current.max(*value));
                 }
-                Some(output)
+                Ok(output)
             }
         }
     }
@@ -230,7 +245,7 @@ where
         hit: &AnchorHit,
         bindings: &[Capture],
         state: &mut GuardEvaluation<'_, '_, W::Storage>,
-    ) -> Result<Retained, WalkError>
+    ) -> Result<GuardVerdict, WalkError>
     where
         W: SyntaxStreamServicePort,
     {
@@ -251,8 +266,8 @@ where
                 continue;
             }
             let capture = bindings.get(usize::from(slot)).ok_or(WalkError::Library)?;
-            let bytes =
-                segment(source.into(), capture.start, capture.end).ok_or(WalkError::Library)?;
+            let bytes = segment(source.into(), capture.start, capture.end)
+                .map_err(|_error| WalkError::Library)?;
             let fact = if flow.contextual.contains(&CatalogRead { slot, property }) {
                 let span = ByteSpan {
                     start: capture.start.into(),
@@ -269,7 +284,7 @@ where
             let FactDomain = FactDomain::try_from((property, &fact))?;
             if let MatchValue::Path(query) = &guard.condition.right {
                 let SyntaxValue::Number(index) = fact else {
-                    return Ok(false);
+                    return Ok(GuardVerdict::Reject);
                 };
                 let entry =
                     usize::try_from(i64::from(index)).map_err(|_error| WalkError::Library)?;
@@ -288,27 +303,37 @@ where
                     projected.push((slot, property, SyntaxValue::Number(index)));
                     pending.push((next, projected));
                 }
-                return Ok(false);
+                return Ok(GuardVerdict::Reject);
             }
             if let SyntaxValue::Items(elements) = &fact {
                 expand(pending, hit, *capture, property, elements, values)?;
-                return Ok(false);
+                return Ok(GuardVerdict::Reject);
             }
             values.push((slot, property, fact));
         }
-        Ok(matches!(guard.condition.right, MatchValue::Path(_))
-            || matches!(
-                guard.condition.left,
-                MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::SameSet(..)
-            )
-            || self.sessions.matches_guard(GuardTest {
-                guard,
-                bindings: &hit.bindings,
-                source: source.into(),
-                file: &locations.file,
-                values,
-                maximum: None,
-            }))
+        Ok(
+            if matches!(guard.condition.right, MatchValue::Path(_))
+                || matches!(
+                    guard.condition.left,
+                    MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::SameSet(..)
+                )
+                || self
+                    .sessions
+                    .matches_guard(GuardTest {
+                        guard,
+                        bindings: &hit.bindings,
+                        source: source.into(),
+                        file: &locations.file,
+                        values,
+                        maximum: Err(GuardFailure::Undefined),
+                    })
+                    .is_ok()
+            {
+                GuardVerdict::Admit
+            } else {
+                GuardVerdict::Reject
+            },
+        )
     }
     /// Expand and filter each correlated row before evaluating grouped predicates.
     fn select(
@@ -332,13 +357,14 @@ where
         for original in candidates {
             let flow = program.flows.get(original.rule).ok_or(WalkError::Library)?;
             // Keep immutable owners for fact reads even when a collection projects item coordinates.
-            let owners = flow.collection.then(|| original.bindings.clone());
+            let owners =
+                (flow.collection == RowExpansion::Collection).then(|| original.bindings.clone());
             pending.push((original, Vec::new()));
             'candidate: while let Some((hit, items)) = pending.pop() {
                 values.clear();
                 values.extend(items);
                 for guard in &flow.conditions {
-                    if !self.materialize(
+                    if self.materialize(
                         guard,
                         &hit,
                         owners.as_ref().unwrap_or(&hit.bindings),
@@ -350,12 +376,15 @@ where
                             pending: &mut pending,
                             values: &mut values,
                         },
-                    )? {
+                    )? == GuardVerdict::Reject
+                    {
                         continue 'candidate;
                     }
                 }
-                if flow.aggregate {
-                    let key = projection_key(flow.extent, &hit).ok_or(WalkError::Library)?;
+                if flow.aggregate == WindowGrouping::Window {
+                    let key = OutputIdentity::try_from((flow.extent, &hit))
+                        .map_err(|_error| WalkError::Library)?
+                        .0;
                     groups
                         .entry((hit.rule, key.id, key.start, key.end))
                         .or_insert_with(Vec::new)
@@ -370,14 +399,16 @@ where
             let maxima = Self::windows(flow, &group, source.into())?;
             for (hit, facts) in group {
                 if maxima.iter().all(|WindowMaximum { guard, value }| {
-                    self.sessions.matches_guard(GuardTest {
-                        guard,
-                        bindings: &hit.bindings,
-                        source: source.into(),
-                        file: &locations.file,
-                        values: &facts,
-                        maximum: *value,
-                    })
+                    self.sessions
+                        .matches_guard(GuardTest {
+                            guard,
+                            bindings: &hit.bindings,
+                            source: source.into(),
+                            file: &locations.file,
+                            values: &facts,
+                            maximum: *value,
+                        })
+                        .is_ok()
                 }) {
                     self.project(&hit, flow, locations, source, &mut output)?;
                 }
@@ -394,7 +425,7 @@ where
             self.directives.apply(DirectiveBatch {
                 program,
                 source: source.into(),
-                starts: line_starts(locations, source.into()),
+                starts: FileLineIndex::from((locations, <&[u8]>::from(source))).0,
                 comments: &locations.comments,
                 rows: &mut governed,
                 published: &mut published,
@@ -420,7 +451,9 @@ where
     where
         P: PolicyServicePort,
     {
-        if let Some(candidate) = evaluate(flow, hit, locations, source.into()) {
+        if let Ok(CandidateProjection(candidate)) =
+            CandidateProjection::try_from((flow, hit, locations, <&[u8]>::from(source)))
+        {
             if matches!(flow.extent, MatchExtent::Exclude(_)) {
                 let _present = output.excluded.insert((
                     (candidate.rule, candidate.id),
@@ -436,7 +469,7 @@ where
                     .or_insert(span);
                 *first = span.min(*first);
             }
-            if let Some(request) = &flow.suppression
+            if let PublicationPolicy::Suppress(request) = &flow.suppression
                 && self.disposition(
                     request,
                     &locations.annotations,
@@ -448,7 +481,9 @@ where
             {
                 return Ok(());
             }
-            if flow.comment.is_some() && !locations.comments.is_empty() {
+            if matches!(flow.suppression, PublicationPolicy::Comments(_))
+                && !locations.comments.is_empty()
+            {
                 output.governed.push((candidate, hit.rule));
             } else {
                 output.published.push(candidate);
@@ -470,32 +505,41 @@ where
                         group
                             .iter()
                             .map(|(hit, _)| {
-                                let item = hit.bindings.get(usize::from(slot))?;
+                                let item = hit
+                                    .bindings
+                                    .get(usize::from(slot))
+                                    .ok_or(GuardFailure::Undefined)?;
                                 segment(source, item.start, item.end)
                             })
-                            .collect::<Option<BTreeSet<_>>>()
+                            .collect::<Result<BTreeSet<_>, GuardFailure>>()
                     };
                     return Some(Ok(WindowMaximum {
                         guard,
                         value: column(lhs)
-                            .zip(column(rhs))
-                            .map(|(left, right)| i64::from(left == right)),
+                            .and_then(|left| column(rhs).map(|right| i64::from(left == right))),
                     }));
                 }
                 if let MatchValue::DistinctCount(input) = &guard.condition.left {
-                    let value = Self::column(input, group)
-                        .map(|column| {
+                    return Some(match Self::column(input, group) {
+                        Ok(column) => {
                             i64::try_from(column.into_iter().collect::<BTreeSet<_>>().len())
-                                .map_err(|_err| WalkError::Library)
-                        })
-                        .transpose();
-                    return Some(value.map(|value| WindowMaximum { guard, value }));
+                                .map_err(|_error| WalkError::Library)
+                                .map(|count| WindowMaximum {
+                                    guard,
+                                    value: Ok(count),
+                                })
+                        }
+                        Err(error) => Ok(WindowMaximum {
+                            guard,
+                            value: Err(error),
+                        }),
+                    });
                 }
                 let MatchValue::Maximum(input) = &guard.condition.left else {
                     return None;
                 };
-                let maximum =
-                    Self::column(input, group).and_then(|column| column.into_iter().max());
+                let maximum = Self::column(input, group)
+                    .and_then(|column| column.into_iter().max().ok_or(GuardFailure::Undefined));
                 Some(Ok(WindowMaximum {
                     guard,
                     value: maximum,
@@ -539,7 +583,7 @@ where
         file: NameText<'_>,
         source: ByteSlice<'_>,
     ) -> Result<Vec<BoundCandidate>, WalkError> {
-        self.run_file(program, file, source, None)
+        self.run_file(program, file, source, DiagnosticOutput::Skip)
     }
     fn execute_diagnosed(
         &self,
@@ -548,7 +592,12 @@ where
         source: ByteSlice<'_>,
         diagnostics: &mut Vec<ByteSpan>,
     ) -> Result<Vec<BoundCandidate>, WalkError> {
-        self.run_file(program, file, source, Some(diagnostics))
+        self.run_file(
+            program,
+            file,
+            source,
+            DiagnosticOutput::Collect(diagnostics),
+        )
     }
 }
 
@@ -567,145 +616,98 @@ impl<
         program: &AnchorProgram,
         file: NameText<'_>,
         source: ByteSlice<'_>,
-        diagnostics: Option<&mut Vec<ByteSpan>>,
+        diagnostics: DiagnosticOutput<'_>,
     ) -> Result<Vec<BoundCandidate>, WalkError> {
-        let coordinates = FileCoordinates::from((file, W::BINDING_BYTES));
-        let mut sink = self.sessions.open(program, source, &coordinates);
-        let demand = sink.file_token_demand();
-        let mut facts = FileFacts {
-            diagnose: diagnostics.is_some(),
-            ..FileFacts::default()
-        };
-        let status = W::Session::from((
-            self.worker,
-            &mut sink,
-            &mut self.catalog.borrow_mut().storage,
-        ))
-        .visit(file, source, demand, &mut facts);
-        if let Some(out) = diagnostics {
-            out.append(&mut facts.diagnostics);
-        }
-        match status? {
-            SyntaxAcceptance::Rejected => return Err(WalkError::Rejected),
-            SyntaxAcceptance::Undetermined => return Err(WalkError::Library),
-            SyntaxAcceptance::Accepted => {}
-        }
-        let mut candidates = sink.finish()?;
-        let locations = FileLocations::try_from((coordinates, facts))?;
-        // Guards over borrowed bytes and coordinates run before allocating a fact cache.
-        candidates.retain(|hit| {
-            program.flows.get(hit.rule).is_none_or(|flow| {
-                let prefix = |slot: Count| {
-                    let binding = hit.bindings.get(usize::from(slot))?;
-                    let bytes = segment(source.into(), binding.start, binding.end)?;
-                    Some(self.worker.expression_prefix(bytes.into()))
-                };
-                flow.conditions.iter().all(|guard| {
-                    if let (
-                        Comparison::Equal,
-                        MatchValue::Read(lhs, MatchProperty::Fact(SyntaxProperty::ExpressionKey)),
-                        MatchValue::Read(rhs, MatchProperty::Fact(SyntaxProperty::ExpressionKey)),
-                    ) = (
-                        &guard.condition.comparison,
-                        &guard.condition.left,
-                        &guard.condition.right,
-                    ) && let (Some(left), Some(right)) = (prefix(*lhs), prefix(*rhs))
-                    {
-                        return left
-                            .zip(right)
-                            .all(|(left_byte, right_byte)| left_byte == right_byte);
-                    }
-                    true
-                })
-            })
-        });
-        if candidates.is_empty() {
-            return Ok(Vec::new());
-        }
-        let _span = self.instruments.span(module_path!().into());
-
-        let mut published = self.select(program, source, &locations, candidates)?;
-        self.publish(&mut published);
-        Ok(published)
-    }
-}
-
-/// Group and publish by the same identity, independent of the reported range.
-fn projection_key(extent: MatchExtent, hit: &AnchorHit) -> Option<&Capture> {
-    match extent {
-        MatchExtent::Keyed(slot) | MatchExtent::Exclude(slot) => {
-            hit.bindings.get(usize::from(slot))
-        }
-        MatchExtent::First
-        | MatchExtent::Single
-        | MatchExtent::Span(_)
-        | MatchExtent::FromLine(_)
-        | MatchExtent::ThroughLine(_)
-        | MatchExtent::Gap(_)
-        | MatchExtent::LineUntil(_)
-        | MatchExtent::Since(_)
-        | MatchExtent::Until(_) => hit.bindings.first(),
-    }
-}
-
-/// Resolve the output interval only for surviving, ordered bindings.
-fn evaluate(
-    flow: &CandidateFlow,
-    hit: &AnchorHit,
-    file: &FileLocations<'_>,
-    source: &SourceBytes,
-) -> Option<BoundCandidate> {
-    let first = hit.bindings.first()?;
-    let (start, end) = match flow.extent {
-        MatchExtent::Exclude(_)
-        | MatchExtent::First
-        | MatchExtent::Single
-        | MatchExtent::Keyed(_) => (first.start, first.end),
-        MatchExtent::Span(index) => {
-            let last = hit.bindings.get(usize::from(index))?;
-            (first.start.min(last.start), first.end.max(last.end))
-        }
-        MatchExtent::FromLine(index) | MatchExtent::LineUntil(index) => {
-            let starts = line_starts(file, source);
-            let last = hit.bindings.get(usize::from(index))?;
-            let Ok(pos) = usize::try_from(first.start.min(last.start)) else {
-                return None;
-            };
-            let line = starts.partition_point(|start| *start <= pos);
-            let Ok(begin) = u32::try_from(*starts.get(line.checked_sub(1)?)?) else {
-                return None;
-            };
-            (
-                begin,
-                if matches!(flow.extent, MatchExtent::LineUntil(_)) {
-                    last.start
-                } else {
-                    first.end.max(last.end)
+        let started = self.instruments.enter(SharedFlowPoint::Execute.into());
+        let mut totals = SharedFlowTotals::default();
+        let result = (|| {
+            let coordinates = FileCoordinates::from((file, W::BINDING_BYTES));
+            let mut sink = self.sessions.open(program, source, &coordinates);
+            let demand = sink.file_token_demand();
+            let mut facts = FileFacts {
+                diagnose: match diagnostics {
+                    DiagnosticOutput::Skip => DiagnosticDemand::FactsOnly,
+                    DiagnosticOutput::Collect(_) => DiagnosticDemand::Include,
                 },
-            )
-        }
-        MatchExtent::ThroughLine(index) => {
-            let last = hit.bindings.get(usize::from(index))?;
-            let Ok(pos) = usize::try_from(last.end.saturating_sub(1).max(last.start)) else {
-                return None;
+                ..FileFacts::default()
             };
-            let starts = line_starts(file, source);
-            let line = starts.partition_point(|start| *start <= pos);
-            let Ok(end) = u32::try_from(starts.get(line).copied().unwrap_or(source.len())) else {
-                return None;
-            };
-            (first.start, end)
-        }
-        MatchExtent::Since(index) => (first.end, hit.bindings.get(usize::from(index))?.end),
-        MatchExtent::Until(index) => (first.start, hit.bindings.get(usize::from(index))?.start),
-        MatchExtent::Gap(index) => (first.end, hit.bindings.get(usize::from(index))?.start),
-    };
-    (start <= end).then_some(BoundCandidate {
-        rule: flow.rule,
-        id: projection_key(flow.extent, hit)?.id,
-        start,
-        end,
-    })
+            let status = W::Session::from((
+                self.worker,
+                &mut sink,
+                &mut self.catalog.borrow_mut().storage,
+            ))
+            .visit(file, source, demand, &mut facts);
+            totals.fact_requests =
+                u64::try_from(facts.requests.len()).map_err(|_error| WalkError::Library)?;
+            totals.cfg_files = u64::from(facts.analysis == FileAnalysis::ControlFlow);
+            totals.semantic_files = u64::from(facts.analysis != FileAnalysis::Syntax);
+            if let DiagnosticOutput::Collect(out) = diagnostics {
+                out.append(&mut facts.diagnostics);
+            }
+            match status? {
+                SyntaxAcceptance::Rejected => return Err(WalkError::Rejected),
+                SyntaxAcceptance::Undetermined => return Err(WalkError::Library),
+                SyntaxAcceptance::Accepted => {}
+            }
+            let mut candidates = sink.finish()?;
+            let locations = FileLocations::try_from((coordinates, facts))?;
+            // Guards over borrowed bytes and coordinates run before allocating a fact cache.
+            candidates.retain(|hit| {
+                program.flows.get(hit.rule).is_none_or(|flow| {
+                    let prefix = |slot: Count| {
+                        let binding = hit
+                            .bindings
+                            .get(usize::from(slot))
+                            .ok_or(GuardFailure::Undefined)?;
+                        let bytes = segment(source.into(), binding.start, binding.end)?;
+                        Ok::<_, GuardFailure>(self.worker.expression_prefix(bytes.into()))
+                    };
+                    flow.conditions.iter().all(|guard| {
+                        if let (
+                            Comparison::Equal,
+                            MatchValue::Read(
+                                lhs,
+                                MatchProperty::Fact(SyntaxProperty::ExpressionKey),
+                            ),
+                            MatchValue::Read(
+                                rhs,
+                                MatchProperty::Fact(SyntaxProperty::ExpressionKey),
+                            ),
+                        ) = (
+                            &guard.condition.comparison,
+                            &guard.condition.left,
+                            &guard.condition.right,
+                        ) && let (Ok(left), Ok(right)) = (prefix(*lhs), prefix(*rhs))
+                        {
+                            return left
+                                .zip(right)
+                                .all(|(left_byte, right_byte)| left_byte == right_byte);
+                        }
+                        true
+                    })
+                })
+            });
+            if candidates.is_empty() {
+                return Ok(Vec::new());
+            }
+
+            let mut published = self.select(program, source, &locations, candidates)?;
+            self.publish(&mut published);
+            totals.candidates_published =
+                u64::try_from(published.len()).map_err(|_error| WalkError::Library)?;
+            Ok(published)
+        })();
+        self.instruments.leave(
+            started,
+            &[
+                SharedFlowCount::FactRequests(totals.fact_requests).into(),
+                SharedFlowCount::CfgFiles(totals.cfg_files).into(),
+                SharedFlowCount::SemanticFiles(totals.semantic_files).into(),
+                SharedFlowCount::CandidatesPublished(totals.candidates_published).into(),
+            ],
+        );
+        result
+    }
 }
 
 /// Expand a collection inside its own binding. Coordinates remain relative

@@ -1,7 +1,7 @@
 //! Project the requested structural facts from a single parsed pattern.
 use super::super::constants as words;
-use super::PatternInput;
 use super::{NativeReader, PatternReader, Visitors};
+use super::{PatternBody, PatternCarrier, PatternInput};
 use oxc_regular_expression::ast::{
     Character, CharacterClassContents, CharacterKind, LookAroundAssertionKind as Assertion,
 };
@@ -156,10 +156,17 @@ impl<I, V, H> PatternFactsServicePort for NativeReader<'_, '_, I, V, H> {
         group: &mut [FactRequest],
     ) {
         let flag_start = input.options.flags_span_offset;
-        let parsed = if input.constructor {
-            ConstructorParser::new(self.arena, input.body, input.quoted, input.options).parse()
-        } else {
-            LiteralParser::new(self.arena, input.body, Some(input.flags), input.options).parse()
+        let quoted = match input.carrier {
+            PatternCarrier::WithFlags(raw) => Some(raw),
+            PatternCarrier::Literal | PatternCarrier::Constructor => None,
+        };
+        let parsed = match input.carrier {
+            PatternCarrier::Literal => {
+                LiteralParser::new(self.arena, input.body, Some(input.flags), input.options).parse()
+            }
+            PatternCarrier::Constructor | PatternCarrier::WithFlags(_) => {
+                ConstructorParser::new(self.arena, input.body, quoted, input.options).parse()
+            }
         };
         let mut leaves = Vec::new();
         let mut issues = Vec::new();
@@ -182,7 +189,7 @@ impl<I, V, H> PatternFactsServicePort for NativeReader<'_, '_, I, V, H> {
                 let mut status = PatternStatus::Malformed;
                 if let Some(label) = error.labels.as_slice().first() {
                     let start = label.offset();
-                    if input.quoted.is_some_and(|raw| {
+                    if quoted.is_some_and(|raw| {
                         start >= flag_start
                             && usize::try_from(start - flag_start)
                                 .is_ok_and(|offset| offset < raw.len())
@@ -206,7 +213,7 @@ impl<I, V, H> PatternFactsServicePort for NativeReader<'_, '_, I, V, H> {
             }
         };
         for read in group {
-            if let Some(value) = project(
+            if let Ok(value) = project(
                 read.property,
                 source,
                 owner,
@@ -264,10 +271,13 @@ fn project(
     nodes: &[RegExpAstKind<'_>],
     status: PatternStatus,
     issues: &[SyntaxItem],
-) -> Option<SyntaxValue> {
+) -> Result<SyntaxValue, Property> {
     let mut items = Vec::new();
     let result = match property {
-        Property::PatternStatus if input.known || status == PatternStatus::MalformedFlags => {
+        Property::PatternStatus
+            if input.body_kind == PatternBody::Static
+                || status == PatternStatus::MalformedFlags =>
+        {
             SyntaxValue::PatternStatus(status)
         }
         Property::PatternFlags => SyntaxValue::Text(input.flags.into()),
@@ -342,9 +352,9 @@ fn project(
         | Property::NumericValue
         | Property::NumericWidth
         | Property::RangeEnd
-        | Property::RangeStart => return None,
+        | Property::RangeStart => return Err(property),
     };
-    Some(result)
+    Ok(result)
 }
 
 /// Record every relation, including references to an already matched capture.

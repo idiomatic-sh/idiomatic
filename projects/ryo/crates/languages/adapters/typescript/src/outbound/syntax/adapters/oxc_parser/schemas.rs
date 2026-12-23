@@ -4,11 +4,16 @@ use super::constants::{
     COMMONJS_EXTENSION, JSX_EXTENSION, MODULE_EXTENSION, PLAIN_EXTENSION,
     SCRIPT_COMMONJS_EXTENSION, SCRIPT_EXTENSION, SCRIPT_JSX_EXTENSION, SCRIPT_MODULE_EXTENSION,
 };
+use super::passes::ExpressionEffect;
 use super::passes::ExpressionReader;
+use super::types::NodeMapping;
+use super::types::Production;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Dialect;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use oxc_ast::AstKind;
+use oxc_ast::ast::TSAccessibility;
 use oxc_ast::ast::{ClassType, FunctionType};
 use oxc_ast::ast::{MethodDefinitionKind, PropertyKind};
 use oxc_ast_visit::Visit;
@@ -16,19 +21,19 @@ use oxc_parser::{Kind as Lexeme, ParseOptions};
 use oxc_span::GetSpan as _;
 use oxc_span::SourceType;
 use ryo_language::connection::errors::WalkError;
-/// Exhaustive `AstKind -> Option<Node>` conversion table keeping `From::from` compact.
+/// Exhaustive grammar mapping for Oxc nodes.
 macro_rules! map_ast_kind {
     ($kind:expr) => {
         match $kind {
-            AstKind::Program(_) => Some(Node::Program),
+            AstKind::Program(_) => NodeMapping::Emit(Node::Program),
             AstKind::IdentifierName(_)
             | AstKind::IdentifierReference(_)
             | AstKind::BindingIdentifier(_)
             | AstKind::LabelIdentifier(_)
             | AstKind::TSThisParameter(_)
-            | AstKind::TSIndexSignatureName(_) => Some(Node::Identifier),
-            AstKind::ThisExpression(_) => Some(Node::ThisExpression),
-            AstKind::ArrayExpression(_) => Some(Node::ArrayExpression),
+            | AstKind::TSIndexSignatureName(_) => NodeMapping::Emit(Node::Identifier),
+            AstKind::ThisExpression(_) => NodeMapping::Emit(Node::ThisExpression),
+            AstKind::ArrayExpression(_) => NodeMapping::Emit(Node::ArrayExpression),
             AstKind::Elision(_)
             | AstKind::ParenthesizedExpression(_)
             | AstKind::Hashbang(_)
@@ -40,210 +45,232 @@ macro_rules! map_ast_kind {
             | AstKind::TSParenthesizedType(_)
             | AstKind::JSDocNullableType(_)
             | AstKind::JSDocNonNullableType(_)
-            | AstKind::JSDocUnknownType(_) => None,
-            AstKind::ObjectExpression(_) => Some(Node::ObjectExpression),
+            | AstKind::JSDocUnknownType(_) => NodeMapping::Transparent,
+            AstKind::ObjectExpression(_) => NodeMapping::Emit(Node::ObjectExpression),
             AstKind::ObjectProperty(_)
             | AstKind::AssignmentTargetPropertyIdentifier(_)
             | AstKind::AssignmentTargetPropertyProperty(_)
-            | AstKind::BindingProperty(_) => Some(Node::Property),
-            AstKind::TemplateLiteral(_) => Some(Node::TemplateLiteral),
-            AstKind::TaggedTemplateExpression(_) => Some(Node::TaggedTemplateExpression),
-            AstKind::TemplateElement(_) => Some(Node::TemplateElement),
+            | AstKind::BindingProperty(_) => NodeMapping::Emit(Node::Property),
+            AstKind::TemplateLiteral(_) => NodeMapping::Emit(Node::TemplateLiteral),
+            AstKind::TaggedTemplateExpression(_) => {
+                NodeMapping::Emit(Node::TaggedTemplateExpression)
+            }
+            AstKind::TemplateElement(_) => NodeMapping::Emit(Node::TemplateElement),
             AstKind::ComputedMemberExpression(_)
             | AstKind::StaticMemberExpression(_)
-            | AstKind::PrivateFieldExpression(_) => Some(Node::MemberExpression),
-            AstKind::CallExpression(_) => Some(Node::CallExpression),
-            AstKind::NewExpression(_) => Some(Node::NewExpression),
-            AstKind::ImportMeta(_) | AstKind::NewTarget(_) => Some(Node::MetaProperty),
-            AstKind::SpreadElement(_) => Some(Node::SpreadElement),
-            AstKind::UpdateExpression(_) => Some(Node::UpdateExpression),
-            AstKind::UnaryExpression(_) => Some(Node::UnaryExpression),
+            | AstKind::PrivateFieldExpression(_) => NodeMapping::Emit(Node::MemberExpression),
+            AstKind::CallExpression(_) => NodeMapping::Emit(Node::CallExpression),
+            AstKind::NewExpression(_) => NodeMapping::Emit(Node::NewExpression),
+            AstKind::ImportMeta(_) | AstKind::NewTarget(_) => NodeMapping::Emit(Node::MetaProperty),
+            AstKind::SpreadElement(_) => NodeMapping::Emit(Node::SpreadElement),
+            AstKind::UpdateExpression(_) => NodeMapping::Emit(Node::UpdateExpression),
+            AstKind::UnaryExpression(_) => NodeMapping::Emit(Node::UnaryExpression),
             AstKind::BinaryExpression(_) | AstKind::PrivateInExpression(_) => {
-                Some(Node::BinaryExpression)
+                NodeMapping::Emit(Node::BinaryExpression)
             }
-            AstKind::LogicalExpression(_) => Some(Node::LogicalExpression),
-            AstKind::ConditionalExpression(_) => Some(Node::ConditionalExpression),
-            AstKind::AssignmentExpression(_) => Some(Node::AssignmentExpression),
+            AstKind::LogicalExpression(_) => NodeMapping::Emit(Node::LogicalExpression),
+            AstKind::ConditionalExpression(_) => NodeMapping::Emit(Node::ConditionalExpression),
+            AstKind::AssignmentExpression(_) => NodeMapping::Emit(Node::AssignmentExpression),
             AstKind::ArrayAssignmentTarget(_) | AstKind::ArrayPattern(_) => {
-                Some(Node::ArrayPattern)
+                NodeMapping::Emit(Node::ArrayPattern)
             }
             AstKind::ObjectAssignmentTarget(_) | AstKind::ObjectPattern(_) => {
-                Some(Node::ObjectPattern)
+                NodeMapping::Emit(Node::ObjectPattern)
             }
             AstKind::AssignmentTargetRest(_)
             | AstKind::BindingRestElement(_)
-            | AstKind::FormalParameterRest(_) => Some(Node::RestElement),
+            | AstKind::FormalParameterRest(_) => NodeMapping::Emit(Node::RestElement),
             AstKind::AssignmentTargetWithDefault(_) | AstKind::AssignmentPattern(_) => {
-                Some(Node::AssignmentPattern)
+                NodeMapping::Emit(Node::AssignmentPattern)
             }
-            AstKind::SequenceExpression(_) => Some(Node::SequenceExpression),
-            AstKind::Super(_) => Some(Node::Super),
-            AstKind::AwaitExpression(_) => Some(Node::AwaitExpression),
-            AstKind::ChainExpression(_) => Some(Node::ChainExpression),
+            AstKind::SequenceExpression(_) => NodeMapping::Emit(Node::SequenceExpression),
+            AstKind::Super(_) => NodeMapping::Emit(Node::Super),
+            AstKind::AwaitExpression(_) => NodeMapping::Emit(Node::AwaitExpression),
+            AstKind::ChainExpression(_) => NodeMapping::Emit(Node::ChainExpression),
             AstKind::Directive(_) | AstKind::ExpressionStatement(_) => {
-                Some(Node::ExpressionStatement)
+                NodeMapping::Emit(Node::ExpressionStatement)
             }
-            AstKind::BlockStatement(_) | AstKind::FunctionBody(_) => Some(Node::BlockStatement),
-            AstKind::VariableDeclaration(_) => Some(Node::VariableDeclaration),
-            AstKind::VariableDeclarator(_) => Some(Node::VariableDeclarator),
-            AstKind::EmptyStatement(_) => Some(Node::EmptyStatement),
-            AstKind::IfStatement(_) => Some(Node::IfStatement),
-            AstKind::DoWhileStatement(_) => Some(Node::DoWhileStatement),
-            AstKind::WhileStatement(_) => Some(Node::WhileStatement),
-            AstKind::ForStatement(_) => Some(Node::ForStatement),
-            AstKind::ForInStatement(_) => Some(Node::ForInStatement),
-            AstKind::ForOfStatement(_) => Some(Node::ForOfStatement),
-            AstKind::ContinueStatement(_) => Some(Node::ContinueStatement),
-            AstKind::BreakStatement(_) => Some(Node::BreakStatement),
-            AstKind::ReturnStatement(_) => Some(Node::ReturnStatement),
-            AstKind::WithStatement(_) => Some(Node::WithStatement),
-            AstKind::SwitchStatement(_) => Some(Node::SwitchStatement),
-            AstKind::SwitchCase(_) => Some(Node::SwitchCase),
-            AstKind::LabeledStatement(_) => Some(Node::LabeledStatement),
-            AstKind::ThrowStatement(_) => Some(Node::ThrowStatement),
-            AstKind::TryStatement(_) => Some(Node::TryStatement),
-            AstKind::CatchClause(_) => Some(Node::CatchClause),
-            AstKind::DebuggerStatement(_) => Some(Node::DebuggerStatement),
-            AstKind::Function(function) => Some(match function.r#type {
+            AstKind::BlockStatement(_) | AstKind::FunctionBody(_) => {
+                NodeMapping::Emit(Node::BlockStatement)
+            }
+            AstKind::VariableDeclaration(_) => NodeMapping::Emit(Node::VariableDeclaration),
+            AstKind::VariableDeclarator(_) => NodeMapping::Emit(Node::VariableDeclarator),
+            AstKind::EmptyStatement(_) => NodeMapping::Emit(Node::EmptyStatement),
+            AstKind::IfStatement(_) => NodeMapping::Emit(Node::IfStatement),
+            AstKind::DoWhileStatement(_) => NodeMapping::Emit(Node::DoWhileStatement),
+            AstKind::WhileStatement(_) => NodeMapping::Emit(Node::WhileStatement),
+            AstKind::ForStatement(_) => NodeMapping::Emit(Node::ForStatement),
+            AstKind::ForInStatement(_) => NodeMapping::Emit(Node::ForInStatement),
+            AstKind::ForOfStatement(_) => NodeMapping::Emit(Node::ForOfStatement),
+            AstKind::ContinueStatement(_) => NodeMapping::Emit(Node::ContinueStatement),
+            AstKind::BreakStatement(_) => NodeMapping::Emit(Node::BreakStatement),
+            AstKind::ReturnStatement(_) => NodeMapping::Emit(Node::ReturnStatement),
+            AstKind::WithStatement(_) => NodeMapping::Emit(Node::WithStatement),
+            AstKind::SwitchStatement(_) => NodeMapping::Emit(Node::SwitchStatement),
+            AstKind::SwitchCase(_) => NodeMapping::Emit(Node::SwitchCase),
+            AstKind::LabeledStatement(_) => NodeMapping::Emit(Node::LabeledStatement),
+            AstKind::ThrowStatement(_) => NodeMapping::Emit(Node::ThrowStatement),
+            AstKind::TryStatement(_) => NodeMapping::Emit(Node::TryStatement),
+            AstKind::CatchClause(_) => NodeMapping::Emit(Node::CatchClause),
+            AstKind::DebuggerStatement(_) => NodeMapping::Emit(Node::DebuggerStatement),
+            AstKind::Function(function) => NodeMapping::Emit(match function.r#type {
                 FunctionType::FunctionDeclaration => Node::FunctionDeclaration,
                 FunctionType::FunctionExpression => Node::FunctionExpression,
                 FunctionType::TSDeclareFunction => Node::TSDeclareFunction,
                 FunctionType::TSEmptyBodyFunctionExpression => Node::TSEmptyBodyFunctionExpression,
             }),
-            AstKind::ArrowFunctionExpression(_) => Some(Node::ArrowFunctionExpression),
-            AstKind::YieldExpression(_) => Some(Node::YieldExpression),
-            AstKind::Class(class) => Some(match class.r#type {
+            AstKind::ArrowFunctionExpression(_) => NodeMapping::Emit(Node::ArrowFunctionExpression),
+            AstKind::YieldExpression(_) => NodeMapping::Emit(Node::YieldExpression),
+            AstKind::Class(class) => NodeMapping::Emit(match class.r#type {
                 ClassType::ClassDeclaration => Node::ClassDeclaration,
                 ClassType::ClassExpression => Node::ClassExpression,
             }),
-            AstKind::ClassBody(_) => Some(Node::ClassBody),
-            AstKind::MethodDefinition(_) => Some(Node::MethodDefinition),
-            AstKind::PropertyDefinition(_) => Some(Node::PropertyDefinition),
-            AstKind::PrivateIdentifier(_) => Some(Node::PrivateIdentifier),
-            AstKind::StaticBlock(_) => Some(Node::StaticBlock),
-            AstKind::AccessorProperty(_) => Some(Node::AccessorProperty),
-            AstKind::ImportExpression(_) => Some(Node::ImportExpression),
-            AstKind::ImportDeclaration(_) => Some(Node::ImportDeclaration),
-            AstKind::ImportSpecifier(_) => Some(Node::ImportSpecifier),
-            AstKind::ImportDefaultSpecifier(_) => Some(Node::ImportDefaultSpecifier),
-            AstKind::ImportNamespaceSpecifier(_) => Some(Node::ImportNamespaceSpecifier),
-            AstKind::ImportAttribute(_) => Some(Node::ImportAttribute),
-            AstKind::ExportNamedDeclaration(_) => Some(Node::ExportNamedDeclaration),
-            AstKind::ExportDefaultDeclaration(_) => Some(Node::ExportDefaultDeclaration),
-            AstKind::ExportAllDeclaration(_) => Some(Node::ExportAllDeclaration),
-            AstKind::ExportSpecifier(_) => Some(Node::ExportSpecifier),
+            AstKind::ClassBody(_) => NodeMapping::Emit(Node::ClassBody),
+            AstKind::MethodDefinition(_) => NodeMapping::Emit(Node::MethodDefinition),
+            AstKind::PropertyDefinition(_) => NodeMapping::Emit(Node::PropertyDefinition),
+            AstKind::PrivateIdentifier(_) => NodeMapping::Emit(Node::PrivateIdentifier),
+            AstKind::StaticBlock(_) => NodeMapping::Emit(Node::StaticBlock),
+            AstKind::AccessorProperty(_) => NodeMapping::Emit(Node::AccessorProperty),
+            AstKind::ImportExpression(_) => NodeMapping::Emit(Node::ImportExpression),
+            AstKind::ImportDeclaration(_) => NodeMapping::Emit(Node::ImportDeclaration),
+            AstKind::ImportSpecifier(_) => NodeMapping::Emit(Node::ImportSpecifier),
+            AstKind::ImportDefaultSpecifier(_) => NodeMapping::Emit(Node::ImportDefaultSpecifier),
+            AstKind::ImportNamespaceSpecifier(_) => {
+                NodeMapping::Emit(Node::ImportNamespaceSpecifier)
+            }
+            AstKind::ImportAttribute(_) => NodeMapping::Emit(Node::ImportAttribute),
+            AstKind::ExportNamedDeclaration(_) => NodeMapping::Emit(Node::ExportNamedDeclaration),
+            AstKind::ExportDefaultDeclaration(_) => {
+                NodeMapping::Emit(Node::ExportDefaultDeclaration)
+            }
+            AstKind::ExportAllDeclaration(_) => NodeMapping::Emit(Node::ExportAllDeclaration),
+            AstKind::ExportSpecifier(_) => NodeMapping::Emit(Node::ExportSpecifier),
             AstKind::BooleanLiteral(_)
             | AstKind::NullLiteral(_)
             | AstKind::NumericLiteral(_)
             | AstKind::StringLiteral(_)
             | AstKind::BigIntLiteral(_)
-            | AstKind::RegExpLiteral(_) => Some(Node::Literal),
-            AstKind::JSXElement(_) => Some(Node::JSXElement),
-            AstKind::JSXOpeningElement(_) => Some(Node::JSXOpeningElement),
-            AstKind::JSXClosingElement(_) => Some(Node::JSXClosingElement),
-            AstKind::JSXFragment(_) => Some(Node::JSXFragment),
-            AstKind::JSXOpeningFragment(_) => Some(Node::JSXOpeningFragment),
-            AstKind::JSXClosingFragment(_) => Some(Node::JSXClosingFragment),
-            AstKind::JSXNamespacedName(_) => Some(Node::JSXNamespacedName),
-            AstKind::JSXMemberExpression(_) => Some(Node::JSXMemberExpression),
-            AstKind::JSXExpressionContainer(_) => Some(Node::JSXExpressionContainer),
-            AstKind::JSXEmptyExpression(_) => Some(Node::JSXEmptyExpression),
-            AstKind::JSXAttribute(_) => Some(Node::JSXAttribute),
-            AstKind::JSXSpreadAttribute(_) => Some(Node::JSXSpreadAttribute),
-            AstKind::JSXIdentifier(_) => Some(Node::JSXIdentifier),
-            AstKind::JSXSpreadChild(_) => Some(Node::JSXSpreadChild),
-            AstKind::JSXText(_) => Some(Node::JSXText),
-            AstKind::TSEnumDeclaration(_) => Some(Node::TSEnumDeclaration),
-            AstKind::TSEnumBody(_) => Some(Node::TSEnumBody),
-            AstKind::TSEnumMember(_) => Some(Node::TSEnumMember),
-            AstKind::TSTypeAnnotation(_) => Some(Node::TSTypeAnnotation),
-            AstKind::TSLiteralType(_) => Some(Node::TSLiteralType),
-            AstKind::TSConditionalType(_) => Some(Node::TSConditionalType),
-            AstKind::TSUnionType(_) => Some(Node::TSUnionType),
-            AstKind::TSIntersectionType(_) => Some(Node::TSIntersectionType),
-            AstKind::TSTypeOperator(_) => Some(Node::TSTypeOperator),
-            AstKind::TSArrayType(_) => Some(Node::TSArrayType),
-            AstKind::TSIndexedAccessType(_) => Some(Node::TSIndexedAccessType),
-            AstKind::TSTupleType(_) => Some(Node::TSTupleType),
-            AstKind::TSNamedTupleMember(_) => Some(Node::TSNamedTupleMember),
-            AstKind::TSOptionalType(_) => Some(Node::TSOptionalType),
-            AstKind::TSRestType(_) => Some(Node::TSRestType),
-            AstKind::TSAnyKeyword(_) => Some(Node::TSAnyKeyword),
-            AstKind::TSStringKeyword(_) => Some(Node::TSStringKeyword),
-            AstKind::TSBooleanKeyword(_) => Some(Node::TSBooleanKeyword),
-            AstKind::TSNumberKeyword(_) => Some(Node::TSNumberKeyword),
-            AstKind::TSNeverKeyword(_) => Some(Node::TSNeverKeyword),
-            AstKind::TSIntrinsicKeyword(_) => Some(Node::TSIntrinsicKeyword),
-            AstKind::TSUnknownKeyword(_) => Some(Node::TSUnknownKeyword),
-            AstKind::TSNullKeyword(_) => Some(Node::TSNullKeyword),
-            AstKind::TSUndefinedKeyword(_) => Some(Node::TSUndefinedKeyword),
-            AstKind::TSVoidKeyword(_) => Some(Node::TSVoidKeyword),
-            AstKind::TSSymbolKeyword(_) => Some(Node::TSSymbolKeyword),
-            AstKind::TSThisType(_) => Some(Node::TSThisType),
-            AstKind::TSObjectKeyword(_) => Some(Node::TSObjectKeyword),
-            AstKind::TSBigIntKeyword(_) => Some(Node::TSBigIntKeyword),
-            AstKind::TSTypeReference(_) => Some(Node::TSTypeReference),
+            | AstKind::RegExpLiteral(_) => NodeMapping::Emit(Node::Literal),
+            AstKind::JSXElement(_) => NodeMapping::Emit(Node::JSXElement),
+            AstKind::JSXOpeningElement(_) => NodeMapping::Emit(Node::JSXOpeningElement),
+            AstKind::JSXClosingElement(_) => NodeMapping::Emit(Node::JSXClosingElement),
+            AstKind::JSXFragment(_) => NodeMapping::Emit(Node::JSXFragment),
+            AstKind::JSXOpeningFragment(_) => NodeMapping::Emit(Node::JSXOpeningFragment),
+            AstKind::JSXClosingFragment(_) => NodeMapping::Emit(Node::JSXClosingFragment),
+            AstKind::JSXNamespacedName(_) => NodeMapping::Emit(Node::JSXNamespacedName),
+            AstKind::JSXMemberExpression(_) => NodeMapping::Emit(Node::JSXMemberExpression),
+            AstKind::JSXExpressionContainer(_) => NodeMapping::Emit(Node::JSXExpressionContainer),
+            AstKind::JSXEmptyExpression(_) => NodeMapping::Emit(Node::JSXEmptyExpression),
+            AstKind::JSXAttribute(_) => NodeMapping::Emit(Node::JSXAttribute),
+            AstKind::JSXSpreadAttribute(_) => NodeMapping::Emit(Node::JSXSpreadAttribute),
+            AstKind::JSXIdentifier(_) => NodeMapping::Emit(Node::JSXIdentifier),
+            AstKind::JSXSpreadChild(_) => NodeMapping::Emit(Node::JSXSpreadChild),
+            AstKind::JSXText(_) => NodeMapping::Emit(Node::JSXText),
+            AstKind::TSEnumDeclaration(_) => NodeMapping::Emit(Node::TSEnumDeclaration),
+            AstKind::TSEnumBody(_) => NodeMapping::Emit(Node::TSEnumBody),
+            AstKind::TSEnumMember(_) => NodeMapping::Emit(Node::TSEnumMember),
+            AstKind::TSTypeAnnotation(_) => NodeMapping::Emit(Node::TSTypeAnnotation),
+            AstKind::TSLiteralType(_) => NodeMapping::Emit(Node::TSLiteralType),
+            AstKind::TSConditionalType(_) => NodeMapping::Emit(Node::TSConditionalType),
+            AstKind::TSUnionType(_) => NodeMapping::Emit(Node::TSUnionType),
+            AstKind::TSIntersectionType(_) => NodeMapping::Emit(Node::TSIntersectionType),
+            AstKind::TSTypeOperator(_) => NodeMapping::Emit(Node::TSTypeOperator),
+            AstKind::TSArrayType(_) => NodeMapping::Emit(Node::TSArrayType),
+            AstKind::TSIndexedAccessType(_) => NodeMapping::Emit(Node::TSIndexedAccessType),
+            AstKind::TSTupleType(_) => NodeMapping::Emit(Node::TSTupleType),
+            AstKind::TSNamedTupleMember(_) => NodeMapping::Emit(Node::TSNamedTupleMember),
+            AstKind::TSOptionalType(_) => NodeMapping::Emit(Node::TSOptionalType),
+            AstKind::TSRestType(_) => NodeMapping::Emit(Node::TSRestType),
+            AstKind::TSAnyKeyword(_) => NodeMapping::Emit(Node::TSAnyKeyword),
+            AstKind::TSStringKeyword(_) => NodeMapping::Emit(Node::TSStringKeyword),
+            AstKind::TSBooleanKeyword(_) => NodeMapping::Emit(Node::TSBooleanKeyword),
+            AstKind::TSNumberKeyword(_) => NodeMapping::Emit(Node::TSNumberKeyword),
+            AstKind::TSNeverKeyword(_) => NodeMapping::Emit(Node::TSNeverKeyword),
+            AstKind::TSIntrinsicKeyword(_) => NodeMapping::Emit(Node::TSIntrinsicKeyword),
+            AstKind::TSUnknownKeyword(_) => NodeMapping::Emit(Node::TSUnknownKeyword),
+            AstKind::TSNullKeyword(_) => NodeMapping::Emit(Node::TSNullKeyword),
+            AstKind::TSUndefinedKeyword(_) => NodeMapping::Emit(Node::TSUndefinedKeyword),
+            AstKind::TSVoidKeyword(_) => NodeMapping::Emit(Node::TSVoidKeyword),
+            AstKind::TSSymbolKeyword(_) => NodeMapping::Emit(Node::TSSymbolKeyword),
+            AstKind::TSThisType(_) => NodeMapping::Emit(Node::TSThisType),
+            AstKind::TSObjectKeyword(_) => NodeMapping::Emit(Node::TSObjectKeyword),
+            AstKind::TSBigIntKeyword(_) => NodeMapping::Emit(Node::TSBigIntKeyword),
+            AstKind::TSTypeReference(_) => NodeMapping::Emit(Node::TSTypeReference),
             AstKind::TSQualifiedName(_) | AstKind::TSImportTypeQualifiedName(_) => {
-                Some(Node::TSQualifiedName)
+                NodeMapping::Emit(Node::TSQualifiedName)
             }
-            AstKind::TSTypeParameterInstantiation(_) => Some(Node::TSTypeParameterInstantiation),
-            AstKind::TSTypeParameter(_) => Some(Node::TSTypeParameter),
-            AstKind::TSTypeParameterDeclaration(_) => Some(Node::TSTypeParameterDeclaration),
-            AstKind::TSTypeAliasDeclaration(_) => Some(Node::TSTypeAliasDeclaration),
-            AstKind::TSClassImplements(_) => Some(Node::TSClassImplements),
-            AstKind::TSInterfaceDeclaration(_) => Some(Node::TSInterfaceDeclaration),
-            AstKind::TSInterfaceBody(_) => Some(Node::TSInterfaceBody),
-            AstKind::TSPropertySignature(_) => Some(Node::TSPropertySignature),
-            AstKind::TSIndexSignature(_) => Some(Node::TSIndexSignature),
-            AstKind::TSCallSignatureDeclaration(_) => Some(Node::TSCallSignatureDeclaration),
-            AstKind::TSMethodSignature(_) => Some(Node::TSMethodSignature),
+            AstKind::TSTypeParameterInstantiation(_) => {
+                NodeMapping::Emit(Node::TSTypeParameterInstantiation)
+            }
+            AstKind::TSTypeParameter(_) => NodeMapping::Emit(Node::TSTypeParameter),
+            AstKind::TSTypeParameterDeclaration(_) => {
+                NodeMapping::Emit(Node::TSTypeParameterDeclaration)
+            }
+            AstKind::TSTypeAliasDeclaration(_) => NodeMapping::Emit(Node::TSTypeAliasDeclaration),
+            AstKind::TSClassImplements(_) => NodeMapping::Emit(Node::TSClassImplements),
+            AstKind::TSInterfaceDeclaration(_) => NodeMapping::Emit(Node::TSInterfaceDeclaration),
+            AstKind::TSInterfaceBody(_) => NodeMapping::Emit(Node::TSInterfaceBody),
+            AstKind::TSPropertySignature(_) => NodeMapping::Emit(Node::TSPropertySignature),
+            AstKind::TSIndexSignature(_) => NodeMapping::Emit(Node::TSIndexSignature),
+            AstKind::TSCallSignatureDeclaration(_) => {
+                NodeMapping::Emit(Node::TSCallSignatureDeclaration)
+            }
+            AstKind::TSMethodSignature(_) => NodeMapping::Emit(Node::TSMethodSignature),
             AstKind::TSConstructSignatureDeclaration(_) => {
-                Some(Node::TSConstructSignatureDeclaration)
+                NodeMapping::Emit(Node::TSConstructSignatureDeclaration)
             }
-            AstKind::TSInterfaceHeritage(_) => Some(Node::TSInterfaceHeritage),
-            AstKind::TSTypePredicate(_) => Some(Node::TSTypePredicate),
+            AstKind::TSInterfaceHeritage(_) => NodeMapping::Emit(Node::TSInterfaceHeritage),
+            AstKind::TSTypePredicate(_) => NodeMapping::Emit(Node::TSTypePredicate),
             AstKind::TSModuleDeclaration(_) | AstKind::TSGlobalDeclaration(_) => {
-                Some(Node::TSModuleDeclaration)
+                NodeMapping::Emit(Node::TSModuleDeclaration)
             }
-            AstKind::TSModuleBlock(_) => Some(Node::TSModuleBlock),
-            AstKind::TSTypeLiteral(_) => Some(Node::TSTypeLiteral),
-            AstKind::TSInferType(_) => Some(Node::TSInferType),
-            AstKind::TSTypeQuery(_) => Some(Node::TSTypeQuery),
-            AstKind::TSImportType(_) => Some(Node::TSImportType),
-            AstKind::TSFunctionType(_) => Some(Node::TSFunctionType),
-            AstKind::TSConstructorType(_) => Some(Node::TSConstructorType),
-            AstKind::TSMappedType(_) => Some(Node::TSMappedType),
-            AstKind::TSTemplateLiteralType(_) => Some(Node::TSTemplateLiteralType),
-            AstKind::TSAsExpression(_) => Some(Node::TSAsExpression),
-            AstKind::TSSatisfiesExpression(_) => Some(Node::TSSatisfiesExpression),
-            AstKind::TSTypeAssertion(_) => Some(Node::TSTypeAssertion),
-            AstKind::TSImportEqualsDeclaration(_) => Some(Node::TSImportEqualsDeclaration),
-            AstKind::TSExternalModuleReference(_) => Some(Node::TSExternalModuleReference),
-            AstKind::TSNonNullExpression(_) => Some(Node::TSNonNullExpression),
-            AstKind::Decorator(_) => Some(Node::Decorator),
-            AstKind::TSExportAssignment(_) => Some(Node::TSExportAssignment),
-            AstKind::TSNamespaceExportDeclaration(_) => Some(Node::TSNamespaceExportDeclaration),
-            AstKind::TSInstantiationExpression(_) => Some(Node::TSInstantiationExpression),
+            AstKind::TSModuleBlock(_) => NodeMapping::Emit(Node::TSModuleBlock),
+            AstKind::TSTypeLiteral(_) => NodeMapping::Emit(Node::TSTypeLiteral),
+            AstKind::TSInferType(_) => NodeMapping::Emit(Node::TSInferType),
+            AstKind::TSTypeQuery(_) => NodeMapping::Emit(Node::TSTypeQuery),
+            AstKind::TSImportType(_) => NodeMapping::Emit(Node::TSImportType),
+            AstKind::TSFunctionType(_) => NodeMapping::Emit(Node::TSFunctionType),
+            AstKind::TSConstructorType(_) => NodeMapping::Emit(Node::TSConstructorType),
+            AstKind::TSMappedType(_) => NodeMapping::Emit(Node::TSMappedType),
+            AstKind::TSTemplateLiteralType(_) => NodeMapping::Emit(Node::TSTemplateLiteralType),
+            AstKind::TSAsExpression(_) => NodeMapping::Emit(Node::TSAsExpression),
+            AstKind::TSSatisfiesExpression(_) => NodeMapping::Emit(Node::TSSatisfiesExpression),
+            AstKind::TSTypeAssertion(_) => NodeMapping::Emit(Node::TSTypeAssertion),
+            AstKind::TSImportEqualsDeclaration(_) => {
+                NodeMapping::Emit(Node::TSImportEqualsDeclaration)
+            }
+            AstKind::TSExternalModuleReference(_) => {
+                NodeMapping::Emit(Node::TSExternalModuleReference)
+            }
+            AstKind::TSNonNullExpression(_) => NodeMapping::Emit(Node::TSNonNullExpression),
+            AstKind::Decorator(_) => NodeMapping::Emit(Node::Decorator),
+            AstKind::TSExportAssignment(_) => NodeMapping::Emit(Node::TSExportAssignment),
+            AstKind::TSNamespaceExportDeclaration(_) => {
+                NodeMapping::Emit(Node::TSNamespaceExportDeclaration)
+            }
+            AstKind::TSInstantiationExpression(_) => {
+                NodeMapping::Emit(Node::TSInstantiationExpression)
+            }
         }
     };
 }
 
-/// The parser's typed node at the conversion boundary.
+/// Native parser production before grammar projection.
 struct NodeSchema<'a>(AstKind<'a>);
 
-impl From<NodeSchema<'_>> for Option<Node> {
+impl From<NodeSchema<'_>> for NodeMapping {
     fn from(schema: NodeSchema<'_>) -> Self {
         map_ast_kind!(schema.0)
     }
 }
 
-/// The standard node for a parser node, or a transparent parser wrapper.
-pub(super) fn node_kind(kind: AstKind<'_>) -> Option<Node> {
+/// Resolve a native production before deciding whether to visit its children.
+pub(super) fn node_kind(kind: AstKind<'_>) -> NodeMapping {
     NodeSchema(kind).into()
 }
 
-/// Returns `Some(Token::Punctuator)` when `kind` is one of the standard ECMAScript/TypeScript punctuator lexemes.
-const fn punctuator_token(kind: Lexeme) -> Option<Token> {
+/// Accept only known punctuation tokens.
+const fn punctuator_token(kind: Lexeme) -> Result<Token, Lexeme> {
     if matches!(
         kind,
         Lexeme::Amp
@@ -305,9 +332,9 @@ const fn punctuator_token(kind: Lexeme) -> Option<Token> {
             | Lexeme::Arrow
             | Lexeme::At
     ) {
-        Some(Token::Punctuator)
+        Ok(Token::Punctuator)
     } else {
-        None
+        Err(kind)
     }
 }
 
@@ -355,7 +382,7 @@ pub(super) fn token_kind(kind: Lexeme) -> Result<Token, Lexeme> {
     if kind.is_identifier_or_keyword() {
         return Ok(Token::Identifier);
     }
-    punctuator_token(kind).ok_or(kind)
+    punctuator_token(kind)
 }
 
 #[cfg(test)]
@@ -398,8 +425,13 @@ pub(super) fn source_type_of(dialect: Dialect) -> Result<SourceType, WalkError> 
 
 impl<'a> Visit<'a> for ExpressionReader<'a> {
     fn enter_node(&mut self, kind: AstKind<'a>) {
-        self.pure &= !impure(kind);
-        let name = node_kind(kind).map_or("wrapper", <&'static str>::from);
+        if effect(kind) == ExpressionEffect::Observable {
+            self.effect = ExpressionEffect::Observable;
+        }
+        let name = match node_kind(kind) {
+            NodeMapping::Emit(node) => <&'static str>::from(node),
+            NodeMapping::Transparent => "wrapper",
+        };
         self.shape.push('(');
         self.shape.push_str(name);
         let detail = match (kind, kind.identifier_name()) {
@@ -497,8 +529,8 @@ impl<'a> Visit<'a> for ExpressionReader<'a> {
 }
 
 /// Expression forms with observable evaluation effects.
-fn impure(kind: AstKind<'_>) -> Effect {
-    matches!(
+fn effect(kind: AstKind<'_>) -> ExpressionEffect {
+    if matches!(
         kind,
         AstKind::CallExpression(_)
             | AstKind::NewExpression(_)
@@ -507,7 +539,82 @@ fn impure(kind: AstKind<'_>) -> Effect {
             | AstKind::AwaitExpression(_)
             | AstKind::YieldExpression(_)
             | AstKind::TaggedTemplateExpression(_)
-    )
+    ) {
+        ExpressionEffect::Observable
+    } else {
+        ExpressionEffect::Pure
+    }
 }
-/// Whether evaluation has side effects.
-type Effect = bool;
+
+/// Tag in the registered grammar.
+type Tag = u16;
+/// The grammar names operator tokens by lexical category.
+pub(super) fn tag(kind: Production<'_>) -> Tag {
+    let visibility = |access| match access {
+        TSAccessibility::Private => Node::TSPrivateKeyword,
+        TSAccessibility::Protected => Node::TSProtectedKeyword,
+        TSAccessibility::Public => Node::TSPublicKeyword,
+    };
+    let tag = match kind {
+        Production::Native(AstKind::BinaryExpression(it)) if it.operator.is_keyword() => {
+            Kind::Token(Token::Keyword)
+        }
+        Production::Native(AstKind::UnaryExpression(it)) if it.operator.is_keyword() => {
+            Kind::Token(Token::Keyword)
+        }
+        Production::Native(AstKind::VariableDeclaration(it)) if it.declare => {
+            Kind::Node(Node::TSDeclareKeyword)
+        }
+        Production::Native(AstKind::PrivateInExpression(_) | AstKind::VariableDeclaration(_)) => {
+            Kind::Token(Token::Keyword)
+        }
+        Production::Native(
+            AstKind::BinaryExpression(_)
+            | AstKind::LogicalExpression(_)
+            | AstKind::UnaryExpression(_)
+            | AstKind::UpdateExpression(_)
+            | AstKind::AssignmentExpression(_),
+        ) => Kind::Token(Token::Punctuator),
+        Production::Native(AstKind::Function(it)) if it.declare => {
+            Kind::Node(Node::TSDeclareKeyword)
+        }
+        Production::Native(AstKind::Function(it)) if it.r#async => Kind::Node(Node::TSAsyncKeyword),
+        Production::Native(AstKind::ArrowFunctionExpression(it)) if it.r#async => {
+            Kind::Node(Node::TSAsyncKeyword)
+        }
+        Production::Native(AstKind::Function(it)) if it.generator => Kind::Token(Token::Punctuator),
+        Production::Native(AstKind::Class(it)) if it.declare => Kind::Node(Node::TSDeclareKeyword),
+        Production::Native(AstKind::Class(it)) if it.r#abstract => {
+            Kind::Node(Node::TSAbstractKeyword)
+        }
+        Production::Native(AstKind::MethodDefinition(it)) if it.r#static => {
+            Kind::Node(Node::TSStaticKeyword)
+        }
+        Production::Native(AstKind::PropertyDefinition(it)) if it.r#static => {
+            Kind::Node(Node::TSStaticKeyword)
+        }
+        Production::Native(AstKind::PropertyDefinition(it)) if it.readonly => {
+            Kind::Node(Node::TSReadonlyKeyword)
+        }
+        Production::Native(AstKind::PropertyDefinition(it)) if it.declare => {
+            Kind::Node(Node::TSDeclareKeyword)
+        }
+        Production::Native(AstKind::MethodDefinition(it)) => {
+            return it.accessibility.map_or(0, |value| {
+                syntax_types::kind_bits(Kind::Node(visibility(value))).into()
+            });
+        }
+        Production::Native(AstKind::PropertyDefinition(it)) => {
+            return it.accessibility.map_or(0, |value| {
+                syntax_types::kind_bits(Kind::Node(visibility(value))).into()
+            });
+        }
+        Production::Native(
+            AstKind::ExportNamedDeclaration(_)
+            | AstKind::ExportAllDeclaration(_)
+            | AstKind::ExportDefaultDeclaration(_),
+        ) => Kind::Node(Node::TSExportKeyword),
+        Production::Synthetic | Production::Native(_) => return 0,
+    };
+    syntax_types::kind_bits(tag).into()
+}

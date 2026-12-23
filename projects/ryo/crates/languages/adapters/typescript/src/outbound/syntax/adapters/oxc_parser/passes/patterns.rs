@@ -6,7 +6,9 @@
 //! parses them with `oxc_regular_expression`, assigning synthetic pattern node positions in the
 //! high-bit namespace starting at `PATTERN_ELEMENT_BASE` (`0xC000_0000`).
 use super::super::constants::{EMPTY_PATTERN, NO_FLAGS, PATTERN_ELEMENT_BASE, UNKNOWN_FLAGS};
-use super::super::types::{Carrier, PatternFlags, PatternForm, PatternOrigin, PatternReach};
+use super::super::types::{
+    Carrier, PatternFlags, PatternForm, PatternLocation, PatternOrigin, PatternReach,
+};
 use super::SyntaxOxcPassReader;
 use crate::domain::file_view::types::{
     CarrierFacts, PatternElementFact, PatternFacts, PatternFlagStatus, PatternFlagText,
@@ -392,8 +394,10 @@ fn collect_literal_carriers<'a>(
         out.push(Carrier {
             host,
             span,
-            form: PatternForm::Literal(Span::new(pattern_start, pattern_end)),
-            flags: PatternFlags::Bare(Span::new(flags_start, span.end)),
+            form: PatternForm::Literal(
+                Span::new(pattern_start, pattern_end),
+                Span::new(flags_start, span.end),
+            ),
         });
     }
 }
@@ -407,7 +411,7 @@ enum PatternOutcome<'a> {
         /// The library's message.
         message: ToolMessage,
         /// The place the message points at.
-        place: Option<Span>,
+        place: PatternLocation,
     },
 }
 
@@ -418,7 +422,7 @@ struct ParsedPattern<'a> {
     /// The flags the pattern was read with.
     flags: NameText<'a>,
     /// Where the flags are written, when they are.
-    flags_span: Option<Span>,
+    flags_span: PatternLocation,
     /// What the library made of the pattern.
     outcome: PatternOutcome<'a>,
 }
@@ -428,18 +432,17 @@ fn parse_carrier<'a>(
     allocator: &'a Allocator,
     source: NameText<'a>,
     carrier: &Carrier<'a>,
-) -> Option<ParsedPattern<'a>> {
-    let (flags, flags_span) = match carrier.flags {
-        PatternFlags::Bare(span) => (slice(source, span), Some(span)),
-        PatternFlags::Quoted(span, text) => (text, Some(span)),
-        PatternFlags::Absent => (NameText::from(NO_FLAGS), None),
-        PatternFlags::Unknown => (NameText::from(UNKNOWN_FLAGS), None),
+) -> ParsedPattern<'a> {
+    let (flags, flags_span) = match carrier.form {
+        PatternForm::Literal(_, span) => (slice(source, span), PatternLocation::Written(span)),
+        PatternForm::Constructor(_, flags) | PatternForm::Flags(flags) => match flags {
+            PatternFlags::Quoted(span, text) => (text, PatternLocation::Written(span)),
+            PatternFlags::Absent => (NameText::from(NO_FLAGS), PatternLocation::Unwritten),
+            PatternFlags::Unknown => (NameText::from(UNKNOWN_FLAGS), PatternLocation::Unwritten),
+        },
     };
     let (reach, parsed) = match carrier.form {
-        PatternForm::Literal(pattern) => {
-            let PatternFlags::Bare(bare) = carrier.flags else {
-                return None;
-            };
+        PatternForm::Literal(pattern, bare) => {
             let res = LiteralParser::new(
                 allocator,
                 <&str>::from(slice(source, pattern)),
@@ -452,67 +455,74 @@ fn parse_carrier<'a>(
             .parse();
             (PatternReach::Read, res)
         }
-        PatternForm::Constructor(origin) => {
+        PatternForm::Constructor(origin, argument) => {
             let reach = match origin {
                 PatternOrigin::Global => PatternReach::Read,
                 PatternOrigin::Local => PatternReach::Checked,
             };
-            let parser = constructor_parser(allocator, source, Some(carrier.span), &carrier.flags);
+            let parser = constructor_parser(
+                allocator,
+                source,
+                PatternLocation::Written(carrier.span),
+                &argument,
+            );
             (reach, parser.parse())
         }
-        PatternForm::Flags => (
+        PatternForm::Flags(argument) => (
             PatternReach::Checked,
-            constructor_parser(allocator, source, None, &carrier.flags).parse(),
+            constructor_parser(allocator, source, PatternLocation::Unwritten, &argument).parse(),
         ),
     };
-    let outcome =
-        match parsed {
-            Ok(pattern) => PatternOutcome::Parsed(pattern),
-            Err(error) => PatternOutcome::Refused {
-                message: ToolMessage::from(error.to_string()),
-                place: error.labels.as_slice().first().map(|label| {
-                    Span::new(label.offset(), label.offset().saturating_add(label.len()))
+    let outcome = match parsed {
+        Ok(pattern) => PatternOutcome::Parsed(pattern),
+        Err(error) => PatternOutcome::Refused {
+            message: ToolMessage::from(error.to_string()),
+            place: error
+                .labels
+                .as_slice()
+                .first()
+                .map_or(PatternLocation::Unwritten, |label| {
+                    PatternLocation::Written(Span::new(
+                        label.offset(),
+                        label.offset().saturating_add(label.len()),
+                    ))
                 }),
-            },
-        };
-    Some(ParsedPattern {
+        },
+    };
+    ParsedPattern {
         reach,
         flags,
         flags_span,
         outcome,
-    })
+    }
 }
 
 impl<I, T, L: Lookup> SyntaxOxcPassReader<'_, I, T, L> {
     /// Read the semantic property associated with a source-backed terminal.
-    fn decoded_token<'a>(&self, tree: &'a FileColumns, at: Position) -> Option<NameText<'a>> {
-        match self.lookup.property_of(
+    fn decoded_token<'a>(&self, tree: &'a FileColumns, at: Position) -> PropertyText<'a> {
+        self.lookup.property_of(
             tree,
             Element::from((tree, at)).parent,
             crate::domain::syntax::constants::COOKED_VALUE,
-        ) {
-            PropertyText::Recorded(text) => Some(text),
-            PropertyText::Unrecorded => None,
-        }
+        )
     }
 
     /// Decoded value of a `Node::Literal` string literal at `at`, if it is a quoted string literal.
-    fn string_literal_value<'a>(
-        &self,
-        tree: &'a FileColumns,
-        at: Position,
-    ) -> Option<NameText<'a>> {
+    fn string_literal_value<'a>(&self, tree: &'a FileColumns, at: Position) -> PropertyText<'a> {
         if syntax_types::kind_of(Element::from((tree, at)).kind) != Kind::Node(Node::Literal) {
-            return None;
+            return PropertyText::Unrecorded;
         }
-        let token = Element::from((tree, at))
+        let Some(token) = Element::from((tree, at))
             .children
             .iter()
             .copied()
             .find(|&child| {
                 syntax_types::kind_of(Element::from((tree, child)).kind)
                     == Kind::Token(Token::String)
-            })?;
+            })
+        else {
+            return PropertyText::Unrecorded;
+        };
         self.decoded_token(tree, token)
     }
 
@@ -522,9 +532,9 @@ impl<I, T, L: Lookup> SyntaxOxcPassReader<'_, I, T, L> {
         tree: &'a FileColumns,
         source: NameText<'a>,
         at: Position,
-    ) -> Option<NameText<'a>> {
+    ) -> PropertyText<'a> {
         if syntax_types::kind_of(Element::from((tree, at)).kind) != Kind::Node(Node::Identifier) {
-            return None;
+            return PropertyText::Unrecorded;
         }
         if let Some(tok) = Element::from((tree, at))
             .children
@@ -536,18 +546,22 @@ impl<I, T, L: Lookup> SyntaxOxcPassReader<'_, I, T, L> {
                     Kind::Token(Token::Identifier | Token::Keyword)
                 )
             })
-            && let Some(text) = self.decoded_token(tree, tok)
+            && let PropertyText::Recorded(text) = self.decoded_token(tree, tok)
         {
-            return Some(text);
+            return PropertyText::Recorded(text);
         }
         let span = Element::from((tree, at)).span;
         let Ok(from) = usize::try_from(u32::from(span.start)) else {
-            return None;
+            return PropertyText::Unrecorded;
         };
         let Ok(to) = usize::try_from(u32::from(span.end)) else {
-            return None;
+            return PropertyText::Unrecorded;
         };
-        <&str>::from(source).get(from..to).map(NameText::from)
+        <&str>::from(source)
+            .get(from..to)
+            .map_or(PropertyText::Unrecorded, |text| {
+                PropertyText::Recorded(NameText::from(text))
+            })
     }
 
     /// Collects `RegExp(...)` and `new RegExp(...)` constructor carriers from `tree`.
@@ -575,9 +589,7 @@ impl<I, T, L: Lookup> SyntaxOxcPassReader<'_, I, T, L> {
             let Some(callee) = ast_children.next() else {
                 continue;
             };
-            if self
-                .identifier_name(tree, source, callee)
-                .is_none_or(|name| <&str>::from(name) != REGEXP_CONSTRUCTOR)
+            if !matches!(self.identifier_name(tree, source, callee), PropertyText::Recorded(name) if <&str>::from(name) == REGEXP_CONSTRUCTOR)
             {
                 continue;
             }
@@ -592,11 +604,16 @@ impl<I, T, L: Lookup> SyntaxOxcPassReader<'_, I, T, L> {
             let flags = match second_arg {
                 None => PatternFlags::Absent,
                 Some(pos) => match self.string_literal_value(tree, pos) {
-                    Some(text) => PatternFlags::Quoted(oxc_span_of(tree, pos), text),
-                    None => PatternFlags::Unknown,
+                    PropertyText::Recorded(text) => {
+                        PatternFlags::Quoted(oxc_span_of(tree, pos), text)
+                    }
+                    PropertyText::Unrecorded => PatternFlags::Unknown,
                 },
             };
-            if self.string_literal_value(tree, first_arg).is_some() {
+            if matches!(
+                self.string_literal_value(tree, first_arg),
+                PropertyText::Recorded(_)
+            ) {
                 let global = match semantics
                     .references
                     .binary_search_by_key(&callee, |entry| entry.at)
@@ -615,8 +632,7 @@ impl<I, T, L: Lookup> SyntaxOxcPassReader<'_, I, T, L> {
                 out.push(Carrier {
                     host: first_arg,
                     span: oxc_span_of(tree, first_arg),
-                    form: PatternForm::Constructor(origin),
-                    flags,
+                    form: PatternForm::Constructor(origin, flags),
                 });
             } else if let (Some(flags_pos), PatternFlags::Quoted(flags_span, _)) =
                 (second_arg, flags)
@@ -624,8 +640,7 @@ impl<I, T, L: Lookup> SyntaxOxcPassReader<'_, I, T, L> {
                 out.push(Carrier {
                     host: flags_pos,
                     span: flags_span,
-                    form: PatternForm::Flags,
-                    flags,
+                    form: PatternForm::Flags(flags),
                 });
             } else {
                 // Non-string first argument with no static flags literal produces no carrier.
@@ -653,9 +668,7 @@ impl<I, T, L: Lookup> SyntaxOxcPassReader<'_, I, T, L> {
         let base = Position::from(PATTERN_ELEMENT_BASE);
         let allocator = Allocator::default();
         for carrier in &carriers {
-            let Some(read) = parse_carrier(&allocator, source, carrier) else {
-                continue;
-            };
+            let read = parse_carrier(&allocator, source, carrier);
             if read.reach == PatternReach::Checked
                 && matches!(read.outcome, PatternOutcome::Parsed(_))
             {
@@ -673,19 +686,19 @@ impl<I, T, L: Lookup> SyntaxOxcPassReader<'_, I, T, L> {
                     walk_pattern(pattern, carrier.host, base, &mut out.elements);
                 }
                 PatternOutcome::Refused { message, place } => {
-                    fact.flag_status = if place
-                        .zip(read.flags_span)
-                        .is_some_and(|(place, flags)| flags.contains_inclusive(place))
+                    fact.flag_status = if matches!((*place,read.flags_span),(PatternLocation::Written(at),PatternLocation::Written(flags)) if flags.contains_inclusive(at))
                     {
                         PatternFlagStatus::Refused
                     } else {
                         PatternFlagStatus::Accepted
                     };
                     fact.refusal = Some(PatternRefusal(message.as_ref().to_owned()));
-                    fact.place = place.map(|place| ByteSpan {
-                        start: Offset::from(place.start),
-                        end: Offset::from(place.end),
-                    });
+                    if let PatternLocation::Written(place) = place {
+                        fact.place = Some(ByteSpan {
+                            start: Offset::from(place.start),
+                            end: Offset::from(place.end),
+                        });
+                    }
                 }
             }
             out.carriers.push(fact);
@@ -697,16 +710,17 @@ impl<I, T, L: Lookup> SyntaxOxcPassReader<'_, I, T, L> {
 fn constructor_parser<'a>(
     allocator: &'a Allocator,
     source: NameText<'a>,
-    pattern: Option<Span>,
+    pattern: PatternLocation,
     flags: &PatternFlags<'a>,
 ) -> ConstructorParser<'a> {
     let (flags_text, flags_start) = match flags {
         PatternFlags::Quoted(span, _) => (Some(<&str>::from(slice(source, *span))), span.start),
-        PatternFlags::Bare(_) | PatternFlags::Absent | PatternFlags::Unknown => (None, 0_u32),
+        PatternFlags::Absent | PatternFlags::Unknown => (None, 0_u32),
     };
-    let (pattern_text, pattern_start) = pattern.map_or((EMPTY_PATTERN, 0_u32), |span| {
-        (<&str>::from(slice(source, span)), span.start)
-    });
+    let (pattern_text, pattern_start) = match pattern {
+        PatternLocation::Unwritten => (EMPTY_PATTERN, 0_u32),
+        PatternLocation::Written(span) => (<&str>::from(slice(source, span)), span.start),
+    };
     ConstructorParser::new(
         allocator,
         pattern_text,

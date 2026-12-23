@@ -1,5 +1,7 @@
 //! Binding facts use the same Oxc ids as the control-flow graph.
 use super::super::schemas;
+use super::super::types::NodeMapping;
+use super::super::types::NodeProjection;
 use super::SyntaxOxcPassReader;
 use crate::domain::bindings::constants::{READ_WRITE, TYPE, VALUE, WRITE};
 use crate::domain::file_view::types::{
@@ -13,7 +15,7 @@ use oxc_span::GetSpan as _;
 use oxc_span::Span;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowSite};
-use ryo_language::{ByteSpan, Instruments, Offset, PointName, Position};
+use ryo_language::{ByteSpan, Instruments, Offset, PointName};
 use ryo_language::{Count, Flag};
 
 /// Read semantic facts from the current program.
@@ -22,7 +24,7 @@ pub(in super::super) trait SemanticFactsServicePort {
     fn semantic_facts(
         &self,
         semantic: &SemanticBuilderReturn<'_>,
-        positions: &[Option<Position>],
+        positions: &[NodeProjection],
         out: &mut SemanticFacts,
     );
 }
@@ -31,7 +33,7 @@ impl<I: Instruments, T, L> SemanticFactsServicePort for SyntaxOxcPassReader<'_, 
     fn semantic_facts(
         &self,
         semantic: &SemanticBuilderReturn<'_>,
-        positions: &[Option<Position>],
+        positions: &[NodeProjection],
         out: &mut SemanticFacts,
     ) {
         let mark = self.instruments.enter(PointName::from(concat!(
@@ -58,7 +60,9 @@ impl<I: Instruments, T, L> SemanticFactsServicePort for SyntaxOxcPassReader<'_, 
         }
         let scoping = semantic.semantic.scoping();
         for (node, position) in semantic.semantic.nodes().iter().zip(positions) {
-            let Some(at) = *position else { continue };
+            let NodeProjection::Written(at) = *position else {
+                continue;
+            };
             if let AstKind::IdentifierReference(ident) = node.kind()
                 && let Some(id) = ident.reference_id.get()
             {
@@ -174,7 +178,10 @@ pub(super) fn project_sites(
                 start: node.span().start.into(),
                 end: node.span().end.into(),
             },
-            kind: schemas::node_kind(node.kind()).map_or(EMPTY, Into::into),
+            kind: match schemas::node_kind(node.kind()) {
+                NodeMapping::Emit(it) => it.into(),
+                NodeMapping::Transparent => EMPTY,
+            },
             parent: position(nodes.parent_id(node.id()).index())?,
             block: block.into(),
             ordinal: index,

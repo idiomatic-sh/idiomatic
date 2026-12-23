@@ -36,7 +36,7 @@ fn interleaved_source_and_derived_names_keep_text_and_retention() {
     );
     let mut arena = Bytes::default();
     let mut places = Vec::new();
-    let Some(retained) = service::name_of(
+    let Ok(retained) = service::name_of(
         &symbols,
         source,
         derived,
@@ -64,7 +64,7 @@ fn interleaved_source_and_derived_names_keep_text_and_retention() {
         Origin::Derived(WorkerNumber::from(0_u32)),
         "origin is worker derived"
     );
-    let Some(retained_source) = service::name_of(
+    let Ok(retained_source) = service::name_of(
         &symbols,
         source,
         original,
@@ -191,7 +191,7 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
         );
     assert_eq!(
         service::name_made_across(&symbols, from_source),
-        None,
+        Err(service::SymbolFailure::NotDerived),
         "source symbol cannot be exported as cross-file derived"
     );
     let forged = Name {
@@ -214,7 +214,7 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
     );
     let from_derived =
         author_fixture::table().intern_derived(&mut symbols, source, NameText::from("x.Z"));
-    let Some(retained) = service::name_made_across(&symbols, from_derived) else {
+    let Ok(retained) = service::name_made_across(&symbols, from_derived) else {
         panic!("derived name exports across files");
     };
     let alias = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
@@ -227,7 +227,7 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
     assert_eq!(alias, from_derived, "alias shares derived symbol");
     assert_eq!(
         service::name_made_across(&symbols, alias),
-        Some(retained),
+        Ok(retained),
         "alias keeps cross-file export"
     );
     let PlaceLookup::Found(place) = author_fixture::table().place_of(retained, &[], &symbols)

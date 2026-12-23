@@ -6,6 +6,16 @@ use ryo_operators::operator_catalog::errors::RenderContext;
 use ryo_operators::render_rows::types::RenderOutcome;
 use ryo_table::table::types::Count;
 
+/// Publication state of a visitor probe.
+#[derive(Clone, Copy, Default)]
+pub(super) enum ProbePublication<T> {
+    /// No callback for this file yet.
+    #[default]
+    Pending,
+    /// Value supplied by the visit.
+    Published(T),
+}
+
 /// Which allocator reading is required at a sampling boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeapReading {
@@ -147,13 +157,13 @@ pub(super) struct ProbeState<'a, I, W, P, H> {
     /// Receipt requested from the next visit.
     pub(super) reading: Reading,
     /// Completeness and element count observed at publication.
-    pub(super) observed: Option<ObservedWalk>,
+    pub(super) observed: ProbePublication<ObservedWalk>,
     /// Whether every demanded relation was available.
     pub(super) fills: FillCompleteness,
     /// Heap retained while the model was borrowed.
     pub(super) during: HeapBytes,
     /// Syntax rendering result for the current probe.
-    pub(super) outcome: Option<Result<RenderOutcome, WalkError>>,
+    pub(super) outcome: ProbePublication<Result<RenderOutcome, WalkError>>,
 }
 
 /// Delivery state pairing a parse-memory probe with the current file's deferred facts.

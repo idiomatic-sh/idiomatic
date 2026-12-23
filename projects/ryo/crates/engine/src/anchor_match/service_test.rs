@@ -5,6 +5,7 @@ use crate::pack_compile::{self, interface::PackCompileServicePort as _, service_
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::CommentDemand;
+use ryo_language::walk::concepts::syntax_visit::schema::SiblingSignificance;
 use ryo_language::walk::concepts::syntax_visit::{
     interface::SyntaxVisitServicePort as _,
     schema::{ChildKinds, SyntaxNode, VisitDecision},
@@ -48,7 +49,7 @@ fn check(mut sink: impl AnchorSinkServicePort) {
         field,
         start,
         ordinal: 0,
-        trivia: false,
+        significance: SiblingSignificance::Significant,
         significant: 0,
         tag,
     };
@@ -139,7 +140,7 @@ fn refuses_to_publish_unfiltered_hits_without_requests() {
         field: 0,
         start: 0,
         ordinal: 0,
-        trivia: false,
+        significance: SiblingSignificance::Significant,
         significant: 0,
         tag: 0,
     });
@@ -173,7 +174,7 @@ fn counts_all_prior_siblings_per_state() {
         field: 1,
         start: 0,
         ordinal: id,
-        trivia: false,
+        significance: SiblingSignificance::Significant,
         significant: id,
         tag: 0,
     };
@@ -218,7 +219,7 @@ fn byte_predicates_and_each_captured_span_use_original_offsets() {
         kind: 5,
         field: 0,
         ordinal: 0,
-        trivia: false,
+        significance: SiblingSignificance::Significant,
         significant: 0,
         start: 2,
         tag: 0,
@@ -268,7 +269,7 @@ fn wildcard_paths_stop_at_the_first_broken_wrapper() {
             field,
             start: 0,
             ordinal: 0,
-            trivia: false,
+            significance: SiblingSignificance::Significant,
             significant: 0,
             tag: 0,
         });
@@ -313,7 +314,7 @@ fn skipped_scopes_preserve_sibling_boundaries_and_descendant_subscriptions() {
         kind,
         field: 0,
         ordinal: id,
-        trivia: false,
+        significance: SiblingSignificance::Significant,
         significant: id,
         start: 0,
         tag: 0,
@@ -376,7 +377,7 @@ fn following_sibling_demand_is_local_to_the_direct_parent() {
         kind,
         field: 0,
         ordinal: id,
-        trivia: false,
+        significance: SiblingSignificance::Significant,
         significant: id,
         start: 0,
         tag: 0,
@@ -433,7 +434,11 @@ fn prior_ignores_trivia_sharing_a_significant_ordinal() {
         sink.enter(SyntaxNode {
             id,
             kind,
-            trivia,
+            significance: if trivia {
+                SiblingSignificance::Trivia
+            } else {
+                SiblingSignificance::Significant
+            },
             significant,
             field: 0,
             tag: 0,
@@ -479,7 +484,7 @@ fn unwitnessed_frames_validate_source_bounds_with_or_without_lookahead() {
                 field: 0,
                 start,
                 ordinal: 0,
-                trivia: false,
+                significance: SiblingSignificance::Significant,
                 significant: 0,
                 tag: 0,
             });
@@ -547,7 +552,7 @@ fn subtree_demand_follows_admission_and_unknown_grammar_remains_open() {
                 ordinal: 0,
                 significant: 0,
                 start: 0,
-                trivia: false,
+                significance: SiblingSignificance::Significant,
             });
             sink.leave(3);
             sink.leave(3);
@@ -590,7 +595,11 @@ fn visiting_a_comment_activates_the_next_punctuator() {
         start,
         ordinal,
         significant,
-        trivia,
+        significance: if trivia {
+            SiblingSignificance::Trivia
+        } else {
+            SiblingSignificance::Significant
+        },
         tag: 0,
     };
     let block = 7_u16;
@@ -639,7 +648,7 @@ fn scoped_token_kinds_restore_the_parent_and_check_spelling_collisions() {
         start,
         ordinal: id,
         significant: id,
-        trivia: false,
+        significance: SiblingSignificance::Significant,
         tag: 0,
     };
     assert_eq!(sink.token_kinds(), ChildKinds(0));
@@ -691,7 +700,7 @@ fn binding_equality_requests_only_compatible_names_and_preserves_escapes() {
         start,
         ordinal: 0,
         significant: 0,
-        trivia: false,
+        significance: SiblingSignificance::Significant,
         tag: 0,
     };
     for (source, expected) in [("ab:ac", 0), ("ab:ab", 1), ("ab:a\\u0062", 1)] {
@@ -737,7 +746,7 @@ fn only_complete_anchored_alternatives_restrict_token_spelling() {
             start,
             ordinal: id,
             significant: id,
-            trivia: false,
+            significance: SiblingSignificance::Significant,
             tag: 0,
         };
         sink.enter(node(0, 1, 0));

@@ -11,6 +11,26 @@ use ryo_tree::tree_read::types::{
     SyntaxAcceptance,
 };
 
+/// Boundary between native elements and adopted expansion rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ExpansionBoundary {
+    /// No rows have been adopted.
+    #[default]
+    Native,
+    /// First adopted position.
+    Adopted(Position),
+}
+
+#[cfg(test)]
+/// Byte source selected for the current syntax region.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RegionSource<'a> {
+    /// Read the file being built.
+    File,
+    /// Read the logical bytes of the embedded region.
+    Logical(ByteSlice<'a>),
+}
+
 /// Whether a `Children` cursor still has candidate positions to inspect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChildCursorState {
@@ -180,7 +200,7 @@ pub(crate) struct ElementsEngine {
     /// Parser diagnostics recorded for the current file.
     pub diagnostics: Diagnostics,
     /// Starting position of adopted expansion rows, if any.
-    pub expanded_from: Option<Position>,
+    pub expanded_from: ExpansionBoundary,
 }
 
 /// Whether a `TableBuilder` writes into its backing table or discards all events.
@@ -215,7 +235,8 @@ pub(crate) struct BuilderEngine<'a> {
     /// Borrowed physical source bytes.
     pub source: ByteSlice<'a>,
     /// Borrowed logical source bytes while writing an embedded expression.
-    pub logical_source: Option<ByteSlice<'a>>,
+    #[cfg(test)]
+    pub logical_source: RegionSource<'a>,
     /// Write or discard mode.
     pub writing: TableWriting,
 }

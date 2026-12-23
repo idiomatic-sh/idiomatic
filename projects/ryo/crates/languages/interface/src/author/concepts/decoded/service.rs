@@ -206,28 +206,28 @@ fn decimal_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
 }
 
 /// Splits a `0x`/`0o`/`0b` prefixed integer literal into its bit width and digit bytes.
-fn parse_prefix(bytes: ByteSlice<'_>) -> Option<PrefixedDigits<'_>> {
+fn parse_prefix(bytes: ByteSlice<'_>) -> Result<PrefixedDigits<'_>, ByteSlice<'_>> {
     match <&[u8]>::from(bytes) {
-        [b'0', b'x', digits @ ..] => Some(PrefixedDigits {
+        [b'0', b'x', digits @ ..] => Ok(PrefixedDigits {
             width: DigitBitWidth(HEX_DIGIT_BITS),
             digits: ByteSlice::from(digits),
         }),
-        [b'0', b'o', digits @ ..] => Some(PrefixedDigits {
+        [b'0', b'o', digits @ ..] => Ok(PrefixedDigits {
             width: DigitBitWidth(OCTAL_DIGIT_BITS),
             digits: ByteSlice::from(digits),
         }),
-        [b'0', b'b', digits @ ..] => Some(PrefixedDigits {
+        [b'0', b'b', digits @ ..] => Ok(PrefixedDigits {
             width: DigitBitWidth(BINARY_DIGIT_BITS),
             digits: ByteSlice::from(digits),
         }),
-        _ => None,
+        _ => Err(bytes),
     }
 }
 
 /// Checks whether a `0x`, `0o`, or `0b` integer spelling equals `bits` without rounding.
 fn prefixed_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
     let value = f64::from_bits(u64::from(bits)).abs();
-    let Some(prefixed) = parse_prefix(ByteSlice::from(<&str>::from(written).as_bytes())) else {
+    let Ok(prefixed) = parse_prefix(ByteSlice::from(<&str>::from(written).as_bytes())) else {
         return Flag::Lowered;
     };
     let width = prefixed.width.0;

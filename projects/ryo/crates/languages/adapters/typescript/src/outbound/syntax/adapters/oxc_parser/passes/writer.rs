@@ -1,10 +1,12 @@
 //! Write `ESTree` nodes in source order as Oxc visits them.
 use super::super::constants::{IMPORT_META, IMPORT_OPTIONS_KEY, NEW_TARGET};
 use super::super::schemas;
+use super::super::types::NodeMapping;
+use super::super::types::Production;
 use super::super::types::{Context, Ownership, OxcAncestor};
-use super::OxcBinding;
 use super::SyntaxOxcWriterReader;
-use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, FieldStart};
+use super::{BindingClose, BindingEnd, BindingVisit, OxcBinding};
+use crate::domain::fields::types::{ChildFamily, ChildIndex, ClauseStart, Field, FieldStart};
 use crate::domain::nodes::types::Node;
 use crate::domain::numbered_fields::interface::NumberedFieldsServicePort;
 use crate::domain::syntax::constants::{
@@ -46,13 +48,13 @@ impl<'ast, I, R, D: Decoded, Tree: TreeRead> SyntaxOxcWriterReader<'_, 'ast, I, 
     }
 
     /// Open a numbered node and bind its optional parser identity.
-    fn begin(&mut self, kind: Node, span: Span, native: Option<AstKind<'ast>>, context: Context) {
+    fn begin(&mut self, kind: Node, span: Span, native: Production<'ast>, context: Context) {
         // A parameter's decorators are children even when they start before its
         // binding span. Leave their bytes available to the nested visitor.
-        let first = self
-            .binding
-            .as_ref()
-            .and_then(|binding| binding.decorators.first());
+        let first = match &self.binding {
+            BindingVisit::Idle => None,
+            BindingVisit::Pending(binding) => binding.decorators.first(),
+        };
         self.cover(
             first
                 .map_or(span.start, |decorator| decorator.span.start)
@@ -94,7 +96,12 @@ impl<'ast, I, R, D: Decoded, Tree: TreeRead> SyntaxOxcWriterReader<'_, 'ast, I, 
 
     /// Write an identifier synthesized by the standard grammar.
     fn identifier(&mut self, span: Span) {
-        self.begin(Node::Identifier, span, None, Context::Identifier);
+        self.begin(
+            Node::Identifier,
+            span,
+            Production::Synthetic,
+            Context::Identifier,
+        );
         self.close();
     }
 
@@ -200,7 +207,7 @@ impl<'ast, I, R, D: Decoded, Tree: TreeRead> Visit<'ast>
     for SyntaxOxcWriterReader<'_, 'ast, I, R, D, Tree>
 {
     fn enter_node(&mut self, kind: AstKind<'ast>) {
-        let Some(mut node) = schemas::node_kind(kind) else {
+        let NodeMapping::Emit(mut node) = schemas::node_kind(kind) else {
             return;
         };
         if node == Node::Identifier
@@ -228,14 +235,18 @@ impl<'ast, I, R, D: Decoded, Tree: TreeRead> Visit<'ast>
                 .saturating_add(if quasi.tail { 1 } else { 2 })
                 .min(u32::try_from(<&str>::from(self.prefix).len()).unwrap_or(u32::MAX));
         }
-        if let Some(end) = self.binding.as_ref().and_then(|binding| binding.end) {
-            span.end = end.into();
+        if let BindingVisit::Pending(OxcBinding {
+            end: BindingEnd::Extended(end),
+            ..
+        }) = &self.binding
+        {
+            span.end = (*end).into();
         }
         let context = match self.demand {
             TokenDemand::NodesOnly => Context::Ordinary,
             TokenDemand::WithTokens => self.context(kind, node),
         };
-        self.begin(node, span, Some(kind), context);
+        self.begin(node, span, Production::Native(kind), context);
         if let AstKind::Program(program) = kind {
             self.builder.node_property(
                 TYPESCRIPT_SYNTAX_FLAG,
@@ -247,11 +258,11 @@ impl<'ast, I, R, D: Decoded, Tree: TreeRead> Visit<'ast>
                 .into(),
             );
         }
-        if let Some(binding) = self.binding.take() {
+        if let BindingVisit::Pending(binding) = std::mem::take(&mut self.binding) {
             for decorator in binding.decorators {
                 self.visit_decorator(decorator);
             }
-            self.hold = Some(Count::from(self.projection.open.len()));
+            self.hold = BindingClose::Annotation(Count::from(self.projection.open.len()));
         }
         if self.demand == TokenDemand::WithTokens {
             self.properties(kind);
@@ -268,8 +279,8 @@ impl<'ast, I, R, D: Decoded, Tree: TreeRead> Visit<'ast>
     }
 
     fn leave_node(&mut self, kind: AstKind<'ast>) {
-        if schemas::node_kind(kind).is_some()
-            && self.hold != Some(Count::from(self.projection.open.len()))
+        if matches!(schemas::node_kind(kind), NodeMapping::Emit(_))
+            && self.hold != BindingClose::Annotation(Count::from(self.projection.open.len()))
         {
             self.close();
         }
@@ -284,33 +295,35 @@ pub(super) fn source_order(left: Span, right: Span) -> Ordering {
 }
 
 /// Transparent wrappers can put the visible child inside its grammar clause.
-pub(super) fn field_starts(kind: Option<AstKind<'_>>) -> [Option<FieldStart>; 3] {
+pub(super) fn field_starts(kind: Production<'_>) -> [ClauseStart; 3] {
     let mut starts = [None; 3];
     let start = |field, span: Span| FieldStart {
         field,
         start: span.start.into(),
     };
     match kind {
-        Some(AstKind::Function(it)) => starts[0] = Some(start(Field::Params, it.params.span)),
-        Some(AstKind::TSMethodSignature(it)) => {
+        Production::Native(AstKind::Function(it)) => {
             starts[0] = Some(start(Field::Params, it.params.span));
         }
-        Some(AstKind::ArrowFunctionExpression(it)) => {
+        Production::Native(AstKind::TSMethodSignature(it)) => {
+            starts[0] = Some(start(Field::Params, it.params.span));
+        }
+        Production::Native(AstKind::ArrowFunctionExpression(it)) => {
             starts[0] = Some(start(Field::Body, it.body.span));
         }
-        Some(AstKind::Class(it)) => {
+        Production::Native(AstKind::Class(it)) => {
             starts[0] = it
                 .super_class
                 .as_ref()
                 .map(|expr| start(Field::SuperClass, expr.span()));
         }
-        Some(AstKind::SwitchCase(it)) => {
+        Production::Native(AstKind::SwitchCase(it)) => {
             starts[0] = it
                 .consequent
                 .first()
                 .map(|stmt| start(Field::Consequent, stmt.span()));
         }
-        Some(AstKind::ForStatement(it)) => {
+        Production::Native(AstKind::ForStatement(it)) => {
             starts[0] = it.test.as_ref().map(|expr| start(Field::Test, expr.span()));
             starts[1] = it
                 .update
@@ -318,22 +331,22 @@ pub(super) fn field_starts(kind: Option<AstKind<'_>>) -> [Option<FieldStart>; 3]
                 .map(|expr| start(Field::Update, expr.span()));
             starts[2] = Some(start(Field::Body, it.body.span()));
         }
-        Some(AstKind::ExportNamedDeclaration(it)) => {
+        Production::Native(AstKind::ExportNamedDeclaration(it)) => {
             starts[0] = it
                 .source
                 .as_ref()
                 .map(|source| start(Field::Source, source.span));
         }
-        Some(AstKind::ExportAllDeclaration(it)) => {
+        Production::Native(AstKind::ExportAllDeclaration(it)) => {
             starts[0] = Some(start(Field::Source, it.source.span));
         }
-        Some(AstKind::TSImportType(it)) => {
+        Production::Native(AstKind::TSImportType(it)) => {
             starts[0] = it
                 .qualifier
                 .as_ref()
                 .map(|name| start(Field::Qualifier, name.span()));
         }
-        Some(AstKind::TSTypeParameter(it)) => {
+        Production::Native(AstKind::TSTypeParameter(it)) => {
             starts[0] = it
                 .constraint
                 .as_ref()
@@ -343,7 +356,7 @@ pub(super) fn field_starts(kind: Option<AstKind<'_>>) -> [Option<FieldStart>; 3]
                 .as_ref()
                 .map(|ty| start(Field::Default, ty.span()));
         }
-        Some(AstKind::TSMappedType(it)) => {
+        Production::Native(AstKind::TSMappedType(it)) => {
             starts[0] = Some(start(Field::Constraint, it.constraint.span()));
             starts[1] = it
                 .name_type
@@ -354,9 +367,9 @@ pub(super) fn field_starts(kind: Option<AstKind<'_>>) -> [Option<FieldStart>; 3]
                 .as_ref()
                 .map(|ty| start(Field::TypeAnnotation, ty.span()));
         }
-        _ => {}
+        Production::Synthetic | Production::Native(_) => {}
     }
-    starts
+    starts.map(|clause| clause.map_or(ClauseStart::Omitted, ClauseStart::At))
 }
 
 /// Classify the merged node and token children.

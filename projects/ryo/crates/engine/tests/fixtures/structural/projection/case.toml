@@ -28,6 +28,9 @@ sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 "engine.transitions" = "src/anchor_match/concepts/transitions/service.rs"
 "engine.shared_flow" = "src/shared_flow/service.rs"
 
+[entry_clocks]
+"engine.shared_flow" = "ryo_engine::shared_flow::service"
+
 [operations]
 "engine.flow_reachability" = 1
 "engine.flow_compile" = 1
@@ -54,13 +57,13 @@ counts = {}
 operation = "engine.anchor_match"
 point = "ryo_engine::anchor_match::service"
 calls = 1
-counts = {}
+counts = { rules_admitted = 1, subtrees_skipped = 0, nodes_entered = 1, leaves_visited = 1, matches_opened = 0, routes_checked = 0, accepts = 1, hits_emitted = 1 }
 
 [[points]]
 operation = "engine.shared_flow"
 point = "ryo_engine::shared_flow::service"
 calls = 1
-counts = {}
+counts = { fact_requests = 0, cfg_files = 0, semantic_files = 0, candidates_published = 1 }
 
 [[points]]
 operation = "engine.shared_flow"

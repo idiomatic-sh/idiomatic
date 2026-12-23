@@ -5,6 +5,15 @@ use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::Position;
 use ryo_tree::tree_read::types::{FieldCode, KindBits, PropertyId};
 
+/// Per-position assignment in a retained key index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyAssignment<C> {
+    /// No representative was assigned.
+    Unassigned,
+    /// Representative for the position.
+    Assigned(C),
+}
+
 /// Result of attempting to intern a complete structural key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InternedKey {
@@ -59,7 +68,7 @@ pub enum ShapeWord {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RetainedKeyIndex<Class, Word> {
     /// Equivalence class per element position, when assigned.
-    pub(crate) classes: Vec<Option<Class>>,
+    pub(crate) classes: Vec<KeyAssignment<Class>>,
     /// Arena storing each distinct key's words once.
     pub(crate) words: Vec<Word>,
     /// Records with representatives and bucket links.

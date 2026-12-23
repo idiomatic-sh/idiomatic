@@ -43,3 +43,12 @@ pub enum KindVerdict {
     /// First field absent from the linked vocabularies.
     UnknownField(UnknownField),
 }
+
+/// Source of vocabulary information for a projected expression.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum VocabularyProvenance {
+    /// The source is a node or edge vocabulary.
+    Vocabulary(VocabularyColumn),
+    /// No provider vocabulary applies to this expression.
+    Unrestricted,
+}

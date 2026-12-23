@@ -20,6 +20,7 @@ use ryo_ryoql::query_tokens::types::{QueryView, WordText};
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::{FieldCode, KindBits};
 use std::collections::HashSet;
+use std::ops::ControlFlow;
 
 /// Structural compiler with a selected lexical front end.
 pub(super) struct PatternPlanService<P, I> {
@@ -232,7 +233,7 @@ fn bind_clause(
                     )
             )
             && !matches!(&guard.left,MatchValue::Read(slot, MatchProperty::Text)
-                    if binding_class(&root, *slot) == Some(MatchElement::Token))
+                    if binding_class(&root, *slot) == ControlFlow::Break(MatchElement::Token))
         {
             return Err(PatternFault::Element);
         }
@@ -265,19 +266,19 @@ fn bind_clause(
 }
 
 /// Only lexical bindings expose raw bytes to a regular expression.
-fn binding_class(shape: &StructuralMatch, slot: Count) -> Option<MatchElement> {
+fn binding_class(shape: &StructuralMatch, slot: Count) -> ControlFlow<MatchElement> {
     let mode = if slot == Count(0) {
         CaptureMode::Project
     } else {
         CaptureMode::Operand(slot)
     };
     if shape.capture == mode {
-        Some(shape.element)
+        ControlFlow::Break(shape.element)
     } else {
         shape
             .edges
             .iter()
-            .find_map(|edge| binding_class(&edge.target, slot))
+            .try_for_each(|edge| binding_class(&edge.target, slot))
     }
 }
 
@@ -364,7 +365,7 @@ fn resolve_edge(
     };
     let target = resolve_shape(scope, &edge.target)?;
     if matches!(seal, Seal::Absent | Seal::Count(_) | Seal::MoreThan(_))
-        && let Some(index) = first_capture(&target)
+        && let ControlFlow::Break(index) = first_capture(&target)
     {
         return Err(PatternFault::Binding(
             scope
@@ -383,14 +384,14 @@ fn resolve_edge(
 }
 
 /// Identify the first escaping capture inside a reduction.
-fn first_capture(shape: &StructuralMatch) -> Option<Count> {
+fn first_capture(shape: &StructuralMatch) -> ControlFlow<Count> {
     match shape.capture {
-        CaptureMode::Project => Some(Count(0)),
-        CaptureMode::Operand(index) => Some(index),
+        CaptureMode::Project => ControlFlow::Break(Count(0)),
+        CaptureMode::Operand(index) => ControlFlow::Break(index),
         CaptureMode::Local => shape
             .edges
             .iter()
-            .find_map(|edge| first_capture(&edge.target)),
+            .try_for_each(|edge| first_capture(&edge.target)),
     }
 }
 

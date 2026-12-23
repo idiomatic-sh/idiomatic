@@ -2,6 +2,7 @@
 use super::interface::FieldHoldingServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::fields::types::ClauseStart;
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, FieldStart, Ordinal};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
@@ -72,15 +73,15 @@ fn subject(service: &impl FieldHoldingServicePort, scenario: Scenario) -> Field 
             let ends = [1_u32, 9, 11, 13, 15].map(Offset::from);
             let family = ChildFamily {
                 clauses: [
-                    Some(FieldStart {
+                    ClauseStart::At(FieldStart {
                         start: 10.into(),
                         field: Field::Constraint,
                     }),
-                    Some(FieldStart {
+                    ClauseStart::At(FieldStart {
                         start: 14.into(),
                         field: Field::Default,
                     }),
-                    None,
+                    ClauseStart::Omitted,
                 ],
                 holder: Node::TSTypeParameter,
                 kinds: &kinds,
@@ -96,7 +97,7 @@ fn subject(service: &impl FieldHoldingServicePort, scenario: Scenario) -> Field 
             let starts = [Offset::from(0_u32)];
             let ends = [Offset::from(1_u32)];
             let family = ChildFamily {
-                clauses: [None; 3],
+                clauses: [ClauseStart::Omitted; 3],
                 holder: Node::Program,
                 kinds: &kinds,
                 starts: &starts,
@@ -110,7 +111,7 @@ fn subject(service: &impl FieldHoldingServicePort, scenario: Scenario) -> Field 
             let starts = [Offset::from(0_u32), Offset::from(4_u32)];
             let ends = [Offset::from(1_u32), Offset::from(5_u32)];
             let family = ChildFamily {
-                clauses: [None; 3],
+                clauses: [ClauseStart::Omitted; 3],
                 holder: Node::BinaryExpression,
                 kinds: &kinds,
                 starts: &starts,
@@ -144,12 +145,12 @@ fn check(service: &impl FieldHoldingServicePort) {
     ];
     let family = ChildFamily {
         clauses: [
-            Some(FieldStart {
+            ClauseStart::At(FieldStart {
                 start: 2.into(),
                 field: Field::Default,
             }),
-            None,
-            None,
+            ClauseStart::Omitted,
+            ClauseStart::Omitted,
         ],
         holder: Node::TSTypeParameter,
         kinds: &kinds,

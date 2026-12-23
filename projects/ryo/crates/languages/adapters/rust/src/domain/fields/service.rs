@@ -220,7 +220,7 @@ fn positional_role(
         };
     }
     if matches!(parent_node, Node::RangeExpr | Node::RangePat) && what != Category::Other {
-        return if view.separator == Some(Following::After) {
+        return if view.separator == Following::After {
             Field::End
         } else {
             Field::Start
@@ -233,7 +233,7 @@ fn positional_role(
 fn branch_role(view: SiblingContext, parent_node: Node, element: Kind, what: Category) -> Field {
     if parent_node == Node::IfExpr {
         return match what {
-            Category::Expression if view.separator == Some(Following::After) => Field::ElseBranch,
+            Category::Expression if view.separator == Following::After => Field::ElseBranch,
             Category::Expression if view.prior == Precedence::Alone => Field::Condition,
             Category::Expression => Field::ThenBranch,
             Category::Pattern
@@ -383,7 +383,7 @@ fn declaration_role(
         return Field::Body;
     }
     if parent_node == Node::Impl && what == Category::Type {
-        return if view.separator == Some(Following::Before) {
+        return if view.separator == Following::Before {
             Field::Trait
         } else {
             Field::SelfTy
@@ -530,7 +530,7 @@ where
                 boundaries
                     .get(index)
                     .filter(|boundary| boundary.parent == parent)
-                    .map(|boundary| {
+                    .map_or(Following::Unseparated, |boundary| {
                         if at < boundary.next {
                             Following::Before
                         } else {
@@ -538,7 +538,7 @@ where
                         }
                     })
             } else {
-                None
+                Following::Unseparated
             };
             let view = WrittenFieldTree {
                 tree: table,

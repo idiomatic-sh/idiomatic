@@ -170,7 +170,10 @@ impl ReplayCase<RecordingKit> for ReachabilityReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        shared_flow::concepts::flow_reachability::factory::new(state.2.clone()).paths(
+        let kit = state
+            .2
+            .at_point("ryo_engine::shared_flow::concepts::flow_reachability::service");
+        shared_flow::concepts::flow_reachability::factory::new(kit).paths(
             &state.0,
             0_usize.into(),
             &PathQuery::Count(OccurrenceTest::Missing, Vec::new()),

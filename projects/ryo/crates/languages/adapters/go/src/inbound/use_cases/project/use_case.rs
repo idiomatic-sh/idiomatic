@@ -47,6 +47,7 @@ use ryo_language::author::types::SourcePath;
 use ryo_language::author::types::ToolMessage;
 use ryo_language::connection::concepts::manifest::interface::ManifestReader;
 use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
+use ryo_language::connection::concepts::manifest::types::ManifestSelection;
 use ryo_language::connection::concepts::manifest::types::ProjectRequest;
 use ryo_language::connection::concepts::manifest::types::Refused;
 use ryo_language::connection::concepts::manifest::types::Resolved;
@@ -294,7 +295,7 @@ where
     CatalogMembership: From<[R; 0]>,
     ProjectFileRows: Rows<R::Row>,
 {
-    const ROUTE: Option<ManifestReader<R, D, I>> = None;
+    const ROUTE: ManifestSelection<ManifestReader<R, D, I>> = ManifestSelection::Registered;
 }
 
 impl<P, I: ManifestServicePort> ManifestPlan<P, I> for GoManifests

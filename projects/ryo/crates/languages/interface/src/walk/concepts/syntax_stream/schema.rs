@@ -1,4 +1,5 @@
 //! Candidate-scoped catalog values and policy inputs.
+use crate::MeasurementCount;
 use crate::{ByteSpan, Integer, NameText, SuppressionKind, SyntaxProperty};
 use crate::{Count, Flag};
 
@@ -231,11 +232,35 @@ pub struct FactRequest {
     pub value: FactValue,
 }
 
+/// Whether to include contextual diagnostics with the requested facts.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum DiagnosticDemand {
+    /// Answer requested facts alone.
+    #[default]
+    FactsOnly,
+    /// Also report contextual errors.
+    Include,
+}
+
+/// Contextual analysis performed on the live syntax.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum FileAnalysis {
+    /// Syntax and literal reads only.
+    #[default]
+    Syntax,
+    /// Binding and scope analysis.
+    Semantic,
+    /// Semantic analysis including the control-flow graph.
+    ControlFlow,
+}
+
 /// File-local answers returned before the parser releases its storage.
 #[derive(Debug, Default)]
 pub struct FileFacts {
+    /// Actual passes executed, including diagnostic-only requests.
+    pub analysis: FileAnalysis,
     /// Whether to collect contextual syntax diagnostics.
-    pub diagnose: bool,
+    pub diagnose: DiagnosticDemand,
     /// Graph storage stays empty until a path predicate survives.
     pub flow: FileFlow,
     /// Source intervals diagnosed by the parser or requested contextual pass.
@@ -459,6 +484,42 @@ impl From<PatternStatus> for NameText<'static> {
             PatternStatus::Valid => "valid".into(),
             PatternStatus::Malformed => "malformed".into(),
             PatternStatus::MalformedFlags => "malformed-flags".into(),
+        }
+    }
+}
+
+/// Per-file observations for the Stream operation.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StreamTotals {
+    /// Source lexemes consumed including trivia.
+    pub lexemes_scanned: u64,
+    /// Lexical callbacks delivered to the visitor.
+    pub tokens_delivered: u64,
+    /// Subtree roots skipped at the request of the visitor.
+    pub subtrees_skipped: u64,
+}
+
+/// Individual events recorded at the end of each file.
+#[derive(Clone, Copy, Debug)]
+pub enum StreamCount {
+    /// Total lexemes scanned.
+    LexemesScanned(u64),
+    /// Total tokens delivered.
+    TokensDelivered(u64),
+    /// Total subtrees skipped.
+    SubtreesSkipped(u64),
+}
+
+impl From<StreamCount> for MeasurementCount {
+    fn from(event: StreamCount) -> Self {
+        let (name, amount) = match event {
+            StreamCount::LexemesScanned(value) => (stringify!(lexemes_scanned), value),
+            StreamCount::TokensDelivered(value) => (stringify!(tokens_delivered), value),
+            StreamCount::SubtreesSkipped(value) => (stringify!(subtrees_skipped), value),
+        };
+        Self {
+            name: name.into(),
+            value: amount.into(),
         }
     }
 }

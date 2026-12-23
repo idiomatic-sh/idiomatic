@@ -72,6 +72,7 @@ use ryo_language::author::types::ToolMessage;
 use ryo_language::connection::concepts::manifest::interface::ManifestReader;
 use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestSelection;
 use ryo_language::connection::concepts::manifest::types::ProjectRequest;
 use ryo_language::connection::concepts::manifest::types::Refused;
 use ryo_language::connection::concepts::manifest::types::Resolved;
@@ -364,13 +365,15 @@ where
                             .into_iter()
                             .zip(current)
                             .filter_map(|(old, modern)| {
-                                let parsed = self.read_configuration_entry(
+                                let Section::Present(parsed) = self.read_configuration_entry(
                                     &directory,
                                     old,
                                     modern,
                                     consulted,
                                     &mut refused_configs,
-                                )?;
+                                ) else {
+                                    return None;
+                                };
                                 Some(WorkspaceConfiguration {
                                     target_dir: match &parsed.target_dir {
                                         Section::Present(written) => Section::Present(
@@ -449,7 +452,7 @@ where
         modern: Look,
         consulted: &mut Vec<ConsultedRead>,
         refused: &mut Vec<PackageRefusal>,
-    ) -> Option<ParsedConfiguration> {
+    ) -> Section<ParsedConfiguration> {
         let (look, name) = if matches!(old.text, Section::Present(_)) {
             (old, LEGACY_CONFIGURATION)
         } else {
@@ -478,7 +481,7 @@ where
             state,
         });
         let Section::Present(text) = &look.text else {
-            return None;
+            return Section::Absent;
         };
         let config = match self.adapters.manifest.configuration(text) {
             Ok(parsed) => parsed,
@@ -487,10 +490,10 @@ where
                     manifest: config_path,
                     reason: Reason(error.to_string().into()),
                 });
-                return None;
+                return Section::Absent;
             }
         };
-        Some(ParsedConfiguration {
+        Section::Present(ParsedConfiguration {
             height: look.height,
             target_dir: config.target_dir,
         })
@@ -773,7 +776,7 @@ where
     CatalogMembership: From<[R; 0]>,
     ProjectFileRows: Rows<R::Row>,
 {
-    const ROUTE: Option<ManifestReader<R, D, I>> = None;
+    const ROUTE: ManifestSelection<ManifestReader<R, D, I>> = ManifestSelection::Registered;
 }
 
 impl<P, I: ManifestServicePort> ManifestPlan<P, I> for RustManifests

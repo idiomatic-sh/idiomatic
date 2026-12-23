@@ -35,74 +35,78 @@ impl<I: Instruments> FlowReachabilityServicePort for FlowReachabilityService<I> 
         query: &PathQuery,
         owner: Capture,
     ) -> Result<Vec<ByteSpan>, WalkError> {
-        let _span = self.instruments.span(module_path!().into());
-        let entry = entry.0;
-        let span = ByteSpan {
-            start: owner.start.into(),
-            end: owner.end.into(),
-        };
-        let mut events = BTreeMap::new();
-        let mut targets = BTreeSet::new();
-        let mut pending = vec![entry];
-        let mut seen = BTreeSet::new();
-        while let Some(index) = pending.pop() {
-            let block = graph.blocks.get(index).ok_or(WalkError::Library)?;
-            if block.reachable == Flag::Lowered || !seen.insert(index) {
-                continue;
-            }
-            match query {
-                PathQuery::Count(_, selectors) => {
-                    for root in &block.instructions {
-                        for selector in selectors {
-                            for (target, hit) in instruction(graph, index, root.0, selector)? {
-                                events.entry(target).or_insert_with(Vec::new).push(hit);
+        self.instruments.measure_leaf(module_path!().into(), || {
+            let entry = entry.0;
+            let span = ByteSpan {
+                start: owner.start.into(),
+                end: owner.end.into(),
+            };
+            let mut events = BTreeMap::new();
+            let mut targets = BTreeSet::new();
+            let mut pending = vec![entry];
+            let mut seen = BTreeSet::new();
+            while let Some(index) = pending.pop() {
+                let block = graph.blocks.get(index).ok_or(WalkError::Library)?;
+                if block.reachable == Flag::Lowered || !seen.insert(index) {
+                    continue;
+                }
+                match query {
+                    PathQuery::Count(_, selectors) => {
+                        for root in &block.instructions {
+                            for selector in selectors {
+                                for (target, hit) in instruction(graph, index, root.0, selector)? {
+                                    events.entry(target).or_insert_with(Vec::new).push(hit);
+                                }
                             }
                         }
                     }
-                }
-                PathQuery::Before(names, parent, child) => {
-                    for &id in &block.members {
-                        let site = graph.sites.get(id.0).ok_or(WalkError::Library)?;
-                        let enclosing = graph.sites.get(site.parent.0).ok_or(WalkError::Library)?;
-                        if site.kind == child.as_ref() && enclosing.kind == parent.as_ref() {
-                            if operand_target(graph, id.0, enclosing.span, names)? == Flag::Raised {
+                    PathQuery::Before(names, parent, child) => {
+                        for &id in &block.members {
+                            let site = graph.sites.get(id.0).ok_or(WalkError::Library)?;
+                            let enclosing =
+                                graph.sites.get(site.parent.0).ok_or(WalkError::Library)?;
+                            if site.kind == child.as_ref() && enclosing.kind == parent.as_ref() {
+                                if operand_target(graph, id.0, enclosing.span, names)?
+                                    == Flag::Raised
+                                {
+                                    let _found = targets.insert(index);
+                                }
+                                let _previous = events.insert(index, vec![enclosing.span]);
+                                break;
+                            }
+                            if names.iter().any(|name| name.as_ref() == site.kind) {
                                 let _found = targets.insert(index);
+                                break;
                             }
-                            let _previous = events.insert(index, vec![enclosing.span]);
-                            break;
                         }
-                        if names.iter().any(|name| name.as_ref() == site.kind) {
+                    }
+                    PathQuery::Void => {
+                        if matches!(block.end, FlowEnd::Implicit | FlowEnd::Empty) {
                             let _found = targets.insert(index);
-                            break;
                         }
                     }
                 }
-                PathQuery::Void => {
-                    if matches!(block.end, FlowEnd::Implicit | FlowEnd::Empty) {
-                        let _found = targets.insert(index);
-                    }
-                }
+                pending.extend(block.edges.iter().map(|(_, to)| to.0));
             }
-            pending.extend(block.edges.iter().map(|(_, to)| to.0));
-        }
-        for sites in events.values_mut() {
-            sites.sort_unstable_by_key(|hit| (hit.end, hit.start));
-            sites.dedup();
-        }
-        let entries = propagate(graph, entry, &events)?;
-        if let PathQuery::Count(mode, _) = query {
-            return occurrences(graph, entries, &events, *mode, span);
-        }
-        Ok(targets
-            .into_iter()
-            .find(|index| {
-                entries
-                    .get(index)
-                    .is_some_and(|state| state & HAS_ZERO != 0)
-            })
-            .map(|_| span)
-            .into_iter()
-            .collect())
+            for sites in events.values_mut() {
+                sites.sort_unstable_by_key(|hit| (hit.end, hit.start));
+                sites.dedup();
+            }
+            let entries = propagate(graph, entry, &events)?;
+            if let PathQuery::Count(mode, _) = query {
+                return occurrences(graph, entries, &events, *mode, span);
+            }
+            Ok(targets
+                .into_iter()
+                .find(|index| {
+                    entries
+                        .get(index)
+                        .is_some_and(|state| state & HAS_ZERO != 0)
+                })
+                .map(|_| span)
+                .into_iter()
+                .collect())
+        })
     }
 }
 /// Operands can branch before the enclosing operation completes. Stay inside

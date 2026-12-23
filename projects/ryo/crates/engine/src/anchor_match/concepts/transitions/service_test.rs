@@ -7,6 +7,7 @@ use crate::pack_compile::{self, interface::PackCompileServicePort as _, service_
 use instrumentation::Off;
 use ryo_language::NameText;
 use ryo_language::walk::concepts::syntax_stream::schema::CommentDemand;
+use ryo_language::walk::concepts::syntax_visit::schema::SiblingSignificance;
 use ryo_language::walk::concepts::syntax_visit::{
     interface::SyntaxVisitServicePort as _, schema::SyntaxNode,
 };
@@ -32,7 +33,7 @@ fn check(service: impl TransitionsServicePort) {
             kind,
             field: 0,
             ordinal: 0,
-            trivia: false,
+            significance: SiblingSignificance::Significant,
             significant: 0,
             start: 0,
             tag: 0,

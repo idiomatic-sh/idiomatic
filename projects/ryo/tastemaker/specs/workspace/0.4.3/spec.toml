@@ -1,6 +1,86 @@
 description = "Ryo product workspace spec: composes `rust-product`, `idiomatic-rust`, `idiomatic-project`, helper scripts, and every workspace-wide architectural invariant of Ryo."
 why = "Keeps `projects/ryo/tastemaker.toml` a concise ~60-line architectural map while enforcing every global Ryo boundary (`crate-layers`, `no-language-names`, `no-cell-copies`, `operator-meaning-once`, `catalog-lists-every-item`, `registered-relation-trait`, `fact-reads-through-lookup`, `derived-view-acquisition`, `runtime-authority`, `program-implementation-boundary`, `relation-columns-by-name`, `grammar-lists-every-parser`, `instruments-composed-at-edge`, `no-path-to`, `foreign-fixtures`, `contract-fixture-surface`, `entry-traits-witnessed`) at 100% strength."
 closed = false
+# Retire these paths with the v1 numbered-tree and relational executor.
+# Only the two declaration rules use this list. New native components remain checked.
+variables.legacy-v1 = [
+  # Relational operators, numbered trees and their execution services.
+  "crates/kernel/operators/src/**",
+  "crates/kernel/tree/src/**",
+  "crates/engine/src/{answers,completeness,cross_file,file_lend,file_visit,scan,screen}/**",
+  # Operator grammar, relational lowering and bound program snapshots.
+  "crates/kernel/ryoql/src/{check,fragment_binding,kind_conditions,rooting}/service.rs",
+  "crates/kernel/ryoql/src/{operation_shapes,ryo_ql_syntax}/constants.rs",
+  "crates/kernel/ryoql/src/checking/types.rs",
+  "crates/kernel/ryoql/src/validation/errors.rs",
+  "crates/kernel/plan/src/{arguments,expansion,lower,partition,passes,typing}/**",
+  "crates/kernel/plan/src/cases.rs",
+  "crates/kernel/programs/src/{bind,load,program_snapshot}/**",
+  "crates/kernel/programs/src/cases.rs",
+  "crates/kernel/relations/src/catalog/collections/relations/interface.rs",
+  # Interned cell storage, row indexes and worker-owned relation tables.
+  "crates/kernel/symbols/src/{lookup,history}/{service,types}.rs",
+  "crates/kernel/symbols/src/intern/types.rs",
+  "crates/kernel/table/interface/src/row_key/service.rs",
+  "crates/kernel/table/interface/src/table/schema.rs",
+  "crates/kernel/table/adapters/column_pool/src/column_pool/service.rs",
+  "crates/kernel/table/adapters/store/src/tables/concepts/{distinct,packed_words,worker_column,worker_room,worker_table}/service.rs",
+  "crates/kernel/table/adapters/store/src/tables/concepts/{packed_population,worker_reader,worker_table}/types.rs",
+  # SDK wiring and workflow for v1 program loading, validation, scans and caches.
+  "crates/edges/sdk/src/factory.rs",
+  "crates/edges/sdk/src/domain/cache/types.rs",
+  "crates/edges/sdk/src/resources/query/cache/connections.rs",
+  "crates/edges/sdk/src/resources/query/run/connections.rs",
+  "crates/edges/sdk/src/resources/query/lint/types.rs",
+  "crates/edges/sdk/src/resources/query/types.rs",
+  "crates/edges/sdk/src/resources/query/validate/errors.rs",
+  "crates/workflows/validate/src/inbound/use_cases/validate/{acceptance,types}.rs",
+  "crates/workflows/query/src/application/pipeline/service.rs",
+  "crates/workflows/query/src/application/pipeline/types.rs",
+  "crates/workflows/query/src/application/pipeline/concepts/slot_observer/service.rs",
+  "crates/workflows/query/src/domain/pack_cache/concepts/pack_key/service.rs",
+  "crates/workflows/query/src/outbound/cache/adapters/file/writer.rs",
+  "crates/workflows/query/src/outbound/corpus/adapters/{ignore,memory}/adapter.rs",
+  "crates/workflows/query/src/outbound/load/adapters/programs/{adapter,types,writer}.rs",
+  "crates/workflows/query/src/outbound/path_globs/adapters/globset/adapter.rs",
+  "crates/workflows/query/src/outbound/scheduler/adapters/{rayon_over,sequential}/adapter.rs",
+  # Numbered file views, project relations and manifest readers. Neither native parser is excluded.
+  "crates/languages/adapters/{go,html,rust,toml}/src/cases.rs",
+  "crates/languages/adapters/python/src/inbound/use_cases/project/use_case.rs",
+  "crates/languages/adapters/rust/src/domain/{attribute_paths,declarations,fact_extraction,fact_notes,imports,links,module_tree,packages,paths,structural_keys}/service.rs",
+  "crates/languages/adapters/rust/src/domain/{dependencies,fact_notes,links,model,module_tree,numeric_literals,packages}/types.rs",
+  "crates/languages/adapters/rust/src/outbound/manifest/adapters/toml/schemas.rs",
+  "crates/languages/adapters/rust/src/outbound/notes/adapters/postcard/schemas.rs",
+  "crates/languages/adapters/rust/src/outbound/repository/adapters/native/adapter.rs",
+  "crates/languages/adapters/typescript/src/domain/{bindings,catalogs,decorations,expression_shapes,fact_notes,links,name_facts,packages,prologues,requirements,specifiers}/service.rs",
+  "crates/languages/adapters/typescript/src/domain/{file_view,links,model,packages,scopes}/types.rs",
+  "crates/languages/adapters/typescript/src/outbound/embedded/adapters/{svelte,vue}/adapter.rs",
+  "crates/languages/adapters/typescript/src/outbound/manifest_reading/adapters/{bun,npm,tsconfig}/schemas.rs",
+  # Providers of numbered trees and row fills with no streaming parser.
+  "crates/languages/adapters/python/src/domain/{annotation_evaluation,brace_grammar,dependencies,key_facts,keyed_rows,layout_facts,lexical_facts,links,merging,model_definitions,model_lexical,model_names,model_reaching,model_schedule,module_context,node_categories,numeric_literals,patterns,percent_grammar,project_namespace,rendering,shape_facts,string_annotations,token_links}/service.rs",
+  "crates/languages/adapters/python/src/domain/{annotation_evaluation,brace_grammar,expression_shapes,format_syntax,model,model_frames,model_lexical,model_names,module_context,name_facts,node,packages,percent_grammar,project_namespace,raw_format,standard_library,syntax,terminal_flow}/types.rs",
+  "crates/languages/adapters/python/src/inbound/use_cases/walk/readers/brace_format/{composition,types}.rs",
+  "crates/languages/adapters/python/src/outbound/manifest_reading/types.rs",
+  "crates/languages/adapters/python/src/outbound/manifest_reading/adapters/{pep621,pip,pipenv,poetry,uv}/schemas.rs",
+  "crates/languages/adapters/python/src/outbound/syntax/adapters/ruff_python_parser/{adapter,schemas,types}.rs",
+  "crates/languages/adapters/python/src/outbound/syntax/adapters/ruff_python_parser/passes/{declaration,embedded,future,lexical,scopes}.rs",
+  "crates/languages/adapters/go/src/domain/{assignments,declarations,definitions,fact_notes,go_names,grammar,links,literals,module_lines,modules,signature_lookup,slots,specs}/service.rs",
+  "crates/languages/adapters/go/src/domain/{file_view,grammar,literals,modules,siblings,signature_lookup}/types.rs",
+  "crates/languages/adapters/go/src/outbound/manifest_reading/adapters/gomod/adapter.rs",
+  "crates/languages/adapters/go/src/outbound/syntax/adapters/tree_sitter_go/{adapter,schemas,types,writer}.rs",
+  "crates/languages/adapters/css/src/domain/syntax/types.rs",
+  "crates/languages/adapters/css/src/domain/walked_targets/service.rs",
+  "crates/languages/adapters/css/src/outbound/syntax/adapters/cssparser/{adapter,schemas}.rs",
+  "crates/languages/adapters/{html,json}/src/domain/walked_values/service.rs",
+  "crates/languages/adapters/html/src/outbound/syntax/adapters/swc_html_parser/{adapter,schemas}.rs",
+  "crates/languages/adapters/json/src/outbound/syntax/adapters/jsonc_parser/adapter.rs",
+  "crates/languages/adapters/markdown/src/domain/labels/service.rs",
+  "crates/languages/adapters/markdown/src/outbound/syntax/adapters/pulldown_cmark/{adapter,schemas}.rs",
+  "crates/languages/adapters/toml/src/domain/key_slots/types.rs",
+  "crates/languages/adapters/toml/src/domain/model/types.rs",
+  "crates/languages/adapters/toml/src/domain/walked_documents/service.rs",
+  "crates/languages/adapters/toml/src/outbound/syntax/adapters/toml_parser/{adapter,types}.rs",
+]
 # Verify root placement separately from the construction rules.
 variables.construction-roots = ["crates/edges/*/src/resources/*/*/composition.rs", "crates/**/src/factory.rs"]
 # Reserve published identities even after a package leaves this workspace.
@@ -35,6 +115,10 @@ templates = [
   { alias = "workspace-scripts", template = "idiomatic.arch/unchecked@0.1.0", file = "scripts/{script}.sh", count = { min = 0 }, description = "Workspace operational and benchmark shell scripts." },
 ]
 rules = [
+  { rule = "idiomatic.arch/measured-file@0.1.0", include = ["crates/engine/src/anchor_match/service.rs", "crates/engine/src/shared_flow/service.rs", "crates/engine/src/anchor_match/concepts/**/service.rs", "crates/engine/src/shared_flow/concepts/**/service.rs", "crates/languages/adapters/*/src/outbound/syntax/adapters/*/passes/stream.rs", "crates/languages/adapters/rust/src/outbound/syntax/adapters/ra_ap_syntax/adapter.rs"], description = "Measure streaming once per file and keep timers out of event and candidate helpers." },
+  { rule = "idiomatic.arch/engine-requests@0.1.0", include = ["crates/languages/adapters/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**"], description = "Only the engine orders and groups fact requests." },
+  { rule = "idiomatic.arch/no-option@0.1.0", include = ["**/src/**/*.rs"], exclude = [{ variable = "legacy-v1" }, "**/*_test.rs", "**/*_test/**", "**/tests.rs", "**/tests/**", "**/fixtures/**", "**/fixtures.rs", "**/test.rs"], description = "Require explicit states in production declarations." },
+  { rule = "idiomatic.arch/no-bare-bool@0.1.0", include = ["**/src/**/*.rs"], exclude = [{ variable = "legacy-v1" }, "**/*_test.rs", "**/*_test/**", "**/tests.rs", "**/tests/**", "**/fixtures/**", "**/fixtures.rs", "**/test.rs"], description = "Name decisions in production declarations." },
   { rule = "retired-p2-projection-paths", include = ["crates/languages/adapters/**/src/**/*.rs"], description = "Keep retired P2 projection paths out of language adapters." },
   { rule = "retired-scalar-evaluation", include = ["crates/**/*.rs"], description = "Run scalar expressions through the register VM in every crate." },
   { rule = "provider-registration", include = ["crates/edges/sdk/src/lib.rs", "crates/edges/sdk/src/factory.rs"], description = "Register caller-selected connections through the SDK factory." },

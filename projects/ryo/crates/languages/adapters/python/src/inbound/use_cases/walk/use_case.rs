@@ -12,6 +12,7 @@ use crate::domain::indent_region::interface::IndentRegionServicePort;
 use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
 use crate::domain::literal_facts::interface::LiteralFactsServicePort;
 use crate::domain::model_names::interface::NameBatchServicePort;
+use ryo_language::connection::concepts::fillers::types::SyntaxRendering;
 
 use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::model_view::types::{
@@ -624,11 +625,12 @@ where
     L: LiteralExpressionOutboundPort,
 {
     type Callback = SyntaxWriter<Self>;
-    const RENDER: Option<SyntaxWriter<Self>> = Some(|worker, file, request, words| {
-        let renderer = &worker.direct().renderer;
-        let target = worker.indexed(file);
-        Ok(renderer.render_file(&target.syntax, &request, words))
-    });
+    const RENDER: SyntaxRendering<SyntaxWriter<Self>> =
+        SyntaxRendering::Supported(|worker, file, request, words| {
+            let renderer = &worker.direct().renderer;
+            let target = worker.indexed(file);
+            Ok(renderer.render_file(&target.syntax, &request, words))
+        });
 }
 
 impl<

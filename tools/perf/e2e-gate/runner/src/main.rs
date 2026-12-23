@@ -2413,6 +2413,11 @@ fn run_cli_pass(
     }
     if let Some(profiler) = kit.profiler {
         let report = profiler.snapshot().map_err(|err| err.to_string())?;
+        for (point, calls) in report.hot_points() {
+            eprintln!(
+                "warning: {point} recorded {calls} calls, above 1,000,000. Check for inner-loop spans."
+            );
+        }
         if cli.profile_stages {
             for (&stage, total) in &report.stages {
                 summary
@@ -4589,15 +4594,42 @@ mod structural {
             } else {
                 "empty.ts"
             };
-            executor
+            let empty_hits = executor
                 .execute(&program, empty_file.into(), b"".as_slice().into())
                 .unwrap();
             let empty = kit.snapshot().unwrap();
+            let stream = empty
+                .points
+                .keys()
+                .copied()
+                .find(|name| name.ends_with(".stream"))
+                .unwrap();
+            assert_eq!(empty.stages["stream_ms"].calls, 1);
+            for key in ["lexemes_scanned", "tokens_delivered", "subtrees_skipped"] {
+                assert_eq!(empty.counts[&(stream, key)], 0, "{stream} {key}");
+            }
+            let flow = "ryo_engine::shared_flow::service";
+            let matcher = "ryo_engine::anchor_match::service";
+            for key in ["fact_requests", "semantic_files", "cfg_files"] {
+                assert_eq!(empty.counts[&(flow, key)], 0, "{flow} {key}");
+            }
+            let published = u128::try_from(empty_hits.len()).unwrap();
+            assert_eq!(empty.counts[&(flow, "candidates_published")], published);
+            assert!(empty.counts[&(matcher, "hits_emitted")] >= published);
             if linter == "clippy" {
                 assert_eq!(
                     empty.stages["shared_flow_ms"].calls,
-                    before.stages["shared_flow_ms"].calls
+                    before.stages["shared_flow_ms"].calls + 1
                 );
+            }
+            for (point, metric) in &empty.points {
+                if point.ends_with(".publish") {
+                    assert_eq!(
+                        metric.calls,
+                        before.points.get(point).map_or(0, |total| total.calls)
+                            + u64::from(published != 0)
+                    );
+                }
             }
             if linter == "oxlint" {
                 for (point, metric) in &empty.points {
@@ -4850,6 +4882,32 @@ mod structural {
             }
             let after = kit.snapshot().unwrap();
             assert!(after.stages["shared_flow_ms"].calls > 0);
+            assert!(after.counts[&(flow, "candidates_published")] > 0);
+            if linter == "oxlint" {
+                for key in ["fact_requests", "semantic_files", "cfg_files"] {
+                    assert!(after.counts[&(flow, key)] > 0, "{flow} {key}");
+                }
+                assert!(
+                    after.counts[&(flow, "semantic_files")] >= after.counts[&(flow, "cfg_files")]
+                );
+            }
+            assert!(after.counts[&(stream, "lexemes_scanned")] > 0);
+            assert!(after.counts[&(stream, "tokens_delivered")] > 0);
+            assert_eq!(
+                after.counts[&(stream, "subtrees_skipped")],
+                after.counts[&(matcher, "subtrees_skipped")]
+            );
+            for key in [
+                "rules_admitted",
+                "nodes_entered",
+                "leaves_visited",
+                "matches_opened",
+                "routes_checked",
+                "accepts",
+                "hits_emitted",
+            ] {
+                assert!(after.counts[&(matcher, key)] > 0, "{matcher} {key}");
+            }
             assert_eq!(
                 after.stages["pack_compile_ms"].calls,
                 before.stages["pack_compile_ms"].calls

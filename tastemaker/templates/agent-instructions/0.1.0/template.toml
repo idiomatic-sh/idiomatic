@@ -6,7 +6,18 @@ content = '''
 {% else -%}
 # Repository instructions
 
-Before changing code, read [.agents/skills/architecture/SKILL.md](.agents/skills/architecture/SKILL.md) and follow the relevant product specs.
+Before changing code anywhere in this repository, read all ten skills below. Follow their applicable workflows and the product specs.
+
+- [architecture](.agents/skills/architecture/SKILL.md)
+- [prior-art-first](.agents/skills/prior-art-first/SKILL.md)
+- [fix-at-source](.agents/skills/fix-at-source/SKILL.md)
+- [interface-ownership](.agents/skills/interface-ownership/SKILL.md)
+- [ryo-structural-laws](.agents/skills/ryo-structural-laws/SKILL.md)
+- [benchmark-correctness](.agents/skills/benchmark-correctness/SKILL.md)
+- [testing-contracts](.agents/skills/testing-contracts/SKILL.md)
+- [perf-iteration](.agents/skills/perf-iteration/SKILL.md)
+- [enforce-with-tools](.agents/skills/enforce-with-tools/SKILL.md)
+- [adversarial-review](.agents/skills/adversarial-review/SKILL.md)
 
 Use Tastemaker to discover and scaffold the required structure. Fill in behavior, tests and composition-root wiring. When a pattern is missing or wrong, update its shared spec, template and rule first. Check a fresh scaffold and run the same checks as CI.
 {% endif -%}

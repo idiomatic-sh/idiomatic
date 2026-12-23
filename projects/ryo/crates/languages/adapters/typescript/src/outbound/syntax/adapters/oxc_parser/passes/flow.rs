@@ -1,7 +1,9 @@
 //! Project the live Oxc CFG onto positions assigned during the syntax walk.
 
+use super::super::types::{FactMiss, NodeProjection};
 use super::{NativeReader, SyntaxOxcPassReader};
 use crate::domain::file_view::types::FlowFacts;
+use ryo_language::walk::concepts::syntax_stream::schema::DiagnosticDemand;
 
 use oxc_ast::AstKind;
 use oxc_cfg::graph::visit::{Control, DfsEvent, EdgeRef as _};
@@ -24,7 +26,7 @@ use std::collections::btree_map::Entry;
 
 use ryo_language::Instruments;
 use ryo_language::PointName;
-use ryo_language::Position;
+
 use ryo_language::author::concepts::flow::types::BlockNumber;
 use ryo_language::author::concepts::flow::types::EdgeOrdinal;
 use ryo_language::author::concepts::flow::types::FlowBlockFact;
@@ -83,10 +85,19 @@ fn graph_facts(semantic: &Semantic<'_>, out: &mut FlowFacts) {
     }
     out.edges.reserve(graph.edge_count());
     out.edges.extend(graph.edge_references().filter_map(|edge| {
+        let kind = match edge.weight() {
+            EdgeType::Normal
+            | EdgeType::Jump
+            | EdgeType::Backedge
+            | EdgeType::Join
+            | EdgeType::Finalize => FlowEdge::Control,
+            EdgeType::Error(_) => FlowEdge::Exception,
+            EdgeType::NewFunction | EdgeType::Unreachable => return None,
+        };
         Some(FlowEdgeFact {
             source: number(edge.source()),
             target: number(edge.target()),
-            kind: edge_kind(edge.weight())?,
+            kind,
             ordinal: ordinals
                 .get(edge.id().index())
                 .copied()
@@ -188,8 +199,8 @@ fn constant_condition(nodes: &AstNodes<'_>, instruction: &Instruction) -> EvalCo
 }
 
 /// The kind of a step that can be an element; none for oxc's implicit return and unreachable mark, which never are.
-fn step_kind(kind: InstructionKind) -> Option<FlowStepKind> {
-    Some(match kind {
+fn step_kind(kind: InstructionKind) -> Result<FlowStepKind, InstructionKind> {
+    Ok(match kind {
         InstructionKind::Statement => FlowStepKind::Statement,
         InstructionKind::Return(ReturnInstructionKind::NotImplicitUndefined) => {
             FlowStepKind::Return
@@ -205,21 +216,8 @@ fn step_kind(kind: InstructionKind) -> Option<FlowStepKind> {
         InstructionKind::Condition => FlowStepKind::Condition,
         InstructionKind::Iteration(IterationInstructionKind::Of) => FlowStepKind::IterationOf,
         InstructionKind::Iteration(IterationInstructionKind::In) => FlowStepKind::IterationIn,
-        InstructionKind::ImplicitReturn | InstructionKind::Unreachable => return None,
+        InstructionKind::ImplicitReturn | InstructionKind::Unreachable => return Err(kind),
     })
-}
-
-/// Only executable transfers belong in a function's graph.
-fn edge_kind(kind: &EdgeType) -> Option<FlowEdge> {
-    match kind {
-        EdgeType::Normal
-        | EdgeType::Jump
-        | EdgeType::Backedge
-        | EdgeType::Join
-        | EdgeType::Finalize => Some(FlowEdge::Control),
-        EdgeType::Error(_) => Some(FlowEdge::Exception),
-        EdgeType::NewFunction | EdgeType::Unreachable => None,
-    }
 }
 
 /// The block an oxc block id is, by its number in the file: oxc numbers its blocks densely from zero, in the order they are drafted.
@@ -233,7 +231,7 @@ pub(in super::super) trait OxcGraphCollectionServicePort {
     fn project_graph(
         &self,
         semantic: &Semantic<'_>,
-        positions: &[Option<Position>],
+        positions: &[NodeProjection],
         out: &mut FlowFacts,
     );
 }
@@ -243,7 +241,7 @@ impl<I: Instruments, T, L> OxcGraphCollectionServicePort for SyntaxOxcPassReader
     fn project_graph(
         &self,
         semantic: &Semantic<'_>,
-        positions: &[Option<Position>],
+        positions: &[NodeProjection],
         out: &mut FlowFacts,
     ) {
         let mark = self.instruments.enter(PointName::from(concat!(
@@ -257,9 +255,8 @@ impl<I: Instruments, T, L> OxcGraphCollectionServicePort for SyntaxOxcPassReader
                 for (ordinal, instruction) in
                     cfg.basic_block(block).instructions().iter().enumerate()
                 {
-                    if let (Some(kind), Some(id)) =
-                        (step_kind(instruction.kind), instruction.node_id)
-                        && let Some(&Some(node)) = positions.get(id.index())
+                    if let (Ok(kind), Some(id)) = (step_kind(instruction.kind), instruction.node_id)
+                        && let Some(&NodeProjection::Written(node)) = positions.get(id.index())
                     {
                         out.steps.push(FlowStepFact {
                             block: number(block),
@@ -273,7 +270,7 @@ impl<I: Instruments, T, L> OxcGraphCollectionServicePort for SyntaxOxcPassReader
         }
         let nodes = semantic.nodes();
         for (native, position) in nodes.iter().zip(positions) {
-            if let Some(node) = *position {
+            if let NodeProjection::Written(node) = *position {
                 out.members.push(FlowMemberFact {
                     node,
                     block: number(nodes.cfg_id(native.id())),
@@ -287,7 +284,15 @@ impl<I: Instruments, T, L> OxcGraphCollectionServicePort for SyntaxOxcPassReader
 /// Successor category and dense destination.
 type Successor = (FlowEdge, Count);
 /// Subscription to graph reachability.
-type Requested = bool;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum GraphDemand {
+    /// Build the symbol table alone.
+    Bindings,
+    /// Also construct basic blocks.
+    ControlFlow,
+    /// Trace executable blocks in the graph.
+    Reachability,
+}
 
 /// Oxc finishes each try by connecting its entry and then its continuation.
 /// The second transfer is ordinary when a catch is present. Pair them while
@@ -331,23 +336,33 @@ fn cleanup_regions(
 
 /// Skip the empty native harness to compare the handler scopes inside
 /// and outside the protected region.
-fn cleanup_body(cfg: &ControlFlowGraph, block: BlockNodeId) -> Option<BlockNodeId> {
+fn cleanup_body(cfg: &ControlFlowGraph, block: BlockNodeId) -> Result<BlockNodeId, EdgeType> {
     let graph = cfg.graph();
     let harness = graph
         .edges(block)
-        .find(|edge| matches!(edge.weight(), EdgeType::Finalize))?;
+        .find(|edge| matches!(edge.weight(), EdgeType::Finalize))
+        .ok_or(EdgeType::Finalize)?;
     graph
         .edges(harness.target())
         .find(|edge| matches!(edge.weight(), EdgeType::Normal))
         .map(|edge| edge.target())
+        .ok_or(EdgeType::Normal)
 }
 
+/// Destination of an exceptional transfer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Handler {
+    /// An enclosing catch clause.
+    Caught(BlockNodeId),
+    /// Propagate outside the protected region.
+    Uncaught,
+}
 /// An explicit handler can intercept a throw. An implicit error sink cannot.
-fn handler(cfg: &ControlFlowGraph, block: BlockNodeId) -> Option<BlockNodeId> {
+fn handler(cfg: &ControlFlowGraph, block: BlockNodeId) -> Handler {
     cfg.graph()
         .edges(block)
         .find(|edge| matches!(edge.weight(), EdgeType::Error(ErrorEdgeKind::Explicit)))
-        .map(|edge| edge.target())
+        .map_or(Handler::Uncaught, |edge| Handler::Caught(edge.target()))
 }
 
 /// The pending transfer determines where a cleanup can resume.
@@ -425,8 +440,11 @@ fn connect(
             }
         }
         let catch = handler(cfg, index);
-        let mut exceptional = catch.map(|target| target.index().into());
-        if let Some(body) = cleanup_body(cfg, index) {
+        let mut exceptional = match catch {
+            Handler::Caught(target) => Some(target.index().into()),
+            Handler::Uncaught => None,
+        };
+        if let Ok(body) = cleanup_body(cfg, index) {
             // Oxc attaches Finalize to every protected block. An open block
             // with a control successor is still evaluating the try or catch.
             // Only its normal exit can enter the fallthrough cleanup.
@@ -445,7 +463,7 @@ fn connect(
                 edges.push((FlowEdge::Control, to));
             }
             if catch == handler(cfg, body) {
-                let transfer = if catch.is_some() || end == FlowEnd::Throw {
+                let transfer = if matches!(catch, Handler::Caught(_)) || end == FlowEnd::Throw {
                     Continuation::Throw(body)
                 } else if continued {
                     interrupted_branch(output, &regions, body)?
@@ -494,7 +512,7 @@ fn link_copies(
                 }
                 if target.0 == after {
                     if matches!(transfer, Continuation::Throw(_))
-                        && let Some(catch) = handler(cfg, body)
+                        && let Handler::Caught(catch) = handler(cfg, body)
                     {
                         *target = catch.index().into();
                     } else {
@@ -590,8 +608,8 @@ fn project(semantic: &Semantic<'_>, output: &mut FileFlow) -> Result<Vec<Count>,
 }
 
 /// Trace only requested reachability, including non-breaking loops.
-fn reachable_blocks(semantic: &Semantic<'_>, reach: Requested) -> Result<Vec<Flag>, WalkError> {
-    if !reach {
+fn reachable_blocks(semantic: &Semantic<'_>, demand: GraphDemand) -> Result<Vec<Flag>, WalkError> {
+    if demand != GraphDemand::Reachability {
         return Ok(Vec::new());
     }
     let cfg = semantic.cfg().ok_or(WalkError::Library)?;
@@ -665,22 +683,26 @@ pub(super) fn answer(
     node: &AstNode<'_>,
     property: Property,
     live: &[Flag],
-) -> Option<SyntaxValue> {
+) -> Result<SyntaxValue, FactMiss> {
     let block = semantic.nodes().cfg_id(node.id());
     if property == Property::FlowPath {
         let Ok(index) = u32::try_from(block.index()) else {
-            return None;
+            return Err(FactMiss::Block);
         };
-        return Some(SyntaxValue::Number(i64::from(index).into()));
+        return Ok(SyntaxValue::Number(i64::from(index).into()));
     }
     if property == Property::FlowReachable {
-        return Some(SyntaxValue::Number(
-            i64::from(*live.get(block.index())? == Flag::Raised).into(),
+        return Ok(SyntaxValue::Number(
+            i64::from(*live.get(block.index()).ok_or(FactMiss::Block)? == Flag::Raised).into(),
         ));
     }
-    let instructions = semantic.cfg()?.basic_block(block).instructions();
+    let instructions = semantic
+        .cfg()
+        .ok_or(FactMiss::Block)?
+        .basic_block(block)
+        .instructions();
     if property == Property::FlowImplicitReturn {
-        return Some(SyntaxValue::Number(
+        return Ok(SyntaxValue::Number(
             i64::from(
                 instructions
                     .iter()
@@ -689,42 +711,41 @@ pub(super) fn answer(
             .into(),
         ));
     }
-    None
+    Err(FactMiss::Block)
 }
 /// Resolve requests that require binding or control-flow analysis.
 pub(super) trait GraphServicePort {
     /// Build the shared scope and flow graph only for surviving requests.
     fn resolve_graph(
         &self,
-        diagnose: Requested,
+        diagnose: DiagnosticDemand,
         diagnostics: &mut Vec<ByteSpan>,
         output: &mut FileFlow,
         reads: &mut [FactRequest],
-        cfg: Requested,
-        reach: Requested,
+        demand: GraphDemand,
     ) -> Result<(), WalkError>;
 }
 impl<I: Instruments, V, H> GraphServicePort for NativeReader<'_, '_, I, V, H> {
     /// Build the shared scope and flow graph only for surviving requests.
     fn resolve_graph(
         &self,
-        diagnose: Requested,
+        diagnose: DiagnosticDemand,
         diagnostics: &mut Vec<ByteSpan>,
         output: &mut FileFlow,
         reads: &mut [FactRequest],
-        cfg: Requested,
-        reach: Requested,
+        demand: GraphDemand,
     ) -> Result<(), WalkError> {
         let program = &self.parsed.program;
         let mark = self
             .instruments
             .enter(concat!(module_path!(), stringify!(.), stringify!(semantic)).into());
+        let cfg = demand != GraphDemand::Bindings;
         let graph = cfg.then(|| {
             self.instruments
                 .enter(concat!(module_path!(), stringify!(.), stringify!(cfg)).into())
         });
         let analysis = SemanticBuilder::new()
-            .with_check_syntax_error(diagnose)
+            .with_check_syntax_error(diagnose == DiagnosticDemand::Include)
             .with_build_nodes(true)
             .with_cfg(cfg)
             .build(program);
@@ -743,7 +764,7 @@ impl<I: Instruments, V, H> GraphServicePort for NativeReader<'_, '_, I, V, H> {
             self.instruments.leave(graph, &[]);
         }
         self.instruments.leave(mark, &[]);
-        let live = reachable_blocks(&semantic, reach)?;
+        let live = reachable_blocks(&semantic, demand)?;
         let entries = self.fill(&semantic, &live, reads);
         if !entries.is_empty() {
             let origins = project(&semantic, output)?;

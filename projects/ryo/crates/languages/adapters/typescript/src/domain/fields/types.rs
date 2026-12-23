@@ -282,7 +282,7 @@ pub(crate) struct ChildFamily<'a> {
     /// The kind of the parent.
     pub holder: Node,
     /// Ordered changes of role, including optional clauses of loops and mapped types.
-    pub clauses: [Option<FieldStart>; 3],
+    pub clauses: [ClauseStart; 3],
     /// The kinds of its children.
     pub kinds: &'a [Kind],
     /// Where each child starts.
@@ -291,4 +291,21 @@ pub(crate) struct ChildFamily<'a> {
     pub ends: &'a [Offset],
     /// The file's text, which the spellings of tokens are cut from.
     pub source: NameText<'a>,
+}
+
+/// A change of child role in a grammar production.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ClauseStart {
+    /// Optional clause omitted by the source.
+    Omitted,
+    /// First child carrying the new role.
+    At(FieldStart),
+}
+
+/// Role assigned independently of sibling positions.
+pub(crate) enum FieldAssignment {
+    /// All applicable children have this role.
+    Uniform(Field),
+    /// Child or sibling context determines the role.
+    Contextual,
 }

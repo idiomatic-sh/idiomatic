@@ -11,6 +11,7 @@ use crate::author::types::{ByteSlice, Bytes, SourcePath, ValidatedSource};
 use crate::connection::concepts::facts::interface::FileFactsServicePort;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::fillers::interface::SyntaxRenderer as _;
+use crate::connection::concepts::fillers::types::SyntaxRendering;
 use crate::connection::concepts::parsed_file_visit::interface::{
     ParsedFileVisitServicePort, ParsedVisitServicePort,
 };
@@ -438,8 +439,8 @@ where
     }
     fn render_support(&self) -> RenderSupport {
         match <W::Worker as Fillers>::Renderer::RENDER {
-            Some(_) => RenderSupport::Supported,
-            None => RenderSupport::Unsupported,
+            SyntaxRendering::Supported(_) => RenderSupport::Supported,
+            SyntaxRendering::Unsupported => RenderSupport::Unsupported,
         }
     }
     fn skips(&self) -> &'static [SkippedDirectory] {

@@ -1,6 +1,6 @@
 //! Compile written patterns against a small closed grammar.
 use super::interface::PackCompileServicePort;
-use super::schema::ScheduleError;
+use super::schema::{MatchSettlement, ScheduleError};
 use crate::anchor_match::schema::FileCoordinates;
 use crate::anchor_match::{
     self,
@@ -9,6 +9,7 @@ use crate::anchor_match::{
 use instrumentation::Off;
 use ryo_language::SyntaxProperty;
 use ryo_language::walk::concepts::syntax_stream::schema::CommentDemand;
+use ryo_language::walk::concepts::syntax_visit::schema::{SiblingSignificance, SyntaxDemand};
 use ryo_language::walk::concepts::syntax_visit::{
     interface::SyntaxVisitServicePort as _,
     schema::{ChildKinds, SyntaxNode, VisitDecision},
@@ -75,7 +76,7 @@ fn wrapper_above_every_matched_kind_can_forward_a_witness() {
             field,
             start: 0,
             ordinal: 0,
-            trivia: false,
+            significance: SiblingSignificance::Significant,
             significant: 0,
             tag: 0,
         });
@@ -116,7 +117,7 @@ fn schedules_ancestor_that_requires_future_bytes() {
     let program = super::factory::new(super::concepts::flow_compile::factory::new(&[], Off), Off)
         .compile(&[], &[plan])
         .expect("delayed ancestor");
-    assert!(program.code[1].delayed);
+    assert_eq!(program.code[1].delayed, MatchSettlement::Enclosing);
 }
 
 #[test]
@@ -149,15 +150,15 @@ fn lookahead_requires_all_mandatory_kinds_before_requesting_children() {
     );
     let coordinates = FileCoordinates::from((NameText::from("sample"), b"".as_slice()));
     let mut sink = matcher.open(&program, b"".as_slice().into(), &coordinates);
-    assert!(sink.wants_children(1_u16.into()));
-    assert!(!sink.wants_children(2_u16.into()));
+    assert_eq!(sink.wants_children(1_u16.into()), SyntaxDemand::Resolve);
+    assert_eq!(sink.wants_children(2_u16.into()), SyntaxDemand::Skip);
     let node = |id, kind, field, ordinal| SyntaxNode {
         id,
         kind,
         field,
         start: 0,
         ordinal,
-        trivia: false,
+        significance: SiblingSignificance::Significant,
         significant: ordinal,
         tag: 0,
     };
@@ -242,7 +243,7 @@ fn static_direct_children_exclude_impossible_arms_without_runtime_lookahead() {
         tag: 0,
         field: 0,
         ordinal: 0,
-        trivia: false,
+        significance: SiblingSignificance::Significant,
         significant: 0,
         start: 0,
     });
