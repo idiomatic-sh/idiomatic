@@ -86,6 +86,7 @@ impl From<&MatchValue> for ScalarDomain {
             | MatchValue::SameSet(..)
             | MatchValue::Path(_)
             | MatchValue::Maximum(_)
+            | MatchValue::DistinctCount(_)
             | MatchValue::Number(_)
             | MatchValue::Read(_, _)
             | MatchValue::Add(_, _)

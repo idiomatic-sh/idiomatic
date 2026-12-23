@@ -106,6 +106,7 @@ fn property(word: &WordText) -> Result<MatchProperty, PatternFault> {
         words::START => MatchProperty::Start,
         words::END => MatchProperty::End,
         words::COLUMN => MatchProperty::Column,
+        words::FIELD_INDEX => MatchProperty::FieldIndex,
         words::EXPRESSION_KEY => MatchProperty::Fact(SyntaxProperty::ExpressionKey),
         words::EXPRESSION_PURE => MatchProperty::Fact(SyntaxProperty::ExpressionPure),
         words::NUMERIC_RADIX => MatchProperty::Fact(SyntaxProperty::NumericRadix),
@@ -677,10 +678,15 @@ fn condition(
         });
     }
     let left = if let WrittenValue::Call(name, args) = &test.left
-        && name.as_ref() == words::MAX
+        && matches!(name.as_ref(), words::MAX | words::COUNT_DISTINCT)
         && let [input] = args.as_slice()
     {
-        MatchValue::Maximum(series(input, names)?)
+        let column = series(input, names)?;
+        if name.as_ref() == words::MAX {
+            MatchValue::Maximum(column)
+        } else {
+            MatchValue::DistinctCount(column)
+        }
     } else if let WrittenValue::Call(name, args) = &test.left
         && name.as_ref() == words::SAME_SET
         && let [

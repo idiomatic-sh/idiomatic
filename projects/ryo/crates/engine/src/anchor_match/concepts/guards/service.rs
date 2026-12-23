@@ -90,6 +90,12 @@ fn property<'a>(
                 SyntaxValue::Text(text) => Some(GuardValue::Bytes(text.as_bytes().into())),
             };
         }
+        MatchProperty::FieldIndex => {
+            let Ok(index) = i64::try_from(usize::from(slot.field_index)) else {
+                return None;
+            };
+            index
+        }
         MatchProperty::Start => i64::from(slot.start),
         MatchProperty::End => i64::from(slot.end),
         MatchProperty::Line | MatchProperty::EndLine | MatchProperty::Column => {
@@ -141,7 +147,9 @@ fn scalar<'lhs>(
         MatchValue::Between(lhs, rhs) => Some(GuardValue::Bytes(
             segment(source, read(*lhs)?.end, read(*rhs)?.start)?.into(),
         )),
-        MatchValue::Maximum(_) | MatchValue::SameSet(..) => Some(GuardValue::Number(maximum?)),
+        MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::SameSet(..) => {
+            Some(GuardValue::Number(maximum?))
+        }
         MatchValue::BitLength(input, base) => {
             let GuardValue::Bytes(digits) = scalar(input, bindings, source, file, values, maximum)?
             else {

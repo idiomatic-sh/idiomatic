@@ -13,6 +13,10 @@ pub(super) const LINE: &str = "line";
 pub(super) const START_LINE: &str = "start_line";
 /// The `end_line` terminal.
 pub(super) const END_LINE: &str = "end_line";
+/// Position in a matched field.
+pub(super) const FIELD_INDEX: &str = "field_index";
+/// Cardinality of a distinct numeric column.
+pub(super) const COUNT_DISTINCT: &str = "count_distinct";
 /// The `start` terminal.
 pub(super) const START: &str = "start";
 /// The `end` terminal.

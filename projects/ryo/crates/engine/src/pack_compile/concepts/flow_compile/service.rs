@@ -90,7 +90,7 @@ impl<I: Instruments> FlowCompileServicePort for FlowCompileService<I> {
         let aggregate = conditions.iter().any(|guard| {
             matches!(
                 guard.condition.left,
-                MatchValue::Maximum(_) | MatchValue::SameSet(..)
+                MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::SameSet(..)
             )
         });
         conditions.sort_by_key(|guard| !expands(guard));
@@ -146,6 +146,7 @@ fn early(value: &MatchValue, collection: Required) -> Required {
         MatchValue::Read(_, MatchProperty::Fact(_))
         | MatchValue::Path(_)
         | MatchValue::Maximum(_)
+        | MatchValue::DistinctCount(_)
         | MatchValue::SameSet(..) => false,
         MatchValue::Read(..) | MatchValue::Between(..) => !collection,
         MatchValue::StripPrefix(input, _) | MatchValue::StripSuffix(input, _) => {
@@ -280,7 +281,9 @@ fn demands(value: &MatchValue, reads: &mut Vec<CatalogRead>) {
         MatchValue::StripSuffix(value, _) | MatchValue::StripPrefix(value, _) => {
             demands(value, reads);
         }
-        MatchValue::Maximum(series) => column_demands(series, reads),
+        MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
+            column_demands(series, reads);
+        }
         MatchValue::SameSet(..)
         | MatchValue::Between(..)
         | MatchValue::Read(..)

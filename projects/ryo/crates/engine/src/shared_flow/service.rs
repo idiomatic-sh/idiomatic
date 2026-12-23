@@ -299,7 +299,7 @@ where
         Ok(matches!(guard.condition.right, MatchValue::Path(_))
             || matches!(
                 guard.condition.left,
-                MatchValue::Maximum(_) | MatchValue::SameSet(..)
+                MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::SameSet(..)
             )
             || self.sessions.matches_guard(GuardTest {
                 guard,
@@ -355,7 +355,7 @@ where
                     }
                 }
                 if flow.aggregate {
-                    let key = hit.bindings.first().ok_or(WalkError::Library)?;
+                    let key = projection_key(flow.extent, &hit).ok_or(WalkError::Library)?;
                     groups
                         .entry((hit.rule, key.id, key.start, key.end))
                         .or_insert_with(Vec::new)
@@ -481,6 +481,17 @@ where
                             .zip(column(rhs))
                             .map(|(left, right)| i64::from(left == right)),
                     });
+                }
+                if let MatchValue::DistinctCount(input) = &guard.condition.left {
+                    let value = Self::column(input, group).and_then(|column| {
+                        let Ok(size) =
+                            i64::try_from(column.into_iter().collect::<BTreeSet<_>>().len())
+                        else {
+                            return None;
+                        };
+                        Some(size)
+                    });
+                    return Some(WindowMaximum { guard, value });
                 }
                 let MatchValue::Maximum(input) = &guard.condition.left else {
                     return None;
@@ -625,6 +636,24 @@ impl<
     }
 }
 
+/// Group and publish by the same identity, independent of the reported range.
+fn projection_key(extent: MatchExtent, hit: &AnchorHit) -> Option<&Capture> {
+    match extent {
+        MatchExtent::Keyed(slot) | MatchExtent::Exclude(slot) => {
+            hit.bindings.get(usize::from(slot))
+        }
+        MatchExtent::First
+        | MatchExtent::Single
+        | MatchExtent::Span(_)
+        | MatchExtent::FromLine(_)
+        | MatchExtent::ThroughLine(_)
+        | MatchExtent::Gap(_)
+        | MatchExtent::LineUntil(_)
+        | MatchExtent::Since(_)
+        | MatchExtent::Until(_) => hit.bindings.first(),
+    }
+}
+
 /// Resolve the output interval only for surviving, ordered bindings.
 fn evaluate(
     flow: &CandidateFlow,
@@ -679,11 +708,7 @@ fn evaluate(
     };
     (start <= end).then_some(BoundCandidate {
         rule: flow.rule,
-        id: if let MatchExtent::Keyed(index) | MatchExtent::Exclude(index) = flow.extent {
-            hit.bindings.get(usize::from(index))?.id
-        } else {
-            first.id
-        },
+        id: projection_key(flow.extent, hit)?.id,
         start,
         end,
     })

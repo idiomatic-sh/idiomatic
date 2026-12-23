@@ -46,6 +46,7 @@ fn allocation_budget() {
             [AnchorHit {
                 rule: 0,
                 bindings: vec![Capture {
+                    field_index: 0_usize.into(),
                     slot: 0_usize.into(),
                     id: 0,
                     start: 0,

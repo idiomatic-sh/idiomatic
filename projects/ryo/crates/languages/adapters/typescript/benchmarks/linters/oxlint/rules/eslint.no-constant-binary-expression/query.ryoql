@@ -1,5 +1,6 @@
 import pattern constant from "typescript/oxlint/constant-values";
 import pattern unaryConstant from "typescript/oxlint/constness";
+pattern logicalOperand = literal | "object-expression" | "array-expression" | "function-expression" | "arrow-function-expression" | "class-expression" | "unary-expression" { not exists argument: except literal | "object-expression" | "array-expression" | "function-expression" | "arrow-function-expression" | "class-expression" };
 pattern eq = "binary-expression" { operator: eqop: token punctuator where eqop.matches = "^[!=]==?$" };
 pattern strict = "binary-expression" { operator: se: token punctuator where se.matches = "^[!=]==$" };
 pattern bool = literal { has token boolean };
@@ -86,4 +87,7 @@ match n: "binary-expression" { operator: op: token punctuator where op.matches =
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
 match n: @eq { has "object-expression", has "array-expression" };
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: "logical-expression" { left: "logical-expression" { left: @logicalOperand, right: @logicalOperand } };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";

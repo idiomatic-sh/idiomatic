@@ -1,8 +1,14 @@
 pattern member = "member-expression" { property: "private-identifier" };
 pattern read = "return-statement" | "call-expression" | "for-of-statement" | "template-literal" | "arrow-function-expression" | "variable-declarator";
 pattern private = "property-definition" { key: n: "private-identifier" };
-match "class-body" { body: @private, not exists contains outside("class-expression" | "class-declaration") @read { contains outside("class-expression" | "class-declaration") @member }, not exists contains outside("class-expression" | "class-declaration") "logical-expression" { left: @member }, not exists contains outside("class-expression" | "class-declaration") "conditional-expression" { test: @member }, not exists contains outside("class-expression" | "class-declaration") "member-expression" { object: @member } };
+match "class-body" { body: @private, not exists contains outside("class-expression" | "class-declaration") @read { contains outside("class-expression" | "class-declaration") @member }, not exists contains outside("class-expression" | "class-declaration") "logical-expression" { left: @member }, not exists contains outside("class-expression" | "class-declaration") "conditional-expression" { test: @member }, not exists contains outside("class-expression" | "class-declaration") "member-expression" { object: @member }, not exists contains outside("class-expression" | "class-declaration") "binary-expression" { has @member }, not exists contains outside("class-expression" | "class-declaration") "assignment-expression" { right: @member } };
 emit n suppress comments("no-unused-private-class-members") from "typescript/oxlint/eslint-directives";
 
-match "class-body" { body: "method-definition" { key: n: "private-identifier" }, not exists contains outside("class-expression" | "class-declaration") @member, not exists contains outside("class-expression" | "class-declaration") "binary-expression" { left: "private-identifier" } };
+match "class-body" { body: "method-definition" { key: n: "private-identifier" } };
 emit n suppress comments("no-unused-private-class-members") from "typescript/oxlint/eslint-directives";
+
+match "class-body" { body: "method-definition" { key: n: "private-identifier" }, contains outside("class-expression" | "class-declaration") "member-expression" { property: used: "private-identifier" } } where n.text = used.text;
+exclude n;
+
+match "class-body" { body: "method-definition" { key: n: "private-identifier" }, contains outside("class-expression" | "class-declaration") "binary-expression" { left: used: "private-identifier" } } where n.text = used.text;
+exclude n;

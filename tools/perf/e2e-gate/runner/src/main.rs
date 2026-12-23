@@ -479,7 +479,9 @@ fn parse_cli(args: &[String]) -> Result<Cli, String> {
             }
             "--source-language" => source_language = next(&mut i)?,
             "--py-target" => py_target = next(&mut i)?,
-            "--dump-unsorted-jsonl" => dump_unsorted_jsonl = Some(PathBuf::from(next(&mut i)?)),
+            "--dump-unsorted-jsonl" | "--dump-findings" => {
+                dump_unsorted_jsonl = Some(PathBuf::from(next(&mut i)?))
+            }
             "--dump-jsonl" => dump_jsonl = Some(PathBuf::from(next(&mut i)?)),
             "--dump-dedup-jsonl" => dump_dedup_jsonl = Some(PathBuf::from(next(&mut i)?)),
             other => return Err(format!("unknown argument: {other}")),
@@ -2382,7 +2384,10 @@ fn run_cli_pass(
         ..PackHitInstruments::default()
     };
     let mut requests = requests;
-    let native = if matches!(cli.mode.as_str(), "rust" | "mixed-single" | "mixed-batch") {
+    let native = if matches!(
+        cli.mode.as_str(),
+        "rust" | "typescript" | "mixed-single" | "mixed-batch"
+    ) {
         let request = requests.pop().ok_or("missing native request")?;
         if let Some(observer) = &kit.profiler {
             structural::run(cli, &request, observer.clone())?
@@ -3308,77 +3313,90 @@ mod structural {
     };
     use ryo_ryoql::{pattern, query_tokens};
 
-    fn register<K: Instruments>(
-        kit: K,
-    ) -> Result<
-        (
-            Arc<impl NumberedServicePort<Worker: SyntaxStreamServicePort + PolicyServicePort>>,
-            LanguageName,
-        ),
-        String,
-    > {
-        let mut selected_walk = None;
-        let registry = LanguageRegistrations::instrumented(kit);
-        let _registered = registry
-            .with_connections(|wiring| -> Result<_, FixedNamesError> {
-                let kit = wiring.kit().clone();
-                let words = wiring.dictionaries().clone();
-                let lookup = TreesServicePort::lookup(wiring.trees()).clone();
-                let cells = wiring.cells();
-                let terms = wiring.terms();
-                let selected = ryo_language::factory::new(
-                    kit.clone(),
-                    move || ProjectDependencies {
-                        files: files::factory::new(kit.clone()),
-                        context: project_context::factory::new(kit.clone()),
-                    },
-                    move |observer: K| {
-                        let reads = element_reads::factory::new(observer.clone());
-                        let syms = symbol_table::factory::new(terms.clone(), observer.clone());
-                        let index = keys::factory::new(observer.clone());
-                        TextRoles {
-                            dictionaries: words.clone(),
-                            lookup: lookup.clone(),
-                            cells: cells.clone(),
-                            source: (),
-                            diagnostics: (),
-                            relations: ExpansionRoles {
-                                elements: reads.clone(),
-                                decoded: decoded::factory::new(observer.clone()),
-                                symbols: syms.clone(),
-                                names: names::factory::new(syms.clone(), observer.clone()),
-                                builders: builders::factory::new(
-                                    observer.clone(),
-                                    reads.clone(),
-                                    syms,
-                                ),
-                                expansion_marks: expansion_marks::factory::new(
-                                    observer.clone(),
-                                    reads,
-                                ),
-                                shapes: shapes::factory::new(observer.clone(), index.clone()),
-                                index,
+    macro_rules! stream_registration {
+        ($register:ident, $adapter:ident, |$observer:ident, $words:ident, $cells:ident, $terms:ident| ($source:expr, $diagnostics:expr, $relations:expr)) => {
+            fn $register<K: Instruments>(kit: K) -> Result<(
+                Arc<impl NumberedServicePort<Worker: SyntaxStreamServicePort + PolicyServicePort>>,
+                LanguageName,
+            ), String> {
+                let mut selected_walk = None;
+                LanguageRegistrations::instrumented(kit)
+                    .with_connections(|wiring| -> Result<_, FixedNamesError> {
+                        let kit = wiring.kit().clone();
+                        let $words = wiring.dictionaries().clone();
+                        let lookup = TreesServicePort::lookup(wiring.trees()).clone();
+                        let $cells = wiring.cells();
+                        let $terms = wiring.terms();
+                        let selected = ryo_language::factory::new(
+                            kit.clone(),
+                            move || ProjectDependencies {
+                                files: files::factory::new(kit.clone()),
+                                context: project_context::factory::new(kit.clone()),
                             },
-                        }
-                    },
-                );
-                let connection = ryo_rust::factory::new(
-                    selected,
-                    wiring.dictionaries().clone(),
-                    wiring.cells(),
-                    wiring.catalog(),
-                    wiring.description(),
-                    &wiring.registrar(),
-                )?;
-                selected_walk = Some((
-                    connection.as_ref().walk.clone(),
-                    connection.as_ref().identity.name.clone(),
-                ));
-                Ok(vec![connection])
-            })
-            .map_err(|error| format!("register Rust {error:?}"))?;
-        selected_walk.ok_or_else(|| "Rust registration missing".to_owned())
+                            move |$observer: K| TextRoles {
+                                dictionaries: $words.clone(),
+                                lookup: lookup.clone(),
+                                cells: $cells.clone(),
+                                source: $source,
+                                diagnostics: $diagnostics,
+                                relations: $relations,
+                            },
+                        );
+                        let connection = $adapter::factory::new(
+                            selected,
+                            wiring.dictionaries().clone(),
+                            wiring.cells(),
+                            wiring.catalog(),
+                            wiring.description(),
+                            &wiring.registrar(),
+                        )?;
+                        selected_walk = Some((
+                            connection.as_ref().walk.clone(),
+                            connection.as_ref().identity.name.clone(),
+                        ));
+                        Ok(vec![connection])
+                    })
+                    .map_err(|error| format!("register {} {error:?}", stringify!($adapter)))?;
+                selected_walk.ok_or_else(|| format!("{} registration missing", stringify!($adapter)))
+            }
+        };
     }
+
+    stream_registration!(register_rust, ryo_rust, |observer, words, cells, terms| (
+        (),
+        (),
+        {
+            let reads = element_reads::factory::new(observer.clone());
+            let syms = symbol_table::factory::new(terms.clone(), observer.clone());
+            let index = keys::factory::new(observer.clone());
+            ExpansionRoles {
+                elements: reads.clone(),
+                decoded: decoded::factory::new(observer.clone()),
+                symbols: syms.clone(),
+                names: names::factory::new(syms.clone(), observer.clone()),
+                builders: builders::factory::new(observer.clone(), reads.clone(), syms),
+                expansion_marks: expansion_marks::factory::new(observer.clone(), reads),
+                shapes: shapes::factory::new(observer.clone(), index.clone()),
+                index,
+            }
+        }
+    ));
+
+    stream_registration!(
+        register_typescript,
+        ryo_typescript,
+        |observer, words, cells, terms| (
+            default_source_trees(observer.clone(), terms.clone()),
+            diagnostics::factory::new(observer.clone(), words.clone(), cells.clone()),
+            FlowRoles {
+                terms: terms.clone(),
+                flow_words: flow::factory::new(observer.clone()),
+                keys: keys::factory::new(observer.clone()),
+                flow_source: default_source_trees(observer.clone(), terms.clone()),
+                decoded: decoded::factory::new(observer),
+            }
+        )
+    );
 
     fn vocabulary(worker: &impl SyntaxStreamServicePort, language: LanguageName) -> KindVocabulary {
         let grammar = worker.grammar();
@@ -3415,9 +3433,42 @@ mod structural {
         request: &QueryRequest,
         kit: K,
     ) -> Result<NativeBatch, String> {
-        let (walk, language) = register(kit.clone())?;
+        match cli.mode.as_str() {
+            "typescript" => run_pack(
+                cli,
+                request,
+                kit.clone(),
+                register_typescript(kit)?,
+                cli.typescript_pack
+                    .as_deref()
+                    .ok_or("missing --typescript-pack")?,
+                "typescript/oxlint",
+            ),
+            "rust" | "mixed-single" | "mixed-batch" => run_pack(
+                cli,
+                request,
+                kit.clone(),
+                register_rust(kit)?,
+                cli.rust_pack.as_deref().ok_or("missing --rust-pack")?,
+                "rust/clippy",
+            ),
+            mode => Err(format!("unknown structural mode {mode}")),
+        }
+    }
+
+    fn run_pack<
+        K: Instruments,
+        W: NumberedServicePort<Worker: SyntaxStreamServicePort + PolicyServicePort>,
+    >(
+        cli: &Cli,
+        request: &QueryRequest,
+        kit: K,
+        (walk, language): (Arc<W>, LanguageName),
+        pack: &Path,
+        prefix: &str,
+    ) -> Result<NativeBatch, String> {
         let Corpus::Disk(CorpusListing::Listed(paths)) = &request.corpus else {
-            return Err("Rust requires listed inputs".into());
+            return Err("structural execution requires listed inputs".into());
         };
         let mut paths: Vec<_> = paths.0.iter().map(AsRef::as_ref).collect();
         if !request.files.is_empty() {
@@ -3432,7 +3483,6 @@ mod structural {
             return Err("workers must be positive".into());
         }
         let workers = cli.workers.min(paths.len().max(1));
-        let pack = cli.rust_pack.as_deref().ok_or("missing --rust-pack")?;
         let overrides = cli
             .request_json
             .as_ref()
@@ -3445,7 +3495,7 @@ mod structural {
         for (name, path) in module_paths(
             pack,
             overrides.as_ref().and_then(|r| r.query_modules.as_ref()),
-            Some("rust/clippy"),
+            Some(prefix),
         )? {
             let file = pack.join(path);
             library.0.insert(
@@ -3574,67 +3624,6 @@ mod structural {
             Disposition, SuppressionRequest,
         };
         use std::cell::Cell;
-
-        fn register_typescript<K: Instruments>(
-            kit: K,
-        ) -> Result<
-            (
-                Arc<impl NumberedServicePort<Worker: SyntaxStreamServicePort + PolicyServicePort>>,
-                LanguageName,
-            ),
-            String,
-        > {
-            let mut selected_walk = None;
-            let registry = LanguageRegistrations::instrumented(kit);
-            let _registered = registry
-                .with_connections(|wiring| -> Result<_, FixedNamesError> {
-                    let kit = wiring.kit().clone();
-                    let words = wiring.dictionaries().clone();
-                    let lookup = TreesServicePort::lookup(wiring.trees()).clone();
-                    let cells = wiring.cells();
-                    let terms = wiring.terms();
-                    let selected = ryo_language::factory::new(
-                        kit.clone(),
-                        move || ProjectDependencies {
-                            files: files::factory::new(kit.clone()),
-                            context: project_context::factory::new(kit.clone()),
-                        },
-                        move |observer: K| TextRoles {
-                            dictionaries: words.clone(),
-                            lookup: lookup.clone(),
-                            cells: cells.clone(),
-                            source: default_source_trees(observer.clone(), terms.clone()),
-                            diagnostics: diagnostics::factory::new(
-                                observer.clone(),
-                                words.clone(),
-                                cells.clone(),
-                            ),
-                            relations: FlowRoles {
-                                terms: terms.clone(),
-                                flow_words: flow::factory::new(observer.clone()),
-                                keys: keys::factory::new(observer.clone()),
-                                flow_source: default_source_trees(observer.clone(), terms.clone()),
-                                decoded: decoded::factory::new(observer),
-                            },
-                        },
-                    );
-                    let connection = ryo_typescript::factory::new(
-                        selected,
-                        wiring.dictionaries().clone(),
-                        wiring.cells(),
-                        wiring.catalog(),
-                        wiring.description(),
-                        &wiring.registrar(),
-                    )?;
-                    selected_walk = Some((
-                        connection.as_ref().walk.clone(),
-                        connection.as_ref().identity.name.clone(),
-                    ));
-                    Ok(vec![connection])
-                })
-                .map_err(|error| format!("register TypeScript {error:?}"))?;
-            selected_walk.ok_or_else(|| "TypeScript registration missing".to_owned())
-        }
 
         #[test]
         fn json_text_root_forbids_direct_and_expanded_ancestor_scans() {
@@ -4000,7 +3989,7 @@ mod structural {
         #[test]
         fn registered_stream_to_structural_publication() {
             let kit = ExclusiveProfiler::default();
-            let (walk, language) = register(kit.clone()).unwrap();
+            let (walk, language) = register_rust(kit.clone()).unwrap();
             let worker = walk.try_worker().unwrap();
             let vocab = vocabulary(&worker, language);
             check_cases(&worker, &vocab, kit, "rust", "clippy", 70, 1015);
@@ -4278,6 +4267,71 @@ mod structural {
             assert_eq!(owners.len(), rules.len(), "{failures:?}");
             for (rule, source, expected) in [
                 (
+                    "eslint.no-constant-binary-expression",
+                    "true && false && x",
+                    2,
+                ),
+                (
+                    "eslint.no-constant-binary-expression",
+                    "true && !false && '5' === '5'",
+                    2,
+                ),
+                (
+                    "eslint.no-constant-binary-expression",
+                    "true && unknown && x",
+                    1,
+                ),
+                (
+                    "oxc.number-arg-out-of-range",
+                    "buf.toString('utf8', 1.5)",
+                    0,
+                ),
+                (
+                    "oxc.number-arg-out-of-range",
+                    "value.toPrecision(3, 0.5)",
+                    0,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "export function f(v) { if (cond) { v = v; } }",
+                    1,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "let n = 0; if (cond) { n = n; }",
+                    1,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "let n = 0; run(() => { n++; }); run(() => { ++n; });",
+                    1,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "let n = 0; run(() => { n++; }); log(n);",
+                    0,
+                ),
+                (
+                    "eslint.no-unused-vars",
+                    "let n = 0; run(() => { n++; }); log(n++);",
+                    0,
+                ),
+                (
+                    "oxc.only-used-in-recursion",
+                    "function f(x,y,z) { return x ? f(x-1,y,z+1) : z; }",
+                    1,
+                ),
+                (
+                    "oxc.only-used-in-recursion",
+                    "function f(x,y,z) { return x ? f(x-1,z,y) : z; }",
+                    0,
+                ),
+                (
+                    "typescript.no-duplicate-enum-values",
+                    "enum A { X = 1, Y = 2, Z = 2, W = 1 }",
+                    2,
+                ),
+                (
                     "eslint.no-new-native-nonconstructor",
                     "function f(Symbol){return new Symbol()} foo(Symbol);",
                     0,
@@ -4389,6 +4443,12 @@ mod structural {
                     "class A extends B { constructor(){ try { super(); } finally { return; } } }",
                     0,
                 ),
+                ("eslint.no-unused-vars", "let n = 0; n++; n = n + 1;", 1),
+                (
+                    "eslint.no-unused-vars",
+                    "while (cond) { let n = 0; n++; n++; }",
+                    0,
+                ),
                 ("eslint.no-invalid-regexp", r#"new RegExp("a+")"#, 0),
                 ("eslint.no-invalid-regexp", r#"new RegExp("(a)")"#, 0),
                 ("eslint.no-invalid-regexp", r#"new RegExp("a{1,2}")"#, 0),
@@ -4408,9 +4468,14 @@ mod structural {
                     0,
                 ),
             ] {
+                let file = if rule.starts_with("typescript.") {
+                    "case.ts"
+                } else {
+                    "case.js"
+                };
                 let hits = executor
-                    .execute(&program, "case.js".into(), source.as_bytes().into())
-                    .unwrap();
+                    .execute(&program, file.into(), source.as_bytes().into())
+                    .unwrap_or_else(|error| panic!("{rule} {source}: {error:?}"));
                 assert_eq!(
                     hits.iter().filter(|hit| owners[hit.rule] == rule).count(),
                     expected,
@@ -4735,6 +4800,94 @@ mod structural {
                 }
             }
         }
+        #[test]
+        fn typescript_cli_streams_only_listed_files_and_keeps_refusals_local() {
+            let root = tempfile::tempdir().unwrap();
+            let pack = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../../projects/ryo/crates/languages/adapters/typescript/benchmarks/linters/oxlint");
+            fs::write(root.path().join("bad.ts"), "let a: = 1;").unwrap();
+            fs::write(root.path().join("good.ts"), "debugger; z = z;").unwrap();
+            fs::write(root.path().join("other.ts"), "debugger;").unwrap();
+            let list = root.path().join("files.txt");
+            let dump = root.path().join("findings.jsonl");
+            let cli = parse_cli(&[
+                "--mode".into(),
+                "typescript".into(),
+                "--repo-root".into(),
+                root.path().display().to_string(),
+                "--typescript-pack".into(),
+                pack.display().to_string(),
+                "--files-list".into(),
+                list.display().to_string(),
+                "--exclude-rules".into(),
+                "eslint.no-self-assign".into(),
+                "--workers".into(),
+                "1".into(),
+                "--dump-findings".into(),
+                dump.display().to_string(),
+                "--profile-stages".into(),
+            ])
+            .unwrap();
+            let run = |inventory: &str| {
+                fs::write(&list, inventory).unwrap();
+                let (request, rules_loaded, files_listed) =
+                    build_typescript_request(&cli, &[]).unwrap();
+                assert_eq!(rules_loaded, 95);
+                let meta = PassMeta {
+                    pass_name: "cold",
+                    rules_loaded,
+                    files_listed,
+                    dump_unsorted_jsonl: cli.dump_unsorted_jsonl.as_deref(),
+                    dump_jsonl: None,
+                    dump_dedup_jsonl: None,
+                };
+                let mut tsv = Vec::new();
+                let report = run_cli_pass(
+                    &meta,
+                    &cli,
+                    &cli.py_target,
+                    vec![request],
+                    Some(&mut tsv),
+                    true,
+                )
+                .unwrap();
+                let points = std::str::from_utf8(&tsv)
+                    .unwrap()
+                    .lines()
+                    .skip(1)
+                    .filter_map(|line| {
+                        let fields: Vec<_> = line.split('\t').collect();
+                        (fields[1] == "point")
+                            .then(|| (fields[2].to_owned(), fields[5].parse::<u64>().unwrap()))
+                    })
+                    .collect::<BTreeMap<_, _>>();
+                (report, points)
+            };
+            let (_, setup) = run("");
+            let (report, points) = run("bad.ts\ngood.ts\n");
+            assert_eq!((report.tally_files, report.tally_evaluated), (2, 1));
+            assert_eq!((report.tally_refused_files, report.tally_refused), (1, 1));
+            assert_eq!(report.refused_error, None);
+            assert_eq!(
+                fs::read_to_string(dump).unwrap().trim(),
+                r#"{"rule":"eslint.no-debugger","file":"good.ts","start":0,"end":9}"#
+            );
+            assert_eq!(points["ryo_engine::pack_compile::service"], 1);
+            assert!(points["ryo_engine::shared_flow::service"] > 0);
+            for (name, calls) in points {
+                if name.contains("symbols.intern")
+                    || name.contains("NumberedFieldsService")
+                    || name.contains("encode-row")
+                    || name.contains("encode_row")
+                    || name.starts_with("operators.")
+                    || name.starts_with("execute.rule.")
+                    || name.contains("SyntaxOxcParserAdapter.read")
+                {
+                    assert_eq!(calls, setup.get(&name).copied().unwrap_or(0), "{name}");
+                }
+            }
+        }
+
         #[test]
         fn syntax_refusals_are_file_local_in_native_and_mixed_passes() {
             let root = tempfile::tempdir().unwrap();

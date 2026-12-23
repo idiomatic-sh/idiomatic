@@ -207,6 +207,7 @@ fn capture(
         for found in pattern.captures_iter(bytes) {
             let span = found.get(1).ok_or(WalkError::Library)?;
             rows.push(Capture {
+                field_index: 0_usize.into(),
                 slot,
                 id: node.id,
                 start: node.start
@@ -216,6 +217,7 @@ fn capture(
         }
     } else {
         rows.push(Capture {
+            field_index: 0_usize.into(),
             slot,
             id: node.id,
             start: node.start,

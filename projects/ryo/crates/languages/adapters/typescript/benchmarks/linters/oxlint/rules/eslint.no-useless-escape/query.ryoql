@@ -1,26 +1,30 @@
-match n: token "regular-expression" where n.capture = "(\x5c[aegiqyz_# ])";
+pattern inside = literal { has n: token "regular-expression" where n.capture = "(\x5c[\s\S])", has c: token "regular-expression" };
+match literal { has n: token "regular-expression" where n.capture = "(\x5c[\s\S])" } where n.text matches "^\x5c[^bcdfknprstuvwxBDPSW0-9/\x5c.$*+?()\[\]{}|^-]$";
 emit n suppress comments("no-useless-escape") from "typescript/oxlint/eslint-directives";
 
-match n: token "regular-expression" where n.capture = "(\x5c-)" and n.excludes = "\[[^\]]+\x5c-[^\]]";
+match @inside where c.pattern_class != "empty" and c.start < n.start and c.end > n.end and n.text matches "^\x5c[^bcdfnprstuvwxDPSW0-9\x5c\]\^-]$";
 emit n suppress comments("no-useless-escape") from "typescript/oxlint/eslint-directives";
 
-match n: token "regular-expression" where n.capture = "\[[^\]]*?(\x5c[./()$k])";
+match @inside where c.pattern_class != "empty" and c.start + 1 < n.start and c.end > n.end and n.text matches "^\x5c\^$";
 emit n suppress comments("no-useless-escape") from "typescript/oxlint/eslint-directives";
 
-match n: token "regular-expression" where n.capture = "\[[^\]]+?(\x5c\^)";
+match literal { has n: token "regular-expression" where n.capture = "(\x5c[\s\S])" } where n.text matches "^\x5c-$";
 emit n suppress comments("no-useless-escape") from "typescript/oxlint/eslint-directives";
 
-match n: token string where n.capture = "(?:^|[^\x5c])(?:\x5c\x5c)*(\x5c[^\x5c\x22'0-9bfnrtuvx\r\n])";
+match @inside where c.pattern_class != "empty" and c.start + 1 < n.start and c.end > n.end + 1 and n.text matches "^\x5c-$";
+exclude n;
+
+match literal { has n: token string where n.matches = "^'" and n.capture = "(\x5c[\s\S])" } where n.text matches "^\x5c[^bfnrtv0-9ux\x5c'\r\n\x{2028}\x{2029}]$";
 emit n suppress comments("no-useless-escape") from "typescript/oxlint/eslint-directives";
 
-match n: token string where n.capture = "^\x22[^\x22]*?(\x5c')";
+match literal { has n: token string where n.matches = "^\x22" and n.capture = "(\x5c[\s\S])" } where n.text matches "^\x5c[^bfnrtv0-9ux\x5c\x22\r\n\x{2028}\x{2029}]$";
 emit n suppress comments("no-useless-escape") from "typescript/oxlint/eslint-directives";
 
-match n: token string where n.capture = "^'[^']*?(\x5c\x22)";
+match "template-element" { not exists ancestor "tagged-template-expression", has n: token template where n.capture = "(\x5c[\s\S])" } where n.text matches "^\x5c[^bfnrtv0ux\x5c\x60$\r\n\x{2028}\x{2029}]$";
 emit n suppress comments("no-useless-escape") from "typescript/oxlint/eslint-directives";
 
-match n: token template { not exists ancestor "tagged-template-expression" } where n.capture = "(?:^|[^\x5c$])(\x5c[^\x5c\x600-9bfnrtuvx$\r\n])";
-emit n suppress comments("no-useless-escape") from "typescript/oxlint/eslint-directives";
+match n: token template { not exists ancestor "tagged-template-expression" } where n.capture = "\$(\x5c\{)";
+exclude n;
 
-match n: token template { not exists ancestor "tagged-template-expression" } where n.capture = "(\x5c\$)[^{]" and n.excludes = "^}\x5c\$\x60$";
+match n: token template { not exists ancestor "tagged-template-expression" } where n.capture = "(?:^|[^\x5c])(?:\x5c\x5c)*(\x5c\$)[^{\x60]";
 emit n suppress comments("no-useless-escape") from "typescript/oxlint/eslint-directives";

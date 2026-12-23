@@ -1,5 +1,8 @@
 match "ts-non-null-expression" { expression: "ts-non-null-expression" { has n: token punctuator where n.text = "!" } };
 emit n suppress comments("no-extra-non-null-assertion") from "typescript/oxlint/eslint-directives";
 
-match "member-expression" | "call-expression" { has "ts-non-null-expression" { has n: token punctuator where n.text = "!" }, has op: token punctuator where op.text = "?." };
+match "member-expression" { object: "ts-non-null-expression" { has n: token punctuator where n.text = "!" }, has op: token punctuator where op.text = "?." };
+emit n suppress comments("no-extra-non-null-assertion") from "typescript/oxlint/eslint-directives";
+
+match "call-expression" { callee: "ts-non-null-expression" { has n: token punctuator where n.text = "!" }, has op: token punctuator where op.text = "?." };
 emit n suppress comments("no-extra-non-null-assertion") from "typescript/oxlint/eslint-directives";

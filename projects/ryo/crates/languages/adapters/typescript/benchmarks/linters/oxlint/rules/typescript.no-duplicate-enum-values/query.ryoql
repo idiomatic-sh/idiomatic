@@ -1,2 +1,2 @@
-match "ts-enum-member" { initializer: b: literal, first after "ts-enum-member" { initializer: n: literal, not exists has p: token punctuator where p.text = "(" } } where n.expression_key = b.expression_key;
+match "ts-enum-member" { initializer: b: literal, after "ts-enum-member" { initializer: n: literal, not exists has p: token punctuator where p.text = "(" } } where n.expression_key = b.expression_key and max(b.start - n.start) = b.start - n.start;
 emit keyed(n,b) suppress comments("no-duplicate-enum-values") from "typescript/oxlint/eslint-directives";

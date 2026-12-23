@@ -503,7 +503,18 @@ fn witness(edge: &Edge, hold: &mut Witnesses, node: SyntaxNode, bindings: &[Capt
     }
     hold.first = Some(node.id);
     hold.last = Some(node.id);
-    hold.slots.extend_from_slice(bindings);
+    if matches!(edge.axis, Navigation::Field(_)) {
+        let index = (hold.count - 1).into();
+        hold.slots
+            .extend(bindings.iter().copied().map(|mut binding| {
+                if binding.id == node.id {
+                    binding.field_index = index;
+                }
+                binding
+            }));
+    } else {
+        hold.slots.extend_from_slice(bindings);
+    }
 }
 
 /// A forwarded subscription requires the wrapper's exact outgoing role.
