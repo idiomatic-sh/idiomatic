@@ -3,28 +3,55 @@ why = "The constructor receives the dependencies chosen by the composition root.
 content = '''
 //! The `{{ concept }}` service.
 {% if scaffold | default(false) %}
-// tastemaker-delete: Import the consumer's contract. The edge selects each dependency.
+use instrumentation::{CountName, Instruments, MeasurementCount, PointName};
+
 compile_error!("TM: bind {{ concept | pascal }}ServicePort and its request, report and error types");
 
+
+enum {{ concept | pascal }}Point { Execute }
+impl From<{{ concept | pascal }}Point> for PointName {
+    fn from(point: {{ concept | pascal }}Point) -> Self {
+        match point {
+            {{ concept | pascal }}Point::Execute => concat!(module_path!(), stringify!(.execute)).into(),
+        }
+    }
+}
+
+enum {{ concept | pascal }}Count { ItemsProcessed }
+impl From<{{ concept | pascal }}Count> for CountName {
+    fn from(count: {{ concept | pascal }}Count) -> Self {
+        match count {
+            {{ concept | pascal }}Count::ItemsProcessed => const { instrumentation::count_literal(stringify!(items_processed).as_bytes()) },
+        }
+    }
+}
+
 // tastemaker-delete: Retain each dependency from factory::new in its own service field.
-compile_error!("TM: import the required dependency trait as Dependency. For measured services bind the recorder contract here and add other collaborators separately");
+compile_error!("TM: bind additional collaborators through the constructor");
 {%- endif %}
 
 pub(super) struct {{ concept | pascal }}Service<D> {
     dependencies: D,
 }
 
-impl<D: Dependency> {{ concept | pascal }}Service<D> {
+impl<D: Instruments> {{ concept | pascal }}Service<D> {
     pub(super) fn new(dependencies: D) -> Self {
         Self { dependencies }
     }
 }
 
-impl<D: Dependency> {{ concept | pascal }}ServicePort for {{ concept | pascal }}Service<D> {
+impl<D: Instruments> {{ concept | pascal }}ServicePort for {{ concept | pascal }}Service<D> {
 {%- if scaffold | default(false) %}
     // tastemaker-delete: Pass only runtime data to operations. Use the stored dependencies.
     fn {{ concept }}(&self, request: {{ concept | pascal }}Request) -> Result<{{ concept | pascal }}Report, {{ concept | pascal }}Error> {
-        compile_error!("TM: implement {{ concept }} using the injected dependencies")
+        let started = self.dependencies.enter({{ concept | pascal }}Point::Execute.into());
+        let (result, items_processed): (Result<_, _>, u64) =
+            compile_error!("TM: implement the operation and count items in the file loop");
+        self.dependencies.leave(started, &[MeasurementCount {
+            name: {{ concept | pascal }}Count::ItemsProcessed.into(),
+            value: items_processed.into(),
+        }]);
+        result
     }
 {%- endif %}
 }

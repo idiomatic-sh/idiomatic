@@ -4,10 +4,30 @@ content = '''
 //! The {{ port }} port, implemented with {{ part }}.
 
 {% if scaffold | default(false) %}
+use instrumentation::{CountName, Instruments, MeasurementCount, PointName};
 use {{ core }}::outbound::{{ port }}::interface::{{ port | pascal }}OutboundPort;
-compile_error!("TM: import the instruments contract as Instruments");
+
 compile_error!("TM: bind the port request, report and error types");
 use super::settings::{{ port | pascal }}{{ part | pascal }}Settings;
+
+
+enum {{ port | pascal }}{{ part | pascal }}Point { Execute }
+impl From<{{ port | pascal }}{{ part | pascal }}Point> for PointName {
+    fn from(point: {{ port | pascal }}{{ part | pascal }}Point) -> Self {
+        match point {
+            {{ port | pascal }}{{ part | pascal }}Point::Execute => concat!(module_path!(), stringify!(.execute)).into(),
+        }
+    }
+}
+
+enum {{ port | pascal }}{{ part | pascal }}Count { ItemsProcessed }
+impl From<{{ port | pascal }}{{ part | pascal }}Count> for CountName {
+    fn from(count: {{ port | pascal }}{{ part | pascal }}Count) -> Self {
+        match count {
+            {{ port | pascal }}{{ part | pascal }}Count::ItemsProcessed => const { instrumentation::count_literal(stringify!(items_processed).as_bytes()) },
+        }
+    }
+}
 
 type Client = compile_error!("TM: supply the client type received at construction");
 
@@ -26,7 +46,14 @@ impl<I: Instruments> {{ port | pascal }}{{ part | pascal }}Adapter<I> {
 
 impl<I: Instruments> {{ port | pascal }}OutboundPort for {{ port | pascal }}{{ part | pascal }}Adapter<I> {
     fn {{ port }}(&self, request: {{ port | pascal }}Request) -> Result<{{ port | pascal }}Report, {{ port | pascal }}Error> {
-        compile_error!("TM: implement the port operation using request, self.client, self.settings and self.kit")
+        let started = self.kit.enter({{ port | pascal }}{{ part | pascal }}Point::Execute.into());
+        let (result, items_processed): (Result<_, _>, u64) =
+            compile_error!("TM: implement the operation and count items in the file loop");
+        self.kit.leave(started, &[MeasurementCount {
+            name: {{ port | pascal }}{{ part | pascal }}Count::ItemsProcessed.into(),
+            value: items_processed.into(),
+        }]);
+        result
     }
 }
 {% else %}

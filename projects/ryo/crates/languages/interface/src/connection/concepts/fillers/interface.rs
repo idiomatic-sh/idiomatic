@@ -1,6 +1,7 @@
 //! Catalog providers and renderer capabilities.
 
 use crate::author::types::{ByteSlice, Bytes};
+use crate::connection::concepts::fillers::types::SyntaxRendering;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
 use crate::connection::types::{
@@ -119,5 +120,5 @@ pub trait SyntaxRenderer<W: ?Sized>: Send + Sync {
     /// Renderer chosen for this provider’s model.
     type Callback;
     /// Provider method, when this worker implements syntax rendering.
-    const RENDER: Option<Self::Callback>;
+    const RENDER: SyntaxRendering<Self::Callback>;
 }

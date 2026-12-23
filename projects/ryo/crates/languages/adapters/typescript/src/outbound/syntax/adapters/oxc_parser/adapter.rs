@@ -2,7 +2,6 @@
 use super::constants::{
     ALLOCATOR_RETAIN_BYTES, ARENA_RETAIN_ITEMS, NOT_UTF8, TYPESCRIPT_SOURCE_WORD_COLUMNS,
 };
-use super::passes::SyntaxOxcWriterReader;
 use super::passes::context::ContextServicePort as _;
 use super::passes::flow::OxcGraphCollectionServicePort as _;
 use super::passes::patterns::PatternCollectionServicePort as _;
@@ -10,8 +9,10 @@ use super::passes::projection::TokenProjectionServicePort as _;
 use super::passes::semantics::SemanticFactsServicePort as _;
 use super::passes::stream::StreamServicePort as _;
 use super::passes::writer::SiblingFieldsServicePort as _;
+use super::passes::{ExpressionEffect, SyntaxOxcWriterReader};
 use super::schemas;
 use super::types::{LiveProgram, OxcBuffers};
+use super::types::{NodeProjection, Production};
 use crate::domain::field_holding::interface::FieldHoldingServicePort;
 use crate::domain::file_view::types::{ParserScratch, PatternFacts, SemanticFacts, WalkBuffers};
 use crate::domain::numbered_fields::interface::NumberedFieldsServicePort;
@@ -176,7 +177,7 @@ pub(super) struct SyntaxOxcParserReader<'a, Tree, I, T, F, R, D, H> {
     /// Parser and instruments selected by the worker.
     parser: &'a SyntaxOxcParserAdapter<I, T, F, R, D, H>,
     /// The walk resolves the grammar for the current file before reading.
-    dialect: Option<Dialect>,
+    dialect: DialectSelection,
     /// Numbered syntax output.
     builder: &'a mut Tree,
     /// Storage retained across visits.
@@ -199,7 +200,7 @@ impl<'a, Tree, I, T, F, R, D, H>
     ) -> Self {
         Self {
             parser,
-            dialect: None,
+            dialect: DialectSelection::FromPath,
             builder,
             buffers,
         }
@@ -224,7 +225,7 @@ impl<'a, Tree, I, T, F, R, D, H>
     ) -> Self {
         Self {
             parser,
-            dialect: Some(dialect),
+            dialect: DialectSelection::Fixed(dialect),
             builder,
             buffers,
         }
@@ -242,10 +243,12 @@ impl<
 > BoundSyntaxServicePort for SyntaxOxcParserReader<'_, Tree, I, T, F, R, D, H>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
-        let dialect = self
-            .dialect
-            .or_else(|| ScriptPath(request.path).into())
-            .ok_or(WalkError::Unsupported)?;
+        let dialect = match self.dialect {
+            DialectSelection::Fixed(dialect) => dialect,
+            DialectSelection::FromPath => {
+                Option::from(ScriptPath(request.path)).ok_or(WalkError::Unsupported)?
+            }
+        };
         let source_type = schemas::source_type_of(dialect)?;
         let mark = self.parser.instruments.enter(PointName::from(concat!(
             module_path!(),
@@ -332,12 +335,14 @@ impl<I: Instruments, T, F, R, D, H> SyntaxOxcParserAdapter<I, T, F, R, D, H> {
             .build(live.program);
         self.instruments.leave(mark, &[]);
         let positions = live.positions;
-        positions.resize(analysis.semantic.nodes().len(), None);
+        positions.resize(analysis.semantic.nodes().len(), NodeProjection::Omitted);
         for (index, kind) in live.native.into_iter().enumerate() {
-            if let Some(kind) = kind
+            if let Production::Native(kind) = kind
                 && let Some(slot) = positions.get_mut(kind.node_id().index())
             {
-                *slot = Some(Position::from(u32::try_from(index).unwrap_or(u32::MAX)));
+                *slot = NodeProjection::Written(Position::from(
+                    u32::try_from(index).unwrap_or(u32::MAX),
+                ));
             }
         }
         let pass = <Self as OxcPassSession<I, T, F>>::Pass::from((
@@ -386,7 +391,7 @@ impl<I, T, F, R, D: Decoded, H> SyntaxOxcParserAdapter<I, T, F, R, D, H> {
         let Ok(source) = str::from_utf8(source.into()) else {
             return SyntaxValue::Absent;
         };
-        let Some(expression) = parse_spelling(arena, file, source) else {
+        let Ok(expression) = parse_spelling(arena, file, source) else {
             return SyntaxValue::Absent;
         };
         if matches!(
@@ -396,7 +401,9 @@ impl<I, T, F, R, D: Decoded, H> SyntaxOxcParserAdapter<I, T, F, R, D, H> {
             let mut key = Reader::from(source);
             key.visit_expression(&expression);
             if property == SyntaxProperty::ExpressionPure {
-                return SyntaxValue::Number(i64::from(key.pure()).into());
+                return SyntaxValue::Number(
+                    i64::from(key.effect() == ExpressionEffect::Pure).into(),
+                );
             }
             return SyntaxValue::Expression(key.finish());
         }
@@ -700,15 +707,25 @@ fn parse_spelling<'a>(
     arena: &'a Allocator,
     file: NameText<'_>,
     source: &'a SourceText,
-) -> Option<Expression<'a>> {
+) -> Result<Expression<'a>, WalkError> {
     let Ok(dialect) = source_type(file) else {
-        return None;
+        return Err(WalkError::Rejected);
     };
     let Ok(expression) = Parser::new(arena, source, dialect)
         .with_options(schemas::parse_options())
         .parse_expression()
     else {
-        return None;
+        return Err(WalkError::Rejected);
     };
-    (expression.span().source_text(source) == source).then_some(expression)
+    (expression.span().source_text(source) == source)
+        .then_some(expression)
+        .ok_or(WalkError::Rejected)
+}
+
+/// Source of the syntax dialect.
+enum DialectSelection {
+    /// Derive the language mode from the request path.
+    FromPath,
+    /// Use the dialect selected by the caller.
+    Fixed(Dialect),
 }

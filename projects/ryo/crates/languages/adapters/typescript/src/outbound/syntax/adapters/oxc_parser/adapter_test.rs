@@ -29,6 +29,7 @@ use ryo_language::connection::types::{FieldRequest, FillDemand, WalkRequest};
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort as _;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest, FileFacts};
+use ryo_language::walk::concepts::syntax_visit::schema::SyntaxDemand;
 use ryo_language::walk::concepts::syntax_visit::{
     interface::SyntaxVisitServicePort,
     schema::{ChildKinds, SyntaxNode, VisitDecision},
@@ -948,14 +949,14 @@ struct Events {
 }
 
 impl SyntaxVisitServicePort for Events {
-    fn wants_fields(&self, _: KindBits) -> bool {
-        true
+    fn wants_fields(&self, _: KindBits) -> SyntaxDemand {
+        SyntaxDemand::Resolve
     }
-    fn wants_children(&self, _: KindBits) -> bool {
-        true
+    fn wants_children(&self, _: KindBits) -> SyntaxDemand {
+        SyntaxDemand::Resolve
     }
-    fn wants_tag(&self, _: KindBits) -> bool {
-        true
+    fn wants_tag(&self, _: KindBits) -> SyntaxDemand {
+        SyntaxDemand::Resolve
     }
     fn token_demand(&self, _: KindBits, _: u32, _: u32) -> TokenDemand {
         TokenDemand::WithTokens

@@ -1,7 +1,7 @@
 //! Locate macro arguments on the live syntax tree and visit them in FIFO order.
 use super::super::constants::{ARRAY_ROOTS, LIST_ROOTS, MATCHES, VEC};
-use super::super::types::MacroArgument;
 use super::super::types::{Event, Step};
+use super::super::types::{MacroArgument, MacroFailure, SegmentHost};
 use super::super::types::{ParseStatus, ParsedRust};
 use super::RustPassesReader;
 use crate::domain::numeric_literals::types::DecodedNumber;
@@ -22,13 +22,21 @@ pub(super) trait ParseServicePort {
     /// Parse one entry point, reporting diagnostics only for the source file.
     fn parse(&mut self, text: LexemeText<'_>, entry: &TopEntryPoint, bom: Count) -> ParsedRust;
     /// Queue valid arguments for one host.
-    fn expand(&mut self, call: MacroCall, source: LexemeText<'_>) -> Option<()>
+    fn expand(&mut self, call: MacroCall, source: LexemeText<'_>) -> Result<(), MacroFailure>
     where
         Self: SegmentServicePort;
     /// Split the expression, pattern and optional guard of a matches invocation.
-    fn matched(&mut self, text: LexemeText<'_>, start: Offset) -> Option<Vec<MacroArgument>>;
+    fn matched(
+        &mut self,
+        text: LexemeText<'_>,
+        start: Offset,
+    ) -> Result<Vec<MacroArgument>, MacroFailure>;
     /// Require a clean argument parse.
-    fn read_as(&mut self, text: LexemeText<'_>, entry: &TopEntryPoint) -> Option<Vec<Event>>;
+    fn read_as(
+        &mut self,
+        text: LexemeText<'_>,
+        entry: &TopEntryPoint,
+    ) -> Result<Vec<Event>, MacroFailure>;
 }
 impl<I, T: TreeRead, D> ParseServicePort for RustPassesReader<'_, I, T, D> {
     /// Keep the parser's original diagnostic order, including lexer ranges.
@@ -95,7 +103,7 @@ impl<I, T: TreeRead, D> ParseServicePort for RustPassesReader<'_, I, T, D> {
         ParsedRust { events, status }
     }
 
-    fn expand(&mut self, call: MacroCall, source: LexemeText<'_>) -> Option<()>
+    fn expand(&mut self, call: MacroCall, source: LexemeText<'_>) -> Result<(), MacroFailure>
     where
         Self: SegmentServicePort,
     {
@@ -107,15 +115,20 @@ impl<I, T: TreeRead, D> ParseServicePort for RustPassesReader<'_, I, T, D> {
             (text.as_bytes().first(), text.as_bytes().last()),
             (Some(b'('), Some(b')')) | (Some(b'['), Some(b']')) | (Some(b'{'), Some(b'}'))
         ) {
-            return None;
+            return Err(MacroFailure::Syntax);
         }
-        let inside = text.get(1..text.len() - 1)?;
+        let inside = text.get(1..text.len() - 1).ok_or(MacroFailure::Range)?;
         if name == MATCHES {
             // Validate every part before committing the first segment.
             for piece in self.matched(LexemeText(inside), Offset::from(start + 1))? {
-                self.segment(Cow::Owned(piece.events), source, piece.base, Some(host));
+                self.segment(
+                    Cow::Owned(piece.events),
+                    source,
+                    piece.base,
+                    SegmentHost::Macro(host),
+                );
             }
-            return Some(());
+            return Ok(());
         }
         let (open, close, roots) = if name == VEC {
             ('[', ']', ARRAY_ROOTS.as_slice())
@@ -130,8 +143,9 @@ impl<I, T: TreeRead, D> ParseServicePort for RustPassesReader<'_, I, T, D> {
             &wrapped
         };
         let events = self.read_as(LexemeText(input), &TopEntryPoint::Expr)?;
-        if !matches!(events.first()?.step, Step::Enter(kind) if roots.contains(&kind)) {
-            return None;
+        if !matches!(events.first().ok_or(MacroFailure::Range)?.step, Step::Enter(kind) if roots.contains(&kind))
+        {
+            return Err(MacroFailure::Syntax);
         }
         for child in children(&events) {
             let node = if name == VEC {
@@ -142,36 +156,45 @@ impl<I, T: TreeRead, D> ParseServicePort for RustPassesReader<'_, I, T, D> {
             self.segment(
                 Cow::Borrowed(node),
                 source,
-                Offset::from(start + u32::from(node.first()?.offset)),
-                Some(host),
+                Offset::from(start + u32::from(node.first().ok_or(MacroFailure::Range)?.offset)),
+                SegmentHost::Macro(host),
             );
         }
-        Some(())
+        Ok(())
     }
 
     /// Split matches! at its top-level expression, pattern and optional guard.
-    fn matched(&mut self, text: LexemeText<'_>, start: Offset) -> Option<Vec<MacroArgument>> {
+    fn matched(
+        &mut self,
+        text: LexemeText<'_>,
+        start: Offset,
+    ) -> Result<Vec<MacroArgument>, MacroFailure> {
         let lexed = LexedStr::new(Edition::CURRENT, text.0);
         if lexed.errors().next().is_some() {
-            return None;
+            return Err(MacroFailure::Syntax);
         }
         let output = PrefixEntryPoint::Expr.parse(&lexed.to_input(Edition::CURRENT));
-        let taken = output.iter().try_fold(0_usize, |taken, step| match step {
-            RaApParserStep::Token { n_input_tokens, .. } => {
-                Some(taken + usize::from(n_input_tokens))
-            }
-            RaApParserStep::FloatSplit { .. } => Some(taken + 1),
-            RaApParserStep::Error { .. } => None,
-            RaApParserStep::Enter { .. } | RaApParserStep::Exit => Some(taken),
-        })?;
+        let taken = output
+            .iter()
+            .try_fold(0_usize, |taken, step| match step {
+                RaApParserStep::Token { n_input_tokens, .. } => {
+                    Some(taken + usize::from(n_input_tokens))
+                }
+                RaApParserStep::FloatSplit { .. } => Some(taken + 1),
+                RaApParserStep::Error { .. } => None,
+                RaApParserStep::Enter { .. } | RaApParserStep::Exit => Some(taken),
+            })
+            .ok_or(MacroFailure::Syntax)?;
         let significant: Vec<usize> = (0..lexed.len())
             .filter(|each| !lexed.kind(*each).is_trivia())
             .collect();
-        let expression = significant.get(..taken)?;
-        if expression.is_empty() || lexed.kind(*significant.get(taken)?) != SyntaxKind::COMMA {
-            return None;
+        let expression = significant.get(..taken).ok_or(MacroFailure::Range)?;
+        if expression.is_empty()
+            || lexed.kind(*significant.get(taken).ok_or(MacroFailure::Range)?) != SyntaxKind::COMMA
+        {
+            return Err(MacroFailure::Syntax);
         }
-        let mut rest = significant.get(taken + 1..)?;
+        let mut rest = significant.get(taken + 1..).ok_or(MacroFailure::Range)?;
         if let [before @ .., last] = rest
             && lexed.kind(*last) == SyntaxKind::COMMA
         {
@@ -181,7 +204,10 @@ impl<I, T: TreeRead, D> ParseServicePort for RustPassesReader<'_, I, T, D> {
             .iter()
             .position(|each| lexed.kind(*each) == SyntaxKind::IF_KW)
         {
-            Some(at) => (rest.get(..at)?, Some(rest.get(at + 1..)?)),
+            Some(at) => (
+                rest.get(..at).ok_or(MacroFailure::Range)?,
+                Some(rest.get(at + 1..).ok_or(MacroFailure::Range)?),
+            ),
             None => (rest, None),
         };
         let mut pieces = vec![
@@ -192,27 +218,37 @@ impl<I, T: TreeRead, D> ParseServicePort for RustPassesReader<'_, I, T, D> {
         pieces
             .into_iter()
             .map(|(tokens, entry)| {
-                let from = lexed.text_start(*tokens.first()?);
-                let to = lexed.text_range(*tokens.last()?).end;
+                let from = lexed.text_start(*tokens.first().ok_or(MacroFailure::Range)?);
+                let to = lexed
+                    .text_range(*tokens.last().ok_or(MacroFailure::Range)?)
+                    .end;
                 let Ok(relative) = u32::try_from(from) else {
-                    return None;
+                    return Err(MacroFailure::Syntax);
                 };
-                Some(MacroArgument {
+                Ok(MacroArgument {
                     base: Offset::from(u32::from(start) + relative),
-                    events: self.read_as(LexemeText(text.0.get(from..to)?), &entry)?,
+                    events: self.read_as(
+                        LexemeText(text.0.get(from..to).ok_or(MacroFailure::Range)?),
+                        &entry,
+                    )?,
                 })
             })
             .collect()
     }
 
     /// Refuse incomplete syntax instead of publishing partial macro arguments.
-    fn read_as(&mut self, text: LexemeText<'_>, entry: &TopEntryPoint) -> Option<Vec<Event>> {
+    fn read_as(
+        &mut self,
+        text: LexemeText<'_>,
+        entry: &TopEntryPoint,
+    ) -> Result<Vec<Event>, MacroFailure> {
         let ParsedRust { events, status } = self.parse(text, entry, Count::from(0_usize));
         (status == ParseStatus::Clean
             && !events
                 .iter()
                 .any(|event| event.step == Step::Enter(SyntaxKind::ERROR)))
         .then_some(events)
+        .ok_or(MacroFailure::Syntax)
     }
 }
 
@@ -246,34 +282,46 @@ fn children(events: &[Event]) -> impl Iterator<Item = &[Event]> {
 }
 
 /// Borrow a macro name or delimited argument list at its original byte offsets.
-pub(super) fn slice(source: LexemeText<'_>, span: ByteSpan) -> Option<LexemeText<'_>> {
+pub(super) fn slice(
+    source: LexemeText<'_>,
+    span: ByteSpan,
+) -> Result<LexemeText<'_>, MacroFailure> {
     let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
     let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-    source.0.get(start..end).map(LexemeText)
+    source
+        .0
+        .get(start..end)
+        .map(LexemeText)
+        .ok_or(MacroFailure::Range)
 }
 
 /// Locate the macro name and delimiters before releasing the current stream.
-pub(super) fn invocation(events: &[Event], host: Position, base: Offset) -> Option<MacroCall> {
-    let origin = u32::from(events.first()?.offset);
+pub(super) fn invocation(
+    events: &[Event],
+    host: Position,
+    base: Offset,
+) -> Result<MacroCall, MacroFailure> {
+    let origin = u32::from(events.first().ok_or(MacroFailure::Syntax)?.offset);
     let absolute = |offset: Offset| Offset::from(u32::from(base) + (u32::from(offset) - origin));
     let mut nodes = children(events);
     let path = nodes.find(
         |node| matches!(node.first(), Some(event) if event.step == Step::Enter(SyntaxKind::PATH)),
-    )?;
-    let tree = nodes.find(|node| matches!(node.first(), Some(event) if event.step == Step::Enter(SyntaxKind::TOKEN_TREE)))?;
+    ).ok_or(MacroFailure::Syntax)?;
+    let tree = nodes.find(|node| matches!(node.first(), Some(event) if event.step == Step::Enter(SyntaxKind::TOKEN_TREE))).ok_or(MacroFailure::Syntax)?;
     let token = path
         .iter()
         .rev()
-        .find(|event| matches!(event.step, Step::Token(_)))?;
-    Some(MacroCall {
+        .find(|event| matches!(event.step, Step::Token(_)))
+        .ok_or(MacroFailure::Syntax)?;
+    Ok(MacroCall {
         host,
         name: ByteSpan {
             start: absolute(token.offset),
-            end: absolute(path.last()?.offset),
+            end: absolute(path.last().ok_or(MacroFailure::Syntax)?.offset),
         },
         tree: ByteSpan {
-            start: absolute(tree.first()?.offset),
-            end: absolute(tree.last()?.offset),
+            start: absolute(tree.first().ok_or(MacroFailure::Syntax)?.offset),
+            end: absolute(tree.last().ok_or(MacroFailure::Syntax)?.offset),
         },
     })
 }
@@ -321,7 +369,7 @@ pub(super) trait SegmentServicePort {
         events: Cow<'_, [Event]>,
         whole: LexemeText<'_>,
         base: Offset,
-        host: Option<Position>,
+        host: SegmentHost,
     );
 }
 /// Project the live parsed argument roots in discovery order.

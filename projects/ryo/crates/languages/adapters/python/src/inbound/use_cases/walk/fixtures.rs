@@ -25,6 +25,7 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::fillers::interface::NamedFills;
 use ryo_language::connection::concepts::fillers::interface::SyntaxRenderer;
 use ryo_language::connection::concepts::fillers::interface::SyntaxWriter;
+use ryo_language::connection::concepts::fillers::types::SyntaxRendering;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::Coverage;
@@ -106,11 +107,12 @@ impl<
     for PythonWalk<I, R, U, Lit, G, Y, Render>
 {
     type Callback = SyntaxWriter<Self>;
-    const RENDER: Option<SyntaxWriter<Self>> = Some(|worker, file, request, words| {
-        Ok(worker
-            .renderer
-            .render_file(&file.indexed.syntax, &request, words))
-    });
+    const RENDER: SyntaxRendering<SyntaxWriter<Self>> =
+        SyntaxRendering::Supported(|worker, file, request, words| {
+            Ok(worker
+                .renderer
+                .render_file(&file.indexed.syntax, &request, words))
+        });
 }
 
 impl<

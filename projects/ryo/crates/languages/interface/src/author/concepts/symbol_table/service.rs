@@ -5,6 +5,7 @@ use super::types::{PlaceLookup, SymbolStorage, SymbolText, Symbols, SymbolsEngin
 use crate::author::types::ByteSlice;
 #[cfg(test)]
 use crate::author::types::Bytes;
+use crate::author::types::ValidationState;
 use ryo_table::table::types::CellWord;
 
 use hashbrown::HashTable;
@@ -96,7 +97,7 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
                     known
                         .index
                         .find(u64::from(hash), |symbol| {
-                            bytes_of(known, source, *symbol) == Some(text)
+                            bytes_of(known, source, *symbol) == Ok(text)
                         })
                         .copied()
                 };
@@ -240,10 +241,29 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Why a symbol could not be resolved.
+pub(crate) enum SymbolFailure {
+    /// Handle outside this table.
+    Unknown,
+    /// Spelling outside its storage.
+    InvalidRange,
+    /// No symbol with this spelling.
+    Uninterned,
+    #[cfg(test)]
+    /// Only derived symbols cross files.
+    NotDerived,
+    #[cfg(test)]
+    /// Place index exceeds its representation.
+    PlaceCapacity,
+}
+
 /// Indexes `items` by a symbol's numeric handle.
 #[must_use = "discarding the indexed item drops the symbol lookup"]
-fn symbol_in<T>(items: &[T], symbol: Symbol) -> Option<&T> {
-    items.get(usize::try_from(u32::from(symbol)).unwrap_or(usize::MAX))
+fn symbol_in<T>(items: &[T], symbol: Symbol) -> Result<&T, SymbolFailure> {
+    items
+        .get(usize::try_from(u32::from(symbol)).unwrap_or(usize::MAX))
+        .ok_or(SymbolFailure::Unknown)
 }
 
 /// Computes the hash of a borrowed byte spelling.
@@ -260,36 +280,48 @@ fn bytes_of<'a>(
     engine: &'a SymbolsEngine,
     source: ByteSlice<'a>,
     symbol: Symbol,
-) -> Option<ByteSlice<'a>> {
+) -> Result<ByteSlice<'a>, SymbolFailure> {
     let at = usize::try_from(u32::from(symbol)).unwrap_or(usize::MAX);
-    let start = usize::try_from(u32::from(*engine.start.get(at)?)).unwrap_or(usize::MAX);
-    let end = usize::try_from(u32::from(*engine.end.get(at)?)).unwrap_or(usize::MAX);
-    let holder = match engine.storage.get(at)? {
+    let start = usize::try_from(u32::from(
+        *engine.start.get(at).ok_or(SymbolFailure::Unknown)?,
+    ))
+    .unwrap_or(usize::MAX);
+    let end = usize::try_from(u32::from(
+        *engine.end.get(at).ok_or(SymbolFailure::Unknown)?,
+    ))
+    .unwrap_or(usize::MAX);
+    let holder = match engine.storage.get(at).ok_or(SymbolFailure::Unknown)? {
         SymbolStorage::Source => source,
         SymbolStorage::Derived => ByteSlice::from(&engine.derived),
     };
-    <&[u8]>::from(holder).get(start..end).map(ByteSlice::from)
+    <&[u8]>::from(holder)
+        .get(start..end)
+        .map(ByteSlice::from)
+        .ok_or(SymbolFailure::InvalidRange)
 }
 
 /// Returns the stored hash of a file-local symbol.
 #[cfg(test)]
 #[must_use = "discarding the hash drops the symbol digest lookup"]
-pub(crate) fn hash_of_symbol(engine: &SymbolsEngine, symbol: Symbol) -> Option<TextHash> {
+pub(crate) fn hash_of_symbol(
+    engine: &SymbolsEngine,
+    symbol: Symbol,
+) -> Result<TextHash, SymbolFailure> {
     symbol_in(&engine.hash, symbol).copied()
 }
 
 /// Exports a derived symbol from a cross-file symbol pool as a `Name` marked with `CROSS_PLACE`.
 #[cfg(test)]
 #[must_use = "discarding the name drops the cross-file symbol reference"]
-pub(super) fn name_made_across(symbols: &Symbols, symbol: Symbol) -> Option<Name> {
+pub(super) fn name_made_across(symbols: &Symbols, symbol: Symbol) -> Result<Name, SymbolFailure> {
     let engine = &symbols.0;
     let Ok(at) = usize::try_from(u32::from(symbol)) else {
-        return None;
+        return Err(SymbolFailure::Unknown);
     };
     if engine.storage.get(at) != Some(&SymbolStorage::Derived) {
-        return None;
+        return Err(SymbolFailure::NotDerived);
     }
-    Some(Name {
+    Ok(Name {
         hash: hash_of_symbol(engine, symbol)?,
         place: PlaceNumber::from(u32::from(PlaceNumber::CROSS_PLACE) | u32::from(symbol)),
     })
@@ -302,13 +334,14 @@ fn find_hashed_in(
     source: ByteSlice<'_>,
     text: ByteSlice<'_>,
     hash: TextHash,
-) -> Option<Symbol> {
+) -> Result<Symbol, SymbolFailure> {
     engine
         .index
         .find(u64::from(hash), |symbol| {
-            bytes_of(engine, source, *symbol) == Some(text)
+            bytes_of(engine, source, *symbol) == Ok(text)
         })
         .copied()
+        .ok_or(SymbolFailure::Uninterned)
 }
 
 /// Looks up `text` by `hash` or inserts a new symbol using `add`.
@@ -320,7 +353,7 @@ fn find_or_add_hashed(
     storage: SymbolStorage,
     place: ByteSpan,
 ) -> Symbol {
-    if let Some(found) = find_hashed_in(engine, source, text, hash) {
+    if let Ok(found) = find_hashed_in(engine, source, text, hash) {
         return found;
     }
 
@@ -378,7 +411,7 @@ fn derive(engine: &mut SymbolsEngine, source: ByteSlice<'_>, text: NameText<'_>)
     let raw = <&str>::from(text).as_bytes();
     let slice = ByteSlice::from(raw);
     let hash = hash_of(slice);
-    if let Some(found) = find_hashed_in(engine, source, slice, hash) {
+    if let Ok(found) = find_hashed_in(engine, source, slice, hash) {
         return found;
     }
     let derived = engine.derived.as_mut();
@@ -403,25 +436,25 @@ pub(crate) fn name_of(
     worker: WorkerNumber,
     arena: &mut Bytes,
     places: &mut Vec<NamePlace>,
-) -> Option<Name> {
+) -> Result<Name, SymbolFailure> {
     let engine = &symbols.0;
     let bytes = bytes_of(engine, source, symbol)?;
     let hash = hash_of_symbol(engine, symbol)?;
     let Ok(number) = u32::try_from(places.len()) else {
-        return None;
+        return Err(SymbolFailure::PlaceCapacity);
     };
     let place = PlaceNumber::from(number);
     let slot = usize::try_from(u32::from(symbol)).unwrap_or(usize::MAX);
     if engine.storage.get(slot) == Some(&SymbolStorage::Source) {
-        let start = *engine.start.get(slot)?;
-        let end = *engine.end.get(slot)?;
+        let start = *engine.start.get(slot).ok_or(SymbolFailure::Unknown)?;
+        let end = *engine.end.get(slot).ok_or(SymbolFailure::Unknown)?;
         places.push(NamePlace {
             origin: Origin::Source,
             file,
             start,
             end,
         });
-        return Some(Name { hash, place });
+        return Ok(Name { hash, place });
     }
     let vec = arena.as_mut();
     let start = Offset::from(u32::try_from(vec.len()).unwrap_or(u32::MAX));
@@ -433,7 +466,7 @@ pub(crate) fn name_of(
         start,
         end,
     });
-    Some(Name { hash, place })
+    Ok(Name { hash, place })
 }
 
 /// Probe the real lookup with a chosen fingerprint for collision tests.
@@ -443,7 +476,7 @@ pub(super) fn lookup_with_hash(
     source: ByteSlice<'_>,
     text: ByteSlice<'_>,
     hash: TextHash,
-) -> Option<Symbol> {
+) -> Result<Symbol, SymbolFailure> {
     find_hashed_in(engine, source, text, hash)
 }
 /// Exercise source interning with a deliberately colliding fingerprint.
@@ -469,7 +502,7 @@ pub(super) fn spelling<'a>(
     engine: &'a SymbolsEngine,
     source: ByteSlice<'a>,
     symbol: Symbol,
-) -> Option<ByteSlice<'a>> {
+) -> Result<ByteSlice<'a>, SymbolFailure> {
     bytes_of(engine, source, symbol)
 }
 
@@ -481,7 +514,7 @@ impl From<CellWord> for NoteWord {
 }
 impl<'a> From<(ByteSlice<'a>, Offset, Offset)> for SymbolText<'a> {
     fn from((source, start, end): (ByteSlice<'a>, Offset, Offset)) -> Self {
-        if let Some(validated) = source.1 {
+        if let ValidationState::Validated(validated) = source.1 {
             return SymbolText::from((validated, ByteSpan { start, end }));
         }
         let source = <&[u8]>::from(source);

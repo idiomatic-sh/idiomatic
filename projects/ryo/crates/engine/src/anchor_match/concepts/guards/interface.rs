@@ -8,8 +8,7 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest};
 
-/// Whether all operands exist and the comparison succeeds.
-type Accepted = bool;
+use crate::anchor_match::schema::{GuardFailure, GuardVerdict};
 /// Evaluate predicates with only the columns they request.
 pub trait GuardsServicePort {
     /// Resolve file-invariant predicates once per visit.
@@ -29,7 +28,7 @@ pub trait GuardsServicePort {
     /// Evaluate local source predicates and capture matching ranges.
     /// # Errors
     /// Reject out-of-range captures.
-    fn project(&self, input: AnchorProjection<'_>) -> Result<Accepted, WalkError>;
+    fn project(&self, input: AnchorProjection<'_>) -> Result<GuardVerdict, WalkError>;
     /// Order and test each row before retaining any of its captures.
     /// # Errors
     /// Reject an invalid subscriber or empty projection.
@@ -44,5 +43,7 @@ pub trait GuardsServicePort {
         output: &mut Vec<FactRequest>,
     ) -> Result<CommentDemand, WalkError>;
     /// Test one predicate on a candidate.
-    fn accepts(&self, test: GuardTest<'_>) -> Accepted;
+    /// # Errors
+    /// Report an undefined operand or an unsatisfied comparison.
+    fn accepts(&self, test: GuardTest<'_>) -> Result<(), GuardFailure>;
 }

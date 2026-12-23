@@ -1,0 +1,54 @@
+description = "The engine owns fact request ordering and grouping"
+why = "Providers consume the sorted request slice in order."
+
+query = '''
+let requests = select file from "syntax-tree" where kind = "ident" and text = "FactRequest";
+let uses = select l.id as id, l.file as file, l.span as span, l.text as text from "syntax-tree" as l join requests as r on l.file = r.file where l.kind = "ident";
+let sorts = select id from uses where glob_any(text, "{sort,sort_by,sort_by_key,sort_unstable,sort_unstable_by,sort_unstable_by_key,sort_by_cached_key}");
+let paths = select id from "syntax-tree" where kind = "path-segment";
+let maps = select id from uses where glob_any(text, "*Map");
+let map-paths = axis(from=maps, relation="syntax-child", direction=nearest-ancestor, domain=paths);
+let spans = select id from uses where text = "ByteSpan";
+let params = select id from "syntax-tree" where kind = "generic-arg-list";
+let span-params = axis(from=spans, relation="syntax-child", direction=nearest-ancestor, domain=params);
+let children = select l.related as id, r.parent as owner from span-params as l join "syntax-child" as r on l.related = r.child;
+let groups = select l.id as id from map-paths as l join children as r on l.related = r.owner;
+let violations = union(left=sorts,right=groups);
+let found = select r.file as file, r.span as span from violations as l join uses as r on l.id = r.id;
+emit found subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "The engine owns fact request ordering and grouping"
+help = "Move request sorting and span grouping to the engine visitor."
+
+[given]
+include = ["src/**"]
+
+[[scenarios]]
+id = "reject"
+scenario = "Providers consume the sorted request slice in order."
+given.files."src/service.rs" = '''
+fn consume(requests: &mut [FactRequest]) { requests.sort_unstable_by_key(|q| q.span); }
+type Index = BTreeMap<ByteSpan, Vec<FactRequest>>;
+fn groups(reads: &mut [FactRequest]) -> HashMap<ByteSpan, &mut [FactRequest]> { loop {} }
+type Fast = rustc_hash::FxHashMap<ByteSpan, FactRequest>;
+type Ordered = IndexMap<ByteSpan, FactRequest>;
+type Other = CustomMap<ByteSpan, FactRequest>;
+'''
+then.findings = [
+  { path = "src/service.rs", line = 1 },
+  { path = "src/service.rs", line = 2 },
+  { path = "src/service.rs", line = 3 },
+  { path = "src/service.rs", line = 4 },
+  { path = "src/service.rs", line = 5 },
+  { path = "src/service.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "accept"
+scenario = "Move request sorting and span grouping to the engine visitor."
+given.files."src/service.rs" = '''
+fn consume(requests: &[FactRequest]) { for group in requests.chunk_by(same_span) { read(group); } }
+'''

@@ -4,35 +4,41 @@ use super::concepts::guards::interface::GuardsServicePort;
 use super::concepts::transitions::interface::TransitionsServicePort;
 use super::interface::{AnchorMatchServicePort, AnchorSinkServicePort};
 use super::schema::{
-    AnchorClosing, AnchorEntry, AnchorFrame, AnchorTraversal, Arena, Completed, LeafEntry,
-    Reduction,
+    AnchorClosing, AnchorEntry, AnchorFrame, AnchorTraversal, Arena, Completed, EventKind,
+    LeafEntry, Reduction, SelectedWords,
 };
 use super::schema::{
     AnchorEmission, AnchorPreparation, AnchorProjection, AnchorSettlement, FileCoordinates,
-    GuardTest,
+    GuardFailure, GuardTest, GuardVerdict,
 };
+use super::schema::{AnchorMatchCount, AnchorMatchTotals, Measurement, RequestPhase};
 use super::schema::{Subscriptions, WitnessDelivery};
 use crate::pack_compile::schema::{
-    AnchorHit, AnchorProgram, ContinuationId, SpellingBucket, TagSwitch, TokenRoutes,
+    AnchorHit, AnchorProgram, ContinuationId, GrammarBounds, SpellingBucket, TagSwitch, TokenRoutes,
 };
-use instrumentation::Instruments;
+use instrumentation::{Instruments, PointName};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest};
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
+use ryo_language::walk::concepts::syntax_visit::schema::SyntaxDemand;
 use ryo_language::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode, VisitDecision};
 use ryo_language::{KindBits, TokenDemand};
 use ryo_table::table::types::Count;
 use std::cell::RefCell;
 
-/// Only a completed request pass can release candidates.
-enum RequestPhase {
-    /// Collecting structural matches.
-    Visiting,
-    /// Early guards ran and the provider received all demands.
-    Requested,
+/// File measurement owned by this operation.
+enum AnchorMatchPoint {
+    /// One invocation including rejected inputs.
+    Match,
 }
-
+impl From<AnchorMatchPoint> for PointName {
+    fn from(point: AnchorMatchPoint) -> Self {
+        match point {
+            AnchorMatchPoint::Match => module_path!().into(),
+        }
+    }
+}
 /// Matcher bound to a single file.
 pub(super) struct AnchorSinkWriter<'a, W, I: Instruments> {
     /// Progress through the provider protocol.
@@ -44,30 +50,28 @@ pub(super) struct AnchorSinkWriter<'a, W, I: Instruments> {
     /// Current file and nested continuations.
     traversal: AnchorTraversal<'a>,
     /// Closes when the file is finished or its traversal is rejected.
-    started: Option<I::Start>,
+    started: Measurement<I::Start>,
 }
 
 impl<I: Instruments, W> Drop for AnchorSinkWriter<'_, W, I> {
     fn drop(&mut self) {
-        if let Some(started) = self.started.take() {
-            self.instruments.leave(started, &[]);
-        }
-    }
-}
-
-/// Linked list head, generation and indexed words for one event.
-type Selection<'a> = (usize, usize, &'a [(usize, u64, usize)]);
-
-impl AnchorClosing<'_, '_> {
-    /// Leaves borrow the event registers directly.
-    fn selection(&self) -> Result<Selection<'_>, WalkError> {
-        let arena = &self.path.arena;
-        if self.event.leaf {
-            let enabled = &arena.enabled;
-            Ok((enabled.head, enabled.generation, &enabled.words))
-        } else {
-            let frame = arena.stack.get(self.path.depth).ok_or(WalkError::Library)?;
-            Ok((frame.head, frame.generation, &frame.words))
+        if let Measurement::Active(started) =
+            std::mem::replace(&mut self.started, Measurement::Closed)
+        {
+            let totals = &self.traversal.totals;
+            self.instruments.leave(
+                started,
+                &[
+                    AnchorMatchCount::RulesAdmitted(totals.rules_admitted).into(),
+                    AnchorMatchCount::SubtreesSkipped(totals.subtrees_skipped).into(),
+                    AnchorMatchCount::NodesEntered(totals.nodes_entered).into(),
+                    AnchorMatchCount::LeavesVisited(totals.leaves_visited).into(),
+                    AnchorMatchCount::MatchesOpened(totals.matches_opened).into(),
+                    AnchorMatchCount::RoutesChecked(totals.routes_checked).into(),
+                    AnchorMatchCount::Accepts(totals.accepts).into(),
+                    AnchorMatchCount::HitsEmitted(totals.hits_emitted).into(),
+                ],
+            );
         }
     }
 }
@@ -75,30 +79,27 @@ impl AnchorClosing<'_, '_> {
 /// Number of open scopes.
 type StackDepth = usize;
 
-/// A local continuation is viable.
-type Reachable = bool;
-
 /// Absolute original byte offset.
 type Boundary = u32;
-
-/// An event without a frame.
-type LeafEvent = bool;
 
 impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> SyntaxVisitServicePort
     for AnchorSinkWriter<'_, AnchorMatchService<I, T, G>, I>
 {
     #[inline]
-    fn wants_fields(&self, parent: KindBits) -> bool {
+    fn wants_fields(&self, parent: KindBits) -> SyntaxDemand {
         self.traversal
             .branch(parent)
-            .is_some_and(|branch| branch.fields)
+            .map_or(SyntaxDemand::Skip, |branch| branch.fields)
     }
 
     #[inline]
-    fn wants_tag(&self, kind: KindBits) -> bool {
-        self.traversal
-            .branch(kind)
-            .is_some_and(|branch| !branch.exact.is_empty())
+    fn wants_tag(&self, kind: KindBits) -> SyntaxDemand {
+        let branch = self.traversal.branch(kind);
+        if branch.is_ok_and(|branch| !branch.exact.is_empty()) {
+            SyntaxDemand::Resolve
+        } else {
+            SyntaxDemand::Skip
+        }
     }
 
     #[inline]
@@ -118,7 +119,7 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> SyntaxVisi
     fn token_demand(&self, kind: KindBits, start: Boundary, end: Boundary) -> TokenDemand {
         let sink = &self.traversal;
         let index = usize::from(u16::from(kind));
-        let Some(branch) = sink.branch(kind) else {
+        let Ok(branch) = sink.branch(kind) else {
             return TokenDemand::NodesOnly;
         };
         let parent = sink.parent();
@@ -129,9 +130,12 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> SyntaxVisi
         if demand.get(index).is_some_and(|n| *n != 0) {
             return TokenDemand::WithTokens;
         }
-        let Some(frame) = parent.filter(|frame| frame.children & (1 << (index % 64)) != 0) else {
+        let Ok(frame) = parent else {
             return TokenDemand::NodesOnly;
         };
+        if frame.children & (1 << (index % 64)) == 0 {
+            return TokenDemand::NodesOnly;
+        }
         if !frame.pending.is_empty() || !frame.inherited.is_empty() {
             return TokenDemand::WithTokens;
         }
@@ -169,10 +173,11 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> SyntaxVisi
             return Err(WalkError::Library);
         }
         output.clear();
-        let demand =
-            self.worker
-                .guards
-                .requests(self.traversal.program, &self.traversal.emitted, output)?;
+        let sink = &self.traversal;
+        let demand = self
+            .worker
+            .guards
+            .requests(sink.program, &sink.emitted, output)?;
         output.sort_unstable_by_key(|read| (read.span, read.property));
         output.dedup_by_key(|read| (read.span, read.property));
         self.phase = RequestPhase::Requested;
@@ -180,28 +185,34 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> SyntaxVisi
     }
 
     #[inline]
-    fn wants_children(&self, kind: KindBits) -> bool {
+    fn wants_children(&self, kind: KindBits) -> SyntaxDemand {
         self.traversal
             .branch(kind)
-            .is_some_and(|branch| branch.lookahead)
+            .map_or(SyntaxDemand::Skip, |branch| branch.lookahead)
     }
 
     #[inline]
     fn begin_node(&mut self, kind: KindBits, children: ChildKinds) -> VisitDecision {
         let sink = &mut self.traversal;
         let index = usize::from(u16::from(kind));
-        if sink.reachable(index) {
-            let bounds = sink.program.subtrees.get(index).and_then(Option::as_ref);
-            sink.available = bounds.map_or(children.0, |row| children.0 & row.children);
+        if sink.reachable(index) == SyntaxDemand::Resolve {
+            sink.available = match sink.program.subtrees.get(index) {
+                Some(GrammarBounds::Known(row)) => children.0 & row.children,
+                Some(GrammarBounds::Unrestricted) | None => children.0,
+            };
             return VisitDecision::Enter;
         }
         let subscriptions = &sink.arena.subscriptions;
-        if !subscriptions
+        if subscriptions
             .descend
             .get(index)
             .copied()
             .unwrap_or(subscriptions.active)
+            == SyntaxDemand::Skip
         {
+            if I::COUNTS {
+                sink.totals.subtrees_skipped += 1;
+            }
             return VisitDecision::SkipSubtree;
         }
         sink.ignored_depth += 1;
@@ -210,6 +221,9 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> SyntaxVisi
 
     #[inline]
     fn enter(&mut self, node: SyntaxNode) {
+        if I::COUNTS {
+            self.traversal.totals.nodes_entered += 1;
+        }
         let sink = &mut self.traversal;
         if matches!(self.phase, RequestPhase::Requested) {
             sink.status = Err(WalkError::Library);
@@ -221,6 +235,7 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> SyntaxVisi
                 sink.push(node, 0)?;
                 sink.available = u64::MAX;
                 self.worker.transitions.enter(AnchorEntry {
+                    totals: &mut sink.totals,
                     suffix: <&[u8]>::from(sink.source)
                         .get(usize::try_from(node.start).map_err(|_err| WalkError::Library)?..)
                         .ok_or(WalkError::Library)?,
@@ -242,16 +257,22 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> SyntaxVisi
 
     #[inline]
     fn visit_leaf(&mut self, node: SyntaxNode, end: Boundary) {
+        if I::COUNTS {
+            self.traversal.totals.leaves_visited += 1;
+        }
         let sink = &mut self.traversal;
         if !matches!(self.phase, RequestPhase::Visiting) {
             sink.status = Err(WalkError::Library);
             return;
         }
-        if sink.status.is_ok() && usize::try_from(node.kind).is_ok_and(|kind| sink.reachable(kind))
+        if sink.status.is_ok()
+            && usize::try_from(node.kind)
+                .is_ok_and(|kind| sink.reachable(kind) == SyntaxDemand::Resolve)
         {
             sink.status = (|| {
                 sink.observe(node)?;
-                let event = sink.completed(node, sink.line, end, true)?;
+                let event =
+                    Completed::try_from((sink.source, node, sink.line, end, EventKind::Leaf))?;
                 self.worker.transitions.leaf(LeafEntry {
                     traversal: sink,
                     node,
@@ -275,7 +296,13 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> SyntaxVisi
                 let frame = sink.arena.stack.get(sink.depth).ok_or(WalkError::Library)?;
                 sink.ignored_depth = frame.gap;
                 close(&mut sink.arena.subscriptions, frame)?;
-                let event = sink.completed(frame.node, frame.line, end, false)?;
+                let event = Completed::try_from((
+                    sink.source,
+                    frame.node,
+                    frame.line,
+                    end,
+                    EventKind::Branch,
+                ))?;
                 self.worker.settle(AnchorClosing { path: sink, event })
             })();
         }
@@ -311,10 +338,12 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> AnchorMatc
             }
             self.locals(&mut closing, &branch.standalone)?;
             if !branch.local.0.is_empty() {
-                let mut head = closing.selection()?.0;
+                let mut head = SelectedWords::try_from(&closing)?.head;
                 while let Some(slot) = head.checked_sub(1) {
-                    let &(_, bits, next) =
-                        closing.selection()?.2.get(slot).ok_or(WalkError::Library)?;
+                    let &(_, bits, next) = SelectedWords::try_from(&closing)?
+                        .words
+                        .get(slot)
+                        .ok_or(WalkError::Library)?;
                     head = next;
                     let mut selected = bits & branch.local.0.get(slot).copied().unwrap_or(0);
                     while selected != 0 {
@@ -335,7 +364,7 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> AnchorMatc
                 self.locals(&mut closing, exact)?;
             }
         }
-        if is_leaf {
+        if is_leaf == EventKind::Leaf {
             if !closing.path.arena.relations.is_empty() {
                 let mut relations = std::mem::take(&mut closing.path.arena.relations);
                 for active in relations.drain(..) {
@@ -412,7 +441,9 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> AnchorMatc
         for &state in list {
             let sink = &*closing.path;
             let enabled = &sink.arena.enabled;
-            let (_, generation, words) = closing.selection()?;
+            let SelectedWords {
+                generation, words, ..
+            } = SelectedWords::try_from(&*closing)?;
             let slot = state.0 / 64;
             let mask = 1 << (state.0 % 64);
             let &(stamp, bits, _) = words.get(slot).ok_or(WalkError::Library)?;
@@ -451,7 +482,7 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> AnchorMatc
         } = closing.event;
         let source = <&[u8]>::from(sink.source);
         let (ancestors, remaining) = sink.arena.stack.split_at_mut(sink.depth);
-        let pending = if leaf {
+        let pending = if leaf == EventKind::Leaf {
             &mut [][..]
         } else {
             remaining
@@ -468,7 +499,10 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> AnchorMatc
             .get(index)
             .map_or(&[][..], Vec::as_slice);
         let code = sink.program.code.get(state.0).ok_or(WalkError::Library)?;
-        if !self.guards.project(AnchorProjection {
+        if I::COUNTS {
+            sink.totals.accepts += 1;
+        }
+        if self.guards.project(AnchorProjection {
             code,
             reduction,
             nested: &sink.arena.nested,
@@ -481,7 +515,8 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> AnchorMatc
             line,
             end,
             rows: &mut sink.arena.bindings,
-        })? {
+        })? == GuardVerdict::Reject
+        {
             return Ok(());
         }
         if !code.emit.is_empty() {
@@ -497,6 +532,7 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> AnchorMatc
             })?;
         }
         self.transitions.deliver(WitnessDelivery {
+            totals: &mut sink.totals,
             program: sink.program,
             ancestors,
             relevant: &sink.arena.enabled.relevant,
@@ -538,6 +574,8 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> AnchorSink
         {
             return Err(WalkError::Library);
         }
+        self.traversal.totals.hits_emitted =
+            u64::try_from(self.traversal.emitted.len()).map_err(|_error| WalkError::Library)?;
         *self.worker.pool.borrow_mut() = std::mem::take(&mut self.traversal.arena);
         Ok(std::mem::take(&mut self.traversal.emitted))
     }
@@ -558,7 +596,7 @@ pub(super) struct AnchorMatchService<I, T, G> {
 impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> AnchorMatchServicePort
     for AnchorMatchService<I, T, G>
 {
-    fn matches_guard(&self, test: GuardTest<'_>) -> bool {
+    fn matches_guard(&self, test: GuardTest<'_>) -> Result<(), GuardFailure> {
         self.guards.accepts(test)
     }
 
@@ -584,6 +622,11 @@ impl<I: Instruments, T: TransitionsServicePort, G: GuardsServicePort> AnchorMatc
             self,
             &self.instruments,
             AnchorTraversal {
+                totals: if I::COUNTS && status.is_ok() {
+                    AnchorMatchTotals::from(arena.admitted.as_slice())
+                } else {
+                    AnchorMatchTotals::default()
+                },
                 file,
                 status,
                 program,
@@ -608,7 +651,7 @@ impl<'a, W, I: Instruments> AnchorSinkWriter<'a, W, I> {
             worker,
             instruments,
             traversal,
-            started: Some(instruments.enter(module_path!().into())),
+            started: Measurement::Active(instruments.enter(AnchorMatchPoint::Match.into())),
         }
     }
 }
@@ -616,75 +659,51 @@ impl<'a, W, I: Instruments> AnchorSinkWriter<'a, W, I> {
 /// Retire only buckets opened by this scope.
 #[inline]
 fn close(subscriptions: &mut Subscriptions, frame: &AnchorFrame) -> Result<(), WalkError> {
+    let demand = &mut subscriptions.demand;
     subscriptions.lexical = frame.lexical;
     while subscriptions.registered.len() > frame.mark {
         let kind = subscriptions.registered.pop().ok_or(WalkError::Library)?;
-        *subscriptions
-            .demand
-            .get_mut(kind)
-            .ok_or(WalkError::Library)? -= 1;
-        let _closed = subscriptions
+        let bucket = subscriptions
             .descendants
             .get_mut(kind)
-            .and_then(Vec::pop)
             .ok_or(WalkError::Library)?;
+        let _closed = bucket.pop().ok_or(WalkError::Library)?;
+        *demand.get_mut(kind).ok_or(WalkError::Library)? -= 1;
     }
     let index = usize::try_from(frame.node.kind).map_err(|_err| WalkError::Library)?;
     if let Some(starts) = subscriptions.scopes.get(index) {
         for &(target, _) in starts.iter().rev() {
-            *subscriptions
-                .demand
-                .get_mut(target)
-                .ok_or(WalkError::Library)? -= 1;
-            let _retired = subscriptions
+            let bucket = subscriptions
                 .scoped
                 .get_mut(target)
-                .and_then(Vec::pop)
                 .ok_or(WalkError::Library)?;
+            let _retired = bucket.pop().ok_or(WalkError::Library)?;
+            *demand.get_mut(target).ok_or(WalkError::Library)? -= 1;
         }
     }
     Ok(())
 }
 
-impl<'file> AnchorTraversal<'file> {
+impl AnchorTraversal<'_> {
     /// Entry decisions indexed by the provider kind.
-    fn branch(&self, kind: KindBits) -> Option<&TagSwitch> {
-        self.program.enter.0.get(usize::from(u16::from(kind)))
+    fn branch(&self, kind: KindBits) -> Result<&TagSwitch, KindBits> {
+        let index = usize::from(u16::from(kind));
+        self.program.enter.0.get(index).ok_or(kind)
     }
 
     /// A gap separates the event from the nearest retained frame.
-    fn parent(&self) -> Option<&AnchorFrame> {
+    fn parent(&self) -> Result<&AnchorFrame, StackDepth> {
         if self.ignored_depth != 0 {
-            return None;
+            return Err(self.depth);
         }
-        self.arena.stack.get(self.depth.checked_sub(1)?)
-    }
-
-    /// Validate bounds for every delivery, even an unwitnessed production.
-    fn completed(
-        &self,
-        node: SyntaxNode,
-        line: Count,
-        end: Boundary,
-        leaf: LeafEvent,
-    ) -> Result<Completed<'file>, WalkError> {
-        let source = <&[u8]>::from(self.source);
-        let start = usize::try_from(node.start).map_err(|_e| WalkError::Library)?;
-        let finish = usize::try_from(end).map_err(|_e| WalkError::Library)?;
-        let bytes = source.get(start..finish).ok_or(WalkError::Library)?;
-        Ok(Completed {
-            node,
-            end,
-            bytes,
-            line,
-            leaf,
-        })
+        let last = self.depth.checked_sub(1).ok_or(self.depth)?;
+        self.arena.stack.get(last).ok_or(last)
     }
 
     /// Advance preorder counts and materialize a missing sibling owner.
     #[inline]
     fn observe(&mut self, node: SyntaxNode) -> Result<(), WalkError> {
-        if self.program.lines {
+        if self.program.lines == SyntaxDemand::Resolve {
             let source = <&[u8]>::from(self.source);
             let (Ok(lo), Ok(hi)) = (usize::try_from(self.scanned), usize::try_from(node.start))
             else {
@@ -724,13 +743,14 @@ impl<'file> AnchorTraversal<'file> {
 
     /// Any independent, direct or dynamically subscribed transition.
     #[inline]
-    fn reachable(&self, index: StackDepth) -> Reachable {
-        self.arena
+    fn reachable(&self, index: StackDepth) -> SyntaxDemand {
+        if self
+            .arena
             .subscriptions
             .demand
             .get(index)
             .is_some_and(|count| *count != 0)
-            || (self.parent().is_some_and(|frame| {
+            || (self.parent().is_ok_and(|frame| {
                 frame.children & (1_u64 << (index % 64)) != 0
                     && (!frame.pending.is_empty()
                         || !frame.inherited.is_empty()
@@ -743,6 +763,11 @@ impl<'file> AnchorTraversal<'file> {
                                 .is_some_and(|&group| group != 0)
                         }))
             }))
+        {
+            SyntaxDemand::Resolve
+        } else {
+            SyntaxDemand::Skip
+        }
     }
 
     /// Reuse the next frame of the worker stack.

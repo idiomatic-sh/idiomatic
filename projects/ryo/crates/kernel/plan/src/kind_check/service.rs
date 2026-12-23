@@ -3,7 +3,9 @@ use crate::expansion::types::PlanRelation;
 use crate::expansion::types::RelationSource;
 use crate::kind_check::constants::{FIELD_COLUMN, KIND_COLUMN};
 use crate::kind_check::interface::KindCheckServicePort;
-use crate::kind_check::types::{AskedKind, KindTest, KindVerdict, VocabularyColumn};
+use crate::kind_check::types::{
+    AskedKind, KindTest, KindVerdict, VocabularyColumn, VocabularyProvenance,
+};
 use crate::lower::constants::PlanPoint;
 use crate::lower::errors::{UnknownField, UnknownKind};
 use instrumentation::Instruments;
@@ -32,7 +34,7 @@ struct VocabularySource<'a> {
     /// Projected name at the current step.
     name: QueryView<'a>,
     /// Vocabulary exposed by the source.
-    column: Option<VocabularyColumn>,
+    column: VocabularyProvenance,
 }
 
 /// Default [`KindCheckServicePort`] implementation backed by injected collaborators and `Instruments`.
@@ -110,9 +112,13 @@ where
             .map(|item| {
                 let name = item.name.as_ref();
                 let column = match (reading, name) {
-                    (Some(TreeReading::Nodes), KIND_COLUMN) => Some(VocabularyColumn::Kind),
-                    (Some(TreeReading::Edges), FIELD_COLUMN) => Some(VocabularyColumn::Field),
-                    _ => None,
+                    (Some(TreeReading::Nodes), KIND_COLUMN) => {
+                        VocabularyProvenance::Vocabulary(VocabularyColumn::Kind)
+                    }
+                    (Some(TreeReading::Edges), FIELD_COLUMN) => {
+                        VocabularyProvenance::Vocabulary(VocabularyColumn::Field)
+                    }
+                    _ => VocabularyProvenance::Unrestricted,
                 };
                 NamedColumn {
                     name: name.into(),
@@ -139,7 +145,7 @@ where
                     for source in std::iter::once(&args.right).chain(&args.extra) {
                         for entry in &mut columns {
                             if !input(&outputs, *source).any(|other| other == *entry) {
-                                entry.column = None;
+                                entry.column = VocabularyProvenance::Unrestricted;
                             }
                         }
                     }
@@ -284,7 +290,7 @@ struct NamedColumn<'a> {
     /// Name visible to the next operator.
     name: QueryView<'a>,
     /// Source vocabulary of the values.
-    column: Option<VocabularyColumn>,
+    column: VocabularyProvenance,
 }
 
 /// Vocabulary-bearing names in a step's output.
@@ -386,11 +392,11 @@ fn vocabulary_column(
     expr: &PlanExpression,
     select: &SelectArguments,
     sources: &[VocabularySource<'_>],
-) -> Option<VocabularyColumn> {
+) -> VocabularyProvenance {
     let PlanExpression::Column(read) = expr else {
-        return None;
+        return VocabularyProvenance::Unrestricted;
     };
-    let source = sources.iter().find(|source| {
+    let Some(source) = sources.iter().find(|source| {
         <&str>::from(source.name) == read.column.as_ref()
             && match &read.alias {
                 SourceAlias::Written(_) => {
@@ -400,7 +406,9 @@ fn vocabulary_column(
                 }
                 SourceAlias::Unwritten => true,
             }
-    })?;
+    }) else {
+        return VocabularyProvenance::Unrestricted;
+    };
     source.column
 }
 
@@ -473,15 +481,19 @@ fn walk_expression(
                 vocabulary_column(&comparison.left, select, sources),
                 vocabulary_column(&comparison.right, select, sources),
             ) {
-                (Some(column), _) => push_asks(column, KindTest::Exact, &comparison.right, found),
-                (None, Some(column)) => {
+                (VocabularyProvenance::Vocabulary(column), _) => {
+                    push_asks(column, KindTest::Exact, &comparison.right, found);
+                }
+                (VocabularyProvenance::Unrestricted, VocabularyProvenance::Vocabulary(column)) => {
                     push_asks(column, KindTest::Exact, &comparison.left, found);
                 }
-                (None, None) => {}
+                (VocabularyProvenance::Unrestricted, VocabularyProvenance::Unrestricted) => {}
             }
         }
         PlanExpression::In(pair) | PlanExpression::NotIn(pair) => {
-            if let Some(column) = vocabulary_column(&pair.left, select, sources) {
+            if let VocabularyProvenance::Vocabulary(column) =
+                vocabulary_column(&pair.left, select, sources)
+            {
                 push_asks(column, KindTest::Exact, &pair.right, found);
             }
         }
@@ -493,7 +505,8 @@ fn walk_expression(
                 return;
             }
             if let [value, pattern] = call.arguments.as_slice()
-                && let Some(column) = vocabulary_column(value, select, sources)
+                && let VocabularyProvenance::Vocabulary(column) =
+                    vocabulary_column(value, select, sources)
             {
                 push_asks(column, KindTest::Pattern(call.function), pattern, found);
             }

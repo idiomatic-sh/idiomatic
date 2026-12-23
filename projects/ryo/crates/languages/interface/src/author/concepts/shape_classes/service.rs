@@ -2,6 +2,7 @@
 use super::interface::ShapeClassesServicePort;
 use crate::author::concepts::element_reads::interface::ElementReadsServicePort;
 use crate::author::concepts::keys::interface::KeysServicePort;
+use crate::author::concepts::keys::types::KeyAssignment;
 use crate::author::concepts::shapes::types::{ShapeKey, ShapeStep};
 use ryo_table::table::types::Position;
 
@@ -100,7 +101,7 @@ where
                     return;
                 }
                 held.state = KeyState::Building;
-                held.classes.resize(total, None);
+                held.classes.resize(total, KeyAssignment::Unassigned);
                 let token_bit = u16::from(Flags::TOKEN);
                 for raw in (0_usize..total).rev() {
                     let Ok(position) = u32::try_from(raw) else {
@@ -127,14 +128,17 @@ where
                         }
                         (ShapeStep::SameAs(inner), KeyGrowth::Whole | KeyGrowth::Refused) => {
                             usize::try_from(u32::from(inner))
-                                .map_or(None, |slot| held.classes.get(slot).copied().flatten())
+                                .map_or(None, |slot| held.classes.get(slot).copied())
+                                .unwrap_or(KeyAssignment::Unassigned)
                         }
                         (ShapeStep::Built, KeyGrowth::Whole) => {
                             match self.keys.intern_key(&mut held, at) {
-                                InternedKey::Representative(class) => Some(class),
+                                InternedKey::Representative(class) => {
+                                    KeyAssignment::Assigned(class)
+                                }
                                 InternedKey::Refused => {
                                     held.state = KeyState::Partial;
-                                    None
+                                    KeyAssignment::Unassigned
                                 }
                             }
                         }

@@ -17,6 +17,7 @@ use ryo_language::TokenDemand;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::CommentDemand;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort as _;
+use ryo_language::walk::concepts::syntax_visit::schema::SyntaxDemand;
 use ryo_language::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode, VisitDecision};
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
@@ -92,7 +93,11 @@ impl<const TRANSITIONS: bool> ReplayCase<RecordingKit> for AnchorMatchReplay<TRA
                 &anchor_match::factory::new(
                     anchor_match::concepts::guards::factory::new(Off),
                     ObservedTransitions {
-                        inner: anchor_match::concepts::transitions::factory::new(state.2.clone()),
+                        inner: anchor_match::concepts::transitions::factory::new(
+                            state.2.at_point(
+                                "ryo_engine::anchor_match::concepts::transitions::service",
+                            ),
+                        ),
                         calls: &calls,
                     },
                     Off,
@@ -137,10 +142,10 @@ fn visit(
     let coordinates = FileCoordinates::from((NameText::from("sample"), b"".as_slice()));
     let mut sink = sessions.open(&state.0, state.1.as_slice().into(), &coordinates);
     if sink.token_kinds() != ChildKinds(0)
-        || sink.wants_children(0_u16.into())
+        || sink.wants_children(0_u16.into()) == SyntaxDemand::Resolve
         || sink.begin_node(0_u16.into(), ChildKinds(1)) != VisitDecision::Enter
-        || sink.wants_fields(0_u16.into())
-        || sink.wants_tag(0_u16.into())
+        || sink.wants_fields(0_u16.into()) == SyntaxDemand::Resolve
+        || sink.wants_tag(0_u16.into()) == SyntaxDemand::Resolve
         || sink.token_demand(u16::MAX.into(), 0, 0) != TokenDemand::NodesOnly
     {
         return Err(WalkError::Library);

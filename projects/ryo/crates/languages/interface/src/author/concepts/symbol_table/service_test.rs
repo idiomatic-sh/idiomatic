@@ -1,6 +1,7 @@
 //! Unit tests for `SymbolTableService` interning, hashing, and closed-term lookups.
 use super::interface::SymbolTableServicePort;
 use super::service;
+use super::service::SymbolFailure;
 use crate::author::types_test::author_fixture;
 
 use super::types::{PlaceLookup, SymbolStorage, SymbolText, Symbols, SymbolsEngine};
@@ -55,11 +56,11 @@ fn a_name_made_after_the_files_were_read_keeps_its_text_where_it_was_made() {
     let again =
         author_fixture::table().intern_derived(&mut symbols, empty, NameText::from("crates/x"));
     assert_eq!(made, again, "equal derived names share one symbol");
-    let Some(name) = service::name_made_across(&symbols, made) else {
+    let Ok(name) = service::name_made_across(&symbols, made) else {
         panic!("derived symbol should export across files");
     };
     assert_eq!(
-        Some(name),
+        Ok(name),
         service::name_made_across(&symbols, again),
         "re-exporting the same symbol yields the same cross-file name"
     );
@@ -162,7 +163,7 @@ fn a_name_leaves_its_file_as_a_place_and_a_made_name_as_a_copy() {
         author_fixture::table().intern_derived(&mut symbols, source, NameText::from("src/lib"));
     let mut arena = Bytes::default();
     let mut places = Vec::new();
-    let Some(out) = service::name_of(
+    let Ok(out) = service::name_of(
         &symbols,
         source,
         read,
@@ -173,7 +174,7 @@ fn a_name_leaves_its_file_as_a_place_and_a_made_name_as_a_copy() {
     ) else {
         panic!("source symbol should leave the file");
     };
-    let Some(copied) = service::name_of(
+    let Ok(copied) = service::name_of(
         &symbols,
         source,
         made,
@@ -250,12 +251,12 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
     assert_eq!(left, left_again, "exact bytes match existing symbol");
     assert_eq!(
         service::spelling(&engine, source, left),
-        Some(ByteSlice::from(b"left".as_slice())),
+        Ok(ByteSlice::from(b"left".as_slice())),
         "left bytes stay intact"
     );
     assert_eq!(
         service::spelling(&engine, source, right),
-        Some(ByteSlice::from(b"right".as_slice())),
+        Ok(ByteSlice::from(b"right".as_slice())),
         "right bytes stay intact"
     );
     let symbols = Symbols(engine);
@@ -266,7 +267,7 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
             ByteSlice::from(b"left".as_slice()),
             hash
         ),
-        Some(left),
+        Ok(left),
         "lookup finds left"
     );
     assert_eq!(
@@ -276,7 +277,7 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
             ByteSlice::from(b"right".as_slice()),
             hash
         ),
-        Some(right),
+        Ok(right),
         "lookup finds right"
     );
     assert_eq!(
@@ -286,7 +287,7 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
             ByteSlice::from(b"other".as_slice()),
             hash
         ),
-        None,
+        Err(SymbolFailure::Uninterned),
         "missing text with same hash returns none"
     );
     assert_eq!(
@@ -318,7 +319,7 @@ fn lookup_of_source_and_derived_names_does_not_add_a_name() {
             ByteSlice::from(b"main".as_slice()),
             service::fingerprint(ByteSlice::from(b"main".as_slice())),
         ),
-        Some(source_name),
+        Ok(source_name),
         "lookup finds source name"
     );
     assert_eq!(
@@ -328,7 +329,7 @@ fn lookup_of_source_and_derived_names_does_not_add_a_name() {
             ByteSlice::from(b"src/lib".as_slice()),
             service::fingerprint(ByteSlice::from(b"src/lib".as_slice())),
         ),
-        Some(derived_name),
+        Ok(derived_name),
         "lookup finds derived name"
     );
     assert_eq!(
@@ -338,7 +339,7 @@ fn lookup_of_source_and_derived_names_does_not_add_a_name() {
             ByteSlice::from(b"missing".as_slice()),
             service::fingerprint(ByteSlice::from(b"missing".as_slice())),
         ),
-        None,
+        Err(SymbolFailure::Uninterned),
         "missing lookup returns none"
     );
     assert_eq!(
@@ -372,7 +373,7 @@ fn lookup_of_term_text_returns_only_the_file_symbol() {
         dynamic, closed,
         "file symbol stays distinct from closed term"
     );
-    assert_eq!(found, Some(dynamic), "name index finds only file symbol");
+    assert_eq!(found, Ok(dynamic), "name index finds only file symbol");
     assert_eq!(
         author_fixture::table().text_of(&symbols, empty, closed),
         SymbolText::Text(NameText::from("class")),
@@ -425,11 +426,14 @@ pub(crate) fn name_of(
     worker: WorkerNumber,
     arena: &mut Bytes,
     places: &mut Vec<NamePlace>,
-) -> Option<Name> {
+) -> Result<Name, SymbolFailure> {
     service::name_of(symbols, source, symbol, file, worker, arena, places)
 }
 /// Resolve a retained spelling's hash for a completed syntax element.
-pub(crate) fn hash_of_symbol(engine: &SymbolsEngine, symbol: Symbol) -> Option<TextHash> {
+pub(crate) fn hash_of_symbol(
+    engine: &SymbolsEngine,
+    symbol: Symbol,
+) -> Result<TextHash, SymbolFailure> {
     service::hash_of_symbol(engine, symbol)
 }
 

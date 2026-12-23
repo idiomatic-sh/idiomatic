@@ -10,7 +10,7 @@ pub(crate) struct WrittenFieldTree<'a> {
     /// Position of the element being classified.
     pub(crate) at: Position,
     /// Relative position when the parent has a grammar separator.
-    pub(crate) separator: Option<Following>,
+    pub(crate) separator: Following,
 }
 
 /// Context required to assign a role independently of parser storage.
@@ -23,5 +23,5 @@ pub(crate) struct SiblingContext {
     /// Position relative to the last grammar child.
     pub(crate) closing: Closing,
     /// Position relative to an operator or branch keyword.
-    pub(crate) separator: Option<Following>,
+    pub(crate) separator: Following,
 }

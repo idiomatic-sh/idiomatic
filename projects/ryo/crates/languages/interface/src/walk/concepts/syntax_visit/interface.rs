@@ -1,11 +1,8 @@
 //! Balanced events delivered under a source borrow.
-use super::schema::{ChildKinds, SyntaxNode, VisitDecision};
+use super::schema::{ChildKinds, SyntaxDemand, SyntaxNode, VisitDecision};
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest};
 use crate::{KindBits, TokenDemand};
-
-/// A grammar decision is required by a registered program.
-type Requested = bool;
 
 /// Exclusive end offset in the original input.
 type SyntaxEnd = u32;
@@ -20,9 +17,9 @@ pub trait SyntaxVisitServicePort {
     /// Refuses an incomplete stream or an invalid capture.
     fn requests(&mut self, output: &mut Vec<FactRequest>) -> Result<CommentDemand, WalkError>;
     /// Whether outgoing field roles are observable.
-    fn wants_fields(&self, parent: KindBits) -> Requested;
+    fn wants_fields(&self, parent: KindBits) -> SyntaxDemand;
     /// Whether the opening event needs an operator tag.
-    fn wants_tag(&self, kind: KindBits) -> Requested;
+    fn wants_tag(&self, kind: KindBits) -> SyntaxDemand;
     /// Lexical kinds reachable at the current parent, using the child-kind encoding.
     /// Refresh after each delivered leaf, which can activate demand for a sibling.
     /// Skipped tokens still occupy their original preorder and sibling positions.
@@ -32,7 +29,7 @@ pub trait SyntaxVisitServicePort {
     /// Resolve the exact kind and spelling at this byte range. Skipping delivery preserves preorder ids and ordinals.
     fn token_demand(&self, kind: KindBits, start: SyntaxEnd, end: SyntaxEnd) -> TokenDemand;
     /// Whether a production can activate child transitions or subscriptions.
-    fn wants_children(&self, kind: KindBits) -> Requested;
+    fn wants_children(&self, kind: KindBits) -> SyntaxDemand;
     /// Begin a production. Only Enter and Descend require a matching leave.
     /// `SkipSubtree` consumes one sibling position and opens no level.
     fn begin_node(&mut self, kind: KindBits, children: ChildKinds) -> VisitDecision;

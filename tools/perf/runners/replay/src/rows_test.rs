@@ -4,6 +4,55 @@ use crate::{
     rows::{CapturedRows, RowOracle, RowProvider, RowSelection},
 };
 
+#[test]
+fn file_counts_survive_recording_and_component_selection() {
+    use instrumentation::{Instruments, MeasurementCount};
+    fn emit(kit: &impl Instruments) {
+        let start = kit.enter("syntax.stream".into());
+        kit.leave(
+            start,
+            &[
+                MeasurementCount {
+                    name: "lexemes_scanned".into(),
+                    value: 7.into(),
+                },
+                MeasurementCount {
+                    name: "tokens_delivered".into(),
+                    value: 3.into(),
+                },
+                MeasurementCount {
+                    name: "subtrees_skipped".into(),
+                    value: 0.into(),
+                },
+            ],
+        );
+    }
+    let recorder = crate::RecordingKit::default();
+    for selected in [false, true] {
+        recorder.begin_sample();
+        if selected {
+            emit(&recorder.at_point("syntax.stream"));
+        } else {
+            emit(&recorder);
+        }
+        let observed = recorder.observations().expect("completed stream");
+        let counts =
+            &observed.points[&crate::artifacts::RecordedName("syntax.stream".into())].counts;
+        assert_eq!(counts.calls.0, 1);
+        assert_eq!(counts.named.len(), 3);
+        for (name, expected) in [
+            ("lexemes_scanned", 7),
+            ("tokens_delivered", 3),
+            ("subtrees_skipped", 0),
+        ] {
+            assert_eq!(
+                u64::from(counts.named[&crate::artifacts::RecordedName(name.into())]),
+                expected
+            );
+        }
+    }
+}
+
 #[derive(Default)]
 struct Columns;
 impl RowOracle for Columns {

@@ -8,7 +8,7 @@ use super::interface::ParseMemoryServicePort;
 use super::types::ParseMemoryMultiplier;
 use super::types::{
     BrokenManifestProbe, HeapBytes, HeapReading, ObservedWalk, ParseMemoryReport,
-    ParseMemorySample, ProbeDelivery, ProbeState, Reading, ScratchShrinkReport,
+    ParseMemorySample, ProbeDelivery, ProbePublication, ProbeState, Reading, ScratchShrinkReport,
     ScratchShrinkSample,
 };
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -63,10 +63,10 @@ impl<'a, I: Instruments, W, P, H> ParseMemoryService<ProbeState<'a, I, W, P, H>>
                 linked,
                 heap,
                 reading: Reading::Seen,
-                observed: None,
+                observed: ProbePublication::Pending,
                 fills: FillCompleteness::Complete,
                 during: HeapBytes::from(0_usize),
-                outcome: None,
+                outcome: ProbePublication::Pending,
             },
         }
     }
@@ -134,10 +134,12 @@ impl<
                 };
 
                 self.state.reading = Reading::Peak;
-                self.state.observed = None;
+                self.state.observed = ProbePublication::Pending;
                 <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut *self))
                     .visit(visit, &mut symbols)?;
-                let observed = self.state.observed.ok_or(ParseMemoryError::EmptyTree)?;
+                let ProbePublication::Published(observed) = self.state.observed else {
+                    return Err(ParseMemoryError::EmptyTree);
+                };
                 let elements = observed.elements;
                 let syntax = observed.completeness.syntax;
                 let fills = self.state.fills;
@@ -221,13 +223,13 @@ impl<
                             words: WordRequest::Wanted,
                         };
                         self.state.reading = Reading::Seen;
-                        self.state.observed = None;
+                        self.state.observed = ProbePublication::Pending;
                         <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut *self))
                             .visit(visit, &mut symbols)?;
-                        let elements = self
-                            .state
-                            .observed
-                            .map_or(Count::from(0_usize), |seen| seen.elements);
+                        let elements = match self.state.observed {
+                            ProbePublication::Published(seen) => seen.elements,
+                            ProbePublication::Pending => Count::from(0_usize),
+                        };
                         reader.release_tree();
                         if usize::from(elements) == 0_usize {
                             return Err(ScratchShrinkError::EmptyTree);
@@ -314,7 +316,7 @@ impl<
                              naming: LanguageNaming|
          -> Result<ObservedWalk, WalkError> {
             self.state.reading = Reading::Seen;
-            self.state.observed = None;
+            self.state.observed = ProbePublication::Pending;
             let visit = VisitRequest {
                 request: WalkRequest {
                     path,
@@ -329,7 +331,10 @@ impl<
             };
             <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut *self))
                 .visit(visit, &mut symbols)?;
-            self.state.observed.ok_or(WalkError::Unsupported)
+            match self.state.observed {
+                ProbePublication::Published(value) => Ok(value),
+                ProbePublication::Pending => Err(WalkError::Unsupported),
+            }
         };
 
         let detected = walk_with(
@@ -357,7 +362,7 @@ impl<
                 FileId::from(2_u32),
                 LanguageNaming::Detected,
             )
-            .err(),
+            .map(|_| ()),
         )?;
 
         let unrecognized_named = walk_with(
@@ -496,7 +501,7 @@ impl<
         let mut symbols = Symbols::default();
         let context = RenderContext::from(String::from(RENDER_PROBE_CONTEXT));
         self.state.reading = Reading::Render(context);
-        self.state.outcome = None;
+        self.state.outcome = ProbePublication::Pending;
         let visit = VisitRequest {
             request: WalkRequest {
                 path: recognized_path,
@@ -511,7 +516,7 @@ impl<
         };
         <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut *self))
             .visit(visit, &mut symbols)?;
-        let Some(result) = self.state.outcome.take() else {
+        let ProbePublication::Published(result) = core::mem::take(&mut self.state.outcome) else {
             return Err(RenderContractError::NoVisit);
         };
         match expected_render {
@@ -531,13 +536,13 @@ impl<
     }
 }
 /// Keep a broken worker distinct from an incorrect naming decision.
-fn require_refusal(error: Option<WalkError>) -> Result<(), NamingContractError> {
+fn require_refusal(error: Result<(), WalkError>) -> Result<(), NamingContractError> {
     match error {
-        Some(WalkError::Unsupported) => Ok(()),
-        Some(WalkError::WorkerMismatch) => Err(NamingContractError::DetectedUnrecognizedFailed(
+        Err(WalkError::Unsupported) => Ok(()),
+        Err(WalkError::WorkerMismatch) => Err(NamingContractError::DetectedUnrecognizedFailed(
             WalkError::WorkerMismatch,
         )),
-        None | Some(WalkError::Library | WalkError::Rejected) => {
+        Ok(()) | Err(WalkError::Library | WalkError::Rejected) => {
             Err(NamingContractError::DetectedUnrecognizedNotRefused)
         }
     }
@@ -574,7 +579,7 @@ macro_rules! count_all_rows {
 ryo_relations::each_relation!(count_all_rows);
 
 #[cfg(test)]
-pub(super) fn refusal(error: Option<WalkError>) -> Result<(), NamingContractError> {
+pub(super) fn refusal(error: Result<(), WalkError>) -> Result<(), NamingContractError> {
     require_refusal(error)
 }
 
@@ -601,7 +606,7 @@ impl<I, W, P, H: FnMut(HeapReading) -> HeapBytes, F: FileFactsServicePort> Consu
         let _live = hint::black_box(symbols);
         let ProbeDelivery { probe, facts } = self.state;
         let state = &mut probe.state;
-        state.observed = Some(ObservedWalk {
+        state.observed = ProbePublication::Published(ObservedWalk {
             elements: FileSummary::from(file.tree).elements,
             completeness: file.completeness,
         });
@@ -616,7 +621,7 @@ impl<I, W, P, H: FnMut(HeapReading) -> HeapBytes, F: FileFactsServicePort> Consu
                 let _words = hint::black_box(file.words);
             }
             Reading::Render(context) => {
-                state.outcome = Some(facts.render(
+                state.outcome = ProbePublication::Published(facts.render(
                     RenderRequest {
                         node: Position::from(0_u32),
                         context,

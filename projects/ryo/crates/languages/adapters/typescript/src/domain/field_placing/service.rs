@@ -2,6 +2,7 @@
 use super::interface::FieldPlacingServicePort;
 use super::types::OperatorChild;
 use crate::domain::fields::constants::PARENTHESES;
+use crate::domain::fields::types::ClauseStart;
 use crate::domain::fields::types::{
     ChildFamily, ChildIndex, Field, KindRole, Lastness, Operands, Ordinal, Returning, Setting,
     Sharing, Standing,
@@ -121,9 +122,11 @@ where
             .clauses
             .iter()
             .rev()
-            .flatten()
-            .find(|clause| clause.start <= start)
-            .map_or(initial, |clause| clause.field)
+            .find_map(|clause| match clause {
+                ClauseStart::At(it) if it.start <= start => Some(it.field),
+                ClauseStart::Omitted | ClauseStart::At(_) => None,
+            })
+            .unwrap_or(initial)
     }
 
     fn sharing(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Sharing {
@@ -170,7 +173,7 @@ where
         )));
         let operator = operator_token(family, operands);
         self.instruments.leave(mark, &[]);
-        operator.into()
+        operator
     }
     fn returning(&self, holder: Node) -> Returning {
         if matches!(
@@ -205,13 +208,18 @@ where
 }
 
 /// Search past the first operand for binary expressions, skipping parentheses and comments.
-fn operator_token(family: &ChildFamily<'_>, operands: Operands) -> Option<ChildIndex> {
+fn operator_token(family: &ChildFamily<'_>, operands: Operands) -> OperatorChild {
     let from = match operands {
-        Operands::Binary => family
-            .kinds
-            .iter()
-            .position(|each| matches!(each, Kind::Node(_)))?
-            .saturating_add(1),
+        Operands::Binary => {
+            let Some(left) = family
+                .kinds
+                .iter()
+                .position(|each| matches!(each, Kind::Node(_)))
+            else {
+                return OperatorChild::Absent;
+            };
+            left.saturating_add(1)
+        }
         Operands::Unary => 0,
     };
     (from..family.kinds.len())
@@ -223,5 +231,7 @@ fn operator_token(family: &ChildFamily<'_>, operands: Operands) -> Option<ChildI
                 .iter()
                 .any(|marker| <&str>::from(spelled(family, ChildIndex(each))) == marker.0)
         })
-        .map(ChildIndex)
+        .map_or(OperatorChild::Absent, |index| {
+            OperatorChild::Present(ChildIndex(index))
+        })
 }

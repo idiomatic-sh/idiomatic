@@ -144,3 +144,12 @@ pub(crate) enum SupportAnswer<T> {
 /// Opaque support verdict returned by manifest relation methods on `ProjectUseCase`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Support<T>(pub(super) SupportAnswer<T>);
+
+/// Selects the reader for one manifest relation.
+#[derive(Debug)]
+pub enum ManifestSelection<T> {
+    /// Use the reader registered with the provider.
+    Registered,
+    /// This declaration supplies its own reader.
+    Declared(T),
+}

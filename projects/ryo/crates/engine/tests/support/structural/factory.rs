@@ -8,6 +8,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FileFac
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Disposition, SuppressionRequest, SyntaxValue,
 };
+use ryo_language::walk::concepts::syntax_visit::schema::SiblingSignificance;
 use ryo_language::walk::concepts::{
     syntax_session::interface::SyntaxSessionServicePort,
     syntax_stream::interface::SyntaxStreamServicePort,
@@ -57,7 +58,7 @@ pub(crate) fn root() -> SyntaxNode {
         tag: 0,
         field: 0,
         ordinal: 0,
-        trivia: false,
+        significance: SiblingSignificance::Significant,
         significant: 0,
         start: 0,
     }

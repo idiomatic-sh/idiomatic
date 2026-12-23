@@ -65,17 +65,12 @@ fn read_space<'i>(cursor: &mut QueryCursor<'i>) -> QueryView<'i> {
     rest.into()
 }
 
-/// Consume one punctuation mark when present.
-fn read_mark(cursor: &mut QueryCursor<'_>, mark: Punctuation) -> Option<()> {
+/// Consume one punctuation mark or report the first non-space byte.
+fn read_mark(cursor: &mut QueryCursor<'_>, mark: Punctuation) -> Result<(), ByteOffset> {
     let rest = <&str>::from(read_space(cursor));
-    let _suffix = rest.strip_prefix(mark.0)?;
+    let _suffix = rest.strip_prefix(mark.0).ok_or(cursor.position)?;
     cursor.position = (usize::from(cursor.position) + mark.0.len_utf8()).into();
-    Some(())
-}
-
-/// Refuse an omitted required delimiter.
-fn require(cursor: &mut QueryCursor<'_>, mark: Punctuation) -> Result<(), ByteOffset> {
-    read_mark(cursor, mark).ok_or(cursor.position)
+    Ok(())
 }
 
 impl<T, I> PatternService<T, I>
@@ -84,27 +79,21 @@ where
     I: Instruments,
 {
     /// Match a whole reserved word without consuming an identifier prefix.
-    fn consume_keyword(&self, cursor: &mut QueryCursor<'_>, expected: Terminal) -> Option<()> {
-        let _space = read_space(cursor);
-        let mut probe = *cursor;
-        let Ok(word) = self.tokens.word(&mut probe) else {
-            return None;
-        };
-        if word.0 != expected.0 {
-            return None;
-        }
-        *cursor = probe;
-        Some(())
-    }
-
-    /// Require a keyword at the current point.
-    fn read_keyword(
+    fn consume_keyword(
         &self,
         cursor: &mut QueryCursor<'_>,
         expected: Terminal,
     ) -> Result<(), ByteOffset> {
-        self.consume_keyword(cursor, expected)
-            .ok_or(cursor.position)
+        let _space = read_space(cursor);
+        let mut probe = *cursor;
+        let Ok(word) = self.tokens.word(&mut probe) else {
+            return Err(cursor.position);
+        };
+        if word.0 != expected.0 {
+            return Err(cursor.position);
+        }
+        *cursor = probe;
+        Ok(())
     }
 
     /// Retain a written identifier or quoted name.
@@ -141,28 +130,28 @@ where
     ) -> Result<WrittenPattern, ByteOffset> {
         let saved = *cursor;
         let bind = if let Ok(name) = self.read_name(cursor)
-            && read_mark(cursor, Punctuation(':')).is_some()
+            && read_mark(cursor, Punctuation(':')).is_ok()
         {
             CaptureName::Named(name)
         } else {
             *cursor = saved;
             CaptureName::Anonymous
         };
-        let class = if self.consume_keyword(cursor, words::TOKEN).is_some() {
+        let class = if self.consume_keyword(cursor, words::TOKEN).is_ok() {
             ElementClass::Token
-        } else if self.consume_keyword(cursor, words::ELEMENT).is_some() {
+        } else if self.consume_keyword(cursor, words::ELEMENT).is_ok() {
             ElementClass::Element
         } else {
             let _node = self.consume_keyword(cursor, words::NODE);
             ElementClass::Node
         };
         let mut kinds = Vec::new();
-        let head = if read_mark(cursor, Punctuation('@')).is_some() {
+        let head = if read_mark(cursor, Punctuation('@')).is_ok() {
             PatternHead::Reference(self.read_name(cursor)?)
         } else {
-            let complement = self.consume_keyword(cursor, words::EXCEPT).is_some();
+            let complement = self.consume_keyword(cursor, words::EXCEPT).is_ok();
             kinds.push(self.read_name(cursor)?);
-            while read_mark(cursor, Punctuation('|')).is_some() {
+            while read_mark(cursor, Punctuation('|')).is_ok() {
                 kinds.push(self.read_name(cursor)?);
             }
             if complement {
@@ -172,19 +161,19 @@ where
             }
         };
         let mut edges = Vec::new();
-        if read_mark(cursor, Punctuation('{')).is_some()
-            && read_mark(cursor, Punctuation('}')).is_none()
+        if read_mark(cursor, Punctuation('{')).is_ok()
+            && read_mark(cursor, Punctuation('}')).is_err()
         {
             loop {
                 edges.push(self.read_edge(cursor)?);
-                if read_mark(cursor, Punctuation('}')).is_some() {
+                if read_mark(cursor, Punctuation('}')).is_ok() {
                     break;
                 }
-                require(cursor, Punctuation(','))?;
+                read_mark(cursor, Punctuation(','))?;
             }
         }
-        if self.consume_keyword(cursor, words::WITHIN).is_some() {
-            self.read_keyword(cursor, words::NEAREST)?;
+        if self.consume_keyword(cursor, words::WITHIN).is_ok() {
+            self.consume_keyword(cursor, words::NEAREST)?;
             edges.push(PatternEdge {
                 axis: PatternAxis::Nearest,
                 through: PatternPath::Direct,
@@ -199,12 +188,12 @@ where
             edges,
             properties: Vec::new(),
         };
-        if self.consume_keyword(cursor, words::WHERE).is_some() {
+        if self.consume_keyword(cursor, words::WHERE).is_ok() {
             loop {
                 let mut local = *cursor;
                 if let Ok(name) = self.read_name(&mut local)
                     && CaptureName::Named(name) == tree.bind
-                    && read_mark(&mut local, Punctuation('.')).is_some()
+                    && read_mark(&mut local, Punctuation('.')).is_ok()
                     && let Ok(property) = self.read_property(&mut local)
                     && !<&str>::from(read_space(&mut local)).starts_with(['.', '+', '-', '('])
                 {
@@ -213,7 +202,7 @@ where
                 } else {
                     conditions.push(self.read_comparison(cursor)?);
                 }
-                if self.consume_keyword(cursor, words::AND).is_none() {
+                if self.consume_keyword(cursor, words::AND).is_err() {
                     break;
                 }
             }
@@ -224,9 +213,9 @@ where
     /// Restrictions evaluated on one captured element.
     fn read_property(&self, cursor: &mut QueryCursor<'_>) -> Result<NodeProperty, ByteOffset> {
         let name = self.read_name(cursor)?;
-        require(cursor, Punctuation('='))?;
+        read_mark(cursor, Punctuation('='))?;
         if name.as_ref() == words::LINE_HEAD.0 {
-            self.read_keyword(cursor, words::YES)?;
+            self.consume_keyword(cursor, words::YES)?;
             return Ok(NodeProperty::LineHead);
         }
         if name.as_ref() == words::LINE.0 {
@@ -256,71 +245,71 @@ where
     /// Read a correlated scope, including its reduction and optional wrapper path.
     fn read_edge(&self, cursor: &mut QueryCursor<'_>) -> Result<PatternEdge, ByteOffset> {
         let count = self.consume_keyword(cursor, words::COUNT);
-        let mut seal = if count.is_some() {
-            require(cursor, Punctuation('('))?;
+        let mut seal = if count.is_ok() {
+            read_mark(cursor, Punctuation('('))?;
             Quantifier::Exists
-        } else if self.consume_keyword(cursor, words::NOT).is_some() {
-            self.read_keyword(cursor, words::EXISTS)?;
+        } else if self.consume_keyword(cursor, words::NOT).is_ok() {
+            self.consume_keyword(cursor, words::EXISTS)?;
             Quantifier::Absent
-        } else if self.consume_keyword(cursor, words::FIRST).is_some() {
+        } else if self.consume_keyword(cursor, words::FIRST).is_ok() {
             Quantifier::First
-        } else if self.consume_keyword(cursor, words::LAST).is_some() {
+        } else if self.consume_keyword(cursor, words::LAST).is_ok() {
             Quantifier::Last
         } else {
             let _exists = self.consume_keyword(cursor, words::EXISTS);
             Quantifier::Exists
         };
-        let axis = if self.consume_keyword(cursor, words::HAS).is_some() {
+        let axis = if self.consume_keyword(cursor, words::HAS).is_ok() {
             PatternAxis::Has
-        } else if self.consume_keyword(cursor, words::CONTAINS).is_some() {
+        } else if self.consume_keyword(cursor, words::CONTAINS).is_ok() {
             PatternAxis::Contains
-        } else if self.consume_keyword(cursor, words::AFTER).is_some() {
+        } else if self.consume_keyword(cursor, words::AFTER).is_ok() {
             PatternAxis::After
-        } else if self.consume_keyword(cursor, words::PARENT).is_some() {
+        } else if self.consume_keyword(cursor, words::PARENT).is_ok() {
             PatternAxis::Parent
-        } else if self.consume_keyword(cursor, words::NEAREST).is_some() {
+        } else if self.consume_keyword(cursor, words::NEAREST).is_ok() {
             PatternAxis::Nearest
-        } else if self.consume_keyword(cursor, words::ANCESTOR).is_some() {
+        } else if self.consume_keyword(cursor, words::ANCESTOR).is_ok() {
             PatternAxis::Ancestor
-        } else if self.consume_keyword(cursor, words::BEFORE).is_some() {
+        } else if self.consume_keyword(cursor, words::BEFORE).is_ok() {
             PatternAxis::Before
-        } else if self.consume_keyword(cursor, words::NEXT).is_some() {
+        } else if self.consume_keyword(cursor, words::NEXT).is_ok() {
             PatternAxis::Next
-        } else if self.consume_keyword(cursor, words::PREV).is_some() {
+        } else if self.consume_keyword(cursor, words::PREV).is_ok() {
             PatternAxis::Prev
-        } else if self.consume_keyword(cursor, words::PRIOR).is_some() {
+        } else if self.consume_keyword(cursor, words::PRIOR).is_ok() {
             PatternAxis::Prior
-        } else if self.consume_keyword(cursor, words::LEADING).is_some() {
+        } else if self.consume_keyword(cursor, words::LEADING).is_ok() {
             PatternAxis::Leading
         } else {
             let field = self.read_name(cursor)?;
-            require(cursor, Punctuation(':'))?;
+            read_mark(cursor, Punctuation(':'))?;
             PatternAxis::Field(field)
         };
-        let through = if self.consume_keyword(cursor, words::THROUGH).is_some() {
-            require(cursor, Punctuation('('))?;
+        let through = if self.consume_keyword(cursor, words::THROUGH).is_ok() {
+            read_mark(cursor, Punctuation('('))?;
             let step = self.read_name(cursor)?;
-            require(cursor, Punctuation(')'))?;
-            require(cursor, Punctuation('*'))?;
+            read_mark(cursor, Punctuation(')'))?;
+            read_mark(cursor, Punctuation('*'))?;
             PatternPath::Through(step)
-        } else if self.consume_keyword(cursor, words::OUTSIDE).is_some() {
-            require(cursor, Punctuation('('))?;
+        } else if self.consume_keyword(cursor, words::OUTSIDE).is_ok() {
+            read_mark(cursor, Punctuation('('))?;
             let mut stops = vec![self.read_name(cursor)?];
-            while read_mark(cursor, Punctuation('|')).is_some() {
+            while read_mark(cursor, Punctuation('|')).is_ok() {
                 stops.push(self.read_name(cursor)?);
             }
-            require(cursor, Punctuation(')'))?;
+            read_mark(cursor, Punctuation(')'))?;
             PatternPath::Outside(stops)
         } else {
             PatternPath::Direct
         };
         let target = self.read_tree(cursor)?;
-        if count.is_some() {
-            require(cursor, Punctuation(')'))?;
-            seal = if read_mark(cursor, Punctuation('>')).is_some() {
+        if count.is_ok() {
+            read_mark(cursor, Punctuation(')'))?;
+            seal = if read_mark(cursor, Punctuation('>')).is_ok() {
                 Quantifier::MoreThan(self.read_number(cursor)?)
             } else {
-                require(cursor, Punctuation('='))?;
+                read_mark(cursor, Punctuation('='))?;
                 Quantifier::Count(self.read_number(cursor)?)
             };
         }
@@ -335,17 +324,17 @@ where
     /// Parse path selectors with the same quoted kind names as structural selectors.
     fn read_path(&self, cursor: &mut QueryCursor<'_>) -> Result<PathQuery, ByteOffset> {
         let mode = self.read_name(cursor)?;
-        require(cursor, Punctuation('('))?;
+        read_mark(cursor, Punctuation('('))?;
         let predicate = if mode.as_ref() == words::VOID.0 {
             PathQuery::Void
         } else if mode.as_ref() == words::BEFORE.0 {
             let mut targets = vec![self.read_name(cursor)?];
-            while read_mark(cursor, Punctuation('|')).is_some() {
+            while read_mark(cursor, Punctuation('|')).is_ok() {
                 targets.push(self.read_name(cursor)?);
             }
-            require(cursor, Punctuation(','))?;
+            read_mark(cursor, Punctuation(','))?;
             let parent = self.read_name(cursor)?;
-            require(cursor, Punctuation('/'))?;
+            read_mark(cursor, Punctuation('/'))?;
             let child = self.read_name(cursor)?;
             PathQuery::Before(targets, parent, child)
         } else {
@@ -366,16 +355,16 @@ where
                 let mut operators = BTreeMap::new();
                 loop {
                     kinds.push(self.read_name(cursor)?);
-                    if read_mark(cursor, Punctuation('[')).is_some() {
+                    if read_mark(cursor, Punctuation('[')).is_ok() {
                         let _previous =
                             operators.insert((kinds.len() - 1).into(), self.read_name(cursor)?);
-                        require(cursor, Punctuation(']'))?;
+                        read_mark(cursor, Punctuation(']'))?;
                     }
-                    if read_mark(cursor, Punctuation('/')).is_none() {
+                    if read_mark(cursor, Punctuation('/')).is_err() {
                         break;
                     }
                 }
-                let selection = if read_mark(cursor, Punctuation('#')).is_some() {
+                let selection = if read_mark(cursor, Punctuation('#')).is_ok() {
                     let position = usize::try_from(i64::from(self.read_number(cursor)?))
                         .map_err(|_error| cursor.position)?
                         .checked_sub(1)
@@ -389,21 +378,21 @@ where
                     operators,
                     selection,
                 });
-                if read_mark(cursor, Punctuation(',')).is_none() {
+                if read_mark(cursor, Punctuation(',')).is_err() {
                     break;
                 }
             }
             PathQuery::Count(test, selectors)
         };
-        require(cursor, Punctuation(')'))?;
+        read_mark(cursor, Punctuation(')'))?;
         Ok(predicate)
     }
 
     /// Parentheses, integer literals, source properties and scalar calls.
     fn read_atom(&self, cursor: &mut QueryCursor<'_>) -> Result<WrittenValue, ByteOffset> {
-        if read_mark(cursor, Punctuation('(')).is_some() {
+        if read_mark(cursor, Punctuation('(')).is_ok() {
             let value = self.read_value(cursor)?;
-            require(cursor, Punctuation(')'))?;
+            read_mark(cursor, Punctuation(')'))?;
             return Ok(value);
         }
         let rest = <&str>::from(read_space(cursor));
@@ -414,7 +403,7 @@ where
             return self.read_number(cursor).map(WrittenValue::Number);
         }
         let name = self.read_name(cursor)?;
-        if read_mark(cursor, Punctuation('(')).is_some() {
+        if read_mark(cursor, Punctuation('(')).is_ok() {
             let argument = |input: &mut QueryCursor<'_>| {
                 if name.as_ref() == words::BETWEEN.0 {
                     self.read_name(input).map(|binding| {
@@ -425,13 +414,13 @@ where
                 }
             };
             let mut args = vec![argument(cursor)?];
-            while read_mark(cursor, Punctuation(',')).is_some() {
+            while read_mark(cursor, Punctuation(',')).is_ok() {
                 args.push(argument(cursor)?);
             }
-            require(cursor, Punctuation(')'))?;
+            read_mark(cursor, Punctuation(')'))?;
             return Ok(WrittenValue::Call(name, args));
         }
-        if read_mark(cursor, Punctuation('.')).is_some() {
+        if read_mark(cursor, Punctuation('.')).is_ok() {
             return Ok(WrittenValue::Property(name, self.read_name(cursor)?));
         }
         Err(cursor.position)
@@ -441,9 +430,9 @@ where
     fn read_value(&self, cursor: &mut QueryCursor<'_>) -> Result<WrittenValue, ByteOffset> {
         let mut value = self.read_atom(cursor)?;
         loop {
-            if read_mark(cursor, Punctuation('+')).is_some() {
+            if read_mark(cursor, Punctuation('+')).is_ok() {
                 value = WrittenValue::Add(Box::new(value), Box::new(self.read_atom(cursor)?));
-            } else if read_mark(cursor, Punctuation('-')).is_some() {
+            } else if read_mark(cursor, Punctuation('-')).is_ok() {
                 value = WrittenValue::Subtract(Box::new(value), Box::new(self.read_atom(cursor)?));
             } else {
                 return Ok(value);
@@ -481,37 +470,37 @@ where
         &self,
         cursor: &mut QueryCursor<'_>,
     ) -> Result<WrittenSuppression, ByteOffset> {
-        let suppression = if self.consume_keyword(cursor, words::SUPPRESS).is_some() {
+        let suppression = if self.consume_keyword(cursor, words::SUPPRESS).is_ok() {
             let name = self.read_name(cursor)?;
-            require(cursor, Punctuation('('))?;
+            read_mark(cursor, Punctuation('('))?;
             let argument = self.read_name(cursor)?;
             if name.as_ref() == words::COMMENTS {
-                if read_mark(cursor, Punctuation(')')).is_some() {
-                    self.read_keyword(cursor, words::FROM)?;
+                if read_mark(cursor, Punctuation(')')).is_ok() {
+                    self.consume_keyword(cursor, words::FROM)?;
                     let module = self.read_name(cursor)?;
                     let source = self.library.0.get(&module).ok_or(cursor.position)?;
                     let mut body = QueryCursor {
                         original: source.as_ref().into(),
                         position: 0_usize.into(),
                     };
-                    self.read_keyword(&mut body, Terminal(words::COMMENTS))?;
-                    require(&mut body, Punctuation('('))?;
+                    self.consume_keyword(&mut body, Terminal(words::COMMENTS))?;
+                    read_mark(&mut body, Punctuation('('))?;
                     let policy = self.read_comment_grammar(&mut body, argument)?;
-                    require(&mut body, Punctuation(';'))?;
+                    read_mark(&mut body, Punctuation(';'))?;
                     if !<&str>::from(read_space(&mut body)).is_empty() {
                         return Err(cursor.position);
                     }
                     return Ok(policy);
                 }
-                require(cursor, Punctuation(','))?;
+                read_mark(cursor, Punctuation(','))?;
                 return self.read_comment_grammar(cursor, argument);
             }
-            let owner = if read_mark(cursor, Punctuation(',')).is_some() {
+            let owner = if read_mark(cursor, Punctuation(',')).is_ok() {
                 CaptureName::Named(self.read_name(cursor)?)
             } else {
                 CaptureName::Anonymous
             };
-            require(cursor, Punctuation(')'))?;
+            read_mark(cursor, Punctuation(')'))?;
             WrittenSuppression::Call(SuppressionCall {
                 name,
                 argument,
@@ -530,9 +519,9 @@ where
         argument: WordText,
     ) -> Result<WrittenSuppression, ByteOffset> {
         let directive = self.read_name(cursor)?;
-        require(cursor, Punctuation(','))?;
+        read_mark(cursor, Punctuation(','))?;
         let entry = self.read_name(cursor)?;
-        require(cursor, Punctuation(')'))?;
+        read_mark(cursor, Punctuation(')'))?;
         Ok(WrittenSuppression::Comments {
             rule: argument,
             directive,
@@ -546,15 +535,15 @@ where
         cursor: &mut QueryCursor<'_>,
         emit: &mut WordText,
     ) -> Result<WrittenExtent, ByteOffset> {
-        let extent = if read_mark(cursor, Punctuation('(')).is_some() {
+        let extent = if read_mark(cursor, Punctuation('(')).is_ok() {
             let mode = std::mem::replace(emit, self.read_name(cursor)?);
             if mode.as_ref() == words::FIRST.0 {
-                require(cursor, Punctuation(')'))?;
+                read_mark(cursor, Punctuation(')'))?;
                 return Ok(WrittenExtent::First);
             }
-            require(cursor, Punctuation(','))?;
+            read_mark(cursor, Punctuation(','))?;
             let end = self.read_name(cursor)?;
-            require(cursor, Punctuation(')'))?;
+            read_mark(cursor, Punctuation(')'))?;
             if mode.as_ref() == words::SPAN.0 {
                 WrittenExtent::Span(end)
             } else if mode.as_ref() == words::FROM_LINE.0 {
@@ -577,8 +566,8 @@ where
         } else {
             WrittenExtent::Single
         };
-        if read_mark(cursor, Punctuation('.')).is_some() {
-            self.read_keyword(cursor, words::SPAN)?;
+        if read_mark(cursor, Punctuation('.')).is_ok() {
+            self.consume_keyword(cursor, words::SPAN)?;
         }
         Ok(extent)
     }
@@ -589,18 +578,18 @@ where
         let mut steps = Vec::new();
         loop {
             let import = self.consume_keyword(cursor, words::IMPORT);
-            let class = if self.consume_keyword(cursor, words::PATTERN).is_some() {
+            let class = if self.consume_keyword(cursor, words::PATTERN).is_ok() {
                 words::PATTERN
-            } else if self.consume_keyword(cursor, words::STEP).is_some() {
+            } else if self.consume_keyword(cursor, words::STEP).is_ok() {
                 words::STEP
-            } else if import.is_some() {
+            } else if import.is_ok() {
                 return Err(cursor.position.into());
             } else {
                 break;
             };
             let declared = self.read_name(cursor)?;
             let mut declaration = |body: &mut QueryCursor<'_>, name| -> Result<(), ByteOffset> {
-                require(body, Punctuation('='))?;
+                read_mark(body, Punctuation('='))?;
                 if class.0 == words::PATTERN.0 {
                     patterns.push(PatternDefinition {
                         name,
@@ -608,7 +597,7 @@ where
                     });
                 } else {
                     let kind = self.read_name(body)?;
-                    require(body, Punctuation('.'))?;
+                    read_mark(body, Punctuation('.'))?;
                     steps.push(StepDefinition {
                         name,
                         body: WrapperStep {
@@ -619,8 +608,8 @@ where
                 }
                 Ok(())
             };
-            if import.is_some() {
-                self.read_keyword(cursor, words::FROM)?;
+            if import.is_ok() {
+                self.consume_keyword(cursor, words::FROM)?;
                 let module = self.read_name(cursor)?;
                 let source = self.library.0.get(&module).ok_or(cursor.position)?;
                 let mut external = QueryCursor {
@@ -628,14 +617,14 @@ where
                     position: 0_usize.into(),
                 };
                 let read_import = || -> Result<(), ByteOffset> {
-                    self.read_keyword(&mut external, class)?;
+                    self.consume_keyword(&mut external, class)?;
                     let _space = read_space(&mut external);
                     let start = external.position;
                     if self.read_name(&mut external)? != declared {
                         return Err(start);
                     }
                     declaration(&mut external, declared)?;
-                    require(&mut external, Punctuation(';'))?;
+                    read_mark(&mut external, Punctuation(';'))?;
                     if !<&str>::from(read_space(&mut external)).is_empty() {
                         return Err(external.position);
                     }
@@ -645,7 +634,7 @@ where
             } else {
                 declaration(cursor, declared)?;
             }
-            require(cursor, Punctuation(';'))?;
+            read_mark(cursor, Punctuation(';'))?;
         }
         let first = self.read_clause(cursor)?;
         let mut alternatives = Vec::new();
@@ -662,13 +651,13 @@ where
 
     /// Every match has its own bindings, predicates and projection.
     fn read_clause(&self, cursor: &mut QueryCursor<'_>) -> Result<WrittenClause, PatternError> {
-        self.read_keyword(cursor, words::MATCH)?;
+        self.consume_keyword(cursor, words::MATCH)?;
         let mut conditions = Vec::new();
         let root = self.read_shape(cursor, &mut conditions)?;
-        require(cursor, Punctuation(';'))?;
-        let exclude = self.consume_keyword(cursor, words::EXCLUDE).is_some();
+        read_mark(cursor, Punctuation(';'))?;
+        let exclude = self.consume_keyword(cursor, words::EXCLUDE).is_ok();
         if !exclude {
-            self.read_keyword(cursor, words::EMIT)?;
+            self.consume_keyword(cursor, words::EMIT)?;
         }
         let mut emit = self.read_name(cursor)?;
         let projection = self.read_projection(cursor, &mut emit)?;
@@ -679,7 +668,7 @@ where
             (false, extent) => extent,
         };
         let suppression = self.read_suppression(cursor)?;
-        require(cursor, Punctuation(';'))?;
+        read_mark(cursor, Punctuation(';'))?;
         Ok(WrittenClause {
             root,
             emit,

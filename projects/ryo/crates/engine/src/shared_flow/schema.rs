@@ -1,6 +1,9 @@
 //! File-local catalog structures and directive input.
-use crate::anchor_match::schema::FileCoordinates;
-use crate::pack_compile::schema::{AnchorHit, AnchorProgram, BoundCandidate, CandidateFlow, Guard};
+use crate::anchor_match::schema::{FileCoordinates, GuardFailure, SourceLineOffsets};
+use crate::pack_compile::schema::{
+    AnchorHit, AnchorProgram, BoundCandidate, CandidateFlow, Capture, Guard,
+};
+use instrumentation::MeasurementCount;
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -10,6 +13,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 };
 use ryo_language::walk::concepts::syntax_stream::schema::{FactValue, FileFacts, FileFlow};
 use ryo_language::{ByteSpan, NameText, SyntaxProperty};
+use ryo_plan::pattern_plan::types::MatchExtent;
 use ryo_table::table::types::Count;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -119,7 +123,7 @@ pub(super) struct WindowMaximum<'a> {
     /// Aggregate comparison.
     pub(super) guard: &'a Guard,
     /// Empty for an undefined arithmetic result.
-    pub(super) value: Option<SignedValue>,
+    pub(super) value: Result<SignedValue, GuardFailure>,
 }
 
 /// Identical spellings share answers within one file. The next file may use a
@@ -280,5 +284,168 @@ impl TryFrom<(SyntaxProperty, &SyntaxItem)> for ItemText {
             (_, _) => return Err(WalkError::Library),
         };
         Ok(Self(name.0.to_owned()))
+    }
+}
+
+/// Per-file observations for candidate publication.
+#[derive(Debug, Default)]
+pub(super) struct SharedFlowTotals {
+    /// Distinct contextual requests.
+    pub(super) fact_requests: u64,
+    /// Files analyzed with control flow.
+    pub(super) cfg_files: u64,
+    /// Files analyzed for semantics.
+    pub(super) semantic_files: u64,
+    /// Candidates surviving publication.
+    pub(super) candidates_published: u64,
+}
+
+/// Individual events recorded at the end of each file.
+#[derive(Debug)]
+pub(super) enum SharedFlowCount {
+    /// Total fact requests.
+    FactRequests(u64),
+    /// Total cfg files.
+    CfgFiles(u64),
+    /// Total semantic files.
+    SemanticFiles(u64),
+    /// Total candidates published.
+    CandidatesPublished(u64),
+}
+
+impl From<SharedFlowCount> for MeasurementCount {
+    fn from(event: SharedFlowCount) -> Self {
+        let (name, amount) = match event {
+            SharedFlowCount::FactRequests(value) => (stringify!(fact_requests), value),
+            SharedFlowCount::CfgFiles(value) => (stringify!(cfg_files), value),
+            SharedFlowCount::SemanticFiles(value) => (stringify!(semantic_files), value),
+            SharedFlowCount::CandidatesPublished(value) => {
+                (stringify!(candidates_published), value)
+            }
+        };
+        Self {
+            name: name.into(),
+            value: amount.into(),
+        }
+    }
+}
+
+/// Destination for diagnostic evidence.
+pub(super) enum DiagnosticOutput<'a> {
+    /// No contextual errors requested.
+    Skip,
+    /// Append to the caller's buffer.
+    Collect(&'a mut Vec<ByteSpan>),
+}
+
+/// Cached byte positions for line-based extents.
+pub(super) struct FileLineIndex<'a>(pub(super) &'a [SourceIndex]);
+impl<'a> From<(&'a FileLocations<'_>, &SourceBytes)> for FileLineIndex<'a> {
+    fn from((file, source): (&'a FileLocations<'_>, &SourceBytes)) -> Self {
+        Self(
+            &file
+                .file
+                .starts
+                .get_or_init(|| SourceLineOffsets::from(source))
+                .0,
+        )
+    }
+}
+/// Group and publish by the same identity, independent of the reported range.
+pub(super) struct OutputIdentity<'a>(pub(super) &'a Capture);
+impl<'a> TryFrom<(MatchExtent, &'a AnchorHit)> for OutputIdentity<'a> {
+    type Error = GuardFailure;
+    fn try_from((extent, hit): (MatchExtent, &'a AnchorHit)) -> Result<Self, Self::Error> {
+        match extent {
+            MatchExtent::Keyed(slot) | MatchExtent::Exclude(slot) => {
+                hit.bindings.get(usize::from(slot))
+            }
+            MatchExtent::First
+            | MatchExtent::Single
+            | MatchExtent::Span(_)
+            | MatchExtent::FromLine(_)
+            | MatchExtent::ThroughLine(_)
+            | MatchExtent::Gap(_)
+            | MatchExtent::LineUntil(_)
+            | MatchExtent::Since(_)
+            | MatchExtent::Until(_) => hit.bindings.first(),
+        }
+        .map(Self)
+        .ok_or(GuardFailure::Undefined)
+    }
+}
+
+/// Resolve the output interval only for surviving, ordered bindings.
+pub(super) struct CandidateProjection(pub(super) BoundCandidate);
+impl TryFrom<(&CandidateFlow, &AnchorHit, &FileLocations<'_>, &SourceBytes)>
+    for CandidateProjection
+{
+    type Error = GuardFailure;
+    fn try_from(
+        (flow, hit, file, source): (&CandidateFlow, &AnchorHit, &FileLocations<'_>, &SourceBytes),
+    ) -> Result<Self, Self::Error> {
+        let binding = |index: Count| {
+            hit.bindings
+                .get(usize::from(index))
+                .ok_or(GuardFailure::Undefined)
+        };
+        let first = hit.bindings.first().ok_or(GuardFailure::Undefined)?;
+        let (start, end) = match flow.extent {
+            MatchExtent::Exclude(_)
+            | MatchExtent::First
+            | MatchExtent::Single
+            | MatchExtent::Keyed(_) => (first.start, first.end),
+            MatchExtent::Span(index) => {
+                let last = binding(index)?;
+                (first.start.min(last.start), first.end.max(last.end))
+            }
+            MatchExtent::FromLine(index) | MatchExtent::LineUntil(index) => {
+                let starts = FileLineIndex::from((file, source)).0;
+                let last = binding(index)?;
+                let Ok(pos) = usize::try_from(first.start.min(last.start)) else {
+                    return Err(GuardFailure::Range);
+                };
+                let line = starts.partition_point(|start| *start <= pos);
+                let Ok(begin) = u32::try_from(
+                    *starts
+                        .get(line.checked_sub(1).ok_or(GuardFailure::Range)?)
+                        .ok_or(GuardFailure::Range)?,
+                ) else {
+                    return Err(GuardFailure::Range);
+                };
+                (
+                    begin,
+                    if matches!(flow.extent, MatchExtent::LineUntil(_)) {
+                        last.start
+                    } else {
+                        first.end.max(last.end)
+                    },
+                )
+            }
+            MatchExtent::ThroughLine(index) => {
+                let last = binding(index)?;
+                let Ok(pos) = usize::try_from(last.end.saturating_sub(1).max(last.start)) else {
+                    return Err(GuardFailure::Range);
+                };
+                let starts = FileLineIndex::from((file, source)).0;
+                let line = starts.partition_point(|start| *start <= pos);
+                let Ok(end) = u32::try_from(starts.get(line).copied().unwrap_or(source.len()))
+                else {
+                    return Err(GuardFailure::Range);
+                };
+                (first.start, end)
+            }
+            MatchExtent::Since(index) => (first.end, binding(index)?.end),
+            MatchExtent::Until(index) => (first.start, binding(index)?.start),
+            MatchExtent::Gap(index) => (first.end, binding(index)?.start),
+        };
+        (start <= end)
+            .then_some(Self(BoundCandidate {
+                rule: flow.rule,
+                id: OutputIdentity::try_from((flow.extent, hit))?.0.id,
+                start,
+                end,
+            }))
+            .ok_or(GuardFailure::Range)
     }
 }

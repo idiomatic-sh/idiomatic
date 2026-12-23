@@ -1,0 +1,120 @@
+description = "Report file counts once at the streaming boundary"
+why = "Empty leaves lose event counts and timing per item distorts profiles."
+
+query = '''
+let tree = select id, kind, text, file, span from "syntax-tree";
+let edges = select l.parent as owner, r.id as id, r.kind as kind, r.text as text from "syntax-child" as l join tree as r on l.child = r.id;
+let methods = select id, file, span from tree where kind = "method-call-expr";
+let refs = select l.id as id, r.id as ref from methods as l join edges as r on l.id = r.owner where r.kind = "name-ref";
+let calls = select l.id as id, r.text as name from refs as l join edges as r on l.ref = r.owner where glob_any(r.text,"{leave,span,enter,enter_pull,measure,measure_with_counts,measure_result,measure_component,measure_pulls}");
+let args = select l.id as call, l.name as name, r.id as id from calls as l join edges as r on l.id = r.owner where r.kind = "arg-list";
+let borrows = select l.call as call, r.id as id from args as l join edges as r on l.id = r.owner where l.name = "leave" and r.kind = "ref-expr";
+let arrays = select l.call as id, r.id as array from borrows as l join edges as r on l.id = r.owner where r.kind = "array-expr";
+let values = select owner from edges where glob_any(kind, "*-expr");
+let empty = antijoin(left=arrays,right=values,left-on=["array"],right-on=["owner"]);
+let timed = select l.call as id from args as l join values as r on l.id = r.owner where glob_any(l.name,"{span,measure*}");
+let scopes = select id from tree where glob_any(kind,"{for-expr,loop-expr,while-expr,fn}");
+let entries = select id from calls where glob_any(name,"{enter,enter_pull}");
+let loop-scopes = select id from tree where glob_any(kind,"{for-expr,loop-expr,while-expr}");
+let in-loop = axis(from=entries,relation="syntax-child",direction=nearest-ancestor,domain=loop-scopes);
+let loop-entries = select id from in-loop;
+let concept-entries = select l.id as id from entries as l join methods as r on l.id = r.id where glob_any(r.file,"**/concepts/**/service.rs");
+let starts = union(left=loop-entries,right=concept-entries);
+let clocks = union(left=timed,right=starts);
+let concept-fns = select id from tree where kind = "fn" and glob_any(file,"**/concepts/**/service.rs");
+let file-batches = select id from "defines" where glob_any(name,"{prepare,apply}");
+let candidates = antijoin(left=concept-fns,right=file-batches,left-on=["id"],right-on=["id"]);
+let helpers = select id from "defines" where glob_any(name,"{visit_*,enter_node,leave_node,enter,leave,begin_node,open,close,accept,settle,deliver_*,leaf_*,begin,cover,match_*,check_route,paths}");
+let callbacks = union(left=helpers,right=candidates);
+let hot = union(left=loop-scopes,right=callbacks);
+let enclosing = axis(from=clocks,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
+let nested = select l.id as id from enclosing as l join hot as r on l.related = r.id;
+let counted = select l.id as id from arrays as l join values as r on l.array = r.owner;
+let operations = select id from "defines" where glob_any(name,"{drop,run,run_file,execute,visit,stream,finish,match_*,stream_*}");
+let sites = axis(from=counted,relation="syntax-child",direction=nearest-ancestor,domain=scopes);
+let boundaries = select l.id as id from sites as l join operations as r on l.related = r.id;
+let observed = select r.file as file from boundaries as l join methods as r on l.id = r.id;
+let files = select file, span from tree where kind = "source-file" and not glob_any(file,"**/concepts/**/service.rs");
+let missing = antijoin(left=files,right=observed,left-on=["file"],right-on=["file"]);
+let lost = select id from empty;
+let failures = union(left=lost,right=nested);
+let callsites = select r.file as file, r.span as span from failures as l join methods as r on l.id = r.id;
+let found = union(left=missing,right=callsites);
+emit found subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Report file counts once at the streaming boundary"
+help = "Use measure_leaf for fine-grained work and pass named MeasurementCounts to leave."
+
+[given]
+include = ["src/**"]
+
+[[scenarios]]
+id = "reject"
+scenario = "Empty leaves lose event counts and timing per item distorts profiles."
+given.files."src/service.rs" = '''
+fn run() { self.instruments.leave(start, &[]); }
+fn visit_leaf() { kit.span(point); }
+fn process() { for x in xs { kit.span(x); } }
+fn finish() { kit.leave(start, &[count]); }
+fn run_file() { for item in items { let s = kit.enter(p); kit.leave(s, &[count]); } }
+fn enter_node() { kit.measure(p, || work()); }
+'''
+then.findings = [
+  { path = "src/service.rs", line = 1 },
+  { path = "src/service.rs", line = 2 },
+  { path = "src/service.rs", line = 3 },
+  { path = "src/service.rs", line = 5 },
+  { path = "src/service.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "candidate-helpers"
+scenario = "Nested concept helpers cannot open spans on every candidate, even under a new name."
+given.files."src/concepts/flow/service.rs" = '''
+fn paths() { self.instruments.span(module_path!().into()); }
+fn other() { kit.span(point); }
+fn enter() { kit.span(point); }
+fn resolve() { true.then(|| kit.span(point)); }
+fn project() { let s = kit.enter(point); kit.leave(s, &[count]); }
+fn accept() { kit.measure_result(point, || check()); }
+'''
+then.findings = [
+  { path = "src/concepts/flow/service.rs", line = 1 },
+  { path = "src/concepts/flow/service.rs", line = 2 },
+  { path = "src/concepts/flow/service.rs", line = 3 },
+  { path = "src/concepts/flow/service.rs", line = 4 },
+  { path = "src/concepts/flow/service.rs", line = 5 },
+  { path = "src/concepts/flow/service.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "concept-leaves"
+scenario = "Concepts time leaves on demand and can time the root once without owning file counts."
+given.files."src/concepts/nested/concepts/flow/service.rs" = '''
+fn paths() { kit.measure_leaf(point, || node.span()); }
+fn enter() { kit.measure_leaf(point, || enter_node(entry)); }
+'''
+
+[[scenarios]]
+id = "reject-missing-counts"
+scenario = "A file with no leave or only an uncounted helper loses the entire measurement."
+given.files."src/missing.rs" = "fn run() {}"
+given.files."src/disconnected.rs" = "fn run() {} fn unused() { kit.leave(s, &[count]); }"
+given.files."src/helper.rs" = "fn helper() { kit.leave(start, &[]); }"
+then.findings = [
+  { path = "src/missing.rs", line = 1 },
+  { path = "src/disconnected.rs", line = 1 },
+  { path = "src/helper.rs", line = 1 },
+  { path = "src/helper.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "accept"
+scenario = "Use measure_leaf for fine-grained work and pass named MeasurementCounts to leave."
+given.files."src/service.rs" = '''
+fn visit_leaf() { kit.measure_leaf(point, || node.span()); }
+fn run() { kit.leave(start, &[count]); }
+'''

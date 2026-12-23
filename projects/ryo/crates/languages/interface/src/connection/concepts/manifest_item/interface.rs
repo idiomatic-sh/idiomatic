@@ -1,5 +1,6 @@
 //! Static manifest reader contracts specialized to the worker and sink.
 use crate::connection::concepts::manifest::interface::ManifestReader;
+use crate::connection::concepts::manifest::types::ManifestSelection;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_relations::catalog::types::CatalogMembership;
 use ryo_relations::cells::interface::RelationsItem;
@@ -23,7 +24,7 @@ where
     ProjectFileRows: Rows<R::Row>,
 {
     /// A declared reader owns its measurement at the provider's declaration site.
-    const ROUTE: Option<ManifestReader<R, D, I>>;
+    const ROUTE: ManifestSelection<ManifestReader<R, D, I>>;
 }
 
 /// Collection-member item implemented by `reads!` for a manifest relation.

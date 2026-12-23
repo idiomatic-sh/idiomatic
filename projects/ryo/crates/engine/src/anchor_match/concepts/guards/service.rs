@@ -1,27 +1,26 @@
 //! Compare correlated operands in their original source coordinates.
 use super::interface::GuardsServicePort;
+use super::schema::ComparisonResult;
 use crate::anchor_match::schema::{
     AnchorEmission, AnchorFrame, AnchorPreparation, AnchorProjection, AnchorSettlement, Arena,
-    BindingPrefix, FileCoordinates, GuardTest, GuardValue, LiveMatch, Reduction, SourceLineOffsets,
-    WaitingMatch, Witnesses,
+    BindingPrefix, FileCoordinates, GuardFailure, GuardTest, GuardValue, GuardVerdict, LiveMatch,
+    Reduction, ScopePhase, SourceLineOffsets, SpellingPresence, WaitingMatch, Witnesses,
 };
-use crate::pack_compile::schema::{AnchorHit, AnchorProgram, Capture, Continuation, Guard};
+use crate::pack_compile::schema::{
+    AnchorHit, AnchorProgram, Capture, CaptureRange, Continuation, EdgeCounter, GrammarBounds,
+    Guard, LineFilter, LiteralSearch, MatchSettlement, PublicationPolicy, SourceFilter,
+};
 use aho_corasick::{Anchored, automaton::Automaton as _};
 use instrumentation::Instruments;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest, FactValue};
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Compatibility, FloatPrecision, SyntaxValue,
-};
-use ryo_language::walk::concepts::syntax_visit::schema::SyntaxNode;
+use ryo_language::walk::concepts::syntax_visit::schema::{SyntaxDemand, SyntaxNode};
 use ryo_language::{ByteSpan, NameText, SyntaxProperty};
-use ryo_plan::pattern_plan::types::{
-    CaptureMode, Comparison, MatchProperty, MatchValue, Navigation, Seal,
-};
+use ryo_plan::pattern_plan::types::{CaptureMode, MatchProperty, MatchValue, Navigation, Seal};
 use ryo_table::table::types::Count;
 use std::borrow::Cow;
-use std::cmp::Ordering;
 
 /// A measured predicate evaluator.
 pub(super) struct GuardsService<I> {
@@ -68,8 +67,8 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
         let _span = self.instruments.span(module_path!().into());
         let present = &mut arena.present;
         present.clear();
-        if let Some(search) = &program.search {
-            present.resize(search.patterns_len(), false);
+        if let LiteralSearch::Scan(search) = &program.search {
+            present.resize(search.patterns_len(), SpellingPresence::Missing);
             let mut state = search
                 .start_state(Anchored::No)
                 .map_err(|_error| WalkError::Library)?;
@@ -78,25 +77,29 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
                 if search.is_match(state) {
                     for index in 0..search.match_len(state) {
                         let id = search.match_pattern(state, index).as_usize();
-                        *present.get_mut(id).ok_or(WalkError::Library)? = true;
+                        *present.get_mut(id).ok_or(WalkError::Library)? = SpellingPresence::Found;
                     }
                 }
             }
         }
         enabled.clear();
         enabled.extend(program.flows.iter().map(|flow| {
-            flow.clauses
-                .iter()
-                .all(|group| group.iter().any(|&id| present.get(id) == Some(&true)))
-                && flow
-                    .file
+            if flow.clauses.iter().all(|group| {
+                group
                     .iter()
-                    .all(|guard| holds(guard, &[], &[], file, &[], None).is_some())
+                    .any(|&id| present.get(id) == Some(&SpellingPresence::Found))
+            }) && flow.file.iter().all(|guard| {
+                holds(guard, &[], &[], file, &[], Err(GuardFailure::Undefined)).is_ok()
+            }) {
+                GuardVerdict::Admit
+            } else {
+                GuardVerdict::Reject
+            }
         }));
         relevant.clear();
         relevant.resize(program.independent.0.len(), 0);
         for (admitted, words) in enabled.iter().zip(&program.dependencies) {
-            if *admitted {
+            if *admitted == GuardVerdict::Admit {
                 for word in words {
                     *relevant.get_mut(word.index).ok_or(WalkError::Library)? |= word.bits;
                 }
@@ -126,7 +129,7 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
                 .code
                 .get(waiting.active.state.0)
                 .ok_or(WalkError::Library)?;
-            if outstanding(program, ancestors, code, &mut waiting, node)? {
+            if outstanding(program, ancestors, code, &mut waiting, node)? == ScopePhase::Local {
                 ancestors
                     .last_mut()
                     .ok_or(WalkError::Library)?
@@ -134,7 +137,7 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
                     .push(waiting);
                 continue;
             }
-            if satisfied(code, &waiting.active, ScopePhase::Closed).is_some() {
+            if satisfied(code, &waiting.active, ScopePhase::Closed).is_ok() {
                 combine(code, &waiting.active, &mut waiting.bindings, product);
                 self.emit(AnchorEmission {
                     program,
@@ -156,7 +159,7 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
         Ok(())
     }
     #[inline]
-    fn project(&self, input: AnchorProjection<'_>) -> Result<bool, WalkError> {
+    fn project(&self, input: AnchorProjection<'_>) -> Result<GuardVerdict, WalkError> {
         let AnchorProjection {
             mut reduction,
             nested,
@@ -182,36 +185,35 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
                 // Subtract the preorder totals recorded at entry to exclude prior siblings.
                 for (edge, hold) in code.edges.iter().zip(&mut active.edges) {
                     if edge.axis == Navigation::Descendant
-                        && let Some(slot) = edge.counter
+                        && let EdgeCounter::Slot(slot) = edge.counter
                     {
                         hold.count = *nested.get(slot).ok_or(WalkError::Library)? - hold.count;
                     }
                 }
-                satisfied(code, active, phase).is_some()
+                satisfied(code, active, phase).is_ok()
             }
         };
         let rejected = !local
-            || code
-                .source
-                .as_ref()
-                .is_some_and(|expected| expected.as_slice() != bytes)
-            || code.line.is_some_and(|wanted| wanted != line)
-            || (code.line_head
-                && !line_head(
+            || matches!(&code.source, SourceFilter::Exact(expected) if expected.as_slice() != bytes)
+            || matches!(code.line, LineFilter::Exact(wanted) if wanted != line)
+            || (code.line_head == SyntaxDemand::Resolve
+                && line_head(
                     source
                         .get(..usize::try_from(node.start).map_err(|_e| WalkError::Library)?)
                         .ok_or(WalkError::Library)?,
-                ))
+                )
+                .is_err())
             || code.required.iter().any(|test| !test.is_match(bytes))
             || code.forbidden.iter().any(|test| test.is_match(bytes));
         if !rejected {
             capture(code, node, end, bytes, rows)?;
         }
-        let accepted = !rejected && (code.projection.is_none() || !rows.is_empty());
+        let accepted =
+            !rejected && (matches!(code.projection, CaptureRange::Whole) || !rows.is_empty());
         if let Reduction::Active(active) = reduction {
             if accepted {
                 let depth = ancestors.len();
-                if code.delayed
+                if code.delayed == MatchSettlement::Enclosing
                     && let Some(parent) = ancestors.last_mut()
                 {
                     for edge in &code.edges {
@@ -225,7 +227,7 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
                         active,
                         bindings: rows.clone(),
                     });
-                    return Ok(false);
+                    return Ok(GuardVerdict::Reject);
                 }
                 combine(code, &active, rows, product);
             }
@@ -236,7 +238,11 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
                     .push(active.edges);
             }
         }
-        Ok(accepted)
+        Ok(if accepted {
+            GuardVerdict::Admit
+        } else {
+            GuardVerdict::Reject
+        })
     }
 
     fn requests(
@@ -249,7 +255,7 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
 
         for hit in hits {
             let flow = program.flows.get(hit.rule).ok_or(WalkError::Library)?;
-            if flow.comment.is_some() {
+            if matches!(flow.suppression, PublicationPolicy::Comments(_)) {
                 demand = CommentDemand::Requested;
             }
             for read in &flow.contextual {
@@ -291,7 +297,7 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
                 };
                 let rule = word.index * 64 + offset;
                 pending &= pending - 1;
-                if !*admitted.get(rule).ok_or(WalkError::Library)? {
+                if *admitted.get(rule).ok_or(WalkError::Library)? == GuardVerdict::Reject {
                     continue;
                 }
                 if code.width == 0 {
@@ -304,8 +310,8 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
                     ordered.sort_unstable_by_key(|capture| capture.slot);
                     let prefix = |slot: Count| {
                         let item = ordered.get(usize::from(slot)).ok_or(WalkError::Library)?;
-                        let text =
-                            segment(source, item.start, item.end).ok_or(WalkError::Library)?;
+                        let text = segment(source, item.start, item.end)
+                            .map_err(|_error| WalkError::Library)?;
                         Ok::<_, WalkError>(BindingPrefix::from((file, text)).0)
                     };
                     for pair in &flow.same_binding {
@@ -321,8 +327,9 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
                             source,
                             file,
                             values: &[],
-                            maximum: None,
+                            maximum: Err(GuardFailure::Undefined),
                         })
+                        .is_ok()
                     }) {
                         out.push(AnchorHit {
                             rule,
@@ -336,7 +343,7 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
     }
 
     #[inline]
-    fn accepts(&self, test: GuardTest<'_>) -> bool {
+    fn accepts(&self, test: GuardTest<'_>) -> Result<(), GuardFailure> {
         holds(
             test.guard,
             test.bindings,
@@ -345,7 +352,6 @@ impl<I: Instruments> GuardsServicePort for GuardsService<I> {
             test.values,
             test.maximum,
         )
-        .is_some()
     }
 }
 /// Borrowed file contents.
@@ -362,11 +368,15 @@ type SignedValue = i64;
 type CatalogValues = [(Count, SyntaxProperty, SyntaxValue)];
 
 /// Match a contiguous byte range in original coordinates.
-fn segment(source: &SourceBytes, start: Coordinate, end: Coordinate) -> Option<&SourceBytes> {
+fn segment(
+    source: &SourceBytes,
+    start: Coordinate,
+    end: Coordinate,
+) -> Result<&SourceBytes, GuardFailure> {
     let (Ok(lo), Ok(hi)) = (usize::try_from(start), usize::try_from(end)) else {
-        return None;
+        return Err(GuardFailure::Undefined);
     };
-    source.get(lo..hi)
+    source.get(lo..hi).ok_or(GuardFailure::Range)
 }
 
 /// Read source locations only when needed by a candidate.
@@ -376,31 +386,30 @@ fn property<'a>(
     source: &'a SourceBytes,
     file: &FileCoordinates<'a>,
     values: &'a CatalogValues,
-) -> Option<GuardValue<'a>> {
+) -> Result<GuardValue<'a>, GuardFailure> {
     let number = match field {
-        MatchProperty::File => return Some(GuardValue::Bytes(file.file.0.as_bytes().into())),
+        MatchProperty::File => return Ok(GuardValue::Bytes(file.file.0.as_bytes().into())),
         MatchProperty::Text => {
-            return Some(GuardValue::Bytes(
+            return Ok(GuardValue::Bytes(
                 segment(source, slot.start, slot.end)?.into(),
             ));
         }
         MatchProperty::Fact(fact) => {
             let (_, _, value) = values
                 .iter()
-                .find(|(index, property, _)| *index == slot.slot && *property == fact)?;
+                .find(|(index, property, _)| *index == slot.slot && *property == fact)
+                .ok_or(GuardFailure::Undefined)?;
             let category =
-                |name: NameText<'static>| Some(GuardValue::Bytes(name.0.as_bytes().into()));
+                |name: NameText<'static>| Ok(GuardValue::Bytes(name.0.as_bytes().into()));
             return match value {
                 SyntaxValue::BindingState(state) => category((*state).into()),
                 SyntaxValue::BindingAccess(access) => category((*access).into()),
                 SyntaxValue::PatternStatus(status) => category((*status).into()),
-                SyntaxValue::Absent | SyntaxValue::Items(_) => None,
-                SyntaxValue::Number(value) => Some(GuardValue::Number((*value).into())),
-                SyntaxValue::FloatOrder { key, precision } => {
-                    Some(GuardValue::Float(key, precision))
-                }
-                SyntaxValue::Expression(key) => Some(GuardValue::Expression(key)),
-                SyntaxValue::Text(text) => Some(GuardValue::Bytes(text.as_bytes().into())),
+                SyntaxValue::Absent | SyntaxValue::Items(_) => Err(GuardFailure::Undefined),
+                SyntaxValue::Number(value) => Ok(GuardValue::Number((*value).into())),
+                SyntaxValue::FloatOrder { key, precision } => Ok(GuardValue::Float(key, precision)),
+                SyntaxValue::Expression(key) => Ok(GuardValue::Expression(key)),
+                SyntaxValue::Text(text) => Ok(GuardValue::Bytes(text.as_bytes().into())),
             };
         }
         MatchProperty::FieldIndex => i64::from(u32::from(slot.field_index)),
@@ -413,10 +422,10 @@ fn property<'a>(
                 slot.start
             };
             let Ok(offset) = usize::try_from(position) else {
-                return None;
+                return Err(GuardFailure::Undefined);
             };
             if offset > source.len() {
-                return None;
+                return Err(GuardFailure::Undefined);
             }
             let starts = &file
                 .starts
@@ -424,17 +433,21 @@ fn property<'a>(
                 .0;
             let line = starts.partition_point(|start| *start <= offset);
             let value = if field == MatchProperty::Column {
-                offset - *starts.get(line.checked_sub(1)?)? + 1
+                offset
+                    - *starts
+                        .get(line.checked_sub(1).ok_or(GuardFailure::Range)?)
+                        .ok_or(GuardFailure::Range)?
+                    + 1
             } else {
                 line
             };
             let Ok(result) = i64::try_from(value) else {
-                return None;
+                return Err(GuardFailure::Undefined);
             };
             result
         }
     };
-    Some(GuardValue::Number(number))
+    Ok(GuardValue::Number(number))
 }
 
 /// Undefined operations cannot satisfy a predicate, including inequality.
@@ -444,64 +457,68 @@ fn scalar<'lhs>(
     source: &'lhs SourceBytes,
     file: &FileCoordinates<'lhs>,
     values: &'lhs CatalogValues,
-    maximum: Option<SignedValue>,
-) -> Option<GuardValue<'lhs>> {
-    let read = |index: Count| bindings.get(usize::from(index));
+    maximum: Result<SignedValue, GuardFailure>,
+) -> Result<GuardValue<'lhs>, GuardFailure> {
+    let read = |index: Count| {
+        bindings
+            .get(usize::from(index))
+            .ok_or(GuardFailure::Undefined)
+    };
     match expr {
-        MatchValue::Bytes(text) => Some(GuardValue::Bytes(text.as_ref().as_bytes().into())),
-        MatchValue::Path(_) => None,
-        MatchValue::Number(value) => Some(GuardValue::Number(i64::from(*value))),
+        MatchValue::Bytes(text) => Ok(GuardValue::Bytes(text.as_ref().as_bytes().into())),
+        MatchValue::Path(_) => Err(GuardFailure::Undefined),
+        MatchValue::Number(value) => Ok(GuardValue::Number(i64::from(*value))),
         MatchValue::Read(_, MatchProperty::File) => {
-            Some(GuardValue::Bytes(file.file.0.as_bytes().into()))
+            Ok(GuardValue::Bytes(file.file.0.as_bytes().into()))
         }
         MatchValue::Read(index, field) => property(*read(*index)?, *field, source, file, values),
-        MatchValue::Between(lhs, rhs) => Some(GuardValue::Bytes(
+        MatchValue::Between(lhs, rhs) => Ok(GuardValue::Bytes(
             segment(source, read(*lhs)?.end, read(*rhs)?.start)?.into(),
         )),
         MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::SameSet(..) => {
-            Some(GuardValue::Number(maximum?))
+            Ok(GuardValue::Number(maximum?))
         }
         MatchValue::BitLength(input, base) => {
             let GuardValue::Bytes(digits) = scalar(input, bindings, source, file, values, maximum)?
             else {
-                return None;
+                return Err(GuardFailure::Undefined);
             };
             let GuardValue::Number(base) = scalar(base, bindings, source, file, values, maximum)?
             else {
-                return None;
+                return Err(GuardFailure::Undefined);
             };
             let Ok(base) = u32::try_from(base) else {
-                return None;
+                return Err(GuardFailure::Undefined);
             };
             if !(2..=36).contains(&base) {
-                return None;
+                return Err(GuardFailure::Undefined);
             }
             let Ok(text) = std::str::from_utf8(&digits) else {
-                return None;
+                return Err(GuardFailure::Undefined);
             };
             let Ok(value) = u128::from_str_radix(&text.replace('_', Default::default()), base)
             else {
-                return None;
+                return Err(GuardFailure::Undefined);
             };
-            Some(GuardValue::Number(i64::from(value.bit_width())))
+            Ok(GuardValue::Number(i64::from(value.bit_width())))
         }
         MatchValue::StripSuffix(input, prefix) | MatchValue::StripPrefix(input, prefix) => {
             let GuardValue::Bytes(text) = scalar(input, bindings, source, file, values, maximum)?
             else {
-                return None;
+                return Err(GuardFailure::Undefined);
             };
             let bytes = prefix.as_ref().as_bytes();
-            Some(GuardValue::Bytes(match text {
+            Ok(GuardValue::Bytes(match text {
                 Cow::Borrowed(text) => if matches!(expr, MatchValue::StripPrefix(..)) {
-                    text.strip_prefix(bytes)?
+                    text.strip_prefix(bytes).ok_or(GuardFailure::Mismatch)?
                 } else {
-                    text.strip_suffix(bytes)?
+                    text.strip_suffix(bytes).ok_or(GuardFailure::Mismatch)?
                 }
                 .into(),
                 Cow::Owned(text) => if matches!(expr, MatchValue::StripPrefix(..)) {
-                    text.strip_prefix(bytes)?
+                    text.strip_prefix(bytes).ok_or(GuardFailure::Mismatch)?
                 } else {
-                    text.strip_suffix(bytes)?
+                    text.strip_suffix(bytes).ok_or(GuardFailure::Mismatch)?
                 }
                 .to_vec()
                 .into(),
@@ -510,16 +527,16 @@ fn scalar<'lhs>(
         MatchValue::Add(left, right) | MatchValue::Subtract(left, right) => {
             let GuardValue::Number(lhs) = scalar(left, bindings, source, file, values, maximum)?
             else {
-                return None;
+                return Err(GuardFailure::Undefined);
             };
             let GuardValue::Number(rhs) = scalar(right, bindings, source, file, values, maximum)?
             else {
-                return None;
+                return Err(GuardFailure::Undefined);
             };
-            Some(GuardValue::Number(if matches!(expr, MatchValue::Add(..)) {
-                lhs.checked_add(rhs)?
+            Ok(GuardValue::Number(if matches!(expr, MatchValue::Add(..)) {
+                lhs.checked_add(rhs).ok_or(GuardFailure::Undefined)?
             } else {
-                lhs.checked_sub(rhs)?
+                lhs.checked_sub(rhs).ok_or(GuardFailure::Undefined)?
             }))
         }
     }
@@ -532,43 +549,15 @@ fn holds(
     source: &SourceBytes,
     file: &FileCoordinates<'_>,
     values: &CatalogValues,
-    maximum: Option<SignedValue>,
-) -> Option<()> {
+    maximum: Result<SignedValue, GuardFailure>,
+) -> Result<(), GuardFailure> {
     let test = &guard.condition;
     let left = scalar(&test.left, bindings, source, file, values, maximum)?;
     let right = scalar(&test.right, bindings, source, file, values, maximum)?;
-    let order = match (&left, &right) {
-        (GuardValue::Expression(lhs), GuardValue::Expression(rhs))
-            if Compatibility::from((*lhs, *rhs)) == Compatibility::Compatible =>
-        {
-            Ordering::Equal
-        }
-        (
-            GuardValue::Float(_, FloatPrecision::Inferred(single)),
-            GuardValue::Float(rhs, FloatPrecision::Single),
-        ) => single.as_str().cmp(rhs),
-        (
-            GuardValue::Float(lhs, FloatPrecision::Single),
-            GuardValue::Float(_, FloatPrecision::Inferred(single)),
-        ) => (*lhs).cmp(single.as_str()),
-        (GuardValue::Float(lhs, _), GuardValue::Float(rhs, _)) => lhs.cmp(rhs),
-        _ => left.cmp(&right),
-    };
-    match test.comparison {
-        Comparison::Equal => order == Ordering::Equal,
-        Comparison::Unequal => order != Ordering::Equal,
-        Comparison::Less => order == Ordering::Less,
-        Comparison::Greater => order == Ordering::Greater,
-        Comparison::AtMost => order != Ordering::Greater,
-        Comparison::AtLeast => order != Ordering::Less,
-        Comparison::Matches | Comparison::Excludes => {
-            let GuardValue::Bytes(bytes) = left else {
-                return None;
-            };
-            guard.pattern.as_ref()?.is_match(&bytes) == (test.comparison == Comparison::Matches)
-        }
+    match ComparisonResult::try_from((guard, left, right))? {
+        ComparisonResult::Satisfied => Ok(()),
+        ComparisonResult::Unsatisfied => Err(GuardFailure::Mismatch),
     }
-    .then_some(())
 }
 
 /// Copy only the selected source ranges, never the underlying source.
@@ -585,7 +574,7 @@ fn capture(
         CaptureMode::Operand(index) => index,
         CaptureMode::Local => return Ok(()),
     };
-    if let Some(pattern) = &code.projection {
+    if let CaptureRange::Group(pattern) = &code.projection {
         for found in pattern.captures_iter(bytes) {
             let span = found.get(1).ok_or(WalkError::Library)?;
             rows.push(Capture {
@@ -610,12 +599,14 @@ fn capture(
 }
 
 /// The prefix back to the last newline contains only indentation.
-fn line_head(prefix: &SourceBytes) -> Indented {
+fn line_head(prefix: &SourceBytes) -> Result<(), GuardFailure> {
     prefix
         .iter()
         .rev()
         .take_while(|&&byte| byte != b'\n')
         .all(u8::is_ascii_whitespace)
+        .then_some(())
+        .ok_or(GuardFailure::Mismatch)
 }
 
 /// Install roots, scopes and child triggers only for admitted terminals.
@@ -623,18 +614,27 @@ fn prepare_demand(program: &AnchorProgram, arena: &mut Arena) -> Result<(), Walk
     let words = &arena.enabled.relevant;
     let active = words.iter().any(|bits| *bits != 0);
     let subscriptions = &mut arena.subscriptions;
-    subscriptions.active = active;
+    subscriptions.active = if active {
+        SyntaxDemand::Resolve
+    } else {
+        SyntaxDemand::Skip
+    };
     subscriptions.descend.clear();
     subscriptions
         .descend
         .extend(program.subtrees.iter().map(|row| {
-            row.as_ref().map_or(active, |row| {
-                row.states.iter().any(|word| {
-                    words
-                        .get(word.index)
-                        .is_some_and(|bits| bits & word.bits != 0)
-                })
-            })
+            let GrammarBounds::Known(row) = row else {
+                return subscriptions.active;
+            };
+            if row.states.iter().any(|word| {
+                words
+                    .get(word.index)
+                    .is_some_and(|bits| bits & word.bits != 0)
+            }) {
+                SyntaxDemand::Resolve
+            } else {
+                SyntaxDemand::Skip
+            }
         }));
     let relevant = |id: SourceIndex| {
         words
@@ -654,7 +654,7 @@ fn prepare_demand(program: &AnchorProgram, arena: &mut Arena) -> Result<(), Walk
         .iter()
         .zip(&program.enter.0)
         .enumerate()
-        .filter(|(_, (count, branch))| branch.token && **count != 0)
+        .filter(|(_, (count, branch))| branch.token == SyntaxDemand::Resolve && **count != 0)
         .fold(0, |bits, (index, _)| bits | (1 << (index % 64)));
     subscriptions
         .scopes
@@ -693,13 +693,15 @@ fn prepare_demand(program: &AnchorProgram, arena: &mut Arena) -> Result<(), Walk
     Ok(())
 }
 /// A state's local acceptance conditions at close.
-fn accepted(seal: Seal, hold: &Witnesses) -> Option<()> {
+fn accepted(seal: Seal, hold: &Witnesses) -> Result<(), GuardFailure> {
     match seal {
-        Seal::Exists | Seal::First | Seal::Last => (hold.count != 0).then_some(()),
-        Seal::Absent => (hold.count == 0).then_some(()),
-        Seal::Count(number) => (hold.count == usize::from(number)).then_some(()),
-        Seal::MoreThan(number) => (hold.count > usize::from(number)).then_some(()),
+        Seal::Exists | Seal::First | Seal::Last => hold.count != 0,
+        Seal::Absent => hold.count == 0,
+        Seal::Count(number) => hold.count == usize::from(number),
+        Seal::MoreThan(number) => hold.count > usize::from(number),
     }
+    .then_some(())
+    .ok_or(GuardFailure::Mismatch)
 }
 
 /// A nearest test stops at the first enclosing kind, including a failed predicate.
@@ -709,13 +711,13 @@ fn outstanding(
     code: &Continuation,
     waiting: &mut WaitingMatch,
     node: SyntaxNode,
-) -> Result<GuardPending, WalkError> {
+) -> Result<ScopePhase, WalkError> {
     let mut outstanding = false;
     for (edge, hold) in code.edges.iter().zip(&mut waiting.active.edges) {
         if !matches!(
             edge.axis,
             Navigation::Ancestor | Navigation::Parent | Navigation::Nearest
-        ) || hold.closed
+        ) || hold.phase == ScopePhase::Closed
         {
             continue;
         }
@@ -723,27 +725,26 @@ fn outstanding(
         if edge.axis == Navigation::Parent
             || (edge.axis == Navigation::Nearest && target.kinds.contains(&node.kind))
         {
-            hold.closed = true;
+            hold.phase = ScopePhase::Closed;
         } else {
             outstanding |= stack
                 .iter()
                 .any(|owner| target.kinds.contains(&owner.node.kind));
         }
     }
-    Ok(outstanding)
+    Ok(if outstanding {
+        ScopePhase::Local
+    } else {
+        ScopePhase::Closed
+    })
 }
-/// Which facts are known at this point in the traversal.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ScopePhase {
-    /// The enclosing scopes can still contribute witnesses.
-    Local,
-    /// Every required scope is complete.
-    Closed,
-}
-
 /// Local witnesses must pass even when an outer predicate is not yet available.
 #[inline]
-fn satisfied(code: &Continuation, active: &LiveMatch, phase: ScopePhase) -> Option<()> {
+fn satisfied(
+    code: &Continuation,
+    active: &LiveMatch,
+    phase: ScopePhase,
+) -> Result<(), GuardFailure> {
     code.edges
         .iter()
         .zip(&active.edges)
@@ -757,9 +758,10 @@ fn satisfied(code: &Continuation, active: &LiveMatch, phase: ScopePhase) -> Opti
                         | Navigation::Before
                         | Navigation::Next
                 ))
-                || accepted(edge.seal, hold).is_some()
+                || accepted(edge.seal, hold).is_ok()
         })
         .then_some(())
+        .ok_or(GuardFailure::Mismatch)
 }
 
 /// Form rows only from witnesses in this one complete enclosing match.
@@ -790,9 +792,3 @@ fn combine(
         width += edge.width;
     }
 }
-
-/// A guard still needs enclosing evidence.
-type GuardPending = bool;
-
-/// Only indentation precedes this token.
-type Indented = bool;

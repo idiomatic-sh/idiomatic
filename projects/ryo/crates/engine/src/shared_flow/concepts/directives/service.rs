@@ -1,7 +1,9 @@
 //! Sweep directive intervals and diagnostics in ascending source order.
 use super::interface::DirectivesServicePort;
 use crate::pack_compile::constants as words;
-use crate::pack_compile::schema::{BoundCandidate, CommentGrammar};
+use crate::pack_compile::schema::{
+    BoundCandidate, CommentGrammar, CommentSyntax, PublicationPolicy,
+};
 use crate::shared_flow::schema::DirectiveBatch;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -31,22 +33,27 @@ impl<I: Instruments> DirectivesServicePort for DirectivesService<I> {
             rows,
             published,
         } = batch;
-        let grammar = program.comments.as_ref().ok_or(WalkError::Library)?;
+        let CommentSyntax::Parse(grammar) = &program.comments else {
+            return Err(WalkError::Library);
+        };
 
         let mut index = directives(grammar, comments, source, starts)?;
         source_order(rows)?;
         let mut line = 0;
         for &(candidate, arm) in rows.iter() {
             advance(starts, &mut line, candidate.start)?;
-            let name = program
+            let PublicationPolicy::Comments(name) = &program
                 .flows
                 .get(arm)
-                .and_then(|flow| flow.comment.as_deref())
-                .ok_or(WalkError::Library)?;
+                .ok_or(WalkError::Library)?
+                .suppression
+            else {
+                return Err(WalkError::Library);
+            };
             if ![&[][..], name.as_bytes()].into_iter().any(|key| {
-                index
-                    .get_mut(key)
-                    .is_some_and(|marks| suppressed(marks, line, candidate))
+                index.get_mut(key).is_some_and(|marks| {
+                    suppressed(marks, line, candidate) == DirectiveEffect::Suppress
+                })
             }) {
                 published.push(candidate);
             }
@@ -61,7 +68,13 @@ type Coordinate = u32;
 /// Index in the line table.
 type SourceIndex = usize;
 /// A directive covers the finding.
-type Suppressed = bool;
+#[derive(PartialEq, Eq)]
+enum DirectiveEffect {
+    /// Candidate must be omitted.
+    Suppress,
+    /// Candidate remains visible.
+    Publish,
+}
 /// Independent line marks and non-overlapping disabled ranges for a single name.
 #[derive(Default)]
 struct Directives {
@@ -74,17 +87,25 @@ struct Directives {
 }
 
 /// Advance over exhausted intervals exactly once, including for nested candidates.
-fn suppressed(marks: &mut Directives, line: SourceIndex, candidate: BoundCandidate) -> Suppressed {
+fn suppressed(
+    marks: &mut Directives,
+    line: SourceIndex,
+    candidate: BoundCandidate,
+) -> DirectiveEffect {
     if marks.lines.contains(&line) {
-        return true;
+        return DirectiveEffect::Suppress;
     }
     while let Some(range) = marks.ranges.get(marks.cursor) {
         if candidate.start < range.end {
-            return candidate.end > range.start;
+            return if candidate.end > range.start {
+                DirectiveEffect::Suppress
+            } else {
+                DirectiveEffect::Publish
+            };
         }
         marks.cursor += 1;
     }
-    false
+    DirectiveEffect::Publish
 }
 
 /// Each offset is visited in ascending order, with separate cursors for comments and findings.
@@ -116,13 +137,12 @@ fn directives<'a>(
         if start < previous
             || comment.body.start < comment.span.start
             || comment.body.end > comment.span.end
-            || segment(source, start, end).is_none()
+            || segment(source, start, end).is_err()
         {
             return Err(WalkError::Library);
         }
         previous = end;
-        let body = segment(source, comment.body.start.into(), comment.body.end.into())
-            .ok_or(WalkError::Library)?;
+        let body = segment(source, comment.body.start.into(), comment.body.end.into())?;
         let Some(action) = grammar.directive.captures(body) else {
             continue;
         };
@@ -196,9 +216,13 @@ fn source_order(rows: &mut Vec<Governed>) -> Result<(), WalkError> {
 }
 
 /// Match a contiguous byte range in original coordinates.
-fn segment(source: &SourceBytes, start: Coordinate, end: Coordinate) -> Option<&SourceBytes> {
+fn segment(
+    source: &SourceBytes,
+    start: Coordinate,
+    end: Coordinate,
+) -> Result<&SourceBytes, WalkError> {
     let (Ok(lo), Ok(hi)) = (usize::try_from(start), usize::try_from(end)) else {
-        return None;
+        return Err(WalkError::Library);
     };
-    source.get(lo..hi)
+    source.get(lo..hi).ok_or(WalkError::Library)
 }

@@ -24,13 +24,11 @@ use crate::domain::syntax::types::{
 };
 use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
-use crate::outbound::embedded::types::Markup;
+use crate::outbound::embedded::types::HostMarkup;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::types::{TypescriptPoint, WalkNotes};
-use ryo_language::author::types::{
-    ByteSlice, Bytes, SourcePath, SyntaxCompleteness, ValidatedSource,
-};
+use ryo_language::author::types::{ByteSlice, Bytes, SourcePath, SyntaxCompleteness};
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort, NamedFills,
 };
@@ -99,13 +97,6 @@ fn script_bytes<'a>(
         place.copy_from_slice(body);
     }
     Ok(ByteSlice::from(script.as_slice()))
-}
-
-/// Accept only complete UTF-8 hosts so extracted spans always refer to the original bytes.
-fn markup_of(source: ByteSlice<'_>) -> Option<Markup<'_>> {
-    let checked = ValidatedSource::from(source);
-    let prefix = <&str>::from(&checked);
-    (prefix.len() == <&[u8]>::from(source).len()).then_some(Markup(prefix))
 }
 
 /// Collaborators injected into the TypeScript walk use case.
@@ -185,13 +176,13 @@ where
     ) -> Recognition {
         out.0.clear();
         if self.ports.vue.claims(path) == Recognition::Reads {
-            if let Some(markup) = markup_of(source) {
+            if let HostMarkup::Complete(markup) = HostMarkup::from(source) {
                 self.ports.vue.blocks(markup, out);
             }
             return Recognition::Reads;
         }
         if self.ports.svelte.claims(path) == Recognition::Reads {
-            if let Some(markup) = markup_of(source) {
+            if let HostMarkup::Complete(markup) = HostMarkup::from(source) {
                 self.ports.svelte.blocks(markup, out);
             }
             return Recognition::Reads;

@@ -4,6 +4,8 @@ use super::schema::{
     ExpressionKey, FactValue, FloatPrecision, FlowEdge, FlowEnd, LiteralKey, PatternClass,
     PatternReference, PatternSequence, PatternStatus, SyntaxItemKey, SyntaxValue,
 };
+use super::schema::{StreamCount, StreamTotals};
+use crate::MeasurementCount;
 
 #[test]
 fn inferred_precision_rounds_independently_for_each_peer() {
@@ -101,4 +103,34 @@ fn flow_edge_and_end_domains_are_frozen() {
     let (FlowEdge::Control | FlowEdge::Exception) = FlowEdge::Control;
     let (FlowEnd::Open | FlowEnd::Implicit | FlowEnd::Empty | FlowEnd::Value | FlowEnd::Throw) =
         FlowEnd::Open;
+}
+
+#[test]
+fn stream_counts_keep_distinct_names_and_zero_values() {
+    let totals = StreamTotals {
+        lexemes_scanned: 9,
+        tokens_delivered: 3,
+        subtrees_skipped: 0,
+    };
+    for (event, name, value) in [
+        (
+            StreamCount::LexemesScanned(totals.lexemes_scanned),
+            "lexemes_scanned",
+            9,
+        ),
+        (
+            StreamCount::TokensDelivered(totals.tokens_delivered),
+            "tokens_delivered",
+            3,
+        ),
+        (
+            StreamCount::SubtreesSkipped(totals.subtrees_skipped),
+            "subtrees_skipped",
+            0,
+        ),
+    ] {
+        let count = MeasurementCount::from(event);
+        assert_eq!(<&str>::from(count.name), name);
+        assert_eq!(u64::from(count.value), value);
+    }
 }

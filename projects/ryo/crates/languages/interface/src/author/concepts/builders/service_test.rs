@@ -2,6 +2,7 @@
 use super::interface::BuildersServicePort;
 use super::service;
 use crate::author::concepts::diagnostics::types::Diagnostics;
+use crate::author::concepts::element_reads::types::RegionSource;
 use crate::author::types_test::author_fixture;
 use crate::walk::concepts::syntax_stream::schema::FlowEdge;
 
@@ -416,7 +417,7 @@ pub(crate) fn discarding_builder<'a>(
         elements,
         symbols,
         source,
-        logical_source: None,
+        logical_source: RegionSource::File,
         writing: TableWriting::Discards,
     })
 }

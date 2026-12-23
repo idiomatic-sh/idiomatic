@@ -20,6 +20,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     Disposition, SuppressionRequest, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowBlock, FlowEnd};
+use ryo_language::walk::concepts::syntax_visit::schema::SiblingSignificance;
 use ryo_language::walk::concepts::{
     syntax_session::interface::SyntaxSessionServicePort,
     syntax_stream::interface::SyntaxStreamServicePort,
@@ -113,7 +114,7 @@ impl<S: SyntaxVisitServicePort> SyntaxSessionServicePort for Session<'_, S> {
                     tag: 0,
                     field: 0,
                     ordinal: 0,
-                    trivia: false,
+                    significance: SiblingSignificance::Significant,
                     significant: 0,
                     start: offset,
                 });
@@ -291,7 +292,7 @@ impl<S: SyntaxVisitServicePort> SyntaxSessionServicePort for Pairs<'_, S> {
             start,
             tag: 0,
             ordinal: id,
-            trivia: false,
+            significance: SiblingSignificance::Significant,
             significant: id,
         };
         self.0.enter(node(0, 0, 0, 0));

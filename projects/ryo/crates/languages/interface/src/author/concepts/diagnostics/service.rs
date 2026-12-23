@@ -3,7 +3,7 @@ use super::constants::{
     INCOMPLETE_IMPACT, LEXICALLY_COMPLETE_IMPACT, PARSE_PHASE, PRESERVED_IMPACT, VALIDATION_PHASE,
 };
 use super::interface::DiagnosticsServicePort;
-use super::types::DiagnosticBatch;
+use super::types::{BatchTiming, DiagnosticBatch};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use core::marker::PhantomData;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
@@ -19,7 +19,7 @@ use ryo_tree::tree_read::types::{ChildOrdinal, Diagnostic, DiagnosticPhase, Tree
 
 impl<I: Instruments> Drop for DiagnosticBatch<'_, I> {
     fn drop(&mut self) {
-        if let Some(mark) = self.start.take() {
+        if let BatchTiming::Running(mark) = core::mem::take(&mut self.start) {
             self.instruments.leave(
                 mark,
                 &[MeasurementCount {
@@ -91,7 +91,7 @@ impl<I: Instruments, D: InternServicePort, C: CellsServicePort> DiagnosticsServi
         let mut rows = self.syntax_error_rows(diagnostics, file, words);
         let mut batch = Some(DiagnosticBatch {
             instruments: &self.instruments,
-            start: None,
+            start: BatchTiming::Idle,
             emitted: CountAmount::from(0),
             thread_bound: PhantomData,
         });
@@ -100,8 +100,8 @@ impl<I: Instruments, D: InternServicePort, C: CellsServicePort> DiagnosticsServi
             let Some(active) = batch.as_mut().filter(|_| remaining > 0) else {
                 return rows.next();
             };
-            if active.start.is_none() {
-                active.start = Some(
+            if matches!(active.start, BatchTiming::Idle) {
+                active.start = BatchTiming::Running(
                     active
                         .instruments
                         .enter(PointName::from(LanguagePoint::DiagnosticRows)),

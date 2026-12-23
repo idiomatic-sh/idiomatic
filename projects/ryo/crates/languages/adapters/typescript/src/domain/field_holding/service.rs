@@ -1,7 +1,9 @@
 //! Implementation of `FieldHoldingServicePort`: TypeScript-ESTree property roles split by grammatical category.
 use super::interface::FieldHoldingServicePort;
 use crate::domain::field_placing::interface::FieldPlacingServicePort;
-use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Lastness, Ordinal, Sharing};
+use crate::domain::fields::types::{
+    ChildFamily, ChildIndex, Field, FieldAssignment, Lastness, Ordinal, Sharing,
+};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use ryo_language::Instruments;
@@ -17,7 +19,7 @@ pub(super) struct FieldHoldingService<I, P> {
 }
 
 /// Single-property holders whose placed children all share one role.
-const fn uniform_role(holder: Node) -> Option<Field> {
+const fn uniform_role(holder: Node) -> FieldAssignment {
     if matches!(
         holder,
         Node::Program
@@ -27,31 +29,31 @@ const fn uniform_role(holder: Node) -> Option<Field> {
             | Node::TSInterfaceBody
             | Node::TSModuleBlock
     ) {
-        return Some(Field::Body);
+        return FieldAssignment::Uniform(Field::Body);
     }
     if matches!(holder, Node::ArrayExpression | Node::ArrayPattern) {
-        return Some(Field::Elements);
+        return FieldAssignment::Uniform(Field::Elements);
     }
     if matches!(holder, Node::ObjectExpression | Node::ObjectPattern) {
-        return Some(Field::Properties);
+        return FieldAssignment::Uniform(Field::Properties);
     }
     if matches!(holder, Node::SequenceExpression) {
-        return Some(Field::Expressions);
+        return FieldAssignment::Uniform(Field::Expressions);
     }
     if matches!(holder, Node::TSEnumBody | Node::TSTypeLiteral) {
-        return Some(Field::Members);
+        return FieldAssignment::Uniform(Field::Members);
     }
     if matches!(holder, Node::TSTupleType) {
-        return Some(Field::ElementTypes);
+        return FieldAssignment::Uniform(Field::ElementTypes);
     }
     if matches!(holder, Node::TSUnionType | Node::TSIntersectionType) {
-        return Some(Field::Types);
+        return FieldAssignment::Uniform(Field::Types);
     }
     if matches!(holder, Node::VariableDeclaration) {
-        return Some(Field::Declarations);
+        return FieldAssignment::Uniform(Field::Declarations);
     }
     if matches!(holder, Node::ExportDefaultDeclaration) {
-        return Some(Field::Declaration);
+        return FieldAssignment::Uniform(Field::Declaration);
     }
     if matches!(
         holder,
@@ -67,7 +69,7 @@ const fn uniform_role(holder: Node) -> Option<Field> {
             | Node::TSInterfaceHeritage
             | Node::TSInstantiationExpression
     ) {
-        return Some(Field::Expression);
+        return FieldAssignment::Uniform(Field::Expression);
     }
     if matches!(
         holder,
@@ -81,60 +83,60 @@ const fn uniform_role(holder: Node) -> Option<Field> {
             | Node::YieldExpression
             | Node::JSXSpreadAttribute
     ) {
-        return Some(Field::Argument);
+        return FieldAssignment::Uniform(Field::Argument);
     }
     uniform_single_role(holder)
 }
 
 /// Additional single-property holders (split from `uniform_role` for readability).
-const fn uniform_single_role(holder: Node) -> Option<Field> {
+const fn uniform_single_role(holder: Node) -> FieldAssignment {
     if matches!(holder, Node::BreakStatement | Node::ContinueStatement) {
-        return Some(Field::Label);
+        return FieldAssignment::Uniform(Field::Label);
     }
     if matches!(holder, Node::TSArrayType) {
-        return Some(Field::ElementType);
+        return FieldAssignment::Uniform(Field::ElementType);
     }
     if matches!(
         holder,
         Node::TSOptionalType | Node::TSRestType | Node::TSTypeOperator | Node::TSTypeAnnotation
     ) {
-        return Some(Field::TypeAnnotation);
+        return FieldAssignment::Uniform(Field::TypeAnnotation);
     }
     if matches!(holder, Node::TSLiteralType) {
-        return Some(Field::Literal);
+        return FieldAssignment::Uniform(Field::Literal);
     }
     if matches!(holder, Node::TSInferType) {
-        return Some(Field::TypeParameter);
+        return FieldAssignment::Uniform(Field::TypeParameter);
     }
     if matches!(holder, Node::TSNamespaceExportDeclaration) {
-        return Some(Field::Id);
+        return FieldAssignment::Uniform(Field::Id);
     }
     if matches!(holder, Node::TSParameterProperty) {
-        return Some(Field::Parameter);
+        return FieldAssignment::Uniform(Field::Parameter);
     }
     if matches!(holder, Node::TSTypeReference) {
-        return Some(Field::TypeName);
+        return FieldAssignment::Uniform(Field::TypeName);
     }
     if matches!(holder, Node::TSTypeQuery) {
-        return Some(Field::ExprName);
+        return FieldAssignment::Uniform(Field::ExprName);
     }
     if matches!(holder, Node::JSXClosingElement) {
-        return Some(Field::Name);
+        return FieldAssignment::Uniform(Field::Name);
     }
     if matches!(
         holder,
         Node::ImportDefaultSpecifier | Node::ImportNamespaceSpecifier
     ) {
-        return Some(Field::Local);
+        return FieldAssignment::Uniform(Field::Local);
     }
     if matches!(holder, Node::TSIndexSignature) {
-        return Some(Field::Parameters);
+        return FieldAssignment::Uniform(Field::Parameters);
     }
     if matches!(holder, Node::TSPropertySignature) {
-        return Some(Field::Key);
+        return FieldAssignment::Uniform(Field::Key);
     }
     if matches!(holder, Node::TSTypePredicate) {
-        return Some(Field::ParameterName);
+        return FieldAssignment::Uniform(Field::ParameterName);
     }
     if matches!(
         holder,
@@ -145,13 +147,13 @@ const fn uniform_single_role(holder: Node) -> Option<Field> {
             | Node::TSTypeParameterDeclaration
             | Node::TSTypeParameterInstantiation
     ) {
-        return Some(Field::Params);
+        return FieldAssignment::Uniform(Field::Params);
     }
-    None
+    FieldAssignment::Contextual
 }
 
 /// Holders whose child roles depend strictly on placed sibling ordinal.
-const fn positional_roles(holder: Node) -> Option<&'static [Field]> {
+const fn positional_roles(holder: Node) -> &'static [Field] {
     if matches!(
         holder,
         Node::AssignmentExpression
@@ -160,31 +162,31 @@ const fn positional_roles(holder: Node) -> Option<&'static [Field]> {
             | Node::AssignmentPattern
             | Node::TSQualifiedName
     ) {
-        return Some(&[Field::Left, Field::Right]);
+        return &[Field::Left, Field::Right];
     }
     if matches!(holder, Node::ConditionalExpression | Node::IfStatement) {
-        return Some(&[Field::Test, Field::Consequent, Field::Alternate]);
+        return &[Field::Test, Field::Consequent, Field::Alternate];
     }
     if matches!(holder, Node::MemberExpression | Node::JSXMemberExpression) {
-        return Some(&[Field::Object, Field::Property]);
+        return &[Field::Object, Field::Property];
     }
     if matches!(holder, Node::WhileStatement) {
-        return Some(&[Field::Test, Field::Body]);
+        return &[Field::Test, Field::Body];
     }
     if matches!(holder, Node::DoWhileStatement) {
-        return Some(&[Field::Body, Field::Test]);
+        return &[Field::Body, Field::Test];
     }
     if matches!(holder, Node::WithStatement) {
-        return Some(&[Field::Object, Field::Body]);
+        return &[Field::Object, Field::Body];
     }
     if matches!(holder, Node::LabeledStatement) {
-        return Some(&[Field::Label, Field::Body]);
+        return &[Field::Label, Field::Body];
     }
     if matches!(holder, Node::ForInStatement | Node::ForOfStatement) {
-        return Some(&[Field::Left, Field::Right, Field::Body]);
+        return &[Field::Left, Field::Right, Field::Body];
     }
     if matches!(holder, Node::ImportSpecifier) {
-        return Some(&[Field::Imported, Field::Local]);
+        return &[Field::Imported, Field::Local];
     }
     if matches!(
         holder,
@@ -194,64 +196,64 @@ const fn positional_roles(holder: Node) -> Option<&'static [Field]> {
             | Node::TSAbstractPropertyDefinition
             | Node::TSAbstractAccessorProperty
     ) {
-        return Some(&[Field::Key, Field::Value]);
+        return &[Field::Key, Field::Value];
     }
     positional_type_and_call_roles(holder)
 }
 
 /// Additional ordinal-based holders (declarations, types, calls, JSX).
-const fn positional_type_and_call_roles(holder: Node) -> Option<&'static [Field]> {
+const fn positional_type_and_call_roles(holder: Node) -> &'static [Field] {
     if matches!(holder, Node::JSXAttribute) {
-        return Some(&[Field::Name, Field::Value]);
+        return &[Field::Name, Field::Value];
     }
     if matches!(holder, Node::JSXNamespacedName) {
-        return Some(&[Field::Namespace, Field::Name]);
+        return &[Field::Namespace, Field::Name];
     }
     if matches!(holder, Node::ImportExpression) {
-        return Some(&[Field::Source, Field::Options]);
+        return &[Field::Source, Field::Options];
     }
     if matches!(holder, Node::VariableDeclarator) {
-        return Some(&[Field::Id, Field::Init]);
+        return &[Field::Id, Field::Init];
     }
     if matches!(holder, Node::TSEnumMember) {
-        return Some(&[Field::Id, Field::Initializer]);
+        return &[Field::Id, Field::Initializer];
     }
     if matches!(holder, Node::TSImportEqualsDeclaration) {
-        return Some(&[Field::Id, Field::ModuleReference]);
+        return &[Field::Id, Field::ModuleReference];
     }
     if matches!(holder, Node::TSIndexedAccessType) {
-        return Some(&[Field::ObjectType, Field::IndexType]);
+        return &[Field::ObjectType, Field::IndexType];
     }
     if matches!(holder, Node::TSNamedTupleMember) {
-        return Some(&[Field::Label, Field::ElementType]);
+        return &[Field::Label, Field::ElementType];
     }
     if matches!(holder, Node::TSConditionalType) {
-        return Some(&[
+        return &[
             Field::CheckType,
             Field::ExtendsType,
             Field::TrueType,
             Field::FalseType,
-        ]);
+        ];
     }
     if matches!(holder, Node::TSAsExpression | Node::TSSatisfiesExpression) {
-        return Some(&[Field::Expression, Field::TypeAnnotation]);
+        return &[Field::Expression, Field::TypeAnnotation];
     }
     if matches!(holder, Node::TSTypeAssertion) {
-        return Some(&[Field::TypeAnnotation, Field::Expression]);
+        return &[Field::TypeAnnotation, Field::Expression];
     }
     if matches!(holder, Node::TSTypeAliasDeclaration) {
-        return Some(&[Field::Id, Field::TypeAnnotation]);
+        return &[Field::Id, Field::TypeAnnotation];
     }
     if matches!(holder, Node::TaggedTemplateExpression) {
-        return Some(&[Field::Tag, Field::Quasi]);
+        return &[Field::Tag, Field::Quasi];
     }
     if matches!(holder, Node::JSXOpeningElement) {
-        return Some(&[Field::Name, Field::Attributes]);
+        return &[Field::Name, Field::Attributes];
     }
     if matches!(holder, Node::MetaProperty) {
-        return Some(&[Field::Meta, Field::Property]);
+        return &[Field::Meta, Field::Property];
     }
-    None
+    &[]
 }
 
 impl<I, P> FieldHoldingService<I, P>
@@ -302,34 +304,34 @@ where
         at: ChildIndex,
         holder: Node,
         child: Kind,
-    ) -> Option<Field> {
+    ) -> FieldAssignment {
         let placing = &self.placing;
         if matches!(holder, Node::TemplateLiteral) {
-            return Some(placing.by_kind(
+            return FieldAssignment::Uniform(placing.by_kind(
                 child,
                 &[placing.kinded(Node::TemplateElement, Field::Quasis)],
                 Field::Expressions,
             ));
         }
         if matches!(holder, Node::TSTemplateLiteralType) {
-            return Some(placing.by_kind(
+            return FieldAssignment::Uniform(placing.by_kind(
                 child,
                 &[placing.kinded(Node::TemplateElement, Field::Quasis)],
                 Field::Types,
             ));
         }
         if matches!(holder, Node::SwitchStatement) {
-            return Some(placing.by_kind(
+            return FieldAssignment::Uniform(placing.by_kind(
                 child,
                 &[placing.kinded(Node::SwitchCase, Field::Cases)],
                 Field::Discriminant,
             ));
         }
         if matches!(holder, Node::SwitchCase) {
-            return Some(placing.by_clause(family, at, Field::Test));
+            return FieldAssignment::Uniform(placing.by_clause(family, at, Field::Test));
         }
         if matches!(holder, Node::ImportDeclaration) {
-            return Some(placing.by_kind(
+            return FieldAssignment::Uniform(placing.by_kind(
                 child,
                 &[
                     placing.kinded(Node::ImportSpecifier, Field::Specifiers),
@@ -341,7 +343,7 @@ where
             ));
         }
         if matches!(holder, Node::ExportNamedDeclaration) {
-            return Some(placing.by_kind(
+            return FieldAssignment::Uniform(placing.by_kind(
                 child,
                 &[
                     placing.kinded(Node::ExportSpecifier, Field::Specifiers),
@@ -351,7 +353,7 @@ where
             ));
         }
         if matches!(holder, Node::ExportAllDeclaration) {
-            return Some(placing.by_kind(
+            return FieldAssignment::Uniform(placing.by_kind(
                 child,
                 &[placing.kinded(Node::ImportAttribute, Field::Attributes)],
                 placing.by_clause(family, at, Field::Exported),
@@ -367,55 +369,55 @@ where
         at: ChildIndex,
         holder: Node,
         child: Kind,
-    ) -> Option<Field> {
+    ) -> FieldAssignment {
         let placing = &self.placing;
         if matches!(holder, Node::ExportSpecifier) {
-            return Some(self.export_specifier(family, at));
+            return FieldAssignment::Uniform(self.export_specifier(family, at));
         }
         if matches!(holder, Node::Property) {
-            return Some(self.property(family, at, child));
+            return FieldAssignment::Uniform(self.property(family, at, child));
         }
         if matches!(
             holder,
             Node::MethodDefinition | Node::TSAbstractMethodDefinition
         ) {
-            return Some(match placing.place(family, at).lastness {
+            return FieldAssignment::Uniform(match placing.place(family, at).lastness {
                 Lastness::Last => Field::Value,
                 Lastness::NotLast => Field::Key,
             });
         }
         if matches!(holder, Node::TSModuleDeclaration) {
-            return Some(placing.by_kind(
+            return FieldAssignment::Uniform(placing.by_kind(
                 child,
                 &[placing.kinded(Node::TSModuleBlock, Field::Body)],
                 Field::Id,
             ));
         }
         if matches!(holder, Node::TSEnumDeclaration) {
-            return Some(placing.by_kind(
+            return FieldAssignment::Uniform(placing.by_kind(
                 child,
                 &[placing.kinded(Node::TSEnumBody, Field::Body)],
                 Field::Id,
             ));
         }
         if matches!(holder, Node::CatchClause) {
-            return Some(placing.by_kind(
+            return FieldAssignment::Uniform(placing.by_kind(
                 child,
                 &[placing.kinded(Node::BlockStatement, Field::Body)],
                 Field::Param,
             ));
         }
         if matches!(holder, Node::TryStatement) {
-            return Some(placing.by_kind(
+            return FieldAssignment::Uniform(placing.by_kind(
                 child,
                 &[placing.kinded(Node::CatchClause, Field::Handler)],
                 placing.placed_nth(family, at, &[Field::Block, Field::Finalizer]),
             ));
         }
         if matches!(holder, Node::ForStatement) {
-            return Some(placing.by_clause(family, at, Field::Init));
+            return FieldAssignment::Uniform(placing.by_clause(family, at, Field::Init));
         }
-        None
+        FieldAssignment::Contextual
     }
 
     /// Holders whose child roles depend on function/class/type/JSX clauses and child kinds.
@@ -519,10 +521,11 @@ where
     type Instruments = I;
 
     fn positional(&self, holder: Node, at: Ordinal) -> Field {
-        if let Some(role) = uniform_role(holder) {
+        if let FieldAssignment::Uniform(role) = uniform_role(holder) {
             return role;
         }
-        if let Some(roles) = positional_roles(holder) {
+        let roles = positional_roles(holder);
+        if !roles.is_empty() {
             return self.placing.nth(roles, at);
         }
         Field::None
@@ -539,13 +542,14 @@ where
         field
     }
     fn held(&self, family: &ChildFamily<'_>, at: ChildIndex, holder: Node, child: Kind) -> Field {
-        if let Some(role) = uniform_role(holder) {
+        if let FieldAssignment::Uniform(role) = uniform_role(holder) {
             return role;
         }
-        if let Some(roles) = positional_roles(holder) {
+        let roles = positional_roles(holder);
+        if !roles.is_empty() {
             return self.placing.placed_nth(family, at, roles);
         }
-        if let Some(role) = self.held_structured(family, at, holder, child) {
+        if let FieldAssignment::Uniform(role) = self.held_structured(family, at, holder, child) {
             return role;
         }
         if matches!(holder, Node::TSTypeParameter) {

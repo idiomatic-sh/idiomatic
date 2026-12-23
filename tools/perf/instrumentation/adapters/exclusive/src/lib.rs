@@ -13,8 +13,9 @@ use std::time::Instant;
 use thread_local::ThreadLocal;
 
 /// Disjoint stage names in report order.
-pub const STAGES: [&str; 10] = [
+pub const STAGES: [&str; 11] = [
     "parse_ms",
+    "stream_ms",
     "projection_ms",
     "screen_ms",
     "semantic_ms",
@@ -29,7 +30,9 @@ pub const STAGES: [&str; 10] = [
 /// Assign each point to one stage, including canonical admission and legacy screening.
 #[must_use]
 pub fn classify_stage(point: &str) -> &'static str {
-    if point.contains("::pack_compile::") {
+    if point.ends_with(".stream") {
+        "stream_ms"
+    } else if point.contains("::pack_compile::") {
         "pack_compile_ms"
     } else if point.contains("::anchor_match::") {
         "anchor_match_ms"
@@ -74,7 +77,12 @@ pub fn classify_stage(point: &str) -> &'static str {
         || (point.contains("::outbound::syntax::") && point.contains(".project."))
     {
         "projection_ms"
-    } else if point.ends_with(".read_flow")
+    } else if point
+        .rsplit_once('.')
+        .is_some_and(|(_, name)| name == "cfg")
+        || point.ends_with(".pattern")
+        || point.ends_with(".comments")
+        || point.ends_with(".read_flow")
         || point.ends_with(".read_patterns")
         || point.ends_with(".module_scope")
         || point.ends_with(".declarations")
@@ -149,6 +157,8 @@ pub struct Snapshot {
     pub rules: BTreeMap<u64, Totals>,
     /// Operator measurements keyed by phase and operator.
     pub operators: BTreeMap<&'static str, Totals>,
+    /// Named measurements by original point and counter, including zero totals.
+    pub counts: BTreeMap<(&'static str, &'static str), u128>,
     /// Every original point.
     pub points: BTreeMap<&'static str, Totals>,
 }
@@ -158,12 +168,24 @@ fn millis(ns: u128) -> String {
 }
 
 impl Snapshot {
+    /// Identify likely inner-loop spans after merging all workers.
+    pub fn hot_points(&self) -> impl Iterator<Item = (&'static str, u64)> + '_ {
+        self.points
+            .iter()
+            .filter(|(_, t)| t.calls > 1_000_000)
+            .map(|(&name, t)| (name, t.calls))
+    }
+
     /// Write one corpus as tab-separated rows, optionally starting a new report.
     ///
     /// # Errors
     /// Returns write errors or invalid TSV fields.
     pub fn write_tsv(&self, mut out: impl Write, corpus: &str, header: bool) -> io::Result<()> {
-        if corpus.contains(['\t', '\r', '\n'])
+        if self
+            .counts
+            .keys()
+            .any(|(_, name)| name.contains(['\t', '\r', '\n']))
+            || corpus.contains(['\t', '\r', '\n'])
             || self
                 .points
                 .keys()
@@ -177,13 +199,13 @@ impl Snapshot {
         if header {
             writeln!(
                 out,
-                "corpus\tcategory\tname\tself_wall_ms\tself_cpu_ms\tcalls\trows_out"
+                "corpus\tcategory\tname\tself_wall_ms\tself_cpu_ms\tcalls\trows_out\tcount_name\tcount_total"
             )?;
         }
         let mut row = |category: &str, name: &str, t: &Totals| {
             writeln!(
                 out,
-                "{corpus}\t{category}\t{name}\t{}\t{}\t{}\t{}",
+                "{corpus}\t{category}\t{name}\t{}\t{}\t{}\t{}\t\t",
                 millis(t.self_wall_ns),
                 millis(t.self_cpu_ns),
                 t.calls,
@@ -202,6 +224,9 @@ impl Snapshot {
         for (name, t) in &self.points {
             row("point", name, t)?;
         }
+        for ((point, name), total) in &self.counts {
+            writeln!(out, "{corpus}\tcount\t{point}\t0\t0\t0\t0\t{name}\t{total}")?;
+        }
         Ok(())
     }
 }
@@ -216,6 +241,7 @@ struct Frame {
 
 #[derive(Default)]
 struct ThreadStats {
+    counts: HashMap<(&'static str, &'static str), u128>,
     points: HashMap<&'static str, Totals>,
     rules: HashMap<u64, Totals>,
 }
@@ -240,7 +266,10 @@ impl Local {
         };
         let mut ordinal = None;
         for count in counts {
-            match <&str>::from(count.name) {
+            let name = <&str>::from(count.name);
+            *self.pending.counts.entry((point, name)).or_default() +=
+                u128::from(u64::from(count.value));
+            match name {
                 "rows_out" => {
                     span.rows_out += u128::from(u64::from(count.value));
                     // A program reports its final output after publication. Its
@@ -274,6 +303,9 @@ impl Local {
                 .published
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (key, total) in self.pending.counts.drain() {
+                *shared.counts.entry(key).or_default() += total;
+            }
             for (name, total) in self.pending.points.drain() {
                 shared.points.entry(name).or_default().add(total);
             }
@@ -367,6 +399,7 @@ impl ExclusiveProfiler {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             stats.points.clear();
+            stats.counts.clear();
             stats.rules.clear();
         }
         Ok(())
@@ -399,6 +432,9 @@ impl ExclusiveProfiler {
             let stats = thread
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (&key, &amount) in &stats.counts {
+                *report.counts.entry(key).or_default() += amount;
+            }
             for (&point, &total) in &stats.points {
                 report.points.entry(point).or_default().add(total);
                 report
@@ -630,6 +666,9 @@ mod tests {
             assert_eq!(classify_stage(&format!("{prefix}{point}")), "projection_ms");
         }
         for point in [
+            "passes::flow.cfg",
+            "passes::context.pattern",
+            "passes::context.comments",
             "passes::flow::FlowOxcReader.project_graph",
             "passes::patterns::PatternsOxcReader.pattern_facts",
         ] {
@@ -698,9 +737,49 @@ mod tests {
     }
 
     #[test]
+    fn named_counts_merge_across_workers_and_warn_only_above_limit() {
+        let profiler = ExclusiveProfiler::default();
+        let point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::stream.stream";
+        std::thread::scope(|scope| {
+            for amount in [2, 3] {
+                let kit = &profiler;
+                scope.spawn(move || {
+                    kit.leave(
+                        kit.enter(point.into()),
+                        &[
+                            MeasurementCount {
+                                name: "tokens_delivered".into(),
+                                value: amount.into(),
+                            },
+                            MeasurementCount {
+                                name: "subtrees_skipped".into(),
+                                value: 0.into(),
+                            },
+                        ],
+                    );
+                });
+            }
+        });
+        let mut report = profiler.snapshot().unwrap();
+        assert_eq!(report.stages["stream_ms"].calls, 2);
+        assert_eq!(report.stages["parse_ms"].calls, 0);
+        assert_eq!(report.counts[&(point, "tokens_delivered")], 5);
+        let mut tsv = Vec::new();
+        report.write_tsv(&mut tsv, "test", true).unwrap();
+        let text = String::from_utf8(tsv).unwrap();
+        assert!(text.contains("\ttokens_delivered\t5\n"));
+        assert!(text.contains("\tsubtrees_skipped\t0\n"));
+        report.points.get_mut(point).unwrap().calls = 1_000_000;
+        assert_eq!(report.hot_points().count(), 0);
+        report.points.get_mut(point).unwrap().calls += 1;
+        assert_eq!(report.hot_points().next(), Some((point, 1_000_001)));
+    }
+
+    #[test]
     fn stages_partition_both_engine_vocabularies() {
         for (point, stage) in [
             "rust.walk.syntax",
+            "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter.stream",
             "tree.write.present",
             "screen.checks.exact",
             "python.walk.model",

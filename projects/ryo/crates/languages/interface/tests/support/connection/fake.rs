@@ -11,6 +11,7 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::facts::interface::FactsServicePort;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::fillers::types::SyntaxRendering;
 use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
@@ -178,16 +179,17 @@ ryo_language::fills! {
 
 impl<I: Instruments, D: Dictionaries> SyntaxRenderer<ConnWalk<I, D>> for ConnWalk<I, D> {
     type Callback = SyntaxWriter<Self>;
-    const RENDER: Option<SyntaxWriter<Self>> = Some(|worker, _file, request, words| {
-        if u32::from(request.node).is_multiple_of(2_u32) {
-            let text = worker
-                .1
-                .intern(words, TextBytes::from(&b"rendered-expr"[..]));
-            Ok(RenderOutcome::Rendered(text))
-        } else {
-            Ok(RenderOutcome::Unsupported(RenderReason::from(1_u8)))
-        }
-    });
+    const RENDER: SyntaxRendering<SyntaxWriter<Self>> =
+        SyntaxRendering::Supported(|worker, _file, request, words| {
+            if u32::from(request.node).is_multiple_of(2_u32) {
+                let text = worker
+                    .1
+                    .intern(words, TextBytes::from(&b"rendered-expr"[..]));
+                Ok(RenderOutcome::Rendered(text))
+            } else {
+                Ok(RenderOutcome::Unsupported(RenderReason::from(1_u8)))
+            }
+        });
 }
 
 /// Scoped fixture binding for one provider, writer, scratch buffer and visitor.

@@ -18,6 +18,7 @@ use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServic
 use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest, FileFacts};
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
+use ryo_language::walk::concepts::syntax_visit::schema::SyntaxDemand;
 use ryo_language::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode, VisitDecision};
 
 use ryo_language::ElementForm;
@@ -528,8 +529,8 @@ impl SyntaxVisitServicePort for GrammarTrace {
             CommentDemand::Dormant
         })
     }
-    fn wants_children(&self, _kind: KindBits) -> bool {
-        false
+    fn wants_children(&self, _kind: KindBits) -> SyntaxDemand {
+        SyntaxDemand::Skip
     }
     fn token_kinds(&self) -> ChildKinds {
         ChildKinds(u64::MAX)
@@ -551,11 +552,11 @@ impl SyntaxVisitServicePort for GrammarTrace {
             VisitDecision::Enter
         }
     }
-    fn wants_fields(&self, _parent: KindBits) -> bool {
-        true
+    fn wants_fields(&self, _parent: KindBits) -> SyntaxDemand {
+        SyntaxDemand::Resolve
     }
-    fn wants_tag(&self, _kind: KindBits) -> bool {
-        true
+    fn wants_tag(&self, _kind: KindBits) -> SyntaxDemand {
+        SyntaxDemand::Resolve
     }
     fn token_demand(&self, _kind: KindBits, _: u32, _: u32) -> TokenDemand {
         TokenDemand::WithTokens

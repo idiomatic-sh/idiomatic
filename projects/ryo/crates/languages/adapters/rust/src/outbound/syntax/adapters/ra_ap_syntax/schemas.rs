@@ -1,5 +1,6 @@
 //! Convert Rust grammar kinds and preserve original byte offsets during recovery.
 use super::constants::CRLF;
+use super::types::{NumericForm, PropertyFailure};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::numeric_literals::constants::{BASES, F32_SUFFIX, F64_SUFFIX};
@@ -396,14 +397,25 @@ impl<'a> From<LiteralSchema<'a>> for DecodedLiteral<'a> {
 }
 
 /// Borrow plain literal contents or normalize into the worker's reusable buffer.
-fn unescaped<'a>(written: &'a str, buffer: &'a mut LiteralBuffer) -> Option<&'a str> {
+fn unescaped<'a>(
+    written: &'a str,
+    buffer: &'a mut LiteralBuffer,
+) -> Result<&'a str, PropertyFailure> {
     let value = &mut buffer.0;
     value.clear();
     if let Some(raw) = written.strip_prefix('r') {
         let hashes = raw.len() - raw.trim_start_matches('#').len();
-        let mut inner = raw.get(hashes + 1..raw.len().checked_sub(hashes + 1)?)?;
+        let mut inner = raw
+            .get(
+                hashes + 1
+                    ..raw
+                        .len()
+                        .checked_sub(hashes + 1)
+                        .ok_or(PropertyFailure::Syntax)?,
+            )
+            .ok_or(PropertyFailure::Syntax)?;
         if !inner.contains(CRLF) {
-            return Some(inner);
+            return Ok(inner);
         }
         while let Some((line, rest)) = inner.split_once(CRLF) {
             value.push_str(line);
@@ -411,19 +423,22 @@ fn unescaped<'a>(written: &'a str, buffer: &'a mut LiteralBuffer) -> Option<&'a 
             inner = rest;
         }
         value.push_str(inner);
-        return Some(value);
+        return Ok(value);
     }
-    let inner = written.strip_prefix('"')?.strip_suffix('"')?;
+    let inner = written
+        .strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+        .ok_or(PropertyFailure::Syntax)?;
     if !inner.contains(['\\', '\r']) {
-        return Some(inner);
+        return Ok(inner);
     }
-    let mut valid = Some(());
+    let mut valid = Ok(());
     rustc_literal_escaper::unescape_str(inner, |_, character| match character {
         Ok(ch) => value.push(ch),
-        Err(_) => valid = None,
+        Err(_) => valid = Err(PropertyFailure::Syntax),
     });
     valid?;
-    Some(value)
+    Ok(value)
 }
 
 #[cfg(test)]
@@ -436,41 +451,44 @@ type Spelling = str;
 pub(super) fn expression_property(
     input: LexemeText<'_>,
     property: SyntaxProperty,
-) -> Option<SyntaxValue> {
+) -> Result<SyntaxValue, PropertyFailure> {
     let text = input.0;
     let flag = |value| SyntaxValue::Number(if value { 1_i64.into() } else { 0_i64.into() });
     let parsed = Expr::parse(text, Edition::CURRENT);
     if !parsed.errors().is_empty() {
-        return None;
+        return Err(PropertyFailure::Syntax);
     }
-    let expr = Expr::cast(parsed.syntax_node())?;
+    let expr = Expr::cast(parsed.syntax_node()).ok_or(PropertyFailure::Syntax)?;
     if matches!(
         property,
         SyntaxProperty::RangeStart | SyntaxProperty::RangeEnd | SyntaxProperty::NumericValue
     ) {
         let mut operand = expr;
         while let Expr::ParenExpr(group) = operand {
-            operand = group.expr()?;
+            operand = group.expr().ok_or(PropertyFailure::Syntax)?;
         }
         let value = if let Expr::RangeExpr(range) = operand {
             if property == SyntaxProperty::RangeStart {
-                integer(range.start()?)?
+                integer(range.start().ok_or(PropertyFailure::Syntax)?)?
             } else if property == SyntaxProperty::RangeEnd {
-                integer(range.end()?)?
-                    .checked_sub(i64::from(range.op_kind()? == RangeOp::Exclusive))?
+                integer(range.end().ok_or(PropertyFailure::Syntax)?)?
+                    .checked_sub(i64::from(
+                        range.op_kind().ok_or(PropertyFailure::Syntax)? == RangeOp::Exclusive,
+                    ))
+                    .ok_or(PropertyFailure::Number)?
             } else {
-                return None;
+                return Err(PropertyFailure::Inapplicable);
             }
         } else {
             integer(operand)?
         };
-        return Some(SyntaxValue::Number(value.into()));
+        return Ok(SyntaxValue::Number(value.into()));
     }
     if property == SyntaxProperty::NumericOrder {
         return numeric_order(expr);
     }
     if property == SyntaxProperty::ExpressionPure {
-        return Some(flag(!expr.syntax().descendants().any(|node| {
+        return Ok(flag(!expr.syntax().descendants().any(|node| {
             matches!(
                 node.kind(),
                 SyntaxKind::CALL_EXPR
@@ -501,7 +519,7 @@ pub(super) fn expression_property(
         })));
     }
     let Expr::Literal(literal) = expr else {
-        return None;
+        return Err(PropertyFailure::Inapplicable);
     };
     literal_property(text, property, &literal.kind())
 }
@@ -511,47 +529,57 @@ fn literal_property(
     text: &Spelling,
     property: SyntaxProperty,
     kind: &LiteralKind,
-) -> Option<SyntaxValue> {
+) -> Result<SyntaxValue, PropertyFailure> {
     let flag = |value| SyntaxValue::Number(if value { 1_i64.into() } else { 0_i64.into() });
     let (radix, digits, suffix, float) = match kind {
         LiteralKind::String(string) => {
             if property == SyntaxProperty::StringRaw {
-                return Some(flag(text.starts_with('r')));
+                return Ok(flag(text.starts_with('r')));
             }
             if property == SyntaxProperty::StringEscaped {
-                return Some(flag(!text.starts_with('r') && text.contains('\\')));
+                return Ok(flag(!text.starts_with('r') && text.contains('\\')));
             }
             if property != SyntaxProperty::StringDecoded {
-                return None;
+                return Err(PropertyFailure::Inapplicable);
             }
             let Ok(decoded) = string.value() else {
-                return None;
+                return Err(PropertyFailure::Inapplicable);
             };
-            return Some(SyntaxValue::Text(decoded.into_owned()));
+            return Ok(SyntaxValue::Text(decoded.into_owned()));
         }
         LiteralKind::IntNumber(number) => {
             let (prefix, digits, suffix) = number.split_into_parts();
             let radix = if prefix.is_empty() {
                 10_i64
             } else {
-                i64::from(BASES.iter().find(|(base, _)| *base == prefix)?.1)
+                i64::from(
+                    BASES
+                        .iter()
+                        .find(|(base, _)| *base == prefix)
+                        .ok_or(PropertyFailure::Syntax)?
+                        .1,
+                )
             };
             (
                 radix,
                 digits,
                 suffix,
-                matches!(suffix, F32_SUFFIX | F64_SUFFIX),
+                if matches!(suffix, F32_SUFFIX | F64_SUFFIX) {
+                    NumericForm::Float
+                } else {
+                    NumericForm::Integer
+                },
             )
         }
         LiteralKind::FloatNumber(number) => {
             let (digits, suffix) = number.split_into_parts();
-            (10, digits, suffix, true)
+            (10, digits, suffix, NumericForm::Float)
         }
         LiteralKind::ByteString(_)
         | LiteralKind::CString(_)
         | LiteralKind::Char(_)
         | LiteralKind::Byte(_)
-        | LiteralKind::Bool(_) => return None,
+        | LiteralKind::Bool(_) => return Err(PropertyFailure::Inapplicable),
     };
     number_parts(radix, digits, suffix, float, property)
 }
@@ -561,9 +589,9 @@ fn number_parts(
     radix: Signed,
     digits: &Spelling,
     suffix: &Spelling,
-    float: Floating,
+    float: NumericForm,
     property: SyntaxProperty,
-) -> Option<SyntaxValue> {
+) -> Result<SyntaxValue, PropertyFailure> {
     let flag = |value| SyntaxValue::Number(if value { 1_i64.into() } else { 0_i64.into() });
     let core = if suffix.is_empty() {
         digits
@@ -571,7 +599,9 @@ fn number_parts(
         digits.trim_end_matches('_')
     };
     let mantissa = if radix == 10 {
-        core.split(['e', 'E']).next()?
+        core.split(['e', 'E'])
+            .next()
+            .ok_or(PropertyFailure::Syntax)?
     } else {
         core
     };
@@ -580,11 +610,11 @@ fn number_parts(
         .unwrap_or((mantissa, Default::default()));
     let length = |part: &Spelling| {
         let Ok(size) = i64::try_from(part.bytes().filter(|digit| *digit != b'_').count()) else {
-            return None;
+            return Err(PropertyFailure::Inapplicable);
         };
-        Some(SyntaxValue::Number(size.into()))
+        Ok(SyntaxValue::Number(size.into()))
     };
-    Some(match property {
+    Ok(match property {
         SyntaxProperty::NumericIntegerGroup => group_size(integer.rsplit('_'))?,
         SyntaxProperty::NumericFractionGroup => group_size(fraction.split('_'))?,
         SyntaxProperty::NumericIntegerLength => length(integer)?,
@@ -592,10 +622,14 @@ fn number_parts(
         SyntaxProperty::NumericDigits => SyntaxValue::Text(digits.to_owned()),
         SyntaxProperty::NumericSuffix => SyntaxValue::Text(suffix.to_owned()),
         SyntaxProperty::NumericRadix => SyntaxValue::Number(radix.into()),
-        SyntaxProperty::NumericFloat => flag(float),
+        SyntaxProperty::NumericFloat => flag(float == NumericForm::Float),
         SyntaxProperty::NumericWidth => {
-            let Ok(width) = suffix.get(1..)?.parse::<i64>() else {
-                return None;
+            let Ok(width) = suffix
+                .get(1..)
+                .ok_or(PropertyFailure::Syntax)?
+                .parse::<i64>()
+            else {
+                return Err(PropertyFailure::Inapplicable);
             };
             SyntaxValue::Number(width.into())
         }
@@ -633,42 +667,44 @@ fn number_parts(
         | SyntaxProperty::FlowPath
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::PatternClass
-        | SyntaxProperty::DecorationArguments => return None,
+        | SyntaxProperty::DecorationArguments => return Err(PropertyFailure::Inapplicable),
     })
 }
 
 /// A positive group width, zero for an ungrouped component, or minus one
 /// for an irregular sequence. The outermost group may be shorter.
-fn group_size<'a>(mut groups: impl Iterator<Item = &'a Spelling>) -> Option<SyntaxValue> {
-    let width = groups.next()?.len();
+fn group_size<'a>(
+    mut groups: impl Iterator<Item = &'a Spelling>,
+) -> Result<SyntaxValue, PropertyFailure> {
+    let width = groups.next().ok_or(PropertyFailure::Syntax)?.len();
     let mut groups = groups.peekable();
     if groups.peek().is_none() {
-        return Some(SyntaxValue::Number(0_i64.into()));
+        return Ok(SyntaxValue::Number(0_i64.into()));
     }
     while let Some(part) = groups.next() {
         if width == 0 || part.len() > width || (groups.peek().is_some() && part.len() != width) {
-            return Some(SyntaxValue::Number((-1_i64).into()));
+            return Ok(SyntaxValue::Number((-1_i64).into()));
         }
     }
     let Ok(size) = i64::try_from(width) else {
-        return None;
+        return Err(PropertyFailure::Inapplicable);
     };
-    Some(SyntaxValue::Number(size.into()))
+    Ok(SyntaxValue::Number(size.into()))
 }
 
 /// Numeric ordering is lexical within each scalar domain. Flip negative
 /// magnitudes so that a larger magnitude sorts before a smaller one.
-fn numeric_order(mut expr: Expr) -> Option<SyntaxValue> {
+fn numeric_order(mut expr: Expr) -> Result<SyntaxValue, PropertyFailure> {
     let mut negative = false;
     loop {
         if let Expr::ParenExpr(group) = expr {
-            expr = group.expr()?;
+            expr = group.expr().ok_or(PropertyFailure::Syntax)?;
         } else if let Expr::PrefixExpr(prefix) = expr {
             if prefix.op_kind() != Some(UnaryOp::Neg) {
-                return None;
+                return Err(PropertyFailure::Inapplicable);
             }
             negative = !negative;
-            expr = prefix.expr()?;
+            expr = prefix.expr().ok_or(PropertyFailure::Syntax)?;
         } else if let Expr::Literal(literal) = expr {
             let key = |domain, magnitude: u128| {
                 let (sign, bits) = if negative && magnitude > 0 {
@@ -678,25 +714,25 @@ fn numeric_order(mut expr: Expr) -> Option<SyntaxValue> {
                 };
                 format!("{domain}{sign}{bits:032x}")
             };
-            let float = |text: &Spelling, suffix: Option<&Spelling>| {
+            let float = |text: &Spelling, suffix| {
                 let order = |precision| {
                     let value = match precision {
                         Some(F32_SUFFIX) => text.parse::<f32>().map(f64::from),
                         None | Some(F64_SUFFIX) => text.parse::<f64>(),
-                        Some(_) => return None,
+                        Some(_) => return Err(PropertyFailure::Inapplicable),
                     };
                     let Ok(value) = value else {
-                        return None;
+                        return Err(PropertyFailure::Inapplicable);
                     };
-                    Some(key('f', u128::from(value.to_bits())))
+                    Ok(key('f', u128::from(value.to_bits())))
                 };
-                Some(SyntaxValue::FloatOrder {
+                Ok(SyntaxValue::FloatOrder {
                     key: order(suffix)?,
                     precision: match suffix {
                         None => FloatPrecision::Inferred(order(Some(F32_SUFFIX))?),
                         Some(F32_SUFFIX) => FloatPrecision::Single,
                         Some(F64_SUFFIX) => FloatPrecision::Double,
-                        Some(_) => return None,
+                        Some(_) => return Err(PropertyFailure::Inapplicable),
                     },
                 })
             };
@@ -709,52 +745,48 @@ fn numeric_order(mut expr: Expr) -> Option<SyntaxValue> {
                 LiteralKind::FloatNumber(n) => float(&n.value_string(), n.suffix()),
                 LiteralKind::IntNumber(n) => {
                     let Ok(value) = n.value() else {
-                        return None;
+                        return Err(PropertyFailure::Inapplicable);
                     };
-                    Some(SyntaxValue::Text(key('i', value)))
+                    Ok(SyntaxValue::Text(key('i', value)))
                 }
                 LiteralKind::Bool(_)
                 | LiteralKind::Byte(_)
                 | LiteralKind::Char(_)
                 | LiteralKind::ByteString(_)
                 | LiteralKind::CString(_)
-                | LiteralKind::String(_) => None,
+                | LiteralKind::String(_) => Err(PropertyFailure::Inapplicable),
             };
         } else {
-            return None;
+            return Err(PropertyFailure::Inapplicable);
         }
     }
 }
 
 /// Read a signed scalar or endpoint in the query integer domain.
-fn integer(expr: Expr) -> Option<Signed> {
+fn integer(expr: Expr) -> Result<Signed, PropertyFailure> {
     let (literal, negative) = if let Expr::PrefixExpr(prefix) = expr {
-        if prefix.op_kind()? != UnaryOp::Neg {
-            return None;
+        if prefix.op_kind().ok_or(PropertyFailure::Syntax)? != UnaryOp::Neg {
+            return Err(PropertyFailure::Inapplicable);
         }
-        (prefix.expr()?, true)
+        (prefix.expr().ok_or(PropertyFailure::Syntax)?, true)
     } else {
         (expr, false)
     };
     let Expr::Literal(value) = literal else {
-        return None;
+        return Err(PropertyFailure::Inapplicable);
     };
     let LiteralKind::IntNumber(number) = value.kind() else {
-        return None;
+        return Err(PropertyFailure::Inapplicable);
     };
     if matches!(number.suffix(), Some(F32_SUFFIX | F64_SUFFIX)) {
-        return None;
+        return Err(PropertyFailure::Inapplicable);
     }
     let Ok(Ok(magnitude)) = number.value().map(i128::try_from) else {
-        return None;
+        return Err(PropertyFailure::Inapplicable);
     };
-    let Ok(integer) = i64::try_from(if negative { -magnitude } else { magnitude }) else {
-        return None;
-    };
-    Some(integer)
+    i64::try_from(if negative { -magnitude } else { magnitude })
+        .map_err(|_error| PropertyFailure::Number)
 }
 
 /// Integral property domain.
 type Signed = i64;
-/// True for a floating-point spelling.
-type Floating = bool;

@@ -1,7 +1,9 @@
 //! Project one live syntax segment and its optional token suffix.
 use super::super::constants::{BOM, ERROR_LEVELS, SILENT_LEVELS, WARN_LEVEL};
 use super::super::schemas;
-use super::super::types::{Event, FieldDemand, GrammarHeader, GrammarParent, Step};
+use super::super::types::{
+    Event, FieldDemand, GrammarHeader, GrammarParent, GrammarSeparator, SegmentHost, Step,
+};
 use super::RustPassesReader;
 use super::arguments;
 use super::arguments::ParseServicePort as _;
@@ -57,8 +59,18 @@ use ryo_language::TokenDemand;
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use std::borrow::Cow;
 
-/// Parse a single numeric token, retaining its optional type suffix.
-fn decoded(written: LexemeText<'_>) -> Option<DecodedNumber<'_>> {
+/// Why a projected literal or expression cannot be materialized.
+#[derive(Debug, Clone, Copy)]
+pub(in super::super) enum LiteralFailure {
+    /// Unknown numeric suffix.
+    Suffix,
+    /// Missing or unrepresentable digits.
+    Digits,
+    /// Incomplete expression parse.
+    Syntax,
+}
+/// Decode one Rust numeric literal.
+fn decoded(written: LexemeText<'_>) -> Result<DecodedNumber<'_>, LiteralFailure> {
     let text = written.0;
     let (suffix, value) = if let Some((rest, radix)) = BASES
         .iter()
@@ -70,7 +82,7 @@ fn decoded(written: LexemeText<'_>) -> Option<DecodedNumber<'_>> {
             .map_or(rest.len(), |(at, _)| at);
         let (digits, suffix) = rest.split_at(end_idx);
         if !suffix.is_empty() && !INTEGER_SUFFIXES.contains(&suffix) {
-            return None;
+            return Err(LiteralFailure::Suffix);
         }
         (
             suffix,
@@ -88,28 +100,32 @@ fn decoded(written: LexemeText<'_>) -> Option<DecodedNumber<'_>> {
         };
         (suffix, value)
     };
-    Some(DecodedNumber {
+    Ok(DecodedNumber {
         value,
         suffix: (!suffix.is_empty()).then_some(NameText::from(suffix)),
     })
 }
 
 /// Decodes integer digits in `radix`, skipping `_`.
-fn integer(digits: LexemeText<'_>, radix: Radix) -> Option<IntegerValue> {
+fn integer(digits: LexemeText<'_>, radix: Radix) -> Result<IntegerValue, LiteralFailure> {
     let mut value: u128 = 0;
     let mut counted = false;
     for character in digits.0.chars().filter(|character| *character != '_') {
-        let digit = character.to_digit(radix.0)?;
+        let digit = character.to_digit(radix.0).ok_or(LiteralFailure::Digits)?;
         value = value
-            .checked_mul(u128::from(radix.0))?
-            .checked_add(u128::from(digit))?;
+            .checked_mul(u128::from(radix.0))
+            .ok_or(LiteralFailure::Digits)?
+            .checked_add(u128::from(digit))
+            .ok_or(LiteralFailure::Digits)?;
         counted = true;
     }
-    counted.then_some(IntegerValue(value))
+    counted
+        .then_some(IntegerValue(value))
+        .ok_or(LiteralFailure::Digits)
 }
 
 /// Decodes decimal floating-point digits with optional `f32`/`f64` suffix into binary64 bits.
-fn float(digits: LexemeText<'_>, suffix: LexemeText<'_>) -> Option<FloatBits> {
+fn float(digits: LexemeText<'_>, suffix: LexemeText<'_>) -> Result<FloatBits, LiteralFailure> {
     let text: Cow<'_, str> = if digits.0.contains('_') {
         Cow::Owned(
             digits
@@ -122,17 +138,15 @@ fn float(digits: LexemeText<'_>, suffix: LexemeText<'_>) -> Option<FloatBits> {
         Cow::Borrowed(digits.0)
     };
     if suffix.0 == F32_SUFFIX {
-        match text.parse::<f32>() {
-            Ok(value) => Some(FloatBits::from(f64::from(value).to_bits())),
-            Err(_) => None,
-        }
+        text.parse::<f32>()
+            .map(|value| FloatBits::from(f64::from(value).to_bits()))
+            .map_err(|_error| LiteralFailure::Digits)
     } else if suffix.0.is_empty() || suffix.0 == F64_SUFFIX {
-        match text.parse::<f64>() {
-            Ok(value) => Some(FloatBits::from(value.to_bits())),
-            Err(_) => None,
-        }
+        text.parse::<f64>()
+            .map(|value| FloatBits::from(value.to_bits()))
+            .map_err(|_error| LiteralFailure::Digits)
     } else {
-        None
+        Err(LiteralFailure::Suffix)
     }
 }
 
@@ -193,7 +207,7 @@ impl<I: Instruments, T: TreeRead, D: Decoded> SourceStreamServicePort
                 Count::from(whole.0.len() - text.len()),
             )
             .events;
-        self.segment(Cow::Owned(root), whole, Offset::from(0), None);
+        self.segment(Cow::Owned(root), whole, Offset::from(0), SegmentHost::File);
         self.instruments.leave(mark, &[]);
     }
 }
@@ -204,7 +218,7 @@ impl<I: Instruments, T: TreeRead, D: Decoded> SegmentServicePort for RustPassesR
         events: Cow<'_, [Event]>,
         whole: LexemeText<'_>,
         base: Offset,
-        host: Option<Position>,
+        host: SegmentHost,
     ) {
         let (Some(root), Some(last)) = (events.first(), events.last()) else {
             return;
@@ -217,8 +231,8 @@ impl<I: Instruments, T: TreeRead, D: Decoded> SegmentServicePort for RustPassesR
         };
         let demand = self.writer.token_demand();
         let first = match host {
-            None => Position::from(0),
-            Some(host) => {
+            SegmentHost::File => Position::from(0),
+            SegmentHost::Macro(host) => {
                 self.writer
                     .embed(
                         host,
@@ -246,9 +260,9 @@ impl<I: Instruments, T: TreeRead, D: Decoded> SegmentServicePort for RustPassesR
                     );
                     if kind == SyntaxKind::MACRO_CALL
                         && let Some(rest) = events.get(index..)
-                        && let Some(call) =
+                        && let Ok(call) =
                             arguments::invocation(rest, at, Offset::from(u32::from(base) + from))
-                        && let Some(name) = arguments::slice(whole, call.name)
+                        && let Ok(name) = arguments::slice(whole, call.name)
                         && !self.opaque.0.contains(&name.0)
                     {
                         self.scratch.pending.push_back(call);
@@ -291,7 +305,7 @@ impl<I: Instruments, T: TreeRead, D: Decoded> SegmentServicePort for RustPassesR
                         && let (Ok(lo), Ok(hi)) =
                             (usize::try_from(from), usize::try_from(relative(end)))
                         && let Some(raw) = text.get(lo..hi)
-                        && let Some(literal) = decoded(LexemeText(raw))
+                        && let Ok(literal) = decoded(LexemeText(raw))
                     {
                         self.number(literal);
                     }
@@ -423,38 +437,49 @@ fn resolve_numbers(numbers: &mut [LiteralKey]) {
 /// Token shape under construction.
 type ExpressionShape = String;
 /// Record one literal, retaining both precisions until its enclosing operand closes.
-fn numeric_key(text: LexemeText<'_>, key: &mut ExpressionShape) -> Option<LiteralKey> {
+fn numeric_key(
+    text: LexemeText<'_>,
+    key: &mut ExpressionShape,
+) -> Result<LiteralKey, LiteralFailure> {
     let number = decoded(text)?;
     let suffix = number.suffix.map(<&str>::from);
     match number.value {
         NumberValue::Integer(value) => {
             key.push_str(&value.0.to_string());
-            Some(LiteralKey::Integer(
+            Ok(LiteralKey::Integer(
                 suffix.map_or_else(Box::default, Box::from),
             ))
         }
         NumberValue::Float(bits) => {
             key.push('#');
             match suffix {
-                Some(F32_SUFFIX) => Some(LiteralKey::Single(bits.into())),
-                Some(F64_SUFFIX) => Some(LiteralKey::Double(bits.into())),
-                None => Some(LiteralKey::Inferred(
+                Some(F32_SUFFIX) => Ok(LiteralKey::Single(bits.into())),
+                Some(F64_SUFFIX) => Ok(LiteralKey::Double(bits.into())),
+                None => Ok(LiteralKey::Inferred(
                     bits.into(),
                     float(text, LexemeText(F32_SUFFIX))?.into(),
                 )),
-                Some(_) => None,
+                Some(_) => Err(LiteralFailure::Suffix),
             }
         }
     }
 }
 
-/// Serialize the grammar's expression events directly. Grouping is transparent,
-/// but call delimiters, token boundaries and nesting remain significant.
-pub(in super::super) fn expression_key(input: LexemeText<'_>) -> Option<SyntaxValue> {
+/// Reject malformed tokens before entering the expression grammar.
+fn expression_tokens(input: LexemeText<'_>) -> Result<LexedStr<'_>, LiteralFailure> {
     let lexed = LexedStr::new(Edition::CURRENT, input.0);
     if lexed.errors().next().is_some() {
-        return None;
+        return Err(LiteralFailure::Syntax);
     }
+    Ok(lexed)
+}
+
+/// Serialize the grammar's expression events directly. Grouping is transparent,
+/// but call delimiters, token boundaries and nesting remain significant.
+pub(in super::super) fn expression_key(
+    input: LexemeText<'_>,
+) -> Result<SyntaxValue, LiteralFailure> {
+    let lexed = expression_tokens(input)?;
     let output = TopEntryPoint::Expr.parse(&lexed.to_input(Edition::CURRENT));
     let mut key = String::with_capacity(input.0.len());
     let mut literals = Vec::new();
@@ -521,7 +546,7 @@ pub(in super::super) fn expression_key(input: LexemeText<'_>) -> Option<SyntaxVa
             }
             if matches!(kind, SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER) && macro_depth == 0
             {
-                if let Some(number) = numeric_key(LexemeText(text), &mut key) {
+                if let Ok(number) = numeric_key(LexemeText(text), &mut key) {
                     literals.push(number);
                 } else {
                     valid = false;
@@ -548,10 +573,12 @@ pub(in super::super) fn expression_key(input: LexemeText<'_>) -> Option<SyntaxVa
             key.push('\0');
         }
     });
-    (complete && valid && stack.is_empty()).then_some(SyntaxValue::Expression(ExpressionKey {
-        shape: key.into_boxed_str(),
-        literals: literals.into_boxed_slice(),
-    }))
+    (complete && valid && stack.is_empty())
+        .then_some(SyntaxValue::Expression(ExpressionKey {
+            shape: key.into_boxed_str(),
+            literals: literals.into_boxed_slice(),
+        }))
+        .ok_or(LiteralFailure::Syntax)
 }
 
 /// Consume one grammar child and retain its contribution to subsequent roles.
@@ -566,13 +593,11 @@ pub(in super::super) fn child_context(parent: &mut GrammarParent, element: Kind)
         } else {
             Closing::NotLast
         },
-        separator: parent.header.boundary.map(|position| {
-            if ordinal < u32::from(position) {
-                Following::Before
-            } else {
-                Following::After
-            }
-        }),
+        separator: match parent.header.boundary {
+            GrammarSeparator::Unseparated => Following::Unseparated,
+            GrammarSeparator::At(position) if ordinal < u32::from(position) => Following::Before,
+            GrammarSeparator::At(_) => Following::After,
+        },
     };
     parent.next = (ordinal + 1).into();
     if element != Kind::Node(Node::Attr) {
@@ -725,23 +750,17 @@ pub(in super::super) fn comments(
     }
     Ok(())
 }
-/// Whether direct children need field resolution.
-type RoleDemand = bool;
 
 /// Start a child list with independent grammar and delivery ordinals.
 pub(in super::super) fn open_parent(
     start: Offset,
     element: Kind,
     header: GrammarHeader,
-    fields: RoleDemand,
+    fields: FieldDemand,
 ) -> GrammarParent {
     GrammarParent {
         start,
-        fields: if fields {
-            FieldDemand::Resolve
-        } else {
-            FieldDemand::Ignore
-        },
+        fields,
         kind: element,
         ordinal: 0_u32.into(),
         significant: 0_u32.into(),

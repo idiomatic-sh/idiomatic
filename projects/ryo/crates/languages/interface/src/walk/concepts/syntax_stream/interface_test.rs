@@ -8,6 +8,7 @@ use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
 use crate::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest, FileFacts};
+use crate::walk::concepts::syntax_visit::schema::{SiblingSignificance, SyntaxDemand};
 
 use crate::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use crate::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode, VisitDecision};
@@ -67,14 +68,14 @@ impl<Sink: SyntaxVisitServicePort> SyntaxSessionServicePort for DocumentSession<
         let end =
             u32::try_from(<&[u8]>::from(source).len()).map_err(|_error| WalkError::Library)?;
         let kind = u16::try_from(self.0.0).expect("fixture kind").into();
-        assert!(!self.1.wants_children(kind));
+        assert_eq!(self.1.wants_children(kind), SyntaxDemand::Skip);
         assert_eq!(self.1.begin_node(kind, ChildKinds(0)), VisitDecision::Enter);
         self.1.enter(SyntaxNode {
             id: 0,
             kind: self.0.0,
             tag: 0,
             ordinal: 0,
-            trivia: false,
+            significance: SiblingSignificance::Significant,
             significant: 0,
             field: 0,
             start: 0,
@@ -95,8 +96,8 @@ impl SyntaxVisitServicePort for Documents {
     fn requests(&mut self, _output: &mut Vec<FactRequest>) -> Result<CommentDemand, WalkError> {
         Ok(CommentDemand::Dormant)
     }
-    fn wants_children(&self, _kind: KindBits) -> bool {
-        false
+    fn wants_children(&self, _kind: KindBits) -> SyntaxDemand {
+        SyntaxDemand::Skip
     }
     fn token_kinds(&self) -> ChildKinds {
         ChildKinds(0)
@@ -114,11 +115,11 @@ impl SyntaxVisitServicePort for Documents {
     fn begin_node(&mut self, _kind: KindBits, _children: ChildKinds) -> VisitDecision {
         VisitDecision::Enter
     }
-    fn wants_fields(&self, _parent: KindBits) -> bool {
-        true
+    fn wants_fields(&self, _parent: KindBits) -> SyntaxDemand {
+        SyntaxDemand::Resolve
     }
-    fn wants_tag(&self, _kind: KindBits) -> bool {
-        true
+    fn wants_tag(&self, _kind: KindBits) -> SyntaxDemand {
+        SyntaxDemand::Resolve
     }
     fn token_demand(&self, _kind: KindBits, _: u32, _: u32) -> TokenDemand {
         TokenDemand::NodesOnly

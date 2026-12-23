@@ -3,6 +3,7 @@ use super::interface::FieldPlacingServicePort;
 use super::types::OperatorChild;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::fields::types::ClauseStart;
 use crate::domain::fields::types::{
     ChildFamily, ChildIndex, Field, FieldStart, KindRole, Lastness, Ordinal, Returning, Setting,
     Sharing, Standing,
@@ -73,7 +74,7 @@ fn subject(service: &impl FieldPlacingServicePort, scenario: Scenario) -> bool {
             let ends = [1_u32, 2, 3, 8, 9, 10].map(Offset::from);
             let family = ChildFamily {
                 holder: Node::BinaryExpression,
-                clauses: [None; 3],
+                clauses: [ClauseStart::Omitted; 3],
                 kinds: &kinds,
                 starts: &starts,
                 ends: &ends,
@@ -113,12 +114,12 @@ fn check(service: &impl FieldPlacingServicePort) {
     let family = ChildFamily {
         holder: Node::BinaryExpression,
         clauses: [
-            Some(FieldStart {
+            ClauseStart::At(FieldStart {
                 start: 2.into(),
                 field: Field::Right,
             }),
-            None,
-            None,
+            ClauseStart::Omitted,
+            ClauseStart::Omitted,
         ],
         kinds: &kinds,
         starts: &[0_u32, 1, 2].map(Offset::from),

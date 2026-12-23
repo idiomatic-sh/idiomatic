@@ -1,4 +1,5 @@
 //! The standard distinctions Oxc stores in discriminants rather than distinct node types.
+use super::NodeMapping;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
@@ -16,7 +17,7 @@ enum Given {
 }
 #[derive(Debug, PartialEq, Eq)]
 enum Seen {
-    Kind(Option<Node>),
+    Kind(NodeMapping),
     Accounted(bool),
 }
 type Input = Given;
@@ -28,19 +29,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("function_declaration_keeps_its_identity"),
         word: Word::Succeeds,
         input: || Given::One("function run() {}"),
-        expect: Expect::Value(Seen::Kind(Some(Node::FunctionDeclaration))),
+        expect: Expect::Value(Seen::Kind(NodeMapping::Emit(Node::FunctionDeclaration))),
     },
     Case {
         name: CaseName("ambient_function_is_not_a_function_body"),
         word: Word::Succeeds,
         input: || Given::One("declare function run(): void;"),
-        expect: Expect::Value(Seen::Kind(Some(Node::TSDeclareFunction))),
+        expect: Expect::Value(Seen::Kind(NodeMapping::Emit(Node::TSDeclareFunction))),
     },
     Case {
         name: CaseName("class_declaration_keeps_its_identity"),
         word: Word::Succeeds,
         input: || Given::One("class Counter {}"),
-        expect: Expect::Value(Seen::Kind(Some(Node::ClassDeclaration))),
+        expect: Expect::Value(Seen::Kind(NodeMapping::Emit(Node::ClassDeclaration))),
     },
     Case {
         name: CaseName("every_kind_of_the_library_is_mapped_or_dropped"),
@@ -95,7 +96,7 @@ fn subject(given: Input) -> Value {
     Seen::Kind(match parsed.program.body.first() {
         Some(Statement::FunctionDeclaration(node)) => super::node_kind(AstKind::Function(node)),
         Some(Statement::ClassDeclaration(node)) => super::node_kind(AstKind::Class(node)),
-        _ => None,
+        _ => NodeMapping::Transparent,
     })
 }
 

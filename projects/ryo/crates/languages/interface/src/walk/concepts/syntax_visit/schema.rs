@@ -19,7 +19,7 @@ pub struct SyntaxNode {
     /// Zero-based sibling position, zero at the root.
     pub ordinal: u32,
     /// Trivia can lead a sibling but cannot be a significant predecessor.
-    pub trivia: bool,
+    pub significance: SiblingSignificance,
     /// Number of non-trivia siblings before this element.
     pub significant: u32,
     /// Original byte offset in the borrowed source.
@@ -35,4 +35,23 @@ pub enum VisitDecision {
     Descend,
     /// Advance the parent position and consume the subtree without callbacks.
     SkipSubtree,
+}
+
+/// Information required from a grammar production.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SyntaxDemand {
+    /// Omit the computation.
+    #[default]
+    Skip,
+    /// Resolve the requested metadata.
+    Resolve,
+}
+
+/// Contribution to the significant sibling sequence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SiblingSignificance {
+    /// Whitespace or comment.
+    Trivia,
+    /// Counts towards sibling positions.
+    Significant,
 }

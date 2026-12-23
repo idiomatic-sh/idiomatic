@@ -1,21 +1,23 @@
 //! Indexed transitions between open scopes.
 use super::interface::TransitionsServicePort;
 use crate::anchor_match::schema::{
-    AnchorEntry, AnchorFrame, AnchorOpening, Enabled, HistoryDecision, LeafEntry, LiveMatch,
-    MatchedSibling, Subscription, Subscriptions, WaitingMatch, WitnessDelivery, Witnesses,
+    AnchorEntry, AnchorFrame, AnchorOpening, DispatchBits, Enabled, HistoryDecision, LeafEntry,
+    LiveMatch, MatchedSibling, ScopePhase, Subscription, SubscriptionPath, Subscriptions,
+    WaitingMatch, WitnessDelivery, WitnessPosition, Witnesses,
 };
+use crate::anchor_match::schema::{GuardVerdict, SubscriptionTarget};
 use crate::pack_compile::schema::{
-    AnchorProgram, Capture, Continuation, ContinuationId, DispatchWord, Edge, ReductionStart,
-    Retention,
+    AnchorProgram, Capture, Continuation, ContinuationId, DispatchWord, Edge, EdgeCounter,
+    Forwarding, ReductionStart, Retention, RouteOwner, SourceFilter,
 };
 use instrumentation::Instruments;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_visit::schema::SiblingSignificance;
+use ryo_language::walk::concepts::syntax_visit::schema::SyntaxDemand;
 use ryo_language::walk::concepts::syntax_visit::schema::SyntaxNode;
 use ryo_plan::pattern_plan::types::{Navigation, Seal};
 /// Active stack position.
 type StackDepth = usize;
-/// Whether this transition is selected.
-type Reachable = bool;
 /// Compiled transition dispatch for one worker.
 pub(super) struct TransitionsService<I> {
     /// Worker measurements.
@@ -31,6 +33,7 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
     #[inline]
     fn deliver(&self, result: WitnessDelivery<'_>) -> Result<(), WalkError> {
         let WitnessDelivery {
+            totals,
             program,
             ancestors,
             descendants,
@@ -53,63 +56,49 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
                 && group != 0
             {
                 let bucket = usize::try_from(group - 1).map_err(|_err| WalkError::Library)?;
-                for &(target, slot, lazy) in
+                for &(target, slot, receiver) in
                     branch.receivers.get(bucket).ok_or(WalkError::Library)?
                 {
                     let code = program.code.get(target.0).ok_or(WalkError::Library)?;
                     let position = parent.position(code.register);
-                    if lazy
+                    if receiver == RouteOwner::Child
                         && relevant.get(target.0 / 64).ok_or(WalkError::Library)?
                             & (1 << (target.0 % 64))
                             == 0
                     {
                         continue;
                     }
-                    if !lazy && position.is_none() {
+                    if receiver != RouteOwner::Child && position.is_err() {
                         continue;
                     }
                     let edge = code.edges.get(slot).ok_or(WalkError::Library)?;
                     if parent.available & code.required_kinds != code.required_kinds
-                        || !direct(edge, node)
+                        || edge.axis != Navigation::Child
+                            && !matches!(edge.axis, Navigation::Field(role) if node.field == u32::from(u16::from(role)))
                     {
                         continue;
                     }
-                    if code.reduction == ReductionStart::Child {
-                        let index =
-                            if let Some(index) = position.filter(|&index| index != usize::MAX) {
-                                index
-                            } else {
+                    let active = if code.reduction == ReductionStart::Child {
+                        let index = match position {
+                            Ok(index) if index != usize::MAX => index,
+                            _ => {
                                 let index = parent.witnessed.len();
                                 parent.record(code.register, index)?;
-                                parent.witnessed.push(open(
-                                    code,
-                                    &[],
-                                    target,
-                                    parent.node,
-                                    reductions,
-                                    &[],
-                                )?);
+                                totals.matches_opened += 1;
+                                let active = open(code, &[], target, parent.node, reductions, &[])?;
+                                parent.witnessed.push(active);
                                 index
-                            };
-                        let active = parent.witnessed.get_mut(index).ok_or(WalkError::Library)?;
-                        witness(
-                            edge,
-                            active.edges.get_mut(slot).ok_or(WalkError::Library)?,
-                            node,
-                            bindings,
-                        )?;
+                            }
+                        };
+                        parent.witnessed.get_mut(index)
                     } else {
-                        let active = parent
+                        parent
                             .live
-                            .get_mut(position.ok_or(WalkError::Library)?)
-                            .ok_or(WalkError::Library)?;
-                        witness(
-                            edge,
-                            active.edges.get_mut(slot).ok_or(WalkError::Library)?,
-                            node,
-                            bindings,
-                        )?;
+                            .get_mut(position.map_err(|_register| WalkError::Library)?)
                     }
+                    .ok_or(WalkError::Library)?;
+                    let hold = active.edges.get_mut(slot).ok_or(WalkError::Library)?;
+                    witness(edge, hold, node, bindings)?;
                 }
             }
         }
@@ -126,7 +115,15 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
         let stack = arena.stack.get(..sink.depth).ok_or(WalkError::Library)?;
         let program = sink.program;
         let enabled = &mut arena.enabled;
-        select(program, stack, node, None, &arena.subscriptions, enabled)?;
+        select(
+            program,
+            stack,
+            node,
+            SubscriptionTarget::Leaf,
+            &arena.subscriptions,
+            enabled,
+            &mut sink.totals.routes_checked,
+        )?;
         let index = usize::try_from(node.kind).map_err(|_e| WalkError::Library)?;
         let Some(branch) = program.enter.0.get(index) else {
             return Ok(());
@@ -141,7 +138,7 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
             branch.exact.get(&node.tag).map_or(&[][..], Vec::as_slice),
         ] {
             for word in list {
-                let mut bits = enabled.selected(program, word)?;
+                let mut bits = DispatchBits::try_from((&*enabled, program, word))?.0;
                 while bits != 0 {
                     let bit =
                         usize::try_from(bits.trailing_zeros()).map_err(|_e| WalkError::Library)?;
@@ -151,13 +148,11 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
                     if code.reduction == ReductionStart::Child
                         || code.required_kinds != 0
                         || HistoryDecision::from((stack, &code.history)) == HistoryDecision::Reject
-                        || code
-                            .source
-                            .as_ref()
-                            .is_some_and(|expected| expected != bytes)
+                        || matches!(&code.source, SourceFilter::Exact(expected) if expected != bytes)
                     {
                         continue;
                     }
+                    sink.totals.matches_opened += 1;
                     arena.relations.push(open(
                         code,
                         stack,
@@ -172,104 +167,100 @@ impl<I: Instruments> TransitionsServicePort for TransitionsService<I> {
         Ok(())
     }
     #[inline]
-    fn enter(&self, entry: AnchorEntry<'_>) -> Result<(), WalkError> {
-        let _span = (entry.path.len() == 1).then(|| self.instruments.span(module_path!().into()));
-        let (frame, ancestors) = entry.path.split_last_mut().ok_or(WalkError::Library)?;
-        let node = frame.node;
-        let depth = ancestors.len();
-        let index = usize::try_from(node.kind).map_err(|_err| WalkError::Library)?;
-        select(
-            entry.program,
-            ancestors,
-            node,
-            Some(&mut frame.inherited),
-            entry.subscriptions,
-            entry.enabled,
-        )?;
-        frame.generation = entry.enabled.generation;
-        frame.head = entry.enabled.head;
-        frame.children = frame.inherited.iter().fold(0, |mask, sub| mask | sub.kinds);
-        let mut registers = false;
-        if let Some(branch) = entry.program.enter.0.get(index) {
-            for &(required, mask, tokens) in entry
-                .enabled
-                .demands
-                .get(index)
-                .map_or(&[][..], Vec::as_slice)
-            {
-                if frame.available & required == required {
-                    frame.children |= mask;
-                    frame.tokens |= tokens;
-                }
-            }
-            let plain = if entry.enabled.head != 0 {
-                &branch.any
-            } else {
-                &branch.roots
-            };
-            for selected in std::iter::once(plain).chain(branch.exact.get(&node.tag)) {
-                registers |= activate(
-                    entry.program,
-                    ancestors,
-                    frame,
-                    selected,
-                    entry.enabled,
-                    entry.reductions,
-                    AnchorOpening {
-                        nested: entry.nested,
-                        suffix: entry.suffix,
-                    },
-                )?;
-            }
+    fn enter(&self, mut entry: AnchorEntry<'_>) -> Result<(), WalkError> {
+        if entry.path.len() == 1 {
+            self.instruments
+                .measure_leaf(module_path!().into(), || enter_node(&mut entry))
+        } else {
+            enter_node(&mut entry)
         }
-        std::mem::swap(&mut frame.words, &mut entry.enabled.words);
-        if let Some(starts) = entry.subscriptions.scopes.get(index) {
-            for &(target, state) in starts {
-                if entry
-                    .program
-                    .enter
-                    .0
-                    .get(target)
-                    .ok_or(WalkError::Library)?
-                    .token
-                {
-                    entry.subscriptions.lexical |= 1 << (target % 64);
-                }
-                *entry
-                    .subscriptions
-                    .demand
-                    .get_mut(target)
-                    .ok_or(WalkError::Library)? += 1;
-                entry
-                    .subscriptions
-                    .scoped
-                    .get_mut(target)
-                    .ok_or(WalkError::Library)?
-                    .push(state);
-            }
-        }
-        if registers {
-            subscribe(entry.program, frame, depth, entry.subscriptions)?;
-        }
-        Ok(())
     }
 }
-impl AnchorFrame {
-    /// Only entries stamped by this opening event can receive a witness.
-    #[inline]
-    fn position(&self, register: StackDepth) -> Option<StackDepth> {
-        let &(generation, index) = self.positions.get(register)?;
-        (generation == self.generation && generation != 0).then_some(index)
-    }
-    /// Record a live or child-dependent owner without clearing the directory per event.
-    #[inline]
-    fn record(&mut self, register: StackDepth, index: StackDepth) -> Result<(), WalkError> {
-        if self.positions.len() <= register {
-            self.positions.resize(register + 1, (0, 0));
+
+/// Dispatch a node, timing only the root when the recorder opts in.
+#[inline]
+fn enter_node(entry: &mut AnchorEntry<'_>) -> Result<(), WalkError> {
+    let (frame, ancestors) = entry.path.split_last_mut().ok_or(WalkError::Library)?;
+    let node = frame.node;
+    let depth = ancestors.len();
+    let index = usize::try_from(node.kind).map_err(|_err| WalkError::Library)?;
+    select(
+        entry.program,
+        ancestors,
+        node,
+        SubscriptionTarget::Children(&mut frame.inherited),
+        entry.subscriptions,
+        entry.enabled,
+        &mut entry.totals.routes_checked,
+    )?;
+    frame.generation = entry.enabled.generation;
+    frame.head = entry.enabled.head;
+    frame.children = frame.inherited.iter().fold(0, |mask, sub| mask | sub.kinds);
+    let mut registers = false;
+    if let Some(branch) = entry.program.enter.0.get(index) {
+        for &(required, mask, tokens) in entry
+            .enabled
+            .demands
+            .get(index)
+            .map_or(&[][..], Vec::as_slice)
+        {
+            if frame.available & required == required {
+                frame.children |= mask;
+                frame.tokens |= tokens;
+            }
         }
-        *self.positions.get_mut(register).ok_or(WalkError::Library)? = (self.generation, index);
-        Ok(())
+        let plain = if entry.enabled.head != 0 {
+            &branch.any
+        } else {
+            &branch.roots
+        };
+        for selected in std::iter::once(plain).chain(branch.exact.get(&node.tag)) {
+            registers |= activate(
+                entry.program,
+                ancestors,
+                frame,
+                selected,
+                entry.enabled,
+                entry.reductions,
+                AnchorOpening {
+                    totals: entry.totals,
+                    nested: entry.nested,
+                    suffix: entry.suffix,
+                },
+            )? == SyntaxDemand::Resolve;
+        }
     }
+    std::mem::swap(&mut frame.words, &mut entry.enabled.words);
+    if let Some(starts) = entry.subscriptions.scopes.get(index) {
+        for &(target, state) in starts {
+            if entry
+                .program
+                .enter
+                .0
+                .get(target)
+                .ok_or(WalkError::Library)?
+                .token
+                == SyntaxDemand::Resolve
+            {
+                entry.subscriptions.lexical |= 1 << (target % 64);
+            }
+            *entry
+                .subscriptions
+                .demand
+                .get_mut(target)
+                .ok_or(WalkError::Library)? += 1;
+            entry
+                .subscriptions
+                .scoped
+                .get_mut(target)
+                .ok_or(WalkError::Library)?
+                .push(state);
+        }
+    }
+    if registers {
+        subscribe(entry.program, frame, depth, entry.subscriptions)?;
+    }
+    Ok(())
 }
 /// Start each touched word from its independent roots exactly once.
 #[inline]
@@ -328,9 +319,10 @@ fn select(
     program: &AnchorProgram,
     stack: &[AnchorFrame],
     node: SyntaxNode,
-    mut inherited: Option<&mut Vec<Subscription>>,
+    mut inherited: SubscriptionTarget<'_>,
     subscriptions: &Subscriptions,
     enabled: &mut Enabled,
+    routes_checked: &mut Selection,
 ) -> Result<(), WalkError> {
     enabled.head = 0;
     enabled.generation = enabled
@@ -368,18 +360,24 @@ fn select(
     {
         let range = branch.ranges.get(group).ok_or(WalkError::Library)?;
         for path in branch.routes.get(range.clone()).ok_or(WalkError::Library)? {
+            *routes_checked += 1;
             if path.axis != Navigation::Child
                 && !matches!(path.axis,Navigation::Field(field) if u32::from(u16::from(field))==node.field)
             {
                 continue;
             }
-            let position = path.owner.and_then(|id| parent.position(id));
-            if path.owner.is_some() && position.is_none() {
-                continue;
-            }
+            let position = match path.owner {
+                RouteOwner::Child => None,
+                RouteOwner::Register(id) => {
+                    let Ok(position) = parent.position(id) else {
+                        continue;
+                    };
+                    Some(position)
+                }
+            };
             enable(program, enabled, path.target)?;
-            if let Some(output) = inherited.as_deref_mut()
-                && let Some((edge, step)) = path.wrapper
+            if let SubscriptionTarget::Children(output) = &mut inherited
+                && let Forwarding::Repeat(edge, step) = path.wrapper
                 && u32::from(u16::from(step.kind)) == node.kind
             {
                 let active = position.ok_or(WalkError::Library)?;
@@ -395,7 +393,7 @@ fn select(
                     edge,
                     kinds,
                     state: path.target,
-                    wrapper: Some(step),
+                    wrapper: SubscriptionPath::Wrapped(step),
                 });
             }
         }
@@ -403,15 +401,14 @@ fn select(
     if !parent.pending.is_empty() {
         following(program, parent, stack.len(), node, enabled)?;
     }
-    let forwards = |request: Subscription| {
-        request
-            .wrapper
-            .is_none_or(|step| u32::from(u16::from(step.kind)) == node.kind)
+    let forwards = |request: Subscription| match request.wrapper {
+        SubscriptionPath::Descendant => true,
+        SubscriptionPath::Wrapped(step) => u32::from(u16::from(step.kind)) == node.kind,
     };
     for &path in &parent.inherited {
-        if path.kinds & kind != 0 && accepts(path, node) {
+        if path.kinds & kind != 0 && accepts(path, node) == GuardVerdict::Admit {
             enable(program, enabled, path.state)?;
-            if let Some(output) = inherited.as_deref_mut()
+            if let SubscriptionTarget::Children(output) = &mut inherited
                 && forwards(path)
             {
                 output.push(path);
@@ -446,10 +443,9 @@ fn open(
     for (edge, hold) in code.edges.iter().zip(&mut edges) {
         hold.slots.clear();
         hold.count = 0;
-        hold.closed = false;
-        hold.first = None;
-        hold.last = None;
-        if let Some(slot) = edge.counter {
+        hold.phase = ScopePhase::Local;
+        hold.selected = WitnessPosition::Empty;
+        if let EdgeCounter::Slot(slot) = edge.counter {
             hold.count = if edge.axis == Navigation::After {
                 stack
                     .last()
@@ -483,7 +479,7 @@ fn open(
                         || (edge.axis == Navigation::Prev
                             && previous.node.ordinal.checked_add(1) == Some(node.ordinal))
                         || (edge.axis == Navigation::Prior
-                            && !previous.node.trivia
+                            && previous.node.significance == SiblingSignificance::Significant
                             && previous.node.significant.checked_add(1) == Some(node.significant)))
                 {
                     witness(
@@ -517,11 +513,15 @@ fn activate(
     branch: &[DispatchWord],
     enabled: &Enabled,
     reductions: &mut [Vec<Vec<Witnesses>>],
-    AnchorOpening { nested, suffix }: AnchorOpening<'_>,
-) -> Result<Reachable, WalkError> {
+    AnchorOpening {
+        nested,
+        suffix,
+        totals,
+    }: AnchorOpening<'_>,
+) -> Result<SyntaxDemand, WalkError> {
     let mut registers = false;
     for word in branch {
-        let mut pending = enabled.selected(program, word)?;
+        let mut pending = DispatchBits::try_from((enabled, program, word))?.0;
         while pending != 0 {
             let Ok(bit) = usize::try_from(pending.trailing_zeros()) else {
                 return Err(WalkError::Library);
@@ -529,10 +529,7 @@ fn activate(
             let state = ContinuationId(word.index * 64 + bit);
             let code = program.code.get(state.0).ok_or(WalkError::Library)?;
             pending &= pending - 1;
-            if code
-                .source
-                .as_ref()
-                .is_some_and(|expected| !suffix.starts_with(expected))
+            if matches!(&code.source, SourceFilter::Exact(expected) if !suffix.starts_with(expected))
                 || frame.available & code.required_kinds != code.required_kinds
                 || HistoryDecision::from((stack, &code.history)) == HistoryDecision::Reject
             {
@@ -551,9 +548,14 @@ fn activate(
                 frame.record(code.register, frame.live.len())?;
             }
             frame.live.push(active);
+            totals.matches_opened += 1;
         }
     }
-    Ok(registers)
+    Ok(if registers {
+        SyntaxDemand::Resolve
+    } else {
+        SyntaxDemand::Skip
+    })
 }
 
 /// Install descendant subscriptions once, then remove them in reverse scope order.
@@ -578,7 +580,9 @@ fn subscribe(
             for &kind in &target.kinds {
                 let index = usize::try_from(kind).map_err(|_err| WalkError::Library)?;
                 *demand.get_mut(index).ok_or(WalkError::Library)? += 1;
-                if program.enter.0.get(index).ok_or(WalkError::Library)?.token {
+                if program.enter.0.get(index).ok_or(WalkError::Library)?.token
+                    == SyntaxDemand::Resolve
+                {
                     *lexical |= 1 << (index % 64);
                 }
                 registered.push(index);
@@ -591,7 +595,7 @@ fn subscribe(
                         edge,
                         kinds: path.kinds,
                         state: path.target,
-                        wrapper: None,
+                        wrapper: SubscriptionPath::Descendant,
                     });
             }
         }
@@ -611,13 +615,16 @@ fn witness(
         return Ok(());
     }
     match edge.seal {
-        Seal::First if hold.first.is_some_and(|first| first <= node.id) => return Ok(()),
-        Seal::Last if hold.last.is_some_and(|last| last >= node.id) => return Ok(()),
+        Seal::First if matches!(hold.selected, WitnessPosition::Selected(id) if id <= node.id) => {
+            return Ok(());
+        }
+        Seal::Last if matches!(hold.selected, WitnessPosition::Selected(id) if id >= node.id) => {
+            return Ok(());
+        }
         Seal::First | Seal::Last => hold.slots.clear(),
         Seal::Count(_) | Seal::MoreThan(_) | Seal::Absent | Seal::Exists => {}
     }
-    hold.first = Some(node.id);
-    hold.last = Some(node.id);
+    hold.selected = WitnessPosition::Selected(node.id);
     if matches!(edge.axis, Navigation::Field(_)) {
         let index = u32::try_from(hold.count - 1)
             .map_err(|_err| WalkError::Library)?
@@ -637,18 +644,15 @@ fn witness(
 
 /// A forwarded subscription requires the wrapper's exact outgoing role.
 #[inline]
-fn accepts(request: Subscription, node: SyntaxNode) -> Reachable {
-    request
-        .wrapper
-        .is_none_or(|step| u32::from(u16::from(step.field)) == node.field)
+fn accepts(request: Subscription, node: SyntaxNode) -> GuardVerdict {
+    match request.wrapper {
+        SubscriptionPath::Wrapped(step) if u32::from(u16::from(step.field)) != node.field => {
+            GuardVerdict::Reject
+        }
+        SubscriptionPath::Descendant | SubscriptionPath::Wrapped(_) => GuardVerdict::Admit,
+    }
 }
 
-/// One step from the requesting state.
-#[inline]
-fn direct(edge: &Edge, node: SyntaxNode) -> Reachable {
-    edge.axis == Navigation::Child
-        || matches!(edge.axis, Navigation::Field(role) if node.field == u32::from(u16::from(role)))
-}
 /// Only demanded edge witnesses propagate to open scopes.
 #[inline]
 fn propagate(
@@ -668,10 +672,12 @@ fn propagate(
         return Ok(());
     };
     for request in parent.inherited.iter().chain(descendants) {
-        if request.state != state || !accepts(*request, node) {
+        if request.state != state || accepts(*request, node) == GuardVerdict::Reject {
             continue;
         }
-        if request.wrapper.is_none() && request.depth < ancestors.len() {
+        if matches!(request.wrapper, SubscriptionPath::Descendant)
+            && request.depth < ancestors.len()
+        {
             let owner = ancestors
                 .get(request.depth)
                 .and_then(|frame| frame.live.get(request.active))
@@ -755,7 +761,7 @@ fn enclosing(
             .get(waiting.active.state.0)
             .ok_or(WalkError::Library)?;
         for (edge, hold) in terminal.edges.iter().zip(&mut waiting.active.edges) {
-            if !hold.closed
+            if hold.phase == ScopePhase::Local
                 && edge.target == state
                 && matches!(
                     edge.axis,
@@ -769,27 +775,25 @@ fn enclosing(
     Ok(())
 }
 
-impl Enabled {
-    /// Intersect the generation of incoming requests with file admission.
-    #[inline]
-    fn selected(
-        &self,
-        program: &AnchorProgram,
-        word: &DispatchWord,
-    ) -> Result<Selection, WalkError> {
-        let &(generation, bits, _) = self.words.get(word.index).ok_or(WalkError::Library)?;
-        Ok(word.bits
-            & self.relevant.get(word.index).ok_or(WalkError::Library)?
-            & if generation == self.generation {
-                bits
-            } else {
-                *program
-                    .independent
-                    .0
-                    .get(word.index)
-                    .ok_or(WalkError::Library)?
-            })
-    }
-}
 /// One selection word.
 type Selection = u64;
+
+impl AnchorFrame {
+    /// Only entries stamped by this opening event can receive a witness.
+    #[inline]
+    fn position(&self, register: StackDepth) -> Result<StackDepth, StackDepth> {
+        let &(generation, index) = self.positions.get(register).ok_or(register)?;
+        (generation == self.generation && generation != 0)
+            .then_some(index)
+            .ok_or(register)
+    }
+    /// Record a live or child-dependent owner without clearing the directory per event.
+    #[inline]
+    fn record(&mut self, register: StackDepth, index: StackDepth) -> Result<(), WalkError> {
+        if self.positions.len() <= register {
+            self.positions.resize(register + 1, (0, 0));
+        }
+        *self.positions.get_mut(register).ok_or(WalkError::Library)? = (self.generation, index);
+        Ok(())
+    }
+}
