@@ -21,6 +21,7 @@ fn check(guards: &impl GuardsServicePort) {
     let file = FileCoordinates::from(NameText::from("sample"));
     for start in [2, 3] {
         let bindings = [Capture {
+            field_index: 0_usize.into(),
             slot: 0_usize.into(),
             id: 0,
             start,

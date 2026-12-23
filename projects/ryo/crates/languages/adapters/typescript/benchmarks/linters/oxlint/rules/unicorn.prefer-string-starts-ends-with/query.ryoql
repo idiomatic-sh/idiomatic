@@ -1,2 +1,2 @@
-match "call-expression" { callee: n: "member-expression" { object: literal { has r: token "regular-expression" where r.matches = "^/(?:\^(?:[^.$^*+?()\x5b\x5c{|]|\x5c[$^])*|(?:[^.$^*+?()\x5b\x5c{|]|\x5c[$^])*\$)/[gy]*$" }, property: p: identifier where p.text = "test" } };
+match "call-expression" { callee: n: "member-expression" { object: literal { has r: token "regular-expression" where r.excludes = "\{[0-9]+(,[0-9]*)?\}" and r.matches = "^/(?:\^(?:[^.$^*+?()\x5b\x5c|]|\x5c[^a-zA-Z0-9])*|(?:[^.$^*+?()\x5b\x5c|]|\x5c[^a-zA-Z0-9])*\$)/[gy]*$" }, property: p: identifier where p.text = "test" } };
 emit n suppress comments("prefer-string-starts-ends-with") from "typescript/oxlint/eslint-directives";

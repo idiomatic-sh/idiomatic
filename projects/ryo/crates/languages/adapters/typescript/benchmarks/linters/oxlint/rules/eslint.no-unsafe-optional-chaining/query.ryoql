@@ -13,7 +13,7 @@ emit n suppress comments("no-unsafe-optional-chaining") from "typescript/oxlint/
 match "call-expression" | "new-expression" { callee: "sequence-expression" { expressions: n: "chain-expression" { after _ } }, not exists has opt: token punctuator where opt.text = "?." };
 emit n suppress comments("no-unsafe-optional-chaining") from "typescript/oxlint/eslint-directives";
 
-match "call-expression" | "new-expression" { callee: "ts-as-expression" | "ts-non-null-expression" { expression: n: "chain-expression" }, not exists has opt: token punctuator where opt.text = "?." };
+match "call-expression" | "new-expression" { callee: "ts-as-expression" | "ts-type-assertion" | "ts-non-null-expression" { expression: n: "chain-expression" }, not exists has opt: token punctuator where opt.text = "?." };
 emit n suppress comments("no-unsafe-optional-chaining") from "typescript/oxlint/eslint-directives";
 
 match "call-expression" | "new-expression" { callee: "await-expression" { argument: n: "chain-expression" }, not exists has opt: token punctuator where opt.text = "?." };
@@ -37,7 +37,7 @@ emit n suppress comments("no-unsafe-optional-chaining") from "typescript/oxlint/
 match "member-expression" { object: "sequence-expression" { expressions: n: "chain-expression" { after _ } }, not exists has opt: token punctuator where opt.text = "?." };
 emit n suppress comments("no-unsafe-optional-chaining") from "typescript/oxlint/eslint-directives";
 
-match "member-expression" { object: "ts-as-expression" | "ts-non-null-expression" { expression: n: "chain-expression" }, not exists has opt: token punctuator where opt.text = "?." };
+match "member-expression" { object: "ts-as-expression" | "ts-type-assertion" | "ts-non-null-expression" { expression: n: "chain-expression" }, not exists has opt: token punctuator where opt.text = "?." };
 emit n suppress comments("no-unsafe-optional-chaining") from "typescript/oxlint/eslint-directives";
 
 match "member-expression" { object: "await-expression" { argument: n: "chain-expression" }, not exists has opt: token punctuator where opt.text = "?." };
@@ -68,4 +68,7 @@ match "class-declaration" | "class-expression" { "super-class": n: "chain-expres
 emit n suppress comments("no-unsafe-optional-chaining") from "typescript/oxlint/eslint-directives";
 
 match "assignment-pattern" { left: "object-pattern" | "array-pattern", right: n: "chain-expression", ancestor "object-pattern" | "array-pattern" };
+emit n suppress comments("no-unsafe-optional-chaining") from "typescript/oxlint/eslint-directives";
+
+match "member-expression" { object: "ts-non-null-expression" | "ts-as-expression" | "ts-type-assertion" { expression: "logical-expression" { right: n: "chain-expression" } }, not exists has opt: token punctuator where opt.text = "?." };
 emit n suppress comments("no-unsafe-optional-chaining") from "typescript/oxlint/eslint-directives";

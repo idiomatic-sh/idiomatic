@@ -1,8 +1,8 @@
 pattern definition = "call-expression" { not exists has oc: token punctuator where oc.text = "?.", callee: "member-expression" { not exists has opt: token punctuator where opt.text = "?.", object: o: identifier { has t: token "identifier-token" where t.matches = "^(Object|Reflect)$" }, property: k: identifier | literal | "template-literal" }, count(arguments: _) = 3 };
-match property | "method-definition" | "property-definition" { key: n: identifier where n.text = "then" };
+match property | "method-definition" | "property-definition" { not exists parent "object-pattern", key: n: identifier where n.text = "then" };
 emit n suppress comments("no-thenable") from "typescript/oxlint/eslint-directives";
 
-match property | "method-definition" | "property-definition" { key: n: literal | "template-literal" } where n.string_decoded = "then";
+match property | "method-definition" | "property-definition" { not exists parent "object-pattern", key: n: literal | "template-literal" } where n.string_decoded = "then";
 emit n suppress comments("no-thenable") from "typescript/oxlint/eslint-directives";
 
 match "assignment-expression" { left: n: "member-expression" { has dot: token punctuator where dot.text = ".", property: key: identifier where key.text = "then" } };
@@ -34,3 +34,6 @@ emit ref suppress comments("no-thenable") from "typescript/oxlint/eslint-directi
 
 match "assignment-expression" { left: "member-expression" { property: ref: identifier, has br: token punctuator where br.text = "[" } } where ref.binding_depth = 1 and ref.binding_target = "string" and ref.string_decoded = "then";
 emit ref suppress comments("no-thenable") from "typescript/oxlint/eslint-directives";
+
+match "export-named-declaration" { declaration: "variable-declaration" { declarations: "variable-declarator" { id: "object-pattern" { contains property { value: n: identifier where n.text = "then" } } } } };
+emit n suppress comments("no-thenable") from "typescript/oxlint/eslint-directives";

@@ -1,5 +1,5 @@
 match "try-statement" { finalizer: "block-statement" { contains outside("function-declaration" | "function-expression" | "arrow-function-expression") n: "return-statement" | "throw-statement" } };
 emit n suppress comments("no-unsafe-finally") from "typescript/oxlint/eslint-directives";
 
-match "try-statement" { finalizer: "block-statement" { contains outside("function-declaration" | "function-expression" | "arrow-function-expression" | "while-statement" | "for-statement" | "switch-statement" | "labeled-statement") n: "break-statement" | "continue-statement" } };
+match "try-statement" { finalizer: "block-statement" { contains outside("function-declaration" | "function-expression" | "arrow-function-expression" | "while-statement" | "do-while-statement" | "for-of-statement" | "for-in-statement" | "for-statement" | "switch-statement" | "labeled-statement") n: "break-statement" | "continue-statement" } };
 emit n suppress comments("no-unsafe-finally") from "typescript/oxlint/eslint-directives";

@@ -427,6 +427,10 @@ fn filters_each_witness_before_grouping_interleaved_projections() {
         "match list { has a: item, has b: item } where max(a.numeric_value) = 1 and a.numeric_value < 2; emit b;",
         "match list { has a: item, has b: item } where max(a.numeric_value) = 1; emit b;",
         "match list { has a: item, has b: item } where a.numeric_value > 1 and max(a.numeric_value) = 2; emit b;",
+        "match list { has a: item, has b: item } where max(b.start - a.start) = b.start - a.start; emit keyed(a,b);",
+        "match list { has a: item, has b: item }; emit keyed(a,b); match list { has a: item, has b: item } where max(b.start - a.start) = b.start - a.start; exclude keyed(a,b);",
+        "match list { has a: item, has b: item } where count_distinct(b.start) = 2 and a.start < b.start; emit a;",
+        "match root { member: a: list } where a.field_index = 1; emit a;",
     ].map(service_test::lower);
     let program = pack_compile::factory::new(
         pack_compile::concepts::flow_compile::factory::new(&[], Off),
@@ -464,7 +468,16 @@ fn filters_each_witness_before_grouping_interleaved_projections() {
                 (2, 0),
                 (2, 3),
                 (2, 5),
-                (2, 8)
+                (2, 8),
+                (3, 0),
+                (3, 0),
+                (3, 5),
+                (3, 5),
+                (4, 3),
+                (4, 3),
+                (4, 8),
+                (4, 8),
+                (6, 5)
             ]
         );
     }
@@ -787,6 +800,7 @@ fn check_file_guard(query: &str) {
 fn void_path_distinguishes_empty_and_value_exits() {
     let evaluator = super::concepts::flow_reachability::factory::new(Off);
     let owner = Capture {
+        field_index: 0_usize.into(),
         slot: 0_usize.into(),
         id: 1,
         start: 2,

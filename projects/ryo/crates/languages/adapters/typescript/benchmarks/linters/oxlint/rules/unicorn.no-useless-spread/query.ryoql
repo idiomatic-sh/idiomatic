@@ -1,6 +1,6 @@
 pattern dots = "spread-element" { has n: token punctuator where n.text = "..." };
 pattern copy = "array-expression" { count(elements: _) = 1, not exists has comma: token punctuator where comma.text = ",", elements: @dots };
-pattern produces = "call-expression" { callee: "member-expression" { property: identifier { has method: token "identifier-token" where method.matches = "^(?:map|filter|flat|flatMap|slice|concat|split|keys|values|entries|of|from|toSorted|toReversed|toSpliced)$" } } };
+pattern produces = "call-expression" { callee: "member-expression" { property: identifier { has method: token "identifier-token" where method.matches = "^(?:map|filter|flat|flatMap|slice|concat|split|copyWithin|splice|with|toSorted|toReversed|toSpliced)$" } } };
 pattern promise = "await-expression" { argument: "call-expression" { callee: "member-expression" { object: a: identifier where a.text = "Promise", property: identifier { has m: token "identifier-token" where m.matches = "^(?:all|allSettled)$" } } } };
 pattern single = "array-expression" { count(elements: _) = 1 };
 match "array-expression" { elements: "spread-element" { has n: token punctuator where n.text = "...", argument: "array-expression" } };
@@ -54,11 +54,20 @@ emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-dir
 match @single { elements: @dots { argument: "call-expression" { callee: "member-expression" { property: id: identifier where id.text = "reduce" }, last arguments: "array-expression" } } };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
-match "object-expression" { properties: @dots { argument: "call-expression" { callee: "member-expression" { object: o: identifier where o.text = "Object", property: identifier { has id: token "identifier-token" where id.matches = "^(?:fromEntries|create)$" } } } } };
+match "object-expression" { count(properties: _) = 1, properties: @dots { argument: "call-expression" { callee: "member-expression" { object: o: identifier where o.text = "Object", property: identifier { has id: token "identifier-token" where id.matches = "^(?:fromEntries|create)$" } } } } };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
-match "object-expression" { properties: @dots { argument: "new-expression" { callee: o: identifier where o.text = "Object" } } };
+match "object-expression" { count(properties: _) = 1, properties: @dots { argument: "new-expression" { callee: o: identifier where o.text = "Object" } } };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
-match "object-expression" { properties: @dots { argument: "conditional-expression" { consequent: "object-expression", alternate: "object-expression" } } };
+match "object-expression" { count(properties: _) = 1, properties: @dots { argument: "conditional-expression" { consequent: "object-expression", alternate: "object-expression" } } };
+emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
+
+match @single { elements: @dots { argument: "call-expression" { callee: "member-expression" { object: receiver: identifier where receiver.text = "Object", property: identifier { has m: token "identifier-token" where m.matches = "^(keys|values|entries)$" } } } } };
+emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
+
+match @single { elements: @dots { argument: "call-expression" { callee: "member-expression" { object: receiver: identifier where receiver.text = "Array", property: identifier { has m: token "identifier-token" where m.matches = "^(of|from)$" } } } } };
+emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
+
+match "object-expression" { count(properties: _) = 1, properties: @dots { argument: "call-expression" { callee: "member-expression" { property: method: identifier where method.text = "reduce" }, count(arguments: _) = 2, last arguments: "object-expression" } } };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";

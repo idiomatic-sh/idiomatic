@@ -4,6 +4,8 @@ pattern signature = "method-definition" | property { has mod: token keyword | "i
 pattern module = "ts-module-declaration" { id: literal };
 pattern global = "ts-module-declaration" { id: g: identifier where g.text = "global" };
 pattern reference = r: identifier;
+pattern loop = "for-statement" | "for-in-statement" | "for-of-statement" | "while-statement" | "do-while-statement";
+pattern update = "expression-statement" { expression: "update-expression" | "assignment-expression" { has target: identifier, contains outside("call-expression" | "new-expression" | "function-expression" | "arrow-function-expression") @reference } };
 match "variable-declarator" { id: @name, not exists ancestor "export-named-declaration" { declaration: "variable-declaration" }, not exists ancestor @global, not exists ancestor "for-in-statement" | "for-of-statement" { body: "return-statement" } } where x.binding_reads = 0 and x.binding_id = n.start and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
@@ -25,16 +27,16 @@ emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-direct
 match @callable { params: @name, params: "rest-element", not exists parent @signature } where x.binding_reads = 0 and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
-match @callable { params: "rest-element" { argument: @name } } where x.binding_reads = 0 and n.file excludes "\.d\..*ts$";
+match @callable { not exists parent @signature, params: "rest-element" { argument: @name } } where x.binding_reads = 0 and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
 match @callable { params: "assignment-pattern" { left: @name }, not exists parent @signature } where x.binding_reads = 0 and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
-match @callable { params: "object-pattern" | "array-pattern" | "assignment-pattern" { contains @name } } where x.binding_access = "declaration" and x.binding_reads = 0 and n.file excludes "\.d\..*ts$";
+match @callable { not exists parent @signature, params: "object-pattern" | "array-pattern" | "assignment-pattern" { contains outside("ts-function-type" | "ts-type-annotation" | "arrow-function-expression" | "function-expression") @name } } where x.binding_access = "declaration" and x.binding_reads = 0 and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
-match "variable-declarator" { id: "object-pattern" | "array-pattern" { contains @name }, not exists ancestor "export-named-declaration" } where x.binding_access = "declaration" and x.binding_reads = 0 and n.file excludes "\.d\..*ts$";
+match "variable-declarator" { id: "object-pattern" | "array-pattern" { contains @name }, not exists ancestor "export-named-declaration" { declaration: "variable-declaration" } } where x.binding_access = "declaration" and x.binding_reads = 0 and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
 match "ts-type-parameter" { name: @name, not exists parent "ts-infer-type" } where x.binding_reads = 0 and n.file excludes "\.d\..*ts$";
@@ -46,14 +48,9 @@ emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-direct
 match "variable-declarator" { id: @name, init: "function-expression" | "arrow-function-expression" { contains @reference }, not exists ancestor "export-named-declaration" } where x.binding_id = r.binding_id and x.binding_reads = 1 and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
-match "class-declaration" { id: @name, body: "class-body" { contains "new-expression" { callee: @reference } }, not exists parent "export-named-declaration" | "export-default-declaration" } where x.binding_id = r.binding_id and x.binding_reads <= 2 and n.file excludes "\.d\..*ts$";
+match "class-declaration" { id: @name, body: "class-body" { contains "new-expression" { callee: @reference } }, not exists parent "export-named-declaration" | "export-default-declaration" } where x.binding_id = r.binding_id and x.binding_value_reads = 1 and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
-match "expression-statement" { expression: "update-expression" | "assignment-expression" { has @reference }, after "variable-declaration" { declarations: "variable-declarator" { id: @name } } } where x.binding_id = r.binding_id and r.binding_access = "read-write" and x.binding_reads = 1 and n.file excludes "\.d\..*ts$";
-emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
-
-match "expression-statement" { expression: "assignment-expression" { left: a: identifier, right: "binary-expression" | "member-expression" { has @reference } }, after "variable-declaration" { declarations: "variable-declarator" { id: @name } } } where x.binding_id = a.binding_id and x.binding_id = r.binding_id and x.binding_reads = 1 and n.file excludes "\.d\..*ts$";
-emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 match "ts-declare-function" { id: @name, not exists ancestor "ts-module-block", not exists parent "export-named-declaration", not exists has decl: token keyword | "identifier-token" where decl.text = "declare" } where x.binding_reads = 0 and n.start = x.binding_id and n.file excludes "\.d\..*ts$";
 emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
 
@@ -65,3 +62,15 @@ exclude n;
 
 match @callable { params: @name, params: later: "ts-parameter-property" { has mod: token keyword | "identifier-token" where mod.matches = "^(public|private|protected|readonly)$" } } where x.end <= later.start;
 exclude n;
+
+match @callable { params: "assignment-pattern" { left: @name }, params: "assignment-pattern" { left: next: identifier } } where x.end <= next.start and next.binding_reads > 0;
+exclude n;
+
+match @callable { params: "assignment-pattern" { left: @name }, params: next: identifier } where x.end <= next.start and next.binding_reads > 0;
+exclude n;
+
+match program | "block-statement" { body: "variable-declaration" { declarations: "variable-declarator" { id: @name } }, not exists ancestor @loop, contains outside("function-declaration" | "for-statement" | "for-in-statement" | "for-of-statement" | "while-statement" | "do-while-statement") @update } where x.binding_id = target.binding_id and target.binding_access != "read" and x.binding_id = r.binding_id and r.binding_access != "write" and count_distinct(r.start) = x.binding_reads and n.file excludes "\.d\..*ts$";
+emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";
+
+match @callable { params: @name, not exists parent @signature, not exists ancestor @loop, contains outside("function-declaration" | "for-statement" | "for-in-statement" | "for-of-statement" | "while-statement" | "do-while-statement") @update } where x.binding_id = target.binding_id and target.binding_access != "read" and x.binding_id = r.binding_id and r.binding_access != "write" and count_distinct(r.start) = x.binding_reads and n.file excludes "\.d\..*ts$";
+emit n suppress comments("no-unused-vars") from "typescript/oxlint/eslint-directives";

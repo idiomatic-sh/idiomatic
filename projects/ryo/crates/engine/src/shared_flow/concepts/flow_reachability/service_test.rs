@@ -15,6 +15,7 @@ fn projects_repeated_occurrences_in_source_order() {
 }
 fn check(evaluator: &impl FlowReachabilityServicePort) {
     let owner = Capture {
+        field_index: 0_usize.into(),
         slot: 0_usize.into(),
         id: 1,
         start: 0,
@@ -79,6 +80,7 @@ fn check(evaluator: &impl FlowReachabilityServicePort) {
 fn ignores_independent_entries_and_terminates_on_cycles() {
     let evaluator = super::factory::new(Off);
     let owner = Capture {
+        field_index: 0_usize.into(),
         slot: 0_usize.into(),
         id: 1,
         start: 0,
@@ -104,6 +106,7 @@ fn ignores_independent_entries_and_terminates_on_cycles() {
 
 fn owner() -> Capture {
     Capture {
+        field_index: 0_usize.into(),
         slot: 0_usize.into(),
         id: 1,
         start: 0,

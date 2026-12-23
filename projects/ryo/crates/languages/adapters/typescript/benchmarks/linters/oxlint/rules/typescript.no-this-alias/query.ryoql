@@ -1,4 +1,4 @@
-match "variable-declarator" { id: identifier { has n: token "identifier-token" }, init: "this-expression" };
+match "variable-declarator" { id: n: identifier, init: "this-expression" };
 emit n suppress comments("no-this-alias") from "typescript/oxlint/eslint-directives";
 
 match "assignment-expression" { left: n: identifier, right: "this-expression" };

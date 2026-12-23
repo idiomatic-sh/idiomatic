@@ -262,6 +262,8 @@ pub enum MatchProperty {
     File,
     /// Original source.
     Text,
+    /// Zero-based witness position within a matched field.
+    FieldIndex,
     /// Byte start.
     Start,
     /// Exclusive byte end.
@@ -308,6 +310,8 @@ pub enum MatchValue {
     BitLength(Box<Self>, Box<Self>),
     /// Largest value across witnesses for a projected binding.
     Maximum(Series),
+    /// Number of distinct numeric values across correlated witnesses.
+    DistinctCount(Series),
     /// Whether two columns contain the same distinct source spellings.
     SameSet(Count, Count),
     /// Checked sum.

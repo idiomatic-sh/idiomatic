@@ -1,17 +1,13 @@
-match "function-declaration" { id: f: identifier, first params: x: identifier { has n: token "identifier-token" }, contains outside("function-declaration" | "function-expression" | "arrow-function-expression") "call-expression" { callee: g: identifier, first arguments: a: identifier } } where f.binding_id = g.binding_id and f.binding_writes = 0 and x.binding_id = a.binding_id and x.binding_reads = 1;
+pattern recursiveCall = "call-expression" { callee: g: identifier, arguments: a: _ };
+pattern functionValue = "arrow-function-expression" | "function-expression";
+match "function-declaration" { id: f: identifier, params: x: _, contains @recursiveCall } where x.binding_declaration = "primary" and x.field_index = a.field_index and f.binding_id = g.binding_id and f.binding_writes = 0 and x.binding_id = a.binding_id and count_distinct(a.start) = x.binding_reads;
+emit x suppress comments("only-used-in-recursion") from "typescript/oxlint/eslint-directives";
+
+match "variable-declarator" { id: f: identifier, init: @functionValue { params: x: _, contains @recursiveCall } } where x.binding_declaration = "primary" and x.field_index = a.field_index and f.binding_id = g.binding_id and f.binding_writes = 0 and x.binding_id = a.binding_id and count_distinct(a.start) = x.binding_reads;
+emit x suppress comments("only-used-in-recursion") from "typescript/oxlint/eslint-directives";
+
+match "function-declaration" { id: f: identifier, params: x: _, params: d: "assignment-pattern" { left: n: identifier }, contains @recursiveCall } where x.start = d.start and x.field_index = a.field_index and f.binding_id = g.binding_id and f.binding_writes = 0 and n.binding_id = a.binding_id and count_distinct(a.start) = n.binding_reads;
 emit n suppress comments("only-used-in-recursion") from "typescript/oxlint/eslint-directives";
 
-match "variable-declarator" { id: f: identifier, init: "arrow-function-expression" | "function-expression" { first params: x: identifier { has n: token "identifier-token" }, contains outside("function-declaration" | "function-expression" | "arrow-function-expression") "call-expression" { callee: g: identifier, first arguments: a: identifier } } } where f.binding_id = g.binding_id and f.binding_writes = 0 and x.binding_id = a.binding_id and x.binding_reads = 1;
-emit n suppress comments("only-used-in-recursion") from "typescript/oxlint/eslint-directives";
-
-match "function-declaration" { id: f: identifier, last params: x: identifier { has n: token "identifier-token" }, contains outside("function-declaration" | "function-expression" | "arrow-function-expression") "call-expression" { callee: g: identifier, last arguments: a: identifier } } where f.binding_id = g.binding_id and f.binding_writes = 0 and x.binding_id = a.binding_id and x.binding_reads = 1;
-emit n suppress comments("only-used-in-recursion") from "typescript/oxlint/eslint-directives";
-
-match "variable-declarator" { id: f: identifier, init: "arrow-function-expression" | "function-expression" { last params: x: identifier { has n: token "identifier-token" }, contains outside("function-declaration" | "function-expression" | "arrow-function-expression") "call-expression" { callee: g: identifier, last arguments: a: identifier } } } where f.binding_id = g.binding_id and f.binding_writes = 0 and x.binding_id = a.binding_id and x.binding_reads = 1;
-emit n suppress comments("only-used-in-recursion") from "typescript/oxlint/eslint-directives";
-
-match "function-declaration" { id: f: identifier, first params: "assignment-pattern" { left: n: identifier }, contains "call-expression" { callee: g: identifier, first arguments: a: identifier } } where f.binding_id = g.binding_id and n.binding_id = a.binding_id and n.binding_reads = 1;
-emit n suppress comments("only-used-in-recursion") from "typescript/oxlint/eslint-directives";
-
-match "function-declaration" { id: f: identifier, first params: x: identifier { has n: token "identifier-token" }, contains "call-expression" { callee: g: identifier, first arguments: a: identifier }, contains "call-expression" { callee: h: identifier, first arguments: b: identifier } } where f.binding_id = g.binding_id and f.binding_id = h.binding_id and x.binding_id = a.binding_id and x.binding_id = b.binding_id and a.start < b.start and x.binding_reads = 2;
+match "variable-declarator" { id: f: identifier, init: @functionValue { params: x: _, params: d: "assignment-pattern" { left: n: identifier }, contains @recursiveCall } } where x.start = d.start and x.field_index = a.field_index and f.binding_id = g.binding_id and f.binding_writes = 0 and n.binding_id = a.binding_id and count_distinct(a.start) = n.binding_reads;
 emit n suppress comments("only-used-in-recursion") from "typescript/oxlint/eslint-directives";

@@ -247,6 +247,8 @@ pub(crate) struct Guard {
 /// A captured range in source coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capture {
+    /// Position among the witnesses for this field.
+    pub field_index: Count,
     /// Slot in the compiled terminal.
     pub slot: Count,
     /// Preorder identity.
