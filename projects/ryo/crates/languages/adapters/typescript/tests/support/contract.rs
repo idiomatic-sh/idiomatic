@@ -32,6 +32,7 @@ use ryo_language::project::types::FlowRoles;
 use ryo_language::project::types::TextRoles;
 
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::syntax_tree_factory::interface::SyntaxTreeFactoryServicePort;
 
 use ryo_language::{CellKind, CellWord, FileColumns, FileId, FileSummary, Position, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -280,7 +281,13 @@ pub(crate) fn verify_spelled_kind_coverage(
 /// Build the provider with the same instrumentation for project dependencies and dictionaries.
 pub(crate) fn provider<I>(
     kit: I,
-) -> Result<LanguageConnection<impl NumberedServicePort, impl LinkedServicePort>, FixedNamesError>
+) -> Result<
+    LanguageConnection<
+        impl NumberedServicePort<Worker: SyntaxTreeFactoryServicePort>,
+        impl LinkedServicePort,
+    >,
+    FixedNamesError,
+>
 where
     I: Instruments,
 {

@@ -1,6 +1,7 @@
 description = "The implementation and proof files for one provider adapter."
 why = "Every outbound adapter except a syntax parser has the same fixed files. The provider supplies measured operations and contract cases for its own interface. Every adapter also receives the provider-adapter checks for its constructor and active shared contract test."
 templates = [
+  { template = "idiomatic.arch/adapter-writer@0.1.0", alias = "projection-writer", file = "{projection}_writer.rs", count = { min = 0 }, description = "Optional private traversal of an external representation for a requested projection." },
   { alias = "adapter-constants", template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "An adapter delegating a predicate may have no constants." },
   { alias = "adapter-data", template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "adapter" }, description = "Only adapters needing internal records define them." },
   { alias = "adapter-schemas", template = "idiomatic.arch/schemas@0.1.0", file = "schemas.rs", count = { min = 0 }, params = { kind = "adapter" }, description = "Adapters that convert wire data own the schema. Scheduling has none." },
@@ -11,6 +12,7 @@ templates = [
 ]
 
 rules = [
+  { rule = "idiomatic.arch/adapter-writer-layering@0.1.0", include = ["*.rs"], description = "Keep external traversals below orchestration and above passive schemas." },
   { rule = "measured-operation", include = ["adapter.rs"], description = "Measure each operation of the owning port that performs work." },
 ]
 
@@ -94,6 +96,7 @@ then.findings = [{ rule = "implementation#template", path = "demo/src/outbound/c
 
 [[scenarios]]
 id = "private-client"
+given.files."demo/src/outbound/lookup/adapters/remote/records_writer.rs" = "pub(super) fn write() {}"
 scenario = "A provider may supply a client as well as the kit when the adapter needs one."
 given.files.'demo/src/outbound/lookup/adapters/remote/adapter.rs' = '''
 use crate::outbound::lookup::interface::LookupOutboundPort;

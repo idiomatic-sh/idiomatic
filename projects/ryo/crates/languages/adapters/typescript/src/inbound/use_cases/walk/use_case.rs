@@ -1,6 +1,5 @@
 //! The provider recognizes TypeScript files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
-//! Embedded readers locate TypeScript regions before parsing.
 use super::readers::fills::interface::{EmbeddedReadersServicePort, FillsServicePort};
 use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::buffers::types::TypeScriptBuffers;
@@ -10,15 +9,11 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{
     ParserScratch, PassState, TypeScriptFile, TypeScriptWalkState,
 };
-use crate::domain::language::constants::{
-    ANALYSIS_UNREQUESTED, COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS,
-};
+use crate::domain::language::constants as analysis;
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::constants::{
-    CONTEXTUAL, FLOW_OPERATORS, IDENTIFIER_BYTES, NO_CONFIGURATION,
-};
+use crate::domain::syntax::constants as grammar;
 use crate::domain::syntax::types::{
     self as syntax_types, Dialect, Kind, MaskedScript, PatternNode, ScriptSource, ScriptStretches,
 };
@@ -27,6 +22,7 @@ use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::HostMarkup;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::types::{TypescriptPoint, WalkNotes};
 use ryo_language::author::types::{ByteSlice, Bytes, SourcePath, SyntaxCompleteness};
 use ryo_language::connection::concepts::fillers::interface::{
@@ -51,10 +47,12 @@ use ryo_language::walk::concepts::syntax_read::interface::{
     ReadServicePort as _, SyntaxReadServicePort,
 };
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
-use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, FileFacts, ScopedAnnotation, SuppressionRequest, SyntaxValue,
+use ryo_language::walk::concepts::syntax_stream::{
+    interface::SyntaxStreamServicePort,
+    schema::{Disposition, FileFacts, ScopedAnnotation, SuppressionRequest, SyntaxValue},
 };
+use ryo_language::walk::concepts::syntax_tree_factory::interface::SyntaxTreeFactoryServicePort as TreeFactory;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::{
     WalkProviderServicePort, WalkServicePort as WalkUseCase,
@@ -131,22 +129,24 @@ where
 
 /// One worker retains the selected parser, readers and instrumentation across files.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct WalkProviderService<P> {
+pub(super) struct WalkProviderService<Live, P> {
     /// The ports selected at the edge.
     ports: P,
+    /// Live parser selected by the composition root.
+    tree: Live,
 }
 
-impl<P> WalkProviderService<P> {
+impl<Live, P> WalkProviderService<Live, P> {
     /// Bind ports once before the worker is handed to the engine.
     #[must_use = "the worker owns its bound ports"]
-    pub(super) const fn new(ports: P) -> Self {
-        Self { ports }
+    pub(super) const fn new(tree: Live, ports: P) -> Self {
+        Self { ports, tree }
     }
 }
 
 /// Keep host dispatch on the worker that owns both format adapters.
-impl<S, E, H, N, I, L, F, R, K, T, M, Q> EmbeddedReadersServicePort
-    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
+impl<Live: SyntaxTreeOutboundPort, S, E, H, N, I, L, F, R, K, T, M, Q> EmbeddedReadersServicePort
+    for WalkProviderService<Live, WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
 where
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
@@ -192,8 +192,8 @@ where
 }
 
 /// Walk provider for TypeScript.
-impl<S, E, H, N, I, L, F, R, K, T, M, Q> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
+impl<Live: SyntaxTreeOutboundPort, S, E, H, N, I, L, F, R, K, T, M, Q> WalkProviderServicePort
+    for WalkProviderService<Live, WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
@@ -234,11 +234,11 @@ where
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
-        SKIPS
+        analysis::SKIPS
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        ParseConfigurationIdentity::from(NO_CONFIGURATION)
+        ParseConfigurationIdentity::from(grammar::NO_CONFIGURATION)
     }
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -246,7 +246,7 @@ where
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
-        UNKNOWN_REASONS
+        analysis::UNKNOWN_REASONS
     }
 
     fn includes_expansions(&self, relation: Relation) -> Expansions {
@@ -392,11 +392,11 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, E, H, N, I, L, F, R, K, T, M, Q, V, Tree> WalkUseCase
+impl<Live: SyntaxTreeOutboundPort, S, E, H, N, I, L, F, R, K, T, M, Q, V, Tree> WalkUseCase
     for WalkUseCaseImpl<
         '_,
         Tree,
-        WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>,
+        WalkProviderService<Live, WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>,
         V,
     >
 where
@@ -413,7 +413,9 @@ where
     N: NotesOutboundPort + 'static,
     F: FactNotesServicePort,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>>,
+    V: ParsedVisitServicePort<
+        WalkProviderService<Live, WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>,
+    >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -458,7 +460,7 @@ where
         provider.ports.instruments.leave(
             syntax_mark,
             &[MeasurementCount {
-                name: CountName::from(COUNT_ELEMENTS),
+                name: CountName::from(analysis::COUNT_ELEMENTS),
                 value: opened
                     .as_ref()
                     .map_or(0, |view| {
@@ -511,8 +513,8 @@ impl From<FileView> for FillDemand {
     }
 }
 
-impl<S, E, H, N, I, L, F, R, K, T, M, Q>
-    WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
+impl<Live: SyntaxTreeOutboundPort, S, E, H, N, I, L, F, R, K, T, M, Q>
+    WalkProviderService<Live, WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
 where
     S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
     R: FillsServicePort<I>,
@@ -573,7 +575,7 @@ macro_rules! forward {
                 rows: &mut impl RowsServicePort<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
                 if file.fills == FillDemand::Unwanted && FillDemand::from(FileView::$with) == FillDemand::Wanted {
-                    rows.partial_at(file.file, ReportText::from(ANALYSIS_UNREQUESTED), Missing::Any);
+                    rows.partial_at(file.file, ReportText::from(analysis::ANALYSIS_UNREQUESTED), Missing::Any);
                     return Fill::Written(FillExtent::Asked);
                 }
                 let mut view = self.open_view(file, FileView::$with);
@@ -600,8 +602,8 @@ macro_rules! absent {
     };
 }
 
-impl<S, E, H, N, I, L, F, R, K, T, M, Q> FillersServicePort
-    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
+impl<Live: SyntaxTreeOutboundPort, S, E, H, N, I, L, F, R, K, T, M, Q> FillersServicePort
+    for WalkProviderService<Live, WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
 where
     L: Send + Sync + 'static,
     S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
@@ -680,8 +682,12 @@ where
     }
 }
 
-impl<S: SyntaxOutboundPort, E, H, N, I: Instruments, L, F, R, K: SyntaxServicePort, T, M, Q>
-    SyntaxStreamServicePort for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
+impl<Live: SyntaxTreeOutboundPort, S, E, H, N, I, L, F, R, K, T, M, Q> SyntaxStreamServicePort
+    for WalkProviderService<Live, WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
+where
+    S: SyntaxOutboundPort,
+    I: Instruments,
+    K: SyntaxServicePort,
 {
     type Storage = S::Projection;
     type Session<'a, V: SyntaxVisitServicePort + 'a>
@@ -690,14 +696,14 @@ impl<S: SyntaxOutboundPort, E, H, N, I: Instruments, L, F, R, K: SyntaxServicePo
         Self: 'a;
     fn grammar(&self) -> WalkVocabulary {
         let mut grammar = self.ports.vocabulary.vocabulary();
-        let operators = FLOW_OPERATORS.iter().copied().map(NameText::from);
+        let operators = grammar::FLOW_OPERATORS.iter().copied().map(NameText::from);
         grammar.fixed.0.extend(operators);
         grammar
     }
     fn contextual(&self) -> &'static [SyntaxProperty] {
-        CONTEXTUAL
+        grammar::CONTEXTUAL
     }
-    const BINDING_BYTES: &'static [u8] = IDENTIFIER_BYTES;
+    const BINDING_BYTES: &'static [u8] = grammar::IDENTIFIER_BYTES;
 
     fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
         <&[u8]>::from(source)
@@ -736,10 +742,10 @@ impl<'a, W: SyntaxStreamServicePort, V> From<(&'a W, &'a mut V, &'a mut W::Stora
         }
     }
 }
-impl<S, E, H, N, I, L, F, R, K, T, M, Q, V> SyntaxSessionServicePort
+impl<Live: SyntaxTreeOutboundPort, S, E, H, N, I, L, F, R, K, T, M, Q, V> SyntaxSessionServicePort
     for SyntaxSessionService<
         '_,
-        WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>,
+        WalkProviderService<Live, WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>,
         V,
     >
 where
@@ -762,7 +768,7 @@ where
 }
 
 /// Comment policies belong to the pack. This grammar has no suppression attributes.
-impl<P> PolicyServicePort for WalkProviderService<P> {
+impl<Live, P> PolicyServicePort for WalkProviderService<Live, P> {
     type Facts = ();
     fn prepare(
         &self,
@@ -782,5 +788,11 @@ impl<P> PolicyServicePort for WalkProviderService<P> {
         match request.kind {
             SuppressionKind::Attributes => Disposition::Publish,
         }
+    }
+}
+
+impl<Live: SyntaxTreeOutboundPort, P> TreeFactory for WalkProviderService<Live, P> {
+    fn syntax_tree(&self) -> impl SyntaxTreeProviderServicePort {
+        Live::Provider::from(&self.tree)
     }
 }

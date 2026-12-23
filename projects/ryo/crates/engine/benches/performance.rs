@@ -7,6 +7,7 @@ use crate::suites::file_lend::FileLendReplay;
 use crate::suites::file_visit::FileVisitReplay;
 use crate::suites::rule_budget::RuleBudgetReplay;
 use crate::suites::shard_spread::SpreadReplay;
+use crate::suites::tree_cursor::{FileVisitorReplay, TreeCursorReplay};
 use dispatch::{
     AdmitEvaluation, BindAtoms, BindClauses, CaptureCatalog, CompactWitness, CompilePattern,
     CompileRoots, EvaluateFold, FactWords, FileRelationsSnapshot, FillCatalog, FinalizeProofs,
@@ -90,6 +91,8 @@ fn replay() -> Result<(), ReplayError> {
     let structural_case = Capture::manifest(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/structural/projection"),
     );
+    suite.run::<TreeCursorReplay>(&structural_case)?;
+    suite.run::<FileVisitorReplay>(&structural_case)?;
     suite.run::<PackCompileReplay<false>>(&structural_case)?;
     suite.run::<PackCompileReplay<true>>(&structural_case)?;
     suite.run::<AnchorMatchReplay<false>>(&structural_case)?;
@@ -390,6 +393,8 @@ fn main() -> IoResult<()> {
     Ok(())
 }
 
+#[path = "../tests/support/tree_cursor/factory.rs"]
+mod cursor_fixture;
 /// Structural execution dependencies.
 #[path = "../tests/support/structural/factory.rs"]
 mod structural;

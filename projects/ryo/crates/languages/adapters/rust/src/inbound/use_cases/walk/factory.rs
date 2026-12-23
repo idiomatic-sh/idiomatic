@@ -13,6 +13,7 @@ use crate::domain::syntax::types::OpaqueMacros;
 use crate::domain::syntax::types::ParserScratch;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::types::RustReaderInputs;
 use ryo_language::Instruments;
 use ryo_language::TreeLookupServicePort as TreeLookup;
@@ -26,6 +27,7 @@ use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
 use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
+use ryo_language::walk::concepts::syntax_tree_factory::interface::SyntaxTreeFactoryServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
 /// Keep the selected ports for the lifetime of this worker.
@@ -80,14 +82,20 @@ pub(crate) fn new<
     Spelling,
     ColumnsFactory,
     SpellingFactory,
+    Live,
+    LiveFactory,
 >(
     instruments: I,
     parts: WalkParts<TextRoles<Words, Lookup, Cells, (), (), Policies>, Constructors>,
-) -> impl WalkProviderServicePort<Instruments = I> + SyntaxStreamServicePort + PolicyServicePort
+) -> impl WalkProviderServicePort<Instruments = I>
++ SyntaxStreamServicePort
++ SyntaxTreeFactoryServicePort
++ PolicyServicePort
 where
     I: Instruments,
     Constructors: Into<(
         ParserFactory,
+        LiveFactory,
         LanguageFactory,
         VocabularyFactory,
         FillsFactory,
@@ -107,6 +115,8 @@ where
         SpellingFactory,
     )>,
     ParserFactory: FnOnce(OpaqueMacros<'static>, I, Decoded) -> S,
+    Live: SyntaxTreeOutboundPort,
+    LiveFactory: FnOnce(I, Fields) -> Live,
     LanguageFactory: FnOnce(I) -> L,
     VocabularyFactory: FnOnce(I, Cells, Lookup, Fields, fn(&Fields) -> FieldNames) -> Y,
     FillsFactory: FnOnce(I, Items) -> H,
@@ -164,6 +174,7 @@ where
 {
     let (
         parser,
+        tree,
         language,
         vocabulary,
         dispatch,
@@ -240,6 +251,7 @@ where
     );
     let mentions = mention(kit(), files.clone(), elements.clone(), cells, scopes);
     WalkProviderService::new(
+        tree(kit(), fields.clone()),
         WalkPorts {
             files,
             model,

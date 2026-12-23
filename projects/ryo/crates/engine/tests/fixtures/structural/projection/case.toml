@@ -21,6 +21,8 @@ roles = ["input"]
 sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
 [components]
+"engine.file_visitor" = "src/tree_cursor/concepts/file_visitor/service.rs"
+"engine.tree_cursor" = "src/tree_cursor/service.rs"
 "engine.flow_reachability" = "src/shared_flow/concepts/flow_reachability/service.rs"
 "engine.flow_compile" = "src/pack_compile/concepts/flow_compile/service.rs"
 "engine.pack_compile" = "src/pack_compile/service.rs"
@@ -32,6 +34,8 @@ sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 "engine.shared_flow" = "ryo_engine::shared_flow::service"
 
 [operations]
+"engine.file_visitor" = 1
+"engine.tree_cursor" = 1
 "engine.flow_reachability" = 1
 "engine.flow_compile" = 1
 "engine.pack_compile" = 1
@@ -40,6 +44,8 @@ sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 "engine.shared_flow" = 1
 
 [expected_outputs]
+"engine.file_visitor" = ["leaves"]
+"engine.tree_cursor" = ["leaves"]
 "engine.flow_reachability" = ["projection"]
 "engine.flow_compile" = ["projection"]
 "engine.pack_compile" = ["projection"]
@@ -88,3 +94,21 @@ operation = "engine.flow_reachability"
 point = "ryo_engine::shared_flow::concepts::flow_reachability::service"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "engine.tree_cursor"
+point = "ryo_engine::tree_cursor::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.file_visitor"
+point = "ryo_engine::tree_cursor::concepts::file_visitor::service"
+calls = 1
+counts = { nodes_visited = 4, subtrees_skipped = 0, tokens_scanned = 0, facts_queried = 0, semantic_files = 0, cfg_files = 0 }
+
+[[points]]
+operation = "engine.tree_cursor"
+point = "ryo_engine::tree_cursor::concepts::file_visitor::service"
+calls = 1
+counts = { nodes_visited = 4, subtrees_skipped = 0, tokens_scanned = 0, facts_queried = 0, semantic_files = 0, cfg_files = 0 }

@@ -2,11 +2,14 @@
 //! and lends the parsed file to `ParsedVisitServicePort`.
 use crate::domain::syntax::constants::WARNINGS;
 use crate::domain::syntax::types::{Directive, Level};
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::FileFacts;
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
+use ryo_language::walk::concepts::syntax_tree_factory::interface::SyntaxTreeFactoryServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_language::{SuppressionKind, SyntaxProperty};
 
 use super::readers::fills::interface::FillsServicePort;
@@ -73,18 +76,20 @@ use strum::EnumCount as _;
 
 /// Worker that retains the caller's ports across files.
 #[derive(Debug)]
-pub(super) struct WalkProviderService<P, Reset> {
+pub(super) struct WalkProviderService<Live, P, Reset> {
     /// Parser, relation services and vocabulary selected at the provider edge.
     ports: P,
+    /// Live parser selected by the composition root.
+    tree: Live,
     /// Select retained state for this worker.
     reset: Reset,
 }
 
-impl<P, Reset> WalkProviderService<P, Reset> {
+impl<Live, P, Reset> WalkProviderService<Live, P, Reset> {
     /// Bind the ports once when the provider opens a worker.
     #[must_use = "the worker owns its bound ports"]
-    pub(super) const fn new(ports: P, reset: Reset) -> Self {
-        Self { ports, reset }
+    pub(super) const fn new(tree: Live, ports: P, reset: Reset) -> Self {
+        Self { ports, tree, reset }
     }
 }
 
@@ -117,8 +122,8 @@ pub(super) struct WalkPorts<S, N, I, F, H, M, V, D, L, A, Y> {
     pub(crate) instruments: I,
 }
 
-impl<S, N, I, F, H, M, V, D, L, A, Y, Reset>
-    WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
+impl<Live: SyntaxTreeOutboundPort, S, N, I, F, H, M, V, D, L, A, Y, Reset>
+    WalkProviderService<Live, WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
 where
     I: Instruments,
     A: FieldsServicePort<Instruments = I>,
@@ -137,8 +142,9 @@ where
     }
 }
 
-impl<S, N, I, F, H, M, View, D, L, A, Y, Reset, Buffers> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, View, D, L, A, Y>, Reset>
+impl<Live: SyntaxTreeOutboundPort, S, N, I, F, H, M, View, D, L, A, Y, Reset, Buffers>
+    WalkProviderServicePort
+    for WalkProviderService<Live, WalkPorts<S, N, I, F, H, M, View, D, L, A, Y>, Reset>
 where
     View: FileViewServicePort + Clone + Send + Sync + 'static,
     D: ModelServicePort + Clone + Send + Sync + 'static,
@@ -240,11 +246,12 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, F, H, M, View, D, L, A, Y, Reset, Buffers, V, Tree> WalkUseCase
+impl<Live: SyntaxTreeOutboundPort, S, N, I, F, H, M, View, D, L, A, Y, Reset, Buffers, V, Tree>
+    WalkUseCase
     for WalkUseCaseImpl<
         '_,
         Tree,
-        WalkProviderService<WalkPorts<S, N, I, F, H, M, View, D, L, A, Y>, Reset>,
+        WalkProviderService<Live, WalkPorts<S, N, I, F, H, M, View, D, L, A, Y>, Reset>,
         V,
     >
 where
@@ -263,7 +270,7 @@ where
     Buffers: BuffersServicePort,
     I: Instruments,
     V: ParsedVisitServicePort<
-        WalkProviderService<WalkPorts<S, N, I, F, H, M, View, D, L, A, Y>, Reset>,
+        WalkProviderService<Live, WalkPorts<S, N, I, F, H, M, View, D, L, A, Y>, Reset>,
     >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -368,8 +375,9 @@ macro_rules! absent {
     };
 }
 
-impl<S, N, I, F, H, M, V, D, L, A, Y, Reset, Buffers> FillersServicePort
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
+impl<Live: SyntaxTreeOutboundPort, S, N, I, F, H, M, V, D, L, A, Y, Reset, Buffers>
+    FillersServicePort
+    for WalkProviderService<Live, WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
 where
     V: FileViewServicePort + Clone + Send + Sync + 'static,
     D: ModelServicePort + Clone + Send + Sync + 'static,
@@ -547,8 +555,8 @@ where
     }
 }
 
-impl<S, N, I, F, H, M, V, D, L, A, Y, Reset> SyntaxStreamServicePort
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
+impl<Live: SyntaxTreeOutboundPort, S, N, I, F, H, M, V, D, L, A, Y, Reset> SyntaxStreamServicePort
+    for WalkProviderService<Live, WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
 where
     S: RustSyntaxOutboundPort,
     A: FieldsServicePort,
@@ -601,10 +609,11 @@ impl<'a, W, V> From<(&'a W, &'a mut V, &'a mut ())> for SyntaxSessionService<'a,
     }
 }
 
-impl<S, N, I, F, H, M, V, D, L, A, Y, Reset, Sink> SyntaxSessionServicePort
+impl<Live: SyntaxTreeOutboundPort, S, N, I, F, H, M, V, D, L, A, Y, Reset, Sink>
+    SyntaxSessionServicePort
     for SyntaxSessionService<
         '_,
-        WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>,
+        WalkProviderService<Live, WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>,
         Sink,
     >
 where
@@ -625,8 +634,8 @@ where
     }
 }
 
-impl<S: RustSyntaxOutboundPort, N, I, F, H, M, V, D, L, A, Y, Reset> PolicyServicePort
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
+impl<Live, S: RustSyntaxOutboundPort, N, I, F, H, M, V, D, L, A, Y, Reset> PolicyServicePort
+    for WalkProviderService<Live, WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
 {
     type Facts = Vec<Directive>;
     fn prepare(
@@ -663,5 +672,13 @@ impl<S: RustSyntaxOutboundPort, N, I, F, H, M, V, D, L, A, Y, Reset> PolicyServi
             }
             Level::Warn | Level::Error => Disposition::Publish,
         }
+    }
+}
+
+impl<Live: SyntaxTreeOutboundPort, P, Reset> SyntaxTreeFactoryServicePort
+    for WalkProviderService<Live, P, Reset>
+{
+    fn syntax_tree(&self) -> impl SyntaxTreeProviderServicePort {
+        Live::Provider::from(&self.tree)
     }
 }

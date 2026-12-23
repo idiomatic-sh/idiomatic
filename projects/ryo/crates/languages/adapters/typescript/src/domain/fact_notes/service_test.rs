@@ -396,6 +396,7 @@ fn check_reader_selection() {
             },
             constructors: (
                 crate::outbound::syntax::adapters::oxc_parser::factory::new,
+                crate::outbound::syntax_tree::adapters::oxc_parser::factory::new,
                 crate::domain::language::factory::new,
                 crate::domain::syntax::factory::new,
                 crate::inbound::use_cases::walk::readers::fills::factory::new,

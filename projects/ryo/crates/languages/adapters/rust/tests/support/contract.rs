@@ -46,6 +46,7 @@ use ryo_language::connection::types::{FactAnswer, FillExtent};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_language::project::types::TextRoles;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::syntax_tree_factory::interface::SyntaxTreeFactoryServicePort;
 use ryo_provider_fixtures::Collect;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -681,7 +682,10 @@ pub(crate) fn verify_spelled_kind_coverage(
 pub(crate) fn provider<I>(
     kit: I,
 ) -> Result<
-    LanguageConnection<impl NumberedServicePort + 'static, impl LinkedServicePort + 'static>,
+    LanguageConnection<
+        impl NumberedServicePort<Worker: SyntaxTreeFactoryServicePort> + 'static,
+        impl LinkedServicePort + 'static,
+    >,
     FixedNamesError,
 >
 where

@@ -13,18 +13,22 @@ roles = ["expected"]
 sha256 = "25220c2d79f20986c2acf46020520f11c097484c6cb6cfb33caf9649c81c4bba"
 
 [components]
+"oxc.open_tree" = "src/outbound/syntax_tree/adapters/oxc_parser/adapter.rs"
 "oxc.write_nodes" = "src/outbound/syntax/adapters/oxc_parser/adapter.rs"
 "oxc.project_tokens" = "src/outbound/syntax/adapters/oxc_parser/passes/projection.rs"
 
 [operations]
+"oxc.open_tree" = 1
 "oxc.write_nodes" = 1
 "oxc.project_tokens" = 1
 
 [expected_outputs]
+"oxc.open_tree" = ["production-spans"]
 "oxc.write_nodes" = ["decoded-rows"]
 "oxc.project_tokens" = ["decoded-rows"]
 
 [entry_clocks]
+"oxc.open_tree" = "ryo_typescript::outbound::syntax_tree::adapters::oxc_parser::adapter.parse"
 "oxc.write_nodes" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.write_nodes"
 "oxc.project_tokens" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::projection::SyntaxOxcWriterReader.project_tokens"
 
@@ -37,5 +41,11 @@ counts = {}
 [[points]]
 operation = "oxc.project_tokens"
 point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::projection::SyntaxOxcWriterReader.project_tokens"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "oxc.open_tree"
+point = "ryo_typescript::outbound::syntax_tree::adapters::oxc_parser::adapter.parse"
 calls = 1
 counts = {}

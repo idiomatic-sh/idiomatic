@@ -5,3 +5,4 @@ pub(crate) mod embedded;
 pub(crate) mod manifest_reading;
 pub(crate) mod notes;
 pub(crate) mod syntax;
+pub(crate) mod syntax_tree;

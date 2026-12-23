@@ -29,3 +29,6 @@ mod anchor_match;
 
 #[path = "shared_flow/contract.rs"]
 mod shared_flow;
+
+#[path = "tree_cursor/contracts_suite.rs"]
+mod tree_cursor;

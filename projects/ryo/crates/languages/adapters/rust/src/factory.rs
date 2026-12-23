@@ -69,6 +69,7 @@ use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
 use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
+use ryo_language::walk::concepts::syntax_tree_factory::interface::SyntaxTreeFactoryServicePort;
 
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
@@ -357,7 +358,10 @@ pub(crate) fn build_walk<
     instruments: I,
     dependencies: D,
 ) -> impl WalkFactoryServicePort<
-    Worker: WalkProviderServicePort<Instruments = I> + SyntaxStreamServicePort + PolicyServicePort,
+    Worker: WalkProviderServicePort<Instruments = I>
+                + SyntaxStreamServicePort
+                + SyntaxTreeFactoryServicePort
+                + PolicyServicePort,
 >
 where
     I: Instruments,
@@ -390,6 +394,7 @@ where
         dependencies,
         (
             crate::outbound::syntax::adapters::ra_ap_syntax::factory::new,
+            crate::outbound::syntax_tree::adapters::ra_ap_syntax::factory::new,
             crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
@@ -498,7 +503,9 @@ pub fn new<
     registrar: &R,
 ) -> Result<
     LanguageConnection<
-        impl NumberedServicePort<Worker: SyntaxStreamServicePort + PolicyServicePort>
+        impl NumberedServicePort<
+            Worker: SyntaxTreeFactoryServicePort + SyntaxStreamServicePort + PolicyServicePort,
+        >
         + 'static
         + use<
             I,

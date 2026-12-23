@@ -118,6 +118,7 @@ where
             },
             constructors: (
                 move |_, _, _, _, _| syntax,
+                crate::outbound::syntax_tree::adapters::oxc_parser::factory::new,
                 crate::domain::language::factory::new,
                 crate::domain::syntax::factory::new,
                 crate::inbound::use_cases::walk::readers::fills::factory::new,

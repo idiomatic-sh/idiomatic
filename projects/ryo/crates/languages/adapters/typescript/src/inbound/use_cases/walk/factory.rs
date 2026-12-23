@@ -12,6 +12,7 @@ use crate::inbound::use_cases::walk::readers::fills::interface::ReaderVocabulary
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::types::ParserRoles;
 use crate::types::WalkNotes;
 use ryo_language::Instruments;
@@ -25,6 +26,7 @@ use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
+use ryo_language::walk::concepts::syntax_tree_factory::interface::SyntaxTreeFactoryServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
 /// Construct the worker with its caller's ports and bound readers.
@@ -76,16 +78,20 @@ pub(crate) fn new<
     Diagnostics,
     Constructors,
     Policies,
+    Live,
+    LiveFactory,
 >(
     instruments: I,
     parts: WalkParts<TextRoles<Words, Lookup, Cells, Source, Diagnostics, Policies>, Constructors>,
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch = Q::Storage<S::Projection>>
 + EmbeddedReadersServicePort
 + SyntaxStreamServicePort
++ SyntaxTreeFactoryServicePort
 + PolicyServicePort
 where
     Constructors: Into<(
         ParserFactory,
+        LiveFactory,
         LanguageFactory,
         VocabularyFactory,
         FillsFactory,
@@ -104,6 +110,8 @@ where
     )>,
     Decoder: Decoded + Clone + Send + Sync + 'static,
     ParserFactory: FnOnce(I, Decoder, ParserRoles<Numbered, Holding>, Source, Lookup) -> S,
+    Live: SyntaxTreeOutboundPort,
+    LiveFactory: FnOnce(I, Holding, Decoder) -> Live,
     LanguageFactory: FnOnce(I) -> L,
     VocabularyFactory: FnOnce(I, Cells, Lookup, Fields, fn(&Fields) -> FieldNames) -> K,
     FillsFactory: FnOnce(I, Items) -> R,
@@ -145,6 +153,7 @@ where
 {
     let (
         parser,
+        tree,
         language,
         vocabulary,
         fills,
@@ -201,26 +210,29 @@ where
     let holding = holding(kit(), placing.clone());
     let numbered = numbered(kit(), placing, holding.clone());
     let facts = facts(syntax, kit());
-    WalkProviderService::new(WalkPorts {
-        buffers: buffers(kit()),
-        vocabulary,
-        indexes,
-        fills: fills(kit(), items),
-        language: language(kit()),
-        views,
-        syntax: parser(
-            kit(),
-            decoded,
-            ParserRoles { numbered, holding },
-            source,
-            lookup,
-        ),
-        vue: vue(kit()),
-        svelte: svelte(kit()),
-        notes: WalkNotes {
-            facts,
-            codec: codec(kit()),
+    WalkProviderService::new(
+        tree(kit(), holding.clone(), decoded.clone()),
+        WalkPorts {
+            buffers: buffers(kit()),
+            vocabulary,
+            indexes,
+            fills: fills(kit(), items),
+            language: language(kit()),
+            views,
+            syntax: parser(
+                kit(),
+                decoded,
+                ParserRoles { numbered, holding },
+                source,
+                lookup,
+            ),
+            vue: vue(kit()),
+            svelte: svelte(kit()),
+            notes: WalkNotes {
+                facts,
+                codec: codec(kit()),
+            },
+            instruments,
         },
-        instruments,
-    })
+    )
 }

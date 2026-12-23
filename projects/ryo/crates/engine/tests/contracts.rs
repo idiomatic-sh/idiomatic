@@ -43,3 +43,8 @@ mod walk_fixture;
 /// Structural execution dependencies.
 #[path = "support/structural/factory.rs"]
 mod structural;
+
+#[path = "support/tree_cursor/factory.rs"]
+mod cursor_fixture;
+#[path = "support/tree_cursor/recorder.rs"]
+mod trace;

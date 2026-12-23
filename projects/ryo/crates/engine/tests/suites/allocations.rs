@@ -29,3 +29,6 @@ mod anchor_match;
 
 #[path = "shared_flow/allocations.rs"]
 mod shared_flow;
+
+#[path = "tree_cursor/allocations_suite.rs"]
+mod tree_cursor;

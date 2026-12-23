@@ -8,7 +8,19 @@ use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::walk::concepts::{
+    numbered::interface::NumberedServicePort as _,
+    syntax_tree::interface::SyntaxTreeServicePort,
+    syntax_tree_factory::interface::SyntaxTreeFactoryServicePort as _,
+    syntax_tree_provider::interface::{
+        SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
+    },
+    tree_consumer::interface::{TreeConsumerServicePort, TreeWalkServicePort},
+};
+use ryo_language::{Count, walk::concepts::syntax_tree::schema::NodeLookup};
+use ryo_language::{TokenDemand, connection::errors::WalkError};
 use ryo_replay::rows::{CapturedPath, PathQuery, RowOracle, RowProvider};
+use ryo_replay::{Capture, OracleChecks, Preparation, RecordingKit, ReplayCase};
 use ryo_replay::{ComponentKit, Counterexample, OperationId, ReplayError, Suite};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -107,6 +119,7 @@ impl<W: WalkEngineServicePort, P: LinkedServicePort> RowProvider<LanguageConnect
 pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
+    suite.run::<LiveParse>(root.join("syntax_tree/case.toml"))?;
     ryo_replay::row_cases!(suite, root, Named, Named;
         Mention at "ryo_rust::domain::mention::service::MentionService.fill" => ("named.mention", "mention", "input.rs"),
     );
@@ -393,5 +406,146 @@ fn checked_rows(selection: Relation, reading: Reading) -> Result<Vec<Vec<Cell>>,
             "unexpected fill for {selection:?}: {:?}",
             reading.answer
         )))
+    }
+}
+
+/// Compare the production spans against the independent syntax relation.
+struct LiveParse;
+#[derive(Default)]
+/// Ordered source ranges of the file and its direct children.
+struct ProductionSpans(Vec<(u32, u32)>);
+/// One file borrow from the production parser.
+struct ReadSpans<'a, T>(&'a mut ProductionSpans, &'a T);
+impl TreeConsumerServicePort for ProductionSpans {
+    fn begin_file(&mut self) {
+        self.0.clear();
+    }
+    type Walk<'a, T: SyntaxTreeServicePort + 'a> = ReadSpans<'a, T>;
+}
+impl<'a, T> From<(&'a mut ProductionSpans, &'a T)> for ReadSpans<'a, T> {
+    fn from((output, tree): (&'a mut ProductionSpans, &'a T)) -> Self {
+        Self(output, tree)
+    }
+}
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ReadSpans<'_, T> {
+    fn walk(&mut self) -> Result<(), WalkError> {
+        let tree = self.1;
+        if !tree.diagnostics().is_empty() {
+            return Err(WalkError::Rejected);
+        }
+        let extent = tree.span(tree.root());
+        self.0.0.push((extent.start.into(), extent.end.into()));
+        for index in 0..tree.child_count(tree.root()).0 {
+            let NodeLookup::Found(child) = tree.child(tree.root(), Count(index)) else {
+                return Err(WalkError::Library);
+            };
+            let span = tree.span(child);
+            self.0.0.push((span.start.into(), span.end.into()));
+        }
+        Ok(())
+    }
+}
+/// Open one worker session and collect the top-level ranges.
+fn read_spans<P>(parser: &P, source: &[u8]) -> Result<Vec<(u32, u32)>, WalkError>
+where
+    P: SyntaxTreeProviderServicePort,
+{
+    let mut storage = parser.storage();
+    let mut spans = ProductionSpans::default();
+    spans.begin_file();
+    P::Session::from((parser, &mut spans, &mut storage)).open_tree(
+        "input.rs".into(),
+        source,
+        TokenDemand::NodesOnly,
+    )?;
+    Ok(spans.0)
+}
+impl ReplayCase<RecordingKit> for LiveParse {
+    const OPERATION: OperationId = OperationId::new("ra.open_tree");
+    type Prepared = (Vec<u8>, RecordingKit);
+    type Expected = Vec<(u32, u32)>;
+    type Output<'a> = Result<Self::Expected, ReplayError>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let source = capture.file("input.rs")?;
+        if !source.is_ascii()
+            || capture.file("expected.rs")?
+                != include_bytes!("../fixtures/relations/syntax_tree/expected.rs")
+        {
+            return Err(ReplayError::new("invalid syntax reference"));
+        }
+        let mut lines = vec![0];
+        for (index, byte) in source.iter().enumerate() {
+            if *byte == b'\n' {
+                lines.push(
+                    u32::try_from(index + 1)
+                        .map_err(|_overflow| ReplayError::new("source too long"))?,
+                );
+            }
+        }
+        let offset = |line: u32, column: u32| {
+            usize::try_from(line - 1)
+                .ok()
+                .and_then(|index| lines.get(index))
+                .map(|start| start + column - 1)
+                .ok_or_else(|| ReplayError::new("invalid reference position"))
+        };
+        let mut expected = Vec::new();
+        let mut next = 0;
+        for row in Provider::expected(Relation::SyntaxTree, None)? {
+            let [_, _, Cell::Name(text), _, Cell::Span(start, end)] = row.as_slice() else {
+                return Err(ReplayError::new("invalid syntax row"));
+            };
+            if text.is_empty() {
+                let start = offset(start.line, start.column)?;
+                let end = offset(end.line, end.column)?;
+                if start >= next {
+                    if !expected.is_empty() {
+                        next = end;
+                    }
+                    expected.push((start, end));
+                }
+            }
+        }
+        if expected.len() < 2 {
+            return Err(ReplayError::new("missing top-level syntax"));
+        }
+        Ok(Preparation {
+            prepared: (source.to_vec(), kit),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let port =
+            contract::provider(state.1.at_point(
+                "ryo_rust::outbound::syntax_tree::adapters::ra_ap_syntax::adapter.parse",
+            ))
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let worker = port
+            .as_ref()
+            .walk
+            .try_worker()
+            .map_err(|error| ReplayError::new(format!("{error:?}")))?;
+        read_spans(&worker.syntax_tree(), &state.0)
+            .map_err(|error| ReplayError::new(format!("{error:?}")))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "production-spans",
+            actual.and_then(|ranges| {
+                if ranges == *expected {
+                    Ok(())
+                } else {
+                    Err(ReplayError::new(format!(
+                        "expected {expected:?}, saw {ranges:?}"
+                    )))
+                }
+            }),
+        );
     }
 }

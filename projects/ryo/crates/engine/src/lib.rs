@@ -29,3 +29,4 @@ pub mod whole_file_openers;
 
 #[cfg(test)]
 extern crate self as ryo_engine;
+pub mod tree_cursor;

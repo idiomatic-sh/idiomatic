@@ -16,6 +16,7 @@ autotests = false
 name = "ryo_typescript"
 
 [dependencies]
+rustc-hash.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0" }
 serde.workspace = true
 postcard.workspace = true

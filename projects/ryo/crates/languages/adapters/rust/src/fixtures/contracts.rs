@@ -248,6 +248,7 @@ where
             },
             constructors: (
                 move |_, _, _| syntax,
+                crate::outbound::syntax_tree::adapters::ra_ap_syntax::factory::new,
                 move |_| language,
                 crate::domain::syntax::factory::new,
                 crate::inbound::use_cases::walk::readers::fills::factory::new,

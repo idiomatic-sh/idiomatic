@@ -3321,7 +3321,7 @@ mod structural {
     macro_rules! stream_registration {
         ($register:ident, $adapter:ident, |$observer:ident, $words:ident, $cells:ident, $terms:ident| ($source:expr, $diagnostics:expr, $relations:expr)) => {
             fn $register<K: Instruments>(kit: K) -> Result<(
-                Arc<impl NumberedServicePort<Worker: SyntaxStreamServicePort + PolicyServicePort>>,
+                Arc<impl NumberedServicePort<Worker: SyntaxStreamServicePort + PolicyServicePort + ryo_language::walk::concepts::syntax_tree_factory::interface::SyntaxTreeFactoryServicePort>>,
                 LanguageName,
             ), String> {
                 let mut selected_walk = None;

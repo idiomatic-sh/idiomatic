@@ -29,3 +29,4 @@ pub(crate) mod anchor_match;
 
 /// Replay the structural shared flow operation.
 pub(crate) mod shared_flow;
+pub(crate) mod tree_cursor;
