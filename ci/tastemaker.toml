@@ -1,4 +1,4 @@
-tastemaker = "0.3.0"
+tastemaker = "0.3.1"
 workspace = { name = "ci", dependencies = [
   { package = "idiomatic.arch", path = "../tastemaker" },
   { package = "idiomatic.ci", path = "tastemaker" },
