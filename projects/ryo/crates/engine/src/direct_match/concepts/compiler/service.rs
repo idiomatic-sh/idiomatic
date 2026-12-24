@@ -4,10 +4,11 @@ use super::interface::CompilerServicePort;
 use crate::direct_match::schema::{
     CapturePattern, ClauseId, CommentDirectiveGrammar, CompiledClause, CompiledCondition,
     CompiledEdge, CompiledPolicy, CompiledShape, ConditionRegex, DirectCompileError, DirectProgram,
-    DirectoryGate, LineExact, LiteralScreen, SourceExact, is_file_only_condition, value_has_window,
+    DirectoryGate, LineExact, LiteralScreen, RegexScreen, SourceExact, is_file_only_condition,
+    value_has_window,
 };
 use crate::direct_walk::schema::WalkAction;
-use aho_corasick::dfa::DFA;
+use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use instrumentation::{Instruments, PointName};
 use regex::bytes::Regex;
 use ryo_language::{Flag, GrammarClosure, KindBits, SyntaxProperty};
@@ -34,10 +35,14 @@ impl<I: Instruments> CompilerService<I> {
 /// Shared pack-level accumulation across all compiled clauses.
 #[derive(Default)]
 struct PackState {
-    /// Deduplicated literal needles for the Aho-Corasick pre-screen DFA.
+    /// Deduplicated literal needles for the Aho-Corasick pre-screen automaton.
     needles: Vec<Box<[u8]>>,
     /// Index of each distinct needle in `needles`.
     needle_ids: BTreeMap<Box<[u8]>, usize>,
+    /// Deduplicated file-level regexes for the `RegexSet` pre-screen.
+    regexes: Vec<String>,
+    /// Index of each distinct file-level regex in `regexes`.
+    regex_ids: BTreeMap<String, usize>,
     /// Shared comment directive regex pair, if any clause uses comment directives.
     comment_spec: Option<(String, String)>,
 }
@@ -52,6 +57,17 @@ impl PackState {
         let owned: Box<[u8]> = bytes.into();
         self.needles.push(owned.clone());
         let _prev = self.needle_ids.insert(owned, id);
+        id
+    }
+
+    /// Intern a required file-level regex pattern and return its pattern ID.
+    fn intern_regex(&mut self, pattern: &str) -> usize {
+        if let Some(&id) = self.regex_ids.get(pattern) {
+            return id;
+        }
+        let id = self.regexes.len();
+        self.regexes.push(pattern.to_owned());
+        let _prev = self.regex_ids.insert(pattern.to_owned(), id);
         id
     }
 }
@@ -140,23 +156,7 @@ fn compile_pack(
     );
 
     let directory_gate = compute_directory_gate(&clauses);
-    let literal_screen = if state.needles.is_empty() {
-        LiteralScreen::Disabled
-    } else {
-        let dfa =
-            DFA::new(&state.needles).map_err(|_error| DirectCompileError::LiteralAutomaton)?;
-        LiteralScreen::Dfa {
-            dfa: Box::new(dfa),
-            pattern_count: state.needles.len(),
-        }
-    };
-    let comment_grammar = match state.comment_spec {
-        None => CommentDirectiveGrammar::Unused,
-        Some((directive, entry)) => CommentDirectiveGrammar::Active {
-            directive: Regex::new(&directive).map_err(|_error| DirectCompileError::InvalidRegex)?,
-            entry: Regex::new(&entry).map_err(|_error| DirectCompileError::InvalidRegex)?,
-        },
-    };
+    let (literal_screen, regex_screen, comment_grammar) = build_screens(&state)?;
 
     Ok(DirectProgram {
         clauses: clauses.into_boxed_slice(),
@@ -175,8 +175,44 @@ fn compile_pack(
         grammar_children: grammar_children.into_boxed_slice(),
         directory_gate,
         literal_screen,
+        regex_screen,
         comment_grammar,
     })
+}
+
+/// Build the pack-wide literal automaton, regex set, and shared comment directive grammar.
+fn build_screens(
+    state: &PackState,
+) -> Result<(LiteralScreen, RegexScreen, CommentDirectiveGrammar), DirectCompileError> {
+    let literal_screen = if state.needles.is_empty() {
+        LiteralScreen::Disabled
+    } else {
+        let ac = AhoCorasick::builder()
+            .kind(Some(AhoCorasickKind::DFA))
+            .build(&state.needles)
+            .map_err(|_error| DirectCompileError::LiteralAutomaton)?;
+        LiteralScreen::Automaton {
+            ac: Box::new(ac),
+            pattern_count: state.needles.len(),
+        }
+    };
+    let regex_screen = if state.regexes.is_empty() {
+        RegexScreen::Disabled
+    } else {
+        let mut compiled = Vec::with_capacity(state.regexes.len());
+        for pat in &state.regexes {
+            compiled.push(Regex::new(pat).map_err(|_error| DirectCompileError::InvalidRegex)?);
+        }
+        RegexScreen::Patterns(compiled.into_boxed_slice())
+    };
+    let comment_grammar = match &state.comment_spec {
+        None => CommentDirectiveGrammar::Unused,
+        Some((directive, entry)) => CommentDirectiveGrammar::Active {
+            directive: Regex::new(directive).map_err(|_error| DirectCompileError::InvalidRegex)?,
+            entry: Regex::new(entry).map_err(|_error| DirectCompileError::InvalidRegex)?,
+        },
+    };
+    Ok((literal_screen, regex_screen, comment_grammar))
 }
 
 /// Precompute grammar reachability, pack-wide descent actions, and per-clause descent masks.
@@ -245,19 +281,26 @@ fn compile_clause(
 ) -> Result<CompiledClause, DirectCompileError> {
     let mut needs_tokens = Flag::Lowered;
     let mut literal_groups = Vec::new();
-    let root = compile_shape(
-        &clause.root,
-        state,
+    let mut regex_ids = Vec::new();
+    let is_token_root = if clause.root.element == MatchElement::Node {
+        Flag::Lowered
+    } else {
+        Flag::Raised
+    };
+    let mut shape_ctx = ShapeCompileCtx {
+        pack: state,
         max_kind,
-        &mut needs_tokens,
-        &mut literal_groups,
-        Flag::Raised,
-    )?;
+        needs_tokens: &mut needs_tokens,
+        literal_groups: &mut literal_groups,
+        regex_ids: &mut regex_ids,
+    };
+    let root = compile_shape(&clause.root, &mut shape_ctx, Flag::Raised, is_token_root)?;
 
     let mut file_guards = Vec::new();
     let mut conditions = Vec::new();
     let mut has_window = Flag::Lowered;
     let mut has_collection = Flag::Lowered;
+    let mut needs_cfg = Flag::Lowered;
 
     for cond in &clause.conditions {
         let compiled = compile_condition(cond)?;
@@ -272,6 +315,16 @@ fn compile_clause(
             .any(|(_, prop)| is_collection_property(*prop) == Flag::Raised)
         {
             has_collection = Flag::Raised;
+        }
+        if compiled.reads.iter().any(|(_, prop)| {
+            matches!(
+                prop,
+                SyntaxProperty::FlowPath
+                    | SyntaxProperty::FlowReachable
+                    | SyntaxProperty::FlowImplicitReturn
+            )
+        }) {
+            needs_cfg = Flag::Raised;
         }
         if is_file_only_condition(cond) == Flag::Raised {
             file_guards.push(compiled);
@@ -321,7 +374,9 @@ fn compile_clause(
         conditions: conditions.into_boxed_slice(),
         policy,
         literal_groups: literal_groups.into_boxed_slice(),
+        regex_ids: regex_ids.into_boxed_slice(),
         needs_tokens,
+        needs_cfg,
         has_window,
         has_collection,
         root_kinds,
@@ -329,22 +384,71 @@ fn compile_clause(
     })
 }
 
-/// Compile one recursive `StructuralMatch` shape.
-fn compile_shape(
-    shape: &StructuralMatch,
-    state: &mut PackState,
-    max_kind: &mut usize,
-    needs_tokens: &mut Flag,
-    literal_groups: &mut Vec<Box<[usize]>>,
-    positive_branch: Flag,
-) -> Result<CompiledShape, DirectCompileError> {
-    if shape.element != MatchElement::Node {
-        *needs_tokens = Flag::Raised;
+/// Derive a sound file-level unanchored regex from a token-root `Matches`/`Capture` pattern.
+fn file_level_regex(pattern: &str) -> Option<&str> {
+    let trimmed = pattern.strip_prefix('^').unwrap_or(pattern);
+    let trimmed = trimmed.strip_suffix('$').unwrap_or(trimmed);
+    if trimmed.len() < 4 || trimmed.contains("\\A") || trimmed.contains("\\z") || trimmed.contains("(?m") {
+        return None;
     }
-    for &kind in &shape.kinds {
-        *max_kind = (*max_kind).max(usize::from(u16::from(kind)) + 1);
+    // Reject unescaped `^` or `$` outside `[...]` character classes.
+    let mut in_class = false;
+    let mut escaped = false;
+    for ch in trimmed.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if in_class {
+            if ch == ']' {
+                in_class = false;
+            }
+            continue;
+        }
+        match ch {
+            '[' => in_class = true,
+            '^' | '$' => return None,
+            _ => {}
+        }
     }
+    let compiled = Regex::new(trimmed).ok()?;
+    if compiled.is_match(b"") {
+        return None;
+    }
+    Some(trimmed)
+}
 
+/// Compiled shape test predicates extracted from `StructuralTest`s.
+struct CompiledShapeTests {
+    /// Allowed operator/modifier tags.
+    tags: Vec<KindBits>,
+    /// Optional exact source bytes filter.
+    source_exact: SourceExact,
+    /// Optional exact one-based start line filter.
+    line_exact: LineExact,
+    /// Whether only indentation may precede this element on its line.
+    line_head: Flag,
+    /// Required byte-slice regexes.
+    matches: Vec<Regex>,
+    /// Forbidden byte-slice regexes.
+    excludes: Vec<Regex>,
+    /// Whole-node or group-1 byte projection.
+    capture_pattern: CapturePattern,
+}
+
+/// Compile all `StructuralTest`s on one shape and intern positive pre-screen needles/regexes.
+fn compile_shape_tests(
+    tests: &[StructuralTest],
+    state: &mut PackState,
+    literal_groups: &mut Vec<Box<[usize]>>,
+    regex_ids: &mut Vec<usize>,
+    positive_branch: Flag,
+    screen_regex: Flag,
+) -> Result<CompiledShapeTests, DirectCompileError> {
     let mut tags = Vec::new();
     let mut source_exact = SourceExact::Any;
     let mut line_exact = LineExact::Any;
@@ -353,7 +457,7 @@ fn compile_shape(
     let mut excludes = Vec::new();
     let mut capture_pattern = CapturePattern::Whole;
 
-    for test in &shape.tests {
+    for test in tests {
         match test {
             StructuralTest::Tag(items) => tags.extend_from_slice(items),
             StructuralTest::Source(word) => {
@@ -367,6 +471,12 @@ fn compile_shape(
             StructuralTest::Line(line) => line_exact = LineExact::Exact(*line),
             StructuralTest::LineHead => line_head = Flag::Raised,
             StructuralTest::Matches(pattern) => {
+                if positive_branch == Flag::Raised
+                    && screen_regex == Flag::Raised
+                    && let Some(file_pat) = file_level_regex(pattern.as_ref())
+                {
+                    regex_ids.push(state.intern_regex(file_pat));
+                }
                 matches.push(
                     Regex::new(pattern.as_ref())
                         .map_err(|_error| DirectCompileError::InvalidRegex)?,
@@ -379,6 +489,12 @@ fn compile_shape(
                 );
             }
             StructuralTest::Capture(pattern) => {
+                if positive_branch == Flag::Raised
+                    && screen_regex == Flag::Raised
+                    && let Some(file_pat) = file_level_regex(pattern.as_ref())
+                {
+                    regex_ids.push(state.intern_regex(file_pat));
+                }
                 capture_pattern = CapturePattern::Group(
                     Regex::new(pattern.as_ref())
                         .map_err(|_error| DirectCompileError::InvalidRegex)?,
@@ -386,6 +502,61 @@ fn compile_shape(
             }
         }
     }
+    Ok(CompiledShapeTests {
+        tags,
+        source_exact,
+        line_exact,
+        line_head,
+        matches,
+        excludes,
+        capture_pattern,
+    })
+}
+
+/// Mutable per-clause compilation state threaded through `compile_shape`.
+struct ShapeCompileCtx<'a> {
+    /// Shared pack-level needle and regex interner.
+    pack: &'a mut PackState,
+    /// Running maximum kind code encountered across the pack.
+    max_kind: &'a mut usize,
+    /// Raised if any shape or axis requires lexical tokens.
+    needs_tokens: &'a mut Flag,
+    /// Required byte literal groups for this clause.
+    literal_groups: &'a mut Vec<Box<[usize]>>,
+    /// Required file-level regex IDs for this clause.
+    regex_ids: &'a mut Vec<usize>,
+}
+
+/// Compile one recursive `StructuralMatch` shape.
+fn compile_shape(
+    shape: &StructuralMatch,
+    ctx: &mut ShapeCompileCtx<'_>,
+    positive_branch: Flag,
+    screen_regex: Flag,
+) -> Result<CompiledShape, DirectCompileError> {
+    if shape.element != MatchElement::Node {
+        *ctx.needs_tokens = Flag::Raised;
+    }
+    for &kind in &shape.kinds {
+        *ctx.max_kind = (*ctx.max_kind).max(usize::from(u16::from(kind)) + 1);
+    }
+
+    let CompiledShapeTests {
+        tags,
+        source_exact,
+        line_exact,
+        line_head,
+        matches,
+        excludes,
+        capture_pattern,
+    } = compile_shape_tests(
+        &shape.tests,
+        ctx.pack,
+        ctx.literal_groups,
+        ctx.regex_ids,
+        positive_branch,
+        screen_regex,
+    )?;
 
     let mut edges = Vec::with_capacity(shape.edges.len());
     for edge in &shape.edges {
@@ -393,7 +564,7 @@ fn compile_shape(
             edge.navigation,
             Navigation::Prev | Navigation::Prior | Navigation::Next | Navigation::Leading
         ) {
-            *needs_tokens = Flag::Raised;
+            *ctx.needs_tokens = Flag::Raised;
         }
         let child_positive = if positive_branch == Flag::Raised
             && matches!(
@@ -404,14 +575,7 @@ fn compile_shape(
         } else {
             Flag::Lowered
         };
-        let target = compile_shape(
-            &edge.target,
-            state,
-            max_kind,
-            needs_tokens,
-            literal_groups,
-            child_positive,
-        )?;
+        let target = compile_shape(&edge.target, ctx, child_positive, Flag::Lowered)?;
         edges.push(CompiledEdge {
             navigation: edge.navigation,
             through: edge.through.clone(),

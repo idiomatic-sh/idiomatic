@@ -33,8 +33,6 @@ enum TreePoint {
     Parse,
     /// Construct immutable Rowan `GreenNode` without `RedNode` shadow copies.
     BuildGreen,
-    /// Lazily materialize file tokens on demand.
-    Tokens,
     /// Lazily materialize file comments on demand.
     Comments,
     /// Lazily resolve a single node-local language fact.
@@ -48,7 +46,6 @@ impl From<TreePoint> for PointName {
             TreePoint::Lex => concat!(module_path!(), ".lex").into(),
             TreePoint::Parse => concat!(module_path!(), ".parse").into(),
             TreePoint::BuildGreen => concat!(module_path!(), ".build_green").into(),
-            TreePoint::Tokens => concat!(module_path!(), ".tokens").into(),
             TreePoint::Comments => concat!(module_path!(), ".comments").into(),
             TreePoint::Fact => concat!(module_path!(), ".fact").into(),
         }
@@ -177,9 +174,7 @@ where
         if self.demand == TokenDemand::NodesOnly {
             return;
         }
-        self.instruments.measure(TreePoint::Tokens.into(), || {
-            schemas::push_tokens(self.fields, node, self.bom, out);
-        });
+        schemas::push_tokens(self.fields, node, self.bom, out);
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -197,6 +192,16 @@ where
         Ok(self.instruments.measure(TreePoint::Fact.into(), || {
             schemas::token_fact(self.source, token, property)
         }))
+    }
+
+    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+
+    fn has_token_kind(&self, _kind: ryo_language::KindBits) -> ryo_language::Flag {
+        if self.demand == TokenDemand::NodesOnly {
+            ryo_language::Flag::Lowered
+        } else {
+            ryo_language::Flag::Raised
+        }
     }
 
     fn comments(&self) -> &[RawComment] {

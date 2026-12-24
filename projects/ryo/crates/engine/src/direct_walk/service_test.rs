@@ -60,6 +60,22 @@ impl SyntaxTreeServicePort for UnitTree {
     fn annotation_kind(&self) -> AnnotationKind {
         AnnotationKind::Absent
     }
+
+    fn token_fact(
+        &self,
+        _owner: Self::Node,
+        _token: SyntaxToken,
+        _property: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        Err(WalkError::Unsupported)
+    }
+
+    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+
+    fn has_token_kind(&self, _kind: KindBits) -> ryo_language::Flag {
+        ryo_language::Flag::Raised
+    }
+
     fn flow_graph(&self) -> Result<&FileFlow, WalkError> {
         Ok(&self.flow)
     }

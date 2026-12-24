@@ -3308,7 +3308,6 @@ mod structural {
     use ryo_engine::direct_match::{
         self,
         interface::{DirectCompileServicePort as _, DirectExecuteServicePort},
-        schema::DirectProgram,
     };
     use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
     use ryo_language::walk::concepts::{
@@ -3599,7 +3598,7 @@ mod structural {
         let program = direct_match::factory::compiler(kit.clone())
             .compile(&vocab.grammar, &plans)
             .map_err(|err| format!("compile {err:?}"))?;
-        let execute = |files: &[&str]| -> Result<(Vec<CanonicalFinding>, usize), String> {
+        let execute = |next: &AtomicUsize| -> Result<(Vec<CanonicalFinding>, usize), String> {
             let worker = walk.try_worker().map_err(|e| format!("{e:?}"))?;
             let mut executor = direct_match::factory::executor(
                 &worker,
@@ -3609,47 +3608,56 @@ mod structural {
             );
             let mut findings = Vec::new();
             let mut refused = 0;
-            for &file in files {
-                let disk;
-                let bytes = if let Some(edited) = request
-                    .beside
-                    .iter()
-                    .find(|source| source.path.as_ref() == file)
-                {
-                    edited.text.0.as_bytes()
-                } else {
-                    disk = fs::read(request.root.join(file)).map_err(|e| format!("{file}: {e}"))?;
-                    &disk
-                };
-                let hits = match executor.execute(&program, file.into(), bytes.into()) {
-                    Ok(hits) => hits,
-                    Err(ryo_language::connection::errors::WalkError::Rejected) => {
-                        refused += 1;
-                        continue;
+            const CHUNK: usize = 8;
+            loop {
+                let lo = next.fetch_add(CHUNK, Ordering::Relaxed);
+                if lo >= paths.len() {
+                    break;
+                }
+                let hi = (lo + CHUNK).min(paths.len());
+                for &file in &paths[lo..hi] {
+                    let disk;
+                    let bytes = if let Some(edited) = request
+                        .beside
+                        .iter()
+                        .find(|source| source.path.as_ref() == file)
+                    {
+                        edited.text.0.as_bytes()
+                    } else {
+                        disk =
+                            fs::read(request.root.join(file)).map_err(|e| format!("{file}: {e}"))?;
+                        &disk
+                    };
+                    let hits = match executor.execute(&program, file.into(), bytes.into()) {
+                        Ok(hits) => hits,
+                        Err(ryo_language::connection::errors::WalkError::Rejected) => {
+                            refused += 1;
+                            continue;
+                        }
+                        Err(error) => return Err(format!("{file}: {error:?}")),
+                    };
+                    for hit in hits {
+                        findings.push(CanonicalFinding {
+                            rule: owners[hit.rule].clone(),
+                            file: file.to_owned(),
+                            start: hit.start,
+                            end: hit.end,
+                        });
                     }
-                    Err(error) => return Err(format!("{file}: {error:?}")),
-                };
-                for hit in hits {
-                    findings.push(CanonicalFinding {
-                        rule: owners[hit.rule].clone(),
-                        file: file.to_owned(),
-                        start: hit.start,
-                        end: hit.end,
-                    });
                 }
             }
             Ok((findings, refused))
         };
+        let next = AtomicUsize::new(0);
         let (findings, refused) = if workers == 1 {
-            execute(&paths)?
+            execute(&next)?
         } else {
             std::thread::scope(|scope| -> Result<_, String> {
                 let jobs: Vec<_> = (0..workers)
-                    .map(|i| {
-                        let files =
-                            &paths[i * paths.len() / workers..(i + 1) * paths.len() / workers];
+                    .map(|_| {
                         let task = &execute;
-                        scope.spawn(move || task(files))
+                        let cursor = &next;
+                        scope.spawn(move || task(cursor))
                     })
                     .collect();
                 let mut rows = Vec::new();
@@ -4264,7 +4272,7 @@ mod structural {
             rules: Vec<String>,
             owners: Vec<String>,
             failures: Vec<String>,
-            program: DirectProgram,
+            program: ryo_engine::direct_match::schema::DirectProgram,
             executor: E,
         }
 

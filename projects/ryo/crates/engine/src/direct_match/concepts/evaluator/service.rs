@@ -155,13 +155,33 @@ struct OutputState<Facts> {
     /// Findings awaiting comment-directive filtering.
     governed: Vec<(DirectHit, usize)>,
     /// Findings excluded by `MatchExtent::Exclude`.
-    excluded: BTreeSet<((usize, NodeIdentity), (u32, u32))>,
+    excluded: FxHashSet<((usize, NodeIdentity), (u32, u32))>,
     /// Earliest projected span per `(rule, id)` for `MatchExtent::First`.
-    earliest: BTreeMap<(usize, NodeIdentity), (u32, u32)>,
+    earliest: FxHashMap<(usize, NodeIdentity), (u32, u32)>,
     /// Lazily populated byte offsets of line starts.
     line_starts: Vec<usize>,
     /// Lazily prepared language policy facts (`#[allow(...)]`, etc.).
     policy_facts: OnceCell<Facts>,
+}
+
+/// Order CFG-needing candidates first so adapters build semantic+CFG at most once per file.
+fn prioritize_cfg_hits<Node>(program: &DirectProgram, hits: &mut [StructuralHit<Node>]) {
+    let has_cfg = hits.iter().any(|hit| {
+        program
+            .clauses
+            .get(hit.clause.0)
+            .is_some_and(|clause| clause.needs_cfg == Flag::Raised)
+    });
+    if has_cfg {
+        hits.sort_by_key(|hit| {
+            u8::from(
+                program
+                    .clauses
+                    .get(hit.clause.0)
+                    .is_none_or(|clause| clause.needs_cfg == Flag::Lowered),
+            )
+        });
+    }
 }
 
 /// Shared read-only file inputs for surviving-candidate fact materialization.
@@ -204,12 +224,14 @@ where
         let mut out = OutputState::<Pol::Facts> {
             published: Vec::new(),
             governed: Vec::new(),
-            excluded: BTreeSet::new(),
-            earliest: BTreeMap::new(),
+            excluded: FxHashSet::default(),
+            earliest: FxHashMap::default(),
             line_starts: Vec::new(),
             policy_facts: OnceCell::new(),
         };
         let mut groups: WindowGroups<T::Node> = BTreeMap::new();
+        let mut hits = hits;
+        prioritize_cfg_hits(program, &mut hits);
 
         for hit in hits {
             let clause = program

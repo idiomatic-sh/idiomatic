@@ -1,9 +1,9 @@
 //! Pure read-only language facts for one parsed file.
 
 use super::schema::{AnnotationKind, NodeFacts, SyntaxToken};
-use crate::SyntaxProperty;
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
+use crate::{Flag, KindBits, SyntaxProperty};
 
 /// Read-only view of a native syntax tree.
 ///
@@ -38,15 +38,18 @@ pub trait SyntaxTreeServicePort {
     /// Reports analysis failure or an unavailable language capability.
     fn token_fact(
         &self,
-        _owner: Self::Node,
-        _token: SyntaxToken,
-        _property: SyntaxProperty,
-    ) -> Result<SyntaxValue, WalkError> {
-        Ok(SyntaxValue::Absent)
-    }
+        owner: Self::Node,
+        token: SyntaxToken,
+        property: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError>;
 
     /// Collect semantic syntax-error spans when diagnostic verification is explicitly requested.
-    fn semantic_diagnostics(&self, _out: &mut Vec<crate::ByteSpan>) {}
+    fn semantic_diagnostics(&self, out: &mut Vec<crate::ByteSpan>);
+
+    /// Whether the parsed file may contain at least one lexical token of `kind`.
+    ///
+    /// Returns `Flag::Lowered` only when `kind` is guaranteed absent from this file.
+    fn has_token_kind(&self, kind: KindBits) -> Flag;
 
     /// Raw source comments in byte order, materialized lazily.
     fn comments(&self) -> &[RawComment];

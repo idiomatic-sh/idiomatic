@@ -1,7 +1,7 @@
 //! Immutable compiled direct-pull program and compact candidate output types.
 
 use crate::direct_walk::schema::WalkAction;
-use aho_corasick::dfa::DFA;
+use aho_corasick::AhoCorasick;
 use regex::bytes::Regex;
 use ryo_language::{Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
@@ -176,18 +176,27 @@ pub enum CommentDirectiveGrammar {
     },
 }
 
-/// Optional Aho-Corasick pre-parse literal screener across the pack.
+/// Optional SIMD Aho-Corasick pre-parse literal screener across the pack.
 #[derive(Clone, Debug)]
 pub enum LiteralScreen {
     /// No required literal patterns exist in the pack.
     Disabled,
-    /// Single-pass byte DFA checking presence of all required literal needles.
-    Dfa {
-        /// Compiled Aho-Corasick DFA.
-        dfa: Box<DFA>,
+    /// Single-pass SIMD automaton checking presence of all required literal needles.
+    Automaton {
+        /// Compiled Aho-Corasick automaton.
+        ac: Box<AhoCorasick>,
         /// Total distinct literal needle count.
         pattern_count: usize,
     },
+}
+
+/// Optional pre-parse SIMD regex screener for token-root clauses.
+#[derive(Clone, Debug)]
+pub enum RegexScreen {
+    /// No token-root file-level regex guards exist in the pack.
+    Disabled,
+    /// Individual LazyDFA/SIMD regexes tested on source bytes for token-root clauses.
+    Patterns(Box<[Regex]>),
 }
 
 /// Up-front directory gate derived from clause file-path conditions.
@@ -216,8 +225,12 @@ pub struct CompiledClause {
     pub policy: CompiledPolicy,
     /// CNF literal needle groups in `DirectProgram::literal_screen`.
     pub literal_groups: Box<[Box<[usize]>]>,
+    /// Required file-level regex indices in `DirectProgram::regex_screen`.
+    pub regex_ids: Box<[usize]>,
     /// Whether any edge or root requires lexical tokens.
     pub needs_tokens: Flag,
+    /// Whether any condition reads a CFG property (`FlowPath`, `FlowReachable`, `FlowImplicitReturn`).
+    pub needs_cfg: Flag,
     /// Whether any condition uses a window aggregate (`Maximum`, `DistinctCount`, `SameSet`).
     pub has_window: Flag,
     /// Whether any condition reads an item-collection property (`DecorationItem`, `Pattern*`, etc.).
@@ -252,6 +265,8 @@ pub struct DirectProgram {
     pub directory_gate: DirectoryGate,
     /// Optional single-pass literal screener before parsing.
     pub literal_screen: LiteralScreen,
+    /// Optional single-pass regex screener before parsing.
+    pub regex_screen: RegexScreen,
     /// Shared pack-level comment directive grammar.
     pub comment_grammar: CommentDirectiveGrammar,
 }

@@ -86,6 +86,22 @@ impl SyntaxTreeServicePort for SampleTree<'_> {
         AnnotationKind::Absent
     }
 
+
+    fn token_fact(
+        &self,
+        _owner: Self::Node,
+        _token: SyntaxToken,
+        _property: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        Err(WalkError::Unsupported)
+    }
+
+    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+
+    fn has_token_kind(&self, _kind: KindBits) -> crate::Flag {
+        crate::Flag::Raised
+    }
+
     fn flow_graph(&self) -> Result<&FileFlow, WalkError> {
         Ok(self.flow.get_or_init(|| {
             self.flow_builds.set(self.flow_builds.get() + 1);

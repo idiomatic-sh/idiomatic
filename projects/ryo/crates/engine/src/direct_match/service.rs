@@ -6,14 +6,13 @@ use super::concepts::matcher::interface::{MatcherServicePort, NodeContext};
 use super::interface::{DirectCompileServicePort, DirectExecuteServicePort};
 use super::schema::{
     BoundSlot, DirectCompileError, DirectHit, DirectProgram, DirectoryGate, LiteralScreen,
-    StructuralHit,
+    RegexScreen, StructuralHit,
 };
 use crate::direct_walk;
 use crate::direct_walk::concepts::walk_visitor::interface::{
     NodeVisitorServicePort, WalkVisitorServicePort,
 };
 use crate::direct_walk::schema::{AncestorFrame, FileSelection, PreorderId, WalkAction};
-use aho_corasick::{Anchored, automaton::Automaton as _};
 use instrumentation::{Instruments, PointName};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -171,7 +170,7 @@ where
         diagnose: Flag,
     ) -> Result<Vec<DirectHit>, WalkError> {
         let bytes = <&[u8]>::from(source);
-        let admitted = screen_clauses(program, &self.evaluator, file, bytes)?;
+        let admitted = screen_clauses(program, &self.evaluator, file, bytes);
         if !admitted.contains(&Flag::Raised) && diagnose == Flag::Lowered {
             return Ok(Vec::new());
         }
@@ -245,13 +244,13 @@ fn compute_file_descend(program: &DirectProgram, admitted: &[Flag]) -> Vec<WalkA
     actions
 }
 
-/// Evaluate per-file path guards and single-pass Aho-Corasick literal screen BEFORE parsing.
+/// Evaluate per-file path guards and single-pass SIMD literal + regex screens BEFORE parsing.
 fn screen_clauses<E>(
     program: &DirectProgram,
     evaluator: &E,
     file: NameText<'_>,
     source: &[u8],
-) -> Result<Vec<Flag>, WalkError>
+) -> Vec<Flag>
 where
     E: EvaluatorServicePort,
 {
@@ -267,31 +266,24 @@ where
         }
     }
     if !any_path_ok {
-        return Ok(path_ok);
+        return path_ok;
     }
 
     let present = match &program.literal_screen {
         LiteralScreen::Disabled => Vec::new(),
-        LiteralScreen::Dfa { dfa, pattern_count } => {
+        LiteralScreen::Automaton { ac, pattern_count } => {
             let mut found = vec![Flag::Lowered; *pattern_count];
-            let mut state = dfa
-                .start_state(Anchored::No)
-                .map_err(|_error| WalkError::Library)?;
-            for &byte in source {
-                state = dfa.next_state(Anchored::No, state, byte);
-                if dfa.is_match(state) {
-                    for index in 0..dfa.match_len(state) {
-                        let id = dfa.match_pattern(state, index).as_usize();
-                        if let Some(slot) = found.get_mut(id) {
-                            *slot = Flag::Raised;
-                        }
-                    }
+            for mat in ac.find_overlapping_iter(source) {
+                if let Some(slot) = found.get_mut(mat.pattern().as_usize()) {
+                    *slot = Flag::Raised;
                 }
             }
             found
         }
     };
 
+    let mut any_after_lit = false;
+    let mut needs_regex_screen = false;
     for (clause, slot) in program.clauses.iter().zip(&mut path_ok) {
         if *slot == Flag::Lowered {
             continue;
@@ -301,11 +293,42 @@ where
                 .iter()
                 .any(|&id| present.get(id) == Some(&Flag::Raised))
         });
-        if !literals_ok {
+        if literals_ok {
+            any_after_lit = true;
+            if !clause.regex_ids.is_empty() {
+                needs_regex_screen = true;
+            }
+        } else {
             *slot = Flag::Lowered;
         }
     }
-    Ok(path_ok)
+
+    if any_after_lit
+        && needs_regex_screen
+        && let RegexScreen::Patterns(patterns) = &program.regex_screen
+    {
+        let mut cache: Vec<u8> = vec![0; patterns.len()];
+        for (clause, slot) in program.clauses.iter().zip(&mut path_ok) {
+            if *slot == Flag::Lowered || clause.regex_ids.is_empty() {
+                continue;
+            }
+            let ok = clause.regex_ids.iter().all(|&id| {
+                let state = cache.get(id).copied().unwrap_or(0);
+                if state != 0 {
+                    return state == 2;
+                }
+                let matched = patterns.get(id).is_some_and(|re| re.is_match(source));
+                if let Some(cell) = cache.get_mut(id) {
+                    *cell = if matched { 2 } else { 1 };
+                }
+                matched
+            });
+            if !ok {
+                *slot = Flag::Lowered;
+            }
+        }
+    }
+    path_ok
 }
 
 /// Per-file `WalkVisitorServicePort` bridge driving stateless direct-pull matching inside `direct_walk`.
@@ -352,6 +375,8 @@ where
     visitor: &'s mut DirectWalkVisitor<'a, Pol, M, E>,
     /// Live read-only native syntax tree.
     tree: &'s T,
+    /// Whether any admitted token-root clause has at least one token kind present in `tree`.
+    check_tokens: Flag,
     /// Lazily populated line-start offsets shared across visits in this file.
     line_starts: Vec<usize>,
     /// Structurally matched hits collected during the single preorder pass.
@@ -373,9 +398,30 @@ where
     T: SyntaxTreeServicePort,
 {
     fn from((visitor, tree): (&'s mut DirectWalkVisitor<'a, Pol, M, E>, &'s T)) -> Self {
+        let check_tokens = if visitor.has_admitted_token_roots == Flag::Raised
+            && visitor
+                .program
+                .clauses
+                .iter()
+                .zip(visitor.admitted)
+                .any(|(clause, &ok)| {
+                    ok == Flag::Raised
+                        && clause.root.element
+                            != ryo_plan::pattern_plan::types::MatchElement::Node
+                        && (clause.root_kinds.is_empty()
+                            || clause
+                                .root_kinds
+                                .iter()
+                                .any(|&kind| tree.has_token_kind(kind) == Flag::Raised))
+                }) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
         Self {
             visitor,
             tree,
+            check_tokens,
             line_starts: Vec::new(),
             hits: Vec::new(),
             scratch_ancestors: Vec::new(),
@@ -458,9 +504,13 @@ where
         let kind_idx = usize::from(u16::from(facts.kind));
         let kind_clauses = program.by_kind.get(kind_idx).map_or(&[][..], Box::as_ref);
         let any_clauses = &program.any_kind_clauses;
-        let check_tokens = self.visitor.has_admitted_token_roots == Flag::Raised;
+        let check_tokens = self.check_tokens == Flag::Raised;
+        let has_node_work = kind_clauses
+            .iter()
+            .chain(any_clauses.iter())
+            .any(|id| self.visitor.admitted.get(id.0) == Some(&Flag::Raised));
 
-        if !kind_clauses.is_empty() || !any_clauses.is_empty() || check_tokens {
+        if has_node_work || check_tokens {
             self.scratch_ancestors.clear();
             self.scratch_ancestors.extend_from_slice(ancestors);
             let mut ctx = NodeContext {
@@ -471,24 +521,26 @@ where
                 siblings,
                 sibling_index,
             };
-            for &clause_id in kind_clauses.iter().chain(any_clauses.iter()) {
-                if self.visitor.admitted.get(clause_id.0) != Some(&Flag::Raised) {
-                    continue;
-                }
-                let clause = program.clauses.get(clause_id.0).ok_or(WalkError::Library)?;
-                self.scratch_matched.clear();
-                self.visitor.matcher.match_root(
-                    &mut ctx,
-                    node,
-                    facts,
-                    &clause.root,
-                    &mut self.scratch_matched,
-                )?;
-                for bindings in self.scratch_matched.drain(..) {
-                    self.hits.push(StructuralHit {
-                        clause: clause_id,
-                        bindings,
-                    });
+            if has_node_work {
+                for &clause_id in kind_clauses.iter().chain(any_clauses.iter()) {
+                    if self.visitor.admitted.get(clause_id.0) != Some(&Flag::Raised) {
+                        continue;
+                    }
+                    let clause = program.clauses.get(clause_id.0).ok_or(WalkError::Library)?;
+                    self.scratch_matched.clear();
+                    self.visitor.matcher.match_root(
+                        &mut ctx,
+                        node,
+                        facts,
+                        &clause.root,
+                        &mut self.scratch_matched,
+                    )?;
+                    for bindings in self.scratch_matched.drain(..) {
+                        self.hits.push(StructuralHit {
+                            clause: clause_id,
+                            bindings,
+                        });
+                    }
                 }
             }
             if check_tokens {

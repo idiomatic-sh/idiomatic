@@ -31,8 +31,6 @@ enum TreePoint {
     Storage,
     /// Parse module via `ruff_python_parser::parse_unchecked`.
     Parse,
-    /// Extract tokens inside one requested node's byte span.
-    Tokens,
     /// Lazily materialize file comments on demand.
     Comments,
     /// Lazily evaluate a single node-local language fact.
@@ -44,7 +42,6 @@ impl From<TreePoint> for PointName {
         match point {
             TreePoint::Storage => concat!(module_path!(), ".storage").into(),
             TreePoint::Parse => concat!(module_path!(), ".parse").into(),
-            TreePoint::Tokens => concat!(module_path!(), ".tokens").into(),
             TreePoint::Comments => concat!(module_path!(), ".comments").into(),
             TreePoint::Fact => concat!(module_path!(), ".fact").into(),
         }
@@ -191,22 +188,42 @@ where
             return;
         }
         let span = self.node_span(node);
-        self.instruments.measure(TreePoint::Tokens.into(), || {
-            schemas::push_node_tokens(
-                self.fields,
-                self.nodes,
-                node,
-                self.parsed.tokens(),
-                span,
-                out,
-            );
-        });
+        schemas::push_node_tokens(
+            self.fields,
+            self.nodes,
+            node,
+            self.parsed.tokens(),
+            span,
+            out,
+        );
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         self.instruments.measure(TreePoint::Fact.into(), || {
             schemas::node_fact(node.ast, self.source, property)
         })
+    }
+
+    fn token_fact(
+        &self,
+        owner: Self::Node,
+        token: SyntaxToken,
+        property: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        if self.node_span(owner) == token.span {
+            return self.fact(owner, property);
+        }
+        Err(WalkError::Unsupported)
+    }
+
+    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+
+    fn has_token_kind(&self, _kind: ryo_language::KindBits) -> ryo_language::Flag {
+        if self.demand == TokenDemand::NodesOnly {
+            ryo_language::Flag::Lowered
+        } else {
+            ryo_language::Flag::Raised
+        }
     }
 
     fn comments(&self) -> &[RawComment] {

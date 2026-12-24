@@ -46,8 +46,6 @@ enum OxcTreePoint {
     Dialect,
     /// Source parsing into the reusable Oxc arena.
     Parse,
-    /// Lazy contextual token stream merging when queried.
-    Tokens,
     /// Lazy raw comment table projection when queried.
     Comments,
     /// Lazy symbol/scope analysis when queried by surviving candidates.
@@ -68,9 +66,6 @@ impl From<OxcTreePoint> for PointName {
                 concat!(module_path!(), stringify!(.), stringify!(dialect)).into()
             }
             OxcTreePoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
-            OxcTreePoint::Tokens => {
-                concat!(module_path!(), stringify!(.), stringify!(tokens)).into()
-            }
             OxcTreePoint::Comments => {
                 concat!(module_path!(), stringify!(.), stringify!(comments)).into()
             }
@@ -278,6 +273,8 @@ pub(super) struct OxcTreeReader<'ast, 'a, I, D> {
     decoder: &'a D,
     /// Lazy raw comment table (`OnceCell`).
     comments: OnceCell<Vec<RawComment>>,
+    /// Lazy bitset of lexical token kinds present in `parsed.tokens` + comments (`OnceCell`).
+    token_kinds: OnceCell<[u64; 4]>,
     /// Lazy semantic model without CFG (`OnceCell`).
     semantic: OnceCell<LazySemantic<'ast>>,
     /// Lazy semantic model with CFG (`OnceCell`).
@@ -301,6 +298,7 @@ impl<'ast, 'a, I, D> From<OxcTreeInput<'ast, 'a, I, D>> for OxcTreeReader<'ast, 
             instruments: input.instruments,
             decoder: input.decoder,
             comments: OnceCell::new(),
+            token_kinds: OnceCell::new(),
             semantic: OnceCell::new(),
             cfg_semantic: OnceCell::new(),
             flow: OnceCell::new(),
@@ -338,9 +336,7 @@ where
         if self.demand == TokenDemand::NodesOnly {
             return;
         }
-        self.instruments.measure(OxcTreePoint::Tokens.into(), || {
-            tokens::push_node_tokens(self.parsed, self.source, self.source_len, node, out);
-        });
+        tokens::push_node_tokens(self.parsed, self.source, self.source_len, node, out);
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -374,6 +370,72 @@ where
                     end: Offset::from(end),
                 });
             }
+        }
+    }
+
+    fn has_token_kind(&self, kind: ryo_language::KindBits) -> Flag {
+        if self.demand == TokenDemand::NodesOnly {
+            return Flag::Lowered;
+        }
+        let bits = self.token_kinds.get_or_init(|| {
+            let mut set = [0_u64; 4];
+            let mark = |words: &mut [u64; 4], target: Kind| {
+                let id = usize::from(u16::from(syntax_types::kind_bits(target)));
+                if let Some(word) = words.get_mut(id >> 6_u32) {
+                    *word |= 1_u64 << (id & 63);
+                }
+            };
+            // Gaps/whitespace/errors can appear between any tokens or around trivia.
+            mark(&mut set, Kind::Extra(crate::domain::extras::types::Extra::Whitespace));
+            mark(&mut set, Kind::Extra(crate::domain::extras::types::Extra::Error));
+            if self.parsed.program.hashbang.is_some() {
+                mark(&mut set, Kind::Extra(crate::domain::extras::types::Extra::Hashbang));
+            }
+            for comment in &self.parsed.program.comments {
+                mark(
+                    &mut set,
+                    Kind::Token(if comment.is_line() {
+                        crate::domain::tokens::types::Token::Line
+                    } else {
+                        crate::domain::tokens::types::Token::Block
+                    }),
+                );
+            }
+            for tok in &self.parsed.tokens {
+                if tok.start() < tok.end()
+                    && let Ok(base) = schemas::token_kind(tok.kind())
+                {
+                    mark(&mut set, base);
+                    // Contextual overrides can turn identifiers/keywords/strings into JSX/ImportOptions.
+                    match base {
+                        Kind::Token(
+                            crate::domain::tokens::types::Token::Identifier
+                            | crate::domain::tokens::types::Token::Keyword,
+                        ) => {
+                            mark(&mut set, Kind::Token(crate::domain::tokens::types::Token::Identifier));
+                            mark(&mut set, Kind::Token(crate::domain::tokens::types::Token::Keyword));
+                            mark(
+                                &mut set,
+                                Kind::Token(crate::domain::tokens::types::Token::JsxIdentifier),
+                            );
+                        }
+                        Kind::Token(crate::domain::tokens::types::Token::String) => {
+                            mark(&mut set, Kind::Token(crate::domain::tokens::types::Token::JsxText));
+                        }
+                        Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) | Kind::Pattern(_) => {}
+                    }
+                }
+            }
+            set
+        });
+        let id = usize::from(u16::from(kind));
+        if bits
+            .get(id >> 6_u32)
+            .is_some_and(|word| (word & (1_u64 << (id & 63))) != 0)
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
         }
     }
 

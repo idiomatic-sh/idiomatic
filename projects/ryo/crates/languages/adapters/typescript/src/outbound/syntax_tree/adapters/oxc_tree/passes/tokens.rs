@@ -235,6 +235,104 @@ fn token_field(
     }
 }
 
+/// Returns `true` when `node` is an atomic leaf production that never owns AST child nodes.
+const fn is_atomic_leaf(node: OxcNode<'_>) -> bool {
+    !matches!(node.kind, OxcKind::AnnotatedBinding { .. })
+        && matches!(
+            node.node,
+            Node::Identifier
+                | Node::Literal
+                | Node::PrivateIdentifier
+                | Node::ThisExpression
+                | Node::Super
+                | Node::DebuggerStatement
+                | Node::TemplateElement
+                | Node::JSXText
+                | Node::JSXIdentifier
+        )
+}
+
+/// Returns `true` when `node` can contribute direct contextual lexical overrides.
+const fn has_direct_context(node: OxcNode<'_>) -> bool {
+    if !matches!(node.context, LexicalContext::Normal) {
+        return true;
+    }
+    matches!(
+        node.kind,
+        OxcKind::Native(
+            AstKind::JSXIdentifier(_)
+                | AstKind::JSXOpeningElement(_)
+                | AstKind::JSXClosingElement(_)
+                | AstKind::JSXMemberExpression(_)
+                | AstKind::JSXAttribute(_)
+                | AstKind::WithClause(_)
+                | AstKind::TSImportType(_)
+                | AstKind::IdentifierName(_)
+                | AstKind::LabelIdentifier(_)
+        )
+    )
+}
+
+/// Zero-allocation fast path for atomic leaf nodes (e.g. `Identifier`, `Literal`).
+fn push_leaf_tokens(
+    parsed: &ParserReturn<'_>,
+    node: OxcNode<'_>,
+    start: u32,
+    end: u32,
+    out: &mut Vec<SyntaxToken>,
+) {
+    let tok_lo = parsed.tokens.partition_point(|tok| tok.start() < start);
+    let tok_slice = parsed.tokens.get(tok_lo..).unwrap_or_default();
+    let direct_ctx = if node.context != LexicalContext::Normal {
+        node.context
+    } else if matches!(node.kind, OxcKind::Native(AstKind::JSXIdentifier(_))) {
+        LexicalContext::JsxName
+    } else if matches!(
+        node.kind,
+        OxcKind::Native(AstKind::IdentifierName(_) | AstKind::LabelIdentifier(_))
+    ) {
+        LexicalContext::Identifier
+    } else {
+        LexicalContext::Normal
+    };
+    for tok in tok_slice {
+        if tok.start() >= end {
+            break;
+        }
+        if tok.start() >= tok.end() || tok.end() > end {
+            continue;
+        }
+        let Ok(base) = schemas::token_kind(tok.kind()) else {
+            continue;
+        };
+        let mapped = schemas::lexical_kind(direct_ctx, base);
+        let significance = match mapped {
+            Kind::Extra(_) | Kind::Token(Token::Line | Token::Block) => TokenSignificance::Trivia,
+            Kind::Node(_) | Kind::Token(_) | Kind::Pattern(_) => TokenSignificance::Significant,
+        };
+        out.push(SyntaxToken {
+            kind: syntax_types::kind_bits(mapped),
+            field: FieldCode::NO_FIELD,
+            span: schemas::byte_span(tok.span()),
+            significance,
+        });
+    }
+}
+
+/// Advance `tok_idx` to the next non-empty token fully within `..end`.
+fn advance_valid_token(tok_slice: &[oxc_parser::Token], tok_idx: &mut usize, end: u32) {
+    while let Some(tok) = tok_slice.get(*tok_idx) {
+        if tok.start() >= end {
+            *tok_idx = tok_slice.len();
+            break;
+        }
+        if tok.start() < tok.end() && tok.end() <= end {
+            break;
+        }
+        *tok_idx += 1;
+    }
+}
+
 /// Append direct lexical tokens, comments, and gaps owned by `node` (zero child-subtree tokens).
 pub(in super::super) fn push_node_tokens(
     parsed: &ParserReturn<'_>,
@@ -249,7 +347,16 @@ pub(in super::super) fn push_node_tokens(
         return;
     }
 
-    let ranges = collect_direct_contexts(node);
+    if is_atomic_leaf(node) {
+        push_leaf_tokens(parsed, node, start, end, out);
+        return;
+    }
+
+    let ranges = if has_direct_context(node) {
+        collect_direct_contexts(node)
+    } else {
+        Vec::new()
+    };
     let child_spans = direct_child_spans(node, source_len);
     let operator_window = operator_window_for(node.node, start, end, &child_spans);
     let mut operator_emitted = false;
@@ -258,7 +365,11 @@ pub(in super::super) fn push_node_tokens(
     let tok_lo = parsed.tokens.partition_point(|tok| tok.start() < start);
     let tok_slice = parsed.tokens.get(tok_lo..).unwrap_or_default();
     let mut tok_idx = 0_usize;
-    let trivia_vec = slice_trivia(parsed, start, end);
+    let trivia_vec = if parsed.program.comments.is_empty() && parsed.program.hashbang.is_none() {
+        Vec::new()
+    } else {
+        slice_trivia(parsed, start, end)
+    };
     let mut triv_idx = 0_usize;
 
     let mut ctx_idx = 0_usize;
@@ -286,16 +397,7 @@ pub(in super::super) fn push_node_tokens(
                 .partition_point(|entry| entry.0.start < cursor);
             continue;
         }
-        while let Some(tok) = tok_slice.get(tok_idx) {
-            if tok.start() >= end {
-                tok_idx = tok_slice.len();
-                break;
-            }
-            if tok.start() < tok.end() && tok.end() <= end {
-                break;
-            }
-            tok_idx += 1;
-        }
+        advance_valid_token(tok_slice, &mut tok_idx, end);
         let limit = child_spans
             .get(child_idx)
             .map_or(end, |&(child_start, _)| child_start.min(end));
