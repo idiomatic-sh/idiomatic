@@ -48,6 +48,7 @@ use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePo
 use ryo_language::project::types::{ReaderRoles, TextRoles};
 use ryo_language::walk::concepts::bound_walk::types::WalkParts;
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use std::sync::Arc;
@@ -157,6 +158,7 @@ pub(crate) fn new<
     }: WalkParts<TextRoles<Words, Q, C, Source, Diag, Settings>, Constructors>,
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch: AsMut<PythonWalkScratch>>
 + SyntaxTreeProviderServicePort
++ PolicyServicePort
 where
     I: Instruments,
     Words: Dictionaries<Instruments = I>,

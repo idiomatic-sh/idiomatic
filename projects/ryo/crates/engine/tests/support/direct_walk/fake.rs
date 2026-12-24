@@ -91,6 +91,10 @@ impl SyntaxTreeProviderServicePort for SwapProvider {
 
     fn storage(&self) -> Self::Storage {}
 
+    fn grammar(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
+        ryo_language::connection::concepts::vocabulary::types::WalkVocabulary::default()
+    }
+
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = SwapSession<'a, C>
     where
@@ -126,6 +130,10 @@ impl SyntaxTreeProviderServicePort for RejectingProvider {
     type Storage = ();
 
     fn storage(&self) -> Self::Storage {}
+
+    fn grammar(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
+        ryo_language::connection::concepts::vocabulary::types::WalkVocabulary::default()
+    }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = RejectingSession

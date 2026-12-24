@@ -625,15 +625,18 @@ pub(super) fn push_node_tokens(
     let mut child_idx = 0_usize;
 
     let lo = tokens.partition_point(|tok| tok.start().to_u32() < start);
+    let tok_slice = tokens.get(lo..).unwrap_or_default();
+    let mut tok_idx = 0_usize;
     let mut cursor = start;
 
-    for tok in tokens.get(lo..).unwrap_or_default() {
+    while let Some(tok) = tok_slice.get(tok_idx) {
         let tok_start = tok.start().to_u32();
         let tok_end = tok.end().to_u32();
         if tok_start > end || (tok_start == end && tok_end > end) {
             break;
         }
         if tok_end > end {
+            tok_idx += 1;
             continue;
         }
         while let Some(&(child_start, child_end)) = child_spans.get(child_idx) {
@@ -651,8 +654,13 @@ pub(super) fn push_node_tokens(
         {
             push_whitespace_gap(cursor, child_start, out);
             cursor = cursor.max(child_end);
+            tok_idx += tok_slice
+                .get(tok_idx..)
+                .unwrap_or_default()
+                .partition_point(|next| next.start().to_u32() < cursor);
             continue;
         }
+        tok_idx += 1;
         push_whitespace_gap(cursor, tok_start, out);
         let kind = token_kind(tok.kind());
         let significance = if matches!(

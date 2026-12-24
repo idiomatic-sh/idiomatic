@@ -43,7 +43,6 @@ use ryo_language::walk::concepts::bound_walk::interface::BoundWalkServicePort as
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
-use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
@@ -68,7 +67,6 @@ pub(crate) fn build_walk<
 ) -> impl WalkFactoryServicePort<
     Worker: WalkProviderServicePort<Instruments = I>
                 + EmbeddedReadersServicePort
-                + SyntaxStreamServicePort
                 + SyntaxTreeProviderServicePort
                 + PolicyServicePort,
 >
@@ -330,7 +328,7 @@ pub fn new<
 ) -> Result<
     LanguageConnection<
         impl NumberedServicePort<
-            Worker: SyntaxStreamServicePort + SyntaxTreeProviderServicePort + PolicyServicePort,
+            Worker: SyntaxTreeProviderServicePort + PolicyServicePort,
         >
         + 'static
         + use<

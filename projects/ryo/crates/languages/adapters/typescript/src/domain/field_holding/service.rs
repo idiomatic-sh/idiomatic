@@ -2,7 +2,7 @@
 use super::interface::FieldHoldingServicePort;
 use crate::domain::field_placing::interface::FieldPlacingServicePort;
 use crate::domain::fields::types::{
-    ChildFamily, ChildIndex, Field, FieldAssignment, Lastness, Ordinal, Sharing,
+    ChildFamily, ChildIndex, Field, FieldAssignment, Lastness, Sharing,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
@@ -520,16 +520,6 @@ where
 {
     type Instruments = I;
 
-    fn positional(&self, holder: Node, at: Ordinal) -> Field {
-        if let FieldAssignment::Uniform(role) = uniform_role(holder) {
-            return role;
-        }
-        let roles = positional_roles(holder);
-        if !roles.is_empty() {
-            return self.placing.nth(roles, at);
-        }
-        Field::None
-    }
     fn type_parameter(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field {
         let placing = &self.placing;
         let mark = self.instruments.enter(PointName::from(concat!(

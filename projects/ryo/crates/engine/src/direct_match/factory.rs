@@ -1,9 +1,9 @@
 //! Factories for `direct_match` pack compilation and stateless direct-pull execution.
 
+use super::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use super::concepts::{compiler, evaluator, matcher};
 use super::interface::{DirectCompileServicePort, DirectExecuteServicePort};
 use super::service::{DirectCompileFacade, DirectExecuteService};
-use crate::shared_flow::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use instrumentation::Instruments;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;

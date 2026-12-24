@@ -1,7 +1,7 @@
 //! Literal compatibility depends on both peers.
 use super::schema::{
     BindingAccess, BindingState, CharacterEscape, CommentDemand, Compatibility, Disposition,
-    ExpressionKey, FactValue, FloatPrecision, FlowEdge, FlowEnd, LiteralKey, PatternClass,
+    ExpressionKey, FloatPrecision, FlowEdge, FlowEnd, LiteralKey, PatternClass,
     PatternReference, PatternSequence, PatternStatus, SyntaxItemKey, SyntaxValue,
 };
 use super::schema::{StreamCount, StreamTotals};
@@ -55,7 +55,6 @@ fn syntax_value_surface_is_frozen() {
     | LiteralKey::Double(_)
     | LiteralKey::Inferred(_, _)) = LiteralKey::Single(0);
     let (Compatibility::Compatible | Compatibility::Distinct) = Compatibility::Compatible;
-    let (FactValue::Pending | FactValue::Ready(_)) = FactValue::Pending;
     let (Disposition::Publish | Disposition::Suppress) = Disposition::Publish;
     let (CommentDemand::Dormant | CommentDemand::Requested) = CommentDemand::Dormant;
 }

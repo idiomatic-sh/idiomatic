@@ -76,7 +76,7 @@ pub(in super::super) fn resolve_target<'ast>(
         }
         let init = decl.init.as_ref().ok_or(OxcFactMiss::Binding)?;
         let unwrapped = init.without_parentheses();
-        if decl.span.end < unwrapped.span().end {
+        if decl.span.end != unwrapped.span().end {
             return Err(OxcFactMiss::Binding);
         }
         kind = AstKind::from_expression(unwrapped);

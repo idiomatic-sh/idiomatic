@@ -1,6 +1,5 @@
 //! Boundaries of a region and repeated visits.
 use super::interface::FlowReachabilityServicePort;
-use crate::pack_compile::schema::Capture;
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::FlowEdge;
@@ -14,12 +13,9 @@ fn projects_repeated_occurrences_in_source_order() {
     check(&super::factory::new(Off));
 }
 fn check(evaluator: &impl FlowReachabilityServicePort) {
-    let owner = Capture {
-        field_index: 0_u32.into(),
-        slot: 0_usize.into(),
-        id: 1,
-        start: 0,
-        end: 12,
+    let owner = ByteSpan {
+        start: 0_u32.into(),
+        end: 12_u32.into(),
     };
     let site = |start: u32, index: usize| FlowSite {
         kind: "action",
@@ -79,12 +75,9 @@ fn check(evaluator: &impl FlowReachabilityServicePort) {
 #[test]
 fn ignores_independent_entries_and_terminates_on_cycles() {
     let evaluator = super::factory::new(Off);
-    let owner = Capture {
-        field_index: 0_u32.into(),
-        slot: 0_usize.into(),
-        id: 1,
-        start: 0,
-        end: 12,
+    let owner = ByteSpan {
+        start: 0_u32.into(),
+        end: 12_u32.into(),
     };
     let block = |end| FlowBlock {
         reachable: Flag::Raised,
@@ -104,13 +97,10 @@ fn ignores_independent_entries_and_terminates_on_cycles() {
     );
 }
 
-fn owner() -> Capture {
-    Capture {
-        field_index: 0_u32.into(),
-        slot: 0_usize.into(),
-        id: 1,
-        start: 0,
-        end: 100,
+fn owner() -> ByteSpan {
+    ByteSpan {
+        start: 0_u32.into(),
+        end: 100_u32.into(),
     }
 }
 

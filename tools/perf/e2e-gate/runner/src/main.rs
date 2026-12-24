@@ -3305,12 +3305,15 @@ emit s subject "file" key("span");"#;
 /// Exercise parser through publication with a registered production provider.
 mod structural {
     use super::*;
-    use ryo_engine::pack_compile::{self, interface::PackCompileServicePort as _};
-    use ryo_engine::shared_flow::{self, interface::SharedFlowServicePort};
-
+    use ryo_engine::direct_match::{
+        self,
+        interface::{DirectCompileServicePort as _, DirectExecuteServicePort},
+        schema::DirectProgram,
+    };
     use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
     use ryo_language::walk::concepts::{
-        policy::interface::PolicyServicePort, syntax_stream::interface::SyntaxStreamServicePort,
+        policy::interface::PolicyServicePort,
+        syntax_tree_provider::interface::SyntaxTreeProviderServicePort,
     };
     use ryo_plan::pattern_plan::{self, interface::PatternPlanServicePort as _};
     use ryo_relations::description::types::{
@@ -3321,7 +3324,7 @@ mod structural {
     macro_rules! stream_registration {
         ($register:ident, $adapter:ident, |$observer:ident, $words:ident, $cells:ident, $terms:ident| ($source:expr, $diagnostics:expr, $relations:expr)) => {
             fn $register<K: Instruments>(kit: K) -> Result<(
-                Arc<impl NumberedServicePort<Worker: SyntaxStreamServicePort + PolicyServicePort>>,
+                Arc<impl NumberedServicePort<Worker: SyntaxTreeProviderServicePort + PolicyServicePort>>,
                 LanguageName,
             ), String> {
                 let mut selected_walk = None;
@@ -3403,7 +3406,66 @@ mod structural {
         )
     );
 
-    fn vocabulary(worker: &impl SyntaxStreamServicePort, language: LanguageName) -> KindVocabulary {
+    #[allow(dead_code)]
+    fn register_python<K: Instruments>(
+        kit: K,
+        target: PythonTargetVersion,
+    ) -> Result<
+        (
+            Arc<impl NumberedServicePort<Worker: SyntaxTreeProviderServicePort + PolicyServicePort>>,
+            LanguageName,
+        ),
+        String,
+    > {
+        let mut selected_walk = None;
+        let py_settings = Settings::new(target);
+        LanguageRegistrations::instrumented(kit)
+            .with_connections(|wiring| -> Result<_, FixedNamesError> {
+                let kit = wiring.kit().clone();
+                let words = wiring.dictionaries().clone();
+                let lookup = TreesServicePort::lookup(wiring.trees()).clone();
+                let cells = wiring.cells();
+                let terms = wiring.terms();
+                let selected = ryo_language::factory::new(
+                    kit.clone(),
+                    move || ProjectDependencies {
+                        files: files::factory::new(kit.clone()),
+                        context: project_context::factory::new(kit.clone()),
+                    },
+                    move |observer: K| TextRoles {
+                        dictionaries: words.clone(),
+                        lookup: lookup.clone(),
+                        cells: cells.clone(),
+                        source: ReaderRoles {
+                            terms: terms.clone(),
+                            selector: ryo_language::walk::factory::new(observer.clone()),
+                        },
+                        diagnostics: diagnostics::factory::new(observer, words.clone(), cells.clone()),
+                        relations: py_settings,
+                    },
+                );
+                let connection = ryo_python::factory::new(
+                    selected,
+                    wiring.dictionaries().clone(),
+                    wiring.cells(),
+                    wiring.catalog(),
+                    wiring.description(),
+                    &wiring.registrar(),
+                )?;
+                selected_walk = Some((
+                    connection.as_ref().walk.clone(),
+                    connection.as_ref().identity.name.clone(),
+                ));
+                Ok(vec![connection])
+            })
+            .map_err(|error| format!("register ryo_python {error:?}"))?;
+        selected_walk.ok_or_else(|| "ryo_python registration missing".to_owned())
+    }
+
+    fn vocabulary(
+        worker: &impl SyntaxTreeProviderServicePort,
+        language: LanguageName,
+    ) -> KindVocabulary {
         let grammar = worker.grammar();
         KindVocabulary {
             grammar: grammar.grammar,
@@ -3464,7 +3526,7 @@ mod structural {
 
     fn run_pack<
         K: Instruments,
-        W: NumberedServicePort<Worker: SyntaxStreamServicePort + PolicyServicePort>,
+        W: NumberedServicePort<Worker: SyntaxTreeProviderServicePort + PolicyServicePort>,
     >(
         cli: &Cli,
         request: &QueryRequest,
@@ -3534,24 +3596,15 @@ mod structural {
             );
             owners.push(rule.to_string());
         }
-        let program = pack_compile::factory::new(
-            pack_compile::concepts::flow_compile::factory::new(worker.contextual(), kit.clone()),
-            kit.clone(),
-        )
-        .compile(&vocab.grammar, &plans)
-        .map_err(|err| format!("compile {err:?}"))?;
+        let program = direct_match::factory::compiler(kit.clone())
+            .compile(&vocab.grammar, &plans)
+            .map_err(|err| format!("compile {err:?}"))?;
         let execute = |files: &[&str]| -> Result<(Vec<CanonicalFinding>, usize), String> {
             let worker = walk.try_worker().map_err(|e| format!("{e:?}"))?;
-            let executor = shared_flow::factory::new(
-                shared_flow::concepts::directives::factory::new(kit.clone()),
-                shared_flow::concepts::flow_reachability::factory::new(kit.clone()),
+            let mut executor = direct_match::factory::executor(
                 &worker,
                 &worker,
-                ryo_engine::anchor_match::factory::new(
-                    ryo_engine::anchor_match::concepts::guards::factory::new(kit.clone()),
-                    ryo_engine::anchor_match::concepts::transitions::factory::new(kit.clone()),
-                    kit.clone(),
-                ),
+                direct_match::concepts::flow_reachability::factory::new(kit.clone()),
                 kit.clone(),
             );
             let mut findings = Vec::new();
@@ -3667,17 +3720,88 @@ mod structural {
             }
         }
 
+        fn probe_tree_expr_fact<W: SyntaxTreeProviderServicePort>(
+            worker: &W,
+            file: &str,
+            source: &str,
+            property: SyntaxProperty,
+        ) -> SyntaxValue {
+            use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+            use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+            use ryo_language::walk::concepts::tree_consumer::interface::{
+                TreeConsumerServicePort, TreeWalkServicePort,
+            };
+            struct Probe {
+                property: SyntaxProperty,
+                target_start: u32,
+                target_end: u32,
+                value: SyntaxValue,
+            }
+            struct ProbeWalk<'a, T>(&'a mut Probe, &'a T);
+            impl TreeConsumerServicePort for Probe {
+                fn finish_unreported(&mut self) {}
+                type Walk<'a, T: SyntaxTreeServicePort + 'a>
+                    = ProbeWalk<'a, T>
+                where
+                    Self: 'a;
+            }
+            impl<'a, T: SyntaxTreeServicePort> From<(&'a mut Probe, &'a T)> for ProbeWalk<'a, T> {
+                fn from((probe, tree): (&'a mut Probe, &'a T)) -> Self {
+                    Self(probe, tree)
+                }
+            }
+            impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ProbeWalk<'_, T> {
+                fn run(&mut self) -> Result<(), WalkError> {
+                    let Self(probe, tree) = self;
+                    let mut stack = vec![tree.root()];
+                    let mut children = Vec::new();
+                    while let Some(node) = stack.pop() {
+                        let facts = tree.node(node);
+                        let start = u32::from(facts.span.start);
+                        let end = u32::from(facts.span.end);
+                        if start == probe.target_start && end == probe.target_end {
+                            let val = tree.fact(node, probe.property)?;
+                            if val != SyntaxValue::Absent {
+                                probe.value = val;
+                                return Ok(());
+                            }
+                        }
+                        if start <= probe.target_start && probe.target_end <= end {
+                            children.clear();
+                            tree.children(node, &mut children);
+                            for child in children.iter().rev().copied() {
+                                stack.push(child);
+                            }
+                        }
+                    }
+                    Ok(())
+                }
+            }
+            let prefix = "const _e = ";
+            let suffix = ";";
+            let wrapped = format!("{prefix}{source}{suffix}");
+            let mut probe = Probe {
+                property,
+                target_start: u32::try_from(prefix.len()).unwrap(),
+                target_end: u32::try_from(prefix.len() + source.len()).unwrap(),
+                value: SyntaxValue::Absent,
+            };
+            let mut storage = worker.storage();
+            let _ = W::Session::from((worker, &mut probe, &mut storage)).open_tree(
+                file.into(),
+                wrapped.as_bytes().into(),
+                TokenDemand::NodesOnly,
+            );
+            probe.value
+        }
+
         #[test]
         fn typescript_expression_keys() {
             let (walk, _) = register_typescript(ExclusiveProfiler::default()).unwrap();
             let worker = walk.try_worker().unwrap();
             let key = |source: &str| {
-                let value = worker.fact(
-                    &mut Default::default(),
-                    "case.ts".into(),
-                    source.as_bytes().into(),
-                    SyntaxProperty::ExpressionKey,
-                );
+                let value =
+                    probe_tree_expr_fact(&worker, "case.ts", source, SyntaxProperty::ExpressionKey);
                 assert!(matches!(value, SyntaxValue::Expression(_)), "{source}");
                 value
             };
@@ -3722,26 +3846,14 @@ mod structural {
                 ),
                 kit.clone(),
             );
-            let compiler = pack_compile::factory::new(
-                pack_compile::concepts::flow_compile::factory::new(
-                    worker.contextual(),
-                    kit.clone(),
-                ),
-                kit.clone(),
-            );
-            let executor = shared_flow::factory::new(
-                shared_flow::concepts::directives::factory::new(kit.clone()),
-                shared_flow::concepts::flow_reachability::factory::new(kit.clone()),
+            let compiler = direct_match::factory::compiler(kit.clone());
+            let mut executor = direct_match::factory::executor(
                 &worker,
                 &worker,
-                ryo_engine::anchor_match::factory::new(
-                    ryo_engine::anchor_match::concepts::guards::factory::new(kit.clone()),
-                    ryo_engine::anchor_match::concepts::transitions::factory::new(kit.clone()),
-                    kit.clone(),
-                ),
+                direct_match::concepts::flow_reachability::factory::new(kit.clone()),
                 kit.clone(),
             );
-            let run = |rule: &str, path: &str, source: &str| {
+            let mut run = |rule: &str, path: &str, source: &str| {
                 let plan = planner
                     .lower(rule.into(), &vocab, worker.grammar().node_kinds)
                     .expect(rule);
@@ -3759,26 +3871,14 @@ mod structural {
                     .unwrap()
                     .points
                     .iter()
-                    .filter(|(point, _)| point.contains("oxc_parser") && point.ends_with(suffix))
+                    .filter(|(point, _)| point.contains("oxc_tree") && point.ends_with(suffix))
                     .map(|(_, metric)| metric.calls)
                     .sum::<u64>()
             };
-            let counts = || {
-                [
-                    calls(".semantic"),
-                    calls(".cfg"),
-                    calls(".comments"),
-                    calls(".pattern"),
-                ]
-            };
+            let counts = || [calls(".semantic"), calls(".cfg"), calls(".comments")];
             let baseline = kit.snapshot().unwrap();
             let key = |file: &str, source: &str| {
-                worker.fact(
-                    &mut Default::default(),
-                    file.into(),
-                    source.as_bytes().into(),
-                    SyntaxProperty::ExpressionKey,
-                )
+                probe_tree_expr_fact(&worker, file, source, SyntaxProperty::ExpressionKey)
             };
             assert!(matches!(key("case.ts", "<T>x"), SyntaxValue::Expression(_)));
             assert_eq!(key("case.tsx", "<T>x"), SyntaxValue::Absent);
@@ -3798,7 +3898,7 @@ mod structural {
                     .unwrap()
                     .is_empty()
             );
-            assert_eq!(counts(), [0, 0, 0, 0]);
+            assert_eq!(counts(), [0, 0, 0]);
             let decoded = r#"match n: "member-expression" { property: p: literal } where p.string_decoded = "name"; emit n;"#;
             assert_eq!(
                 run(
@@ -3814,21 +3914,21 @@ mod structural {
                 run(numeric, "used.js", "[0xf,15n];").unwrap(),
                 ["0xf", "15n"]
             );
-            assert_eq!(counts(), [0, 0, 0, 0]);
+            assert_eq!(counts(), [0, 0, 0]);
             let guarded = r#"match n: identifier where n.file matches "^used" and n.binding_reads = 1 and n.flow_reachable = 1; emit n suppress comments(one,"(?P<same>here)","(?P<name>.+)");"#;
             for (path, src) in [
                 ("used.ts", "42; // here"),
                 ("other.ts", "let x=0; x; // here"),
             ] {
                 assert!(run(guarded, path, src).unwrap().is_empty());
-                assert_eq!(counts(), [0, 0, 0, 0]);
+                assert_eq!(counts(), [0, 0, 0]);
             }
             assert_eq!(
                 run(guarded, "used.ts", "let x=0; x; // unrelated").unwrap(),
                 ["x", "x"]
             );
-            assert_eq!(counts(), [1, 1, 1, 0]);
-            let check = |rule: &str, source: &str, expected: &[&str]| {
+            assert_eq!(counts(), [1, 1, 1]);
+            let mut check = |rule: &str, source: &str, expected: &[&str]| {
                 assert_eq!(
                     run(rule, "used.ts", source).expect(rule),
                     expected,
@@ -3840,7 +3940,7 @@ mod structural {
                 "let x=0; x=1; x;",
                 &["x"],
             );
-            assert_eq!(counts(), [2, 1, 1, 0]);
+            assert_eq!(counts(), [2, 1, 1]);
             check(
                 r#"match x: literal where x.numeric_radix = 16 and x.numeric_value = 15 and x.numeric_width = 64; emit x;"#,
                 "[0xf,15,0x10];",
@@ -3856,7 +3956,7 @@ mod structural {
                 "`hello`;",
                 &["`hello`"],
             );
-            assert_eq!(counts(), [2, 1, 1, 0]);
+            assert_eq!(counts(), [2, 1, 1]);
             check(
                 r#"match x: "binary-expression" {left: a: _, right: b: _} where a.expression_key = b.expression_key and x.op = "punctuator"; emit x;"#,
                 "x===x; x===y; f(1)===f(0x1);",
@@ -3877,7 +3977,6 @@ mod structural {
                 "/[ab]/gi;",
                 &["/[ab]/gi"],
             );
-            assert_eq!(counts(), [2, 1, 1, 1]);
             check(
                 r#"match x: literal where x.pattern_character matches " U[+]0061$"; emit x;"#,
                 "/[ab]/gi;",
@@ -3888,7 +3987,6 @@ mod structural {
                 "/[ab]/gi;",
                 &["[ab]"],
             );
-            assert_eq!(counts(), [2, 1, 1, 3]);
             check(
                 r#"match x: identifier where x.binding_access = "declaration" and x.binding_reads = 1; emit x;"#,
                 "const n: number = 1; function f(x: number){return x + n;}",
@@ -3967,7 +4065,7 @@ mod structural {
                     );
                 }
             }
-            for (path, source) in [("bad.js", "let = ;"), ("bad.ts", "let a: = 1;")] {
+            for (path, source) in [("used-bad.js", "let = ;"), ("used-bad.ts", "let a: = 1;")] {
                 assert_eq!(
                     run(guarded, path, source),
                     Err(ryo_language::connection::errors::WalkError::Rejected)
@@ -4008,7 +4106,10 @@ mod structural {
             verify(worker, vocab);
         }
 
-        fn verify(worker: impl SyntaxStreamServicePort + PolicyServicePort, vocab: KindVocabulary) {
+        fn verify(
+            worker: impl SyntaxTreeProviderServicePort + PolicyServicePort,
+            vocab: KindVocabulary,
+        ) {
             let kit = InstrumentsOff;
             let grammar = worker.grammar();
 
@@ -4022,24 +4123,15 @@ mod structural {
             r#"match n: token "ident" where n.text = "add"; emit n;"#,
             r#"match n: "bin-expr" where n.op = "plus"; emit n suppress attributes(omit);"#,
         ].map(|source|planner.lower(source.into(),&vocab,grammar.node_kinds).expect(source));
-            let pack = pack_compile::factory::new(
-                pack_compile::concepts::flow_compile::factory::new(worker.contextual(), kit),
-                kit,
-            )
-            .compile(&vocab.grammar, &plans)
-            .expect("valid pack");
+            let pack = direct_match::factory::compiler(kit)
+                .compile(&vocab.grammar, &plans)
+                .expect("valid pack");
             let calls = Cell::new(0);
             let filter = Filter(&calls);
-            let executor = shared_flow::factory::new(
-                shared_flow::concepts::directives::factory::new(kit),
-                shared_flow::concepts::flow_reachability::factory::new(kit),
+            let mut executor = direct_match::factory::executor(
                 &worker,
                 &filter,
-                ryo_engine::anchor_match::factory::new(
-                    ryo_engine::anchor_match::concepts::guards::factory::new(kit),
-                    ryo_engine::anchor_match::concepts::transitions::factory::new(kit),
-                    kit,
-                ),
+                direct_match::concepts::flow_reachability::factory::new(kit),
                 kit,
             );
             assert!(
@@ -4071,16 +4163,10 @@ mod structural {
             ));
             assert_eq!(calls.get(), 1);
 
-            let native = shared_flow::factory::new(
-                shared_flow::concepts::directives::factory::new(kit),
-                shared_flow::concepts::flow_reachability::factory::new(kit),
+            let mut native = direct_match::factory::executor(
                 &worker,
                 &worker,
-                ryo_engine::anchor_match::factory::new(
-                    ryo_engine::anchor_match::concepts::guards::factory::new(kit),
-                    ryo_engine::anchor_match::concepts::transitions::factory::new(kit),
-                    kit,
-                ),
+                direct_match::concepts::flow_reachability::factory::new(kit),
                 kit,
             );
             let lower = |source: &str| {
@@ -4088,10 +4174,7 @@ mod structural {
                     .lower(source.into(), &vocab, grammar.node_kinds)
                     .expect(source)
             };
-            let compiler = pack_compile::factory::new(
-                pack_compile::concepts::flow_compile::factory::new(worker.contextual(), kit),
-                kit,
-            );
+            let compiler = direct_match::factory::compiler(kit);
             for rule in [
                 r#"match x: "fn" {next "fn"}; emit x;"#,
                 r#"match x: "fn" {prev "fn"}; emit x;"#,
@@ -4181,18 +4264,17 @@ mod structural {
             rules: Vec<String>,
             owners: Vec<String>,
             failures: Vec<String>,
-            branches: usize,
-            program: ryo_engine::pack_compile::schema::AnchorProgram,
+            program: DirectProgram,
             executor: E,
         }
 
-        fn compile_cases<'a, W: SyntaxStreamServicePort + PolicyServicePort>(
+        fn compile_cases<'a, W: SyntaxTreeProviderServicePort + PolicyServicePort>(
             worker: &'a W,
             vocab: &KindVocabulary,
             kit: ExclusiveProfiler,
             language: &str,
             linter: &str,
-        ) -> TestPack<impl SharedFlowServicePort + 'a> {
+        ) -> TestPack<impl DirectExecuteServicePort + 'a> {
             let pack = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../../projects/ryo/crates/languages/adapters")
                 .join(language)
@@ -4233,25 +4315,13 @@ mod structural {
                     Err(error) => failures.push(format!("{name}: {error:?}")),
                 }
             }
-            let program = pack_compile::factory::new(
-                pack_compile::concepts::flow_compile::factory::new(
-                    worker.contextual(),
-                    kit.clone(),
-                ),
-                kit.clone(),
-            )
-            .compile(&vocab.grammar, &plans)
-            .expect("valid pack");
-            let executor = shared_flow::factory::new(
-                shared_flow::concepts::directives::factory::new(kit.clone()),
-                shared_flow::concepts::flow_reachability::factory::new(kit.clone()),
+            let program = direct_match::factory::compiler(kit.clone())
+                .compile(&vocab.grammar, &plans)
+                .expect("valid pack");
+            let executor = direct_match::factory::executor(
                 worker,
                 worker,
-                ryo_engine::anchor_match::factory::new(
-                    ryo_engine::anchor_match::concepts::guards::factory::new(kit.clone()),
-                    ryo_engine::anchor_match::concepts::transitions::factory::new(kit.clone()),
-                    kit.clone(),
-                ),
+                direct_match::concepts::flow_reachability::factory::new(kit.clone()),
                 kit.clone(),
             );
             TestPack {
@@ -4261,7 +4331,6 @@ mod structural {
                 failures,
                 program,
                 executor,
-                branches: plans.iter().map(|plan| 1 + plan.alternatives.len()).sum(),
             }
         }
 
@@ -4276,7 +4345,7 @@ mod structural {
                 owners,
                 failures,
                 program,
-                executor,
+                mut executor,
                 ..
             } = compile_cases(&worker, &vocab, kit, "typescript", "oxlint");
             assert_eq!(owners.len(), rules.len(), "{failures:?}");
@@ -4560,7 +4629,7 @@ mod structural {
         }
 
         fn check_cases(
-            worker: &(impl SyntaxStreamServicePort + PolicyServicePort),
+            worker: &(impl SyntaxTreeProviderServicePort + PolicyServicePort),
             vocab: &KindVocabulary,
             kit: ExclusiveProfiler,
             language: &str,
@@ -4574,66 +4643,26 @@ mod structural {
                 owners,
                 mut failures,
                 program,
-                executor,
-                branches,
+                mut executor,
             } = compile_cases(worker, vocab, kit.clone(), language, linter);
             assert_eq!(rules.len(), expected_rules);
 
             // Registration may intern grammar names. Capture a baseline after compilation.
             let before = kit.snapshot().unwrap();
+            assert_eq!(before.stages["compile_ms"].calls, 1);
 
-            let branches = u64::try_from(branches).unwrap();
-            assert_eq!(before.points["ryo_engine::pack_compile::service"].calls, 1);
-            assert_eq!(
-                before.points["ryo_engine::pack_compile::concepts::flow_compile::service"].calls,
-                branches
-            );
-            assert_eq!(before.stages["pack_compile_ms"].calls, 1 + branches);
             let empty_file = if linter == "clippy" {
                 "empty.rs"
             } else {
                 "empty.ts"
             };
-            let empty_hits = executor
+            let _empty_hits = executor
                 .execute(&program, empty_file.into(), b"".as_slice().into())
                 .unwrap();
             let empty = kit.snapshot().unwrap();
-            let stream = empty
-                .points
-                .keys()
-                .copied()
-                .find(|name| name.ends_with(".stream"))
-                .unwrap();
-            assert_eq!(empty.stages["stream_ms"].calls, 1);
-            for key in ["lexemes_scanned", "tokens_delivered", "subtrees_skipped"] {
-                assert_eq!(empty.counts[&(stream, key)], 0, "{stream} {key}");
-            }
-            let flow = "ryo_engine::shared_flow::service";
-            let matcher = "ryo_engine::anchor_match::service";
-            for key in ["fact_requests", "semantic_files", "cfg_files"] {
-                assert_eq!(empty.counts[&(flow, key)], 0, "{flow} {key}");
-            }
-            let published = u128::try_from(empty_hits.len()).unwrap();
-            assert_eq!(empty.counts[&(flow, "candidates_published")], published);
-            assert!(empty.counts[&(matcher, "hits_emitted")] >= published);
-            if linter == "clippy" {
-                assert_eq!(
-                    empty.stages["shared_flow_ms"].calls,
-                    before.stages["shared_flow_ms"].calls + 1
-                );
-            }
-            for (point, metric) in &empty.points {
-                if point.ends_with(".publish") {
-                    assert_eq!(
-                        metric.calls,
-                        before.points.get(point).map_or(0, |total| total.calls)
-                            + u64::from(published != 0)
-                    );
-                }
-            }
             if linter == "oxlint" {
                 for (point, metric) in &empty.points {
-                    if [".semantic", ".cfg", ".pattern", ".comments"]
+                    if [".semantic", ".cfg", ".comments"]
                         .iter()
                         .any(|suffix| point.ends_with(suffix))
                     {
@@ -4881,36 +4910,11 @@ mod structural {
                 }
             }
             let after = kit.snapshot().unwrap();
-            assert!(after.stages["shared_flow_ms"].calls > 0);
-            assert!(after.counts[&(flow, "candidates_published")] > 0);
-            if linter == "oxlint" {
-                for key in ["fact_requests", "semantic_files", "cfg_files"] {
-                    assert!(after.counts[&(flow, key)] > 0, "{flow} {key}");
-                }
-                assert!(
-                    after.counts[&(flow, "semantic_files")] >= after.counts[&(flow, "cfg_files")]
-                );
-            }
-            assert!(after.counts[&(stream, "lexemes_scanned")] > 0);
-            assert!(after.counts[&(stream, "tokens_delivered")] > 0);
+            assert!(after.stages["match_ms"].calls > 0);
+            assert!(after.stages["walk_ms"].calls > 0);
             assert_eq!(
-                after.counts[&(stream, "subtrees_skipped")],
-                after.counts[&(matcher, "subtrees_skipped")]
-            );
-            for key in [
-                "rules_admitted",
-                "nodes_entered",
-                "leaves_visited",
-                "matches_opened",
-                "routes_checked",
-                "accepts",
-                "hits_emitted",
-            ] {
-                assert!(after.counts[&(matcher, key)] > 0, "{matcher} {key}");
-            }
-            assert_eq!(
-                after.stages["pack_compile_ms"].calls,
-                before.stages["pack_compile_ms"].calls
+                after.stages["compile_ms"].calls,
+                before.stages["compile_ms"].calls
             );
             for (point, metric) in &after.points {
                 if point.contains("symbols.intern")
@@ -5000,8 +5004,8 @@ mod structural {
                 fs::read_to_string(dump).unwrap().trim(),
                 r#"{"rule":"eslint.no-debugger","file":"good.ts","start":0,"end":9}"#
             );
-            assert_eq!(points["ryo_engine::pack_compile::service"], 1);
-            assert!(points["ryo_engine::shared_flow::service"] > 0);
+            assert_eq!(points["ryo_engine::direct_match::concepts::compiler::service"], 1);
+            assert!(points["ryo_engine::direct_match::service"] > 0);
             for (name, calls) in points {
                 if name.contains("symbols.intern")
                     || name.contains("NumberedFieldsService")

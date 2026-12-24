@@ -11,7 +11,6 @@ use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::SyntaxAcceptance;
-use ryo_language::SyntaxProperty;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort as IdentifierTest;
@@ -21,10 +20,6 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::WalkRequest;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
-use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::FileFacts;
-use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use ryo_language::{ByteSpan, FieldCode, TokenDemand, TokenProjection, TokenText};
 
 /// A fixture parser for single comments, invalid bytes and simple identifier tokens.
@@ -172,16 +167,6 @@ impl IdentifierTest for FakeIdentifierTest {
 }
 
 impl SyntaxOutboundPort for SyntaxFake {
-    type Native<'a, V: SyntaxVisitServicePort + 'a> = FakeSession<'a, V>;
-    fn fact(
-        &self,
-        _storage: &mut Self::Projection,
-        _file: NameText<'_>,
-        _: ByteSlice<'_>,
-        _: SyntaxProperty,
-    ) -> SyntaxValue {
-        SyntaxValue::Absent
-    }
     type Projection = ();
     type Script<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
     fn release(&self) -> fn(&mut Self::Projection) {
@@ -204,29 +189,6 @@ impl SyntaxOutboundPort for SyntaxFake {
 
     fn classify_source_words(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
         FakeIdentifierTest.classify(texts, out);
-    }
-}
-
-/// The fixture accepts only the empty streaming grammar.
-pub(crate) struct FakeSession<'a, V>(&'a mut V);
-impl<'a, V> From<(&'a SyntaxFake, &'a mut V, &'a mut ())> for FakeSession<'a, V> {
-    fn from((_, sink, ()): (&'a SyntaxFake, &'a mut V, &'a mut ())) -> Self {
-        Self(sink)
-    }
-}
-impl<V: SyntaxVisitServicePort> SyntaxSessionServicePort for FakeSession<'_, V> {
-    fn visit(
-        &mut self,
-        _: NameText<'_>,
-        source: ByteSlice<'_>,
-        _: TokenDemand,
-        facts: &mut FileFacts,
-    ) -> Result<SyntaxAcceptance, WalkError> {
-        if !<&[u8]>::from(source).is_empty() {
-            return Err(WalkError::Unsupported);
-        }
-        let _comments = self.0.requests(&mut facts.requests)?;
-        Ok(SyntaxAcceptance::Accepted)
     }
 }
 

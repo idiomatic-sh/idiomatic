@@ -1,6 +1,7 @@
 //! Parser session bound to reusable worker storage and one tree consumer.
 
 use crate::author::types::ByteSlice;
+use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use crate::{NameText, SyntaxAcceptance, TokenDemand};
@@ -12,6 +13,9 @@ pub trait SyntaxTreeProviderServicePort: Sized {
 
     /// Allocate fresh reusable parser storage for one worker.
     fn storage(&self) -> Self::Storage;
+
+    /// Static grammar vocabulary (kinds, fields, fixed names, and production closures).
+    fn grammar(&self) -> WalkVocabulary;
 
     /// Borrowed session binding this provider, one consumer, and worker storage.
     type Session<'a, C: TreeConsumerServicePort + 'a>: SyntaxTreeSessionServicePort

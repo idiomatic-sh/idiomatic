@@ -176,6 +176,10 @@ impl SyntaxTreeProviderServicePort for StaticProvider {
         StaticStorage(0_usize)
     }
 
+    fn grammar(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
+        ryo_language::connection::concepts::vocabulary::types::WalkVocabulary::default()
+    }
+
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = StaticSession<'a, C>
     where

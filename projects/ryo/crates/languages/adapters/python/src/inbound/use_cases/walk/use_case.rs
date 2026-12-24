@@ -835,6 +835,56 @@ where
     fn storage(&self) -> Self::Storage {
         self.ports.syntax_tree.storage()
     }
+
+    fn grammar(&self) -> WalkVocabulary {
+        self.ports.direct.vocabulary.vocabulary()
+    }
+}
+
+impl<
+    S,
+    Z,
+    N,
+    I: Instruments,
+    B,
+    F,
+    L,
+    A,
+    E,
+    R,
+    D,
+    P,
+    T,
+    U,
+    H: NameBatchServicePort,
+    J: LiteralFactsServicePort + Clone + Send + Sync + 'static,
+    G: NodeServicePort + Clone + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
+    K: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    M: StandardFormatSpecServicePort + Send + Sync + 'static,
+    Q: BuffersServicePort,
+> ryo_language::walk::concepts::policy::interface::PolicyServicePort
+    for WalkProviderService<
+        WalkPorts<S, Z, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>,
+    >
+{
+    type Facts = ();
+
+    fn prepare(
+        &self,
+        _source: ByteSlice<'_>,
+        _annotations: &[ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation],
+        _facts: &mut Self::Facts,
+    ) {
+    }
+
+    fn decide(
+        &self,
+        _facts: &Self::Facts,
+        _request: ryo_language::walk::concepts::syntax_stream::schema::SuppressionRequest<'_>,
+    ) -> ryo_language::walk::concepts::syntax_stream::schema::Disposition {
+        ryo_language::walk::concepts::syntax_stream::schema::Disposition::Publish
+    }
 }
 
 /// Borrowed tree session forwarding directly to `SyntaxTreeOutboundPort`.

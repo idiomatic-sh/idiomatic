@@ -22,12 +22,3 @@ pub(crate) mod scan;
 pub(crate) mod screen;
 /// Interleaved cross-file shard spreading replay.
 pub(crate) mod shard_spread;
-
-/// Replay the structural pack compile operation.
-pub(crate) mod pack_compile;
-
-/// Replay the structural anchor match operation.
-pub(crate) mod anchor_match;
-
-/// Replay the structural shared flow operation.
-pub(crate) mod shared_flow;

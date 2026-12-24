@@ -1,9 +1,9 @@
 //! End-to-end tests for stateless direct-pull matching (`direct_match`).
 
+use super::concepts::flow_reachability;
 use super::factory;
 use super::interface::{DirectCompileServicePort as _, DirectExecuteServicePort as _};
 use crate::direct_walk::schema::WalkAction;
-use crate::shared_flow::concepts::flow_reachability;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -189,6 +189,9 @@ impl SyntaxTreeProviderServicePort for FixtureProvider {
         Self: 'a;
 
     fn storage(&self) -> Self::Storage {}
+    fn grammar(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
+        ryo_language::connection::concepts::vocabulary::types::WalkVocabulary::default()
+    }
 }
 
 fn span(start: u32, end: u32) -> ByteSpan {

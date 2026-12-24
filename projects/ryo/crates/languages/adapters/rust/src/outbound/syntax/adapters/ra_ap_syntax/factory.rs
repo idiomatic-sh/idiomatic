@@ -1,7 +1,6 @@
 //! Bind the selected inputs to the `ra_ap_syntax` syntax adapter.
-use super::adapter::{AttributeSession, SyntaxRaApSyntaxAdapter};
+use super::adapter::SyntaxRaApSyntaxAdapter;
 use super::adapter::{ParserSession, SyntaxRaApSyntaxReader};
-use super::passes::DecorationReader;
 use super::passes::RustPassesReader;
 use crate::domain::syntax::types::{OpaqueMacros, ParserScratch};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
@@ -29,13 +28,6 @@ impl<T: TreeReadServicePort, I: Instruments, D: Decoded> ParserSession<I, T, D>
 {
     type Pass<'a>
         = RustPassesReader<'a, I, T, D>
-    where
-        Self: 'a;
-}
-
-impl<I, D> AttributeSession for SyntaxRaApSyntaxAdapter<I, D> {
-    type Reader<'a>
-        = DecorationReader<'a>
     where
         Self: 'a;
 }

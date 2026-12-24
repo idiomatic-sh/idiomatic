@@ -15,29 +15,29 @@ use thread_local::ThreadLocal;
 /// Disjoint stage names in report order.
 pub const STAGES: [&str; 11] = [
     "parse_ms",
-    "stream_ms",
+    "walk_ms",
     "projection_ms",
     "screen_ms",
     "semantic_ms",
     "bind_ms",
     "publish_ms",
     "other_ms",
-    "pack_compile_ms",
-    "anchor_match_ms",
-    "shared_flow_ms",
+    "compile_ms",
+    "match_ms",
+    "flow_ms",
 ];
 
-/// Assign each point to one stage, including canonical admission and legacy screening.
+/// Assign each point to one stage, including direct-walk and direct-match stages.
 #[must_use]
 pub fn classify_stage(point: &str) -> &'static str {
-    if point.ends_with(".stream") {
-        "stream_ms"
-    } else if point.contains("::pack_compile::") {
-        "pack_compile_ms"
-    } else if point.contains("::anchor_match::") {
-        "anchor_match_ms"
-    } else if point.contains("::shared_flow::") && !point.ends_with(".publish") {
-        "shared_flow_ms"
+    if point.contains("::direct_walk::") {
+        "walk_ms"
+    } else if point.contains("::direct_match::concepts::compiler::") {
+        "compile_ms"
+    } else if point.contains("::direct_match::concepts::flow_reachability::") {
+        "flow_ms"
+    } else if point.contains("::direct_match::") && !point.ends_with(".publish") {
+        "match_ms"
     } else if point.contains("publish")
         || point.contains(".locate")
         || point.starts_with("report.")
@@ -67,6 +67,23 @@ pub fn classify_stage(point: &str) -> &'static str {
         || matches!(point, "execute.scan.evaluation" | "execute.carry.gather")
     {
         "bind_ms"
+    } else if point.contains("::syntax_tree::")
+        && (point.ends_with(".semantic")
+            || point.ends_with(".cfg")
+            || point.ends_with(".flow")
+            || point.ends_with(".comments")
+            || point.ends_with(".fact")
+            || point.ends_with(".tokens"))
+    {
+        "semantic_ms"
+    } else if point.contains("::syntax_tree::")
+        && (point.ends_with(".parse")
+            || point.ends_with(".lex")
+            || point.ends_with(".build_green")
+            || point.ends_with(".dialect")
+            || point.ends_with(".storage"))
+    {
+        "parse_ms"
     } else if point.contains("projection")
         || point.contains("syntax_tree")
         || point.ends_with(".build_arena")
@@ -739,7 +756,7 @@ mod tests {
     #[test]
     fn named_counts_merge_across_workers_and_warn_only_above_limit() {
         let profiler = ExclusiveProfiler::default();
-        let point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::stream.stream";
+        let point = "ryo_engine::direct_walk::service.walk";
         std::thread::scope(|scope| {
             for amount in [2, 3] {
                 let kit = &profiler;
@@ -761,7 +778,7 @@ mod tests {
             }
         });
         let mut report = profiler.snapshot().unwrap();
-        assert_eq!(report.stages["stream_ms"].calls, 2);
+        assert_eq!(report.stages["walk_ms"].calls, 2);
         assert_eq!(report.stages["parse_ms"].calls, 0);
         assert_eq!(report.counts[&(point, "tokens_delivered")], 5);
         let mut tsv = Vec::new();
@@ -779,16 +796,16 @@ mod tests {
     fn stages_partition_both_engine_vocabularies() {
         for (point, stage) in [
             "rust.walk.syntax",
-            "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter.stream",
+            "ryo_engine::direct_walk::service",
             "tree.write.present",
             "screen.checks.exact",
             "python.walk.model",
             "operators.kernel.base",
             "cross_file.evaluate.publish",
             "unknown",
-            "ryo_engine::pack_compile::service",
-            "ryo_engine::anchor_match::service",
-            "ryo_engine::shared_flow::service",
+            "ryo_engine::direct_match::concepts::compiler::service",
+            "ryo_engine::direct_match::service",
+            "ryo_engine::direct_match::concepts::flow_reachability::service",
         ]
         .into_iter()
         .zip(STAGES)

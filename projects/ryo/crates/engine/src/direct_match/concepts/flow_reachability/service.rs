@@ -1,6 +1,5 @@
 //! Traverse only the requested control-flow region.
 use super::interface::FlowReachabilityServicePort;
-use crate::pack_compile::schema::Capture;
 use instrumentation::Instruments;
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
@@ -33,14 +32,11 @@ impl<I: Instruments> FlowReachabilityServicePort for FlowReachabilityService<I> 
         graph: &FileFlow,
         entry: Count,
         query: &PathQuery,
-        owner: Capture,
+        owner: ByteSpan,
     ) -> Result<Vec<ByteSpan>, WalkError> {
         self.instruments.measure_leaf(module_path!().into(), || {
             let entry = entry.0;
-            let span = ByteSpan {
-                start: owner.start.into(),
-                end: owner.end.into(),
-            };
+            let span = owner;
             let mut events = BTreeMap::new();
             let mut targets = BTreeSet::new();
             let mut pending = vec![entry];

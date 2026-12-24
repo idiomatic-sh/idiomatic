@@ -111,7 +111,7 @@ pub(super) fn raw_comment(comment: &Comment, source: &str) -> RawComment {
 /// Split unlexed bytes at transitions between ECMAScript whitespace and error text.
 pub(super) fn gap(source: &str, range: Span) -> (Span, Extra) {
     let bytes = range.source_text(source);
-    let is_space = |ch: char| char::is_whitespace(ch) || ch == '\u{feff}';
+    let is_space = |ch: char| char::is_whitespace(ch) || matches!(ch, '\u{feff}' | '\u{200b}');
     let whitespace = bytes.starts_with(is_space);
     let len = bytes
         .find(|ch| is_space(ch) != whitespace)

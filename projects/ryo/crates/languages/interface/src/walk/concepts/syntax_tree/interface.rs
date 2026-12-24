@@ -32,6 +32,22 @@ pub trait SyntaxTreeServicePort {
     /// Reports analysis failure or an unavailable language capability.
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError>;
 
+    /// Resolve a lexical fact for a direct token lazily on demand.
+    ///
+    /// # Errors
+    /// Reports analysis failure or an unavailable language capability.
+    fn token_fact(
+        &self,
+        _owner: Self::Node,
+        _token: SyntaxToken,
+        _property: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        Ok(SyntaxValue::Absent)
+    }
+
+    /// Collect semantic syntax-error spans when diagnostic verification is explicitly requested.
+    fn semantic_diagnostics(&self, _out: &mut Vec<crate::ByteSpan>) {}
+
     /// Raw source comments in byte order, materialized lazily.
     fn comments(&self) -> &[RawComment];
 

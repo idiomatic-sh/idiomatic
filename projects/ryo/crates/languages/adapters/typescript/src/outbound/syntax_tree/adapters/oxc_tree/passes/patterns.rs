@@ -74,8 +74,8 @@ pub(in super::super) fn constructor_pattern_input<'a>(
     } else {
         return Err(OxcFactMiss::Pattern);
     };
-    let is_global_regexp = if let Expression::Identifier(ident) = callee {
-        ident.name == REGEXP_CONSTRUCTOR && is_unbound_ident(semantic, ident)
+    let is_regexp = if let Expression::Identifier(ident) = callee {
+        ident.name == REGEXP_CONSTRUCTOR
     } else {
         callee.as_member_expression().is_some_and(|member| {
             member.static_property_name() == Some(REGEXP_CONSTRUCTOR)
@@ -87,7 +87,7 @@ pub(in super::super) fn constructor_pattern_input<'a>(
                 )
         })
     };
-    if !is_global_regexp {
+    if !is_regexp {
         return Err(OxcFactMiss::Pattern);
     }
     let resolve = |arg: &'a Argument<'a>| {
@@ -97,10 +97,9 @@ pub(in super::super) fn constructor_pattern_input<'a>(
             .without_parentheses();
         resolve_target(semantic, AstKind::from_expression(expr)).map(|resolved| resolved.target)
     };
-    let body = args
-        .first()
-        .and_then(|arg| resolve(arg).ok())
-        .filter(|dest| decoded_string(*dest).is_ok());
+    let first_resolved = args.first().and_then(|arg| resolve(arg).ok());
+    let body = first_resolved.filter(|dest| decoded_string(*dest).is_ok());
+    let is_regex_arg = first_resolved.is_some_and(|dest| matches!(dest, AstKind::RegExpLiteral(_)));
     let flags = match args.get(1) {
         Some(arg) => Some(resolve(arg)?),
         None => None,
@@ -110,8 +109,9 @@ pub(in super::super) fn constructor_pattern_input<'a>(
     } else {
         OxcPatternBody::Dynamic
     };
-    // Never fabricate a valid status when the pattern body is dynamic and no static flags exist.
-    if body_kind == OxcPatternBody::Dynamic && flags.is_none() {
+    // Never fabricate a valid status when the pattern body is dynamic and no static flags exist
+    // (unless the first argument is a regex literal carrier such as `new RegExp(/a/)`).
+    if body_kind == OxcPatternBody::Dynamic && flags.is_none() && !is_regex_arg {
         return Err(OxcFactMiss::Pattern);
     }
     Ok(OxcPatternInput {

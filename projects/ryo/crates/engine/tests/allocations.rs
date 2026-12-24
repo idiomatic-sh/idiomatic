@@ -97,10 +97,6 @@ fn isolated(qualified: &str) -> bool {
     false
 }
 
-/// Structural execution dependencies.
-#[path = "support/structural/factory.rs"]
-mod structural;
-
 /// Deterministic tree fixtures for `direct_walk`.
 #[path = "support/direct_walk/factory.rs"]
 mod direct_walk_fixture;

@@ -1,4 +1,5 @@
-//! Compile candidate guards, contextual reads and suppression grammars.
+//! Region-local flow-graph reachability for `MatchValue::Path` conditions.
+
 pub mod factory;
 pub mod interface;
 mod service;

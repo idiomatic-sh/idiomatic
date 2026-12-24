@@ -17,7 +17,6 @@ use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::Position;
 use ryo_language::SyntaxAcceptance;
-use ryo_language::SyntaxProperty;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreeReportsServicePort as _;
 use ryo_language::TreesServicePort as FileTrees;
@@ -30,7 +29,6 @@ use ryo_language::connection::types::WalkRequest;
 use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::{TokenDemand, TokenState};
 use strum::EnumCount as _;
 
@@ -122,15 +120,6 @@ pub(crate) fn check<S>(adapter: &S)
 where
     S: SyntaxOutboundPort + SyntaxReadServicePort<QuietKit, Scratch = ParserScratch<S::Projection>>,
 {
-    assert_eq!(
-        adapter.fact(
-            &mut Default::default(),
-            "case.ts".into(),
-            b"name".as_slice().into(),
-            SyntaxProperty::NumericValue
-        ),
-        SyntaxValue::Absent
-    );
     let words = adapter.source_words();
     let SourceWords::Declared { .. } = words else {
         panic!("syntax adapter must declare source_words identifier test");

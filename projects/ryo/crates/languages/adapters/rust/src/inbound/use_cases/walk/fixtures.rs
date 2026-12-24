@@ -1,16 +1,12 @@
 //! Test support for the per-file `walk` use case including failed syntax reads
 //! and helper visitor for exercising `WalkUseCase::walk`.
 use crate::domain::syntax::types::Directive;
-use ryo_language::SyntaxProperty;
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
-use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 
-use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::syntax::types::LiteralDecoder;
 use crate::domain::syntax::types::ParserScratch;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::contracts::{RustLanguageInputs, RustSyntaxInputs};
-use crate::outbound::syntax::fixtures::fake::FailedSession;
 use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
 use ryo_language::ColumnNumber;
 use ryo_language::ColumnSet;
@@ -49,7 +45,6 @@ use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as SyntaxReadServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
-use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::{
     WalkScratchServicePort as _, WalkServicePort as _,
@@ -161,15 +156,6 @@ impl AsRef<SourceWords> for FailingSyntax {
 }
 
 impl RustSyntaxOutboundPort for FailingSyntax {
-    type Native<'a, F: FieldsServicePort + 'a, V: SyntaxVisitServicePort + 'a> = FailedSession;
-    fn fact(
-        &self,
-        _file: NameText<'_>,
-        _source: ByteSlice<'_>,
-        _property: SyntaxProperty,
-    ) -> SyntaxValue {
-        SyntaxValue::Absent
-    }
     fn directives(
         &self,
         _source: ByteSlice<'_>,

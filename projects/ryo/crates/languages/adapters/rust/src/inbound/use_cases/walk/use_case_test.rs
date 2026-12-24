@@ -87,14 +87,18 @@ use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort as _, SyntaxTreeSessionServicePort as _,
+};
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort,
+};
 use ryo_language::walk::concepts::{
     policy::interface::PolicyServicePort as _,
-    syntax_stream::{
-        interface::SyntaxStreamServicePort as _,
-        schema::{Compatibility, Disposition, SuppressionRequest, SyntaxValue},
-    },
+    syntax_stream::schema::{Compatibility, Disposition, SuppressionRequest, SyntaxValue},
 };
-use ryo_language::{ByteSpan, SuppressionKind, SyntaxProperty};
+use ryo_language::{ByteSpan, SuppressionKind, SyntaxProperty, TokenDemand};
 use ryo_language::{FunctionRow, ScopeRow};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -1250,17 +1254,93 @@ fn literal_rows_keep_preorder_and_repaired_values_before_sorting() {
     assert_eq!(exact, [1, 0]);
 }
 
+/// Extract a single expression fact through `SyntaxTreeProviderServicePort` (`ra_tree`).
+fn probe_rust_expr_fact(text: &str, property: SyntaxProperty) -> SyntaxValue {
+    struct ExprProbe {
+        property: SyntaxProperty,
+        target_start: u32,
+        target_end: u32,
+        value: SyntaxValue,
+    }
+    struct ExprWalk<'a, T>(&'a mut ExprProbe, &'a T);
+    impl TreeConsumerServicePort for ExprProbe {
+        fn finish_unreported(&mut self) {}
+        type Walk<'a, T: SyntaxTreeServicePort + 'a>
+            = ExprWalk<'a, T>
+        where
+            Self: 'a;
+    }
+    impl<'a, T: SyntaxTreeServicePort> From<(&'a mut ExprProbe, &'a T)> for ExprWalk<'a, T> {
+        fn from((probe, tree): (&'a mut ExprProbe, &'a T)) -> Self {
+            Self(probe, tree)
+        }
+    }
+    impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ExprWalk<'_, T> {
+        fn run(&mut self) -> Result<(), WalkError> {
+            let Self(probe, tree) = self;
+            let mut stack = vec![tree.root()];
+            let mut children = Vec::new();
+            while let Some(node) = stack.pop() {
+                let facts = tree.node(node);
+                let start = u32::from(facts.span.start);
+                let end = u32::from(facts.span.end);
+                if start == probe.target_start && end == probe.target_end {
+                    let value = tree.fact(node, probe.property)?;
+                    if value != SyntaxValue::Absent {
+                        probe.value = value;
+                        return Ok(());
+                    }
+                }
+                if start <= probe.target_start && probe.target_end <= end {
+                    children.clear();
+                    tree.children(node, &mut children);
+                    for child in children.iter().rev().copied() {
+                        stack.push(child);
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+
+    let worker = contracts::walk();
+    let prefix = "fn _e() { let _ = ";
+    let suffix = "; }";
+    let wrapped = format!("{prefix}{text}{suffix}");
+    let trimmed = text.trim();
+    let trim_offset = text.find(trimmed).unwrap_or(0);
+    let target_start = u32::try_from(prefix.len() + trim_offset).unwrap_or(0);
+    let target_end = u32::try_from(prefix.len() + trim_offset + trimmed.len()).unwrap_or(0);
+    let mut probe = ExprProbe {
+        property,
+        target_start,
+        target_end,
+        value: SyntaxValue::Absent,
+    };
+    let mut storage = worker.storage();
+    let _status = open_tree_session(&worker, &mut probe, &mut storage).open_tree(
+        "case.rs".into(),
+        wrapped.as_bytes().into(),
+        TokenDemand::NodesOnly,
+    );
+    probe.value
+}
+
+fn open_tree_session<'a, P, C>(
+    provider: &'a P,
+    consumer: &'a mut C,
+    storage: &'a mut P::Storage,
+) -> P::Session<'a, C>
+where
+    P: ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort,
+    C: TreeConsumerServicePort + 'a,
+{
+    P::Session::from((provider, consumer, storage))
+}
+
 /// Compare typed operands on both sides of a structural guard.
 fn expression_compatibility_respects_cast_and_macro_boundaries() {
-    let worker = contracts::walk();
-    let key = |text: &str| {
-        worker.fact(
-            &mut Default::default(),
-            "case.rs".into(),
-            text.as_bytes().into(),
-            SyntaxProperty::ExpressionKey,
-        )
-    };
+    let key = |text: &str| probe_rust_expr_fact(text, SyntaxProperty::ExpressionKey);
     let same = |lhs: &str, rhs: &str| {
         let (SyntaxValue::Expression(left), SyntaxValue::Expression(right)) = (key(lhs), key(rhs))
         else {
@@ -1307,22 +1387,11 @@ fn expression_compatibility_respects_cast_and_macro_boundaries() {
 /// Check expression structure and effects.
 fn expression_structure_and_effects() -> Value {
     expression_compatibility_respects_cast_and_macro_boundaries();
-    let worker = contracts::walk();
-    let key = |text: &str| {
-        worker.fact(
-            &mut Default::default(),
-            "case.rs".into(),
-            text.as_bytes().into(),
-            SyntaxProperty::ExpressionKey,
-        )
-    };
+    let key = |text: &str| probe_rust_expr_fact(text, SyntaxProperty::ExpressionKey);
     let order = |text: &str| {
-        let SyntaxValue::FloatOrder { key: value, .. } = worker.fact(
-            &mut Default::default(),
-            "case.rs".into(),
-            text.as_bytes().into(),
-            SyntaxProperty::NumericOrder,
-        ) else {
+        let SyntaxValue::FloatOrder { key: value, .. } =
+            probe_rust_expr_fact(text, SyntaxProperty::NumericOrder)
+        else {
             panic!("missing numeric order for {text}");
         };
         value
@@ -1337,12 +1406,7 @@ fn expression_structure_and_effects() -> Value {
     assert_ne!(key("1"), SyntaxValue::Absent);
     assert_eq!(key("1unknown"), SyntaxValue::Absent);
     assert_eq!(
-        worker.fact(
-            &mut Default::default(),
-            "case.rs".into(),
-            b"0.1bad".as_slice().into(),
-            SyntaxProperty::NumericOrder
-        ),
+        probe_rust_expr_fact("0.1bad", SyntaxProperty::NumericOrder),
         SyntaxValue::Absent
     );
     assert_ne!(key("1.5"), SyntaxValue::Absent);
@@ -1352,12 +1416,7 @@ fn expression_structure_and_effects() -> Value {
         "x = 5", "x += 1", "return 2", "break", "continue", "loop {}",
     ] {
         assert_eq!(
-            worker.fact(
-                &mut Default::default(),
-                "case.rs".into(),
-                text.as_bytes().into(),
-                SyntaxProperty::ExpressionPure
-            ),
+            probe_rust_expr_fact(text, SyntaxProperty::ExpressionPure),
             SyntaxValue::Number(0_i64.into()),
             "{text}"
         );

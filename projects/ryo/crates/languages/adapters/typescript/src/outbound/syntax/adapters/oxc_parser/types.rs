@@ -159,19 +159,6 @@ pub(crate) enum NodeProjection {
     /// Position in the file projection.
     Written(Position),
 }
-/// A different semantic node with the same span can still satisfy a read.
-pub(super) enum FactMiss {
-    /// This property does not apply to the node.
-    Property,
-    /// No stable declaration or initializer exists.
-    Binding,
-    /// The expression is not a static string.
-    Dynamic,
-    /// No valid regular expression carrier exists.
-    Pattern,
-    /// The block has no requested fact.
-    Block,
-}
 
 /// A transparent parser wrapper emits no grammar event of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

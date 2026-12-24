@@ -3,7 +3,7 @@ use super::interface::FieldHoldingServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fields::types::ClauseStart;
-use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, FieldStart, Ordinal};
+use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, FieldStart};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -133,11 +133,6 @@ fn succeeds() {
 
 /// Verify the worker's classification against explicit grammar roles.
 fn check(service: &impl FieldHoldingServicePort) {
-    assert_eq!(
-        service.positional(Node::BinaryExpression, Ordinal(1)),
-        Field::Right
-    );
-    assert_eq!(service.positional(Node::Program, Ordinal(2)), Field::Body);
     let kinds = [
         Kind::Node(Node::Identifier),
         Kind::Token(Token::Punctuator),

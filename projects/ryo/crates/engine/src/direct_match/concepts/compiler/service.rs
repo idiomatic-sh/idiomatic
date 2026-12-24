@@ -570,7 +570,7 @@ fn clause_required_prefix(guards: &[CompiledCondition]) -> Option<String> {
             )
             && let MatchValue::Bytes(pattern) = &guard.condition.right
             && let Some(anchored) = pattern.as_ref().strip_prefix('^')
-            && !has_top_level_alternation(anchored)
+            && !anchored.contains('|')
         {
             let mut literal = String::new();
             let mut chars = anchored.chars().peekable();
@@ -591,35 +591,4 @@ fn clause_required_prefix(guards: &[CompiledCondition]) -> Option<String> {
         }
     }
     None
-}
-
-/// Check whether `pattern` contains an unescaped top-level `|` alternation.
-fn has_top_level_alternation(pattern: &str) -> bool {
-    let mut depth = 0_usize;
-    let mut in_class = false;
-    let mut escaped = false;
-    for ch in pattern.chars() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        if in_class {
-            if ch == ']' {
-                in_class = false;
-            }
-            continue;
-        }
-        match ch {
-            '[' => in_class = true,
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            '|' if depth == 0 => return true,
-            _ => {}
-        }
-    }
-    false
 }

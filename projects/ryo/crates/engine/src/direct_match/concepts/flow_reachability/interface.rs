@@ -1,5 +1,4 @@
 //! Reachability on one borrowed graph.
-use crate::pack_compile::schema::Capture;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::FileFlow;
 use ryo_language::{ByteSpan, Count};
@@ -14,6 +13,6 @@ pub trait FlowReachabilityServicePort {
         graph: &FileFlow,
         entry: Count,
         query: &PathQuery,
-        owner: Capture,
+        owner: ByteSpan,
     ) -> Result<Vec<ByteSpan>, WalkError>;
 }

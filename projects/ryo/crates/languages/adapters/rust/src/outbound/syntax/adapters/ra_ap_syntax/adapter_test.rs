@@ -2,28 +2,17 @@
 //! trees against every `.rast` dump pinned under `tests/fixtures/standard/`.
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::fields::interface::FieldsServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{
     NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE, OPAQUE_MACROS,
 };
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, OpaqueMacros, ParserScratch};
-use crate::domain::tokens::types::Token;
-use crate::domain::{fields, labels};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::decode::RewrittenNumber;
-use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort as _;
-use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{CommentDemand, FactRequest, FileFacts};
-use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
-use ryo_language::walk::concepts::syntax_visit::schema::SyntaxDemand;
-use ryo_language::walk::concepts::syntax_visit::schema::{ChildKinds, SyntaxNode, VisitDecision};
 
 use ryo_language::ElementForm;
 
-use ryo_language::ByteSpan;
 use ryo_language::Element;
 use ryo_language::FileSummary;
 use ryo_language::Instruments;
@@ -36,7 +25,6 @@ use ryo_language::TokenDemand;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreeReportsServicePort as _;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
-use ryo_language::{GrammarClosure, KindBits};
 use std::fmt::Write;
 use std::io::Result as IoResult;
 use std::path::{Path, PathBuf};
@@ -69,8 +57,6 @@ impl RustPassLog {
 /// Inputs exercised by the `ra_ap_syntax` adapter tests.
 #[derive(Clone, Copy)]
 enum Input {
-    /// Validate every declared bound on an unpruned stream.
-    GrammarClosures,
     /// Only nonopaque macro calls start the expansion pass, once per file.
     StreamPasses,
     /// Compares every pinned `.rast` tree under `tests/fixtures/standard/` against our walk.
@@ -90,12 +76,6 @@ type Value = &'static str;
 type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[
-    Case {
-        name: CaseName("closed_productions_bound_all_emitted_descendants"),
-        word: Word::Succeeds,
-        input: || Input::GrammarClosures,
-        expect: Expect::Value("ok"),
-    },
     Case {
         name: CaseName("stream_once_and_expand_nested_macro_arguments_as_a_single_batch"),
         word: Word::Succeeds,
@@ -320,10 +300,6 @@ fn check_pinned_standard() -> String {
 /// Executes one adapter test scenario.
 fn subject(scenario: Input) -> &'static str {
     match scenario {
-        Input::GrammarClosures => {
-            check_closures(&crate::fixtures::contracts::walk());
-            "ok"
-        }
         Input::StreamPasses => {
             let log = RustPassLog::default();
             let stream = PointName::from(
@@ -461,12 +437,6 @@ fn check_invalid_numbers() {
 
 #[test]
 fn succeeds() {
-    parsed_comment_bodies_exclude_delimiters_and_keep_bom_offsets(
-        &crate::fixtures::contracts::walk(),
-    );
-    native_stream_matches_grammar_fields_and_delivers_operators_at_enter(
-        &crate::fixtures::contracts::walk(),
-    );
     nodes_only_preserves_node_spans_through_macro_arguments();
     reused_worker_projects_only_requested_segments();
     check_invalid_numbers();
@@ -512,248 +482,3 @@ fn reused_worker_projects_only_requested_segments() {
     ));
 }
 
-#[derive(Default)]
-struct GrammarTrace {
-    grammar: Vec<GrammarClosure>,
-    skip: Option<KindBits>,
-    comments: bool,
-    nodes: Vec<(SyntaxNode, u32)>,
-    stack: Vec<usize>,
-}
-
-impl SyntaxVisitServicePort for GrammarTrace {
-    fn requests(&mut self, _output: &mut Vec<FactRequest>) -> Result<CommentDemand, WalkError> {
-        Ok(if self.comments {
-            CommentDemand::Requested
-        } else {
-            CommentDemand::Dormant
-        })
-    }
-    fn wants_children(&self, _kind: KindBits) -> SyntaxDemand {
-        SyntaxDemand::Skip
-    }
-    fn token_kinds(&self) -> ChildKinds {
-        ChildKinds(u64::MAX)
-    }
-    fn visit_leaf(&mut self, node: SyntaxNode, end: u32) {
-        if self.begin_node(
-            u16::try_from(node.kind).expect("valid kind").into(),
-            ChildKinds(0),
-        ) == VisitDecision::Enter
-        {
-            self.enter(node);
-        }
-        self.leave(end);
-    }
-    fn begin_node(&mut self, kind: KindBits, _children: ChildKinds) -> VisitDecision {
-        if self.skip == Some(kind) {
-            VisitDecision::SkipSubtree
-        } else {
-            VisitDecision::Enter
-        }
-    }
-    fn wants_fields(&self, _parent: KindBits) -> SyntaxDemand {
-        SyntaxDemand::Resolve
-    }
-    fn wants_tag(&self, _kind: KindBits) -> SyntaxDemand {
-        SyntaxDemand::Resolve
-    }
-    fn token_demand(&self, _kind: KindBits, _: u32, _: u32) -> TokenDemand {
-        TokenDemand::WithTokens
-    }
-    fn enter(&mut self, node: SyntaxNode) {
-        let kind = u16::try_from(node.kind).expect("kind");
-        for (depth, &owner) in self.stack.iter().rev().enumerate() {
-            let root = self.nodes[owner].0.kind;
-            if let Some(row) = self.grammar.iter().find(|row| u32::from(row.root) == root) {
-                assert!(
-                    row.descendants.contains(&kind),
-                    "missing descendant {kind} under {root}"
-                );
-                assert!(
-                    depth != 0 || row.children.contains(&kind),
-                    "missing child {kind} under {root}"
-                );
-            }
-        }
-        assert!(
-            self.nodes
-                .last()
-                .is_none_or(|(prior, _)| prior.id < node.id)
-        );
-        self.stack.push(self.nodes.len());
-        self.nodes.push((node, 0));
-    }
-    fn leave(&mut self, end: u32) {
-        let index = self.stack.pop().expect("balanced leave");
-        assert!(self.nodes[index].0.start <= end);
-        self.nodes[index].1 = end;
-    }
-}
-
-fn native_stream_matches_grammar_fields_and_delivers_operators_at_enter<Worker>(worker: &Worker)
-where
-    Worker: SyntaxStreamServicePort,
-{
-    let grammar = fields::factory::new(QuietKit, labels::factory::new(QuietKit));
-    let input = "#![warn(x)]\n#[deny(y)] fn one() {}\nfn two() {}";
-    let mut annotated = GrammarTrace {
-        grammar: worker.grammar().grammar,
-        ..GrammarTrace::default()
-    };
-    let mut annotations = FileFacts::default();
-    let result = Worker::Session::from((worker, &mut annotated, &mut Default::default()))
-        .visit(
-            "sample".into(),
-            input.as_bytes().into(),
-            TokenDemand::NodesOnly,
-            &mut annotations,
-        )
-        .expect("annotation scopes");
-    assert_eq!(result, ryo_language::SyntaxAcceptance::Accepted);
-    let spelling = |span: ByteSpan| {
-        let start = usize::try_from(u32::from(span.start)).expect("offset");
-        let end = usize::try_from(u32::from(span.end)).expect("offset");
-        input.get(start..end).expect("annotation range")
-    };
-    let annotations = annotations.annotations;
-    assert_eq!(annotations.len(), 2);
-    assert_eq!(spelling(annotations[0].span), "#![warn(x)]");
-    assert_eq!(spelling(annotations[0].owner), input);
-    assert_eq!(spelling(annotations[1].span), "#[deny(y)]");
-    assert_eq!(spelling(annotations[1].owner), "#[deny(y)] fn one() {}");
-    for source in [
-        "fn sum(a:i32,b:i32)->i32{a+b*2}",
-        "impl X for Y { fn f(){ if a { b() } else { c() } } }",
-        "\u{feff}fn f(){ for x in 0..3 { let _ = x.1.0; } }",
-    ] {
-        let mut trace = GrammarTrace::default();
-        let acceptance = Worker::Session::from((worker, &mut trace, &mut Default::default()))
-            .visit(
-                "sample".into(),
-                source.as_bytes().into(),
-                TokenDemand::NodesOnly,
-                &mut FileFacts::default(),
-            )
-            .expect("valid file");
-        assert_eq!(acceptance, ryo_language::SyntaxAcceptance::Accepted);
-        assert_eq!(trace.stack.len(), 0);
-        let mut full = GrammarTrace::default();
-        let status = Worker::Session::from((worker, &mut full, &mut Default::default()))
-            .visit(
-                "sample".into(),
-                source.as_bytes().into(),
-                TokenDemand::WithTokens,
-                &mut FileFacts::default(),
-            )
-            .expect("valid file");
-        assert_eq!(status, acceptance);
-        assert_eq!(full.stack.len(), 0);
-        for (id, (node, _)) in full.nodes.iter().enumerate() {
-            assert_eq!(usize::try_from(node.id), Ok(id));
-        }
-        let boundary = usize::from(worker.grammar().node_kinds);
-        full.nodes
-            .retain(|(node, _)| usize::try_from(node.kind).expect("kind") < boundary);
-        assert_eq!(trace.nodes, full.nodes);
-        let (tree, scratch) = recorded_tree(source, QuietKit);
-        let role = grammar.classify(&scratch.boundaries);
-        let mut nodes = crate::outbound::syntax::fixtures::contract::positions(tree.as_ref())
-            .filter(|at| tree.form_of(*at) == ElementForm::Node);
-        // The recorded tree numbers productions densely before its token segment.
-        for (index, (node, end)) in trace.nodes.iter().enumerate() {
-            let at = nodes.next().expect("grammar node");
-            let element = Element::from((tree.as_ref(), at));
-            assert_eq!(usize::try_from(u32::from(at)), Ok(index));
-            assert_eq!(node.kind, u32::from(u16::from(element.kind)));
-            assert_eq!(node.start, u32::from(element.span.start));
-            assert_eq!(*end, u32::from(element.span.end));
-            assert_eq!(
-                node.field,
-                u32::from(u16::from(role(tree.as_ref(), at))),
-                "{node:?}"
-            );
-        }
-        assert_eq!(nodes.next(), None);
-        if source.contains('+') {
-            let tags: Vec<_> = trace
-                .nodes
-                .iter()
-                .filter(|(node, _)| node.tag != 0)
-                .map(|(node, _)| syntax_types::kind_of(node.tag.into()))
-                .collect();
-            assert_eq!(tags, [Kind::Token(Token::Plus), Kind::Token(Token::Star)]);
-        }
-    }
-}
-
-fn parsed_comment_bodies_exclude_delimiters_and_keep_bom_offsets<W>(worker: &W)
-where
-    W: SyntaxStreamServicePort,
-{
-    let input = "\u{feff}// line\n// line\r\n/* block */";
-    let mut trace = GrammarTrace {
-        comments: true,
-        ..GrammarTrace::default()
-    };
-    let mut facts = FileFacts::default();
-    let result = W::Session::from((worker, &mut trace, &mut Default::default()))
-        .visit(
-            "sample".into(),
-            input.as_bytes().into(),
-            TokenDemand::NodesOnly,
-            &mut facts,
-        )
-        .expect("comments");
-    assert_eq!(result, ryo_language::SyntaxAcceptance::Accepted);
-    let spelling = |span: ByteSpan| {
-        let start = usize::try_from(u32::from(span.start)).expect("offset");
-        let end = usize::try_from(u32::from(span.end)).expect("offset");
-        input.get(start..end).expect("original comment range")
-    };
-    assert_eq!(facts.comments.len(), 3);
-    assert_eq!(u32::from(facts.comments[0].span.start), 3);
-    assert_eq!(spelling(facts.comments[0].span), "// line");
-    assert_eq!(spelling(facts.comments[0].body), " line");
-    assert_eq!(spelling(facts.comments[1].body), " line");
-    assert_eq!(spelling(facts.comments[2].span), "/* block */");
-    assert_eq!(spelling(facts.comments[2].body), " block ");
-}
-
-fn check_closures<W>(worker: &W)
-where
-    W: SyntaxStreamServicePort,
-{
-    let input = r#"#[cfg(test)] pub use crate::{self, a::b as c}; type Alias<'a, T, const N: usize> where T: Copy = [&'a T; N]; #[doc = concat!("a", "b")] fn f() {}"#;
-    let grammar = worker.grammar().grammar;
-    assert_ne!(grammar, []);
-    let mut full = GrammarTrace {
-        grammar,
-        ..GrammarTrace::default()
-    };
-    let mut pruned = GrammarTrace {
-        skip: Some(syntax_types::kind_bits(Kind::Node(Node::Use))),
-        ..GrammarTrace::default()
-    };
-    for trace in [&mut full, &mut pruned] {
-        let mut facts = FileFacts::default();
-        assert_eq!(
-            W::Session::from((worker, trace, &mut Default::default())).visit(
-                "sample".into(),
-                input.as_bytes().into(),
-                TokenDemand::WithTokens,
-                &mut facts,
-            ),
-            Ok(ryo_language::SyntaxAcceptance::Accepted)
-        );
-    }
-    let after = full.nodes[1].1;
-    assert_eq!(
-        pruned.nodes[1..],
-        full.nodes
-            .iter()
-            .copied()
-            .filter(|(node, _)| node.start >= after)
-            .collect::<Vec<_>>()
-    );
-}

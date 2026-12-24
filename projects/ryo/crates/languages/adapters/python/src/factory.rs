@@ -67,6 +67,7 @@ use ryo_language::project::interface::ProjectServicePort;
 use ryo_language::project::types::{ReaderRoles, TextRoles};
 use ryo_language::walk::concepts::bound_walk::interface::BoundWalkServicePort as _;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
@@ -78,7 +79,9 @@ pub(crate) fn build_walk<I, D, Words, Lookup, Cells, Terms, Selector, Diagnostic
     instruments: I,
     dependencies: D,
 ) -> impl WalkFactoryServicePort<
-    Worker: WalkProviderServicePort<Instruments = I> + SyntaxTreeProviderServicePort,
+    Worker: WalkProviderServicePort<Instruments = I>
+                + SyntaxTreeProviderServicePort
+                + PolicyServicePort,
 >
 where
     I: Instruments,
@@ -586,7 +589,7 @@ pub fn new<
     registrar: &R,
 ) -> Result<
     LanguageConnection<
-        impl NumberedServicePort<Worker: SyntaxTreeProviderServicePort>
+        impl NumberedServicePort<Worker: SyntaxTreeProviderServicePort + PolicyServicePort>
         + 'static
         + use<
             I,

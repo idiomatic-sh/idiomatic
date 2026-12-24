@@ -111,6 +111,10 @@ impl SyntaxTreeProviderServicePort for SampleProvider {
         SampleStorage(0)
     }
 
+    fn grammar(&self) -> crate::connection::concepts::vocabulary::types::WalkVocabulary {
+        crate::connection::concepts::vocabulary::types::WalkVocabulary::default()
+    }
+
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = SampleSession<'a, C>
     where

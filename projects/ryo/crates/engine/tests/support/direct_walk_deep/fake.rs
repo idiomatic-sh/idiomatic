@@ -95,6 +95,10 @@ impl SyntaxTreeProviderServicePort for DeepChainProvider {
 
     fn storage(&self) -> Self::Storage {}
 
+    fn grammar(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
+        ryo_language::connection::concepts::vocabulary::types::WalkVocabulary::default()
+    }
+
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = DeepChainSession<'a, C>
     where

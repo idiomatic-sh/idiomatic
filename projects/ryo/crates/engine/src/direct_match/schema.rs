@@ -36,13 +36,24 @@ impl fmt::Display for DirectCompileError {
 
 impl std::error::Error for DirectCompileError {}
 
+/// Canonical structural identity independent of traversal path or byte length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NodeIdentity {
+    /// Inclusive UTF-8 byte start offset.
+    pub start: u32,
+    /// Exclusive UTF-8 byte end offset.
+    pub end: u32,
+    /// Vocabulary kind code.
+    pub kind: u16,
+}
+
 /// Deduplicated diagnostic finding emitted by `direct_match`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DirectHit {
     /// Zero-based index of the emitting `MatchPlan` in the pack.
     pub rule: usize,
     /// Canonical identity of the primary or keyed binding.
-    pub id: u64,
+    pub id: NodeIdentity,
     /// Inclusive UTF-8 byte start offset in the file.
     pub start: u32,
     /// Exclusive UTF-8 byte end offset in the file.
@@ -250,7 +261,14 @@ pub struct DirectProgram {
 pub enum BoundNode<Node> {
     /// Live native AST production handle (zero-copy!).
     Node(Node),
-    /// Lexical token or regex sub-capture (has no AST production handle).
+    /// Direct lexical token paired with its enclosing AST production handle.
+    Token {
+        /// Enclosing native AST production that directly owns this token.
+        owner: Node,
+        /// Direct lexical token with its kind, field, and byte span.
+        token: ryo_language::walk::concepts::syntax_tree::schema::SyntaxToken,
+    },
+    /// Regex sub-capture leaf (has no AST or token handle).
     Leaf,
 }
 
@@ -260,7 +278,7 @@ pub struct BoundSlot<Node> {
     /// Capture slot index (`0` = primary projection).
     pub slot: Count,
     /// Canonical structural identity independent of traversal path.
-    pub id: u64,
+    pub id: NodeIdentity,
     /// Inclusive byte start offset.
     pub start: u32,
     /// Exclusive byte end offset.

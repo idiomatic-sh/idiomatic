@@ -1,10 +1,7 @@
 //! Bind the selected inputs to the Oxc syntax adapter.
-use super::adapter::{NativeSession, NativeSyntaxSessionService};
 use super::adapter::{
     OxcPassSession, OxcWriterSession, SyntaxOxcParserAdapter, SyntaxOxcParserReader,
 };
-use super::passes::{ExpressionReader, LiteralReader, PatternReader, Stream};
-use super::passes::{NativeReader, Visitors};
 use super::passes::{SyntaxOxcPassReader, SyntaxOxcWriterReader};
 use super::types::OxcBuffers;
 use crate::domain::field_holding::interface::FieldHoldingServicePort;
@@ -37,7 +34,6 @@ where
 }
 
 impl<I, T, F, R, D, H> OxcPassSession<I, T, F> for SyntaxOxcParserAdapter<I, T, F, R, D, H> {
-    type Expression<'a> = ExpressionReader<'a>;
     type Pass<'a>
         = SyntaxOxcPassReader<'a, I, T, F>
     where
@@ -52,16 +48,4 @@ impl<I, T, F, R, D, H, Tree> OxcWriterSession<I, R, D, Tree>
     where
         Self: 'a,
         'ast: 'a;
-}
-
-impl<W, Sink> NativeSession for NativeSyntaxSessionService<'_, W, Sink> {
-    type Reader<'a, 'ast, Kit: 'a, V: 'a, Roles: 'a>
-        = NativeReader<'a, 'ast, Kit, V, Roles>
-    where
-        'ast: 'a;
-}
-impl<I, V, H> Visitors for NativeReader<'_, '_, I, V, H> {
-    type Grammar<'a, 'ast, Sink: 'a, Roles: 'a, L: Iterator> = Stream<'a, 'ast, Sink, Roles, L>;
-    type Pattern<'a, T: 'a> = PatternReader<'a, T>;
-    type Literals<'a, F: 'a> = LiteralReader<'a, F>;
 }

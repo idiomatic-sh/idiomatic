@@ -1,15 +1,8 @@
 //! Source and argument passes share one live projection.
-use crate::domain::syntax::types::ParserScratch;
-use crate::domain::syntax::types::{LexemeText, OpaqueMacros};
+use crate::domain::syntax::types::{OpaqueMacros, ParserScratch};
 use ryo_language::connection::types::FieldRequest;
 
 pub(super) mod arguments;
-pub(super) mod decorations;
-
-/// Captured attribute spelling for a requested decoration.
-pub(super) struct DecorationReader<'a>(pub(super) &'a AttributeText);
-/// Text of the attribute to parse.
-type AttributeText = str;
 pub(super) mod writer;
 
 /// Visit-local parser borrows and pending macro roots in discovery order.
@@ -56,11 +49,5 @@ impl<'a, I, T, D>
             scratch,
             fields,
         }
-    }
-}
-
-impl<'a> From<LexemeText<'a>> for DecorationReader<'a> {
-    fn from(text: LexemeText<'a>) -> Self {
-        Self(text.0)
     }
 }

@@ -519,11 +519,9 @@ fn check_tokens(built: &impl TreeRead, source: &[u8], prefix: usize) {
 #[cfg(test)]
 mod tests {
     //! The syntax contract rejects an adapter that makes no elements.
-    use crate::domain::fields::interface::FieldsServicePort;
     use crate::domain::syntax::types::Directive;
     use crate::domain::syntax::types::LiteralDecoder;
     use crate::domain::syntax::types::ParserScratch;
-    use crate::outbound::syntax::fixtures::fake::FailedSession;
     use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
     use ryo_language::Instruments;
     use ryo_language::NameText;
@@ -533,11 +531,7 @@ mod tests {
     use ryo_language::connection::types::WalkRequest;
     use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as SyntaxReadServicePort;
     use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
-    use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
-    use ryo_language::{
-        SyntaxProperty, author::types::ByteSlice,
-        walk::concepts::syntax_stream::schema::SyntaxValue,
-    };
+    use ryo_language::author::types::ByteSlice;
 
     use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 
@@ -545,15 +539,6 @@ mod tests {
     struct Nothing;
 
     impl RustSyntaxOutboundPort for Nothing {
-        type Native<'a, F: FieldsServicePort + 'a, V: SyntaxVisitServicePort + 'a> = FailedSession;
-        fn fact(
-            &self,
-            _file: NameText<'_>,
-            _source: ByteSlice<'_>,
-            _property: SyntaxProperty,
-        ) -> SyntaxValue {
-            SyntaxValue::Absent
-        }
         fn directives(
             &self,
             _source: ByteSlice<'_>,

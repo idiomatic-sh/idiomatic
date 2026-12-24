@@ -5,7 +5,8 @@ use super::concepts::evaluator::interface::EvaluatorServicePort;
 use super::concepts::matcher::interface::{MatcherServicePort, NodeContext};
 use super::interface::{DirectCompileServicePort, DirectExecuteServicePort};
 use super::schema::{
-    DirectCompileError, DirectHit, DirectProgram, DirectoryGate, LiteralScreen, StructuralHit,
+    BoundSlot, DirectCompileError, DirectHit, DirectProgram, DirectoryGate, LiteralScreen,
+    StructuralHit,
 };
 use crate::direct_walk;
 use crate::direct_walk::concepts::walk_visitor::interface::{
@@ -18,11 +19,13 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, SyntaxToken};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
-use ryo_language::{Count, Flag, GrammarClosure, NameText, SyntaxAcceptance, TokenDemand};
+use ryo_language::{
+    ByteSpan, Count, Flag, GrammarClosure, NameText, SyntaxAcceptance, TokenDemand,
+};
 use ryo_plan::pattern_plan::types::MatchPlan;
 
 /// Public facade forwarding `DirectCompileServicePort` to the internal compiler concept.
@@ -130,7 +133,21 @@ where
         source: ByteSlice<'_>,
     ) -> Result<Vec<DirectHit>, WalkError> {
         let start = self.instruments.enter(PointName::from(module_path!()));
-        let result = self.execute_file(program, file, source);
+        let mut ignored = Vec::new();
+        let result = self.execute_file(program, file, source, &mut ignored, Flag::Lowered);
+        self.instruments.leave(start, &[]);
+        result
+    }
+
+    fn execute_diagnosed(
+        &mut self,
+        program: &DirectProgram,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        diagnostics: &mut Vec<ByteSpan>,
+    ) -> Result<Vec<DirectHit>, WalkError> {
+        let start = self.instruments.enter(PointName::from(module_path!()));
+        let result = self.execute_file(program, file, source, diagnostics, Flag::Raised);
         self.instruments.leave(start, &[]);
         result
     }
@@ -150,10 +167,12 @@ where
         program: &DirectProgram,
         file: NameText<'_>,
         source: ByteSlice<'_>,
+        diagnostics: &mut Vec<ByteSpan>,
+        diagnose: Flag,
     ) -> Result<Vec<DirectHit>, WalkError> {
         let bytes = <&[u8]>::from(source);
         let admitted = screen_clauses(program, &self.evaluator, file, bytes)?;
-        if !admitted.contains(&Flag::Raised) {
+        if !admitted.contains(&Flag::Raised) && diagnose == Flag::Lowered {
             return Ok(Vec::new());
         }
         let token_demand = if program
@@ -192,6 +211,8 @@ where
                 matcher: &self.matcher,
                 evaluator: &self.evaluator,
                 results: &mut results,
+                diagnostics,
+                diagnose,
                 eval_status: &mut eval_status,
             };
             let mut walker =
@@ -311,6 +332,10 @@ struct DirectWalkVisitor<'a, Pol, M, E> {
     evaluator: &'a E,
     /// Final deduplicated hits written before the native tree drops.
     results: &'a mut Vec<DirectHit>,
+    /// Parser syntax-error spans collected when the file is rejected.
+    diagnostics: &'a mut Vec<ByteSpan>,
+    /// Whether caller requested semantic syntax diagnostics on valid parses.
+    diagnose: Flag,
     /// Evaluation failure propagated cleanly back to the caller.
     eval_status: &'a mut Result<(), WalkError>,
 }
@@ -333,6 +358,10 @@ where
     hits: Vec<StructuralHit<T::Node>>,
     /// Reusable ancestor buffer mutated in place during direct-pull matching.
     scratch_ancestors: Vec<AncestorFrame<T::Node>>,
+    /// Reusable binding-match scratch buffer (zero per-node allocation).
+    scratch_matched: Vec<Vec<BoundSlot<T::Node>>>,
+    /// Reusable direct-token buffer (zero per-node allocation).
+    scratch_tokens: Vec<SyntaxToken>,
 }
 
 impl<'s, 'a, Pol, M, E, T> From<(&'s mut DirectWalkVisitor<'a, Pol, M, E>, &'s T)>
@@ -350,6 +379,8 @@ where
             line_starts: Vec::new(),
             hits: Vec::new(),
             scratch_ancestors: Vec::new(),
+            scratch_matched: Vec::new(),
+            scratch_tokens: Vec::new(),
         }
     }
 }
@@ -368,6 +399,10 @@ where
         Ok(FileSelection::Parse(self.token_demand))
     }
 
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        self.diagnostics.push(span);
+    }
+
     type Session<'s, T: SyntaxTreeServicePort + 's>
         = DirectTreeSession<'s, 'a, Pol, M, E, T>
     where
@@ -382,6 +417,9 @@ where
     T: SyntaxTreeServicePort,
 {
     fn drop(&mut self) {
+        if self.visitor.diagnose == Flag::Raised {
+            self.tree.semantic_diagnostics(self.visitor.diagnostics);
+        }
         if self.hits.is_empty() {
             return;
         }
@@ -433,21 +471,20 @@ where
                 siblings,
                 sibling_index,
             };
-            let mut matched = Vec::new();
             for &clause_id in kind_clauses.iter().chain(any_clauses.iter()) {
                 if self.visitor.admitted.get(clause_id.0) != Some(&Flag::Raised) {
                     continue;
                 }
                 let clause = program.clauses.get(clause_id.0).ok_or(WalkError::Library)?;
-                matched.clear();
+                self.scratch_matched.clear();
                 self.visitor.matcher.match_root(
                     &mut ctx,
                     node,
                     facts,
                     &clause.root,
-                    &mut matched,
+                    &mut self.scratch_matched,
                 )?;
-                for bindings in matched.drain(..) {
+                for bindings in self.scratch_matched.drain(..) {
                     self.hits.push(StructuralHit {
                         clause: clause_id,
                         bindings,
@@ -455,10 +492,10 @@ where
                 }
             }
             if check_tokens {
-                let mut tokens = Vec::new();
-                self.tree.tokens(node, &mut tokens);
+                self.scratch_tokens.clear();
+                self.tree.tokens(node, &mut self.scratch_tokens);
                 let owner = AncestorFrame { node, facts };
-                for token in tokens {
+                for &token in &self.scratch_tokens {
                     let tok_idx = usize::from(u16::from(token.kind));
                     let tok_clauses = program
                         .token_by_kind
@@ -469,15 +506,15 @@ where
                             continue;
                         }
                         let clause = program.clauses.get(clause_id.0).ok_or(WalkError::Library)?;
-                        matched.clear();
+                        self.scratch_matched.clear();
                         self.visitor.matcher.match_token_root(
                             &mut ctx,
                             owner,
                             token,
                             &clause.root,
-                            &mut matched,
+                            &mut self.scratch_matched,
                         )?;
-                        for bindings in matched.drain(..) {
+                        for bindings in self.scratch_matched.drain(..) {
                             self.hits.push(StructuralHit {
                                 clause: clause_id,
                                 bindings,

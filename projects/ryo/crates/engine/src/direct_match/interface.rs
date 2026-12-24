@@ -4,7 +4,7 @@ use super::schema::{DirectCompileError, DirectHit, DirectProgram};
 use crate::direct_walk::schema::WalkAction;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::{GrammarClosure, NameText};
+use ryo_language::{ByteSpan, GrammarClosure, NameText};
 use ryo_plan::pattern_plan::types::MatchPlan;
 
 /// Compile a declarative rule pack once into a stateless direct-pull program.
@@ -41,5 +41,17 @@ pub trait DirectExecuteServicePort {
         program: &DirectProgram,
         file: NameText<'_>,
         source: ByteSlice<'_>,
+    ) -> Result<Vec<DirectHit>, WalkError>;
+
+    /// Execute `program` against one file and collect any parser syntax-error spans into `diagnostics`.
+    ///
+    /// # Errors
+    /// Propagates parser, tree, or policy failures.
+    fn execute_diagnosed(
+        &mut self,
+        program: &DirectProgram,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        diagnostics: &mut Vec<ByteSpan>,
     ) -> Result<Vec<DirectHit>, WalkError>;
 }

@@ -1,12 +1,12 @@
 //! Surviving-candidate condition evaluation, windowing, extents, and comment directive filtering.
 
 use super::interface::EvaluatorServicePort;
+use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use crate::direct_match::schema::{
     BoundNode, BoundSlot, CommentDirectiveGrammar, CompiledClause, CompiledCondition,
-    CompiledPolicy, ConditionRegex, DirectHit, DirectProgram, StructuralHit, value_has_window,
+    CompiledPolicy, ConditionRegex, DirectHit, DirectProgram, NodeIdentity, StructuralHit,
+    value_has_window,
 };
-use crate::pack_compile::schema::Capture;
-use crate::shared_flow::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use instrumentation::{Instruments, PointName};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::types::ByteSlice;
@@ -76,7 +76,7 @@ type FactRow<Node> = (
 );
 
 /// Grouped correlated rows keyed by `(clause_idx, identity_id, identity_start, identity_end)`.
-type WindowGroups<Node> = BTreeMap<(usize, u64, u32, u32), Vec<FactRow<Node>>>;
+type WindowGroups<Node> = BTreeMap<(usize, NodeIdentity, u32, u32), Vec<FactRow<Node>>>;
 
 /// Computed window aggregate paired with its owning condition.
 type WindowResult<'c> = (&'c CompiledCondition, Result<i64, EvalReject>);
@@ -155,9 +155,9 @@ struct OutputState<Facts> {
     /// Findings awaiting comment-directive filtering.
     governed: Vec<(DirectHit, usize)>,
     /// Findings excluded by `MatchExtent::Exclude`.
-    excluded: BTreeSet<((usize, u64), (u32, u32))>,
+    excluded: BTreeSet<((usize, NodeIdentity), (u32, u32))>,
     /// Earliest projected span per `(rule, id)` for `MatchExtent::First`.
-    earliest: BTreeMap<(usize, u64), (u32, u32)>,
+    earliest: BTreeMap<(usize, NodeIdentity), (u32, u32)>,
     /// Lazily populated byte offsets of line starts.
     line_starts: Vec<usize>,
     /// Lazily prepared language policy facts (`#[allow(...)]`, etc.).
@@ -316,6 +316,10 @@ where
             };
             let value = match owner.node {
                 BoundNode::Node(native) => view.tree.fact(native, property)?,
+                BoundNode::Token {
+                    owner: parent,
+                    token,
+                } => view.tree.token_fact(parent, token, property)?,
                 BoundNode::Leaf => SyntaxValue::Absent,
             };
 
@@ -327,18 +331,13 @@ where
                     return Ok(false);
                 };
                 let graph = view.tree.flow_graph()?;
-                let capture = Capture {
-                    field_index: u32::try_from(owner.field_index.0)
-                        .unwrap_or(u32::MAX)
-                        .into(),
-                    slot: owner.slot,
-                    id: owner.start,
-                    start: owner.start,
-                    end: owner.end,
+                let owner_span = ByteSpan {
+                    start: owner.start.into(),
+                    end: owner.end.into(),
                 };
                 for span in self
                     .reachability
-                    .paths(graph, entry.into(), query, capture)?
+                    .paths(graph, entry.into(), query, owner_span)?
                 {
                     let mut next_bindings = row.bindings.to_vec();
                     if let Some(target) = find_slot_mut(&mut next_bindings, slot) {
@@ -403,7 +402,11 @@ where
                 target.start = u32::from(item.span.start);
                 target.end = u32::from(item.span.end);
                 if property == SyntaxProperty::BindingDeclaration {
-                    target.id = u64::from(target.start) << 32_u32;
+                    target.id = NodeIdentity {
+                        start: target.start,
+                        end: target.end,
+                        kind: 0,
+                    };
                 }
             } else {
                 target.start = owner

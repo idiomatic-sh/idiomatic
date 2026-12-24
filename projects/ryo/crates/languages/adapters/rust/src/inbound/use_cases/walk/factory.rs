@@ -26,7 +26,6 @@ use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
-use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
@@ -88,7 +87,6 @@ pub(crate) fn new<
     instruments: I,
     parts: WalkParts<TextRoles<Words, Lookup, Cells, (), (), Policies>, Constructors>,
 ) -> impl WalkProviderServicePort<Instruments = I>
-+ SyntaxStreamServicePort
 + SyntaxTreeProviderServicePort
 + PolicyServicePort
 where

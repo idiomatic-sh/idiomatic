@@ -1,28 +1,13 @@
 //! Parser extensions for embedded dialects and regular-expression projections.
 use crate::domain::file_view::types::{ParserScratch, PatternFacts, SemanticFacts};
 use crate::domain::syntax::types::Dialect;
-use ryo_language::SyntaxProperty;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort;
-use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use ryo_language::{FileColumns, NameText, TreeReadServicePort as TreeRead};
 /// Additional dialect and semantic projections selected with the syntax reader.
 pub(crate) trait SyntaxOutboundPort: Sized + Send + Sync + 'static {
-    /// Borrow the parser worker and the consumer for one native stream.
-    type Native<'a, V: SyntaxVisitServicePort + 'a>: SyntaxSessionServicePort
-        + From<(&'a Self, &'a mut V, &'a mut Self::Projection)>;
-    /// Decode a spelling after the structural and early guards succeed.
-    fn fact(
-        &self,
-        storage: &mut Self::Projection,
-        file: NameText<'_>,
-        source: ByteSlice<'_>,
-        property: SyntaxProperty,
-    ) -> SyntaxValue;
     /// Reader bound to the host-selected script grammar, writer and reusable parser storage.
     type Script<'a, Tree: TreeRead>: ReadServicePort
         + From<(

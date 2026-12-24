@@ -1,6 +1,6 @@
 //! The scope of specialized readers beside the structural syntax relation.
 
-use ryo_language::{PropertyId, SyntaxProperty};
+use ryo_language::PropertyId;
 
 /// What opens a documentation comment, as `JSDoc` and TypeScript read it.
 pub(crate) const DOC_OPEN: &str = "/**";
@@ -75,34 +75,3 @@ pub(crate) const FLOW_OPERATORS: &[&str] = &[
     "in",
     "instanceof",
 ];
-
-/// Properties read from the live program.
-pub(crate) const CONTEXTUAL: &[SyntaxProperty] = &[
-    SyntaxProperty::BindingId,
-    SyntaxProperty::BindingKind,
-    SyntaxProperty::BindingState,
-    SyntaxProperty::BindingAccess,
-    SyntaxProperty::BindingReads,
-    SyntaxProperty::BindingWrites,
-    SyntaxProperty::ScopeId,
-    SyntaxProperty::FlowReachable,
-    SyntaxProperty::FlowImplicitReturn,
-    SyntaxProperty::PatternStatus,
-    SyntaxProperty::PatternFlags,
-    SyntaxProperty::PatternCharacter,
-    SyntaxProperty::PatternClass,
-    SyntaxProperty::BindingDepth,
-    SyntaxProperty::BindingValueReads,
-    SyntaxProperty::BindingDeclaration,
-    SyntaxProperty::StringDecoded,
-    SyntaxProperty::StringEscaped,
-    SyntaxProperty::FlowPath,
-    SyntaxProperty::PatternSequence,
-    SyntaxProperty::PatternIssue,
-    SyntaxProperty::PatternReference,
-    SyntaxProperty::BindingTarget,
-];
-
-/// Unescaped identifier bytes that preserve their value during name resolution.
-pub(crate) const IDENTIFIER_BYTES: &[u8] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$";

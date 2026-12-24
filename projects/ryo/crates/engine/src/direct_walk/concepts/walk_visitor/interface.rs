@@ -4,7 +4,7 @@ use crate::direct_walk::schema::{AncestorFrame, FileSelection, PreorderId, WalkA
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
-use ryo_language::{Count, NameText};
+use ryo_language::{ByteSpan, Count, NameText};
 
 /// Engine-side visitor bound to one native tree per parsed file.
 pub trait WalkVisitorServicePort: Sized {
@@ -19,6 +19,9 @@ pub trait WalkVisitorServicePort: Sized {
     /// # Errors
     /// Returns a visitor failure to stop file processing.
     fn enter_file(&mut self, file: NameText<'_>) -> Result<FileSelection, WalkError>;
+
+    /// Receive a syntax error span emitted by the parser when a file is rejected.
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
 
     /// Per-file visitor session borrowing this visitor and one live native tree.
     type Session<'a, T: SyntaxTreeServicePort + 'a>: NodeVisitorServicePort<T::Node>

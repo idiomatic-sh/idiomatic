@@ -2,7 +2,7 @@
 
 use super::interface::EvaluatorServicePort;
 use super::service::EvaluatorService;
-use crate::shared_flow::concepts::flow_reachability::interface::FlowReachabilityServicePort;
+use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use instrumentation::Instruments;
 
 /// Construct a measured `EvaluatorServicePort`.

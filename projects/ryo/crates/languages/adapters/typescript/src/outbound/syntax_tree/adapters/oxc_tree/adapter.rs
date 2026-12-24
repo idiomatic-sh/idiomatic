@@ -204,6 +204,17 @@ where
                         .parse()
                 });
             if parsed.panicked || !parsed.diagnostics.is_empty() {
+                for issue in &parsed.diagnostics {
+                    if let Some(label) = issue.labels.as_slice().first() {
+                        let start = label.offset();
+                        let end = label.offset().saturating_add(label.len());
+                        self.consumer
+                            .syntax_diagnostic(ryo_language::ByteSpan {
+                                start: Offset::from(start),
+                                end: Offset::from(end),
+                            });
+                    }
+                }
                 return Err(WalkError::Rejected);
             }
             let tree = <Self as TreeSession<I, D>>::Tree::from(OxcTreeInput {
@@ -336,7 +347,40 @@ where
         self.query_fact(node, property)
     }
 
+    fn token_fact(
+        &self,
+        owner: Self::Node,
+        token: SyntaxToken,
+        property: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        if owner.span == token.span {
+            return self.query_fact(owner, property);
+        }
+        Ok(SyntaxValue::Absent)
+    }
+
+    fn semantic_diagnostics(&self, out: &mut Vec<ryo_language::ByteSpan>) {
+        let analysis = SemanticBuilder::new()
+            .with_check_syntax_error(true)
+            .with_build_nodes(false)
+            .with_cfg(false)
+            .build(&self.parsed.program);
+        for issue in &analysis.diagnostics {
+            if let Some(label) = issue.labels.as_slice().first() {
+                let start = label.offset();
+                let end = label.offset().saturating_add(label.len());
+                out.push(ryo_language::ByteSpan {
+                    start: Offset::from(start),
+                    end: Offset::from(end),
+                });
+            }
+        }
+    }
+
     fn comments(&self) -> &[RawComment] {
+        if self.parsed.program.comments.is_empty() {
+            return &[];
+        }
         self.comments
             .get_or_init(|| {
                 self.instruments.measure(OxcTreePoint::Comments.into(), || {

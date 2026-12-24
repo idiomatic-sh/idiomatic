@@ -16,11 +16,12 @@ use crate::domain::numeric_literals::types::{
 use crate::domain::syntax::types::{self as syntax_types, Kind, LexemeText, Repaired};
 use crate::domain::tokens::types::Token;
 use ra_ap_syntax::ast::{
-    Attr, Expr, LiteralKind, Meta, RangeItem as _, RangeOp, String as StringToken, TokenTree,
+    Attr, Expr, LiteralKind, Meta, Pat, RangeItem as _, RangeOp, String as StringToken, TokenTree,
     UnaryOp,
 };
 use ra_ap_syntax::{
-    AstNode as _, AstToken as _, NodeOrToken, SyntaxElement, SyntaxKind, SyntaxNode, TextRange,
+    AstNode as _, AstToken as _, Edition, NodeOrToken, SyntaxElement, SyntaxKind, SyntaxNode,
+    TextRange,
 };
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::author::types::ValidatedSource;
@@ -526,21 +527,11 @@ pub(super) fn push_tokens(
         NodePosition::Root => bom,
         NodePosition::Child => u32::from(parent.start),
     };
-    let mut prior = Precedence::Alone;
-    let mut trees = Precedence::Alone;
 
     for child in parent.green.children() {
         let len = u32::from(child.text_len());
         match child {
-            NodeOrToken::Node(green) => {
-                let child_kind = kind_of(raw_kind(green.kind().0));
-                if child_kind != Kind::Node(Node::Attr) {
-                    prior = Precedence::Preceded;
-                }
-                if child_kind == Kind::Node(Node::TokenTree) {
-                    trees = Precedence::Preceded;
-                }
-            }
+            NodeOrToken::Node(_) => {}
             NodeOrToken::Token(tok) => {
                 let raw_tok = raw_kind(tok.kind().0);
                 let tok_kind = kind_of(raw_tok);
@@ -552,16 +543,7 @@ pub(super) fn push_tokens(
                 let field = if significance == TokenSignificance::Trivia {
                     ryo_language::FieldCode::NO_FIELD
                 } else {
-                    fields.role(
-                        parent_kind,
-                        tok_kind,
-                        SiblingContext {
-                            prior,
-                            trees,
-                            closing: Closing::NotLast,
-                            separator: Following::Unseparated,
-                        },
-                    )
+                    fields.field_bits(fields.token_role(parent_kind, tok_kind))
                 };
                 out.push(SyntaxToken {
                     kind: syntax_types::kind_bits(tok_kind),
@@ -1297,9 +1279,67 @@ fn decoration_items(attr: &Attr) -> Result<Vec<SyntaxItem>, FactMiss> {
     Ok(items)
 }
 
-/// Extract numeric, range, or string literal properties from an expression node without reparsing.
+/// Extract a lexical fact for a direct literal token (`INT_NUMBER`, `FLOAT_NUMBER`, `STRING`).
+pub(super) fn token_fact(
+    source: &str,
+    token: SyntaxToken,
+    property: SyntaxProperty,
+) -> SyntaxValue {
+    let start = usize::try_from(u32::from(token.span.start)).unwrap_or(usize::MAX);
+    let end = usize::try_from(u32::from(token.span.end)).unwrap_or(usize::MAX);
+    let Some(text) = source.get(start..end) else {
+        return SyntaxValue::Absent;
+    };
+    let parsed = Expr::parse(text, Edition::CURRENT);
+    if !parsed.errors().is_empty() {
+        return SyntaxValue::Absent;
+    }
+    let Some(Expr::Literal(literal)) = Expr::cast(parsed.syntax_node()) else {
+        return SyntaxValue::Absent;
+    };
+    let result = if property == SyntaxProperty::NumericValue {
+        signed_integer(Expr::Literal(literal)).map(|value| SyntaxValue::Number(value.into()))
+    } else if property == SyntaxProperty::NumericOrder {
+        numeric_order(Expr::Literal(literal))
+    } else if matches!(
+        property,
+        SyntaxProperty::NumericDigits
+            | SyntaxProperty::NumericSuffix
+            | SyntaxProperty::NumericRadix
+            | SyntaxProperty::NumericWidth
+            | SyntaxProperty::NumericFloat
+            | SyntaxProperty::NumericIntegerGroup
+            | SyntaxProperty::NumericFractionGroup
+            | SyntaxProperty::NumericIntegerLength
+            | SyntaxProperty::NumericFractionLength
+            | SyntaxProperty::StringDecoded
+            | SyntaxProperty::StringRaw
+            | SyntaxProperty::StringEscaped
+    ) {
+        literal_fact(text, property, &literal.kind())
+    } else {
+        return SyntaxValue::Absent;
+    };
+    result.unwrap_or(SyntaxValue::Absent)
+}
+
+/// Extract numeric, range, or string literal properties from an expression or pattern node without reparsing.
 fn expression_fact(green: &GreenData, property: SyntaxProperty) -> Result<SyntaxValue, FactMiss> {
-    if !Expr::can_cast(raw_kind(green.kind().0)) || has_syntax_error(green) {
+    if has_syntax_error(green) {
+        return Err(FactMiss::Inapplicable);
+    }
+    let raw = raw_kind(green.kind().0);
+    if Pat::can_cast(raw)
+        && matches!(
+            property,
+            SyntaxProperty::RangeStart | SyntaxProperty::RangeEnd | SyntaxProperty::NumericValue
+        )
+    {
+        let root = SyntaxNode::new_root(green.to_owned());
+        let pat = Pat::cast(root).ok_or(FactMiss::Syntax)?;
+        return pat_range_fact(pat, property);
+    }
+    if !Expr::can_cast(raw) {
         return Err(FactMiss::Inapplicable);
     }
     let root = SyntaxNode::new_root(green.to_owned());
@@ -1337,6 +1377,47 @@ fn expression_fact(green: &GreenData, property: SyntaxProperty) -> Result<Syntax
     };
     let text = literal.syntax().text().to_string();
     literal_fact(&text, property, &literal.kind())
+}
+
+/// Extract `RangeStart` / `RangeEnd` / `NumericValue` from a Rust pattern (`LiteralPat`, `RangePat`, `ParenPat`).
+fn pat_range_fact(mut pat: Pat, property: SyntaxProperty) -> Result<SyntaxValue, FactMiss> {
+    while let Pat::ParenPat(group) = pat {
+        pat = group.pat().ok_or(FactMiss::Syntax)?;
+    }
+    let value = if let Pat::RangePat(range) = pat {
+        if property == SyntaxProperty::RangeStart {
+            let start = range.start().ok_or(FactMiss::Syntax)?;
+            let SyntaxValue::Number(num) = pat_range_fact(start, SyntaxProperty::NumericValue)?
+            else {
+                return Err(FactMiss::Inapplicable);
+            };
+            i64::from(num)
+        } else if property == SyntaxProperty::RangeEnd {
+            let end = range.end().ok_or(FactMiss::Syntax)?;
+            let SyntaxValue::Number(num) = pat_range_fact(end, SyntaxProperty::NumericValue)?
+            else {
+                return Err(FactMiss::Inapplicable);
+            };
+            i64::from(num)
+                .checked_sub(i64::from(
+                    range.op_kind().ok_or(FactMiss::Syntax)? == RangeOp::Exclusive,
+                ))
+                .ok_or(FactMiss::Overflow)?
+        } else {
+            return Err(FactMiss::Inapplicable);
+        }
+    } else if let Pat::LiteralPat(lit_pat) = pat {
+        let literal = lit_pat.literal().ok_or(FactMiss::Syntax)?;
+        let sign = if lit_pat.minus_token().is_some() {
+            Signedness::Negative
+        } else {
+            Signedness::Positive
+        };
+        signed_literal(&literal, sign)?
+    } else {
+        return Err(FactMiss::Inapplicable);
+    };
+    Ok(SyntaxValue::Number(value.into()))
 }
 
 /// Extract literal string or numeric sub-properties.
@@ -1546,6 +1627,11 @@ fn signed_integer(expr: Expr) -> Result<i64, FactMiss> {
     let Expr::Literal(value) = literal else {
         return Err(FactMiss::Inapplicable);
     };
+    signed_literal(&value, sign)
+}
+
+/// Parse one integer literal with explicit sign into the signed query domain.
+fn signed_literal(value: &ra_ap_syntax::ast::Literal, sign: Signedness) -> Result<i64, FactMiss> {
     let LiteralKind::IntNumber(number) = value.kind() else {
         return Err(FactMiss::Inapplicable);
     };

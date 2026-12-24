@@ -1,15 +1,11 @@
 //! Project one live syntax segment and its optional token suffix.
 use super::super::constants::{BOM, ERROR_LEVELS, SILENT_LEVELS, WARN_LEVEL};
 use super::super::schemas;
-use super::super::types::{
-    Event, FieldDemand, GrammarHeader, GrammarParent, GrammarSeparator, SegmentHost, Step,
-};
+use super::super::types::{Event, SegmentHost, Step};
 use super::RustPassesReader;
 use super::arguments;
 use super::arguments::ParseServicePort as _;
 use super::arguments::SegmentServicePort;
-use crate::domain::fields::types::SiblingContext;
-use crate::domain::labels::types::{Closing, Following, Precedence};
 use crate::domain::nodes::types::Node;
 use crate::domain::numeric_literals::constants::BASES;
 use crate::domain::numeric_literals::constants::DECIMAL;
@@ -17,7 +13,6 @@ use crate::domain::numeric_literals::constants::F32_SUFFIX;
 use crate::domain::numeric_literals::constants::F64_SUFFIX;
 use crate::domain::numeric_literals::constants::INTEGER_SUFFIXES;
 use crate::domain::numeric_literals::constants::{FLOAT_NUMBER, INTEGER_NUMBER};
-use crate::domain::numeric_literals::constants::{I32_SUFFIX, U32_SUFFIX};
 use crate::domain::numeric_literals::types::DecimalEnd;
 use crate::domain::numeric_literals::types::DecodedNumber;
 use crate::domain::numeric_literals::types::DigitsEnd;
@@ -32,9 +27,8 @@ use crate::domain::syntax::types::{Directive, DirectiveName, Level};
 use crate::domain::syntax::types::{FieldBoundary, Frame, Kind};
 use ra_ap_syntax::{AstNode as _, SourceFile, ast::Attr};
 use ryo_language::author::types::ByteSlice;
-use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FieldRequest;
-use ryo_language::walk::concepts::syntax_stream::schema::{RawComment, ScopedAnnotation};
+use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 
 use ryo_language::Count;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
@@ -44,10 +38,9 @@ use ryo_language::{
     TreeReadServicePort as TreeRead,
 };
 
-use ra_ap_parser::{LexedStr, StrStep, TopEntryPoint};
+use ra_ap_parser::TopEntryPoint;
 use ra_ap_syntax::Edition;
 use ra_ap_syntax::SyntaxKind;
-use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, LiteralKey, SyntaxValue};
 
 use ryo_language::Instruments;
 use ryo_language::NameText;
@@ -66,8 +59,6 @@ pub(in super::super) enum LiteralFailure {
     Suffix,
     /// Missing or unrepresentable digits.
     Digits,
-    /// Incomplete expression parse.
-    Syntax,
 }
 /// Decode one Rust numeric literal.
 fn decoded(written: LexemeText<'_>) -> Result<DecodedNumber<'_>, LiteralFailure> {
@@ -404,251 +395,6 @@ fn projections<'a>(
     })
 }
 
-/// Resolve a closed arithmetic operand at its own precision. A named operand
-/// can supply a type, so only literal arithmetic has a numeric default here.
-fn resolve_numbers(numbers: &mut [LiteralKey]) {
-    let single = numbers
-        .iter()
-        .any(|number| matches!(number, LiteralKey::Single(_)));
-    let integer = numbers
-        .iter()
-        .find_map(|number| match number {
-            LiteralKey::Integer(name) => (!name.is_empty()).then_some(name.as_ref()),
-            LiteralKey::Single(_) | LiteralKey::Double(_) | LiteralKey::Inferred(..) => None,
-        })
-        .map(Box::<str>::from);
-    for number in numbers {
-        match number {
-            LiteralKey::Inferred(wide, narrow) => {
-                *number = if single {
-                    LiteralKey::Single(*narrow)
-                } else {
-                    LiteralKey::Double(*wide)
-                };
-            }
-            LiteralKey::Integer(name) if name.is_empty() => {
-                *name = Box::from(integer.as_deref().unwrap_or(I32_SUFFIX));
-            }
-            LiteralKey::Integer(_) | LiteralKey::Single(_) | LiteralKey::Double(_) => {}
-        }
-    }
-}
-
-/// Token shape under construction.
-type ExpressionShape = String;
-/// Record one literal, retaining both precisions until its enclosing operand closes.
-fn numeric_key(
-    text: LexemeText<'_>,
-    key: &mut ExpressionShape,
-) -> Result<LiteralKey, LiteralFailure> {
-    let number = decoded(text)?;
-    let suffix = number.suffix.map(<&str>::from);
-    match number.value {
-        NumberValue::Integer(value) => {
-            key.push_str(&value.0.to_string());
-            Ok(LiteralKey::Integer(
-                suffix.map_or_else(Box::default, Box::from),
-            ))
-        }
-        NumberValue::Float(bits) => {
-            key.push('#');
-            match suffix {
-                Some(F32_SUFFIX) => Ok(LiteralKey::Single(bits.into())),
-                Some(F64_SUFFIX) => Ok(LiteralKey::Double(bits.into())),
-                None => Ok(LiteralKey::Inferred(
-                    bits.into(),
-                    float(text, LexemeText(F32_SUFFIX))?.into(),
-                )),
-                Some(_) => Err(LiteralFailure::Suffix),
-            }
-        }
-    }
-}
-
-/// Reject malformed tokens before entering the expression grammar.
-fn expression_tokens(input: LexemeText<'_>) -> Result<LexedStr<'_>, LiteralFailure> {
-    let lexed = LexedStr::new(Edition::CURRENT, input.0);
-    if lexed.errors().next().is_some() {
-        return Err(LiteralFailure::Syntax);
-    }
-    Ok(lexed)
-}
-
-/// Serialize the grammar's expression events directly. Grouping is transparent,
-/// but call delimiters, token boundaries and nesting remain significant.
-pub(in super::super) fn expression_key(
-    input: LexemeText<'_>,
-) -> Result<SyntaxValue, LiteralFailure> {
-    let lexed = expression_tokens(input)?;
-    let output = TopEntryPoint::Expr.parse(&lexed.to_input(Edition::CURRENT));
-    let mut key = String::with_capacity(input.0.len());
-    let mut literals = Vec::new();
-    let mut macro_depth = 0_u32;
-    let mut stack = Vec::new();
-    let mut cast_operand = None;
-    let mut other_operands = 0_usize;
-    let mut valid = true;
-    let complete = lexed.intersperse_trivia(&output, &mut |step| match step {
-        StrStep::Error { .. } => valid = false,
-        StrStep::Enter { kind } => {
-            macro_depth += u32::from(kind == SyntaxKind::TOKEN_TREE);
-            if !matches!(
-                kind,
-                SyntaxKind::LITERAL
-                    | SyntaxKind::PAREN_EXPR
-                    | SyntaxKind::PREFIX_EXPR
-                    | SyntaxKind::BIN_EXPR
-            ) {
-                other_operands += 1;
-            }
-            stack.push((kind, literals.len(), other_operands));
-            if kind != SyntaxKind::PAREN_EXPR {
-                key.push('(');
-            }
-        }
-        StrStep::Exit => {
-            let Some((kind, first, others)) = stack.pop() else {
-                valid = false;
-                return;
-            };
-            if matches!(kind, SyntaxKind::LITERAL | SyntaxKind::BIN_EXPR)
-                && others == other_operands
-                && matches!(
-                    stack
-                        .iter()
-                        .rev()
-                        .map(|frame| frame.0)
-                        .find(|ancestor| !matches!(
-                            ancestor,
-                            SyntaxKind::PAREN_EXPR | SyntaxKind::PREFIX_EXPR
-                        )),
-                    Some(
-                        SyntaxKind::CAST_EXPR | SyntaxKind::ARG_LIST | SyntaxKind::METHOD_CALL_EXPR
-                    )
-                )
-                && let Some(numbers) = literals.get_mut(first..)
-            {
-                resolve_numbers(numbers);
-            }
-            macro_depth -= u32::from(kind == SyntaxKind::TOKEN_TREE);
-            if kind != SyntaxKind::PAREN_EXPR {
-                key.push(')');
-            }
-        }
-        StrStep::Token { kind, text } => {
-            if kind.is_trivia()
-                || (matches!(kind, SyntaxKind::L_PAREN | SyntaxKind::R_PAREN)
-                    && stack
-                        .last()
-                        .is_some_and(|frame| frame.0 == SyntaxKind::PAREN_EXPR))
-            {
-                return;
-            }
-            if matches!(kind, SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER) && macro_depth == 0
-            {
-                if let Ok(number) = numeric_key(LexemeText(text), &mut key) {
-                    literals.push(number);
-                } else {
-                    valid = false;
-                }
-            } else {
-                // A cast to a 32-bit integer preserves the bits of either
-                // signed or unsigned 32-bit operands, including complements.
-                if let Some(first) = cast_operand.take()
-                    && kind == SyntaxKind::IDENT
-                    && matches!(text, I32_SUFFIX | U32_SUFFIX)
-                    && let Some([LiteralKey::Integer(name)]) = literals.get_mut(first..)
-                    && name.as_ref() == U32_SUFFIX
-                {
-                    *name = Box::from(I32_SUFFIX);
-                }
-                if kind == SyntaxKind::AS_KW
-                    && let Some(&(SyntaxKind::CAST_EXPR, first, others)) = stack.last()
-                    && others == other_operands
-                {
-                    cast_operand = Some(first);
-                }
-                key.push_str(text);
-            }
-            key.push('\0');
-        }
-    });
-    (complete && valid && stack.is_empty())
-        .then_some(SyntaxValue::Expression(ExpressionKey {
-            shape: key.into_boxed_str(),
-            literals: literals.into_boxed_slice(),
-        }))
-        .ok_or(LiteralFailure::Syntax)
-}
-
-/// Consume one grammar child and retain its contribution to subsequent roles.
-#[inline]
-pub(in super::super) fn child_context(parent: &mut GrammarParent, element: Kind) -> SiblingContext {
-    let ordinal = u32::from(parent.next);
-    let context = SiblingContext {
-        prior: parent.prior,
-        trees: parent.trees,
-        closing: if ordinal + 1 == u32::from(parent.header.children) {
-            Closing::Last
-        } else {
-            Closing::NotLast
-        },
-        separator: match parent.header.boundary {
-            GrammarSeparator::Unseparated => Following::Unseparated,
-            GrammarSeparator::At(position) if ordinal < u32::from(position) => Following::Before,
-            GrammarSeparator::At(_) => Following::After,
-        },
-    };
-    parent.next = (ordinal + 1).into();
-    if element != Kind::Node(Node::Attr) {
-        parent.prior = Precedence::Preceded;
-    }
-    if element == Kind::Node(Node::TokenTree) {
-        parent.trees = Precedence::Preceded;
-    }
-    context
-}
-
-/// Byte length of the optional BOM excluded from the lexer input.
-type PrefixLength = u32;
-/// Stack depth and index of an annotation whose owner has yet to close.
-type OpenScope = (usize, usize);
-
-/// Retain only the annotation and its original owner range.
-#[inline]
-pub(in super::super) fn close_scope(
-    stack: &mut Vec<GrammarParent>,
-    scopes: &mut Vec<OpenScope>,
-    annotations: &mut Vec<ScopedAnnotation>,
-    cursor: Offset,
-) -> Result<(), WalkError> {
-    let closed = stack.pop().ok_or(WalkError::Library)?;
-    while let Some(&(depth, index)) = scopes.last() {
-        if depth != stack.len() + 1 {
-            break;
-        }
-        let row: &mut ScopedAnnotation = annotations.get_mut(index).ok_or(WalkError::Library)?;
-        row.owner.end = cursor;
-        let _done = scopes.pop();
-    }
-    if closed.kind == Kind::Node(Node::Attr)
-        && let Some(owner) = stack.last()
-    {
-        scopes.push((stack.len(), annotations.len()));
-        annotations.push(ScopedAnnotation {
-            span: ByteSpan {
-                start: closed.start,
-                end: cursor,
-            },
-            owner: ByteSpan {
-                start: owner.start,
-                end: cursor,
-            },
-        });
-    }
-    Ok(())
-}
-
 /// Decode only attributes in files with surviving candidates. Grammar scope
 /// comes directly from the original visit.
 pub(in super::super) fn directives(
@@ -715,58 +461,5 @@ fn extract(text: LexemeText<'_>, span: ByteSpan, result: &mut Vec<Directive>) {
         } else {
             break;
         }
-    }
-}
-
-/// Preserve both complete and inner comment spans only on demand.
-pub(in super::super) fn comments(
-    lexed: &LexedStr<'_>,
-    bom: PrefixLength,
-    comments: &mut Vec<RawComment>,
-) -> Result<(), WalkError> {
-    for index in 0..lexed.len() {
-        if lexed.kind(index) != SyntaxKind::COMMENT {
-            continue;
-        }
-        let range = lexed.text_range(index);
-        let start = bom + u32::try_from(range.start).map_err(|_error| WalkError::Library)?;
-        let end = bom + u32::try_from(range.end).map_err(|_error| WalkError::Library)?;
-        let text = lexed.text(index);
-        let finish = if text.as_bytes().get(1) == Some(&b'*') {
-            end - 2
-        } else {
-            end - u32::from(text.ends_with('\r'))
-        };
-        comments.push(RawComment {
-            span: ByteSpan {
-                start: start.into(),
-                end: end.into(),
-            },
-            body: ByteSpan {
-                start: (start + 2).into(),
-                end: finish.into(),
-            },
-        });
-    }
-    Ok(())
-}
-
-/// Start a child list with independent grammar and delivery ordinals.
-pub(in super::super) fn open_parent(
-    start: Offset,
-    element: Kind,
-    header: GrammarHeader,
-    fields: FieldDemand,
-) -> GrammarParent {
-    GrammarParent {
-        start,
-        fields,
-        kind: element,
-        ordinal: 0_u32.into(),
-        significant: 0_u32.into(),
-        next: 0_u32.into(),
-        prior: Precedence::Alone,
-        trees: Precedence::Alone,
-        header,
     }
 }

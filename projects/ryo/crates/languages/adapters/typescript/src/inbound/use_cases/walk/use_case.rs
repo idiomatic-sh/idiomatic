@@ -16,9 +16,7 @@ use crate::domain::language::constants::{
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::constants::{
-    CONTEXTUAL, FLOW_OPERATORS, IDENTIFIER_BYTES, NO_CONFIGURATION,
-};
+use crate::domain::syntax::constants::{FLOW_OPERATORS, NO_CONFIGURATION};
 use crate::domain::syntax::types::{
     self as syntax_types, Dialect, Kind, MaskedScript, PatternNode, ScriptSource, ScriptStretches,
 };
@@ -51,15 +49,12 @@ use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::{
     ReadServicePort as _, SyntaxReadServicePort,
 };
-use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
-use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, FileFacts, ScopedAnnotation, SuppressionRequest, SyntaxValue,
+    Disposition, ScopedAnnotation, SuppressionRequest,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
-use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::{
     WalkProviderServicePort, WalkServicePort as WalkUseCase,
@@ -70,7 +65,7 @@ use ryo_language::{
     RelationsItem, ReportText, RowsServicePort, TableFillServicePort as TableFill, TextCarriage,
     TreeReadServicePort as TreeRead, UnknownName,
 };
-use ryo_language::{SuppressionKind, SyntaxAcceptance, SyntaxProperty, TokenDemand};
+use ryo_language::{SuppressionKind, SyntaxAcceptance, TokenDemand};
 use strum::EnumCount as _;
 
 /// Keep script offsets and line endings aligned with the host, masking all other bytes.
@@ -694,88 +689,6 @@ where
     }
 }
 
-impl<S: SyntaxOutboundPort, Tr, E, H, N, I: Instruments, L, F, R, K: SyntaxServicePort, T, M, Q>
-    SyntaxStreamServicePort
-    for WalkProviderService<WalkPorts<S, Tr, E, H, N, I, L, F, R, K, T, M, Q>>
-{
-    type Storage = S::Projection;
-    type Session<'a, V: SyntaxVisitServicePort + 'a>
-        = SyntaxSessionService<'a, Self, V>
-    where
-        Self: 'a;
-    fn grammar(&self) -> WalkVocabulary {
-        let mut grammar = self.ports.vocabulary.vocabulary();
-        let operators = FLOW_OPERATORS.iter().copied().map(NameText::from);
-        grammar.fixed.0.extend(operators);
-        grammar
-    }
-    fn contextual(&self) -> &'static [SyntaxProperty] {
-        CONTEXTUAL
-    }
-    const BINDING_BYTES: &'static [u8] = IDENTIFIER_BYTES;
-
-    fn expression_prefix<'a>(&self, source: ByteSlice<'a>) -> impl Iterator<Item = u8> + 'a {
-        <&[u8]>::from(source)
-            .iter()
-            .copied()
-            .take_while(|byte| byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'$'))
-    }
-    fn fact(
-        &self,
-        storage: &mut Self::Storage,
-        file: NameText<'_>,
-        source: ByteSlice<'_>,
-        property: SyntaxProperty,
-    ) -> SyntaxValue {
-        self.ports.syntax.fact(storage, file, source, property)
-    }
-}
-
-/// Borrows the registered worker and the engine sink for one visit.
-pub(super) struct SyntaxSessionService<'a, W: SyntaxStreamServicePort, V> {
-    /// Reusable parser storage.
-    storage: &'a mut W::Storage,
-    /// Grammar worker.
-    worker: &'a W,
-    /// Destination for grammar events.
-    sink: &'a mut V,
-}
-impl<'a, W: SyntaxStreamServicePort, V> From<(&'a W, &'a mut V, &'a mut W::Storage)>
-    for SyntaxSessionService<'a, W, V>
-{
-    fn from((worker, sink, storage): (&'a W, &'a mut V, &'a mut W::Storage)) -> Self {
-        Self {
-            storage,
-            worker,
-            sink,
-        }
-    }
-}
-impl<S, Tr, E, H, N, I, L, F, R, K, T, M, Q, V> SyntaxSessionServicePort
-    for SyntaxSessionService<
-        '_,
-        WalkProviderService<WalkPorts<S, Tr, E, H, N, I, L, F, R, K, T, M, Q>>,
-        V,
-    >
-where
-    S: SyntaxOutboundPort,
-    I: Instruments,
-    K: SyntaxServicePort,
-    V: SyntaxVisitServicePort,
-{
-    fn visit(
-        &mut self,
-        file: NameText<'_>,
-        source: ByteSlice<'_>,
-        demand: TokenDemand,
-        facts: &mut FileFacts,
-    ) -> Result<SyntaxAcceptance, WalkError> {
-        let syntax = &self.worker.ports.syntax;
-        S::Native::from((syntax, &mut *self.sink, &mut *self.storage))
-            .visit(file, source, demand, facts)
-    }
-}
-
 /// Borrows the worker and consumer to lend a live zero-shadow syntax tree.
 pub(super) struct TreeSessionService<'a, W: SyntaxTreeProviderServicePort, C> {
     /// Reusable tree storage.
@@ -808,7 +721,7 @@ where
     L: Send + Sync + 'static,
     F: Send + Sync + 'static,
     R: Send + Sync + 'static,
-    K: Send + Sync + 'static,
+    K: SyntaxServicePort + Send + Sync + 'static,
     T: Send + Sync + 'static,
     M: Send + Sync + 'static,
     Q: Send + Sync + 'static,
@@ -816,6 +729,12 @@ where
     type Storage = Tr::Storage;
     fn storage(&self) -> Self::Storage {
         self.ports.tree.storage()
+    }
+    fn grammar(&self) -> WalkVocabulary {
+        let mut grammar = self.ports.vocabulary.vocabulary();
+        let operators = FLOW_OPERATORS.iter().copied().map(NameText::from);
+        grammar.fixed.0.extend(operators);
+        grammar
     }
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = TreeSessionService<'a, Self, C>
@@ -838,7 +757,7 @@ where
     L: Send + Sync + 'static,
     F: Send + Sync + 'static,
     R: Send + Sync + 'static,
-    K: Send + Sync + 'static,
+    K: SyntaxServicePort + Send + Sync + 'static,
     T: Send + Sync + 'static,
     M: Send + Sync + 'static,
     Q: Send + Sync + 'static,

@@ -108,6 +108,8 @@ impl<'a, I, F, C> From<(&'a RaTreeAdapter<I, F>, &'a mut C, &'a mut RaTreeStorag
 pub(super) struct RaSyntaxTree<'ast, I, F> {
     /// Borrowed immutable root `GreenNodeData`.
     root: &'ast GreenData,
+    /// Borrowed repaired UTF-8 source text aligned with token byte offsets.
+    source: &'ast str,
     /// Byte length of the leading UTF-8 BOM excluded from lexer offsets.
     bom: u32,
     /// Whether the consumer requested lexical tokens for this file.
@@ -186,6 +188,17 @@ where
         })
     }
 
+    fn token_fact(
+        &self,
+        _owner: Self::Node,
+        token: SyntaxToken,
+        property: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        Ok(self.instruments.measure(TreePoint::Fact.into(), || {
+            schemas::token_fact(self.source, token, property)
+        }))
+    }
+
     fn comments(&self) -> &[RawComment] {
         self.comments.get_or_init(|| {
             self.instruments.measure(TreePoint::Comments.into(), || {
@@ -254,11 +267,15 @@ where
             return Err(WalkError::Library);
         }
 
+        if recovered {
+            return Ok(SyntaxAcceptance::Rejected);
+        }
         let root_syntax = parsed.syntax_node();
         drop(parsed);
         let green = root_syntax.green();
         let tree = RaSyntaxTree {
             root: green,
+            source: &repaired.0,
             bom,
             demand,
             fields: &self.adapter.fields,
@@ -266,10 +283,6 @@ where
             comments: OnceCell::new(),
         };
         C::Walk::from((&mut *self.consumer, &tree)).run()?;
-        Ok(if recovered {
-            SyntaxAcceptance::Rejected
-        } else {
-            SyntaxAcceptance::Accepted
-        })
+        Ok(SyntaxAcceptance::Accepted)
     }
 }

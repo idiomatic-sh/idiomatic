@@ -273,7 +273,16 @@ fn route_protected_edges(
             }
         }
     } else {
-        edges.push((FlowEdge::Control, Count(body.index())));
+        let to = clone_region(
+            output,
+            regions,
+            copies,
+            CopyKey {
+                mode: CopyMode::ReturnValue,
+                body,
+            },
+        )?;
+        edges.push((FlowEdge::Control, to));
     }
     Ok(())
 }
@@ -392,13 +401,11 @@ fn link_cleanup_copies(
             let blk = output.blocks.get_mut(dst).ok_or(WalkError::Library)?;
             if !edges.iter().any(|(edge, _)| *edge == FlowEdge::Control) {
                 blk.end = match mode {
-                    CopyMode::UncaughtThrow | CopyMode::CaughtThrow if blk.end == FlowEnd::Open => {
-                        FlowEnd::Throw
-                    }
+                    CopyMode::UncaughtThrow => FlowEnd::Throw,
+                    CopyMode::CaughtThrow if blk.end == FlowEnd::Open => FlowEnd::Throw,
                     CopyMode::ReturnEmpty if blk.end == FlowEnd::Open => FlowEnd::Empty,
                     CopyMode::ReturnValue if blk.end == FlowEnd::Open => FlowEnd::Value,
-                    CopyMode::UncaughtThrow
-                    | CopyMode::ReturnEmpty
+                    CopyMode::ReturnEmpty
                     | CopyMode::ReturnValue
                     | CopyMode::Jump(_)
                     | CopyMode::CaughtThrow

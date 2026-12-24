@@ -1,6 +1,6 @@
 //! Candidate-scoped catalog values and policy inputs.
 use crate::MeasurementCount;
-use crate::{ByteSpan, Integer, NameText, SuppressionKind, SyntaxProperty};
+use crate::{ByteSpan, Integer, NameText, SuppressionKind};
 use crate::{Count, Flag};
 
 /// Byte ranges of a grammar annotation and the production it governs.
@@ -210,67 +210,6 @@ pub enum CommentDemand {
     Dormant,
     /// Return parsed comments in source order.
     Requested,
-}
-
-/// A missing value is distinct from an unanswered request.
-#[derive(Debug)]
-pub enum FactValue {
-    /// The provider must answer before releasing the syntax tree.
-    Pending,
-    /// Includes absence when the property is undefined on the capture.
-    Ready(SyntaxValue),
-}
-
-/// One file-relative property on a surviving binding.
-#[derive(Debug)]
-pub struct FactRequest {
-    /// Original captured bytes.
-    pub span: ByteSpan,
-    /// Requested column.
-    pub property: SyntaxProperty,
-    /// Answer from this parse only.
-    pub value: FactValue,
-}
-
-/// Whether to include contextual diagnostics with the requested facts.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum DiagnosticDemand {
-    /// Answer requested facts alone.
-    #[default]
-    FactsOnly,
-    /// Also report contextual errors.
-    Include,
-}
-
-/// Contextual analysis performed on the live syntax.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum FileAnalysis {
-    /// Syntax and literal reads only.
-    #[default]
-    Syntax,
-    /// Binding and scope analysis.
-    Semantic,
-    /// Semantic analysis including the control-flow graph.
-    ControlFlow,
-}
-
-/// File-local answers returned before the parser releases its storage.
-#[derive(Debug, Default)]
-pub struct FileFacts {
-    /// Actual passes executed, including diagnostic-only requests.
-    pub analysis: FileAnalysis,
-    /// Whether to collect contextual syntax diagnostics.
-    pub diagnose: DiagnosticDemand,
-    /// Graph storage stays empty until a path predicate survives.
-    pub flow: FileFlow,
-    /// Source intervals diagnosed by the parser or requested contextual pass.
-    pub diagnostics: Vec<ByteSpan>,
-    /// Scopes attached to syntax.
-    pub annotations: Vec<ScopedAnnotation>,
-    /// Original comments when requested.
-    pub comments: Vec<RawComment>,
-    /// Context-sensitive reads.
-    pub requests: Vec<FactRequest>,
 }
 
 /// Indexed by native basic block and syntax preorder respectively.

@@ -4,6 +4,8 @@ use super::super::schemas;
 use super::super::types::{ContextRange, LexicalContext, OxcKind, OxcNode};
 use super::children;
 use crate::domain::extras::types::Extra;
+use crate::domain::fields::types::Field;
+use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use oxc_ast::AstKind;
@@ -185,6 +187,54 @@ fn slice_trivia(parsed: &ParserReturn<'_>, start: u32, end: u32) -> Vec<(Span, K
     out
 }
 
+/// Compute byte window where a direct operator token may appear for `node`, if any.
+fn operator_window_for(node: Node, start: u32, end: u32, child_spans: &[(u32, u32)]) -> Option<(u32, u32)> {
+    if matches!(node, Node::UnaryExpression | Node::UpdateExpression) {
+        Some((start, end))
+    } else if matches!(
+        node,
+        Node::BinaryExpression | Node::LogicalExpression | Node::AssignmentExpression
+    ) {
+        if let (Some(&(_, lhs_end)), Some(&(rhs_start, _))) =
+            (child_spans.first(), child_spans.get(1))
+        {
+            Some((lhs_end, rhs_start))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Resolve the incoming `FieldCode` for one emitted direct token.
+fn token_field(
+    source: &str,
+    span: Span,
+    kind: Kind,
+    operator_window: Option<(u32, u32)>,
+    operator_emitted: &mut bool,
+) -> FieldCode {
+    if *operator_emitted || !matches!(kind, Kind::Token(Token::Keyword | Token::Punctuator)) {
+        return FieldCode::NO_FIELD;
+    }
+    let is_paren = matches!(
+        source.get(
+            usize::try_from(span.start).unwrap_or(usize::MAX)
+                ..usize::try_from(span.end).unwrap_or(usize::MAX),
+        ),
+        Some("(" | ")")
+    );
+    if !is_paren
+        && operator_window.is_some_and(|(op_lo, op_hi)| span.start >= op_lo && span.end <= op_hi)
+    {
+        *operator_emitted = true;
+        FieldCode::from(Field::Operator)
+    } else {
+        FieldCode::NO_FIELD
+    }
+}
+
 /// Append direct lexical tokens, comments, and gaps owned by `node` (zero child-subtree tokens).
 pub(in super::super) fn push_node_tokens(
     parsed: &ParserReturn<'_>,
@@ -201,19 +251,15 @@ pub(in super::super) fn push_node_tokens(
 
     let ranges = collect_direct_contexts(node);
     let child_spans = direct_child_spans(node, source_len);
+    let operator_window = operator_window_for(node.node, start, end, &child_spans);
+    let mut operator_emitted = false;
     let mut child_idx = 0_usize;
 
     let tok_lo = parsed.tokens.partition_point(|tok| tok.start() < start);
-    let mut tokens = parsed
-        .tokens
-        .get(tok_lo..)
-        .unwrap_or_default()
-        .iter()
-        .take_while(|tok| tok.start() < end)
-        .filter(|tok| tok.start() < tok.end() && tok.end() <= end)
-        .peekable();
+    let tok_slice = parsed.tokens.get(tok_lo..).unwrap_or_default();
+    let mut tok_idx = 0_usize;
     let trivia_vec = slice_trivia(parsed, start, end);
-    let mut trivia = trivia_vec.into_iter().peekable();
+    let mut triv_idx = 0_usize;
 
     let mut ctx_idx = 0_usize;
     let mut cursor = start;
@@ -230,31 +276,49 @@ pub(in super::super) fn push_node_tokens(
             && cursor < child_end
         {
             cursor = child_end;
-            while tokens.peek().is_some_and(|tok| tok.start() < cursor) {
-                let _skipped = tokens.next();
-            }
-            while trivia.peek().is_some_and(|entry| entry.0.start < cursor) {
-                let _skipped = trivia.next();
-            }
+            tok_idx += tok_slice
+                .get(tok_idx..)
+                .unwrap_or_default()
+                .partition_point(|tok| tok.start() < cursor);
+            triv_idx += trivia_vec
+                .get(triv_idx..)
+                .unwrap_or_default()
+                .partition_point(|entry| entry.0.start < cursor);
             continue;
+        }
+        while let Some(tok) = tok_slice.get(tok_idx) {
+            if tok.start() >= end {
+                tok_idx = tok_slice.len();
+                break;
+            }
+            if tok.start() < tok.end() && tok.end() <= end {
+                break;
+            }
+            tok_idx += 1;
         }
         let limit = child_spans
             .get(child_idx)
             .map_or(end, |&(child_start, _)| child_start.min(end));
-        let next_tok = tokens.peek().map_or(limit, |tok| tok.start().min(limit));
-        let next_triv = trivia
-            .peek()
+        let next_tok = tok_slice
+            .get(tok_idx)
+            .map_or(limit, |tok| tok.start().min(limit));
+        let next_triv = trivia_vec
+            .get(triv_idx)
             .map_or(limit, |entry| entry.0.start.min(limit));
         let (span, kind) = if cursor < next_tok.min(next_triv) {
             let (gap_span, extra) =
                 schemas::gap(source, Span::new(cursor, next_tok.min(next_triv)));
             (gap_span, Kind::Extra(extra))
-        } else if next_triv <= next_tok && trivia.peek().is_some_and(|entry| entry.0.start < limit)
+        } else if next_triv <= next_tok
+            && let Some(&entry) = trivia_vec.get(triv_idx)
+            && entry.0.start < limit
         {
-            let Some(entry) = trivia.next() else { break };
+            triv_idx += 1;
             entry
-        } else if tokens.peek().is_some_and(|tok| tok.start() < limit) {
-            let Some(tok) = tokens.next() else { break };
+        } else if let Some(tok) = tok_slice.get(tok_idx)
+            && tok.start() < limit
+        {
+            tok_idx += 1;
             let Ok(base) = schemas::token_kind(tok.kind()) else {
                 continue;
             };
@@ -270,9 +334,10 @@ pub(in super::super) fn push_node_tokens(
             Kind::Extra(_) | Kind::Token(Token::Line | Token::Block) => TokenSignificance::Trivia,
             Kind::Node(_) | Kind::Token(_) | Kind::Pattern(_) => TokenSignificance::Significant,
         };
+        let field = token_field(source, span, kind, operator_window, &mut operator_emitted);
         out.push(SyntaxToken {
             kind: syntax_types::kind_bits(kind),
-            field: FieldCode::NO_FIELD,
+            field,
             span: schemas::byte_span(span),
             significance,
         });

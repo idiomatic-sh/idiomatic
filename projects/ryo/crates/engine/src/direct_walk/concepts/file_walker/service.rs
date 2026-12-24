@@ -150,6 +150,10 @@ impl<V: WalkVisitorServicePort, I: Instruments> TreeConsumerServicePort
         }
     }
 
+    fn syntax_diagnostic(&mut self, span: ryo_language::ByteSpan) {
+        self.visitor.syntax_diagnostic(span);
+    }
+
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = WalkReader<'a, Self, T>
     where
