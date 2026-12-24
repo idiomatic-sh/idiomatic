@@ -1,0 +1,155 @@
+//! Deterministic in-memory test double for `SyntaxTreeOutboundPort`.
+
+use super::super::interface::SyntaxTreeOutboundPort;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
+use crate::domain::tokens::types::Token;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort as _,
+};
+use ryo_language::{
+    ByteSpan, FieldCode, NameText, Offset, SyntaxAcceptance, SyntaxProperty, TokenDemand,
+};
+
+/// Minimal deterministic `SyntaxTreeOutboundPort` fake for contract tests.
+pub(crate) struct SyntaxTreeFake;
+
+/// Bound fake session lending a tiny synthetic Rust tree.
+pub(crate) struct FakeSession<'a, C> {
+    /// Consumer receiving the tree.
+    consumer: &'a mut C,
+}
+
+impl<'a, C> From<(&'a SyntaxTreeFake, &'a mut C, &'a mut ())> for FakeSession<'a, C> {
+    fn from((_adapter, consumer, ()): (&'a SyntaxTreeFake, &'a mut C, &'a mut ())) -> Self {
+        Self { consumer }
+    }
+}
+
+/// Two-node synthetic tree (root `SourceFile` + single `Fn` child).
+struct FakeTree {
+    /// Synthetic token slice when `WithTokens` is requested.
+    tokens: Box<[SyntaxToken]>,
+    /// Synthetic comment list.
+    comments: Box<[RawComment]>,
+}
+
+/// Node handle in `FakeTree`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FakeNode {
+    /// Synthetic `SourceFile` root.
+    Root,
+    /// Synthetic `Fn` child.
+    Item,
+}
+
+impl SyntaxTreeServicePort for FakeTree {
+    type Node = FakeNode;
+
+    fn root(&self) -> Self::Node {
+        FakeNode::Root
+    }
+
+    fn node(&self, node: Self::Node) -> NodeFacts {
+        match node {
+            FakeNode::Root => NodeFacts {
+                kind: syntax_types::kind_bits(Kind::Node(Node::SourceFile)),
+                field: FieldCode::NO_FIELD,
+                tag: OperatorTag::Absent,
+                span: ByteSpan {
+                    start: Offset::from(0),
+                    end: Offset::from(34),
+                },
+            },
+            FakeNode::Item => NodeFacts {
+                kind: syntax_types::kind_bits(Kind::Node(Node::Fn)),
+                field: FieldCode::NO_FIELD,
+                tag: OperatorTag::Absent,
+                span: ByteSpan {
+                    start: Offset::from(9),
+                    end: Offset::from(33),
+                },
+            },
+        }
+    }
+
+    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
+        if node == FakeNode::Root {
+            out.push(FakeNode::Item);
+        }
+    }
+
+    fn tokens(&self, _node: Self::Node) -> &[SyntaxToken] {
+        &self.tokens
+    }
+
+    fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+        Err(WalkError::Unsupported)
+    }
+
+    fn comments(&self) -> &[RawComment] {
+        &self.comments
+    }
+
+    fn flow_graph(&self) -> Result<&FileFlow, WalkError> {
+        Err(WalkError::Unsupported)
+    }
+}
+
+impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for FakeSession<'_, C> {
+    fn open_tree(
+        &mut self,
+        file: NameText<'_>,
+        _source: ByteSlice<'_>,
+        demand: TokenDemand,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        if file.0.as_bytes().contains(&0) {
+            return Err(WalkError::Library);
+        }
+        let tokens: Box<[SyntaxToken]> = if demand == TokenDemand::WithTokens {
+            Box::new([SyntaxToken {
+                kind: syntax_types::kind_bits(Kind::Token(Token::FnKw)),
+                span: ByteSpan {
+                    start: Offset::from(9),
+                    end: Offset::from(11),
+                },
+                significance: TokenSignificance::Significant,
+            }])
+        } else {
+            Box::new([])
+        };
+        let tree = FakeTree {
+            tokens,
+            comments: Box::new([RawComment {
+                span: ByteSpan {
+                    start: Offset::from(0),
+                    end: Offset::from(8),
+                },
+                body: ByteSpan {
+                    start: Offset::from(2),
+                    end: Offset::from(8),
+                },
+            }]),
+        };
+        C::Walk::from((&mut *self.consumer, &tree)).run()?;
+        Ok(SyntaxAcceptance::Accepted)
+    }
+}
+
+impl SyntaxTreeOutboundPort for SyntaxTreeFake {
+    type Storage = ();
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = FakeSession<'a, C>
+    where
+        Self: 'a;
+
+    fn storage(&self) -> Self::Storage {}
+}

@@ -1,0 +1,1548 @@
+//! Pure Rust grammar mappings, direct Rowan green-tree children, lazy tokens/comments, and facts.
+
+use super::constants::{CONTEXTUAL_CHILDREN, OPERATOR_PARENTS, RAW_PREFIX};
+use super::types::{FactMiss, GreenData, NodePosition, NumericForm, RaNode, Signedness};
+use crate::domain::extras::types::Extra;
+use crate::domain::fields::interface::FieldsServicePort;
+use crate::domain::fields::types::SiblingContext;
+use crate::domain::labels::types::{Closing, Field, Following, Precedence};
+use crate::domain::nodes::types::Node;
+use crate::domain::numeric_literals::constants::{
+    BASES, DECIMAL, F32_SUFFIX, F64_SUFFIX, I32_SUFFIX, INTEGER_SUFFIXES, U32_SUFFIX,
+};
+use crate::domain::numeric_literals::types::{
+    DecimalEnd, DecodedNumber, DigitsEnd, IntegerValue, Notation, NumberValue, Radix,
+};
+use crate::domain::syntax::types::{self as syntax_types, Kind, LexemeText, Repaired};
+use crate::domain::tokens::types::Token;
+use ra_ap_syntax::ast::{
+    Attr, Expr, LiteralKind, Meta, RangeItem as _, RangeOp, String as StringToken, TokenTree,
+    UnaryOp,
+};
+use ra_ap_syntax::{
+    AstNode as _, AstToken as _, NodeOrToken, SyntaxElement, SyntaxKind, SyntaxNode, TextRange,
+};
+use ryo_language::author::concepts::decoded::types::FloatBits;
+use ryo_language::author::types::ValidatedSource;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    ExpressionKey, FloatPrecision, LiteralKey, RawComment, SyntaxItem, SyntaxItemKey, SyntaxValue,
+};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    OperatorTag, SyntaxToken, TokenSignificance,
+};
+use ryo_language::{ByteSpan, NameText, Offset, SyntaxProperty};
+use std::borrow::Cow;
+
+/// Expands an exhaustive `const fn kind_of(SyntaxKind) -> Kind` without a catch-all arm.
+macro_rules! syntax_kind_map {
+    (
+        tokens { $( $tk_src:ident => $tk_dst:ident, )* }
+        nodes { $( $nd_src:ident => $nd_dst:ident, )* }
+        extras { $( $ex_src:ident ),* => $ex_dst:ident }
+    ) => {
+        /// Map a `ra_ap_syntax::SyntaxKind` into Ryo's Rust kind vocabulary.
+        pub(super) const fn kind_of(kind: SyntaxKind) -> Kind {
+            match kind {
+                $( SyntaxKind::$tk_src => Kind::Token(Token::$tk_dst), )*
+                $( SyntaxKind::$nd_src => Kind::Node(Node::$nd_dst), )*
+                $( SyntaxKind::$ex_src )|* => Kind::Extra(Extra::$ex_dst),
+            }
+        }
+    };
+}
+
+syntax_kind_map! {
+    tokens {
+        DOLLAR => Dollar,
+        SEMICOLON => Semicolon,
+        COMMA => Comma,
+        L_PAREN => LParen,
+        R_PAREN => RParen,
+        L_CURLY => LCurly,
+        R_CURLY => RCurly,
+        L_BRACK => LBrack,
+        R_BRACK => RBrack,
+        L_ANGLE => LAngle,
+        R_ANGLE => RAngle,
+        AT => At,
+        POUND => Pound,
+        TILDE => Tilde,
+        QUESTION => Question,
+        AMP => Amp,
+        PIPE => Pipe,
+        PLUS => Plus,
+        STAR => Star,
+        SLASH => Slash,
+        CARET => Caret,
+        PERCENT => Percent,
+        UNDERSCORE => Underscore,
+        DOT => Dot,
+        DOT2 => Dot2,
+        DOT3 => Dot3,
+        DOT2EQ => Dot2eq,
+        COLON => Colon,
+        COLON2 => Colon2,
+        EQ => Eq,
+        EQ2 => Eq2,
+        FAT_ARROW => FatArrow,
+        BANG => Bang,
+        NEQ => Neq,
+        MINUS => Minus,
+        THIN_ARROW => ThinArrow,
+        LTEQ => Lteq,
+        GTEQ => Gteq,
+        PLUSEQ => Pluseq,
+        MINUSEQ => Minuseq,
+        PIPEEQ => Pipeeq,
+        AMPEQ => Ampeq,
+        CARETEQ => Careteq,
+        SLASHEQ => Slasheq,
+        STAREQ => Stareq,
+        PERCENTEQ => Percenteq,
+        AMP2 => Amp2,
+        PIPE2 => Pipe2,
+        SHL => Shl,
+        SHR => Shr,
+        SHLEQ => Shleq,
+        SHREQ => Shreq,
+        SELF_TYPE_KW => SelfTypeKw,
+        ABSTRACT_KW => AbstractKw,
+        AS_KW => AsKw,
+        BECOME_KW => BecomeKw,
+        BOX_KW => BoxKw,
+        BREAK_KW => BreakKw,
+        CONST_KW => ConstKw,
+        CONTINUE_KW => ContinueKw,
+        CRATE_KW => CrateKw,
+        DO_KW => DoKw,
+        ELSE_KW => ElseKw,
+        ENUM_KW => EnumKw,
+        EXTERN_KW => ExternKw,
+        FALSE_KW => FalseKw,
+        FINAL_KW => FinalKw,
+        FN_KW => FnKw,
+        FOR_KW => ForKw,
+        IF_KW => IfKw,
+        IMPL_KW => ImplKw,
+        IN_KW => InKw,
+        LET_KW => LetKw,
+        LOOP_KW => LoopKw,
+        MACRO_KW => MacroKw,
+        MATCH_KW => MatchKw,
+        MOD_KW => ModKw,
+        MOVE_KW => MoveKw,
+        MUT_KW => MutKw,
+        OVERRIDE_KW => OverrideKw,
+        PRIV_KW => PrivKw,
+        PUB_KW => PubKw,
+        REF_KW => RefKw,
+        RETURN_KW => ReturnKw,
+        SELF_KW => SelfKw,
+        STATIC_KW => StaticKw,
+        STRUCT_KW => StructKw,
+        SUPER_KW => SuperKw,
+        TRAIT_KW => TraitKw,
+        TRUE_KW => TrueKw,
+        TYPE_KW => TypeKw,
+        TYPEOF_KW => TypeofKw,
+        UNSAFE_KW => UnsafeKw,
+        UNSIZED_KW => UnsizedKw,
+        USE_KW => UseKw,
+        VIRTUAL_KW => VirtualKw,
+        WHERE_KW => WhereKw,
+        WHILE_KW => WhileKw,
+        YIELD_KW => YieldKw,
+        ASM_KW => AsmKw,
+        ASYNC_KW => AsyncKw,
+        ATT_SYNTAX_KW => AttSyntaxKw,
+        AUTO_KW => AutoKw,
+        AWAIT_KW => AwaitKw,
+        BIKESHED_KW => BikeshedKw,
+        BUILTIN_KW => BuiltinKw,
+        CFG_ATTR_KW => CfgAttrKw,
+        CFG_KW => CfgKw,
+        CLOBBER_ABI_KW => ClobberAbiKw,
+        DEFAULT_KW => DefaultKw,
+        DEREF_KW => DerefKw,
+        DYN_KW => DynKw,
+        FORMAT_ARGS_KW => FormatArgsKw,
+        GEN_KW => GenKw,
+        GLOBAL_ASM_KW => GlobalAsmKw,
+        INCLUDE_BYTES_KW => IncludeBytesKw,
+        INLATEOUT_KW => InlateoutKw,
+        INOUT_KW => InoutKw,
+        IS_KW => IsKw,
+        LABEL_KW => LabelKw,
+        LATEOUT_KW => LateoutKw,
+        MACRO_RULES_KW => MacroRulesKw,
+        MAY_UNWIND_KW => MayUnwindKw,
+        NAKED_ASM_KW => NakedAsmKw,
+        NOMEM_KW => NomemKw,
+        NORETURN_KW => NoreturnKw,
+        NOSTACK_KW => NostackKw,
+        NULL_KW => NullKw,
+        OFFSET_OF_KW => OffsetOfKw,
+        OPTIONS_KW => OptionsKw,
+        OUT_KW => OutKw,
+        PATTERN_TYPE_KW => PatternTypeKw,
+        PRESERVES_FLAGS_KW => PreservesFlagsKw,
+        PURE_KW => PureKw,
+        RAW_KW => RawKw,
+        READONLY_KW => ReadonlyKw,
+        SAFE_KW => SafeKw,
+        SYM_KW => SymKw,
+        TRY_KW => TryKw,
+        UNION_KW => UnionKw,
+        YEET_KW => YeetKw,
+        BYTE => Byte,
+        BYTE_STRING => ByteString,
+        CHAR => Char,
+        C_STRING => CString,
+        FLOAT_NUMBER => FloatNumber,
+        INT_NUMBER => IntNumber,
+        STRING => String,
+        COMMENT => Comment,
+        ERROR => Error,
+        FRONTMATTER => Frontmatter,
+        IDENT => Ident,
+        LIFETIME_IDENT => LifetimeIdent,
+        NEWLINE => Newline,
+        SHEBANG => Shebang,
+        WHITESPACE => Whitespace,
+    }
+    nodes {
+        ABI => Abi,
+        ARG_LIST => ArgList,
+        ARRAY_EXPR => ArrayExpr,
+        ARRAY_TYPE => ArrayType,
+        ASM_CLOBBER_ABI => AsmClobberAbi,
+        ASM_CONST => AsmConst,
+        ASM_DIR_SPEC => AsmDirSpec,
+        ASM_EXPR => AsmExpr,
+        ASM_LABEL => AsmLabel,
+        ASM_OPERAND_EXPR => AsmOperandExpr,
+        ASM_OPERAND_NAMED => AsmOperandNamed,
+        ASM_OPTION => AsmOption,
+        ASM_OPTIONS => AsmOptions,
+        ASM_REG_OPERAND => AsmRegOperand,
+        ASM_REG_SPEC => AsmRegSpec,
+        ASM_SYM => AsmSym,
+        ASSOC_ITEM_LIST => AssocItemList,
+        ASSOC_TYPE_ARG => AssocTypeArg,
+        ATTR => Attr,
+        AWAIT_EXPR => AwaitExpr,
+        BECOME_EXPR => BecomeExpr,
+        BIN_EXPR => BinExpr,
+        BLOCK_EXPR => BlockExpr,
+        BOX_PAT => BoxPat,
+        BREAK_EXPR => BreakExpr,
+        CALL_EXPR => CallExpr,
+        CAST_EXPR => CastExpr,
+        CFG_ATOM => CfgAtom,
+        CFG_ATTR_META => CfgAttrMeta,
+        CFG_COMPOSITE => CfgComposite,
+        CFG_META => CfgMeta,
+        CLOSURE_EXPR => ClosureExpr,
+        CONST => Const,
+        CONST_ARG => ConstArg,
+        CONST_BLOCK_PAT => ConstBlockPat,
+        CONST_PARAM => ConstParam,
+        CONTINUE_EXPR => ContinueExpr,
+        DEREF_PAT => DerefPat,
+        DYN_TRAIT_TYPE => DynTraitType,
+        ENUM => Enum,
+        EXPR_STMT => ExprStmt,
+        EXTERN_BLOCK => ExternBlock,
+        EXTERN_CRATE => ExternCrate,
+        EXTERN_ITEM_LIST => ExternItemList,
+        FIELD_EXPR => FieldExpr,
+        FN => Fn,
+        FN_PTR_TYPE => FnPtrType,
+        FORMAT_ARGS_ARG => FormatArgsArg,
+        FORMAT_ARGS_EXPR => FormatArgsExpr,
+        FOR_BINDER => ForBinder,
+        FOR_EXPR => ForExpr,
+        FOR_TYPE => ForType,
+        GENERIC_ARG_LIST => GenericArgList,
+        GENERIC_PARAM_LIST => GenericParamList,
+        IDENT_PAT => IdentPat,
+        IF_EXPR => IfExpr,
+        IMPL => Impl,
+        IMPL_RESTRICTION => ImplRestriction,
+        IMPL_TRAIT_TYPE => ImplTraitType,
+        INCLUDE_BYTES_EXPR => IncludeBytesExpr,
+        INDEX_EXPR => IndexExpr,
+        INFER_TYPE => InferType,
+        ITEM_LIST => ItemList,
+        KEY_VALUE_META => KeyValueMeta,
+        LABEL => Label,
+        LET_ELSE => LetElse,
+        LET_EXPR => LetExpr,
+        LET_STMT => LetStmt,
+        LIFETIME => Lifetime,
+        LIFETIME_ARG => LifetimeArg,
+        LIFETIME_PARAM => LifetimeParam,
+        LITERAL => Literal,
+        LITERAL_PAT => LiteralPat,
+        LOOP_EXPR => LoopExpr,
+        MACRO_CALL => MacroCall,
+        MACRO_DEF => MacroDef,
+        MACRO_EXPR => MacroExpr,
+        MACRO_ITEMS => MacroItems,
+        MACRO_PAT => MacroPat,
+        MACRO_RULES => MacroRules,
+        MACRO_STMTS => MacroStmts,
+        MACRO_TYPE => MacroType,
+        MATCH_ARM => MatchArm,
+        MATCH_ARM_LIST => MatchArmList,
+        MATCH_EXPR => MatchExpr,
+        MATCH_GUARD => MatchGuard,
+        METHOD_CALL_EXPR => MethodCallExpr,
+        MODULE => Module,
+        MUT_RESTRICTION => MutRestriction,
+        NAME => Name,
+        NAME_REF => NameRef,
+        NEVER_TYPE => NeverType,
+        NOT_NULL => NotNull,
+        OFFSET_OF_EXPR => OffsetOfExpr,
+        OR_PAT => OrPat,
+        PARAM => Param,
+        PARAM_LIST => ParamList,
+        PARENTHESIZED_ARG_LIST => ParenthesizedArgList,
+        PAREN_EXPR => ParenExpr,
+        PAREN_PAT => ParenPat,
+        PAREN_TYPE => ParenType,
+        PATH => Path,
+        PATH_EXPR => PathExpr,
+        PATH_META => PathMeta,
+        PATH_PAT => PathPat,
+        PATH_SEGMENT => PathSegment,
+        PATH_TYPE => PathType,
+        PATTERN_TYPE => PatternType,
+        PREFIX_EXPR => PrefixExpr,
+        PTR_TYPE => PtrType,
+        RANGE_EXPR => RangeExpr,
+        RANGE_PAT => RangePat,
+        RECORD_EXPR => RecordExpr,
+        RECORD_EXPR_FIELD => RecordExprField,
+        RECORD_EXPR_FIELD_LIST => RecordExprFieldList,
+        RECORD_FIELD => RecordField,
+        RECORD_FIELD_LIST => RecordFieldList,
+        RECORD_PAT => RecordPat,
+        RECORD_PAT_FIELD => RecordPatField,
+        RECORD_PAT_FIELD_LIST => RecordPatFieldList,
+        REF_EXPR => RefExpr,
+        REF_PAT => RefPat,
+        REF_TYPE => RefType,
+        RENAME => Rename,
+        REST_PAT => RestPat,
+        RETURN_EXPR => ReturnExpr,
+        RETURN_TYPE_SYNTAX => ReturnTypeSyntax,
+        RET_TYPE => RetType,
+        SELF_PARAM => SelfParam,
+        SLICE_PAT => SlicePat,
+        SLICE_TYPE => SliceType,
+        SOURCE_FILE => SourceFile,
+        STATIC => Static,
+        STMT_LIST => StmtList,
+        STRUCT => Struct,
+        TOKEN_TREE => TokenTree,
+        TOKEN_TREE_META => TokenTreeMeta,
+        TRAIT => Trait,
+        TRY_BLOCK_MODIFIER => TryBlockModifier,
+        TRY_EXPR => TryExpr,
+        TUPLE_EXPR => TupleExpr,
+        TUPLE_FIELD => TupleField,
+        TUPLE_FIELD_LIST => TupleFieldList,
+        TUPLE_PAT => TuplePat,
+        TUPLE_STRUCT_PAT => TupleStructPat,
+        TUPLE_TYPE => TupleType,
+        TYPE_ALIAS => TypeAlias,
+        TYPE_ANCHOR => TypeAnchor,
+        TYPE_ARG => TypeArg,
+        TYPE_BOUND => TypeBound,
+        TYPE_BOUND_LIST => TypeBoundList,
+        TYPE_PARAM => TypeParam,
+        UNDERSCORE_EXPR => UnderscoreExpr,
+        UNION => Union,
+        UNSAFE_META => UnsafeMeta,
+        USE => Use,
+        USE_BOUND_GENERIC_ARGS => UseBoundGenericArgs,
+        USE_TREE => UseTree,
+        USE_TREE_LIST => UseTreeList,
+        VARIANT => Variant,
+        VARIANT_LIST => VariantList,
+        VISIBILITY => Visibility,
+        VISIBILITY_INNER => VisibilityInner,
+        WHERE_CLAUSE => WhereClause,
+        WHERE_PRED => WherePred,
+        WHILE_EXPR => WhileExpr,
+        WILDCARD_PAT => WildcardPat,
+        YEET_EXPR => YeetExpr,
+        YIELD_EXPR => YieldExpr,
+    }
+    extras { TOMBSTONE, EOF, __LAST => Other }
+}
+
+/// Convert a raw Rowan `SyntaxKind` tag back into `ra_ap_syntax::SyntaxKind`.
+#[inline]
+pub(super) fn raw_kind(raw: impl Into<u16>) -> SyntaxKind {
+    SyntaxKind::from(raw.into())
+}
+
+/// Repair invalid UTF-8 bytes without shifting byte offsets.
+pub(super) fn repaired<'a>(source: &ValidatedSource<'a>, length: usize) -> Repaired<'a> {
+    Repaired::from((
+        source,
+        ByteSpan {
+            start: Offset::from(0),
+            end: Offset::from(u32::try_from(length).unwrap_or(u32::MAX)),
+        },
+    ))
+}
+
+/// Extract the operator token tag for operator-bearing productions in O(k) direct children.
+#[inline]
+pub(super) fn node_tag(
+    fields: &impl FieldsServicePort,
+    green: &GreenData,
+    raw: SyntaxKind,
+    kind: Kind,
+) -> OperatorTag {
+    if !OPERATOR_PARENTS.contains(&raw) {
+        return OperatorTag::Absent;
+    }
+    for child in green.children() {
+        let NodeOrToken::Token(tok) = child else {
+            continue;
+        };
+        let token_kind = kind_of(raw_kind(tok.kind().0));
+        if fields.token_role(kind, token_kind) == Field::Op {
+            return OperatorTag::Kind(syntax_types::kind_bits(token_kind));
+        }
+    }
+    OperatorTag::Absent
+}
+
+/// Append direct child productions of `parent` in grammar order without allocating a shadow tree.
+pub(super) fn push_children<'ast>(
+    fields: &impl FieldsServicePort,
+    parent: RaNode<'ast>,
+    bom: u32,
+    out: &mut Vec<RaNode<'ast>>,
+) {
+    let raw_parent = raw_kind(parent.green.kind().0);
+    let parent_kind = kind_of(raw_parent);
+    let (total_nodes, separator_at) = if CONTEXTUAL_CHILDREN.contains(&raw_parent) {
+        let mut nodes = 0_u32;
+        let mut sep = None;
+        for child in parent.green.children() {
+            match child {
+                NodeOrToken::Node(_) => nodes += 1,
+                NodeOrToken::Token(tok) => {
+                    let tok_kind = raw_kind(tok.kind().0);
+                    if sep.is_none()
+                        && matches!(
+                            (raw_parent, tok_kind),
+                            (SyntaxKind::IF_EXPR, SyntaxKind::ELSE_KW)
+                                | (SyntaxKind::IMPL, SyntaxKind::FOR_KW)
+                                | (
+                                    SyntaxKind::RANGE_EXPR | SyntaxKind::RANGE_PAT,
+                                    SyntaxKind::DOT2 | SyntaxKind::DOT2EQ
+                                )
+                        )
+                    {
+                        sep = Some(nodes);
+                    }
+                }
+            }
+        }
+        (nodes, sep)
+    } else {
+        (0, None)
+    };
+
+    let mut cursor = match parent.position {
+        NodePosition::Root => bom,
+        NodePosition::Child => u32::from(parent.start),
+    };
+    let mut node_index = 0_u32;
+    let mut prior = Precedence::Alone;
+    let mut trees = Precedence::Alone;
+
+    for child in parent.green.children() {
+        let child_len = u32::from(child.text_len());
+        if let NodeOrToken::Node(green) = child {
+            let child_kind = kind_of(raw_kind(green.kind().0));
+            let closing = if total_nodes > 0 && node_index + 1 == total_nodes {
+                Closing::Last
+            } else {
+                Closing::NotLast
+            };
+            let separator = match separator_at {
+                None => Following::Unseparated,
+                Some(at) if node_index < at => Following::Before,
+                Some(_) => Following::After,
+            };
+            let field = fields.role(
+                parent_kind,
+                child_kind,
+                SiblingContext {
+                    prior,
+                    trees,
+                    closing,
+                    separator,
+                },
+            );
+            out.push(RaNode {
+                green,
+                start: Offset::from(cursor),
+                field,
+                ordinal: node_index,
+                position: NodePosition::Child,
+            });
+            node_index += 1;
+            if child_kind != Kind::Node(Node::Attr) {
+                prior = Precedence::Preceded;
+            }
+            if child_kind == Kind::Node(Node::TokenTree) {
+                trees = Precedence::Preceded;
+            }
+        }
+        cursor = cursor.saturating_add(child_len);
+    }
+}
+
+/// Lazily collect every lexical token and trivia in byte order across `root`.
+pub(super) fn collect_tokens(root: &GreenData, bom: u32) -> Box<[SyntaxToken]> {
+    enum Step<'a> {
+        Node(&'a GreenData),
+        Token(SyntaxKind, u32),
+    }
+
+    let mut tokens = Vec::new();
+    let mut stack = vec![Step::Node(root)];
+    let mut cursor = bom;
+
+    while let Some(step) = stack.pop() {
+        match step {
+            Step::Node(green) => {
+                let start = stack.len();
+                for child in green.children() {
+                    match child {
+                        NodeOrToken::Node(node) => stack.push(Step::Node(node)),
+                        NodeOrToken::Token(tok) => {
+                            stack.push(Step::Token(
+                                raw_kind(tok.kind().0),
+                                u32::from(tok.text_len()),
+                            ));
+                        }
+                    }
+                }
+                if let Some(added) = stack.get_mut(start..) {
+                    added.reverse();
+                }
+            }
+            Step::Token(raw_tok, len) => {
+                let start = cursor;
+                cursor = cursor.saturating_add(len);
+                let tok_kind = kind_of(raw_tok);
+                tokens.push(SyntaxToken {
+                    kind: syntax_types::kind_bits(tok_kind),
+                    span: ByteSpan {
+                        start: Offset::from(start),
+                        end: Offset::from(cursor),
+                    },
+                    significance: if raw_tok.is_trivia() {
+                        TokenSignificance::Trivia
+                    } else {
+                        TokenSignificance::Significant
+                    },
+                });
+            }
+        }
+    }
+    tokens.into_boxed_slice()
+}
+
+/// Lazily collect every raw comment in byte order across `root`.
+pub(super) fn collect_comments(root: &GreenData, bom: u32) -> Box<[RawComment]> {
+    enum Step<'a> {
+        Node(&'a GreenData),
+        Token(SyntaxKind, &'a str),
+    }
+
+    let mut comments = Vec::new();
+    let mut stack = vec![Step::Node(root)];
+    let mut cursor = bom;
+
+    while let Some(step) = stack.pop() {
+        match step {
+            Step::Node(green) => {
+                let start = stack.len();
+                for child in green.children() {
+                    match child {
+                        NodeOrToken::Node(node) => stack.push(Step::Node(node)),
+                        NodeOrToken::Token(tok) => {
+                            stack.push(Step::Token(raw_kind(tok.kind().0), tok.text()));
+                        }
+                    }
+                }
+                if let Some(added) = stack.get_mut(start..) {
+                    added.reverse();
+                }
+            }
+            Step::Token(raw_tok, text) => {
+                let len = u32::try_from(text.len()).unwrap_or(u32::MAX);
+                let start = cursor;
+                cursor = cursor.saturating_add(len);
+                if raw_tok == SyntaxKind::COMMENT {
+                    let finish = if text.as_bytes().get(1) == Some(&b'*') {
+                        cursor.saturating_sub(2)
+                    } else {
+                        cursor.saturating_sub(u32::from(text.ends_with('\r')))
+                    };
+                    comments.push(RawComment {
+                        span: ByteSpan {
+                            start: Offset::from(start),
+                            end: Offset::from(cursor),
+                        },
+                        body: ByteSpan {
+                            start: Offset::from(start.saturating_add(2)),
+                            end: Offset::from(finish),
+                        },
+                    });
+                }
+            }
+        }
+    }
+    comments.into_boxed_slice()
+}
+
+/// Resolve one requested Rust language fact directly from a borrowed `GreenData` node.
+pub(super) fn node_fact(
+    green: &GreenData,
+    property: SyntaxProperty,
+) -> Result<SyntaxValue, WalkError> {
+    match property {
+        SyntaxProperty::ExpressionKey => Ok(expression_key(green).unwrap_or(SyntaxValue::Absent)),
+        SyntaxProperty::ExpressionPure => Ok(expression_pure(green).unwrap_or(SyntaxValue::Absent)),
+        SyntaxProperty::DecorationTarget
+        | SyntaxProperty::DecorationArguments
+        | SyntaxProperty::DecorationItem => {
+            Ok(decoration_fact(green, property).unwrap_or(SyntaxValue::Absent))
+        }
+        SyntaxProperty::NumericOrder
+        | SyntaxProperty::NumericValue
+        | SyntaxProperty::RangeStart
+        | SyntaxProperty::RangeEnd
+        | SyntaxProperty::NumericIntegerGroup
+        | SyntaxProperty::NumericFractionGroup
+        | SyntaxProperty::NumericIntegerLength
+        | SyntaxProperty::NumericFractionLength
+        | SyntaxProperty::NumericDigits
+        | SyntaxProperty::NumericSuffix
+        | SyntaxProperty::NumericRadix
+        | SyntaxProperty::NumericFloat
+        | SyntaxProperty::NumericWidth
+        | SyntaxProperty::StringDecoded
+        | SyntaxProperty::StringRaw
+        | SyntaxProperty::StringEscaped => {
+            Ok(expression_fact(green, property).unwrap_or(SyntaxValue::Absent))
+        }
+        SyntaxProperty::NumericExact
+        | SyntaxProperty::StaticName
+        | SyntaxProperty::BindingId
+        | SyntaxProperty::BindingKind
+        | SyntaxProperty::BindingState
+        | SyntaxProperty::BindingAccess
+        | SyntaxProperty::BindingReads
+        | SyntaxProperty::BindingValueReads
+        | SyntaxProperty::BindingDepth
+        | SyntaxProperty::BindingWrites
+        | SyntaxProperty::BindingDeclaration
+        | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ScopeId
+        | SyntaxProperty::FlowReachable
+        | SyntaxProperty::FlowImplicitReturn
+        | SyntaxProperty::FlowPath
+        | SyntaxProperty::PatternStatus
+        | SyntaxProperty::PatternFlags
+        | SyntaxProperty::PatternCharacter
+        | SyntaxProperty::PatternClass
+        | SyntaxProperty::PatternReference
+        | SyntaxProperty::PatternSequence
+        | SyntaxProperty::PatternIssue => Err(WalkError::Unsupported),
+    }
+}
+
+/// Check whether `green` contains any error node or error token.
+fn has_syntax_error(root: &GreenData) -> bool {
+    let mut stack = vec![root];
+    while let Some(green) = stack.pop() {
+        if raw_kind(green.kind().0) == SyntaxKind::ERROR {
+            return true;
+        }
+        for child in green.children() {
+            match child {
+                NodeOrToken::Node(node) => stack.push(node),
+                NodeOrToken::Token(tok) if raw_kind(tok.kind().0) == SyntaxKind::ERROR => {
+                    return true;
+                }
+                NodeOrToken::Token(_) => {}
+            }
+        }
+    }
+    false
+}
+
+/// Evaluate `ExpressionPure` directly on `GreenData` without constructing a `SyntaxNode`.
+fn expression_pure(root: &GreenData) -> Result<SyntaxValue, FactMiss> {
+    if !Expr::can_cast(raw_kind(root.kind().0)) || has_syntax_error(root) {
+        return Err(FactMiss::Syntax);
+    }
+    let mut stack = vec![root];
+    while let Some(green) = stack.pop() {
+        let kind = raw_kind(green.kind().0);
+        if matches!(
+            kind,
+            SyntaxKind::CALL_EXPR
+                | SyntaxKind::METHOD_CALL_EXPR
+                | SyntaxKind::MACRO_EXPR
+                | SyntaxKind::MACRO_CALL
+                | SyntaxKind::CLOSURE_EXPR
+                | SyntaxKind::TRY_EXPR
+                | SyntaxKind::AWAIT_EXPR
+                | SyntaxKind::RETURN_EXPR
+                | SyntaxKind::BREAK_EXPR
+                | SyntaxKind::CONTINUE_EXPR
+                | SyntaxKind::BLOCK_EXPR
+                | SyntaxKind::IF_EXPR
+                | SyntaxKind::MATCH_EXPR
+                | SyntaxKind::LOOP_EXPR
+                | SyntaxKind::WHILE_EXPR
+                | SyntaxKind::FOR_EXPR
+                | SyntaxKind::YIELD_EXPR
+                | SyntaxKind::YEET_EXPR
+                | SyntaxKind::BECOME_EXPR
+                | SyntaxKind::LET_EXPR
+                | SyntaxKind::FORMAT_ARGS_EXPR
+                | SyntaxKind::ASM_EXPR
+                | SyntaxKind::UNDERSCORE_EXPR
+        ) {
+            return Ok(SyntaxValue::Number(0_i64.into()));
+        }
+        for child in green.children() {
+            match child {
+                NodeOrToken::Node(node) => stack.push(node),
+                NodeOrToken::Token(tok)
+                    if kind == SyntaxKind::BIN_EXPR
+                        && matches!(
+                            raw_kind(tok.kind().0),
+                            SyntaxKind::EQ
+                                | SyntaxKind::PLUSEQ
+                                | SyntaxKind::MINUSEQ
+                                | SyntaxKind::STAREQ
+                                | SyntaxKind::SLASHEQ
+                                | SyntaxKind::PERCENTEQ
+                                | SyntaxKind::SHLEQ
+                                | SyntaxKind::SHREQ
+                                | SyntaxKind::CARETEQ
+                                | SyntaxKind::PIPEEQ
+                                | SyntaxKind::AMPEQ
+                        ) =>
+                {
+                    return Ok(SyntaxValue::Number(0_i64.into()));
+                }
+                NodeOrToken::Token(_) => {}
+            }
+        }
+    }
+    Ok(SyntaxValue::Number(1_i64.into()))
+}
+
+/// Step on the explicit work stack used by `expression_key`.
+enum KeyStep<'a> {
+    /// Enter a Rowan green node.
+    Enter(&'a GreenData),
+    /// Leave the active Rowan green node.
+    Exit,
+    /// Visit one lexical token directly.
+    Token(SyntaxKind, &'a str),
+}
+
+/// Mutable state carried while building an `ExpressionKey`.
+struct KeyState {
+    /// Serialized structural key.
+    key: String,
+    /// Collected numeric literals in visit order.
+    literals: Vec<LiteralKey>,
+    /// Nesting depth inside macro `TOKEN_TREE`s.
+    macro_depth: u32,
+    /// Active ancestor expression frames `(kind, first_literal, other_operands)`.
+    frames: Vec<(SyntaxKind, usize, usize)>,
+    /// Literal index pending `as i32`/`u32` cast normalization.
+    cast_operand: Option<usize>,
+    /// Count of non-literal/non-arithmetic operands seen so far.
+    other_operands: usize,
+}
+
+/// Serialize `ExpressionKey` directly from `GreenData` without re-lexing or re-parsing.
+fn expression_key(root: &GreenData) -> Result<SyntaxValue, FactMiss> {
+    if !Expr::can_cast(raw_kind(root.kind().0)) || has_syntax_error(root) {
+        return Err(FactMiss::Syntax);
+    }
+
+    let mut state = KeyState {
+        key: String::with_capacity(usize::from(root.text_len())),
+        literals: Vec::new(),
+        macro_depth: 0,
+        frames: Vec::new(),
+        cast_operand: None,
+        other_operands: 0,
+    };
+    let mut work = vec![KeyStep::Enter(root)];
+
+    while let Some(step) = work.pop() {
+        match step {
+            KeyStep::Enter(green) => {
+                let kind = raw_kind(green.kind().0);
+                state.macro_depth += u32::from(kind == SyntaxKind::TOKEN_TREE);
+                if !matches!(
+                    kind,
+                    SyntaxKind::LITERAL
+                        | SyntaxKind::PAREN_EXPR
+                        | SyntaxKind::PREFIX_EXPR
+                        | SyntaxKind::BIN_EXPR
+                ) {
+                    state.other_operands += 1;
+                }
+                state
+                    .frames
+                    .push((kind, state.literals.len(), state.other_operands));
+                if kind != SyntaxKind::PAREN_EXPR {
+                    state.key.push('(');
+                }
+                work.push(KeyStep::Exit);
+                let start = work.len();
+                for child in green.children() {
+                    match child {
+                        NodeOrToken::Node(node) => work.push(KeyStep::Enter(node)),
+                        NodeOrToken::Token(tok) => {
+                            work.push(KeyStep::Token(raw_kind(tok.kind().0), tok.text()));
+                        }
+                    }
+                }
+                if let Some(added) = work.get_mut(start..) {
+                    added.reverse();
+                }
+            }
+            KeyStep::Exit => {
+                let (kind, first, others) = state.frames.pop().ok_or(FactMiss::Syntax)?;
+                if matches!(kind, SyntaxKind::LITERAL | SyntaxKind::BIN_EXPR)
+                    && others == state.other_operands
+                    && matches!(
+                        state
+                            .frames
+                            .iter()
+                            .rev()
+                            .map(|frame| frame.0)
+                            .find(|ancestor| !matches!(
+                                ancestor,
+                                SyntaxKind::PAREN_EXPR | SyntaxKind::PREFIX_EXPR
+                            )),
+                        Some(
+                            SyntaxKind::CAST_EXPR
+                                | SyntaxKind::ARG_LIST
+                                | SyntaxKind::METHOD_CALL_EXPR
+                        )
+                    )
+                    && let Some(numbers) = state.literals.get_mut(first..)
+                {
+                    resolve_numbers(numbers);
+                }
+                state.macro_depth -= u32::from(kind == SyntaxKind::TOKEN_TREE);
+                if kind != SyntaxKind::PAREN_EXPR {
+                    state.key.push(')');
+                }
+            }
+            KeyStep::Token(kind, text) => emit_key_token(kind, text, &mut state)?,
+        }
+    }
+    if !state.frames.is_empty() {
+        return Err(FactMiss::Syntax);
+    }
+    Ok(SyntaxValue::Expression(ExpressionKey {
+        shape: state.key.into_boxed_str(),
+        literals: state.literals.into_boxed_slice(),
+    }))
+}
+
+/// Append one token to `state` and update numeric literal / cast state.
+fn emit_key_token(kind: SyntaxKind, text: &str, state: &mut KeyState) -> Result<(), FactMiss> {
+    if kind.is_trivia()
+        || (matches!(kind, SyntaxKind::L_PAREN | SyntaxKind::R_PAREN)
+            && state
+                .frames
+                .last()
+                .is_some_and(|frame| frame.0 == SyntaxKind::PAREN_EXPR))
+    {
+        return Ok(());
+    }
+    if matches!(kind, SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER) && state.macro_depth == 0 {
+        state
+            .literals
+            .push(numeric_key(LexemeText(text), &mut state.key)?);
+    } else {
+        if let Some(first) = state.cast_operand.take()
+            && kind == SyntaxKind::IDENT
+            && matches!(text, I32_SUFFIX | U32_SUFFIX)
+            && let Some([LiteralKey::Integer(name)]) = state.literals.get_mut(first..)
+            && name.as_ref() == U32_SUFFIX
+        {
+            *name = Box::from(I32_SUFFIX);
+        }
+        if kind == SyntaxKind::AS_KW
+            && let Some(&(SyntaxKind::CAST_EXPR, first, others)) = state.frames.last()
+            && others == state.other_operands
+        {
+            state.cast_operand = Some(first);
+        }
+        state.key.push_str(text);
+    }
+    state.key.push('\0');
+    Ok(())
+}
+
+/// Resolve numeric literal precisions inside a closed operand.
+fn resolve_numbers(numbers: &mut [LiteralKey]) {
+    let single = numbers
+        .iter()
+        .any(|number| matches!(number, LiteralKey::Single(_)));
+    let integer = numbers
+        .iter()
+        .find_map(|number| match number {
+            LiteralKey::Integer(name) => (!name.is_empty()).then_some(name.as_ref()),
+            LiteralKey::Single(_) | LiteralKey::Double(_) | LiteralKey::Inferred(..) => None,
+        })
+        .map(Box::<str>::from);
+    for number in numbers {
+        match number {
+            LiteralKey::Inferred(wide, narrow) => {
+                *number = if single {
+                    LiteralKey::Single(*narrow)
+                } else {
+                    LiteralKey::Double(*wide)
+                };
+            }
+            LiteralKey::Integer(name) if name.is_empty() => {
+                *name = Box::from(integer.as_deref().unwrap_or(I32_SUFFIX));
+            }
+            LiteralKey::Integer(_) | LiteralKey::Single(_) | LiteralKey::Double(_) => {}
+        }
+    }
+}
+
+/// Decode one numeric literal token into its expression-key representation.
+fn numeric_key(text: LexemeText<'_>, key: &mut String) -> Result<LiteralKey, FactMiss> {
+    let number = decode_number(text)?;
+    let suffix = number.suffix.map(<&str>::from);
+    match number.value {
+        NumberValue::Integer(value) => {
+            key.push_str(&value.0.to_string());
+            Ok(LiteralKey::Integer(
+                suffix.map_or_else(Box::default, Box::from),
+            ))
+        }
+        NumberValue::Float(bits) => {
+            key.push('#');
+            match suffix {
+                Some(F32_SUFFIX) => Ok(LiteralKey::Single(bits.into())),
+                Some(F64_SUFFIX) => Ok(LiteralKey::Double(bits.into())),
+                None => Ok(LiteralKey::Inferred(
+                    bits.into(),
+                    parse_float(text, LexemeText(F32_SUFFIX))?.into(),
+                )),
+                Some(_) => Err(FactMiss::Syntax),
+            }
+        }
+    }
+}
+
+/// Decode one Rust integer or floating-point literal.
+fn decode_number(written: LexemeText<'_>) -> Result<DecodedNumber<'_>, FactMiss> {
+    let text = written.0;
+    let (suffix, value) = if let Some((rest, radix)) = BASES
+        .iter()
+        .find_map(|(prefix, radix)| Some((text.strip_prefix(prefix)?, Radix(*radix))))
+    {
+        let end_idx = rest
+            .char_indices()
+            .find(|(_, ch)| *ch != '_' && !ch.is_digit(radix.0.max(10)))
+            .map_or(rest.len(), |(at, _)| at);
+        let (digits, suffix) = rest.split_at(end_idx);
+        if !suffix.is_empty() && !INTEGER_SUFFIXES.contains(&suffix) {
+            return Err(FactMiss::Syntax);
+        }
+        (
+            suffix,
+            NumberValue::Integer(parse_integer(LexemeText(digits), radix)?),
+        )
+    } else {
+        let decimal = decimal_end(written);
+        let (digits, suffix) = text.split_at(decimal.end.0);
+        let value = if decimal.notation == Notation::Integer
+            && (suffix.is_empty() || INTEGER_SUFFIXES.contains(&suffix))
+        {
+            NumberValue::Integer(parse_integer(LexemeText(digits), DECIMAL)?)
+        } else {
+            NumberValue::Float(parse_float(LexemeText(digits), LexemeText(suffix))?)
+        };
+        (suffix, value)
+    };
+    Ok(DecodedNumber {
+        value,
+        suffix: (!suffix.is_empty()).then_some(NameText::from(suffix)),
+    })
+}
+
+/// Decode integer digits in `radix`, ignoring `_`.
+fn parse_integer(digits: LexemeText<'_>, radix: Radix) -> Result<IntegerValue, FactMiss> {
+    let mut value: u128 = 0;
+    let mut counted = false;
+    for ch in digits.0.chars().filter(|ch| *ch != '_') {
+        let digit = ch.to_digit(radix.0).ok_or(FactMiss::Syntax)?;
+        value = value
+            .checked_mul(u128::from(radix.0))
+            .ok_or(FactMiss::Overflow)?
+            .checked_add(u128::from(digit))
+            .ok_or(FactMiss::Overflow)?;
+        counted = true;
+    }
+    counted
+        .then_some(IntegerValue(value))
+        .ok_or(FactMiss::Syntax)
+}
+
+/// Decode floating-point digits with optional `f32`/`f64` suffix into IEEE-754 bits.
+fn parse_float(digits: LexemeText<'_>, suffix: LexemeText<'_>) -> Result<FloatBits, FactMiss> {
+    let text: Cow<'_, str> = if digits.0.contains('_') {
+        Cow::Owned(digits.0.chars().filter(|ch| *ch != '_').collect())
+    } else {
+        Cow::Borrowed(digits.0)
+    };
+    if suffix.0 == F32_SUFFIX {
+        text.parse::<f32>()
+            .map(|value| FloatBits::from(f64::from(value).to_bits()))
+            .map_err(|_error| FactMiss::Syntax)
+    } else if suffix.0.is_empty() || suffix.0 == F64_SUFFIX {
+        text.parse::<f64>()
+            .map(|value| FloatBits::from(value.to_bits()))
+            .map_err(|_error| FactMiss::Syntax)
+    } else {
+        Err(FactMiss::Syntax)
+    }
+}
+
+/// Find where the decimal mantissa and optional exponent end.
+fn decimal_end(text: LexemeText<'_>) -> DecimalEnd {
+    let bytes = text.0.as_bytes();
+    let digits_from = |from| {
+        from + bytes
+            .get(from..)
+            .unwrap_or_default()
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit() || **byte == b'_')
+            .count()
+    };
+    let mut end_idx = digits_from(0);
+    let mut notation = Notation::Integer;
+    if bytes.get(end_idx) == Some(&b'.') {
+        end_idx = digits_from(end_idx + 1);
+        notation = Notation::Float;
+    }
+    if matches!(bytes.get(end_idx), Some(b'e' | b'E')) {
+        let signed = end_idx + 1 + usize::from(matches!(bytes.get(end_idx + 1), Some(b'+' | b'-')));
+        let after = digits_from(signed);
+        if bytes
+            .get(signed..after)
+            .is_some_and(|exp| exp.iter().any(u8::is_ascii_digit))
+        {
+            end_idx = after;
+            notation = Notation::Float;
+        }
+    }
+    DecimalEnd {
+        end: DigitsEnd(end_idx),
+        notation,
+    }
+}
+
+/// Extract `DecorationTarget`, `DecorationArguments`, or `DecorationItem` without reparsing.
+fn decoration_fact(green: &GreenData, property: SyntaxProperty) -> Result<SyntaxValue, FactMiss> {
+    if raw_kind(green.kind().0) != SyntaxKind::ATTR || has_syntax_error(green) {
+        return Err(FactMiss::Inapplicable);
+    }
+    let root = SyntaxNode::new_root(green.to_owned());
+    let attr = Attr::cast(root).ok_or(FactMiss::Syntax)?;
+    if property == SyntaxProperty::DecorationTarget {
+        attr.path()
+            .map(|path| SyntaxValue::Text(path.to_string()))
+            .ok_or(FactMiss::Inapplicable)
+    } else if property == SyntaxProperty::DecorationArguments {
+        attr.as_simple_call()
+            .map(|(_, args)| SyntaxValue::Text(args.to_string()))
+            .ok_or(FactMiss::Inapplicable)
+    } else if property == SyntaxProperty::DecorationItem {
+        let items = decoration_items(&attr)?;
+        Ok(SyntaxValue::Items(items.into_boxed_slice()))
+    } else {
+        Err(FactMiss::Inapplicable)
+    }
+}
+
+/// Attribute payload variant when reading `DecorationItem` entries.
+#[derive(Clone, Copy)]
+enum AttrPayload<'a> {
+    /// Standalone path.
+    Path,
+    /// Literal value after `=`.
+    Literal(&'a SyntaxElement),
+}
+
+/// Normalize a path slice from an attribute token tree without trivia or `r#`.
+fn attr_path_key(parts: &[SyntaxElement]) -> Result<String, FactMiss> {
+    let mut key = String::new();
+    let mut rest = parts;
+    while let Some((part, tail)) = rest.split_first() {
+        if !key.is_empty() || part.kind() == SyntaxKind::COLON {
+            let [first, second, more @ ..] = rest else {
+                return Err(FactMiss::Syntax);
+            };
+            if first.kind() != SyntaxKind::COLON
+                || second.kind() != SyntaxKind::COLON
+                || first.text_range().end() != second.text_range().start()
+                || more.is_empty()
+            {
+                return Err(FactMiss::Syntax);
+            }
+            key.push_str("::");
+            rest = more;
+        } else {
+            rest = tail;
+            let word = part.as_token().ok_or(FactMiss::Syntax)?.text();
+            key.push_str(word.strip_prefix(RAW_PREFIX).unwrap_or(word));
+            continue;
+        }
+        let (name, suffix) = rest.split_first().ok_or(FactMiss::Syntax)?;
+        let word = name.as_token().ok_or(FactMiss::Syntax)?.text();
+        key.push_str(word.strip_prefix(RAW_PREFIX).unwrap_or(word));
+        rest = suffix;
+    }
+    (!key.is_empty()).then_some(key).ok_or(FactMiss::Syntax)
+}
+
+/// Build one canonical `DecorationItem` leaf preserving decoded string contents.
+fn attr_leaf(
+    mut key: String,
+    payload: AttrPayload<'_>,
+    range: TextRange,
+) -> Result<SyntaxItem, FactMiss> {
+    if let AttrPayload::Literal(value) = payload {
+        if !value.kind().is_literal()
+            && !matches!(value.kind(), SyntaxKind::TRUE_KW | SyntaxKind::FALSE_KW)
+        {
+            return Err(FactMiss::Syntax);
+        }
+        if let Some(string) = StringToken::cast(value.as_token().ok_or(FactMiss::Syntax)?.clone()) {
+            key.push('=');
+            let decoded = string.value().map_err(|_error| FactMiss::Syntax)?;
+            key.push_str(&decoded);
+        }
+    }
+    Ok(SyntaxItem {
+        key: SyntaxItemKey::Text(key.into_boxed_str()),
+        span: ByteSpan {
+            start: u32::from(range.start()).into(),
+            end: u32::from(range.end()).into(),
+        },
+    })
+}
+
+/// Enumerate comma-separated metadata members inside an attribute token tree.
+fn attr_members(
+    tree: &TokenTree,
+    parent: &str,
+    result: &mut Vec<SyntaxItem>,
+) -> Result<(), FactMiss> {
+    let children: Vec<_> = tree
+        .syntax()
+        .children_with_tokens()
+        .filter(|part| !part.kind().is_trivia())
+        .collect();
+    let [open, inner @ .., close] = children.as_slice() else {
+        return Err(FactMiss::Syntax);
+    };
+    if open.kind() != SyntaxKind::L_PAREN || close.kind() != SyntaxKind::R_PAREN {
+        return Err(FactMiss::Syntax);
+    }
+    for parts in inner.split(|part| part.kind() == SyntaxKind::COMMA) {
+        if parts.is_empty() {
+            continue;
+        }
+        let first = parts.first().ok_or(FactMiss::Syntax)?;
+        let last = parts.last().ok_or(FactMiss::Syntax)?;
+        if parts.len() == 1
+            && (first.kind().is_literal()
+                || matches!(first.kind(), SyntaxKind::TRUE_KW | SyntaxKind::FALSE_KW))
+        {
+            continue;
+        }
+        let (path, payload, group) = match parts {
+            [prefix @ .., eq, value] if eq.kind() == SyntaxKind::EQ => {
+                (prefix, AttrPayload::Literal(value), None)
+            }
+            [prefix @ .., item] if item.kind() == SyntaxKind::TOKEN_TREE => (
+                prefix,
+                AttrPayload::Path,
+                Some(
+                    TokenTree::cast(item.as_node().ok_or(FactMiss::Syntax)?.clone())
+                        .ok_or(FactMiss::Syntax)?,
+                ),
+            ),
+            path => (path, AttrPayload::Path, None),
+        };
+        let mut key = parent.to_owned();
+        key.push('/');
+        key.push_str(&attr_path_key(path)?);
+        if let Some(list) = group {
+            attr_members(&list, &key, result)?;
+        } else {
+            result.push(attr_leaf(
+                key,
+                payload,
+                first.text_range().cover(last.text_range()),
+            )?);
+        }
+    }
+    Ok(())
+}
+
+/// Enumerate all canonical decoration items from an attribute node.
+fn decoration_items(attr: &Attr) -> Result<Vec<SyntaxItem>, FactMiss> {
+    let mut meta = attr.meta().ok_or(FactMiss::Syntax)?;
+    if let Meta::UnsafeMeta(wrapper) = meta {
+        meta = wrapper.meta().ok_or(FactMiss::Syntax)?;
+    }
+    let mut key = String::new();
+    for token in meta
+        .path()
+        .ok_or(FactMiss::Syntax)?
+        .syntax()
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+    {
+        if !token.kind().is_trivia() {
+            key.push_str(
+                token
+                    .text()
+                    .strip_prefix(RAW_PREFIX)
+                    .unwrap_or(token.text()),
+            );
+        }
+    }
+    let mut items = Vec::new();
+    match meta {
+        Meta::TokenTreeMeta(list) => attr_members(
+            &list.token_tree().ok_or(FactMiss::Syntax)?,
+            &key,
+            &mut items,
+        )?,
+        Meta::PathMeta(_) => items.push(attr_leaf(
+            key,
+            AttrPayload::Path,
+            attr.syntax().text_range(),
+        )?),
+        Meta::KeyValueMeta(pair) => {
+            let Expr::Literal(literal) = pair.expr().ok_or(FactMiss::Syntax)? else {
+                return Err(FactMiss::Syntax);
+            };
+            items.push(attr_leaf(
+                key,
+                AttrPayload::Literal(&literal.token().into()),
+                attr.syntax().text_range(),
+            )?);
+        }
+        Meta::CfgMeta(_) | Meta::CfgAttrMeta(_) | Meta::UnsafeMeta(_) => {
+            return Err(FactMiss::Syntax);
+        }
+    }
+    Ok(items)
+}
+
+/// Extract numeric, range, or string literal properties from an expression node without reparsing.
+fn expression_fact(green: &GreenData, property: SyntaxProperty) -> Result<SyntaxValue, FactMiss> {
+    if !Expr::can_cast(raw_kind(green.kind().0)) || has_syntax_error(green) {
+        return Err(FactMiss::Inapplicable);
+    }
+    let root = SyntaxNode::new_root(green.to_owned());
+    let expr = Expr::cast(root).ok_or(FactMiss::Syntax)?;
+    if matches!(
+        property,
+        SyntaxProperty::RangeStart | SyntaxProperty::RangeEnd | SyntaxProperty::NumericValue
+    ) {
+        let mut operand = expr;
+        while let Expr::ParenExpr(group) = operand {
+            operand = group.expr().ok_or(FactMiss::Syntax)?;
+        }
+        let value = if let Expr::RangeExpr(range) = operand {
+            if property == SyntaxProperty::RangeStart {
+                signed_integer(range.start().ok_or(FactMiss::Syntax)?)?
+            } else if property == SyntaxProperty::RangeEnd {
+                signed_integer(range.end().ok_or(FactMiss::Syntax)?)?
+                    .checked_sub(i64::from(
+                        range.op_kind().ok_or(FactMiss::Syntax)? == RangeOp::Exclusive,
+                    ))
+                    .ok_or(FactMiss::Overflow)?
+            } else {
+                return Err(FactMiss::Inapplicable);
+            }
+        } else {
+            signed_integer(operand)?
+        };
+        return Ok(SyntaxValue::Number(value.into()));
+    }
+    if property == SyntaxProperty::NumericOrder {
+        return numeric_order(expr);
+    }
+    let Expr::Literal(literal) = expr else {
+        return Err(FactMiss::Inapplicable);
+    };
+    let text = literal.syntax().text().to_string();
+    literal_fact(&text, property, &literal.kind())
+}
+
+/// Extract literal string or numeric sub-properties.
+fn literal_fact(
+    text: &str,
+    property: SyntaxProperty,
+    kind: &LiteralKind,
+) -> Result<SyntaxValue, FactMiss> {
+    let flag = |value| SyntaxValue::Number(i64::from(value).into());
+    let (radix, digits, suffix, form) = match kind {
+        LiteralKind::String(string) => {
+            if property == SyntaxProperty::StringRaw {
+                return Ok(flag(text.starts_with('r')));
+            }
+            if property == SyntaxProperty::StringEscaped {
+                return Ok(flag(!text.starts_with('r') && text.contains('\\')));
+            }
+            if property != SyntaxProperty::StringDecoded {
+                return Err(FactMiss::Inapplicable);
+            }
+            let decoded = string.value().map_err(|_error| FactMiss::Inapplicable)?;
+            return Ok(SyntaxValue::Text(decoded.into_owned()));
+        }
+        LiteralKind::IntNumber(number) => {
+            let (prefix, digits, suffix) = number.split_into_parts();
+            let radix = if prefix.is_empty() {
+                10_i64
+            } else {
+                i64::from(
+                    BASES
+                        .iter()
+                        .find(|(base, _)| *base == prefix)
+                        .ok_or(FactMiss::Syntax)?
+                        .1,
+                )
+            };
+            (
+                radix,
+                digits,
+                suffix,
+                if matches!(suffix, F32_SUFFIX | F64_SUFFIX) {
+                    NumericForm::Float
+                } else {
+                    NumericForm::Integer
+                },
+            )
+        }
+        LiteralKind::FloatNumber(number) => {
+            let (digits, suffix) = number.split_into_parts();
+            (10, digits, suffix, NumericForm::Float)
+        }
+        LiteralKind::ByteString(_)
+        | LiteralKind::CString(_)
+        | LiteralKind::Char(_)
+        | LiteralKind::Byte(_)
+        | LiteralKind::Bool(_) => return Err(FactMiss::Inapplicable),
+    };
+    number_parts(radix, digits, suffix, form, property)
+}
+
+/// Extract grouped mantissa, radix, width, and suffix facts for a numeric literal.
+fn number_parts(
+    radix: i64,
+    digits: &str,
+    suffix: &str,
+    form: NumericForm,
+    property: SyntaxProperty,
+) -> Result<SyntaxValue, FactMiss> {
+    let core = if suffix.is_empty() {
+        digits
+    } else {
+        digits.trim_end_matches('_')
+    };
+    let mantissa = if radix == 10 {
+        core.split(['e', 'E']).next().ok_or(FactMiss::Syntax)?
+    } else {
+        core
+    };
+    let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digit_len = |part: &str| {
+        i64::try_from(part.bytes().filter(|byte| *byte != b'_').count())
+            .map(|size| SyntaxValue::Number(size.into()))
+            .map_err(|_error| FactMiss::Inapplicable)
+    };
+    Ok(if property == SyntaxProperty::NumericIntegerGroup {
+        group_size(integer.rsplit('_'))?
+    } else if property == SyntaxProperty::NumericFractionGroup {
+        group_size(fraction.split('_'))?
+    } else if property == SyntaxProperty::NumericIntegerLength {
+        digit_len(integer)?
+    } else if property == SyntaxProperty::NumericFractionLength {
+        digit_len(fraction)?
+    } else if property == SyntaxProperty::NumericDigits {
+        SyntaxValue::Text(digits.to_owned())
+    } else if property == SyntaxProperty::NumericSuffix {
+        SyntaxValue::Text(suffix.to_owned())
+    } else if property == SyntaxProperty::NumericRadix {
+        SyntaxValue::Number(radix.into())
+    } else if property == SyntaxProperty::NumericFloat {
+        SyntaxValue::Number(i64::from(form == NumericForm::Float).into())
+    } else if property == SyntaxProperty::NumericWidth {
+        let width = suffix
+            .get(1..)
+            .ok_or(FactMiss::Syntax)?
+            .parse::<i64>()
+            .map_err(|_error| FactMiss::Inapplicable)?;
+        SyntaxValue::Number(width.into())
+    } else {
+        return Err(FactMiss::Inapplicable);
+    })
+}
+
+/// Uniform digit-group width, `0` for ungrouped, or `-1` for irregular grouping.
+fn group_size<'a>(mut groups: impl Iterator<Item = &'a str>) -> Result<SyntaxValue, FactMiss> {
+    let width = groups.next().ok_or(FactMiss::Syntax)?.len();
+    let mut groups = groups.peekable();
+    if groups.peek().is_none() {
+        return Ok(SyntaxValue::Number(0_i64.into()));
+    }
+    while let Some(part) = groups.next() {
+        if width == 0 || part.len() > width || (groups.peek().is_some() && part.len() != width) {
+            return Ok(SyntaxValue::Number((-1_i64).into()));
+        }
+    }
+    let size = i64::try_from(width).map_err(|_error| FactMiss::Inapplicable)?;
+    Ok(SyntaxValue::Number(size.into()))
+}
+
+/// Compute lexical ordering key for signed integer or float expressions.
+fn numeric_order(mut expr: Expr) -> Result<SyntaxValue, FactMiss> {
+    let mut sign = Signedness::Positive;
+    loop {
+        if let Expr::ParenExpr(group) = expr {
+            expr = group.expr().ok_or(FactMiss::Syntax)?;
+        } else if let Expr::PrefixExpr(prefix) = expr {
+            if prefix.op_kind() != Some(UnaryOp::Neg) {
+                return Err(FactMiss::Inapplicable);
+            }
+            sign = match sign {
+                Signedness::Positive => Signedness::Negative,
+                Signedness::Negative => Signedness::Positive,
+            };
+            expr = prefix.expr().ok_or(FactMiss::Syntax)?;
+        } else if let Expr::Literal(literal) = expr {
+            let key = |domain, magnitude: u128| {
+                let (tag, bits) = if sign == Signedness::Negative && magnitude > 0 {
+                    ('0', !magnitude)
+                } else {
+                    ('1', magnitude)
+                };
+                format!("{domain}{tag}{bits:032x}")
+            };
+            let float = |text: &str, suffix| {
+                let order = |precision| {
+                    let value = match precision {
+                        Some(F32_SUFFIX) => text.parse::<f32>().map(f64::from),
+                        None | Some(F64_SUFFIX) => text.parse::<f64>(),
+                        Some(_) => return Err(FactMiss::Inapplicable),
+                    }
+                    .map_err(|_error| FactMiss::Inapplicable)?;
+                    Ok(key('f', u128::from(value.to_bits())))
+                };
+                Ok(SyntaxValue::FloatOrder {
+                    key: order(suffix)?,
+                    precision: match suffix {
+                        None => FloatPrecision::Inferred(order(Some(F32_SUFFIX))?),
+                        Some(F32_SUFFIX) => FloatPrecision::Single,
+                        Some(F64_SUFFIX) => FloatPrecision::Double,
+                        Some(_) => return Err(FactMiss::Inapplicable),
+                    },
+                })
+            };
+            return match literal.kind() {
+                LiteralKind::IntNumber(n)
+                    if matches!(n.suffix(), Some(F32_SUFFIX | F64_SUFFIX)) =>
+                {
+                    float(&n.value_string(), n.suffix())
+                }
+                LiteralKind::FloatNumber(n) => float(&n.value_string(), n.suffix()),
+                LiteralKind::IntNumber(n) => {
+                    let value = n.value().map_err(|_error| FactMiss::Inapplicable)?;
+                    Ok(SyntaxValue::Text(key('i', value)))
+                }
+                LiteralKind::Bool(_)
+                | LiteralKind::Byte(_)
+                | LiteralKind::Char(_)
+                | LiteralKind::ByteString(_)
+                | LiteralKind::CString(_)
+                | LiteralKind::String(_) => Err(FactMiss::Inapplicable),
+            };
+        } else {
+            return Err(FactMiss::Inapplicable);
+        }
+    }
+}
+
+/// Parse an integer expression (optionally negated) into the signed query domain.
+fn signed_integer(expr: Expr) -> Result<i64, FactMiss> {
+    let (literal, sign) = if let Expr::PrefixExpr(prefix) = expr {
+        if prefix.op_kind().ok_or(FactMiss::Syntax)? != UnaryOp::Neg {
+            return Err(FactMiss::Inapplicable);
+        }
+        (prefix.expr().ok_or(FactMiss::Syntax)?, Signedness::Negative)
+    } else {
+        (expr, Signedness::Positive)
+    };
+    let Expr::Literal(value) = literal else {
+        return Err(FactMiss::Inapplicable);
+    };
+    let LiteralKind::IntNumber(number) = value.kind() else {
+        return Err(FactMiss::Inapplicable);
+    };
+    if matches!(number.suffix(), Some(F32_SUFFIX | F64_SUFFIX)) {
+        return Err(FactMiss::Inapplicable);
+    }
+    let magnitude = number
+        .value()
+        .map_err(|_error| FactMiss::Inapplicable)
+        .and_then(|val| i128::try_from(val).map_err(|_error| FactMiss::Overflow))?;
+    let signed = match sign {
+        Signedness::Positive => magnitude,
+        Signedness::Negative => -magnitude,
+    };
+    i64::try_from(signed).map_err(|_error| FactMiss::Overflow)
+}

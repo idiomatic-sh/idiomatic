@@ -7,3 +7,4 @@ pub(crate) mod notes;
 pub(crate) mod pattern_matching;
 pub(crate) mod repository;
 pub(crate) mod syntax;
+pub(crate) mod syntax_tree;

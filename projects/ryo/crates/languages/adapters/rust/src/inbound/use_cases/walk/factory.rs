@@ -13,6 +13,7 @@ use crate::domain::syntax::types::OpaqueMacros;
 use crate::domain::syntax::types::ParserScratch;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::types::RustReaderInputs;
 use ryo_language::Instruments;
 use ryo_language::TreeLookupServicePort as TreeLookup;
@@ -26,6 +27,7 @@ use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
 use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
 /// Keep the selected ports for the lifetime of this worker.
@@ -80,10 +82,15 @@ pub(crate) fn new<
     Spelling,
     ColumnsFactory,
     SpellingFactory,
+    TreeAdapter,
+    TreeFactory,
 >(
     instruments: I,
     parts: WalkParts<TextRoles<Words, Lookup, Cells, (), (), Policies>, Constructors>,
-) -> impl WalkProviderServicePort<Instruments = I> + SyntaxStreamServicePort + PolicyServicePort
+) -> impl WalkProviderServicePort<Instruments = I>
++ SyntaxStreamServicePort
++ SyntaxTreeProviderServicePort
++ PolicyServicePort
 where
     I: Instruments,
     Constructors: Into<(
@@ -105,6 +112,7 @@ where
         Reset,
         ColumnsFactory,
         SpellingFactory,
+        TreeFactory,
     )>,
     ParserFactory: FnOnce(OpaqueMacros<'static>, I, Decoded) -> S,
     LanguageFactory: FnOnce(I) -> L,
@@ -144,6 +152,8 @@ where
     Index: Clone,
     ColumnsFactory: FnOnce(I, Lookup, LiteralDecoder) -> Columns,
     SpellingFactory: FnOnce(I) -> Spelling,
+    TreeFactory: FnOnce(I, Fields) -> TreeAdapter,
+    TreeAdapter: SyntaxTreeOutboundPort,
     Decoded: Clone,
     ScopeReader: Clone,
     Policies:
@@ -181,6 +191,7 @@ where
         reset,
         columns,
         spelling,
+        syntax_tree,
     ) = parts.constructors.into();
 
     let TextRoles {
@@ -206,6 +217,7 @@ where
     let elements = columns(kit(), lookup.clone(), syntax.string_decoder());
     let files = view(kit(), dictionaries, elements.clone(), names.clone());
     let fields = fields(kit(), labels(kit()));
+    let syntax_tree = syntax_tree(kit(), fields.clone());
     let vocabulary = vocabulary(
         kit(),
         cells.clone(),
@@ -250,6 +262,7 @@ where
             language: language(kit()),
             source_words: *syntax.as_ref(),
             syntax,
+            syntax_tree,
             facts: facts(kit(), elements),
             codec: codec(kit()),
             instruments,

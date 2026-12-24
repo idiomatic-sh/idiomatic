@@ -35,7 +35,9 @@ use ryo_language::connection::types::{
 };
 use ryo_language::walk::concepts::syntax_session::interface::SyntaxSessionServicePort;
 use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
+use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::{
     WalkProviderServicePort, WalkServicePort as WalkUseCase,
 };
@@ -52,6 +54,7 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort as RustSyntaxOutboundPort;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::types::RustPoint;
 
 use crate::domain::buffers::interface::BuffersServicePort;
@@ -90,7 +93,7 @@ impl<P, Reset> WalkProviderService<P, Reset> {
 
 /// Collaborators injected into the Rust walk use case.
 #[derive(Debug)]
-pub(super) struct WalkPorts<S, N, I, F, H, M, V, D, L, A, Y> {
+pub(super) struct WalkPorts<S, T, N, I, F, H, M, V, D, L, A, Y> {
     /// Splits the file for relation and note readers.
     pub(crate) files: V,
     /// Clears the per-file read indexes.
@@ -107,6 +110,8 @@ pub(super) struct WalkPorts<S, N, I, F, H, M, V, D, L, A, Y> {
     pub(crate) language: L,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
+    /// Zero-shadow-tree native syntax fact adapter.
+    pub(crate) syntax_tree: T,
     /// Source screening metadata supplied by this parser.
     pub(crate) source_words: SourceWords,
     /// Extract file facts using the linked provider's instruments.
@@ -117,8 +122,8 @@ pub(super) struct WalkPorts<S, N, I, F, H, M, V, D, L, A, Y> {
     pub(crate) instruments: I,
 }
 
-impl<S, N, I, F, H, M, V, D, L, A, Y, Reset>
-    WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
+impl<S, T, N, I, F, H, M, V, D, L, A, Y, Reset>
+    WalkProviderService<WalkPorts<S, T, N, I, F, H, M, V, D, L, A, Y>, Reset>
 where
     I: Instruments,
     A: FieldsServicePort<Instruments = I>,
@@ -137,9 +142,10 @@ where
     }
 }
 
-impl<S, N, I, F, H, M, View, D, L, A, Y, Reset, Buffers> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, View, D, L, A, Y>, Reset>
+impl<S, T, N, I, F, H, M, View, D, L, A, Y, Reset, Buffers> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, T, N, I, F, H, M, View, D, L, A, Y>, Reset>
 where
+    T: Send + Sync + 'static,
     View: FileViewServicePort + Clone + Send + Sync + 'static,
     D: ModelServicePort + Clone + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -240,15 +246,16 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, F, H, M, View, D, L, A, Y, Reset, Buffers, V, Tree> WalkUseCase
+impl<S, T, N, I, F, H, M, View, D, L, A, Y, Reset, Buffers, V, Tree> WalkUseCase
     for WalkUseCaseImpl<
         '_,
         Tree,
-        WalkProviderService<WalkPorts<S, N, I, F, H, M, View, D, L, A, Y>, Reset>,
+        WalkProviderService<WalkPorts<S, T, N, I, F, H, M, View, D, L, A, Y>, Reset>,
         V,
     >
 where
     Tree: TreeRead,
+    T: Send + Sync + 'static,
     View: FileViewServicePort + Clone + Send + Sync + 'static,
     D: ModelServicePort + Clone + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -263,7 +270,7 @@ where
     Buffers: BuffersServicePort,
     I: Instruments,
     V: ParsedVisitServicePort<
-        WalkProviderService<WalkPorts<S, N, I, F, H, M, View, D, L, A, Y>, Reset>,
+        WalkProviderService<WalkPorts<S, T, N, I, F, H, M, View, D, L, A, Y>, Reset>,
     >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -368,9 +375,10 @@ macro_rules! absent {
     };
 }
 
-impl<S, N, I, F, H, M, V, D, L, A, Y, Reset, Buffers> FillersServicePort
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
+impl<S, T, N, I, F, H, M, V, D, L, A, Y, Reset, Buffers> FillersServicePort
+    for WalkProviderService<WalkPorts<S, T, N, I, F, H, M, V, D, L, A, Y>, Reset>
 where
+    T: Send + Sync + 'static,
     V: FileViewServicePort + Clone + Send + Sync + 'static,
     D: ModelServicePort + Clone + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -547,8 +555,8 @@ where
     }
 }
 
-impl<S, N, I, F, H, M, V, D, L, A, Y, Reset> SyntaxStreamServicePort
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
+impl<S, T, N, I, F, H, M, V, D, L, A, Y, Reset> SyntaxStreamServicePort
+    for WalkProviderService<WalkPorts<S, T, N, I, F, H, M, V, D, L, A, Y>, Reset>
 where
     S: RustSyntaxOutboundPort,
     A: FieldsServicePort,
@@ -601,10 +609,10 @@ impl<'a, W, V> From<(&'a W, &'a mut V, &'a mut ())> for SyntaxSessionService<'a,
     }
 }
 
-impl<S, N, I, F, H, M, V, D, L, A, Y, Reset, Sink> SyntaxSessionServicePort
+impl<S, T, N, I, F, H, M, V, D, L, A, Y, Reset, Sink> SyntaxSessionServicePort
     for SyntaxSessionService<
         '_,
-        WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>,
+        WalkProviderService<WalkPorts<S, T, N, I, F, H, M, V, D, L, A, Y>, Reset>,
         Sink,
     >
 where
@@ -625,8 +633,74 @@ where
     }
 }
 
-impl<S: RustSyntaxOutboundPort, N, I, F, H, M, V, D, L, A, Y, Reset> PolicyServicePort
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, V, D, L, A, Y>, Reset>
+impl<S, T, N, I, F, H, M, V, D, L, A, Y, Reset> SyntaxTreeProviderServicePort
+    for WalkProviderService<WalkPorts<S, T, N, I, F, H, M, V, D, L, A, Y>, Reset>
+where
+    T: SyntaxTreeOutboundPort,
+{
+    type Storage = T::Storage;
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = TreeSessionService<'a, T, C>
+    where
+        Self: 'a;
+
+    fn storage(&self) -> Self::Storage {
+        self.ports.syntax_tree.storage()
+    }
+}
+
+/// Borrowed tree session forwarding directly to `SyntaxTreeOutboundPort`.
+pub(super) struct TreeSessionService<'a, T, C>
+where
+    T: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort + 'a,
+{
+    /// Underlying native tree session.
+    inner: T::Session<'a, C>,
+}
+
+impl<'a, S, T, N, I, F, H, M, V, D, L, A, Y, Reset, C>
+    From<(
+        &'a WalkProviderService<WalkPorts<S, T, N, I, F, H, M, V, D, L, A, Y>, Reset>,
+        &'a mut C,
+        &'a mut T::Storage,
+    )> for TreeSessionService<'a, T, C>
+where
+    T: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort + 'a,
+{
+    fn from(
+        (worker, consumer, storage): (
+            &'a WalkProviderService<WalkPorts<S, T, N, I, F, H, M, V, D, L, A, Y>, Reset>,
+            &'a mut C,
+            &'a mut T::Storage,
+        ),
+    ) -> Self {
+        Self {
+            inner: T::Session::from((&worker.ports.syntax_tree, consumer, storage)),
+        }
+    }
+}
+
+impl<'a, T, C>
+    ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort
+    for TreeSessionService<'a, T, C>
+where
+    T: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort + 'a,
+{
+    fn open_tree(
+        &mut self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        demand: TokenDemand,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        self.inner.open_tree(file, source, demand)
+    }
+}
+
+impl<S: RustSyntaxOutboundPort, T, N, I, F, H, M, V, D, L, A, Y, Reset> PolicyServicePort
+    for WalkProviderService<WalkPorts<S, T, N, I, F, H, M, V, D, L, A, Y>, Reset>
 {
     type Facts = Vec<Directive>;
     fn prepare(

@@ -265,6 +265,7 @@ where
                 crate::domain::buffers::factory::new,
                 move |_, _, _| elements,
                 crate::domain::spelling::factory::new,
+                crate::outbound::syntax_tree::adapters::ra_tree::factory::new,
             ),
         },
     )
