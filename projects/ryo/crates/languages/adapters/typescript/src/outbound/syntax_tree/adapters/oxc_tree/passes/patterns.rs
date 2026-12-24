@@ -1,0 +1,430 @@
+//! Lazy regular-expression carrier detection, shadowed-`RegExp` protection, and pattern parsing.
+
+use super::super::constants::{
+    EMPTY_PATTERN, GLOBAL, GLOBAL_THIS, HEX_ESCAPE, REGEX_DELIMITER, REGEXP_CONSTRUCTOR,
+    UNICODE_ESCAPE, WINDOW,
+};
+use super::super::schemas;
+use super::super::types::{
+    CachedPattern, OxcFactMiss, OxcPatternBody, OxcPatternCarrier, OxcPatternInput, RegExpNodes,
+};
+use super::semantics::{decoded_string, is_unbound_ident, resolve_target};
+use crate::domain::packages::constants::EMPTY;
+use oxc_allocator::Allocator;
+use oxc_ast::AstKind;
+use oxc_ast::ast::{Argument, Expression};
+use oxc_regular_expression::ast::{
+    Character, CharacterClassContents, CharacterKind, LookAroundAssertionKind as Assertion,
+};
+use oxc_regular_expression::visit::{RegExpAstKind, Visit as RegExpVisit};
+use oxc_regular_expression::{ConstructorParser, LiteralParser, Options};
+use oxc_semantic::Semantic;
+use oxc_span::{GetSpan as _, Span};
+use ryo_language::SyntaxProperty;
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    CharacterEscape, PatternClass, PatternReference, PatternSequence, PatternStatus, SyntaxItem,
+    SyntaxItemKey, SyntaxValue,
+};
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
+
+impl<'a> RegExpVisit<'a> for RegExpNodes<'a> {
+    fn enter_node(&mut self, kind: RegExpAstKind<'a>) {
+        self.0.push(kind);
+    }
+}
+
+/// Extract regex literal body/flags without allocations.
+pub(in super::super) fn literal_pattern_input(
+    source: &str,
+    span: Span,
+) -> Result<OxcPatternInput<'_>, OxcFactMiss> {
+    let (body, flags) = span
+        .source_text(source)
+        .strip_prefix(REGEX_DELIMITER)
+        .ok_or(OxcFactMiss::Pattern)?
+        .rsplit_once(REGEX_DELIMITER)
+        .ok_or(OxcFactMiss::Pattern)?;
+    let size = u32::try_from(flags.len()).map_err(|_error| OxcFactMiss::Pattern)?;
+    Ok(OxcPatternInput {
+        body,
+        flags,
+        carrier: OxcPatternCarrier::Literal,
+        body_kind: OxcPatternBody::Static,
+        options: Options {
+            pattern_span_offset: span.start + 1,
+            flags_span_offset: span.end - size,
+        },
+    })
+}
+
+/// Extract `RegExp(...)` constructor carrier while respecting lexical shadowing of both `RegExp`
+/// and global receiver objects (`globalThis`, `global`, `window`).
+pub(in super::super) fn constructor_pattern_input<'a>(
+    semantic: &Semantic<'a>,
+    kind: AstKind<'a>,
+) -> Result<OxcPatternInput<'a>, OxcFactMiss> {
+    let source = semantic.source_text();
+    if let AstKind::RegExpLiteral(lit) = kind {
+        return literal_pattern_input(source, lit.span);
+    }
+    let (callee, args) = if let AstKind::CallExpression(call) = kind {
+        (&call.callee, &call.arguments)
+    } else if let AstKind::NewExpression(call) = kind {
+        (&call.callee, &call.arguments)
+    } else {
+        return Err(OxcFactMiss::Pattern);
+    };
+    let is_global_regexp = if let Expression::Identifier(ident) = callee {
+        ident.name == REGEXP_CONSTRUCTOR && is_unbound_ident(semantic, ident)
+    } else {
+        callee.as_member_expression().is_some_and(|member| {
+            member.static_property_name() == Some(REGEXP_CONSTRUCTOR)
+                && matches!(
+                    member.object(),
+                    Expression::Identifier(ident)
+                        if matches!(ident.name.as_str(), GLOBAL_THIS | GLOBAL | WINDOW)
+                            && is_unbound_ident(semantic, ident)
+                )
+        })
+    };
+    if !is_global_regexp {
+        return Err(OxcFactMiss::Pattern);
+    }
+    let resolve = |arg: &'a Argument<'a>| {
+        let expr = arg
+            .as_expression()
+            .ok_or(OxcFactMiss::Pattern)?
+            .without_parentheses();
+        resolve_target(semantic, AstKind::from_expression(expr)).map(|resolved| resolved.target)
+    };
+    let body = args
+        .first()
+        .and_then(|arg| resolve(arg).ok())
+        .filter(|dest| decoded_string(*dest).is_ok());
+    let flags = match args.get(1) {
+        Some(arg) => Some(resolve(arg)?),
+        None => None,
+    };
+    let body_kind = if body.is_some() || args.is_empty() {
+        OxcPatternBody::Static
+    } else {
+        OxcPatternBody::Dynamic
+    };
+    // Never fabricate a valid status when the pattern body is dynamic and no static flags exist.
+    if body_kind == OxcPatternBody::Dynamic && flags.is_none() {
+        return Err(OxcFactMiss::Pattern);
+    }
+    Ok(OxcPatternInput {
+        body: body.map_or(EMPTY_PATTERN, |dest| dest.span().source_text(source)),
+        flags: match flags {
+            Some(dest) => decoded_string(dest)?,
+            None => EMPTY,
+        },
+        carrier: match flags {
+            Some(dest) => OxcPatternCarrier::WithFlags(dest.span().source_text(source)),
+            None => OxcPatternCarrier::Constructor,
+        },
+        body_kind,
+        options: Options {
+            pattern_span_offset: body.map_or(0, |dest| dest.span().start),
+            flags_span_offset: flags.map_or(0, |dest| dest.span().start),
+        },
+    })
+}
+
+/// Project one requested column from a `CachedPattern`.
+pub(in super::super) fn project_cached_pattern(
+    cached: &CachedPattern,
+    property: SyntaxProperty,
+) -> SyntaxValue {
+    if property == SyntaxProperty::PatternStatus {
+        SyntaxValue::PatternStatus(cached.status)
+    } else if property == SyntaxProperty::PatternFlags {
+        SyntaxValue::Text(cached.flags.clone())
+    } else if property == SyntaxProperty::PatternCharacter {
+        SyntaxValue::Items(cached.characters.clone())
+    } else if property == SyntaxProperty::PatternClass {
+        SyntaxValue::Items(cached.classes.clone())
+    } else if property == SyntaxProperty::PatternReference {
+        SyntaxValue::Items(cached.references.clone())
+    } else if property == SyntaxProperty::PatternSequence {
+        SyntaxValue::Items(cached.sequences.clone())
+    } else if property == SyntaxProperty::PatternIssue {
+        SyntaxValue::Items(cached.issues.clone())
+    } else {
+        SyntaxValue::Absent
+    }
+}
+
+/// Map a regex child span relative to its owning carrier node.
+fn rel_item(owner: Span, span: Span, key: SyntaxItemKey) -> SyntaxItem {
+    let rel = if owner.contains_inclusive(span) {
+        Span::new(span.start - owner.start, span.end - owner.start)
+    } else {
+        Span::new(0, owner.size())
+    };
+    SyntaxItem {
+        span: schemas::byte_span(rel),
+        key,
+    }
+}
+
+/// Parse one regex carrier once and cache all projected pattern columns.
+pub(in super::super) fn parse_pattern(
+    arena: &Allocator,
+    source: &str,
+    owner: Span,
+    input: &OxcPatternInput<'_>,
+) -> CachedPattern {
+    let quoted = match input.carrier {
+        OxcPatternCarrier::WithFlags(raw) => Some(raw),
+        OxcPatternCarrier::Literal | OxcPatternCarrier::Constructor => None,
+    };
+    let parsed = match input.carrier {
+        OxcPatternCarrier::Literal => {
+            LiteralParser::new(arena, input.body, Some(input.flags), input.options).parse()
+        }
+        OxcPatternCarrier::Constructor | OxcPatternCarrier::WithFlags(_) => {
+            ConstructorParser::new(arena, input.body, quoted, input.options).parse()
+        }
+    };
+    let mut leaves = Vec::new();
+    let mut issues = Vec::new();
+    let status = match &parsed {
+        Ok(pattern) => {
+            let mut collector = RegExpNodes::default();
+            collector.visit_pattern(pattern);
+            leaves = collector.0;
+            PatternStatus::Valid
+        }
+        Err(error) => {
+            let mut status_out = PatternStatus::Malformed;
+            if let Some(label) = error.labels.as_slice().first() {
+                let start = label.offset();
+                if quoted.is_some_and(|raw| {
+                    start >= input.options.flags_span_offset
+                        && usize::try_from(start - input.options.flags_span_offset)
+                            .is_ok_and(|offset| offset < raw.len())
+                }) {
+                    status_out = PatternStatus::MalformedFlags;
+                }
+                issues.push(rel_item(
+                    owner,
+                    Span::new(
+                        start,
+                        if status_out == PatternStatus::MalformedFlags {
+                            start
+                        } else {
+                            start + label.len()
+                        },
+                    ),
+                    SyntaxItemKey::PatternIssue(status_out),
+                ));
+            }
+            status_out
+        }
+    };
+    let (characters, classes, references, sequences) = if input.body_kind == OxcPatternBody::Dynamic
+    {
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+    } else {
+        collect_pattern_items(source, owner, &leaves)
+    };
+    CachedPattern {
+        status,
+        flags: input.flags.to_owned(),
+        characters: characters.into_boxed_slice(),
+        classes: classes.into_boxed_slice(),
+        references: references.into_boxed_slice(),
+        sequences: sequences.into_boxed_slice(),
+        issues: issues.into_boxed_slice(),
+    }
+}
+
+/// Collect regex character, class, backreference, and sequence items from parsed nodes.
+fn collect_pattern_items(
+    source: &str,
+    owner: Span,
+    nodes: &[RegExpAstKind<'_>],
+) -> (
+    Vec<SyntaxItem>,
+    Vec<SyntaxItem>,
+    Vec<SyntaxItem>,
+    Vec<SyntaxItem>,
+) {
+    let mut chars = Vec::new();
+    let mut classes = Vec::new();
+    let mut refs = Vec::new();
+    let mut seqs = Vec::new();
+    let mut groups: Vec<(u32, Option<&str>, Span)> = Vec::new();
+    let mut next_group = 0_u32;
+    for node in nodes {
+        if let RegExpAstKind::CapturingGroup(group) = node {
+            next_group += 1;
+            groups.push((next_group, group.name.as_deref(), group.span));
+        }
+    }
+    for node in nodes {
+        if let RegExpAstKind::Character(ch) = node {
+            chars.push(rel_item(owner, ch.span, char_key(ch, source)));
+        } else if let RegExpAstKind::CharacterClass(cls) = node {
+            let class_kind = if cls.negative {
+                PatternClass::Negated
+            } else if cls.body.is_empty() {
+                PatternClass::Empty
+            } else {
+                PatternClass::Populated
+            };
+            classes.push(rel_item(
+                owner,
+                cls.span,
+                SyntaxItemKey::PatternClass(class_kind),
+            ));
+            collect_sequences(&cls.body, owner, &mut seqs);
+        } else if let RegExpAstKind::IndexedReference(ref_node) = node {
+            let target = groups
+                .iter()
+                .find(|(idx, _, _)| *idx == ref_node.index)
+                .map(|(_, _, span)| *span);
+            if let Some(group_span) = target {
+                refs.push(rel_item(
+                    owner,
+                    ref_node.span,
+                    SyntaxItemKey::PatternReference(ref_relation(nodes, group_span, ref_node.span)),
+                ));
+            }
+        } else if let RegExpAstKind::NamedReference(ref_node) = node {
+            for (_, name, group_span) in &groups {
+                if *name == Some(ref_node.name.as_str()) {
+                    refs.push(rel_item(
+                        owner,
+                        ref_node.span,
+                        SyntaxItemKey::PatternReference(ref_relation(
+                            nodes,
+                            *group_span,
+                            ref_node.span,
+                        )),
+                    ));
+                }
+            }
+        } else {
+            // Other regex AST nodes do not emit character/class/reference items.
+        }
+    }
+    (chars, classes, refs, seqs)
+}
+
+/// Classify a parsed regex character escape form.
+fn char_key(character: &Character, source: &str) -> SyntaxItemKey {
+    let raw = character.span.source_text(source);
+    let escape = match character.kind {
+        CharacterKind::HexadecimalEscape => CharacterEscape::Hex,
+        CharacterKind::UnicodeEscape => CharacterEscape::Unicode,
+        CharacterKind::Null => CharacterEscape::Octal(1),
+        CharacterKind::Octal1 | CharacterKind::Octal2 | CharacterKind::Octal3 => {
+            CharacterEscape::Octal(raw.chars().rev().take_while(|ch| ch.is_digit(8)).count())
+        }
+        CharacterKind::ControlLetter | CharacterKind::SingleEscape => CharacterEscape::Control,
+        CharacterKind::Identifier | CharacterKind::Symbol => {
+            if raw.starts_with(HEX_ESCAPE) {
+                CharacterEscape::Hex
+            } else if raw.starts_with(UNICODE_ESCAPE) {
+                CharacterEscape::Unicode
+            } else {
+                CharacterEscape::Literal
+            }
+        }
+    };
+    SyntaxItemKey::PatternCharacter {
+        code_point: character.value,
+        escape,
+    }
+}
+
+/// Classify contiguous multi-codepoint sequences inside a regex character class.
+fn collect_sequences(body: &[CharacterClassContents<'_>], owner: Span, out: &mut Vec<SyntaxItem>) {
+    let is_mark = |ch: &Character| {
+        char::from_u32(ch.value)
+            .is_some_and(|ch_val| ch_val.general_category_group() == GeneralCategoryGroup::Mark)
+    };
+    let mut prev: Option<&Character> = None;
+    let mut prefix: Option<u32> = None;
+    for part in body {
+        let CharacterClassContents::Character(next) = part else {
+            prev = None;
+            prefix = None;
+            continue;
+        };
+        if let Some(left) = prev {
+            let cat = match (left.value, next.value) {
+                (0xd800..=0xdbff, 0xdc00..=0xdfff) => Some(PatternSequence::SurrogatePair),
+                (0x1f1e6..=0x1f1ff, 0x1f1e6..=0x1f1ff) => Some(PatternSequence::RegionalIndicator),
+                (_, 0x1f3fb..=0x1f3ff) => Some(PatternSequence::EmojiModifier),
+                _ if !is_mark(left) && is_mark(next) => Some(PatternSequence::CombiningMark),
+                _ => None,
+            };
+            if let Some(seq) = cat {
+                out.push(rel_item(
+                    owner,
+                    Span::new(left.span.start, next.span.end),
+                    SyntaxItemKey::PatternSequence(seq),
+                ));
+            }
+            if left.value == 0x200d
+                && let Some(start) = prefix
+            {
+                out.push(rel_item(
+                    owner,
+                    Span::new(start, next.span.end),
+                    SyntaxItemKey::PatternSequence(PatternSequence::JoinedCluster),
+                ));
+            }
+            prefix = Some(left.span.start);
+        }
+        prev = Some(next);
+    }
+}
+
+/// Determine backreference relation (nested, disjunctive, negated, backward, forward, preceding).
+fn ref_relation(nodes: &[RegExpAstKind<'_>], group: Span, reference: Span) -> PatternReference {
+    if group.contains_inclusive(reference) {
+        return PatternReference::Nested;
+    }
+    let mut reverse = false;
+    for node in nodes {
+        if let RegExpAstKind::Disjunction(disj) = node
+            && disj.body.len() > 1
+            && disj.span.contains_inclusive(reference)
+            && disj.span.contains_inclusive(group)
+            && !disj.body.iter().any(|alt| {
+                alt.span.contains_inclusive(group) && alt.span.contains_inclusive(reference)
+            })
+        {
+            return PatternReference::Disjunctive;
+        }
+        if let RegExpAstKind::LookAroundAssertion(assertion) = node
+            && assertion.span.contains_inclusive(group)
+        {
+            if assertion.span.contains_inclusive(reference) {
+                reverse = matches!(
+                    assertion.kind,
+                    Assertion::Lookbehind | Assertion::NegativeLookbehind
+                );
+            } else if matches!(
+                assertion.kind,
+                Assertion::NegativeLookbehind | Assertion::NegativeLookahead
+            ) {
+                return PatternReference::Negated;
+            } else {
+                // Positive lookaround outside reference does not negate the capture.
+            }
+        }
+    }
+    if reverse && group.end <= reference.start {
+        PatternReference::Backward
+    } else if !reverse && reference.end <= group.start {
+        PatternReference::Forward
+    } else {
+        PatternReference::Preceding
+    }
+}

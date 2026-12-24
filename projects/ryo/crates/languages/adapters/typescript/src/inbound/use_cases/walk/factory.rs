@@ -12,6 +12,7 @@ use crate::inbound::use_cases::walk::readers::fills::interface::ReaderVocabulary
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::types::ParserRoles;
 use crate::types::WalkNotes;
 use ryo_language::Instruments;
@@ -25,11 +26,13 @@ use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
 /// Construct the worker with its caller's ports and bound readers.
 pub(crate) fn new<
     S,
+    Tr,
     L,
     K,
     R,
@@ -49,6 +52,7 @@ pub(crate) fn new<
     Vocabulary,
     Terms,
     ParserFactory,
+    TreeFactory,
     LanguageFactory,
     VocabularyFactory,
     FillsFactory,
@@ -82,10 +86,12 @@ pub(crate) fn new<
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch = Q::Storage<S::Projection>>
 + EmbeddedReadersServicePort
 + SyntaxStreamServicePort
++ SyntaxTreeProviderServicePort
 + PolicyServicePort
 where
     Constructors: Into<(
         ParserFactory,
+        TreeFactory,
         LanguageFactory,
         VocabularyFactory,
         FillsFactory,
@@ -104,6 +110,7 @@ where
     )>,
     Decoder: Decoded + Clone + Send + Sync + 'static,
     ParserFactory: FnOnce(I, Decoder, ParserRoles<Numbered, Holding>, Source, Lookup) -> S,
+    TreeFactory: FnOnce(I, Decoder) -> Tr,
     LanguageFactory: FnOnce(I) -> L,
     VocabularyFactory: FnOnce(I, Cells, Lookup, Fields, fn(&Fields) -> FieldNames) -> K,
     FillsFactory: FnOnce(I, Items) -> R,
@@ -133,6 +140,7 @@ where
     Keys: Clone,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
+    Tr: SyntaxTreeOutboundPort,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
@@ -145,6 +153,7 @@ where
 {
     let (
         parser,
+        tree,
         language,
         vocabulary,
         fills,
@@ -210,11 +219,12 @@ where
         views,
         syntax: parser(
             kit(),
-            decoded,
+            decoded.clone(),
             ParserRoles { numbered, holding },
             source,
             lookup,
         ),
+        tree: tree(kit(), decoded),
         vue: vue(kit()),
         svelte: svelte(kit()),
         notes: WalkNotes {

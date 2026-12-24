@@ -9,6 +9,7 @@ use crate::outbound::notes::fixtures::fake::NotesFake;
 use crate::outbound::syntax::fixtures::fake::SyntaxFake;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
+use crate::outbound::syntax_tree::fixtures::fake::SyntaxTreeFake;
 use ryo_language::Instruments;
 use ryo_language::MeasurementCount;
 use ryo_language::OutcomeName;
@@ -118,6 +119,7 @@ where
             },
             constructors: (
                 move |_, _, _, _, _| syntax,
+                |_, _| SyntaxTreeFake,
                 crate::domain::language::factory::new,
                 crate::domain::syntax::factory::new,
                 crate::inbound::use_cases::walk::readers::fills::factory::new,

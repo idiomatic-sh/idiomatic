@@ -27,6 +27,7 @@ use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::HostMarkup;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::types::{TypescriptPoint, WalkNotes};
 use ryo_language::author::types::{ByteSlice, Bytes, SourcePath, SyntaxCompleteness};
 use ryo_language::connection::concepts::fillers::interface::{
@@ -55,7 +56,11 @@ use ryo_language::walk::concepts::syntax_stream::interface::SyntaxStreamServiceP
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Disposition, FileFacts, ScopedAnnotation, SuppressionRequest, SyntaxValue,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
 use ryo_language::walk::concepts::syntax_visit::interface::SyntaxVisitServicePort;
+use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::{
     WalkProviderServicePort, WalkServicePort as WalkUseCase,
 };
@@ -101,7 +106,7 @@ fn script_bytes<'a>(
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(super) struct WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>
+pub(super) struct WalkPorts<S, Tr, E, H, N, I, L, F, R, K, T, M, Q>
 where
     I: Instruments,
 {
@@ -117,6 +122,8 @@ where
     pub(crate) views: T,
     /// The parser that reads TypeScript text into the tree.
     pub(crate) syntax: S,
+    /// Zero-shadow-tree syntax-tree provider adapter.
+    pub(crate) tree: Tr,
     /// Reads embedded scripts from Vue components.
     pub(crate) vue: E,
     /// Reads embedded scripts from Svelte components.
@@ -145,12 +152,13 @@ impl<P> WalkProviderService<P> {
 }
 
 /// Keep host dispatch on the worker that owns both format adapters.
-impl<S, E, H, N, I, L, F, R, K, T, M, Q> EmbeddedReadersServicePort
-    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
+impl<S, Tr, E, H, N, I, L, F, R, K, T, M, Q> EmbeddedReadersServicePort
+    for WalkProviderService<WalkPorts<S, Tr, E, H, N, I, L, F, R, K, T, M, Q>>
 where
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     S: Send + Sync + 'static,
+    Tr: Send + Sync + 'static,
     N: Send + Sync + 'static,
     I: Instruments,
     L: Send + Sync + 'static,
@@ -192,11 +200,12 @@ where
 }
 
 /// Walk provider for TypeScript.
-impl<S, E, H, N, I, L, F, R, K, T, M, Q> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
+impl<S, Tr, E, H, N, I, L, F, R, K, T, M, Q> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, Tr, E, H, N, I, L, F, R, K, T, M, Q>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
+    Tr: Send + Sync + 'static,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
@@ -392,17 +401,18 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, E, H, N, I, L, F, R, K, T, M, Q, V, Tree> WalkUseCase
+impl<S, Tr, E, H, N, I, L, F, R, K, T, M, Q, V, Tree> WalkUseCase
     for WalkUseCaseImpl<
         '_,
         Tree,
-        WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>,
+        WalkProviderService<WalkPorts<S, Tr, E, H, N, I, L, F, R, K, T, M, Q>>,
         V,
     >
 where
     Tree: TreeRead,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
+    Tr: Send + Sync + 'static,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
@@ -413,7 +423,9 @@ where
     N: NotesOutboundPort + 'static,
     F: FactNotesServicePort,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>>,
+    V: ParsedVisitServicePort<
+        WalkProviderService<WalkPorts<S, Tr, E, H, N, I, L, F, R, K, T, M, Q>>,
+    >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -511,10 +523,11 @@ impl From<FileView> for FillDemand {
     }
 }
 
-impl<S, E, H, N, I, L, F, R, K, T, M, Q>
-    WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
+impl<S, Tr, E, H, N, I, L, F, R, K, T, M, Q>
+    WalkProviderService<WalkPorts<S, Tr, E, H, N, I, L, F, R, K, T, M, Q>>
 where
     S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
+    Tr: Send + Sync + 'static,
     R: FillsServicePort<I>,
     N: NotesOutboundPort + 'static,
     F: FactNotesServicePort,
@@ -600,11 +613,12 @@ macro_rules! absent {
     };
 }
 
-impl<S, E, H, N, I, L, F, R, K, T, M, Q> FillersServicePort
-    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
+impl<S, Tr, E, H, N, I, L, F, R, K, T, M, Q> FillersServicePort
+    for WalkProviderService<WalkPorts<S, Tr, E, H, N, I, L, F, R, K, T, M, Q>>
 where
     L: Send + Sync + 'static,
     S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
+    Tr: Send + Sync + 'static,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
@@ -680,8 +694,9 @@ where
     }
 }
 
-impl<S: SyntaxOutboundPort, E, H, N, I: Instruments, L, F, R, K: SyntaxServicePort, T, M, Q>
-    SyntaxStreamServicePort for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
+impl<S: SyntaxOutboundPort, Tr, E, H, N, I: Instruments, L, F, R, K: SyntaxServicePort, T, M, Q>
+    SyntaxStreamServicePort
+    for WalkProviderService<WalkPorts<S, Tr, E, H, N, I, L, F, R, K, T, M, Q>>
 {
     type Storage = S::Projection;
     type Session<'a, V: SyntaxVisitServicePort + 'a>
@@ -736,10 +751,10 @@ impl<'a, W: SyntaxStreamServicePort, V> From<(&'a W, &'a mut V, &'a mut W::Stora
         }
     }
 }
-impl<S, E, H, N, I, L, F, R, K, T, M, Q, V> SyntaxSessionServicePort
+impl<S, Tr, E, H, N, I, L, F, R, K, T, M, Q, V> SyntaxSessionServicePort
     for SyntaxSessionService<
         '_,
-        WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>,
+        WalkProviderService<WalkPorts<S, Tr, E, H, N, I, L, F, R, K, T, M, Q>>,
         V,
     >
 where
@@ -758,6 +773,89 @@ where
         let syntax = &self.worker.ports.syntax;
         S::Native::from((syntax, &mut *self.sink, &mut *self.storage))
             .visit(file, source, demand, facts)
+    }
+}
+
+/// Borrows the worker and consumer to lend a live zero-shadow syntax tree.
+pub(super) struct TreeSessionService<'a, W: SyntaxTreeProviderServicePort, C> {
+    /// Reusable tree storage.
+    storage: &'a mut W::Storage,
+    /// Grammar worker.
+    worker: &'a W,
+    /// Engine tree consumer.
+    consumer: &'a mut C,
+}
+impl<'a, W: SyntaxTreeProviderServicePort, C> From<(&'a W, &'a mut C, &'a mut W::Storage)>
+    for TreeSessionService<'a, W, C>
+{
+    fn from((worker, consumer, storage): (&'a W, &'a mut C, &'a mut W::Storage)) -> Self {
+        Self {
+            storage,
+            worker,
+            consumer,
+        }
+    }
+}
+impl<S, Tr, E, H, N, I, L, F, R, K, T, M, Q> SyntaxTreeProviderServicePort
+    for WalkProviderService<WalkPorts<S, Tr, E, H, N, I, L, F, R, K, T, M, Q>>
+where
+    Tr: SyntaxTreeOutboundPort,
+    I: Instruments,
+    S: Send + Sync + 'static,
+    E: Send + Sync + 'static,
+    H: Send + Sync + 'static,
+    N: Send + Sync + 'static,
+    L: Send + Sync + 'static,
+    F: Send + Sync + 'static,
+    R: Send + Sync + 'static,
+    K: Send + Sync + 'static,
+    T: Send + Sync + 'static,
+    M: Send + Sync + 'static,
+    Q: Send + Sync + 'static,
+{
+    type Storage = Tr::Storage;
+    fn storage(&self) -> Self::Storage {
+        self.ports.tree.storage()
+    }
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = TreeSessionService<'a, Self, C>
+    where
+        Self: 'a;
+}
+impl<S, Tr, E, H, N, I, L, F, R, K, T, M, Q, C> SyntaxTreeSessionServicePort
+    for TreeSessionService<
+        '_,
+        WalkProviderService<WalkPorts<S, Tr, E, H, N, I, L, F, R, K, T, M, Q>>,
+        C,
+    >
+where
+    Tr: SyntaxTreeOutboundPort,
+    I: Instruments,
+    S: Send + Sync + 'static,
+    E: Send + Sync + 'static,
+    H: Send + Sync + 'static,
+    N: Send + Sync + 'static,
+    L: Send + Sync + 'static,
+    F: Send + Sync + 'static,
+    R: Send + Sync + 'static,
+    K: Send + Sync + 'static,
+    T: Send + Sync + 'static,
+    M: Send + Sync + 'static,
+    Q: Send + Sync + 'static,
+    C: TreeConsumerServicePort,
+{
+    fn open_tree(
+        &mut self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        demand: TokenDemand,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        Tr::Session::from((
+            &self.worker.ports.tree,
+            &mut *self.consumer,
+            &mut *self.storage,
+        ))
+        .open_tree(file, source, demand)
     }
 }
 

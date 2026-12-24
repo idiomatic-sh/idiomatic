@@ -213,6 +213,7 @@ pub(crate) fn selected_walk() -> impl WalkProviderServicePort<Instruments = Quie
             },
             constructors: (
                 crate::outbound::syntax::adapters::oxc_parser::factory::new,
+                crate::outbound::syntax_tree::adapters::oxc_tree::factory::new,
                 |_| SelectedFile,
                 crate::domain::syntax::factory::new,
                 crate::inbound::use_cases::walk::readers::fills::factory::new,
