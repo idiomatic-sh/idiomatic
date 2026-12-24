@@ -8,6 +8,8 @@ mod completeness;
 mod cross_file;
 #[path = "demand/contracts_suite.rs"]
 mod demand;
+#[path = "direct_walk/contracts_suite.rs"]
+mod direct_walk;
 #[path = "file_lend/contracts_suite.rs"]
 mod file_lend;
 #[path = "file_visit/contracts_suite.rs"]

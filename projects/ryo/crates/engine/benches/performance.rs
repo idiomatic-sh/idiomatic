@@ -25,6 +25,7 @@ use std::io::{BufRead, Error, ErrorKind, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use suites::anchor_match::AnchorMatchReplay;
+use suites::direct_walk::DirectWalkReplay;
 use suites::pack_compile::PackCompileReplay;
 use suites::scan::ScanReplay;
 use suites::screen::ScreenReplay;
@@ -94,6 +95,8 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<PackCompileReplay<true>>(&structural_case)?;
     suite.run::<AnchorMatchReplay<false>>(&structural_case)?;
     suite.run::<AnchorMatchReplay<true>>(&structural_case)?;
+    suite.run::<DirectWalkReplay<false>>(&structural_case)?;
+    suite.run::<DirectWalkReplay<true>>(&structural_case)?;
     suite.run::<SharedFlowReplay<false, false>>(&structural_case)?;
     suite.run::<ReachabilityReplay>(&structural_case)?;
     let comments = Capture::manifest(
@@ -393,3 +396,7 @@ fn main() -> IoResult<()> {
 /// Structural execution dependencies.
 #[path = "../tests/support/structural/factory.rs"]
 mod structural;
+
+/// Deterministic tree fixtures for `direct_walk`.
+#[path = "../tests/support/direct_walk/factory.rs"]
+mod direct_walk_fixture;

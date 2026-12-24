@@ -8,6 +8,8 @@ pub(crate) mod completeness;
 pub(crate) mod cross_file;
 /// Per-file demand resolution replay.
 pub(crate) mod demand;
+/// Production-only direct tree walk replay.
+pub(crate) mod direct_walk;
 /// Per-file lending worker opening replay.
 pub(crate) mod file_lend;
 /// Per-file read and parse visit replay.

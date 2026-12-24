@@ -1,0 +1,42 @@
+//! Pure read-only language facts for one parsed file.
+
+use super::schema::{NodeFacts, SyntaxToken};
+use crate::SyntaxProperty;
+use crate::connection::errors::WalkError;
+use crate::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
+
+/// Read-only view of a native syntax tree.
+///
+/// Adapters expose pure native language facts only: zero traversal loops,
+/// zero ancestor stacks, zero pruning policy, and zero telemetry orchestration.
+pub trait SyntaxTreeServicePort {
+    /// Opaque zero-copy handle into the live native syntax tree.
+    type Node: Copy + Eq;
+
+    /// Outermost grammar production of this file.
+    fn root(&self) -> Self::Node;
+
+    /// Structural kind, incoming role, operator tag, and source span of `node`.
+    fn node(&self, node: Self::Node) -> NodeFacts;
+
+    /// Append direct child productions of `node` in grammar order into `out`.
+    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>);
+
+    /// Lexical tokens and trivia inside `node`'s byte span, materialized lazily.
+    fn tokens(&self, node: Self::Node) -> &[SyntaxToken];
+
+    /// Resolve a language fact for `node` lazily on demand.
+    ///
+    /// # Errors
+    /// Reports analysis failure or an unavailable language capability.
+    fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError>;
+
+    /// Raw source comments in byte order, materialized lazily.
+    fn comments(&self) -> &[RawComment];
+
+    /// Control-flow graph for this file, materialized lazily.
+    ///
+    /// # Errors
+    /// Reports graph construction failure or an unavailable language capability.
+    fn flow_graph(&self) -> Result<&FileFlow, WalkError>;
+}

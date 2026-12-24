@@ -9,6 +9,7 @@ pub mod completeness;
 /// repeat memoization, rule budgets, and shard spreading.
 pub mod cross_file;
 pub mod demand;
+pub mod direct_walk;
 pub mod factory;
 pub mod file_lend;
 pub mod file_visit;

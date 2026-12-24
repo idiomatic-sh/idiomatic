@@ -1,0 +1,166 @@
+//! Unit tests for `FileWalkerService`.
+
+use super::factory;
+use super::interface::FileWalkerServicePort;
+use crate::direct_walk::concepts::walk_visitor::interface::{
+    NodeVisitorServicePort, WalkVisitorServicePort,
+};
+use crate::direct_walk::schema::{AncestorFrame, FileSelection, PreorderId, WalkAction};
+use instrumentation::Off;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag, SyntaxToken};
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort as _,
+};
+use ryo_language::{ByteSpan, Count, FieldCode, KindBits, NameText, SyntaxProperty, TokenDemand};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+struct MiniTree {
+    children_calls: Rc<Cell<usize>>,
+    flow: FileFlow,
+}
+
+impl SyntaxTreeServicePort for MiniTree {
+    type Node = usize;
+    fn root(&self) -> Self::Node {
+        0
+    }
+    fn node(&self, node: Self::Node) -> NodeFacts {
+        NodeFacts {
+            kind: KindBits(u16::try_from(node + 1).expect("kind")),
+            field: FieldCode(0),
+            tag: OperatorTag::Absent,
+            span: ByteSpan {
+                start: 0_u32.into(),
+                end: 1_u32.into(),
+            },
+        }
+    }
+    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
+        self.children_calls.set(self.children_calls.get() + 1);
+        match node {
+            0 => out.extend_from_slice(&[1, 2]),
+            1 => out.extend_from_slice(&[3, 4]),
+            _ => {}
+        }
+    }
+    fn tokens(&self, _node: Self::Node) -> &[SyntaxToken] {
+        &[]
+    }
+    fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+        Err(WalkError::Library)
+    }
+    fn comments(&self) -> &[RawComment] {
+        &[]
+    }
+    fn flow_graph(&self) -> Result<&FileFlow, WalkError> {
+        Ok(&self.flow)
+    }
+}
+
+type TraceRow = (u16, u64, Vec<u16>, Vec<u16>, usize);
+
+struct SkipOneVisitor {
+    skip_kind: KindBits,
+    trace: Rc<RefCell<Vec<TraceRow>>>,
+}
+struct SkipOneSession<'a, T>(&'a mut SkipOneVisitor, &'a T);
+
+impl<'a, T> From<(&'a mut SkipOneVisitor, &'a T)> for SkipOneSession<'a, T> {
+    fn from((visitor, tree): (&'a mut SkipOneVisitor, &'a T)) -> Self {
+        Self(visitor, tree)
+    }
+}
+
+impl WalkVisitorServicePort for SkipOneVisitor {
+    fn enter_directory(&mut self, _directory: NameText<'_>) -> Result<WalkAction, WalkError> {
+        Ok(WalkAction::Descend)
+    }
+    fn enter_file(&mut self, _file: NameText<'_>) -> Result<FileSelection, WalkError> {
+        Ok(FileSelection::Parse(TokenDemand::NodesOnly))
+    }
+    type Session<'a, T: SyntaxTreeServicePort + 'a>
+        = SkipOneSession<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for SkipOneSession<'_, T> {
+    fn visit(
+        &mut self,
+        _node: T::Node,
+        facts: NodeFacts,
+        ancestors: &[AncestorFrame<T::Node>],
+        siblings: &[T::Node],
+        sibling_index: Count,
+        preorder_id: PreorderId,
+    ) -> Result<WalkAction, WalkError> {
+        let sibling_kinds = siblings
+            .iter()
+            .map(|&sibling| self.1.node(sibling).kind.0)
+            .collect();
+        self.0.trace.borrow_mut().push((
+            facts.kind.0,
+            preorder_id.0,
+            ancestors.iter().map(|frame| frame.facts.kind.0).collect(),
+            sibling_kinds,
+            sibling_index.0,
+        ));
+        if facts.kind == self.0.skip_kind {
+            Ok(WalkAction::SkipSubtree)
+        } else {
+            Ok(WalkAction::Descend)
+        }
+    }
+}
+
+fn check(mut subject: impl FileWalkerServicePort, tree: &MiniTree) {
+    assert_eq!(
+        subject.select_directory("src".into()),
+        Ok(WalkAction::Descend)
+    );
+    assert_eq!(
+        subject.select_file("sample.rs".into()),
+        Ok(FileSelection::Parse(TokenDemand::NodesOnly))
+    );
+    assert_eq!(drive(&mut subject, tree), Ok(()));
+}
+
+fn drive<W, T>(walker: &mut W, tree: &T) -> Result<(), WalkError>
+where
+    W: TreeConsumerServicePort,
+    T: SyntaxTreeServicePort,
+{
+    W::Walk::from((walker, tree)).run()
+}
+
+#[test]
+fn skip_subtree_never_requests_skipped_children_and_preserves_siblings() {
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let children_calls = Rc::new(Cell::new(0));
+    let subject = factory::new(
+        SkipOneVisitor {
+            skip_kind: KindBits(2),
+            trace: Rc::clone(&trace),
+        },
+        Off,
+    );
+    let tree = MiniTree {
+        children_calls: Rc::clone(&children_calls),
+        flow: FileFlow::default(),
+    };
+    check(subject, &tree);
+    assert_eq!(
+        *trace.borrow(),
+        vec![
+            (1, 0, vec![], vec![1], 0),
+            (2, 1, vec![1], vec![2, 3], 0),
+            (3, 2, vec![1], vec![2, 3], 1),
+        ]
+    );
+    // Called only on node 0 (kind 1) and node 2 (kind 3), NEVER on skipped node 1 (kind 2).
+    assert_eq!(children_calls.get(), 2);
+}

@@ -16,6 +16,11 @@ roles = ["expected"]
 sha256 = "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce"
 
 [[files]]
+path = "direct_walk_expected.txt"
+roles = ["expected"]
+sha256 = "e0654701dd0deb813270d4414d0a90d652d20d6e1441338ff02a57c4d8f2ff69"
+
+[[files]]
 path = "source.txt"
 roles = ["input"]
 sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -26,6 +31,8 @@ sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 "engine.pack_compile" = "src/pack_compile/service.rs"
 "engine.anchor_match" = "src/anchor_match/service.rs"
 "engine.transitions" = "src/anchor_match/concepts/transitions/service.rs"
+"engine.direct_walk" = "src/direct_walk/service.rs"
+"engine.file_walker" = "src/direct_walk/concepts/file_walker/service.rs"
 "engine.shared_flow" = "src/shared_flow/service.rs"
 
 [entry_clocks]
@@ -37,6 +44,8 @@ sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 "engine.pack_compile" = 1
 "engine.anchor_match" = 1
 "engine.transitions" = 1
+"engine.direct_walk" = 1
+"engine.file_walker" = 1
 "engine.shared_flow" = 1
 
 [expected_outputs]
@@ -45,6 +54,8 @@ sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 "engine.pack_compile" = ["projection"]
 "engine.anchor_match" = ["projection"]
 "engine.transitions" = ["projection"]
+"engine.direct_walk" = ["projection"]
+"engine.file_walker" = ["projection"]
 "engine.shared_flow" = ["projection"]
 
 [[points]]
@@ -88,3 +99,15 @@ operation = "engine.flow_reachability"
 point = "ryo_engine::shared_flow::concepts::flow_reachability::service"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "engine.direct_walk"
+point = "ryo_engine::direct_walk::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.file_walker"
+point = "ryo_engine::direct_walk::concepts::file_walker::service"
+calls = 1
+counts = { nodes_visited = 3, subtrees_skipped = 1 }

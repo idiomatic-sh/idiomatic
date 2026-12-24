@@ -43,3 +43,11 @@ mod walk_fixture;
 /// Structural execution dependencies.
 #[path = "support/structural/factory.rs"]
 mod structural;
+
+/// Deterministic tree fixtures for `direct_walk`.
+#[path = "support/direct_walk/factory.rs"]
+mod direct_walk_fixture;
+
+/// Alternate provider and visitor doubles for `direct_walk` DI swap tests.
+#[path = "support/direct_walk/fake.rs"]
+mod direct_walk_swap;

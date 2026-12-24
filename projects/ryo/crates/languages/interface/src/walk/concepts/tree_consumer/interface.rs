@@ -1,0 +1,24 @@
+//! Scoped traversal consumer bound to one borrowed native syntax tree.
+
+use crate::connection::errors::WalkError;
+use crate::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+
+/// Engine consumer invoked once per parsed file inside the parser's storage scope.
+pub trait TreeConsumerServicePort: Sized {
+    /// Emit unreported per-file telemetry if a file skips or fails before walking.
+    fn finish_unreported(&mut self);
+
+    /// Single-file walk session bound to this consumer and one live native tree view.
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>: TreeWalkServicePort + From<(&'a mut Self, &'a T)>
+    where
+        Self: 'a;
+}
+
+/// Bound single-file walk operating over the already-bound native syntax tree.
+pub trait TreeWalkServicePort {
+    /// Execute the walk over the already-bound native syntax tree.
+    ///
+    /// # Errors
+    /// Propagates rejection or failure during traversal or evaluation.
+    fn run(&mut self) -> Result<(), WalkError>;
+}
