@@ -418,6 +418,10 @@ pub struct EquiJoin {
     pub property: EquiJoinProperty,
 }
 
+/// Compiled disjunctive `where` group: satisfied when any branch holds completely.
+#[derive(Clone, Debug)]
+pub struct CompiledOrGroup(pub Box<[Box<[CompiledCondition]>]>);
+
 /// One compiled `MatchClause` belonging to a `MatchPlan`.
 #[derive(Clone, Debug)]
 pub struct CompiledClause {
@@ -431,6 +435,8 @@ pub struct CompiledClause {
     pub file_guards: Box<[CompiledCondition]>,
     /// Remaining conditions evaluated ONLY on surviving candidates.
     pub conditions: Box<[CompiledCondition]>,
+    /// Disjunctive `where` groups evaluated on surviving candidates.
+    pub or_groups: Box<[CompiledOrGroup]>,
     /// Equi-join conditions (`a.prop == b.prop`) used by `evaluator` to join factored root hits.
     pub equi_joins: Box<[EquiJoin]>,
     /// Suppression policy for surviving candidates.

@@ -5,8 +5,8 @@ use super::types::{
     CaptureName, ElementClass, InstructionSelector, MatchRule, NodeProperty, OccurrenceTest,
     PathQuery, PatternAxis, PatternDefinition, PatternEdge, PatternEdgeKey, PatternError,
     PatternHead, PatternLibrary, PatternPath, Quantifier, StepDefinition, SuppressionCall,
-    WitnessSelection, WrapperStep, WrittenClause, WrittenComparison, WrittenExtent, WrittenPattern,
-    WrittenSuppression, WrittenValue,
+    WitnessSelection, WrapperStep, WrittenClause, WrittenComparison, WrittenExtent,
+    WrittenOrBranches, WrittenPattern, WrittenSuppression, WrittenValue,
 };
 use crate::query_tokens::interface::QueryTokensServicePort;
 use crate::query_tokens::schema::QueryCursor;
@@ -114,8 +114,9 @@ where
     /// A nested shape, optionally prefixed by a capture and element class.
     fn read_tree(&self, cursor: &mut QueryCursor<'_>) -> Result<WrittenPattern, ByteOffset> {
         let mut conditions = Vec::new();
-        let tree = self.read_shape(cursor, &mut conditions)?;
-        if conditions.is_empty() {
+        let mut or_groups = Vec::new();
+        let tree = self.read_shape(cursor, &mut conditions, &mut or_groups)?;
+        if conditions.is_empty() && or_groups.is_empty() {
             Ok(tree)
         } else {
             Err(cursor.position)
@@ -127,6 +128,7 @@ where
         &self,
         cursor: &mut QueryCursor<'_>,
         conditions: &mut Vec<WrittenComparison>,
+        or_groups: &mut Vec<WrittenOrBranches>,
     ) -> Result<WrittenPattern, ByteOffset> {
         let saved = *cursor;
         let bind = if let Ok(name) = self.read_name(cursor)
@@ -147,7 +149,16 @@ where
         };
         let mut kinds = Vec::new();
         let head = if read_mark(cursor, Punctuation('@')).is_ok() {
-            PatternHead::Reference(self.read_name(cursor)?)
+            let mut refs = vec![self.read_name(cursor)?];
+            while read_mark(cursor, Punctuation('|')).is_ok() {
+                read_mark(cursor, Punctuation('@'))?;
+                refs.push(self.read_name(cursor)?);
+            }
+            if refs.len() == 1 {
+                PatternHead::Reference(refs.remove(0))
+            } else {
+                PatternHead::References(refs)
+            }
         } else {
             let complement = self.consume_keyword(cursor, words::EXCEPT).is_ok();
             kinds.push(self.read_name(cursor)?);
@@ -201,7 +212,15 @@ where
                     *cursor = local;
                     tree.properties.push(property);
                 } else {
-                    conditions.push(self.read_comparison(cursor)?);
+                    let mut group_probe = *cursor;
+                    if read_mark(&mut group_probe, Punctuation('(')).is_ok()
+                        && let Ok(branches) = self.read_or_group(&mut group_probe)
+                    {
+                        *cursor = group_probe;
+                        or_groups.push(branches);
+                    } else {
+                        conditions.push(self.read_comparison(cursor)?);
+                    }
                 }
                 if self.consume_keyword(cursor, words::AND).is_err() {
                     break;
@@ -209,6 +228,44 @@ where
             }
         }
         Ok(tree)
+    }
+
+    /// Read a parenthesized disjunction `(branch1 or branch2)` where each branch is a conjunction.
+    fn read_or_group(&self, cursor: &mut QueryCursor<'_>) -> Result<WrittenOrBranches, ByteOffset> {
+        let mut branches = Vec::new();
+        loop {
+            let mut probe = *cursor;
+            let branch = if read_mark(&mut probe, Punctuation('(')).is_ok()
+                && let Ok(conj) = self.read_conjunction(&mut probe)
+                && read_mark(&mut probe, Punctuation(')')).is_ok()
+            {
+                *cursor = probe;
+                conj
+            } else {
+                self.read_conjunction(cursor)?
+            };
+            branches.push(branch);
+            if self.consume_keyword(cursor, words::OR).is_err() {
+                break;
+            }
+        }
+        read_mark(cursor, Punctuation(')'))?;
+        if branches.len() < 2 {
+            return Err(cursor.position);
+        }
+        Ok(WrittenOrBranches(branches))
+    }
+
+    /// Read one `and`-joined sequence of comparisons.
+    fn read_conjunction(
+        &self,
+        cursor: &mut QueryCursor<'_>,
+    ) -> Result<Vec<WrittenComparison>, ByteOffset> {
+        let mut conj = vec![self.read_comparison(cursor)?];
+        while self.consume_keyword(cursor, words::AND).is_ok() {
+            conj.push(self.read_comparison(cursor)?);
+        }
+        Ok(conj)
     }
 
     /// Parse a bracketed list of exact string or word literals (`["a", "b"]`).
@@ -228,34 +285,25 @@ where
     /// Restrictions evaluated on one captured element.
     fn read_property(&self, cursor: &mut QueryCursor<'_>) -> Result<NodeProperty, ByteOffset> {
         let name = self.read_name(cursor)?;
-        let negated_in = {
-            let mut probe = *cursor;
-            if self.consume_keyword(&mut probe, words::NOT).is_ok()
-                && self.consume_keyword(&mut probe, words::IN).is_ok()
-            {
-                *cursor = probe;
-                true
-            } else {
-                false
-            }
-        };
+        let mut probe = *cursor;
+        let negated_in = self.consume_keyword(&mut probe, words::NOT).is_ok()
+            && self.consume_keyword(&mut probe, words::IN).is_ok();
+        if negated_in {
+            *cursor = probe;
+        }
         if negated_in || self.consume_keyword(cursor, words::IN).is_ok() {
             let values = self.read_word_set(cursor)?;
-            if name.as_ref() == words::OP.0 {
-                return Ok(if negated_in {
-                    NodeProperty::OpNotIn(values)
-                } else {
-                    NodeProperty::OpIn(values)
-                });
-            }
-            if name.as_ref() == words::TEXT.0 || name.as_ref() == words::SOURCE.0 {
-                return Ok(if negated_in {
-                    NodeProperty::SourceNotIn(values)
-                } else {
-                    NodeProperty::SourceIn(values)
-                });
-            }
-            return Err(cursor.position);
+            return match (name.as_ref(), negated_in) {
+                (n, true) if n == words::OP.0 => Ok(NodeProperty::OpNotIn(values)),
+                (n, false) if n == words::OP.0 => Ok(NodeProperty::OpIn(values)),
+                (n, true) if n == words::TEXT.0 || n == words::SOURCE.0 => {
+                    Ok(NodeProperty::SourceNotIn(values))
+                }
+                (n, false) if n == words::TEXT.0 || n == words::SOURCE.0 => {
+                    Ok(NodeProperty::SourceIn(values))
+                }
+                _ => Err(cursor.position),
+            };
         }
         read_mark(cursor, Punctuation('='))?;
         if name.as_ref() == words::LINE_HEAD.0 {
@@ -266,23 +314,14 @@ where
             return Ok(NodeProperty::StartLine(self.read_number(cursor)?));
         }
         let value = self.read_name(cursor)?;
-        if name.as_ref() == words::MATCHES.0 {
-            return Ok(NodeProperty::Matches(value));
-        }
-        if name.as_ref() == words::EXCLUDES.0 {
-            return Ok(NodeProperty::Excludes(value));
-        }
-        if name.as_ref() == words::CAPTURE.0 {
-            return Ok(NodeProperty::Capture(value));
-        }
-        if name.as_ref() == words::SOURCE.0 {
-            Ok(NodeProperty::Source(value))
-        } else if name.as_ref() == words::TEXT.0 {
-            Ok(NodeProperty::Text(value))
-        } else if name.as_ref() == words::OP.0 {
-            Ok(NodeProperty::Op(value))
-        } else {
-            Err(cursor.position)
+        match name.as_ref() {
+            n if n == words::MATCHES.0 => Ok(NodeProperty::Matches(value)),
+            n if n == words::EXCLUDES.0 => Ok(NodeProperty::Excludes(value)),
+            n if n == words::CAPTURE.0 => Ok(NodeProperty::Capture(value)),
+            n if n == words::SOURCE.0 => Ok(NodeProperty::Source(value)),
+            n if n == words::TEXT.0 => Ok(NodeProperty::Text(value)),
+            n if n == words::OP.0 => Ok(NodeProperty::Op(value)),
+            _ => Err(cursor.position),
         }
     }
 
@@ -303,28 +342,26 @@ where
             let _exists = self.consume_keyword(cursor, words::EXISTS);
             Quantifier::Exists
         };
-        let axis = if self.consume_keyword(cursor, words::HAS).is_ok() {
-            PatternAxis::Has
-        } else if self.consume_keyword(cursor, words::CONTAINS).is_ok() {
-            PatternAxis::Contains
-        } else if self.consume_keyword(cursor, words::AFTER).is_ok() {
-            PatternAxis::After
-        } else if self.consume_keyword(cursor, words::PARENT).is_ok() {
-            PatternAxis::Parent
-        } else if self.consume_keyword(cursor, words::NEAREST).is_ok() {
-            PatternAxis::Nearest
-        } else if self.consume_keyword(cursor, words::ANCESTOR).is_ok() {
-            PatternAxis::Ancestor
-        } else if self.consume_keyword(cursor, words::BEFORE).is_ok() {
-            PatternAxis::Before
-        } else if self.consume_keyword(cursor, words::NEXT).is_ok() {
-            PatternAxis::Next
-        } else if self.consume_keyword(cursor, words::PREV).is_ok() {
-            PatternAxis::Prev
-        } else if self.consume_keyword(cursor, words::PRIOR).is_ok() {
-            PatternAxis::Prior
-        } else if self.consume_keyword(cursor, words::LEADING).is_ok() {
-            PatternAxis::Leading
+        let axis = [
+            (words::HAS, PatternAxis::Has),
+            (words::CONTAINS, PatternAxis::Contains),
+            (words::AFTER, PatternAxis::After),
+            (words::PARENT, PatternAxis::Parent),
+            (words::NEAREST, PatternAxis::Nearest),
+            (words::ANCESTOR, PatternAxis::Ancestor),
+            (words::BEFORE, PatternAxis::Before),
+            (words::NEXT, PatternAxis::Next),
+            (words::PREV, PatternAxis::Prev),
+            (words::PRIOR, PatternAxis::Prior),
+            (words::LEADING, PatternAxis::Leading),
+        ]
+        .into_iter()
+        .find_map(|(kw, axis)| match self.consume_keyword(cursor, kw) {
+            Ok(()) => Some(axis),
+            Err(_) => None,
+        });
+        let axis = if let Some(axis) = axis {
+            axis
         } else {
             let field = self.read_name(cursor)?;
             read_mark(cursor, Punctuation(':'))?;
@@ -517,7 +554,7 @@ where
             *cursor = probe;
             return Ok(WrittenComparison {
                 left,
-                operator: words::NOT_IN.0.to_owned().into(),
+                operator: [words::NOT.0, words::IN.0].join(words::SPACE).into(),
                 right: WrittenValue::ByteSet(self.read_word_set(cursor)?),
             });
         }
@@ -626,24 +663,16 @@ where
             read_mark(cursor, Punctuation(','))?;
             let end = self.read_name(cursor)?;
             read_mark(cursor, Punctuation(')'))?;
-            if mode.as_ref() == words::SPAN.0 {
-                WrittenExtent::Span(end)
-            } else if mode.as_ref() == words::FROM_LINE.0 {
-                WrittenExtent::FromLine(end)
-            } else if mode.as_ref() == words::THROUGH_LINE.0 {
-                WrittenExtent::ThroughLine(end)
-            } else if mode.as_ref() == words::UNTIL.0 {
-                WrittenExtent::Until(end)
-            } else if mode.as_ref() == words::SINCE.0 {
-                WrittenExtent::Since(end)
-            } else if mode.as_ref() == words::LINE_UNTIL.0 {
-                WrittenExtent::LineUntil(end)
-            } else if mode.as_ref() == words::GAP.0 {
-                WrittenExtent::Gap(end)
-            } else if mode.as_ref() == words::KEYED.0 {
-                WrittenExtent::Keyed(end)
-            } else {
-                return Err(cursor.position);
+            match mode.as_ref() {
+                name if name == words::SPAN.0 => WrittenExtent::Span(end),
+                name if name == words::FROM_LINE.0 => WrittenExtent::FromLine(end),
+                name if name == words::THROUGH_LINE.0 => WrittenExtent::ThroughLine(end),
+                name if name == words::UNTIL.0 => WrittenExtent::Until(end),
+                name if name == words::SINCE.0 => WrittenExtent::Since(end),
+                name if name == words::LINE_UNTIL.0 => WrittenExtent::LineUntil(end),
+                name if name == words::GAP.0 => WrittenExtent::Gap(end),
+                name if name == words::KEYED.0 => WrittenExtent::Keyed(end),
+                _ => return Err(cursor.position),
             }
         } else {
             WrittenExtent::Single
@@ -735,7 +764,8 @@ where
     fn read_clause(&self, cursor: &mut QueryCursor<'_>) -> Result<WrittenClause, PatternError> {
         self.consume_keyword(cursor, words::MATCH)?;
         let mut conditions = Vec::new();
-        let root = self.read_shape(cursor, &mut conditions)?;
+        let mut or_groups = Vec::new();
+        let root = self.read_shape(cursor, &mut conditions, &mut or_groups)?;
         read_mark(cursor, Punctuation(';'))?;
         let exclude = self.consume_keyword(cursor, words::EXCLUDE).is_ok();
         if !exclude {
@@ -756,6 +786,7 @@ where
             emit,
             extent,
             conditions,
+            or_groups,
             suppression,
         })
     }

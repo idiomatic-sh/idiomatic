@@ -42,10 +42,12 @@ pub(super) const NEAREST: Terminal = Terminal("nearest");
 pub(super) const WHERE: Terminal = Terminal("where");
 /// The `and` terminal.
 pub(super) const AND: Terminal = Terminal("and");
+/// The `or` terminal.
+pub(super) const OR: Terminal = Terminal("or");
+/// Space separator between compound keyword operators.
+pub(super) const SPACE: &str = " ";
 /// The `in` terminal.
 pub(super) const IN: Terminal = Terminal("in");
-/// The `not in` operator spelling.
-pub(super) const NOT_IN: Terminal = Terminal("not in");
 /// The `on` terminal for keyed sibling lookups.
 pub(super) const ON: Terminal = Terminal("on");
 /// The `op` terminal.

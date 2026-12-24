@@ -161,6 +161,9 @@ where
     if property == SyntaxProperty::StaticName {
         return static_name_fact(kind, raw);
     }
+    if property == SyntaxProperty::QualifiedName {
+        return qualified_name_fact(kind);
+    }
     if let AstKind::NumericLiteral(lit) = kind {
         return if property == SyntaxProperty::NumericExact {
             let digits = WrittenDigits::from(NameText::from(raw));
@@ -209,6 +212,34 @@ where
         };
     }
     SyntaxValue::Absent
+}
+
+/// Answer `QualifiedName` for identifier references and dotted static member chains.
+fn qualified_name_fact(kind: AstKind<'_>) -> SyntaxValue {
+    let mut parts = Vec::new();
+    if let AstKind::IdentifierReference(ident) = kind {
+        return SyntaxValue::Text(ident.name.to_string());
+    }
+    if let AstKind::StaticMemberExpression(member) = kind {
+        parts.push(member.property.name.as_str());
+        let mut cur = member.object.without_parentheses();
+        loop {
+            if let oxc_ast::ast::Expression::Identifier(ident) = cur {
+                parts.push(ident.name.as_str());
+                break;
+            }
+            if let oxc_ast::ast::Expression::StaticMemberExpression(inner) = cur {
+                parts.push(inner.property.name.as_str());
+                cur = inner.object.without_parentheses();
+                continue;
+            }
+            return SyntaxValue::Absent;
+        }
+    } else {
+        return SyntaxValue::Absent;
+    }
+    parts.reverse();
+    SyntaxValue::Text(parts.join("."))
 }
 
 /// Answer `StaticName` directly from a live `AstKind`.

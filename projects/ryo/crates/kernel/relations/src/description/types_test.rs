@@ -33,6 +33,7 @@ fn syntax_property_surface_is_frozen() {
         SyntaxProperty::NumericFractionGroup,
         SyntaxProperty::NumericIntegerGroup,
         SyntaxProperty::StaticName,
+        SyntaxProperty::QualifiedName,
         SyntaxProperty::NumericExact,
         SyntaxProperty::StringDecoded,
         SyntaxProperty::StringRaw,
@@ -62,7 +63,7 @@ fn syntax_property_surface_is_frozen() {
         SyntaxProperty::PatternReference,
         SyntaxProperty::BindingTarget,
     ];
-    assert_eq!(SyntaxProperty::COUNT, 44);
+    assert_eq!(SyntaxProperty::COUNT, 45);
     assert_eq!(SyntaxProperty::iter().collect::<Vec<_>>(), properties);
     assert_eq!(size_of_val(&properties), properties.len());
     assert_eq!(size_of_val(&SuppressionKind::Attributes), 0);

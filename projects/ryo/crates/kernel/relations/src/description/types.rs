@@ -286,6 +286,8 @@ pub enum SyntaxProperty {
     NumericIntegerGroup,
     /// Static spelling of a name or constant key.
     StaticName,
+    /// Import-resolved dotted or path-qualified symbol name (e.g. `asyncio.timeout`, `std::mem::drop`).
+    QualifiedName,
     /// Whether the value preserves the significant digits of the source literal.
     NumericExact,
     /// Decoded string content.

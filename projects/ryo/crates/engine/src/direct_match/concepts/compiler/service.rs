@@ -460,8 +460,33 @@ fn compile_clause(
         conditions,
         has_window,
         has_collection,
-        needs_cfg,
+        mut needs_cfg,
     } = compile_clause_conditions(&clause.conditions, state, &mut literal_groups)?;
+    let mut or_groups = Vec::with_capacity(clause.or_groups.len());
+    for group in &clause.or_groups {
+        let mut branches = Vec::with_capacity(group.0.len());
+        for branch in &group.0 {
+            let mut compiled_branch = Vec::with_capacity(branch.len());
+            for cond in branch {
+                let compiled = compile_condition(cond)?;
+                if compiled.reads.iter().any(|(_, prop)| {
+                    matches!(
+                        prop,
+                        SyntaxProperty::FlowPath
+                            | SyntaxProperty::FlowReachable
+                            | SyntaxProperty::FlowImplicitReturn
+                    )
+                }) {
+                    needs_cfg = Flag::Raised;
+                }
+                compiled_branch.push(compiled);
+            }
+            branches.push(compiled_branch.into_boxed_slice());
+        }
+        or_groups.push(crate::direct_match::schema::CompiledOrGroup(
+            branches.into_boxed_slice(),
+        ));
+    }
 
     let policy = compile_policy(&clause.suppression, state)?;
     let equi_joins = extract_equi_joins(&conditions);
@@ -475,6 +500,7 @@ fn compile_clause(
         extent: clause.extent,
         file_guards: file_guards.into_boxed_slice(),
         conditions: conditions.into_boxed_slice(),
+        or_groups: or_groups.into_boxed_slice(),
         equi_joins,
         policy,
         literal_groups: literal_groups.into_boxed_slice(),
@@ -599,6 +625,7 @@ const fn equi_join_property(property: MatchProperty) -> Option<EquiJoinProperty>
                     | SyntaxProperty::BindingId
                     | SyntaxProperty::ScopeId
                     | SyntaxProperty::StaticName
+                    | SyntaxProperty::QualifiedName
                     | SyntaxProperty::StringDecoded
             ) =>
         {
@@ -620,6 +647,7 @@ const fn equi_join_cost(property: EquiJoinProperty) -> u8 {
         EquiJoinProperty::Fact(
             SyntaxProperty::ExpressionKey
             | SyntaxProperty::StaticName
+            | SyntaxProperty::QualifiedName
             | SyntaxProperty::StringDecoded,
         ) => 2,
         EquiJoinProperty::Fact(_) => 3,

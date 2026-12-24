@@ -692,6 +692,7 @@ pub(super) fn node_fact(
         }
         SyntaxProperty::NumericExact
         | SyntaxProperty::StaticName
+        | SyntaxProperty::QualifiedName
         | SyntaxProperty::BindingId
         | SyntaxProperty::BindingKind
         | SyntaxProperty::BindingState

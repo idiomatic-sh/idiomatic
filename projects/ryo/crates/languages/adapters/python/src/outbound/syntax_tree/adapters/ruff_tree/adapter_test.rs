@@ -493,3 +493,58 @@ fn token_presence_mask_covers_whitespace_and_zero_width_dedent_tokens() {
     assert!(checker.whitespace_count >= 1);
     assert!(checker.zero_width_dedent_count >= 1);
 }
+
+#[test]
+fn qualified_name_resolves_python_imports_and_aliases() {
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+    let src =
+        b"import asyncio as a\nfrom asyncio import timeout as t\na.timeout(1)\nt(2)\neval('x')\n";
+    let mut attr_collector = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::Attribute)).0,
+        property: SyntaxProperty::QualifiedName,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut attr_collector,
+            &mut storage,
+            "qname.py",
+            src,
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        attr_collector.values,
+        vec![Ok(SyntaxValue::Text("asyncio.timeout".to_owned()))]
+    );
+
+    let mut name_collector = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::Name)).0,
+        property: SyntaxProperty::QualifiedName,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut name_collector,
+            &mut storage,
+            "qname.py",
+            src,
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        name_collector.values,
+        vec![
+            Ok(SyntaxValue::Text("asyncio".to_owned())),
+            Ok(SyntaxValue::Text("asyncio.timeout".to_owned())),
+            Ok(SyntaxValue::Text("eval".to_owned())),
+        ]
+    );
+}

@@ -2,22 +2,23 @@
 use super::constants as words;
 use super::interface::PatternPlanServicePort;
 use super::schema::{
-    DescendantScans, LeafKind, ScalarDomain, SlotPresence, is_indexable_key, validate_op_spellings,
+    BoundProperty, BoundSuppression, CheckedOpSpellings, CheckedPathQuery, CheckedRegexGuard,
+    DescendantScans, EdgeKeyCaptures, ExpandedClauses, KeyIndexability, LeafKind, ScalarDomain,
+    SlotPresence,
 };
 use super::types::{
-    CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, MatchClause, MatchCondition,
-    MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, PatternFault,
-    PolicyRequest, PolicyScope, Seal, Series, StructuralEdge, StructuralMatch, StructuralTest,
-    Wrapper,
+    CaptureMode, Comparison, EdgeKey, EdgePath, MatchClause, MatchCondition, MatchElement,
+    MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, OrBranches, PatternFault,
+    PolicyScope, Seal, Series, StructuralEdge, StructuralMatch, StructuralTest, Wrapper,
 };
 use instrumentation::Instruments;
 use ryo_relations::cells::types::Integer;
-use ryo_relations::description::types::{KindVocabulary, SuppressionKind, SyntaxProperty};
+use ryo_relations::description::types::{KindVocabulary, SyntaxProperty};
 use ryo_ryoql::pattern::interface::PatternServicePort;
 use ryo_ryoql::pattern::types::{
-    CaptureName, ElementClass, MatchRule, NodeProperty, PathQuery, PatternAxis, PatternEdge,
-    PatternEdgeKey, PatternHead, PatternPath, Quantifier, WrittenClause, WrittenComparison,
-    WrittenExtent, WrittenPattern, WrittenSuppression, WrittenValue,
+    CaptureName, ElementClass, MatchRule, NodeProperty, PatternAxis, PatternEdge, PatternEdgeKey,
+    PatternHead, PatternPath, Quantifier, WrittenClause, WrittenComparison, WrittenExtent,
+    WrittenOrBranches, WrittenPattern, WrittenSuppression, WrittenValue,
 };
 use ryo_ryoql::query_tokens::types::{QueryView, WordText};
 use ryo_table::table::types::Count;
@@ -85,14 +86,18 @@ where
                 return Err(PatternFault::Duplicate(name.clone()));
             }
         }
-        let bind = |clause: &WrittenClause| bind_clause(&rule, clause, vocabulary, node_count);
+        let mut lowered = Vec::new();
+        for written in std::iter::once(&rule.first).chain(&rule.alternatives) {
+            let ExpandedClauses(expanded_clauses) = ExpandedClauses::try_from((written, &rule))?;
+            for expanded in expanded_clauses {
+                lowered.push(bind_clause(&rule, &expanded, vocabulary, node_count)?);
+            }
+        }
+        let mut iter = lowered.into_iter();
+        let first = iter.next().ok_or(PatternFault::Element)?;
         let plan = MatchPlan {
-            first: bind(&rule.first)?,
-            alternatives: rule
-                .alternatives
-                .iter()
-                .map(bind)
-                .collect::<Result<_, _>>()?,
+            first,
+            alternatives: iter.collect(),
         };
         for clause in std::iter::once(&plan.first).chain(&plan.alternatives) {
             let _scans = DescendantScans::try_from((&clause.root, vocabulary))?;
@@ -101,65 +106,25 @@ where
     }
 }
 
-/// Bind a closed grammar or catalog column.
-fn property(word: &WordText) -> Result<MatchProperty, PatternFault> {
-    Ok(match word.as_ref() {
-        words::TEXT | words::SOURCE => MatchProperty::Text,
-        words::LINE | words::START_LINE => MatchProperty::Line,
-        words::END_LINE => MatchProperty::EndLine,
-        words::START => MatchProperty::Start,
-        words::END => MatchProperty::End,
-        words::COLUMN => MatchProperty::Column,
-        words::FIELD_INDEX => MatchProperty::FieldIndex,
-        words::EXPRESSION_KEY => MatchProperty::Fact(SyntaxProperty::ExpressionKey),
-        words::EXPRESSION_PURE => MatchProperty::Fact(SyntaxProperty::ExpressionPure),
-        words::NUMERIC_RADIX => MatchProperty::Fact(SyntaxProperty::NumericRadix),
-        words::NUMERIC_VALUE => MatchProperty::Fact(SyntaxProperty::NumericValue),
-        words::NUMERIC_DIGITS => MatchProperty::Fact(SyntaxProperty::NumericDigits),
-        words::NUMERIC_SUFFIX => MatchProperty::Fact(SyntaxProperty::NumericSuffix),
-        words::NUMERIC_FLOAT => MatchProperty::Fact(SyntaxProperty::NumericFloat),
-        words::NUMERIC_INTEGER_GROUP => MatchProperty::Fact(SyntaxProperty::NumericIntegerGroup),
-        words::NUMERIC_FRACTION_GROUP => MatchProperty::Fact(SyntaxProperty::NumericFractionGroup),
-        words::NUMERIC_INTEGER_LENGTH => MatchProperty::Fact(SyntaxProperty::NumericIntegerLength),
-        words::NUMERIC_FRACTION_LENGTH => {
-            MatchProperty::Fact(SyntaxProperty::NumericFractionLength)
+/// Lower parenthesized `or` condition groups into typed `OrBranches`.
+fn lower_or_groups(
+    groups: &[WrittenOrBranches],
+    names: &mut Vec<WordText>,
+) -> Result<Vec<OrBranches>, PatternFault> {
+    let mut out = Vec::with_capacity(groups.len());
+    for group in groups {
+        let mut branches = Vec::with_capacity(group.0.len());
+        for branch in &group.0 {
+            branches.push(
+                branch
+                    .iter()
+                    .map(|test| condition(test, names))
+                    .collect::<Result<Vec<_>, _>>()?,
+            );
         }
-        words::RANGE_END => MatchProperty::Fact(SyntaxProperty::RangeEnd),
-        words::NUMERIC_ORDER => MatchProperty::Fact(SyntaxProperty::NumericOrder),
-        words::RANGE_START => MatchProperty::Fact(SyntaxProperty::RangeStart),
-        words::NUMERIC_WIDTH => MatchProperty::Fact(SyntaxProperty::NumericWidth),
-        words::STATIC_NAME => MatchProperty::Fact(SyntaxProperty::StaticName),
-        words::NUMERIC_EXACT => MatchProperty::Fact(SyntaxProperty::NumericExact),
-        words::STRING_DECODED => MatchProperty::Fact(SyntaxProperty::StringDecoded),
-        words::STRING_RAW => MatchProperty::Fact(SyntaxProperty::StringRaw),
-        words::STRING_ESCAPED => MatchProperty::Fact(SyntaxProperty::StringEscaped),
-        words::FILE => MatchProperty::File,
-        words::BINDING_ID => MatchProperty::Fact(SyntaxProperty::BindingId),
-        words::BINDING_KIND => MatchProperty::Fact(SyntaxProperty::BindingKind),
-        words::BINDING_STATE => MatchProperty::Fact(SyntaxProperty::BindingState),
-        words::BINDING_ACCESS => MatchProperty::Fact(SyntaxProperty::BindingAccess),
-        words::BINDING_READS => MatchProperty::Fact(SyntaxProperty::BindingReads),
-        words::BINDING_WRITES => MatchProperty::Fact(SyntaxProperty::BindingWrites),
-        words::SCOPE_ID => MatchProperty::Fact(SyntaxProperty::ScopeId),
-        words::FLOW_REACHABLE => MatchProperty::Fact(SyntaxProperty::FlowReachable),
-        words::FLOW_IMPLICIT_RETURN => MatchProperty::Fact(SyntaxProperty::FlowImplicitReturn),
-        words::PATTERN_STATUS => MatchProperty::Fact(SyntaxProperty::PatternStatus),
-        words::PATTERN_FLAGS => MatchProperty::Fact(SyntaxProperty::PatternFlags),
-        words::PATTERN_CHARACTER => MatchProperty::Fact(SyntaxProperty::PatternCharacter),
-        words::PATTERN_CLASS => MatchProperty::Fact(SyntaxProperty::PatternClass),
-        words::BINDING_DEPTH => MatchProperty::Fact(SyntaxProperty::BindingDepth),
-        words::BINDING_VALUE_READS => MatchProperty::Fact(SyntaxProperty::BindingValueReads),
-        words::BINDING_DECLARATION => MatchProperty::Fact(SyntaxProperty::BindingDeclaration),
-        words::PATTERN_SEQUENCE => MatchProperty::Fact(SyntaxProperty::PatternSequence),
-        words::PATTERN_ISSUE => MatchProperty::Fact(SyntaxProperty::PatternIssue),
-        words::PATTERN_REFERENCE => MatchProperty::Fact(SyntaxProperty::PatternReference),
-        words::BINDING_TARGET => MatchProperty::Fact(SyntaxProperty::BindingTarget),
-
-        words::DECORATION_ITEM => MatchProperty::Fact(SyntaxProperty::DecorationItem),
-        words::DECORATION_TARGET => MatchProperty::Fact(SyntaxProperty::DecorationTarget),
-        words::DECORATION_ARGUMENTS => MatchProperty::Fact(SyntaxProperty::DecorationArguments),
-        _ => return Err(PatternFault::Element),
-    })
+        out.push(OrBranches(branches));
+    }
+    Ok(out)
 }
 
 /// Bind each alternative independently to the same lexical definitions.
@@ -177,10 +142,10 @@ fn bind_clause(
         WrittenExtent::Since(other) => MatchExtent::Since(slot(&mut names, other)),
         WrittenExtent::LineUntil(other) => MatchExtent::LineUntil(slot(&mut names, other)),
         WrittenExtent::First => MatchExtent::First,
-        WrittenExtent::Exclude(key) => MatchExtent::Exclude(match key {
-            CaptureName::Anonymous => 0_usize.into(),
-            CaptureName::Named(key) => slot(&mut names, key),
-        }),
+        WrittenExtent::Exclude(CaptureName::Anonymous) => MatchExtent::Exclude(0_usize.into()),
+        WrittenExtent::Exclude(CaptureName::Named(key)) => {
+            MatchExtent::Exclude(slot(&mut names, key))
+        }
         WrittenExtent::Single => MatchExtent::Single,
         WrittenExtent::Span(other) => MatchExtent::Span(slot(&mut names, other)),
         WrittenExtent::Gap(other) => MatchExtent::Gap(slot(&mut names, other)),
@@ -191,8 +156,10 @@ fn bind_clause(
         .iter()
         .map(|test| condition(test, &mut names))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut seen_refs = HashSet::new();
-    reserve_edge_key_slots(&clause.root, rule, &mut names, &mut seen_refs);
+    let or_groups = lower_or_groups(&clause.or_groups, &mut names)?;
+    for capture in EdgeKeyCaptures::from((&clause.root, rule)).0 {
+        let _reserved = slot(&mut names, &capture);
+    }
     let owner = match &clause.suppression {
         WrittenSuppression::Call(call) => match &call.owner {
             CaptureName::Anonymous => PolicyScope::Finding,
@@ -214,78 +181,25 @@ fn bind_clause(
     if let Some(missing) = scope.names.iter().find(|name| !scope.bound.contains(*name)) {
         return Err(PatternFault::Binding(missing.clone()));
     }
-    for guard in &conditions {
+    let all_guards = conditions.iter().chain(
+        or_groups
+            .iter()
+            .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
+    );
+    for guard in all_guards {
         if let MatchValue::Path(query) = &guard.right {
-            validate_path(&scope, query)?;
+            let _checked = CheckedPathQuery::try_from((query, scope.vocabulary, scope.node_count))?;
         }
-        if matches!(guard.comparison, Comparison::Matches | Comparison::Excludes)
-            && !matches!(
-                &guard.left,
-                MatchValue::Between(_, _)
-                    | MatchValue::Read(
-                        _,
-                        MatchProperty::File
-                            | MatchProperty::Fact(
-                                SyntaxProperty::StringDecoded
-                                    | SyntaxProperty::StaticName
-                                    | SyntaxProperty::BindingTarget
-                                    | SyntaxProperty::PatternFlags
-                                    | SyntaxProperty::PatternCharacter
-                                    | SyntaxProperty::DecorationItem
-                                    | SyntaxProperty::DecorationTarget
-                                    | SyntaxProperty::NumericDigits
-                                    | SyntaxProperty::NumericSuffix,
-                            ),
-                    )
-            )
-            && !matches!(&guard.left,MatchValue::Read(slot, MatchProperty::Text)
-                    if binding_class(&root, *slot) == ControlFlow::Break(MatchElement::Token))
-        {
-            return Err(PatternFault::Element);
-        }
+        let _checked = CheckedRegexGuard::try_from((&root, guard))?;
     }
+    let BoundSuppression(suppression) = BoundSuppression::try_from((&clause.suppression, owner))?;
     Ok(MatchClause {
         root,
         extent,
         conditions,
-        suppression: match &clause.suppression {
-            WrittenSuppression::Unconditional => EmissionPolicy::Unconditional,
-            WrittenSuppression::Comments {
-                rule: name,
-                directive,
-                entry,
-            } => EmissionPolicy::Comments {
-                rule: name.clone(),
-                directive: directive.clone(),
-                entry: entry.clone(),
-            },
-            WrittenSuppression::Call(call) => EmissionPolicy::Suppress(PolicyRequest {
-                kind: match call.name.as_ref() {
-                    words::ATTRIBUTES => SuppressionKind::Attributes,
-                    _ => return Err(PatternFault::Suppression(call.name.clone())),
-                },
-                argument: call.argument.clone(),
-                owner,
-            }),
-        },
+        or_groups,
+        suppression,
     })
-}
-
-/// Only lexical bindings expose raw bytes to a regular expression.
-fn binding_class(shape: &StructuralMatch, slot: Count) -> ControlFlow<MatchElement> {
-    let mode = if slot == Count(0) {
-        CaptureMode::Project
-    } else {
-        CaptureMode::Operand(slot)
-    };
-    if shape.capture == mode {
-        ControlFlow::Break(shape.element)
-    } else {
-        shape
-            .edges
-            .iter()
-            .try_for_each(|edge| binding_class(&edge.target, slot))
-    }
 }
 
 /// Reject negative values and architecture-dependent overflow.
@@ -391,29 +305,6 @@ fn resolve_edge(
     })
 }
 
-/// Pre-allocate slot indices for any `on a.prop = b.prop` edge keys before resolving shapes.
-fn reserve_edge_key_slots(
-    pattern: &WrittenPattern,
-    rule: &MatchRule,
-    names: &mut Vec<WordText>,
-    visited: &mut HashSet<WordText>,
-) {
-    if let PatternHead::Reference(name) = &pattern.head
-        && visited.insert(name.clone())
-        && let Some(def) = rule.patterns.iter().find(|item| item.name == *name)
-    {
-        reserve_edge_key_slots(&def.body, rule, names, visited);
-        let _removed = visited.remove(name);
-    }
-    for edge in &pattern.edges {
-        if let PatternEdgeKey::Equal { left, right, .. } = &edge.key {
-            let _left = slot(names, left);
-            let _right = slot(names, right);
-        }
-        reserve_edge_key_slots(&edge.target, rule, names, visited);
-    }
-}
-
 /// Resolve and validate an `on left.prop = right.prop` sibling edge key.
 fn resolve_edge_key(
     scope: &mut Resolution<'_>,
@@ -432,14 +323,14 @@ fn resolve_edge_key(
     if !matches!(navigation, Navigation::After | Navigation::Before) || left == right {
         return Err(PatternFault::Element);
     }
-    let prop = property(prop_word)?;
-    if is_indexable_key(prop) != LeafKind::Leaf {
+    let BoundProperty(prop) = BoundProperty::try_from(prop_word)?;
+    if KeyIndexability::from(prop) != KeyIndexability::Indexable {
         return Err(PatternFault::Element);
     }
     let left_slot = slot(&mut scope.names, left);
     let right_slot = slot(&mut scope.names, right);
-    let left_in_target = SlotPresence::inspect(target, left_slot) == SlotPresence::Bound;
-    let right_in_target = SlotPresence::inspect(target, right_slot) == SlotPresence::Bound;
+    let left_in_target = SlotPresence::from((target, left_slot)) == SlotPresence::Bound;
+    let right_in_target = SlotPresence::from((target, right_slot)) == SlotPresence::Bound;
     if left_in_target == right_in_target {
         return Err(PatternFault::Element);
     }
@@ -563,6 +454,7 @@ fn expand(
     tree: &WrittenPattern,
 ) -> Result<StructuralMatch, PatternFault> {
     let mut shape = match &tree.head {
+        PatternHead::References(_) => return Err(PatternFault::Element),
         PatternHead::Reference(name) => {
             if !scope.active.insert(name.clone()) {
                 return Err(PatternFault::Definition(name.clone()));
@@ -648,7 +540,7 @@ fn lower_properties(
     let leaf_node = shape.element == MatchElement::Node
         && !shape.kinds.is_empty()
         && shape.kinds.iter().all(|&kind| {
-            LeafKind::classify(scope.vocabulary, scope.node_count, kind) == LeafKind::Leaf
+            LeafKind::from((scope.vocabulary, scope.node_count, kind)) == LeafKind::Leaf
         });
     for test in properties {
         if shape.element != MatchElement::Token
@@ -679,17 +571,23 @@ fn lower_properties(
                 if let Ok(kind) = resolve_kind(scope, word) {
                     refine_tag(&mut shape.tests, &[kind]);
                 } else {
-                    let spellings =
-                        validate_op_spellings(scope.vocabulary, std::slice::from_ref(word))?;
+                    let CheckedOpSpellings(spellings) = CheckedOpSpellings::try_from((
+                        scope.vocabulary,
+                        std::slice::from_ref(word),
+                    ))?;
                     shape.tests.push(StructuralTest::OpSpelling(spellings));
                 }
                 continue;
             }
             NodeProperty::OpIn(words) if !token => {
-                StructuralTest::OpSpelling(validate_op_spellings(scope.vocabulary, words)?)
+                let CheckedOpSpellings(spellings) =
+                    CheckedOpSpellings::try_from((scope.vocabulary, words.as_slice()))?;
+                StructuralTest::OpSpelling(spellings)
             }
             NodeProperty::OpNotIn(words) if !token => {
-                StructuralTest::ExcludeOpSpelling(validate_op_spellings(scope.vocabulary, words)?)
+                let CheckedOpSpellings(spellings) =
+                    CheckedOpSpellings::try_from((scope.vocabulary, words.as_slice()))?;
+                StructuralTest::ExcludeOpSpelling(spellings)
             }
             NodeProperty::LineHead => StructuralTest::LineHead,
             NodeProperty::StartLine(value) => StructuralTest::Line(count(*value)?),
@@ -728,7 +626,10 @@ fn scalar(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<MatchValue,
             MatchValue::ByteSet(values.clone())
         }
         WrittenValue::Number(number) => MatchValue::Number(*number),
-        WrittenValue::Property(name, word) => MatchValue::Read(slot(names, name), property(word)?),
+        WrittenValue::Property(name, word) => {
+            let BoundProperty(prop) = BoundProperty::try_from(word)?;
+            MatchValue::Read(slot(names, name), prop)
+        }
         WrittenValue::Add(lhs, rhs) | WrittenValue::Subtract(lhs, rhs) => {
             let left = Box::new(scalar(lhs, names)?);
             let right = Box::new(scalar(rhs, names)?);
@@ -836,7 +737,13 @@ fn condition(
         words::MATCHES if matches!(right, MatchValue::Bytes(_)) => Comparison::Matches,
         words::EXCLUDES if matches!(right, MatchValue::Bytes(_)) => Comparison::Excludes,
         words::IN if matches!(right, MatchValue::ByteSet(_)) => Comparison::In,
-        words::NOT_IN if matches!(right, MatchValue::ByteSet(_)) => Comparison::NotIn,
+        op if matches!(right, MatchValue::ByteSet(_))
+            && op
+                .strip_prefix(words::NOT)
+                .is_some_and(|rest| rest.trim() == words::IN) =>
+        {
+            Comparison::NotIn
+        }
         _ => return Err(PatternFault::Element),
     };
     if ScalarDomain::from(&left) == ScalarDomain::Expression
@@ -880,39 +787,4 @@ fn series(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<Series, Pat
         }
     }
     Err(PatternFault::Element)
-}
-/// Check all steps and operator restrictions against the provider vocabulary.
-fn validate_path(scope: &Resolution<'_>, query: &PathQuery) -> Result<(), PatternFault> {
-    let node = |name: &WordText| {
-        let kind = resolve_kind(scope, name)?;
-        if usize::from(u16::from(kind)) >= usize::from(scope.node_count) {
-            return Err(PatternFault::Element);
-        }
-        Ok(())
-    };
-    let operator = |name: &WordText| {
-        if scope
-            .vocabulary
-            .fixed
-            .iter()
-            .any(|word| word.as_ref() == name.as_ref())
-        {
-            Ok(())
-        } else {
-            Err(PatternFault::Element)
-        }
-    };
-    match query {
-        PathQuery::Void => {}
-        PathQuery::Before(targets, parent, child) => {
-            targets.iter().chain([parent, child]).try_for_each(node)?;
-        }
-        PathQuery::Count(_, selectors) => {
-            for path in selectors {
-                path.kinds.iter().try_for_each(node)?;
-                path.operators.values().try_for_each(operator)?;
-            }
-        }
-    }
-    Ok(())
 }

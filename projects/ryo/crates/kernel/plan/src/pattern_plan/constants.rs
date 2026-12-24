@@ -45,8 +45,8 @@ pub(super) const MATCHES: &str = "matches";
 pub(super) const EXCLUDES: &str = "excludes";
 /// The `in` terminal.
 pub(super) const IN: &str = "in";
-/// The `not in` terminal.
-pub(super) const NOT_IN: &str = "not in";
+/// The `not` terminal.
+pub(super) const NOT: &str = "not";
 /// The `attributes` terminal.
 pub(super) const ATTRIBUTES: &str = "attributes";
 /// The `expression_key` terminal.
@@ -69,6 +69,8 @@ pub(super) const NUMERIC_WIDTH: &str = "numeric_width";
 pub(super) const STRING_DECODED: &str = "string_decoded";
 /// Static name of a leaf.
 pub(super) const STATIC_NAME: &str = "static_name";
+/// Import-resolved qualified name (`asyncio.timeout`, `std::mem::drop`, `Object.keys`).
+pub(super) const QUALIFIED_NAME: &str = "qualified_name";
 /// Significant digits represented exactly.
 pub(super) const NUMERIC_EXACT: &str = "numeric_exact";
 /// The `string_raw` terminal.

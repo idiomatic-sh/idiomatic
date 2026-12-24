@@ -511,6 +511,7 @@ where
             SyntaxProperty::ExpressionKey
             | SyntaxProperty::ExpressionPure
             | SyntaxProperty::StaticName
+            | SyntaxProperty::QualifiedName
             | SyntaxProperty::NumericRadix
             | SyntaxProperty::NumericValue
             | SyntaxProperty::NumericWidth
@@ -566,6 +567,7 @@ where
         if matches!(
             property,
             SyntaxProperty::StaticName
+                | SyntaxProperty::QualifiedName
                 | SyntaxProperty::NumericRadix
                 | SyntaxProperty::NumericValue
                 | SyntaxProperty::NumericWidth

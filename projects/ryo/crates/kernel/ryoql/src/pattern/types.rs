@@ -128,6 +128,8 @@ pub enum PatternHead {
     Except(Vec<WordText>),
     /// Shared declaration.
     Reference(WordText),
+    /// Alternation of shared declarations (`@a | @b`).
+    References(Vec<WordText>),
 }
 
 /// Whether emission invokes a separate policy.
@@ -218,6 +220,10 @@ pub struct MatchRule {
     pub alternatives: Vec<WrittenClause>,
 }
 
+/// Parenthesized disjunction in `where` (`(a or (b and c))`), where each branch is a conjunction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrittenOrBranches(pub Vec<Vec<WrittenComparison>>);
+
 /// A single structural match and projection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WrittenClause {
@@ -229,6 +235,8 @@ pub struct WrittenClause {
     pub extent: WrittenExtent,
     /// Conditions evaluated after the complete match.
     pub conditions: Vec<WrittenComparison>,
+    /// Disjunctive `where` groups (`(branch1 or branch2)`).
+    pub or_groups: Vec<WrittenOrBranches>,
     /// Optional per-emission demand.
     pub suppression: WrittenSuppression,
 }

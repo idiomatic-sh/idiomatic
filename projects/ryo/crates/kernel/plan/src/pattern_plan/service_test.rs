@@ -409,3 +409,36 @@ fn keyed_after_and_sibling_cartesian_rails_enforce_at_compile_time() {
     )
     .expect("keyed after with nested contains");
 }
+
+#[test]
+fn qualified_name_where_or_and_pattern_alternation_lower_cleanly() {
+    let planner = crate::cases_test::graph::patterns(Off, Off);
+    let mut vocabulary = cases::sample_kinds().0.remove(0);
+    vocabulary.kinds = ["call", "name", "expr"]
+        .map(|name| KindWord::from(name.to_owned()))
+        .to_vec();
+    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 3_usize.into());
+
+    // QualifiedName with `in [...]` for import-resolved call matching.
+    let qn = lower(
+        r#"match n: call { has f: name } where f.qualified_name in ["pkg.alpha", "pkg.beta"]; emit n;"#,
+    )
+    .expect("qualified_name in");
+    assert_eq!(qn.first.conditions.len(), 1);
+
+    // Parenthesized `or` in `where` with nested `and` branch.
+    let disj = lower(
+        "match n: call { has a: name, has b: name } where (a.start != b.start or (a.start = b.start and a.end < b.end)) and a.qualified_name = b.qualified_name; emit n;",
+    )
+    .expect("where or");
+    assert_eq!(disj.first.conditions.len(), 1);
+    assert_eq!(disj.first.or_groups.len(), 1);
+    assert_eq!(disj.first.or_groups[0].0.len(), 2);
+
+    // `@patA | @patB` alternation expands cleanly into alternatives.
+    let alt = lower(
+        "pattern lhs = a: name; pattern rhs = a: expr; match n: call { has @lhs | @rhs }; emit n;",
+    )
+    .expect("pattern alternation");
+    assert_eq!(alt.alternatives.len(), 1);
+}

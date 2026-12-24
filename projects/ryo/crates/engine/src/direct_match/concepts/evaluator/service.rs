@@ -4,8 +4,8 @@ use super::interface::EvaluatorServicePort;
 use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use crate::direct_match::schema::{
     BoundNode, BoundSlot, CommentDirectiveGrammar, CompiledClause, CompiledCondition,
-    CompiledPolicy, ConditionRegex, DirectHit, DirectProgram, EquiJoinProperty, HitFactors,
-    NodeIdentity, StructuralHit, value_has_window,
+    CompiledOrGroup, CompiledPolicy, ConditionRegex, DirectHit, DirectProgram, EquiJoinProperty,
+    HitFactors, NodeIdentity, StructuralHit, value_has_window,
 };
 use instrumentation::{Instruments, PointName};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
@@ -164,6 +164,48 @@ struct OutputState<Facts> {
     policy_facts: OnceCell<Facts>,
 }
 
+/// Apply comment directives, exclude/first filtering, and deterministic dedup.
+fn finalize_hits<T, Facts>(
+    program: &DirectProgram,
+    tree: &T,
+    source: &[u8],
+    mut out: OutputState<Facts>,
+) -> Result<Vec<DirectHit>, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    if !out.governed.is_empty() {
+        let comments = tree.comments();
+        if comments.is_empty() {
+            for (candidate, _) in out.governed {
+                out.published.push(candidate);
+            }
+        } else {
+            let starts = ensure_line_starts(source, &mut out.line_starts);
+            apply_comment_directives(
+                program,
+                source,
+                starts,
+                comments,
+                &mut out.governed,
+                &mut out.published,
+            )?;
+        }
+    }
+    out.published.retain(|item| {
+        !out.excluded
+            .contains(&((item.rule, item.id), (item.start, item.end)))
+            && out
+                .earliest
+                .get(&(item.rule, item.id))
+                .is_none_or(|span| *span == (item.start, item.end))
+    });
+    out.published
+        .sort_unstable_by_key(|item| (item.rule, item.id, item.start, item.end));
+    out.published.dedup();
+    Ok(out.published)
+}
+
 /// Order CFG-needing candidates first so adapters build semantic+CFG at most once per file.
 fn prioritize_cfg_hits<Node>(program: &DirectProgram, hits: &mut [StructuralHit<Node>]) {
     let has_cfg = hits.iter().any(|hit| {
@@ -262,6 +304,17 @@ where
                             continue 'row;
                         }
                     }
+                    if self.eval_or_groups(
+                        &clause.or_groups,
+                        &view,
+                        &mut out.line_starts,
+                        &bindings,
+                        fact_owners,
+                        &mut facts,
+                    )? == Flag::Lowered
+                    {
+                        continue 'row;
+                    }
                     if clause.has_window == Flag::Raised {
                         if let Ok(key) = output_identity(clause.extent, &bindings) {
                             groups
@@ -289,37 +342,49 @@ where
             }
         }
 
-        if !out.governed.is_empty() {
-            let comments = tree.comments();
-            if comments.is_empty() {
-                for (candidate, _) in out.governed {
-                    out.published.push(candidate);
+        finalize_hits(program, tree, source, out)
+    }
+
+    /// Evaluate all parenthesized `or` condition groups for a single candidate row.
+    fn eval_or_groups<T, Pol>(
+        &self,
+        groups: &[CompiledOrGroup],
+        view: &FileView<'_, T, Pol>,
+        line_starts: &mut Vec<usize>,
+        bindings: &[BoundSlot<T::Node>],
+        fact_owners: &[BoundSlot<T::Node>],
+        facts: &mut Vec<(Count, SyntaxProperty, SyntaxValue)>,
+    ) -> Result<Flag, WalkError>
+    where
+        T: SyntaxTreeServicePort,
+        Pol: PolicyServicePort,
+    {
+        for group in groups {
+            let mut matched = Flag::Lowered;
+            'branch: for branch in &group.0 {
+                let mark = facts.len();
+                for cond in branch {
+                    let mut branch_pending = Vec::new();
+                    let mut row_state = RowState {
+                        line_starts,
+                        bindings,
+                        fact_owners,
+                        facts,
+                        pending: &mut branch_pending,
+                    };
+                    if !self.materialize_and_check(cond, view, &mut row_state)? {
+                        facts.truncate(mark);
+                        continue 'branch;
+                    }
                 }
-            } else {
-                let starts = ensure_line_starts(source, &mut out.line_starts);
-                apply_comment_directives(
-                    program,
-                    source,
-                    starts,
-                    comments,
-                    &mut out.governed,
-                    &mut out.published,
-                )?;
+                matched = Flag::Raised;
+                break;
+            }
+            if matched == Flag::Lowered {
+                return Ok(Flag::Lowered);
             }
         }
-
-        out.published.retain(|item| {
-            !out.excluded
-                .contains(&((item.rule, item.id), (item.start, item.end)))
-                && out
-                    .earliest
-                    .get(&(item.rule, item.id))
-                    .is_none_or(|span| *span == (item.start, item.end))
-        });
-        out.published
-            .sort_unstable_by_key(|item| (item.rule, item.id, item.start, item.end));
-        out.published.dedup();
-        Ok(out.published)
+        Ok(Flag::Raised)
     }
 
     /// Materialize lazy facts for one condition, expanding collections/flow paths if needed.

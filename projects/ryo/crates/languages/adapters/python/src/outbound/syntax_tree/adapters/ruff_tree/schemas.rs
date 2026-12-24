@@ -724,6 +724,115 @@ pub(super) fn collect_comments(tokens: &[RuffToken], source: &str) -> Box<[RawCo
     out.into_boxed_slice()
 }
 
+/// Collect top-level and nested Python `import` / `from ... import` aliases lazily for `QualifiedName`.
+pub(super) fn collect_imports(
+    module: &ruff_python_ast::Mod,
+) -> std::collections::HashMap<Box<str>, Box<str>> {
+    let mut map = std::collections::HashMap::new();
+    if let ruff_python_ast::Mod::Module(body) = module {
+        collect_stmt_imports(&body.body, &mut map);
+    }
+    map
+}
+
+/// Walk Python statement lists recording import bindings (`import a.b as c`, `from a import b as c`).
+fn collect_stmt_imports(
+    stmts: &[ruff_python_ast::Stmt],
+    map: &mut std::collections::HashMap<Box<str>, Box<str>>,
+) {
+    for stmt in stmts {
+        if let ruff_python_ast::Stmt::Import(imp) = stmt {
+            for alias in &imp.names {
+                let target = alias.name.as_str();
+                let local = alias.asname.as_ref().map_or_else(
+                    || target.split('.').next().unwrap_or(target),
+                    ruff_python_ast::Identifier::as_str,
+                );
+                let resolved = if alias.asname.is_some() {
+                    target
+                } else {
+                    local
+                };
+                let _prev = map.insert(local.into(), resolved.into());
+            }
+        } else if let ruff_python_ast::Stmt::ImportFrom(imp) = stmt {
+            if imp.level != 0 {
+                continue;
+            }
+            let Some(module) = imp.module.as_ref() else {
+                continue;
+            };
+            for alias in &imp.names {
+                let name = alias.name.as_str();
+                if name == "*" {
+                    continue;
+                }
+                let local = alias
+                    .asname
+                    .as_ref()
+                    .map_or(name, ruff_python_ast::Identifier::as_str);
+                let full = format!("{}.{name}", module.as_str());
+                let _prev = map.insert(local.into(), full.into_boxed_str());
+            }
+        } else if let ruff_python_ast::Stmt::If(node) = stmt {
+            collect_stmt_imports(&node.body, map);
+            for clause in &node.elif_else_clauses {
+                collect_stmt_imports(&clause.body, map);
+            }
+        } else if let ruff_python_ast::Stmt::Try(node) = stmt {
+            collect_stmt_imports(&node.body, map);
+            for handler in &node.handlers {
+                let ruff_python_ast::ExceptHandler::ExceptHandler(inner) = handler;
+                collect_stmt_imports(&inner.body, map);
+            }
+            collect_stmt_imports(&node.orelse, map);
+            collect_stmt_imports(&node.finalbody, map);
+        } else {
+            // Other statements do not declare module-level import aliases.
+        }
+    }
+}
+
+/// Resolve `SyntaxProperty::QualifiedName` for a Python `Name` or dotted `Attribute` expression.
+pub(super) fn qualified_name_fact(
+    node: AnyNodeRef<'_>,
+    imports: &std::collections::HashMap<Box<str>, Box<str>>,
+) -> SyntaxValue {
+    let mut parts: Vec<&str> = Vec::new();
+    let root = if let AnyNodeRef::ExprName(name) = node {
+        name.id.as_str()
+    } else if let AnyNodeRef::ExprAttribute(attr) = node {
+        parts.push(attr.attr.as_str());
+        let mut cur = attr.value.as_ref();
+        loop {
+            if let ruff_python_ast::Expr::Name(name) = cur {
+                break name.id.as_str();
+            }
+            if let ruff_python_ast::Expr::Attribute(inner) = cur {
+                parts.push(inner.attr.as_str());
+                cur = inner.value.as_ref();
+                continue;
+            }
+            return SyntaxValue::Absent;
+        }
+    } else {
+        return SyntaxValue::Absent;
+    };
+    let head = imports.get(root).map_or(root, Box::as_ref);
+    if parts.is_empty() {
+        return SyntaxValue::Text(head.to_owned());
+    }
+    parts.reverse();
+    let mut out =
+        String::with_capacity(head.len() + parts.iter().map(|part| part.len() + 1).sum::<usize>());
+    out.push_str(head);
+    for part in parts {
+        out.push('.');
+        out.push_str(part);
+    }
+    SyntaxValue::Text(out)
+}
+
 /// Resolve a node-local Python language fact directly from `AnyNodeRef`.
 pub(super) fn node_fact(
     node: AnyNodeRef<'_>,
@@ -744,7 +853,8 @@ pub(super) fn node_fact(
             Ok(numeric_fact(node, source, property).unwrap_or(SyntaxValue::Absent))
         }
         SyntaxProperty::ExpressionPure => Ok(expression_pure(node).unwrap_or(SyntaxValue::Absent)),
-        SyntaxProperty::ExpressionKey
+        SyntaxProperty::QualifiedName
+        | SyntaxProperty::ExpressionKey
         | SyntaxProperty::NumericSuffix
         | SyntaxProperty::NumericWidth
         | SyntaxProperty::NumericExact

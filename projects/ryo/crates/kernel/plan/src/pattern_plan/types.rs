@@ -239,6 +239,10 @@ pub struct MatchPlan {
     pub alternatives: Vec<MatchClause>,
 }
 
+/// Disjunctive `where` group (`(branch1 or branch2)`), satisfied when any branch holds completely.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OrBranches(pub Vec<Vec<MatchCondition>>);
+
 /// A single projection over a bound pattern.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MatchClause {
@@ -248,6 +252,8 @@ pub struct MatchClause {
     pub extent: MatchExtent,
     /// Conjunction over successful bindings.
     pub conditions: Vec<MatchCondition>,
+    /// Disjunctive `where` groups evaluated after the match.
+    pub or_groups: Vec<OrBranches>,
     /// Demand attached to this emission only.
     pub suppression: EmissionPolicy,
 }
