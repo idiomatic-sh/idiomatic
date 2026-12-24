@@ -526,12 +526,12 @@ mod tests {
     use ryo_language::Instruments;
     use ryo_language::NameText;
     use ryo_language::TreeReadServicePort as TreeRead;
+    use ryo_language::author::types::ByteSlice;
     use ryo_language::connection::concepts::vocabulary::types::WordForm;
     use ryo_language::connection::errors::WalkError;
     use ryo_language::connection::types::WalkRequest;
     use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as SyntaxReadServicePort;
     use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
-    use ryo_language::author::types::ByteSlice;
 
     use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 

@@ -22,7 +22,9 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{AnnotationKind, NodeFacts, SyntaxToken};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    AnnotationKind, KindMask, NodeFacts, SyntaxToken, TokenSelection,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
@@ -203,11 +205,10 @@ where
                     if let Some(label) = issue.labels.as_slice().first() {
                         let start = label.offset();
                         let end = label.offset().saturating_add(label.len());
-                        self.consumer
-                            .syntax_diagnostic(ryo_language::ByteSpan {
-                                start: Offset::from(start),
-                                end: Offset::from(end),
-                            });
+                        self.consumer.syntax_diagnostic(ryo_language::ByteSpan {
+                            start: Offset::from(start),
+                            end: Offset::from(end),
+                        });
                     }
                 }
                 return Err(WalkError::Rejected);
@@ -230,28 +231,13 @@ where
 }
 
 impl<'ast> LazySemantic<'ast> {
-    /// Resolve `NodeId` for any native `AstKind` in O(1) via a lazily built address map.
+    /// Resolve `NodeId` for any native `AstKind` in O(1) directly from Oxc's node slot.
     fn node_id(&self, kind: AstKind<'ast>) -> Result<NodeId, OxcFactMiss> {
-        let map = self.node_ids.get_or_init(|| {
-            let nodes = self.semantic.nodes();
-            let mut index = HashMap::with_capacity(nodes.len());
-            for node in nodes.iter() {
-                let _prev = index.insert(
-                    NodeKey {
-                        ty: node.kind().ty(),
-                        addr: node.kind().address(),
-                    },
-                    node.id(),
-                );
-            }
-            index
-        });
-        map.get(&NodeKey {
-            ty: kind.ty(),
-            addr: kind.address(),
-        })
-        .copied()
-        .ok_or(OxcFactMiss::Dynamic)
+        let id = kind.node_id();
+        if id == NodeId::DUMMY || id.index() >= self.semantic.nodes().len() {
+            return Err(OxcFactMiss::Dynamic);
+        }
+        Ok(id)
     }
 }
 
@@ -274,7 +260,7 @@ pub(super) struct OxcTreeReader<'ast, 'a, I, D> {
     /// Lazy raw comment table (`OnceCell`).
     comments: OnceCell<Vec<RawComment>>,
     /// Lazy bitset of lexical token kinds present in `parsed.tokens` + comments (`OnceCell`).
-    token_kinds: OnceCell<[u64; 4]>,
+    token_kinds: OnceCell<KindMask>,
     /// Lazy semantic model without CFG (`OnceCell`).
     semantic: OnceCell<LazySemantic<'ast>>,
     /// Lazy semantic model with CFG (`OnceCell`).
@@ -332,11 +318,18 @@ where
         children::push_children(node, self.source_len, out);
     }
 
-    fn tokens(&self, node: Self::Node, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
         if self.demand == TokenDemand::NodesOnly {
             return;
         }
-        tokens::push_node_tokens(self.parsed, self.source, self.source_len, node, out);
+        tokens::push_node_tokens(
+            self.parsed,
+            self.source,
+            self.source_len,
+            node,
+            selection,
+            out,
+        );
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -377,66 +370,37 @@ where
         if self.demand == TokenDemand::NodesOnly {
             return Flag::Lowered;
         }
-        let bits = self.token_kinds.get_or_init(|| {
-            let mut set = [0_u64; 4];
-            let mark = |words: &mut [u64; 4], target: Kind| {
-                let id = usize::from(u16::from(syntax_types::kind_bits(target)));
-                if let Some(word) = words.get_mut(id >> 6_u32) {
-                    *word |= 1_u64 << (id & 63);
-                }
-            };
+        let mask = self.token_kinds.get_or_init(|| {
+            let mut set = KindMask::empty();
             // Gaps/whitespace/errors can appear between any tokens or around trivia.
-            mark(&mut set, Kind::Extra(crate::domain::extras::types::Extra::Whitespace));
-            mark(&mut set, Kind::Extra(crate::domain::extras::types::Extra::Error));
+            set.insert(syntax_types::kind_bits(Kind::Extra(
+                crate::domain::extras::types::Extra::Whitespace,
+            )));
+            set.insert(syntax_types::kind_bits(Kind::Extra(
+                crate::domain::extras::types::Extra::Error,
+            )));
             if self.parsed.program.hashbang.is_some() {
-                mark(&mut set, Kind::Extra(crate::domain::extras::types::Extra::Hashbang));
+                set.insert(syntax_types::kind_bits(Kind::Extra(
+                    crate::domain::extras::types::Extra::Hashbang,
+                )));
             }
             for comment in &self.parsed.program.comments {
-                mark(
-                    &mut set,
-                    Kind::Token(if comment.is_line() {
-                        crate::domain::tokens::types::Token::Line
-                    } else {
-                        crate::domain::tokens::types::Token::Block
-                    }),
-                );
+                set.insert(syntax_types::kind_bits(Kind::Token(if comment.is_line() {
+                    crate::domain::tokens::types::Token::Line
+                } else {
+                    crate::domain::tokens::types::Token::Block
+                })));
             }
             for tok in &self.parsed.tokens {
                 if tok.start() < tok.end()
                     && let Ok(base) = schemas::token_kind(tok.kind())
                 {
-                    mark(&mut set, base);
-                    // Contextual overrides can turn identifiers/keywords/strings into JSX/ImportOptions.
-                    match base {
-                        Kind::Token(
-                            crate::domain::tokens::types::Token::Identifier
-                            | crate::domain::tokens::types::Token::Keyword,
-                        ) => {
-                            mark(&mut set, Kind::Token(crate::domain::tokens::types::Token::Identifier));
-                            mark(&mut set, Kind::Token(crate::domain::tokens::types::Token::Keyword));
-                            mark(
-                                &mut set,
-                                Kind::Token(crate::domain::tokens::types::Token::JsxIdentifier),
-                            );
-                        }
-                        Kind::Token(crate::domain::tokens::types::Token::String) => {
-                            mark(&mut set, Kind::Token(crate::domain::tokens::types::Token::JsxText));
-                        }
-                        Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) | Kind::Pattern(_) => {}
-                    }
+                    schemas::mark_possible_lexical_kinds(&mut set, base);
                 }
             }
             set
         });
-        let id = usize::from(u16::from(kind));
-        if bits
-            .get(id >> 6_u32)
-            .is_some_and(|word| (word & (1_u64 << (id & 63))) != 0)
-        {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
+        mask.contains(kind)
     }
 
     fn comments(&self) -> &[RawComment] {
@@ -491,7 +455,6 @@ where
             });
             LazySemantic {
                 semantic: analysis.semantic,
-                node_ids: OnceCell::new(),
                 live: OnceCell::new(),
                 counts: RefCell::new(AccessCounts::default()),
             }
@@ -509,7 +472,6 @@ where
             });
             LazySemantic {
                 semantic: analysis.semantic,
-                node_ids: OnceCell::new(),
                 live: OnceCell::new(),
                 counts: RefCell::new(AccessCounts::default()),
             }

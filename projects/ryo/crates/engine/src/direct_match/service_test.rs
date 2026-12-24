@@ -121,10 +121,23 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
         out.extend_from_slice(&self.0.nodes[node].children);
     }
 
-    fn tokens(&self, node: Self::Node, out: &mut Vec<SyntaxToken>) {
+    fn tokens(
+        &self,
+        node: Self::Node,
+        selection: ryo_language::walk::concepts::syntax_tree::schema::TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
         for &(owner, tok) in &self.0.tokens {
             if owner == node {
-                out.push(tok);
+                let keep = match selection {
+                    ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All => true,
+                    ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::Only(
+                        mask,
+                    ) => mask.contains(tok.kind) == ryo_language::Flag::Raised,
+                };
+                if keep {
+                    out.push(tok);
+                }
             }
         }
     }
@@ -154,7 +167,6 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
         self.0.annotation_kind
     }
 
-
     fn token_fact(
         &self,
         _owner: Self::Node,
@@ -166,8 +178,12 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
 
     fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
 
-    fn has_token_kind(&self, _kind: KindBits) -> ryo_language::Flag {
-        ryo_language::Flag::Raised
+    fn has_token_kind(&self, kind: KindBits) -> ryo_language::Flag {
+        if self.0.tokens.iter().any(|&(_, tok)| tok.kind == kind) {
+            ryo_language::Flag::Raised
+        } else {
+            ryo_language::Flag::Lowered
+        }
     }
 
     fn flow_graph(&self) -> Result<&FileFlow, WalkError> {
@@ -736,4 +752,136 @@ fn grammar_closure_prunes_unreachable_subtrees() {
     };
     let program = compiler.compile(&grammar, &[plan]).expect("compile");
     assert_eq!(program.descend[1], WalkAction::SkipSubtree);
+}
+
+#[test]
+fn regex_screen_preserves_word_boundary_and_nested_class_token_matches() {
+    let source = b"debugger;";
+    let provider = FixtureProvider {
+        nodes: vec![FixtureNode {
+            facts: NodeFacts {
+                kind: KindBits(1),
+                field: FieldCode(0),
+                tag: OperatorTag::Absent,
+                span: ByteSpan {
+                    start: Offset(0),
+                    end: Offset(9),
+                },
+            },
+            children: vec![],
+            fact_name: None,
+            fact_number: None,
+        }],
+        tokens: vec![(
+            0,
+            SyntaxToken {
+                kind: KindBits(50),
+                field: FieldCode(0),
+                span: ByteSpan {
+                    start: Offset(8),
+                    end: Offset(9),
+                },
+                significance: TokenSignificance::Significant,
+            },
+        )],
+        comments: vec![],
+        annotation_kind: AnnotationKind::Absent,
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+    };
+    let plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Token,
+                kinds: vec![KindBits(50)],
+                tests: vec![StructuralTest::Matches(String::from(r"^\B[;]$").into())],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let compiler = factory::compiler(QuietKit);
+    let program = compiler.compile(&[], &[plan]).expect("compile");
+    let policy = RecordingPolicy::default();
+    let mut exec = factory::executor(
+        &provider,
+        &policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+    let hits = exec
+        .execute(
+            &program,
+            NameText::from("src/a.ts"),
+            ByteSlice::from(source.as_slice()),
+        )
+        .expect("execute");
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].start, hits[0].end), (8, 9));
+}
+
+#[test]
+fn token_root_prunes_when_has_token_kind_is_lowered() {
+    let source = b"abc";
+    let provider = FixtureProvider {
+        nodes: vec![FixtureNode {
+            facts: NodeFacts {
+                kind: KindBits(1),
+                field: FieldCode(0),
+                tag: OperatorTag::Absent,
+                span: ByteSpan {
+                    start: Offset(0),
+                    end: Offset(3),
+                },
+            },
+            children: vec![],
+            fact_name: None,
+            fact_number: None,
+        }],
+        tokens: vec![],
+        comments: vec![],
+        annotation_kind: AnnotationKind::Absent,
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+    };
+    let plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Token,
+                kinds: vec![KindBits(77)],
+                tests: vec![],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let compiler = factory::compiler(QuietKit);
+    let program = compiler.compile(&[], &[plan]).expect("compile");
+    let policy = RecordingPolicy::default();
+    let mut exec = factory::executor(
+        &provider,
+        &policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+    let hits = exec
+        .execute(
+            &program,
+            NameText::from("src/b.ts"),
+            ByteSlice::from(source.as_slice()),
+        )
+        .expect("execute");
+    assert_eq!(hits.len(), 0);
 }

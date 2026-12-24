@@ -84,9 +84,9 @@ pub(crate) fn linked()
 
 /// The `walk` use case over the language's real syntax and notes adapters.
 #[must_use = "builds the concrete Rust walk for crate unit tests"]
-pub(crate) fn walk()
--> impl WalkProviderServicePort<Instruments = QuietKit> + SyntaxTreeProviderServicePort + PolicyServicePort
-{
+pub(crate) fn walk() -> impl WalkProviderServicePort<Instruments = QuietKit>
++ SyntaxTreeProviderServicePort
++ PolicyServicePort {
     walk_with(QuietKit)
 }
 

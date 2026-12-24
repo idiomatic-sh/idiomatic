@@ -1,8 +1,8 @@
 //! Literal compatibility depends on both peers.
 use super::schema::{
     BindingAccess, BindingState, CharacterEscape, CommentDemand, Compatibility, Disposition,
-    ExpressionKey, FloatPrecision, FlowEdge, FlowEnd, LiteralKey, PatternClass,
-    PatternReference, PatternSequence, PatternStatus, SyntaxItemKey, SyntaxValue,
+    ExpressionKey, FloatPrecision, FlowEdge, FlowEnd, LiteralKey, PatternClass, PatternReference,
+    PatternSequence, PatternStatus, SyntaxItemKey, SyntaxValue,
 };
 use super::schema::{StreamCount, StreamTotals};
 use crate::MeasurementCount;

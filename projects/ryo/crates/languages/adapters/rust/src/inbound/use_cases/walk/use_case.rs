@@ -2,10 +2,10 @@
 //! and lends the parsed file to `ParsedVisitServicePort`.
 use crate::domain::syntax::constants::WARNINGS;
 use crate::domain::syntax::types::{Directive, Level};
+use ryo_language::SuppressionKind;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
-use ryo_language::SuppressionKind;
 
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;

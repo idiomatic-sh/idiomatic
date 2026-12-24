@@ -15,14 +15,16 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{AnnotationKind, NodeFacts, SyntaxToken};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    AnnotationKind, KindMask, NodeFacts, SyntaxToken, TokenSelection,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
-    ByteSpan, FieldCode, Instruments, NameText, Offset, PointName, SyntaxAcceptance,
-    SyntaxProperty, TokenDemand,
+    ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, PointName,
+    SyntaxAcceptance, SyntaxProperty, TokenDemand,
 };
 
 /// Exclusive measurement points owned by `ruff_tree`.
@@ -127,6 +129,8 @@ pub(super) struct RuffSyntaxTree<'ast, I, F, G> {
     nodes: &'ast G,
     /// Exclusive measurement kit.
     instruments: &'ast I,
+    /// Lazy exact bitset of lexical token kinds present in `parsed.tokens()`.
+    token_kinds: OnceCell<KindMask>,
     /// Lazily materialized file comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
 }
@@ -183,10 +187,11 @@ where
         schemas::push_children(self.fields, self.nodes, node, out);
     }
 
-    fn tokens(&self, node: Self::Node, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
         if self.demand == TokenDemand::NodesOnly {
             return;
         }
+        let start_len = out.len();
         let span = self.node_span(node);
         schemas::push_node_tokens(
             self.fields,
@@ -196,6 +201,20 @@ where
             span,
             out,
         );
+        if let TokenSelection::Only(mask) = selection {
+            let mut write = start_len;
+            for read in start_len..out.len() {
+                if let Some(&tok) = out.get(read)
+                    && mask.contains(tok.kind) == Flag::Raised
+                {
+                    if let Some(slot) = out.get_mut(write) {
+                        *slot = tok;
+                    }
+                    write += 1;
+                }
+            }
+            out.truncate(write);
+        }
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -218,12 +237,20 @@ where
 
     fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
 
-    fn has_token_kind(&self, _kind: ryo_language::KindBits) -> ryo_language::Flag {
+    fn has_token_kind(&self, kind: KindBits) -> Flag {
         if self.demand == TokenDemand::NodesOnly {
-            ryo_language::Flag::Lowered
-        } else {
-            ryo_language::Flag::Raised
+            return Flag::Lowered;
         }
+        let mask = self.token_kinds.get_or_init(|| {
+            let mut set = KindMask::empty();
+            for tok in self.parsed.tokens() {
+                if !tok.range().is_empty() {
+                    set.insert(syntax_types::kind_bits(schemas::token_kind(tok.kind())));
+                }
+            }
+            set
+        });
+        mask.contains(kind)
     }
 
     fn comments(&self) -> &[RawComment] {
@@ -285,6 +312,7 @@ where
             fields: &self.adapter.fields,
             nodes: &self.adapter.nodes,
             instruments: kit,
+            token_kinds: OnceCell::new(),
             comments: OnceCell::new(),
         };
         C::Walk::from((&mut *self.consumer, &tree)).run()?;

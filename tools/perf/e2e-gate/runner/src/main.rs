@@ -3598,7 +3598,8 @@ mod structural {
         let program = direct_match::factory::compiler(kit.clone())
             .compile(&vocab.grammar, &plans)
             .map_err(|err| format!("compile {err:?}"))?;
-        let execute = |next: &AtomicUsize| -> Result<(Vec<CanonicalFinding>, usize), String> {
+        let execute = |next: &AtomicUsize|
+         -> Result<(Vec<(usize, Vec<CanonicalFinding>)>, usize), String> {
             let worker = walk.try_worker().map_err(|e| format!("{e:?}"))?;
             let mut executor = direct_match::factory::executor(
                 &worker,
@@ -3606,7 +3607,7 @@ mod structural {
                 direct_match::concepts::flow_reachability::factory::new(kit.clone()),
                 kit.clone(),
             );
-            let mut findings = Vec::new();
+            let mut chunks = Vec::new();
             let mut refused = 0;
             const CHUNK: usize = 8;
             loop {
@@ -3615,6 +3616,7 @@ mod structural {
                     break;
                 }
                 let hi = (lo + CHUNK).min(paths.len());
+                let mut chunk_findings = Vec::new();
                 for &file in &paths[lo..hi] {
                     let disk;
                     let bytes = if let Some(edited) = request
@@ -3637,7 +3639,7 @@ mod structural {
                         Err(error) => return Err(format!("{file}: {error:?}")),
                     };
                     for hit in hits {
-                        findings.push(CanonicalFinding {
+                        chunk_findings.push(CanonicalFinding {
                             rule: owners[hit.rule].clone(),
                             file: file.to_owned(),
                             start: hit.start,
@@ -3645,12 +3647,20 @@ mod structural {
                         });
                     }
                 }
+                if !chunk_findings.is_empty() {
+                    chunks.push((lo, chunk_findings));
+                }
             }
-            Ok((findings, refused))
+            Ok((chunks, refused))
         };
         let next = AtomicUsize::new(0);
         let (findings, refused) = if workers == 1 {
-            execute(&next)?
+            let (chunks, refused) = execute(&next)?;
+            let mut rows = Vec::new();
+            for (_lo, hits) in chunks {
+                rows.extend(hits);
+            }
+            (rows, refused)
         } else {
             std::thread::scope(|scope| -> Result<_, String> {
                 let jobs: Vec<_> = (0..workers)
@@ -3660,12 +3670,17 @@ mod structural {
                         scope.spawn(move || task(cursor))
                     })
                     .collect();
-                let mut rows = Vec::new();
+                let mut all_chunks = Vec::new();
                 let mut refused = 0;
                 for job in jobs {
-                    let (hits, count) = job.join().map_err(|_| "worker panic")??;
-                    rows.extend(hits);
+                    let (chunks, count) = job.join().map_err(|_| "worker panic")??;
+                    all_chunks.extend(chunks);
                     refused += count;
+                }
+                all_chunks.sort_by_key(|(lo, _)| *lo);
+                let mut rows = Vec::new();
+                for (_lo, hits) in all_chunks {
+                    rows.extend(hits);
                 }
                 Ok((rows, refused))
             })?
@@ -3935,7 +3950,7 @@ mod structural {
                 run(guarded, "used.ts", "let x=0; x; // unrelated").unwrap(),
                 ["x", "x"]
             );
-            assert_eq!(counts(), [1, 1, 1]);
+            assert_eq!(counts(), [0, 1, 1]);
             let mut check = |rule: &str, source: &str, expected: &[&str]| {
                 assert_eq!(
                     run(rule, "used.ts", source).expect(rule),
@@ -3948,7 +3963,7 @@ mod structural {
                 "let x=0; x=1; x;",
                 &["x"],
             );
-            assert_eq!(counts(), [2, 1, 1]);
+            assert_eq!(counts(), [1, 1, 1]);
             check(
                 r#"match x: literal where x.numeric_radix = 16 and x.numeric_value = 15 and x.numeric_width = 64; emit x;"#,
                 "[0xf,15,0x10];",
@@ -3964,7 +3979,7 @@ mod structural {
                 "`hello`;",
                 &["`hello`"],
             );
-            assert_eq!(counts(), [2, 1, 1]);
+            assert_eq!(counts(), [1, 1, 1]);
             check(
                 r#"match x: "binary-expression" {left: a: _, right: b: _} where a.expression_key = b.expression_key and x.op = "punctuator"; emit x;"#,
                 "x===x; x===y; f(1)===f(0x1);",

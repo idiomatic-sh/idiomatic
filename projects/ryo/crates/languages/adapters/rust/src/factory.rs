@@ -501,9 +501,7 @@ pub fn new<
     registrar: &R,
 ) -> Result<
     LanguageConnection<
-        impl NumberedServicePort<
-            Worker: SyntaxTreeProviderServicePort + PolicyServicePort,
-        >
+        impl NumberedServicePort<Worker: SyntaxTreeProviderServicePort + PolicyServicePort>
         + 'static
         + use<
             I,

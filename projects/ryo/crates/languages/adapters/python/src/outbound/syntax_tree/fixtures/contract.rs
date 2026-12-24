@@ -56,7 +56,11 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ProbeWalk<'_, T> {
         self.1.children(root, &mut children);
         self.0.child_count = children.len();
         let mut tokens = Vec::new();
-        self.1.tokens(root, &mut tokens);
+        self.1.tokens(
+            root,
+            ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+            &mut tokens,
+        );
         self.0.token_count = tokens.len();
         self.0.comment_count = self.1.comments().len();
         self.0.unsupported_refused =

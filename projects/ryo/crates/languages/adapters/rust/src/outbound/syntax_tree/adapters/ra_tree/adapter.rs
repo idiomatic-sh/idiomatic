@@ -13,14 +13,16 @@ use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{AnnotationKind, NodeFacts, SyntaxToken};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    AnnotationKind, KindMask, NodeFacts, SyntaxToken, TokenSelection,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
-    ByteSpan, FieldCode, Instruments, NameText, Offset, PointName, SyntaxAcceptance,
-    SyntaxProperty, TokenDemand,
+    ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, PointName,
+    SyntaxAcceptance, SyntaxProperty, TokenDemand,
 };
 
 /// Measurement points owned by `ra_tree`.
@@ -115,6 +117,8 @@ pub(super) struct RaSyntaxTree<'ast, I, F> {
     fields: &'ast F,
     /// Exclusive measurement kit.
     instruments: &'ast I,
+    /// Exact bitset of lexical token kinds observed while building the green tree.
+    token_kinds: KindMask,
     /// Lazily materialized file comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
 }
@@ -170,11 +174,26 @@ where
         schemas::push_children(self.fields, node, self.bom, out);
     }
 
-    fn tokens(&self, node: Self::Node, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
         if self.demand == TokenDemand::NodesOnly {
             return;
         }
+        let start_len = out.len();
         schemas::push_tokens(self.fields, node, self.bom, out);
+        if let TokenSelection::Only(mask) = selection {
+            let mut write = start_len;
+            for read in start_len..out.len() {
+                if let Some(&tok) = out.get(read)
+                    && mask.contains(tok.kind) == Flag::Raised
+                {
+                    if let Some(slot) = out.get_mut(write) {
+                        *slot = tok;
+                    }
+                    write += 1;
+                }
+            }
+            out.truncate(write);
+        }
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -196,11 +215,11 @@ where
 
     fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
 
-    fn has_token_kind(&self, _kind: ryo_language::KindBits) -> ryo_language::Flag {
+    fn has_token_kind(&self, kind: KindBits) -> Flag {
         if self.demand == TokenDemand::NodesOnly {
-            ryo_language::Flag::Lowered
+            Flag::Lowered
         } else {
-            ryo_language::Flag::Raised
+            self.token_kinds.contains(kind)
         }
     }
 
@@ -251,23 +270,28 @@ where
             TopEntryPoint::SourceFile.parse(&lexed.to_input(Edition::CURRENT))
         });
 
-        let (parsed, recovered, complete) = kit.measure(TreePoint::BuildGreen.into(), || {
-            let mut builder = SyntaxTreeBuilder::default();
-            let mut has_error = lexed.errors().next().is_some();
-            let complete = lexed.intersperse_trivia(&output, &mut |step| match step {
-                StrStep::Token { kind, text: lexeme } => builder.token(kind, lexeme),
-                StrStep::Enter { kind } => builder.start_node(kind),
-                StrStep::Exit => builder.finish_node(),
-                StrStep::Error { msg, pos } => {
-                    has_error = true;
-                    builder.error(
-                        msg.to_owned(),
-                        TextSize::new(u32::try_from(pos).unwrap_or(u32::MAX)),
-                    );
-                }
+        let (parsed, recovered, complete, token_kinds) =
+            kit.measure(TreePoint::BuildGreen.into(), || {
+                let mut builder = SyntaxTreeBuilder::default();
+                let mut has_error = lexed.errors().next().is_some();
+                let mut kinds = KindMask::empty();
+                let complete = lexed.intersperse_trivia(&output, &mut |step| match step {
+                    StrStep::Token { kind, text: lexeme } => {
+                        kinds.insert(syntax_types::kind_bits(schemas::kind_of(kind)));
+                        builder.token(kind, lexeme);
+                    }
+                    StrStep::Enter { kind } => builder.start_node(kind),
+                    StrStep::Exit => builder.finish_node(),
+                    StrStep::Error { msg, pos } => {
+                        has_error = true;
+                        builder.error(
+                            msg.to_owned(),
+                            TextSize::new(u32::try_from(pos).unwrap_or(u32::MAX)),
+                        );
+                    }
+                });
+                (builder.finish(), has_error, complete, kinds)
             });
-            (builder.finish(), has_error, complete)
-        });
         if !complete {
             return Err(WalkError::Library);
         }
@@ -285,6 +309,7 @@ where
             demand,
             fields: &self.adapter.fields,
             instruments: kit,
+            token_kinds,
             comments: OnceCell::new(),
         };
         C::Walk::from((&mut *self.consumer, &tree)).run()?;

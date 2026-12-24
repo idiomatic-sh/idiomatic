@@ -14,8 +14,10 @@ use oxc_ast::ast::{
 };
 use oxc_parser::ParserReturn;
 use oxc_span::Span;
-use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSignificance};
-use ryo_language::{FieldCode, Offset};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    KindMask, SyntaxToken, TokenSelection, TokenSignificance,
+};
+use ryo_language::{FieldCode, Flag, Offset};
 
 /// Keyword key marking TypeScript `import("...", { with: ... })` options.
 const IMPORT_OPTIONS_KEY: &str = "with";
@@ -188,7 +190,12 @@ fn slice_trivia(parsed: &ParserReturn<'_>, start: u32, end: u32) -> Vec<(Span, K
 }
 
 /// Compute byte window where a direct operator token may appear for `node`, if any.
-fn operator_window_for(node: Node, start: u32, end: u32, child_spans: &[(u32, u32)]) -> Option<(u32, u32)> {
+fn operator_window_for(
+    node: Node,
+    start: u32,
+    end: u32,
+    child_spans: &[(u32, u32)],
+) -> Option<(u32, u32)> {
     if matches!(node, Node::UnaryExpression | Node::UpdateExpression) {
         Some((start, end))
     } else if matches!(
@@ -235,29 +242,60 @@ fn token_field(
     }
 }
 
-/// Returns `true` when `node` is an atomic leaf production that never owns AST child nodes.
-const fn is_atomic_leaf(node: OxcNode<'_>) -> bool {
-    !matches!(node.kind, OxcKind::AnnotatedBinding { .. })
-        && matches!(
-            node.node,
-            Node::Identifier
-                | Node::Literal
-                | Node::PrivateIdentifier
-                | Node::ThisExpression
-                | Node::Super
-                | Node::DebuggerStatement
-                | Node::TemplateElement
-                | Node::JSXText
-                | Node::JSXIdentifier
-        )
+/// Result of checking whether an Oxc node is an exact single-token lexical leaf.
+enum SingleTokenLeaf {
+    /// Node owns exactly one significant token with identical span and known kind.
+    Exact(Kind),
+    /// Node may own child productions, multiple tokens, or internal trivia.
+    General,
 }
 
-/// Returns `true` when `node` can contribute direct contextual lexical overrides.
-const fn has_direct_context(node: OxcNode<'_>) -> bool {
+/// Classify strict single-token AST leaves that never own child productions or internal trivia.
+const fn single_token_leaf(node: OxcNode<'_>) -> SingleTokenLeaf {
+    let OxcKind::Native(kind) = node.kind else {
+        return SingleTokenLeaf::General;
+    };
+    let pair = if matches!(
+        kind,
+        AstKind::IdentifierReference(_) | AstKind::BindingIdentifier(_)
+    ) {
+        (node.context, Kind::Token(Token::Identifier))
+    } else if matches!(
+        kind,
+        AstKind::IdentifierName(_) | AstKind::LabelIdentifier(_)
+    ) {
+        let ctx = if matches!(node.context, LexicalContext::Normal) {
+            LexicalContext::Identifier
+        } else {
+            node.context
+        };
+        (ctx, Kind::Token(Token::Identifier))
+    } else if matches!(kind, AstKind::StringLiteral(_)) {
+        (node.context, Kind::Token(Token::String))
+    } else if matches!(kind, AstKind::NumericLiteral(_) | AstKind::BigIntLiteral(_)) {
+        (node.context, Kind::Token(Token::Numeric))
+    } else if matches!(kind, AstKind::BooleanLiteral(_)) {
+        (node.context, Kind::Token(Token::Boolean))
+    } else if matches!(kind, AstKind::NullLiteral(_)) {
+        (node.context, Kind::Token(Token::Null))
+    } else if matches!(kind, AstKind::RegExpLiteral(_)) {
+        (node.context, Kind::Token(Token::RegularExpression))
+    } else if matches!(kind, AstKind::PrivateIdentifier(_)) {
+        (node.context, Kind::Token(Token::PrivateIdentifier))
+    } else if matches!(kind, AstKind::ThisExpression(_) | AstKind::Super(_)) {
+        (node.context, Kind::Token(Token::Keyword))
+    } else {
+        return SingleTokenLeaf::General;
+    };
+    SingleTokenLeaf::Exact(schemas::lexical_kind(pair.0, pair.1))
+}
+
+/// Whether `node` can contribute direct contextual lexical overrides.
+const fn has_direct_context(node: OxcNode<'_>) -> Flag {
     if !matches!(node.context, LexicalContext::Normal) {
-        return true;
+        return Flag::Raised;
     }
-    matches!(
+    if matches!(
         node.kind,
         OxcKind::Native(
             AstKind::JSXIdentifier(_)
@@ -270,52 +308,63 @@ const fn has_direct_context(node: OxcNode<'_>) -> bool {
                 | AstKind::IdentifierName(_)
                 | AstKind::LabelIdentifier(_)
         )
-    )
+    ) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
 }
 
-/// Zero-allocation fast path for atomic leaf nodes (e.g. `Identifier`, `Literal`).
-fn push_leaf_tokens(
-    parsed: &ParserReturn<'_>,
-    node: OxcNode<'_>,
-    start: u32,
-    end: u32,
-    out: &mut Vec<SyntaxToken>,
-) {
-    let tok_lo = parsed.tokens.partition_point(|tok| tok.start() < start);
-    let tok_slice = parsed.tokens.get(tok_lo..).unwrap_or_default();
-    let direct_ctx = if node.context != LexicalContext::Normal {
-        node.context
-    } else if matches!(node.kind, OxcKind::Native(AstKind::JSXIdentifier(_))) {
-        LexicalContext::JsxName
-    } else if matches!(
-        node.kind,
-        OxcKind::Native(AstKind::IdentifierName(_) | AstKind::LabelIdentifier(_))
-    ) {
-        LexicalContext::Identifier
-    } else {
-        LexicalContext::Normal
+/// Whether `selection` requests any trivia or comment token kinds.
+fn selection_wants_trivia(selection: TokenSelection) -> Flag {
+    const TRIVIA: [Kind; 5] = [
+        Kind::Token(Token::Line),
+        Kind::Token(Token::Block),
+        Kind::Extra(Extra::Whitespace),
+        Kind::Extra(Extra::Hashbang),
+        Kind::Extra(Extra::Error),
+    ];
+    let TokenSelection::Only(mask) = selection else {
+        return Flag::Raised;
     };
-    for tok in tok_slice {
-        if tok.start() >= end {
-            break;
+    for kind in TRIVIA {
+        if mask.contains(syntax_types::kind_bits(kind)) == Flag::Raised {
+            return Flag::Raised;
         }
-        if tok.start() >= tok.end() || tok.end() > end {
-            continue;
-        }
-        let Ok(base) = schemas::token_kind(tok.kind()) else {
-            continue;
-        };
-        let mapped = schemas::lexical_kind(direct_ctx, base);
-        let significance = match mapped {
-            Kind::Extra(_) | Kind::Token(Token::Line | Token::Block) => TokenSignificance::Trivia,
-            Kind::Node(_) | Kind::Token(_) | Kind::Pattern(_) => TokenSignificance::Significant,
-        };
-        out.push(SyntaxToken {
-            kind: syntax_types::kind_bits(mapped),
-            field: FieldCode::NO_FIELD,
-            span: schemas::byte_span(tok.span()),
-            significance,
-        });
+    }
+    Flag::Lowered
+}
+
+/// Whether `selection` requests only template/regex token kinds that `node` cannot own.
+fn skip_by_template_or_regex_owner(node: OxcNode<'_>, selection: TokenSelection) -> Flag {
+    let TokenSelection::Only(mask) = selection else {
+        return Flag::Lowered;
+    };
+    let mut allowed = KindMask::empty();
+    allowed.insert(syntax_types::kind_bits(Kind::Token(
+        Token::RegularExpression,
+    )));
+    allowed.insert(syntax_types::kind_bits(Kind::Token(Token::Template)));
+    if mask.is_subset_of(&allowed) == Flag::Lowered {
+        return Flag::Lowered;
+    }
+    if matches!(
+        node.kind,
+        OxcKind::Native(
+            AstKind::RegExpLiteral(_) | AstKind::TemplateElement(_) | AstKind::TemplateLiteral(_)
+        )
+    ) {
+        Flag::Lowered
+    } else {
+        Flag::Raised
+    }
+}
+
+/// Whether `selection` accepts `bits`.
+fn selection_accepts(selection: TokenSelection, bits: ryo_language::KindBits) -> Flag {
+    match selection {
+        TokenSelection::All => Flag::Raised,
+        TokenSelection::Only(mask) => mask.contains(bits),
     }
 }
 
@@ -339,6 +388,7 @@ pub(in super::super) fn push_node_tokens(
     source: &str,
     source_len: Offset,
     node: OxcNode<'_>,
+    selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
 ) {
     let start = u32::from(node.span.start);
@@ -347,12 +397,64 @@ pub(in super::super) fn push_node_tokens(
         return;
     }
 
-    if is_atomic_leaf(node) {
-        push_leaf_tokens(parsed, node, start, end, out);
+    if let SingleTokenLeaf::Exact(mapped) = single_token_leaf(node) {
+        let bits = syntax_types::kind_bits(mapped);
+        if selection_accepts(selection, bits) == Flag::Raised {
+            out.push(SyntaxToken {
+                kind: bits,
+                field: FieldCode::NO_FIELD,
+                span: schemas::byte_span(Span::new(start, end)),
+                significance: TokenSignificance::Significant,
+            });
+        }
         return;
     }
 
-    let ranges = if has_direct_context(node) {
+    if skip_by_template_or_regex_owner(node, selection) == Flag::Raised {
+        return;
+    }
+    push_general_tokens(
+        parsed,
+        source,
+        source_len,
+        node,
+        Span::new(start, end),
+        selection,
+        out,
+    );
+}
+
+/// Advance token and trivia cursors past a child production span.
+fn advance_past_child(
+    cursor: u32,
+    tok_slice: &[oxc_parser::Token],
+    tok_idx: &mut usize,
+    trivia_vec: &[(Span, Kind)],
+    triv_idx: &mut usize,
+) {
+    *tok_idx += tok_slice
+        .get(*tok_idx..)
+        .unwrap_or_default()
+        .partition_point(|tok| tok.start() < cursor);
+    *triv_idx += trivia_vec
+        .get(*triv_idx..)
+        .unwrap_or_default()
+        .partition_point(|entry| entry.0.start < cursor);
+}
+
+/// Authoritative child-excluding direct token + trivia merger for general AST productions.
+fn push_general_tokens(
+    parsed: &ParserReturn<'_>,
+    source: &str,
+    source_len: Offset,
+    node: OxcNode<'_>,
+    bounds: Span,
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    let (start, end) = (bounds.start, bounds.end);
+    let wants_trivia = selection_wants_trivia(selection);
+    let ranges = if has_direct_context(node) == Flag::Raised {
         collect_direct_contexts(node)
     } else {
         Vec::new()
@@ -365,7 +467,9 @@ pub(in super::super) fn push_node_tokens(
     let tok_lo = parsed.tokens.partition_point(|tok| tok.start() < start);
     let tok_slice = parsed.tokens.get(tok_lo..).unwrap_or_default();
     let mut tok_idx = 0_usize;
-    let trivia_vec = if parsed.program.comments.is_empty() && parsed.program.hashbang.is_none() {
+    let trivia_vec = if wants_trivia == Flag::Lowered
+        || (parsed.program.comments.is_empty() && parsed.program.hashbang.is_none())
+    {
         Vec::new()
     } else {
         slice_trivia(parsed, start, end)
@@ -387,14 +491,7 @@ pub(in super::super) fn push_node_tokens(
             && cursor < child_end
         {
             cursor = child_end;
-            tok_idx += tok_slice
-                .get(tok_idx..)
-                .unwrap_or_default()
-                .partition_point(|tok| tok.start() < cursor);
-            triv_idx += trivia_vec
-                .get(triv_idx..)
-                .unwrap_or_default()
-                .partition_point(|entry| entry.0.start < cursor);
+            advance_past_child(cursor, tok_slice, &mut tok_idx, &trivia_vec, &mut triv_idx);
             continue;
         }
         advance_valid_token(tok_slice, &mut tok_idx, end);
@@ -408,6 +505,10 @@ pub(in super::super) fn push_node_tokens(
             .get(triv_idx)
             .map_or(limit, |entry| entry.0.start.min(limit));
         let (span, kind) = if cursor < next_tok.min(next_triv) {
+            if wants_trivia == Flag::Lowered {
+                cursor = next_tok.min(next_triv);
+                continue;
+            }
             let (gap_span, extra) =
                 schemas::gap(source, Span::new(cursor, next_tok.min(next_triv)));
             (gap_span, Kind::Extra(extra))
@@ -437,11 +538,14 @@ pub(in super::super) fn push_node_tokens(
             Kind::Node(_) | Kind::Token(_) | Kind::Pattern(_) => TokenSignificance::Significant,
         };
         let field = token_field(source, span, kind, operator_window, &mut operator_emitted);
-        out.push(SyntaxToken {
-            kind: syntax_types::kind_bits(kind),
-            field,
-            span: schemas::byte_span(span),
-            significance,
-        });
+        let bits = syntax_types::kind_bits(kind);
+        if selection_accepts(selection, bits) == Flag::Raised {
+            out.push(SyntaxToken {
+                kind: bits,
+                field,
+                span: schemas::byte_span(span),
+                significance,
+            });
+        }
     }
 }

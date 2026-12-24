@@ -1,6 +1,6 @@
 //! Pure read-only language facts for one parsed file.
 
-use super::schema::{AnnotationKind, NodeFacts, SyntaxToken};
+use super::schema::{AnnotationKind, NodeFacts, SyntaxToken, TokenSelection};
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use crate::{Flag, KindBits, SyntaxProperty};
@@ -23,8 +23,8 @@ pub trait SyntaxTreeServicePort {
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>);
 
     /// Append direct lexical tokens and trivia owned by `node` (excluding tokens inside
-    /// direct child productions) in byte order into `out`.
-    fn tokens(&self, node: Self::Node, out: &mut Vec<SyntaxToken>);
+    /// direct child productions) matching `selection` in byte order into `out`.
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>);
 
     /// Resolve a language fact for `node` lazily on demand.
     ///

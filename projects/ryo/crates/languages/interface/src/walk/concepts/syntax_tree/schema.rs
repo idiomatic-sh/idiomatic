@@ -1,6 +1,68 @@
 //! Pure language-fact data returned by a native syntax tree view.
 
-use crate::{ByteSpan, FieldCode, KindBits};
+use crate::{ByteSpan, FieldCode, Flag, KindBits};
+
+/// Fixed 1,024-bit vocabulary kind membership set (matching the kernel vocabulary limit).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub struct KindMask {
+    /// Sixteen 64-bit words covering kind codes `0..1024`.
+    words: [u64; 16],
+}
+
+impl KindMask {
+    /// Empty kind mask with no bits set.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self { words: [0_u64; 16] }
+    }
+
+    /// Record `kind` in this mask.
+    pub fn insert(&mut self, kind: KindBits) {
+        let id = usize::from(u16::from(kind));
+        if let Some(word) = self.words.get_mut(id >> 6_u32) {
+            *word |= 1_u64 << (id & 63);
+        }
+    }
+
+    /// Whether `kind` is set in this mask.
+    #[must_use]
+    pub fn contains(&self, kind: KindBits) -> Flag {
+        let id = usize::from(u16::from(kind));
+        if self
+            .words
+            .get(id >> 6_u32)
+            .is_some_and(|word| (word & (1_u64 << (id & 63))) != 0)
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Whether `self` contains zero bits outside `allowed`.
+    #[must_use]
+    pub fn is_subset_of(&self, allowed: &Self) -> Flag {
+        if self
+            .words
+            .iter()
+            .zip(&allowed.words)
+            .all(|(&lhs, &rhs)| (lhs & !rhs) == 0)
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+}
+
+/// Pure language-fact filter specifying which direct token kinds the caller requests.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum TokenSelection {
+    /// Return every direct lexical token and trivia slice owned by the node.
+    All,
+    /// Return only direct tokens/trivia whose vocabulary kind is set in the mask.
+    Only(KindMask),
+}
 
 /// Grammar-specific operator or modifier tag when present on a production.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]

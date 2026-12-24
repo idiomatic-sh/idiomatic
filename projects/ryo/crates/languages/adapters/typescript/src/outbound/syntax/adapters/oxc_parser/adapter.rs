@@ -2,12 +2,12 @@
 use super::constants::{
     ALLOCATOR_RETAIN_BYTES, ARENA_RETAIN_ITEMS, NOT_UTF8, TYPESCRIPT_SOURCE_WORD_COLUMNS,
 };
+use super::passes::SyntaxOxcWriterReader;
 use super::passes::flow::OxcGraphCollectionServicePort as _;
 use super::passes::patterns::PatternCollectionServicePort as _;
 use super::passes::projection::TokenProjectionServicePort as _;
 use super::passes::semantics::SemanticFactsServicePort as _;
 use super::passes::writer::SiblingFieldsServicePort as _;
-use super::passes::SyntaxOxcWriterReader;
 use super::schemas;
 use super::types::{LiveProgram, OxcBuffers};
 use super::types::{NodeProjection, Production};
@@ -24,6 +24,7 @@ use oxc_parser::config::RuntimeParserConfig;
 use oxc_parser::{Parser, ParserReturn};
 use oxc_semantic::SemanticBuilder;
 use oxc_span::Span;
+use ryo_language::FileColumns;
 use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::Offset;
@@ -41,7 +42,6 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{FieldRequest, FillDemand, WalkRequest};
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
-use ryo_language::FileColumns;
 use ryo_language::{TreeLookupServicePort as Lookup, author::types::ValidatedSource};
 
 use core::mem;

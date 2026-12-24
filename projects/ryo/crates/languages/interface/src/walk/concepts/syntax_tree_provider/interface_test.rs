@@ -47,7 +47,12 @@ impl SyntaxTreeServicePort for SampleTree<'_> {
         }
     }
 
-    fn tokens(&self, _node: Self::Node, out: &mut Vec<SyntaxToken>) {
+    fn tokens(
+        &self,
+        _node: Self::Node,
+        _selection: crate::walk::concepts::syntax_tree::schema::TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
         if self.demand == TokenDemand::NodesOnly {
             return;
         }
@@ -85,7 +90,6 @@ impl SyntaxTreeServicePort for SampleTree<'_> {
     fn annotation_kind(&self) -> AnnotationKind {
         AnnotationKind::Absent
     }
-
 
     fn token_fact(
         &self,
@@ -233,7 +237,11 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for RecordingWalk<'_, T> {
         }
         if self.0.query_lazy {
             let mut tokens = Vec::new();
-            self.1.tokens(root, &mut tokens);
+            self.1.tokens(
+                root,
+                crate::walk::concepts::syntax_tree::schema::TokenSelection::All,
+                &mut tokens,
+            );
             self.0.tokens += tokens.len();
             self.0.comments += self.1.comments().len();
             let _flow = self.1.flow_graph()?;
@@ -323,4 +331,18 @@ fn bound_provider_lends_lazy_read_only_tree_across_files() {
             SyntaxValue::Text(String::from("gamma")),
         ]
     );
+}
+
+#[test]
+fn kind_mask_insert_contains_and_subset() {
+    let mut narrow = crate::walk::concepts::syntax_tree::schema::KindMask::empty();
+    let mut wide = crate::walk::concepts::syntax_tree::schema::KindMask::empty();
+    narrow.insert(KindBits(7));
+    wide.insert(KindBits(7));
+    wide.insert(KindBits(513));
+    assert_eq!(narrow.contains(KindBits(7)), crate::Flag::Raised);
+    assert_eq!(narrow.contains(KindBits(513)), crate::Flag::Lowered);
+    assert_eq!(wide.contains(KindBits(513)), crate::Flag::Raised);
+    assert_eq!(narrow.is_subset_of(&wide), crate::Flag::Raised);
+    assert_eq!(wide.is_subset_of(&narrow), crate::Flag::Lowered);
 }

@@ -2,10 +2,10 @@
 
 use crate::direct_match::schema::{BoundSlot, CompiledShape};
 use crate::direct_walk::schema::AncestorFrame;
-use ryo_language::Count;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, SyntaxToken};
+use ryo_language::{Count, Flag};
 
 /// Context lent by `direct_walk` for the currently visited production.
 pub(crate) struct NodeContext<'a, T: SyntaxTreeServicePort> {
@@ -15,8 +15,14 @@ pub(crate) struct NodeContext<'a, T: SyntaxTreeServicePort> {
     pub(crate) source: &'a [u8],
     /// Lazily populated byte offsets of line starts when a line predicate runs.
     pub(crate) line_starts: &'a mut Vec<usize>,
-    /// Reusable ancestor buffer mutated in place (no per-visit cloning).
-    pub(crate) ancestors: &'a mut Vec<AncestorFrame<T::Node>>,
+    /// Read-only ancestor slice borrowed directly from `direct_walk` (zero per-node copy).
+    pub(crate) base_ancestors: &'a [AncestorFrame<T::Node>],
+    /// Extra ancestor frames pushed only while descending into child/descendant edges.
+    pub(crate) extra_ancestors: &'a mut Vec<AncestorFrame<T::Node>>,
+    /// Direct children of the visited root node, cached across clauses on the same node.
+    pub(crate) root_children: &'a mut Vec<T::Node>,
+    /// Whether `root_children` has been populated for the currently visited node.
+    pub(crate) root_children_loaded: &'a mut Flag,
     /// All direct children of the immediate parent (or `[root]` at root).
     pub(crate) siblings: &'a [T::Node],
     /// Index of the current node inside `siblings`.

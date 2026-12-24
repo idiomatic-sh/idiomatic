@@ -916,4 +916,3 @@ fn arena_retains_normal_chunks_and_drops_oversized_chunks() {
     release(&mut buffers);
     assert!(buffers.allocator.capacity() <= ALLOCATOR_RETAIN_BYTES);
 }
-

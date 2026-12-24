@@ -85,8 +85,6 @@ use ryo_language::connection::types::WordRequest;
 use ryo_language::connection::types::{FactAnswer, Fill};
 use ryo_language::connection::types::{FieldRequest, FillDemand};
 use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
-use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort as _, SyntaxTreeSessionServicePort as _,
@@ -94,6 +92,8 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::{
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use ryo_language::walk::concepts::{
     policy::interface::PolicyServicePort as _,
     syntax_stream::schema::{Compatibility, Disposition, SuppressionRequest, SyntaxValue},

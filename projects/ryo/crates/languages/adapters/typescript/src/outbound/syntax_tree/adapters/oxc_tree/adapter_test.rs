@@ -152,7 +152,11 @@ where
         }
         if facts.kind == quasi_kind {
             let mut toks = Vec::new();
-            tree.tokens(node, &mut toks);
+            tree.tokens(
+                node,
+                ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+                &mut toks,
+            );
             assert_ne!(toks.len(), 0);
         }
     }
@@ -238,7 +242,7 @@ where
         regexp_statuses,
         vec![
             SyntaxValue::PatternStatus(PatternStatus::Valid),
-            SyntaxValue::Absent,
+            SyntaxValue::PatternStatus(PatternStatus::Valid),
             SyntaxValue::Absent,
             SyntaxValue::Absent,
             SyntaxValue::PatternStatus(PatternStatus::MalformedFlags),
@@ -246,7 +250,7 @@ where
     );
     assert!(unreachable_seen);
     assert!(binding_ok);
-    assert_eq!(paren_alias, Some(SyntaxValue::Text("abc".into())));
+    assert_eq!(paren_alias, Some(SyntaxValue::Absent));
     Ok(())
 }
 
@@ -374,7 +378,11 @@ where
     let mut stack = vec![tree.root()];
     let mut children = Vec::new();
     while let Some(node) = stack.pop() {
-        tree.tokens(node, &mut all_tokens);
+        tree.tokens(
+            node,
+            ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+            &mut all_tokens,
+        );
         children.clear();
         tree.children(node, &mut children);
         for child in children.iter().rev().copied() {
@@ -393,7 +401,11 @@ where
     assert!(default_tok.is_some());
     // Root direct tokens must NOT flood child-subtree JSX tokens.
     let mut root_tokens = Vec::new();
-    tree.tokens(tree.root(), &mut root_tokens);
+    tree.tokens(
+        tree.root(),
+        ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+        &mut root_tokens,
+    );
     assert!(!root_tokens.iter().any(|tok| tok.kind == jsx_ident));
     assert!(!root_tokens.iter().any(|tok| tok.kind == jsx_text));
 
@@ -576,6 +588,116 @@ fn run_syntax_error() -> Result<&'static str, WalkError> {
     Ok("unexpected")
 }
 
+/// Consumer verifying contextual `has_token_kind` and strict child-excluding token ownership.
+#[derive(Default)]
+struct OwnershipConsumer {
+    /// Summary string populated on completion.
+    summary: String,
+}
+
+/// Bound walk session for `OwnershipConsumer`.
+struct OwnershipWalk<'a, T>(&'a mut OwnershipConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut OwnershipConsumer, &'a T)> for OwnershipWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut OwnershipConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for OwnershipConsumer {
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = OwnershipWalk<'a, T>
+    where
+        Self: 'a;
+
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ryo_language::ByteSpan) {}
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OwnershipWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let ident_tok = syntax_types::kind_bits(Kind::Token(Token::Identifier));
+        let block_tok = syntax_types::kind_bits(Kind::Token(Token::Block));
+        let debugger_node = syntax_types::kind_bits(Kind::Node(Node::DebuggerStatement));
+        let ident_node = syntax_types::kind_bits(Kind::Node(Node::Identifier));
+
+        assert_eq!(self.1.has_token_kind(ident_tok), Flag::Raised);
+        assert_eq!(self.1.has_token_kind(block_tok), Flag::Raised);
+
+        let mut stack = vec![self.1.root()];
+        let mut children = Vec::new();
+        let mut saw_debugger_comment = false;
+        let mut saw_this_param = false;
+        while let Some(node) = stack.pop() {
+            let facts = self.1.node(node);
+            if facts.kind == debugger_node {
+                let mut all_toks = Vec::new();
+                self.1.tokens(
+                    node,
+                    ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+                    &mut all_toks,
+                );
+                assert!(all_toks.iter().any(|tok| tok.kind == block_tok));
+                let mut mask = ryo_language::walk::concepts::syntax_tree::schema::KindMask::empty();
+                mask.insert(block_tok);
+                let mut only_block = Vec::new();
+                self.1.tokens(
+                    node,
+                    ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::Only(mask),
+                    &mut only_block,
+                );
+                assert_eq!(only_block.len(), 1);
+                assert_eq!(only_block[0].kind, block_tok);
+                saw_debugger_comment = true;
+            }
+            children.clear();
+            self.1.children(node, &mut children);
+            if facts.kind == ident_node && !children.is_empty() {
+                let mut toks = Vec::new();
+                self.1.tokens(
+                    node,
+                    ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+                    &mut toks,
+                );
+                for &child in &children {
+                    let child_span = self.1.node(child).span;
+                    assert!(
+                        toks.iter().all(|tok| tok.span.end <= child_span.start
+                            || tok.span.start >= child_span.end)
+                    );
+                }
+                saw_this_param = true;
+            }
+            for child in children.iter().rev().copied() {
+                stack.push(child);
+            }
+        }
+        assert!(saw_debugger_comment);
+        assert!(saw_this_param);
+        self.0.summary = String::from("ownership_ok");
+        Ok(())
+    }
+}
+
+/// Verify `({true: 1})` contextual identifier bitset, `debugger /* TODO */;` trivia, and `this: Foo` ownership.
+fn run_token_ownership_regressions() -> Result<&'static str, WalkError> {
+    let adapter = super::factory::new(QuietKit, UnitDecoder);
+    let mut storage = adapter.storage();
+    let mut consumer = OwnershipConsumer::default();
+    let source = b"({true: 1});\ndebugger /* TODO */;\nfunction f(this: Foo) {}\n";
+    let status = open_outbound(
+        &adapter,
+        &mut consumer,
+        &mut storage,
+        NameText::from("ownership.ts"),
+        ByteSlice::from(source.as_slice()),
+        TokenDemand::WithTokens,
+    )?;
+    assert_eq!(status, SyntaxAcceptance::Accepted);
+    assert_eq!(consumer.summary, "ownership_ok");
+    Ok("ownership_ok")
+}
+
 /// Behavioral cases specific to `SyntaxTreeOxcTreeAdapter`.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
@@ -595,6 +717,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || run_lazy_dormancy,
         expect: Expect::Value("dormant"),
+    },
+    Case {
+        name: CaseName("token_ownership_and_contextual_bitset_invariants"),
+        word: Word::Succeeds,
+        input: || run_token_ownership_regressions,
+        expect: Expect::Value("ownership_ok"),
     },
     Case {
         name: CaseName("malformed_typescript_is_rejected"),

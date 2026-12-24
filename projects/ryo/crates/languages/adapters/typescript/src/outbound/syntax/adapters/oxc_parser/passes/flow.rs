@@ -268,4 +268,3 @@ impl<I: Instruments, T, L> OxcGraphCollectionServicePort for SyntaxOxcPassReader
         self.instruments.leave(mark, &[]);
     }
 }
-

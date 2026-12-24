@@ -87,7 +87,12 @@ impl SyntaxTreeServicePort for FakeTree {
         }
     }
 
-    fn tokens(&self, _node: Self::Node, out: &mut Vec<SyntaxToken>) {
+    fn tokens(
+        &self,
+        _node: Self::Node,
+        _selection: ryo_language::walk::concepts::syntax_tree::schema::TokenSelection,
+        out: &mut Vec<SyntaxToken>,
+    ) {
         out.extend_from_slice(&self.tokens);
     }
 
@@ -102,7 +107,6 @@ impl SyntaxTreeServicePort for FakeTree {
     fn annotation_kind(&self) -> AnnotationKind {
         AnnotationKind::Absent
     }
-
 
     fn token_fact(
         &self,

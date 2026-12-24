@@ -4,16 +4,19 @@ use super::interface::CompilerServicePort;
 use crate::direct_match::schema::{
     CapturePattern, ClauseId, CommentDirectiveGrammar, CompiledClause, CompiledCondition,
     CompiledEdge, CompiledPolicy, CompiledShape, ConditionRegex, DirectCompileError, DirectProgram,
-    DirectoryGate, LineExact, LiteralScreen, RegexScreen, SourceExact, is_file_only_condition,
-    value_has_window,
+    DirectoryGate, LineExact, LiteralScreen, RegexScreen, RequiredNeedle, SourceExact,
+    is_file_only_condition, value_has_window,
 };
 use crate::direct_walk::schema::WalkAction;
 use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use instrumentation::{Instruments, PointName};
 use regex::bytes::Regex;
+use regex_syntax::hir::literal::Extractor;
+use regex_syntax::hir::{Capture, Hir, HirKind, Look, Repetition};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
 use ryo_language::{Flag, GrammarClosure, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    Comparison, EmissionPolicy, MatchClause, MatchCondition, MatchElement, MatchPlan,
+    Comparison, EdgePath, EmissionPolicy, MatchClause, MatchCondition, MatchElement, MatchPlan,
     MatchProperty, MatchValue, Navigation, Seal, Series, StructuralMatch, StructuralTest,
 };
 use ryo_table::table::types::Count;
@@ -39,9 +42,9 @@ struct PackState {
     needles: Vec<Box<[u8]>>,
     /// Index of each distinct needle in `needles`.
     needle_ids: BTreeMap<Box<[u8]>, usize>,
-    /// Deduplicated file-level regexes for the `RegexSet` pre-screen.
-    regexes: Vec<String>,
-    /// Index of each distinct file-level regex in `regexes`.
+    /// Deduplicated compiled file-level regexes for token-root pre-screening.
+    regexes: Vec<Regex>,
+    /// Index of each distinct canonical file-level regex string in `regexes`.
     regex_ids: BTreeMap<String, usize>,
     /// Shared comment directive regex pair, if any clause uses comment directives.
     comment_spec: Option<(String, String)>,
@@ -60,14 +63,14 @@ impl PackState {
         id
     }
 
-    /// Intern a required file-level regex pattern and return its pattern ID.
-    fn intern_regex(&mut self, pattern: &str) -> usize {
-        if let Some(&id) = self.regex_ids.get(pattern) {
+    /// Intern a precompiled file-level regex pattern keyed by its canonical HIR string.
+    fn intern_regex(&mut self, canonical: String, compiled: Regex) -> usize {
+        if let Some(&id) = self.regex_ids.get(&canonical) {
             return id;
         }
         let id = self.regexes.len();
-        self.regexes.push(pattern.to_owned());
-        let _prev = self.regex_ids.insert(pattern.to_owned(), id);
+        self.regexes.push(compiled);
+        let _prev = self.regex_ids.insert(canonical, id);
         id
     }
 }
@@ -156,7 +159,7 @@ fn compile_pack(
     );
 
     let directory_gate = compute_directory_gate(&clauses);
-    let (literal_screen, regex_screen, comment_grammar) = build_screens(&state)?;
+    let (literal_screen, regex_screen, comment_grammar) = build_screens(state)?;
 
     Ok(DirectProgram {
         clauses: clauses.into_boxed_slice(),
@@ -180,9 +183,9 @@ fn compile_pack(
     })
 }
 
-/// Build the pack-wide literal automaton, regex set, and shared comment directive grammar.
+/// Build the pack-wide literal automaton, regex pre-screen, and shared comment directive grammar.
 fn build_screens(
-    state: &PackState,
+    state: PackState,
 ) -> Result<(LiteralScreen, RegexScreen, CommentDirectiveGrammar), DirectCompileError> {
     let literal_screen = if state.needles.is_empty() {
         LiteralScreen::Disabled
@@ -199,17 +202,13 @@ fn build_screens(
     let regex_screen = if state.regexes.is_empty() {
         RegexScreen::Disabled
     } else {
-        let mut compiled = Vec::with_capacity(state.regexes.len());
-        for pat in &state.regexes {
-            compiled.push(Regex::new(pat).map_err(|_error| DirectCompileError::InvalidRegex)?);
-        }
-        RegexScreen::Patterns(compiled.into_boxed_slice())
+        RegexScreen::Patterns(state.regexes.into_boxed_slice())
     };
-    let comment_grammar = match &state.comment_spec {
+    let comment_grammar = match state.comment_spec {
         None => CommentDirectiveGrammar::Unused,
         Some((directive, entry)) => CommentDirectiveGrammar::Active {
-            directive: Regex::new(directive).map_err(|_error| DirectCompileError::InvalidRegex)?,
-            entry: Regex::new(entry).map_err(|_error| DirectCompileError::InvalidRegex)?,
+            directive: Regex::new(&directive).map_err(|_error| DirectCompileError::InvalidRegex)?,
+            entry: Regex::new(&entry).map_err(|_error| DirectCompileError::InvalidRegex)?,
         },
     };
     Ok((literal_screen, regex_screen, comment_grammar))
@@ -384,42 +383,134 @@ fn compile_clause(
     })
 }
 
-/// Derive a sound file-level unanchored regex from a token-root `Matches`/`Capture` pattern.
-fn file_level_regex(pattern: &str) -> Option<&str> {
-    let trimmed = pattern.strip_prefix('^').unwrap_or(pattern);
-    let trimmed = trimmed.strip_suffix('$').unwrap_or(trimmed);
-    if trimmed.len() < 4 || trimmed.contains("\\A") || trimmed.contains("\\z") || trimmed.contains("(?m") {
-        return None;
-    }
-    // Reject unescaped `^` or `$` outside `[...]` character classes.
-    let mut in_class = false;
-    let mut escaped = false;
-    for ch in trimmed.chars() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        if in_class {
-            if ch == ']' {
-                in_class = false;
+/// Result of deriving a sound unanchored file-level regex from a parsed `Hir`.
+enum FileRegex {
+    /// Regex contains word-boundary lookarounds or can match empty bytes; cannot screen soundly.
+    Unsuitable,
+    /// Sound file-level necessary regex paired with its canonical string key.
+    Ready {
+        /// Canonical string key for deduplication.
+        canonical: String,
+        /// Compiled unanchored byte regex.
+        compiled: Regex,
+    },
+}
+
+/// Strip start/end anchors from `hir`; fail with `Err(())` if any word-boundary lookaround appears.
+fn strip_edge_anchors(hir: Hir) -> Result<Hir, ()> {
+    match hir.into_kind() {
+        HirKind::Empty => Ok(Hir::empty()),
+        HirKind::Literal(lit) => Ok(Hir::literal(lit.0)),
+        HirKind::Class(cls) => Ok(Hir::class(cls)),
+        HirKind::Look(look) => match look {
+            Look::Start
+            | Look::End
+            | Look::StartLF
+            | Look::EndLF
+            | Look::StartCRLF
+            | Look::EndCRLF => Ok(Hir::empty()),
+            Look::WordAscii
+            | Look::WordAsciiNegate
+            | Look::WordUnicode
+            | Look::WordUnicodeNegate
+            | Look::WordStartAscii
+            | Look::WordEndAscii
+            | Look::WordStartUnicode
+            | Look::WordEndUnicode
+            | Look::WordStartHalfAscii
+            | Look::WordEndHalfAscii
+            | Look::WordStartHalfUnicode
+            | Look::WordEndHalfUnicode => Err(()),
+        },
+        HirKind::Repetition(rep) => Ok(Hir::repetition(Repetition {
+            min: rep.min,
+            max: rep.max,
+            greedy: rep.greedy,
+            sub: Box::new(strip_edge_anchors(*rep.sub)?),
+        })),
+        HirKind::Capture(cap) => Ok(Hir::capture(Capture {
+            index: cap.index,
+            name: cap.name,
+            sub: Box::new(strip_edge_anchors(*cap.sub)?),
+        })),
+        HirKind::Concat(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(strip_edge_anchors(item)?);
             }
-            continue;
+            Ok(Hir::concat(out))
         }
-        match ch {
-            '[' => in_class = true,
-            '^' | '$' => return None,
-            _ => {}
+        HirKind::Alternation(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(strip_edge_anchors(item)?);
+            }
+            Ok(Hir::alternation(out))
         }
     }
-    let compiled = Regex::new(trimmed).ok()?;
+}
+
+/// Derive a sound file-level unanchored regex from `hir` using `regex-syntax` AST semantics.
+fn file_level_regex(hir: &Hir) -> FileRegex {
+    let Ok(stripped) = strip_edge_anchors(hir.clone()) else {
+        return FileRegex::Unsuitable;
+    };
+    let canonical = stripped.to_string();
+    if canonical.is_empty() {
+        return FileRegex::Unsuitable;
+    }
+    let Ok(compiled) = Regex::new(&canonical) else {
+        return FileRegex::Unsuitable;
+    };
     if compiled.is_match(b"") {
-        return None;
+        return FileRegex::Unsuitable;
     }
-    Some(trimmed)
+    FileRegex::Ready {
+        canonical,
+        compiled,
+    }
+}
+
+/// Extract a guaranteed non-empty literal substring from `hir` (if one exists across all paths).
+fn extract_required_needle(hir: &Hir) -> RequiredNeedle {
+    let seq = Extractor::new().extract(hir);
+    let Some(literals) = seq.literals() else {
+        return RequiredNeedle::None;
+    };
+    if literals.is_empty() {
+        return RequiredNeedle::None;
+    }
+    if literals.len() == 1
+        && let Some(lit) = literals.first()
+        && !lit.as_bytes().is_empty()
+    {
+        return RequiredNeedle::Exact(lit.as_bytes().into());
+    }
+    if let Some(prefix) = seq.longest_common_prefix()
+        && !prefix.is_empty()
+    {
+        return RequiredNeedle::Exact(prefix.into());
+    }
+    if let Some(suffix) = seq.longest_common_suffix()
+        && !suffix.is_empty()
+    {
+        return RequiredNeedle::Exact(suffix.into());
+    }
+    RequiredNeedle::None
+}
+
+/// Prefer the longer required needle so cheap byte-substring checks reject more non-matches.
+fn update_required_needle(current: &mut RequiredNeedle, candidate: RequiredNeedle) {
+    let RequiredNeedle::Exact(cand_bytes) = candidate else {
+        return;
+    };
+    let replace = match current {
+        RequiredNeedle::None => true,
+        RequiredNeedle::Exact(existing) => cand_bytes.len() > existing.len(),
+    };
+    if replace {
+        *current = RequiredNeedle::Exact(cand_bytes);
+    }
 }
 
 /// Compiled shape test predicates extracted from `StructuralTest`s.
@@ -428,6 +519,8 @@ struct CompiledShapeTests {
     tags: Vec<KindBits>,
     /// Optional exact source bytes filter.
     source_exact: SourceExact,
+    /// Optional guaranteed byte substring required inside any match of this shape.
+    required_needle: RequiredNeedle,
     /// Optional exact one-based start line filter.
     line_exact: LineExact,
     /// Whether only indentation may precede this element on its line.
@@ -438,6 +531,29 @@ struct CompiledShapeTests {
     excludes: Vec<Regex>,
     /// Whole-node or group-1 byte projection.
     capture_pattern: CapturePattern,
+}
+
+/// Intern finite non-empty required literals from `hir` into `literal_groups` when selective.
+fn intern_hir_literals(hir: &Hir, state: &mut PackState, literal_groups: &mut Vec<Box<[usize]>>) {
+    let seq = Extractor::new().extract(hir);
+    let Some(literals) = seq.literals() else {
+        return;
+    };
+    if literals.is_empty() || literals.len() > 8 {
+        return;
+    }
+    let selective = literals.iter().all(|lit| {
+        let bytes = lit.as_bytes();
+        bytes.len() >= 2 || bytes == b"\\"
+    });
+    if !selective {
+        return;
+    }
+    let mut group = Vec::with_capacity(literals.len());
+    for lit in literals {
+        group.push(state.intern_needle(lit.as_bytes()));
+    }
+    literal_groups.push(group.into_boxed_slice());
 }
 
 /// Compile all `StructuralTest`s on one shape and intern positive pre-screen needles/regexes.
@@ -451,6 +567,7 @@ fn compile_shape_tests(
 ) -> Result<CompiledShapeTests, DirectCompileError> {
     let mut tags = Vec::new();
     let mut source_exact = SourceExact::Any;
+    let mut required_needle = RequiredNeedle::None;
     let mut line_exact = LineExact::Any;
     let mut line_head = Flag::Lowered;
     let mut matches = Vec::new();
@@ -462,20 +579,37 @@ fn compile_shape_tests(
             StructuralTest::Tag(items) => tags.extend_from_slice(items),
             StructuralTest::Source(word) => {
                 let bytes = word.as_ref().as_bytes();
-                if positive_branch == Flag::Raised && !bytes.is_empty() {
-                    let id = state.intern_needle(bytes);
-                    literal_groups.push(Box::new([id]));
+                if !bytes.is_empty() {
+                    if positive_branch == Flag::Raised {
+                        let id = state.intern_needle(bytes);
+                        literal_groups.push(Box::new([id]));
+                    }
+                    update_required_needle(
+                        &mut required_needle,
+                        RequiredNeedle::Exact(bytes.into()),
+                    );
                 }
                 source_exact = SourceExact::Exact(bytes.into());
             }
             StructuralTest::Line(line) => line_exact = LineExact::Exact(*line),
             StructuralTest::LineHead => line_head = Flag::Raised,
             StructuralTest::Matches(pattern) => {
-                if positive_branch == Flag::Raised
-                    && screen_regex == Flag::Raised
-                    && let Some(file_pat) = file_level_regex(pattern.as_ref())
-                {
-                    regex_ids.push(state.intern_regex(file_pat));
+                let hir = regex_syntax::ParserBuilder::new()
+                    .utf8(false)
+                    .build()
+                    .parse(pattern.as_ref())
+                    .map_err(|_error| DirectCompileError::InvalidRegex)?;
+                update_required_needle(&mut required_needle, extract_required_needle(&hir));
+                if positive_branch == Flag::Raised {
+                    intern_hir_literals(&hir, state, literal_groups);
+                    if screen_regex == Flag::Raised
+                        && let FileRegex::Ready {
+                            canonical,
+                            compiled,
+                        } = file_level_regex(&hir)
+                    {
+                        regex_ids.push(state.intern_regex(canonical, compiled));
+                    }
                 }
                 matches.push(
                     Regex::new(pattern.as_ref())
@@ -489,11 +623,22 @@ fn compile_shape_tests(
                 );
             }
             StructuralTest::Capture(pattern) => {
-                if positive_branch == Flag::Raised
-                    && screen_regex == Flag::Raised
-                    && let Some(file_pat) = file_level_regex(pattern.as_ref())
-                {
-                    regex_ids.push(state.intern_regex(file_pat));
+                let hir = regex_syntax::ParserBuilder::new()
+                    .utf8(false)
+                    .build()
+                    .parse(pattern.as_ref())
+                    .map_err(|_error| DirectCompileError::InvalidRegex)?;
+                update_required_needle(&mut required_needle, extract_required_needle(&hir));
+                if positive_branch == Flag::Raised {
+                    intern_hir_literals(&hir, state, literal_groups);
+                    if screen_regex == Flag::Raised
+                        && let FileRegex::Ready {
+                            canonical,
+                            compiled,
+                        } = file_level_regex(&hir)
+                    {
+                        regex_ids.push(state.intern_regex(canonical, compiled));
+                    }
                 }
                 capture_pattern = CapturePattern::Group(
                     Regex::new(pattern.as_ref())
@@ -505,6 +650,7 @@ fn compile_shape_tests(
     Ok(CompiledShapeTests {
         tags,
         source_exact,
+        required_needle,
         line_exact,
         line_head,
         matches,
@@ -544,6 +690,7 @@ fn compile_shape(
     let CompiledShapeTests {
         tags,
         source_exact,
+        required_needle,
         line_exact,
         line_head,
         matches,
@@ -583,12 +730,25 @@ fn compile_shape(
             target,
         });
     }
+    edges.sort_by_key(edge_cost_rank);
+
+    let kind_mask = if shape.kinds.is_empty() {
+        TokenSelection::All
+    } else {
+        let mut mask = KindMask::empty();
+        for &kind in &shape.kinds {
+            mask.insert(kind);
+        }
+        TokenSelection::Only(mask)
+    };
 
     Ok(CompiledShape {
         element: shape.element,
         kinds: shape.kinds.clone().into_boxed_slice(),
+        kind_mask,
         tags: tags.into_boxed_slice(),
         source_exact,
+        required_needle,
         line_exact,
         line_head,
         matches: matches.into_boxed_slice(),
@@ -597,6 +757,39 @@ fn compile_shape(
         edges: edges.into_boxed_slice(),
         capture: shape.capture,
     })
+}
+
+/// Order structural edges so cheapest, most selective local checks reject before subtree/token scans.
+fn edge_cost_rank(edge: &CompiledEdge) -> (u8, u8, usize) {
+    let is_direct_node =
+        edge.target.element == MatchElement::Node && matches!(edge.through, EdgePath::Direct);
+    let axis_rank = match edge.navigation {
+        Navigation::Parent | Navigation::Ancestor | Navigation::Nearest => 0,
+        Navigation::Field(_) | Navigation::Child
+            if is_direct_node && !edge.target.kinds.is_empty() =>
+        {
+            1
+        }
+        Navigation::Field(_) | Navigation::Child if is_direct_node => 2,
+        Navigation::Field(_) | Navigation::Child => 3,
+        Navigation::Prev
+        | Navigation::Next
+        | Navigation::Prior
+        | Navigation::Before
+        | Navigation::After
+        | Navigation::Leading => 4,
+        Navigation::Descendant => 5,
+    };
+    let seal_rank = match edge.seal {
+        Seal::Exists | Seal::First | Seal::Last | Seal::MoreThan(_) | Seal::Count(_) => 0,
+        Seal::Absent => 1,
+    };
+    let kind_width = if edge.target.kinds.is_empty() {
+        usize::MAX
+    } else {
+        edge.target.kinds.len()
+    };
+    (axis_rank, seal_rank, kind_width)
 }
 
 /// Compile one `MatchCondition`, precompiling any regex and collecting distinct fact reads.
@@ -698,7 +891,7 @@ fn compute_directory_gate(clauses: &[CompiledClause]) -> DirectoryGate {
     DirectoryGate::Prefixes(prefixes.into_iter().map(String::into_boxed_str).collect())
 }
 
-/// Execution stage rank ensuring collection/path expansions precede coordinate checks.
+/// Execution stage rank ensuring expansions precede zero-fact checks, CFG precedes semantics, and windows run last.
 fn condition_stage(cond: &CompiledCondition) -> u8 {
     let expands_collection = cond
         .reads
@@ -709,9 +902,20 @@ fn condition_stage(cond: &CompiledCondition) -> u8 {
     } else if value_has_window(&cond.condition.left) == Flag::Raised
         || value_has_window(&cond.condition.right) == Flag::Raised
     {
+        4
+    } else if cond.reads.is_empty() {
+        1
+    } else if cond.reads.iter().any(|(_, prop)| {
+        matches!(
+            prop,
+            SyntaxProperty::FlowPath
+                | SyntaxProperty::FlowReachable
+                | SyntaxProperty::FlowImplicitReturn
+        )
+    }) {
         2
     } else {
-        1
+        3
     }
 }
 

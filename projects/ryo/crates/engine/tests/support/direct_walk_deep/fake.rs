@@ -57,7 +57,13 @@ impl SyntaxTreeServicePort for DeepChainTree {
         }
     }
 
-    fn tokens(&self, _node: Self::Node, _out: &mut Vec<SyntaxToken>) {}
+    fn tokens(
+        &self,
+        _node: Self::Node,
+        _selection: ryo_language::walk::concepts::syntax_tree::schema::TokenSelection,
+        _out: &mut Vec<SyntaxToken>,
+    ) {
+    }
 
     fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Library)
@@ -70,7 +76,6 @@ impl SyntaxTreeServicePort for DeepChainTree {
     fn annotation_kind(&self) -> AnnotationKind {
         AnnotationKind::Absent
     }
-
 
     fn token_fact(
         &self,

@@ -332,6 +332,23 @@ pub(super) const fn lexical_kind(context: LexicalContext, kind: Kind) -> Kind {
     Kind::Token(refined)
 }
 
+/// Record `base` and every contextual refinement `lexical_kind` can emit for it into `mask`.
+pub(super) fn mark_possible_lexical_kinds(
+    mask: &mut ryo_language::walk::concepts::syntax_tree::schema::KindMask,
+    base: Kind,
+) {
+    const ALL_CONTEXTS: [LexicalContext; 5] = [
+        LexicalContext::Normal,
+        LexicalContext::JsxName,
+        LexicalContext::JsxString,
+        LexicalContext::ImportOptions,
+        LexicalContext::Identifier,
+    ];
+    for context in ALL_CONTEXTS {
+        mask.insert(syntax_types::kind_bits(lexical_kind(context, base)));
+    }
+}
+
 /// Closed operator/modifier tag for a node handle (zero raw `u16` sentinel).
 pub(super) fn operator_tag(kind: OxcKind<'_>) -> OperatorTag {
     let vis = |access| match access {

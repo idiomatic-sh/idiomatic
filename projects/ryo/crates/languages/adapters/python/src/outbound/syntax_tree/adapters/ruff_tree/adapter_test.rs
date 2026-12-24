@@ -322,7 +322,11 @@ impl TreeConsumerServicePort for TreeCapture {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TreeCaptureWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let root = self.1.root();
-        self.1.tokens(root, &mut self.0.tokens);
+        self.1.tokens(
+            root,
+            ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+            &mut self.0.tokens,
+        );
         let mut stack = vec![root];
         let mut children = Vec::new();
         while let Some(node) = stack.pop() {

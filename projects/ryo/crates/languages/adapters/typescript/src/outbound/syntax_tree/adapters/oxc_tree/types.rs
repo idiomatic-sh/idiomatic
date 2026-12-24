@@ -11,7 +11,7 @@ use oxc_cfg::BlockNodeId;
 use oxc_parser::ParserReturn;
 use oxc_regular_expression::Options;
 use oxc_regular_expression::visit::RegExpAstKind;
-use oxc_semantic::{NodeId, Semantic, SymbolId};
+use oxc_semantic::{Semantic, SymbolId};
 use oxc_span::Span;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
@@ -177,8 +177,6 @@ pub(super) struct AccessCounts {
 pub(super) struct LazySemantic<'ast> {
     /// Live Oxc semantic tables built over `program`.
     pub(super) semantic: Semantic<'ast>,
-    /// Lazy `NodeKey -> NodeId` index for `ScopeId` and `Flow*` lookups.
-    pub(super) node_ids: OnceCell<HashMap<NodeKey, NodeId>>,
     /// Lazy live-block reachability vector (populated only for CFG semantic builds).
     pub(super) live: OnceCell<Result<Vec<Flag>, WalkError>>,
     /// Memoized per-symbol read/write totals.

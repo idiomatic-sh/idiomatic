@@ -86,9 +86,7 @@ pub(crate) fn new<
 >(
     instruments: I,
     parts: WalkParts<TextRoles<Words, Lookup, Cells, (), (), Policies>, Constructors>,
-) -> impl WalkProviderServicePort<Instruments = I>
-+ SyntaxTreeProviderServicePort
-+ PolicyServicePort
+) -> impl WalkProviderServicePort<Instruments = I> + SyntaxTreeProviderServicePort + PolicyServicePort
 where
     I: Instruments,
     Constructors: Into<(

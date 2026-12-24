@@ -3,18 +3,16 @@
 use super::interface::{MatcherServicePort, NodeContext};
 use crate::direct_match::schema::{
     BoundNode, BoundSlot, CapturePattern, CompiledEdge, CompiledShape, LineExact, NodeIdentity,
-    SourceExact,
+    RequiredNeedle, SourceExact,
 };
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+    NodeFacts, OperatorTag, SyntaxToken, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits};
-use ryo_plan::pattern_plan::types::{
-    CaptureMode, EdgePath, MatchElement, Navigation, Seal,
-};
+use ryo_plan::pattern_plan::types::{CaptureMode, EdgePath, MatchElement, Navigation, Seal};
 use std::ops::Range;
 
 /// Stateless direct-pull matcher service.
@@ -104,6 +102,79 @@ impl<Node: Copy> Candidate<Node> {
     }
 }
 
+/// Optional incoming grammar field filter for child/field axes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FieldFilter {
+    /// Accept any child or token regardless of incoming field.
+    Any,
+    /// Accept only direct children or tokens with this exact field code.
+    Exact(FieldCode),
+}
+
+impl FieldFilter {
+    /// Whether `field` matches this filter.
+    const fn accepts(self, field: FieldCode) -> Flag {
+        match self {
+            Self::Any => Flag::Raised,
+            Self::Exact(wanted) => {
+                if field.0 == wanted.0 {
+                    Flag::Raised
+                } else {
+                    Flag::Lowered
+                }
+            }
+        }
+    }
+}
+
+/// Fast byte-subslice search used to skip token extraction and regex scans when a needle is absent.
+#[inline]
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> Flag {
+    let Some((&first, rest)) = needle.split_first() else {
+        return Flag::Raised;
+    };
+    if rest.is_empty() {
+        return if haystack.contains(&first) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
+    }
+    let Some(limit) = haystack.len().checked_sub(needle.len()) else {
+        return Flag::Lowered;
+    };
+    let mut pos = 0_usize;
+    while pos <= limit {
+        let Some(window) = haystack.get(pos..=limit) else {
+            return Flag::Lowered;
+        };
+        let Some(rel) = window.iter().position(|&byte| byte == first) else {
+            return Flag::Lowered;
+        };
+        let start = pos + rel;
+        if haystack.get(start + 1..start + needle.len()) == Some(rest) {
+            return Flag::Raised;
+        }
+        pos = start + 1;
+    }
+    Flag::Lowered
+}
+
+/// Whether `owner_span`'s source bytes satisfy `required_needle` (short-circuits token queries).
+fn span_has_required_needle(
+    source: &[u8],
+    span: ByteSpan,
+    needle: &RequiredNeedle,
+) -> Result<Flag, WalkError> {
+    let RequiredNeedle::Exact(bytes) = needle else {
+        return Ok(Flag::Raised);
+    };
+    let start = usize::try_from(u32::from(span.start)).map_err(|_error| WalkError::Library)?;
+    let end = usize::try_from(u32::from(span.end)).map_err(|_error| WalkError::Library)?;
+    let slice = source.get(start..end).ok_or(WalkError::Library)?;
+    Ok(contains_bytes(slice, bytes))
+}
+
 /// Borrowed navigation environment mutated in place during nested shape evaluation.
 struct EvalEnv<'a, T: SyntaxTreeServicePort> {
     /// Read-only native syntax tree.
@@ -112,12 +183,30 @@ struct EvalEnv<'a, T: SyntaxTreeServicePort> {
     source: &'a [u8],
     /// Lazily populated byte offsets of line starts.
     line_starts: &'a mut Vec<usize>,
-    /// Reusable ancestor stack pushed/popped in place (zero per-visit clones).
-    ancestors: &'a mut Vec<AncestorFrame<T::Node>>,
+    /// Read-only ancestor slice borrowed directly from `direct_walk` (zero per-node copy).
+    base_ancestors: &'a [AncestorFrame<T::Node>],
+    /// Extra ancestor frames pushed only when descending into child/descendant edges.
+    extra_ancestors: &'a mut Vec<AncestorFrame<T::Node>>,
+    /// Currently visited root node whose direct children are cached across clauses.
+    root_node: T::Node,
+    /// Cached direct children of `root_node`.
+    root_children: &'a mut Vec<T::Node>,
+    /// Whether `root_children` has been populated for `root_node`.
+    root_children_loaded: &'a mut Flag,
     /// Direct siblings of the current candidate's parent.
     siblings: &'a [T::Node],
     /// Index of the current candidate inside `siblings`.
     sibling_index: usize,
+}
+
+impl<T: SyntaxTreeServicePort> EvalEnv<'_, T> {
+    /// Borrow the immediate parent frame across `extra_ancestors` then `base_ancestors`.
+    fn last_ancestor(&self) -> Option<AncestorFrame<T::Node>> {
+        self.extra_ancestors
+            .last()
+            .or_else(|| self.base_ancestors.last())
+            .copied()
+    }
 }
 
 /// Per-edge witness accumulator preserving grouped row ranges per matched element.
@@ -175,7 +264,11 @@ impl MatcherServicePort for MatcherService {
             tree: ctx.tree,
             source: ctx.source,
             line_starts: ctx.line_starts,
-            ancestors: ctx.ancestors,
+            base_ancestors: ctx.base_ancestors,
+            extra_ancestors: ctx.extra_ancestors,
+            root_node: node,
+            root_children: ctx.root_children,
+            root_children_loaded: ctx.root_children_loaded,
             siblings: ctx.siblings,
             sibling_index: ctx.sibling_index.0,
         };
@@ -202,17 +295,21 @@ impl MatcherServicePort for MatcherService {
         if !matches_local(ctx.source, ctx.line_starts, candidate, shape)? {
             return Ok(());
         }
-        ctx.ancestors.push(owner);
+        ctx.extra_ancestors.push(owner);
         let mut env = EvalEnv {
             tree: ctx.tree,
             source: ctx.source,
             line_starts: ctx.line_starts,
-            ancestors: ctx.ancestors,
+            base_ancestors: ctx.base_ancestors,
+            extra_ancestors: ctx.extra_ancestors,
+            root_node: owner.node,
+            root_children: ctx.root_children,
+            root_children_loaded: ctx.root_children_loaded,
             siblings: &[],
             sibling_index: 0,
         };
         let status = eval_shape(&mut env, candidate, shape, out);
-        let _popped = env.ancestors.pop();
+        let _popped = env.extra_ancestors.pop();
         status
     }
 }
@@ -237,7 +334,9 @@ where
     if !element_ok {
         return Ok(false);
     }
-    if !shape.kinds.is_empty() && !shape.kinds.contains(&candidate.kind()) {
+    if let TokenSelection::Only(mask) = shape.kind_mask
+        && mask.contains(candidate.kind()) == Flag::Lowered
+    {
         return Ok(false);
     }
     if !shape.tags.is_empty() {
@@ -255,6 +354,11 @@ where
 
     if let SourceExact::Exact(expected) = &shape.source_exact
         && bytes != expected.as_ref()
+    {
+        return Ok(false);
+    }
+    if let RequiredNeedle::Exact(needle) = &shape.required_needle
+        && contains_bytes(bytes, needle) == Flag::Lowered
     {
         return Ok(false);
     }
@@ -411,8 +515,10 @@ where
     T: SyntaxTreeServicePort,
 {
     match edge.navigation {
-        Navigation::Field(field) => eval_child_axis(env, owner, Some(field), edge, acc),
-        Navigation::Child => eval_child_axis(env, owner, None, edge, acc),
+        Navigation::Field(field) => {
+            eval_child_axis(env, owner, FieldFilter::Exact(field), edge, acc)
+        }
+        Navigation::Child => eval_child_axis(env, owner, FieldFilter::Any, edge, acc),
         Navigation::Descendant => eval_descendant_axis(env, owner, edge, acc),
         Navigation::Parent => eval_parent_axis(env, edge, acc),
         Navigation::Ancestor => eval_ancestor_axis(env, edge, Flag::Lowered, acc),
@@ -456,8 +562,9 @@ fn collect_direct_items<T>(
     tree: &T,
     owner_node: T::Node,
     children: &[T::Node],
-    required_field: Option<FieldCode>,
+    required_field: FieldFilter,
     element: MatchElement,
+    token_selection: TokenSelection,
 ) -> Vec<DirectItem<T::Node>>
 where
     T: SyntaxTreeServicePort,
@@ -468,9 +575,7 @@ where
     if want_nodes {
         for (child_idx, &child_node) in children.iter().enumerate() {
             let child_facts = tree.node(child_node);
-            if let Some(wanted) = required_field
-                && child_facts.field != wanted
-            {
+            if required_field.accepts(child_facts.field) == Flag::Lowered {
                 continue;
             }
             items.push(DirectItem::Node {
@@ -482,11 +587,9 @@ where
     }
     if want_tokens {
         let mut tokens = Vec::new();
-        tree.tokens(owner_node, &mut tokens);
+        tree.tokens(owner_node, token_selection, &mut tokens);
         for tok in tokens {
-            if let Some(wanted) = required_field
-                && tok.field != wanted
-            {
+            if required_field.accepts(tok.field) == Flag::Lowered {
                 continue;
             }
             items.push(DirectItem::Token(tok));
@@ -502,7 +605,7 @@ where
 fn eval_child_axis<T>(
     env: &mut EvalEnv<'_, T>,
     owner: Candidate<T::Node>,
-    required_field: Option<FieldCode>,
+    required_field: FieldFilter,
     edge: &CompiledEdge,
     acc: &mut WitnessAcc<T::Node>,
 ) -> Result<(), WalkError>
@@ -521,14 +624,33 @@ where
     let want_nodes = edge.target.element != MatchElement::Token;
     let want_tokens = edge.target.element != MatchElement::Node;
 
-    let mut children = Vec::new();
-    if want_nodes {
-        env.tree.children(owner_node, &mut children);
+    // Short-circuit token-only edges before querying `tree.tokens` if required bytes are absent.
+    if !want_nodes
+        && want_tokens
+        && span_has_required_needle(env.source, owner_facts.span, &edge.target.required_needle)?
+            == Flag::Lowered
+    {
+        return Ok(());
     }
+
+    let use_root_cache = want_nodes && owner_node == env.root_node;
+    let children = if use_root_cache {
+        if *env.root_children_loaded == Flag::Lowered {
+            env.tree.children(owner_node, env.root_children);
+            *env.root_children_loaded = Flag::Raised;
+        }
+        std::mem::take(env.root_children)
+    } else {
+        let mut buf = Vec::new();
+        if want_nodes {
+            env.tree.children(owner_node, &mut buf);
+        }
+        buf
+    };
 
     // Fast path: node-only child/field edges avoid allocating `DirectItem` and `tokens`.
     if want_nodes && !want_tokens {
-        return eval_node_only_children(
+        let status = eval_node_only_children(
             env,
             owner_node,
             owner_facts,
@@ -537,6 +659,10 @@ where
             edge,
             acc,
         );
+        if use_root_cache {
+            *env.root_children = children;
+        }
+        return status;
     }
 
     let items = collect_direct_items(
@@ -545,14 +671,34 @@ where
         &children,
         required_field,
         edge.target.element,
+        edge.target.kind_mask,
     );
 
-    let base_ancestors = env.ancestors.len();
-    env.ancestors.push(AncestorFrame {
+    let base_ancestors = env.extra_ancestors.len();
+    env.extra_ancestors.push(AncestorFrame {
         node: owner_node,
         facts: owner_facts,
     });
+    let loop_status = eval_direct_items(env, owner_node, &children, items, edge, acc);
+    env.extra_ancestors.truncate(base_ancestors);
+    if use_root_cache {
+        *env.root_children = children;
+    }
+    loop_status
+}
 
+/// Evaluate collected direct child nodes and tokens in source order.
+fn eval_direct_items<T>(
+    env: &mut EvalEnv<'_, T>,
+    owner_node: T::Node,
+    children: &[T::Node],
+    items: Vec<DirectItem<T::Node>>,
+    edge: &CompiledEdge,
+    acc: &mut WitnessAcc<T::Node>,
+) -> Result<(), WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
     for (field_pos, item) in items.into_iter().enumerate() {
         match item {
             DirectItem::Token(tok) => {
@@ -568,8 +714,12 @@ where
                         tree: env.tree,
                         source: env.source,
                         line_starts: env.line_starts,
-                        ancestors: env.ancestors,
-                        siblings: &children,
+                        base_ancestors: env.base_ancestors,
+                        extra_ancestors: env.extra_ancestors,
+                        root_node: env.root_node,
+                        root_children: env.root_children,
+                        root_children_loaded: env.root_children_loaded,
+                        siblings: children,
                         sibling_index: 0,
                     };
                     eval_shape(&mut child_env, cand, &edge.target, &mut acc.rows)?;
@@ -587,19 +737,13 @@ where
                     child_idx,
                     field_pos,
                 };
-                let status = eval_child_node(env, &children, target, edge, acc);
-                if let Err(err) = status {
-                    env.ancestors.truncate(base_ancestors);
-                    return Err(err);
-                }
+                eval_child_node(env, children, target, edge, acc)?;
             }
         }
         if matches!(edge.seal, Seal::Absent | Seal::First) && acc.count() != 0 {
             break;
         }
     }
-
-    env.ancestors.truncate(base_ancestors);
     Ok(())
 }
 
@@ -609,28 +753,26 @@ fn eval_node_only_children<T>(
     owner_node: T::Node,
     owner_facts: NodeFacts,
     children: &[T::Node],
-    required_field: Option<FieldCode>,
+    required_field: FieldFilter,
     edge: &CompiledEdge,
     acc: &mut WitnessAcc<T::Node>,
 ) -> Result<(), WalkError>
 where
     T: SyntaxTreeServicePort,
 {
-    let base_ancestors = env.ancestors.len();
-    env.ancestors.push(AncestorFrame {
+    let base_ancestors = env.extra_ancestors.len();
+    env.extra_ancestors.push(AncestorFrame {
         node: owner_node,
         facts: owner_facts,
     });
     if edge.seal == Seal::Last {
         let mut field_pos = children
             .iter()
-            .filter(|&&node| required_field.is_none_or(|wanted| env.tree.node(node).field == wanted))
+            .filter(|&&node| required_field.accepts(env.tree.node(node).field) == Flag::Raised)
             .count();
         for (child_idx, &child_node) in children.iter().enumerate().rev() {
             let child_facts = env.tree.node(child_node);
-            if let Some(wanted) = required_field
-                && child_facts.field != wanted
-            {
+            if required_field.accepts(child_facts.field) == Flag::Lowered {
                 continue;
             }
             field_pos = field_pos.saturating_sub(1);
@@ -641,7 +783,7 @@ where
                 field_pos,
             };
             if let Err(err) = eval_child_node(env, children, target, edge, acc) {
-                env.ancestors.truncate(base_ancestors);
+                env.extra_ancestors.truncate(base_ancestors);
                 return Err(err);
             }
             if acc.count() != 0 {
@@ -652,9 +794,7 @@ where
         let mut field_pos = 0_usize;
         for (child_idx, &child_node) in children.iter().enumerate() {
             let child_facts = env.tree.node(child_node);
-            if let Some(wanted) = required_field
-                && child_facts.field != wanted
-            {
+            if required_field.accepts(child_facts.field) == Flag::Lowered {
                 continue;
             }
             let target = ChildTarget {
@@ -665,7 +805,7 @@ where
             };
             field_pos += 1;
             if let Err(err) = eval_child_node(env, children, target, edge, acc) {
-                env.ancestors.truncate(base_ancestors);
+                env.extra_ancestors.truncate(base_ancestors);
                 return Err(err);
             }
             if matches!(edge.seal, Seal::Absent | Seal::First) && acc.count() != 0 {
@@ -673,7 +813,7 @@ where
             }
         }
     }
-    env.ancestors.truncate(base_ancestors);
+    env.extra_ancestors.truncate(base_ancestors);
     Ok(())
 }
 
@@ -701,7 +841,7 @@ fn eval_child_node<T>(
 where
     T: SyntaxTreeServicePort,
 {
-    let base_ancestors = env.ancestors.len();
+    let base_ancestors = env.extra_ancestors.len();
     let mut current = target.node;
     let mut facts = target.facts;
     let mut cur_idx = target.child_idx;
@@ -726,13 +866,17 @@ where
                 tree: env.tree,
                 source: env.source,
                 line_starts: env.line_starts,
-                ancestors: env.ancestors,
+                base_ancestors: env.base_ancestors,
+                extra_ancestors: env.extra_ancestors,
+                root_node: env.root_node,
+                root_children: env.root_children,
+                root_children_loaded: env.root_children_loaded,
                 siblings: cur_siblings,
                 sibling_index: cur_idx,
             };
             let status = eval_shape(&mut child_env, cand, &edge.target, &mut acc.rows);
             if let Err(err) = status {
-                env.ancestors.truncate(base_ancestors);
+                env.extra_ancestors.truncate(base_ancestors);
                 return Err(err);
             }
             acc.finish_element(before);
@@ -756,7 +900,7 @@ where
         else {
             break;
         };
-        env.ancestors.push(AncestorFrame {
+        env.extra_ancestors.push(AncestorFrame {
             node: current,
             facts,
         });
@@ -766,7 +910,7 @@ where
         facts = env.tree.node(next_node);
     }
 
-    env.ancestors.truncate(base_ancestors);
+    env.extra_ancestors.truncate(base_ancestors);
     Ok(())
 }
 
@@ -803,16 +947,16 @@ where
     let want_nodes = edge.target.element != MatchElement::Token;
     let want_tokens = edge.target.element != MatchElement::Node;
 
-    let base_ancestors = env.ancestors.len();
-    env.ancestors.push(AncestorFrame {
+    let base_ancestors = env.extra_ancestors.len();
+    env.extra_ancestors.push(AncestorFrame {
         node: owner_node,
         facts: owner_facts,
     });
 
     if want_tokens {
-        eval_direct_tokens(env, owner_node, edge, acc)?;
+        eval_direct_tokens(env, owner_node, owner_facts.span, edge, acc)?;
         if matches!(edge.seal, Seal::Absent | Seal::First) && acc.count() != 0 {
-            env.ancestors.truncate(base_ancestors);
+            env.extra_ancestors.truncate(base_ancestors);
             return Ok(());
         }
     }
@@ -820,7 +964,7 @@ where
     let mut initial = Vec::new();
     env.tree.children(owner_node, &mut initial);
     if initial.is_empty() {
-        env.ancestors.truncate(base_ancestors);
+        env.extra_ancestors.truncate(base_ancestors);
         return Ok(());
     }
     let mut stack = vec![DescFrame {
@@ -831,7 +975,7 @@ where
     while let Some(top) = stack.last_mut() {
         if top.next >= top.siblings.len() {
             let _popped = stack.pop();
-            let _anc = env.ancestors.pop();
+            let _anc = env.extra_ancestors.pop();
             continue;
         }
         let idx = top.next;
@@ -841,44 +985,27 @@ where
         if stops.contains(&facts.kind) {
             continue;
         }
-        if want_nodes {
-            let cand = Candidate::Node {
-                node: child,
-                facts,
-                id: canonical_id(facts.span, facts.kind),
-                field_index: Count(idx),
-            };
-            if matches_local(env.source, env.line_starts, cand, &edge.target)? {
-                let before = acc.rows.len();
-                let mut desc_env = EvalEnv {
-                    tree: env.tree,
-                    source: env.source,
-                    line_starts: env.line_starts,
-                    ancestors: env.ancestors,
-                    siblings: &top.siblings,
-                    sibling_index: idx,
-                };
-                eval_shape(&mut desc_env, cand, &edge.target, &mut acc.rows)?;
-                acc.finish_element(before);
-                if matches!(edge.seal, Seal::Absent | Seal::First) && acc.count() != 0 {
-                    env.ancestors.truncate(base_ancestors);
-                    return Ok(());
-                }
-            }
+        if want_nodes
+            && eval_descendant_node(env, child, facts, &top.siblings, idx, edge, acc)?
+                == Flag::Raised
+        {
+            env.extra_ancestors.truncate(base_ancestors);
+            return Ok(());
         }
         let mut grand = Vec::new();
         env.tree.children(child, &mut grand);
         if want_tokens || !grand.is_empty() {
-            env.ancestors.push(AncestorFrame { node: child, facts });
+            env.extra_ancestors
+                .push(AncestorFrame { node: child, facts });
             if want_tokens {
-                eval_direct_tokens(env, child, edge, acc)?;
+                eval_direct_tokens(env, child, facts.span, edge, acc)?;
                 if matches!(edge.seal, Seal::Absent | Seal::First) && acc.count() != 0 {
-                    env.ancestors.truncate(base_ancestors);
+                    env.extra_ancestors.truncate(base_ancestors);
                     return Ok(());
                 }
             }
             if grand.is_empty() {
-                let _anc = env.ancestors.pop();
+                let _anc = env.extra_ancestors.pop();
             } else {
                 stack.push(DescFrame {
                     siblings: grand,
@@ -888,22 +1015,71 @@ where
         }
     }
 
-    env.ancestors.truncate(base_ancestors);
+    env.extra_ancestors.truncate(base_ancestors);
     Ok(())
 }
 
-/// Evaluate direct lexical tokens owned by `owner_node` (assuming `owner_node` is top of `env.ancestors`).
+/// Evaluate one descendant AST node and return `Flag::Raised` when the edge may stop early.
+fn eval_descendant_node<T>(
+    env: &mut EvalEnv<'_, T>,
+    child: T::Node,
+    facts: NodeFacts,
+    siblings: &[T::Node],
+    idx: usize,
+    edge: &CompiledEdge,
+    acc: &mut WitnessAcc<T::Node>,
+) -> Result<Flag, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    let cand = Candidate::Node {
+        node: child,
+        facts,
+        id: canonical_id(facts.span, facts.kind),
+        field_index: Count(idx),
+    };
+    if matches_local(env.source, env.line_starts, cand, &edge.target)? {
+        let before = acc.rows.len();
+        let mut desc_env = EvalEnv {
+            tree: env.tree,
+            source: env.source,
+            line_starts: env.line_starts,
+            base_ancestors: env.base_ancestors,
+            extra_ancestors: env.extra_ancestors,
+            root_node: env.root_node,
+            root_children: env.root_children,
+            root_children_loaded: env.root_children_loaded,
+            siblings,
+            sibling_index: idx,
+        };
+        eval_shape(&mut desc_env, cand, &edge.target, &mut acc.rows)?;
+        acc.finish_element(before);
+        if matches!(edge.seal, Seal::Absent | Seal::First) && acc.count() != 0 {
+            return Ok(Flag::Raised);
+        }
+    }
+    Ok(Flag::Lowered)
+}
+
+/// Evaluate direct lexical tokens owned by `owner_node` (assuming `owner_node` is top of ancestors).
 fn eval_direct_tokens<T>(
     env: &mut EvalEnv<'_, T>,
     owner_node: T::Node,
+    owner_span: ByteSpan,
     edge: &CompiledEdge,
     acc: &mut WitnessAcc<T::Node>,
 ) -> Result<(), WalkError>
 where
     T: SyntaxTreeServicePort,
 {
+    if span_has_required_needle(env.source, owner_span, &edge.target.required_needle)?
+        == Flag::Lowered
+    {
+        return Ok(());
+    }
     let mut tokens = Vec::new();
-    env.tree.tokens(owner_node, &mut tokens);
+    env.tree
+        .tokens(owner_node, edge.target.kind_mask, &mut tokens);
     for (idx, token) in tokens.into_iter().enumerate() {
         let cand = Candidate::Token {
             owner: owner_node,
@@ -917,7 +1093,11 @@ where
                 tree: env.tree,
                 source: env.source,
                 line_starts: env.line_starts,
-                ancestors: env.ancestors,
+                base_ancestors: env.base_ancestors,
+                extra_ancestors: env.extra_ancestors,
+                root_node: env.root_node,
+                root_children: env.root_children,
+                root_children_loaded: env.root_children_loaded,
                 siblings: &[],
                 sibling_index: 0,
             };
@@ -934,13 +1114,14 @@ where
 /// Resolve sibling context for an ancestor node by querying its grandparent on demand.
 fn resolve_siblings<T>(
     tree: &T,
-    ancestors: &[AncestorFrame<T::Node>],
+    base_ancestors: &[AncestorFrame<T::Node>],
+    extra_ancestors: &[AncestorFrame<T::Node>],
     target: T::Node,
 ) -> (Vec<T::Node>, usize)
 where
     T: SyntaxTreeServicePort,
 {
-    let Some(grandparent) = ancestors.last() else {
+    let Some(grandparent) = extra_ancestors.last().or_else(|| base_ancestors.last()) else {
         return (vec![target], 0);
     };
     let mut siblings = Vec::new();
@@ -952,7 +1133,7 @@ where
     (siblings, idx)
 }
 
-/// Evaluate `Navigation::Parent` directly from `env.ancestors.last()`.
+/// Evaluate `Navigation::Parent` directly from the split ancestor stack (zero copy).
 fn eval_parent_axis<T>(
     env: &mut EvalEnv<'_, T>,
     edge: &CompiledEdge,
@@ -961,7 +1142,7 @@ fn eval_parent_axis<T>(
 where
     T: SyntaxTreeServicePort,
 {
-    let Some(parent) = env.ancestors.last().copied() else {
+    let Some(parent) = env.last_ancestor() else {
         return Ok(());
     };
     let cand = Candidate::Node {
@@ -973,27 +1154,77 @@ where
     if !matches_local(env.source, env.line_starts, cand, &edge.target)? {
         return Ok(());
     }
-    let popped = env.ancestors.pop();
-    let (parent_siblings, parent_idx) = resolve_siblings(env.tree, env.ancestors, parent.node);
+    let (popped, base_slice) = if let Some(frame) = env.extra_ancestors.pop() {
+        (Some(frame), env.base_ancestors)
+    } else {
+        let len = env.base_ancestors.len().saturating_sub(1);
+        (None, env.base_ancestors.get(..len).unwrap_or(&[]))
+    };
+    let (parent_siblings, parent_idx) =
+        resolve_siblings(env.tree, base_slice, env.extra_ancestors, parent.node);
     let before = acc.rows.len();
     let mut parent_env = EvalEnv {
         tree: env.tree,
         source: env.source,
         line_starts: env.line_starts,
-        ancestors: env.ancestors,
+        base_ancestors: base_slice,
+        extra_ancestors: env.extra_ancestors,
+        root_node: env.root_node,
+        root_children: env.root_children,
+        root_children_loaded: env.root_children_loaded,
         siblings: &parent_siblings,
         sibling_index: parent_idx,
     };
     let status = eval_shape(&mut parent_env, cand, &edge.target, &mut acc.rows);
     if let Some(frame) = popped {
-        env.ancestors.push(frame);
+        env.extra_ancestors.push(frame);
     }
     status?;
     acc.finish_element(before);
     Ok(())
 }
 
-/// Evaluate `Navigation::Ancestor` or `Navigation::Nearest` directly from `env.ancestors`.
+/// Evaluate one ancestor frame against `edge.target` with its remaining ancestor stack.
+fn eval_one_ancestor<T>(
+    env: &mut EvalEnv<'_, T>,
+    base_slice: &[AncestorFrame<T::Node>],
+    frame: AncestorFrame<T::Node>,
+    edge: &CompiledEdge,
+    acc: &mut WitnessAcc<T::Node>,
+) -> Result<Flag, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    let cand = Candidate::Node {
+        node: frame.node,
+        facts: frame.facts,
+        id: canonical_id(frame.facts.span, frame.facts.kind),
+        field_index: Count(0),
+    };
+    if !matches_local(env.source, env.line_starts, cand, &edge.target)? {
+        return Ok(Flag::Lowered);
+    }
+    let (anc_siblings, anc_idx) =
+        resolve_siblings(env.tree, base_slice, env.extra_ancestors, frame.node);
+    let before = acc.rows.len();
+    let mut anc_env = EvalEnv {
+        tree: env.tree,
+        source: env.source,
+        line_starts: env.line_starts,
+        base_ancestors: base_slice,
+        extra_ancestors: env.extra_ancestors,
+        root_node: env.root_node,
+        root_children: env.root_children,
+        root_children_loaded: env.root_children_loaded,
+        siblings: &anc_siblings,
+        sibling_index: anc_idx,
+    };
+    eval_shape(&mut anc_env, cand, &edge.target, &mut acc.rows)?;
+    acc.finish_element(before);
+    Ok(Flag::Raised)
+}
+
+/// Evaluate `Navigation::Ancestor` or `Navigation::Nearest` directly from the split ancestor stack.
 fn eval_ancestor_axis<T>(
     env: &mut EvalEnv<'_, T>,
     edge: &CompiledEdge,
@@ -1004,45 +1235,51 @@ where
     T: SyntaxTreeServicePort,
 {
     let mut popped = Vec::new();
-    while let Some(frame) = env.ancestors.pop() {
+    let mut stop = Flag::Lowered;
+    while let Some(frame) = env.extra_ancestors.pop() {
         popped.push(frame);
-        let kind_matches =
-            edge.target.kinds.is_empty() || edge.target.kinds.contains(&frame.facts.kind);
-        let cand = Candidate::Node {
-            node: frame.node,
-            facts: frame.facts,
-            id: canonical_id(frame.facts.span, frame.facts.kind),
-            field_index: Count(0),
+        let kind_matches = match edge.target.kind_mask {
+            TokenSelection::All => Flag::Raised,
+            TokenSelection::Only(mask) => mask.contains(frame.facts.kind),
         };
-        if matches_local(env.source, env.line_starts, cand, &edge.target)? {
-            let (anc_siblings, anc_idx) = resolve_siblings(env.tree, env.ancestors, frame.node);
-            let before = acc.rows.len();
-            let mut anc_env = EvalEnv {
-                tree: env.tree,
-                source: env.source,
-                line_starts: env.line_starts,
-                ancestors: env.ancestors,
-                siblings: &anc_siblings,
-                sibling_index: anc_idx,
-            };
-            let status = eval_shape(&mut anc_env, cand, &edge.target, &mut acc.rows);
-            if let Err(err) = status {
-                while let Some(restored) = popped.pop() {
-                    env.ancestors.push(restored);
-                }
-                return Err(err);
+        if let Err(err) = eval_one_ancestor(env, env.base_ancestors, frame, edge, acc) {
+            while let Some(restored) = popped.pop() {
+                env.extra_ancestors.push(restored);
             }
-            acc.finish_element(before);
-            if matches!(edge.seal, Seal::Absent | Seal::First) && acc.count() != 0 {
-                break;
-            }
+            return Err(err);
         }
-        if nearest_only == Flag::Raised && kind_matches {
+        if (matches!(edge.seal, Seal::Absent | Seal::First) && acc.count() != 0)
+            || (nearest_only == Flag::Raised && kind_matches == Flag::Raised)
+        {
+            stop = Flag::Raised;
             break;
         }
     }
+    if stop == Flag::Lowered {
+        for idx in (0..env.base_ancestors.len()).rev() {
+            let Some(&frame) = env.base_ancestors.get(idx) else {
+                break;
+            };
+            let base_slice = env.base_ancestors.get(..idx).unwrap_or(&[]);
+            let kind_matches = match edge.target.kind_mask {
+                TokenSelection::All => Flag::Raised,
+                TokenSelection::Only(mask) => mask.contains(frame.facts.kind),
+            };
+            if let Err(err) = eval_one_ancestor(env, base_slice, frame, edge, acc) {
+                while let Some(restored) = popped.pop() {
+                    env.extra_ancestors.push(restored);
+                }
+                return Err(err);
+            }
+            if (matches!(edge.seal, Seal::Absent | Seal::First) && acc.count() != 0)
+                || (nearest_only == Flag::Raised && kind_matches == Flag::Raised)
+            {
+                break;
+            }
+        }
+    }
     while let Some(restored) = popped.pop() {
-        env.ancestors.push(restored);
+        env.extra_ancestors.push(restored);
     }
     Ok(())
 }
@@ -1057,7 +1294,7 @@ fn eval_sibling_axis<T>(
 where
     T: SyntaxTreeServicePort,
 {
-    let Some(parent) = env.ancestors.last().copied() else {
+    let Some(parent) = env.last_ancestor() else {
         return Ok(());
     };
 
@@ -1072,16 +1309,17 @@ where
 
     // Unified source-ordered sequence of parent's direct AST children + direct tokens.
     let mut owned_siblings = Vec::new();
-    let siblings: &[T::Node] = if matches!(owner, Candidate::Node { .. }) && !env.siblings.is_empty()
-    {
-        env.siblings
-    } else {
-        env.tree.children(parent.node, &mut owned_siblings);
-        &owned_siblings
-    };
+    let siblings: &[T::Node] =
+        if matches!(owner, Candidate::Node { .. }) && !env.siblings.is_empty() {
+            env.siblings
+        } else {
+            env.tree.children(parent.node, &mut owned_siblings);
+            &owned_siblings
+        };
 
     let mut tokens = Vec::new();
-    env.tree.tokens(parent.node, &mut tokens);
+    env.tree
+        .tokens(parent.node, TokenSelection::All, &mut tokens);
 
     let mut items: Vec<DirectItem<T::Node>> = Vec::with_capacity(siblings.len() + tokens.len());
     for (child_idx, &node) in siblings.iter().enumerate() {
@@ -1126,14 +1364,14 @@ where
     };
     if edge.seal == Seal::Last {
         for sib_idx in range.rev() {
-            if eval_one_node_sibling(env, sib_idx, edge, acc)? && acc.count() != 0 {
+            if eval_one_node_sibling(env, sib_idx, edge, acc)? == Flag::Raised && acc.count() != 0 {
                 break;
             }
         }
         return Ok(());
     }
     for sib_idx in range {
-        if eval_one_node_sibling(env, sib_idx, edge, acc)?
+        if eval_one_node_sibling(env, sib_idx, edge, acc)? == Flag::Raised
             && matches!(edge.seal, Seal::Absent | Seal::First)
             && acc.count() != 0
         {
@@ -1149,7 +1387,7 @@ fn eval_one_node_sibling<T>(
     sib_idx: usize,
     edge: &CompiledEdge,
     acc: &mut WitnessAcc<T::Node>,
-) -> Result<bool, WalkError>
+) -> Result<Flag, WalkError>
 where
     T: SyntaxTreeServicePort,
 {
@@ -1162,20 +1400,24 @@ where
         field_index: Count(sib_idx),
     };
     if !matches_local(env.source, env.line_starts, cand, &edge.target)? {
-        return Ok(false);
+        return Ok(Flag::Lowered);
     }
     let before = acc.rows.len();
     let mut sib_env = EvalEnv {
         tree: env.tree,
         source: env.source,
         line_starts: env.line_starts,
-        ancestors: env.ancestors,
+        base_ancestors: env.base_ancestors,
+        extra_ancestors: env.extra_ancestors,
+        root_node: env.root_node,
+        root_children: env.root_children,
+        root_children_loaded: env.root_children_loaded,
         siblings: env.siblings,
         sibling_index: sib_idx,
     };
     eval_shape(&mut sib_env, cand, &edge.target, &mut acc.rows)?;
     acc.finish_element(before);
-    Ok(true)
+    Ok(Flag::Raised)
 }
 
 /// Select source-ordered sibling indices matching `navigation` relative to `pos`.
@@ -1272,7 +1514,11 @@ where
                     tree: env.tree,
                     source: env.source,
                     line_starts: env.line_starts,
-                    ancestors: env.ancestors,
+                    base_ancestors: env.base_ancestors,
+                    extra_ancestors: env.extra_ancestors,
+                    root_node: env.root_node,
+                    root_children: env.root_children,
+                    root_children_loaded: env.root_children_loaded,
                     siblings,
                     sibling_index: child_idx,
                 };
@@ -1297,7 +1543,11 @@ where
                     tree: env.tree,
                     source: env.source,
                     line_starts: env.line_starts,
-                    ancestors: env.ancestors,
+                    base_ancestors: env.base_ancestors,
+                    extra_ancestors: env.extra_ancestors,
+                    root_node: env.root_node,
+                    root_children: env.root_children,
+                    root_children_loaded: env.root_children_loaded,
                     siblings,
                     sibling_index: 0,
                 };

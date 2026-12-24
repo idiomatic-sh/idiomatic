@@ -3,6 +3,7 @@
 use crate::direct_walk::schema::WalkAction;
 use aho_corasick::AhoCorasick;
 use regex::bytes::Regex;
+use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
 use ryo_language::{Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgePath, MatchCondition, MatchExtent, MatchValue, Navigation,
@@ -124,6 +125,15 @@ pub struct CompiledEdge {
     pub target: CompiledShape,
 }
 
+/// Optional exact byte substring guaranteed to occur inside any matching element.
+#[derive(Clone, Debug)]
+pub enum RequiredNeedle {
+    /// No guaranteed literal substring was extracted.
+    None,
+    /// Any matching element (and its enclosing owner) must contain these exact bytes.
+    Exact(Box<[u8]>),
+}
+
 /// Compiled stateless structural shape evaluated directly over `SyntaxTreeServicePort`.
 #[derive(Clone, Debug)]
 pub struct CompiledShape {
@@ -131,10 +141,14 @@ pub struct CompiledShape {
     pub element: ryo_plan::pattern_plan::types::MatchElement,
     /// Allowed vocabulary kinds (empty means any kind).
     pub kinds: Box<[KindBits]>,
+    /// Precomputed 1,024-bit vocabulary mask for O(1) kind checks and `TokenSelection`.
+    pub kind_mask: TokenSelection,
     /// Allowed operator/modifier tags (empty means unconstrained).
     pub tags: Box<[KindBits]>,
     /// Optional exact source bytes filter.
     pub source_exact: SourceExact,
+    /// Optional guaranteed byte substring required inside any match of this shape.
+    pub required_needle: RequiredNeedle,
     /// Optional exact one-based start line filter.
     pub line_exact: LineExact,
     /// Whether only indentation may precede this element on its line.

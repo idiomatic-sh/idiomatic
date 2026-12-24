@@ -5,8 +5,8 @@ use super::concepts::evaluator::interface::EvaluatorServicePort;
 use super::concepts::matcher::interface::{MatcherServicePort, NodeContext};
 use super::interface::{DirectCompileServicePort, DirectExecuteServicePort};
 use super::schema::{
-    BoundSlot, DirectCompileError, DirectHit, DirectProgram, DirectoryGate, LiteralScreen,
-    RegexScreen, StructuralHit,
+    BoundSlot, ClauseId, DirectCompileError, DirectHit, DirectProgram, DirectoryGate,
+    LiteralScreen, RegexScreen, StructuralHit,
 };
 use crate::direct_walk;
 use crate::direct_walk::concepts::walk_visitor::interface::{
@@ -18,7 +18,9 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, SyntaxToken};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    KindMask, NodeFacts, SyntaxToken, TokenSelection,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
@@ -244,7 +246,18 @@ fn compute_file_descend(program: &DirectProgram, admitted: &[Flag]) -> Vec<WalkA
     actions
 }
 
-/// Evaluate per-file path guards and single-pass SIMD literal + regex screens BEFORE parsing.
+/// Closed verdict cache for per-file regex pre-screening.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScreenVerdict {
+    /// Regex has not been evaluated on this file yet.
+    Pending,
+    /// Regex matched this file's bytes.
+    Matched,
+    /// Regex did not match this file's bytes.
+    Missed,
+}
+
+/// Evaluate per-file path guards and single-pass literal + regex screens BEFORE parsing.
 fn screen_clauses<E>(
     program: &DirectProgram,
     evaluator: &E,
@@ -307,19 +320,23 @@ where
         && needs_regex_screen
         && let RegexScreen::Patterns(patterns) = &program.regex_screen
     {
-        let mut cache: Vec<u8> = vec![0; patterns.len()];
+        let mut cache = vec![ScreenVerdict::Pending; patterns.len()];
         for (clause, slot) in program.clauses.iter().zip(&mut path_ok) {
             if *slot == Flag::Lowered || clause.regex_ids.is_empty() {
                 continue;
             }
             let ok = clause.regex_ids.iter().all(|&id| {
-                let state = cache.get(id).copied().unwrap_or(0);
-                if state != 0 {
-                    return state == 2;
+                let state = cache.get(id).copied().unwrap_or(ScreenVerdict::Pending);
+                if state != ScreenVerdict::Pending {
+                    return state == ScreenVerdict::Matched;
                 }
                 let matched = patterns.get(id).is_some_and(|re| re.is_match(source));
                 if let Some(cell) = cache.get_mut(id) {
-                    *cell = if matched { 2 } else { 1 };
+                    *cell = if matched {
+                        ScreenVerdict::Matched
+                    } else {
+                        ScreenVerdict::Missed
+                    };
                 }
                 matched
             });
@@ -377,12 +394,22 @@ where
     tree: &'s T,
     /// Whether any admitted token-root clause has at least one token kind present in `tree`.
     check_tokens: Flag,
+    /// Exact token-kind filter for active token-root clauses on this file.
+    token_root_selection: TokenSelection,
+    /// Compact flat list of admitted node-root clause IDs grouped by `KindBits`.
+    active_node_clauses: Vec<ClauseId>,
+    /// `(start, end)` range inside `active_node_clauses` per `KindBits` slot.
+    active_kind_ranges: Vec<(u32, u32)>,
+    /// Admitted wildcard node-root clauses (`kinds.is_empty()`).
+    active_any_clauses: Vec<ClauseId>,
     /// Lazily populated line-start offsets shared across visits in this file.
     line_starts: Vec<usize>,
     /// Structurally matched hits collected during the single preorder pass.
     hits: Vec<StructuralHit<T::Node>>,
-    /// Reusable ancestor buffer mutated in place during direct-pull matching.
-    scratch_ancestors: Vec<AncestorFrame<T::Node>>,
+    /// Extra ancestor frames pushed only when descending into child/descendant edges.
+    extra_ancestors: Vec<AncestorFrame<T::Node>>,
+    /// Cached direct children of the currently visited node across clauses.
+    root_children: Vec<T::Node>,
     /// Reusable binding-match scratch buffer (zero per-node allocation).
     scratch_matched: Vec<Vec<BoundSlot<T::Node>>>,
     /// Reusable direct-token buffer (zero per-node allocation).
@@ -398,33 +425,68 @@ where
     T: SyntaxTreeServicePort,
 {
     fn from((visitor, tree): (&'s mut DirectWalkVisitor<'a, Pol, M, E>, &'s T)) -> Self {
-        let check_tokens = if visitor.has_admitted_token_roots == Flag::Raised
-            && visitor
-                .program
-                .clauses
-                .iter()
-                .zip(visitor.admitted)
-                .any(|(clause, &ok)| {
-                    ok == Flag::Raised
-                        && clause.root.element
-                            != ryo_plan::pattern_plan::types::MatchElement::Node
-                        && (clause.root_kinds.is_empty()
-                            || clause
-                                .root_kinds
-                                .iter()
-                                .any(|&kind| tree.has_token_kind(kind) == Flag::Raised))
-                }) {
-            Flag::Raised
+        let mut check_tokens = Flag::Lowered;
+        let mut token_mask = KindMask::empty();
+        let mut token_wildcard = Flag::Lowered;
+        if visitor.has_admitted_token_roots == Flag::Raised {
+            for (clause, &ok) in visitor.program.clauses.iter().zip(visitor.admitted) {
+                if ok != Flag::Raised
+                    || clause.root.element == ryo_plan::pattern_plan::types::MatchElement::Node
+                {
+                    continue;
+                }
+                if clause.root_kinds.is_empty() {
+                    check_tokens = Flag::Raised;
+                    token_wildcard = Flag::Raised;
+                } else {
+                    for &kind in &clause.root_kinds {
+                        if tree.has_token_kind(kind) == Flag::Raised {
+                            check_tokens = Flag::Raised;
+                            token_mask.insert(kind);
+                        }
+                    }
+                }
+            }
+        }
+        let token_root_selection = if token_wildcard == Flag::Raised {
+            TokenSelection::All
         } else {
-            Flag::Lowered
+            TokenSelection::Only(token_mask)
         };
+
+        let kind_count = visitor.program.by_kind.len();
+        let mut active_node_clauses = Vec::new();
+        let mut active_kind_ranges = Vec::with_capacity(kind_count);
+        for bucket in &visitor.program.by_kind {
+            let start = u32::try_from(active_node_clauses.len()).unwrap_or(u32::MAX);
+            for &id in bucket {
+                if visitor.admitted.get(id.0) == Some(&Flag::Raised) {
+                    active_node_clauses.push(id);
+                }
+            }
+            let end = u32::try_from(active_node_clauses.len()).unwrap_or(u32::MAX);
+            active_kind_ranges.push((start, end));
+        }
+        let active_any_clauses: Vec<ClauseId> = visitor
+            .program
+            .any_kind_clauses
+            .iter()
+            .copied()
+            .filter(|id| visitor.admitted.get(id.0) == Some(&Flag::Raised))
+            .collect();
+
         Self {
             visitor,
             tree,
             check_tokens,
+            token_root_selection,
+            active_node_clauses,
+            active_kind_ranges,
+            active_any_clauses,
             line_starts: Vec::new(),
             hits: Vec::new(),
-            scratch_ancestors: Vec::new(),
+            extra_ancestors: Vec::new(),
+            root_children: Vec::new(),
             scratch_matched: Vec::new(),
             scratch_tokens: Vec::new(),
         }
@@ -502,30 +564,36 @@ where
     ) -> Result<WalkAction, WalkError> {
         let program = self.visitor.program;
         let kind_idx = usize::from(u16::from(facts.kind));
-        let kind_clauses = program.by_kind.get(kind_idx).map_or(&[][..], Box::as_ref);
-        let any_clauses = &program.any_kind_clauses;
+        let (range_lo, range_hi) = self
+            .active_kind_ranges
+            .get(kind_idx)
+            .copied()
+            .unwrap_or((0, 0));
+        let kind_clauses = self
+            .active_node_clauses
+            .get(usize::try_from(range_lo).unwrap_or(0)..usize::try_from(range_hi).unwrap_or(0))
+            .unwrap_or(&[]);
+        let any_clauses = &self.active_any_clauses;
         let check_tokens = self.check_tokens == Flag::Raised;
-        let has_node_work = kind_clauses
-            .iter()
-            .chain(any_clauses.iter())
-            .any(|id| self.visitor.admitted.get(id.0) == Some(&Flag::Raised));
+        let has_node_work = !kind_clauses.is_empty() || !any_clauses.is_empty();
 
         if has_node_work || check_tokens {
-            self.scratch_ancestors.clear();
-            self.scratch_ancestors.extend_from_slice(ancestors);
+            self.extra_ancestors.clear();
+            self.root_children.clear();
+            let mut root_children_loaded = Flag::Lowered;
             let mut ctx = NodeContext {
                 tree: self.tree,
                 source: self.visitor.source,
                 line_starts: &mut self.line_starts,
-                ancestors: &mut self.scratch_ancestors,
+                base_ancestors: ancestors,
+                extra_ancestors: &mut self.extra_ancestors,
+                root_children: &mut self.root_children,
+                root_children_loaded: &mut root_children_loaded,
                 siblings,
                 sibling_index,
             };
             if has_node_work {
                 for &clause_id in kind_clauses.iter().chain(any_clauses.iter()) {
-                    if self.visitor.admitted.get(clause_id.0) != Some(&Flag::Raised) {
-                        continue;
-                    }
                     let clause = program.clauses.get(clause_id.0).ok_or(WalkError::Library)?;
                     self.scratch_matched.clear();
                     self.visitor.matcher.match_root(
@@ -545,7 +613,8 @@ where
             }
             if check_tokens {
                 self.scratch_tokens.clear();
-                self.tree.tokens(node, &mut self.scratch_tokens);
+                self.tree
+                    .tokens(node, self.token_root_selection, &mut self.scratch_tokens);
                 let owner = AncestorFrame { node, facts };
                 for &token in &self.scratch_tokens {
                     let tok_idx = usize::from(u16::from(token.kind));

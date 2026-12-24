@@ -49,7 +49,13 @@ impl SyntaxTreeServicePort for MiniTree {
             _ => {}
         }
     }
-    fn tokens(&self, _node: Self::Node, _out: &mut Vec<SyntaxToken>) {}
+    fn tokens(
+        &self,
+        _node: Self::Node,
+        _selection: ryo_language::walk::concepts::syntax_tree::schema::TokenSelection,
+        _out: &mut Vec<SyntaxToken>,
+    ) {
+    }
     fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Library)
     }
