@@ -5,7 +5,7 @@ use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilit
 use crate::direct_match::schema::{
     BoundNode, BoundSlot, CommentDirectiveGrammar, CompiledClause, CompiledCondition,
     CompiledOrGroup, CompiledPolicy, ConditionRegex, DirectHit, DirectProgram, EquiJoinProperty,
-    HitFactors, NodeIdentity, StructuralHit, value_has_window,
+    HitFactors, NodeIdentity, StructuralHit, is_file_only_condition, value_has_window,
 };
 use instrumentation::{Instruments, PointName};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
@@ -88,6 +88,18 @@ struct DirectiveMarks {
     lines: FxHashSet<usize>,
     /// Byte offset ranges suppressed by `disable` .. `enable`.
     ranges: Vec<Range<u32>>,
+}
+
+/// Active candidate row buffers mutated while evaluating `or` condition groups.
+struct OrEvalCtx<'a, Node> {
+    /// Mutable line-start index shared across the file.
+    line_starts: &'a mut Vec<usize>,
+    /// Current binding tuple (may have collection item spans).
+    bindings: &'a [BoundSlot<Node>],
+    /// Immutable original owners for fact reads.
+    fact_owners: &'a [BoundSlot<Node>],
+    /// Materialized `(slot, property, value)` triples for this row.
+    facts: &'a mut Vec<(Count, SyntaxProperty, SyntaxValue)>,
 }
 
 /// Active candidate row buffers mutated while materializing lazy facts.
@@ -292,6 +304,20 @@ where
 
                 'row: while let Some((bindings, mut facts)) = pending.pop() {
                     let fact_owners = owners.as_deref().unwrap_or(&bindings);
+                    if self.eval_or_groups(
+                        &clause.or_groups,
+                        &view,
+                        &mut OrEvalCtx {
+                            line_starts: &mut out.line_starts,
+                            bindings: &bindings,
+                            fact_owners,
+                            facts: &mut facts,
+                        },
+                        Flag::Raised,
+                    )? == Flag::Lowered
+                    {
+                        continue 'row;
+                    }
                     for cond in &clause.conditions {
                         let mut row_state = RowState {
                             line_starts: &mut out.line_starts,
@@ -307,10 +333,13 @@ where
                     if self.eval_or_groups(
                         &clause.or_groups,
                         &view,
-                        &mut out.line_starts,
-                        &bindings,
-                        fact_owners,
-                        &mut facts,
+                        &mut OrEvalCtx {
+                            line_starts: &mut out.line_starts,
+                            bindings: &bindings,
+                            fact_owners,
+                            facts: &mut facts,
+                        },
+                        Flag::Lowered,
                     )? == Flag::Lowered
                     {
                         continue 'row;
@@ -345,35 +374,44 @@ where
         finalize_hits(program, tree, source, out)
     }
 
-    /// Evaluate all parenthesized `or` condition groups for a single candidate row.
+    /// Evaluate parenthesized `or` condition groups for a single candidate row.
+    ///
+    /// When `file_only == Flag::Raised`, only groups whose branches depend solely on
+    /// `MatchProperty::File` run (rejecting non-matching files before semantic/collection facts).
     fn eval_or_groups<T, Pol>(
         &self,
         groups: &[CompiledOrGroup],
         view: &FileView<'_, T, Pol>,
-        line_starts: &mut Vec<usize>,
-        bindings: &[BoundSlot<T::Node>],
-        fact_owners: &[BoundSlot<T::Node>],
-        facts: &mut Vec<(Count, SyntaxProperty, SyntaxValue)>,
+        ctx: &mut OrEvalCtx<'_, T::Node>,
+        file_only: Flag,
     ) -> Result<Flag, WalkError>
     where
         T: SyntaxTreeServicePort,
         Pol: PolicyServicePort,
     {
         for group in groups {
+            let group_is_file_only = group.0.iter().all(|branch| {
+                branch
+                    .iter()
+                    .all(|cond| is_file_only_condition(&cond.condition) == Flag::Raised)
+            });
+            if group_is_file_only != (file_only == Flag::Raised) {
+                continue;
+            }
             let mut matched = Flag::Lowered;
             'branch: for branch in &group.0 {
-                let mark = facts.len();
+                let mark = ctx.facts.len();
                 for cond in branch {
                     let mut branch_pending = Vec::new();
                     let mut row_state = RowState {
-                        line_starts,
-                        bindings,
-                        fact_owners,
-                        facts,
+                        line_starts: ctx.line_starts,
+                        bindings: ctx.bindings,
+                        fact_owners: ctx.fact_owners,
+                        facts: ctx.facts,
                         pending: &mut branch_pending,
                     };
                     if !self.materialize_and_check(cond, view, &mut row_state)? {
-                        facts.truncate(mark);
+                        ctx.facts.truncate(mark);
                         continue 'branch;
                     }
                 }

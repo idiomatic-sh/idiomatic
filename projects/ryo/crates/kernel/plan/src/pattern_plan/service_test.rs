@@ -393,15 +393,30 @@ fn keyed_after_inference_and_sibling_cartesian_rails_enforce_at_compile_time()
         super::types::EdgeKey::Unkeyed
     );
 
-    // Unindexable properties (`line`) do NOT infer a key and remain subject to the sibling Cartesian rail.
+    // Unindexable properties (`line`, `decoration_item`) do NOT infer a key and remain subject to sibling rails.
     assert!(matches!(
         lower(
             "match item { has b: leaf, after item { has n: leaf, contains box } } where n.line = b.line; emit n;"
         ),
         Err(PatternFault::Element)
     ));
+    let deco_plan = lower(
+        "match item { has b: leaf, after item { has n: leaf } } where n.decoration_item = b.decoration_item; emit n;",
+    )?;
+    assert_eq!(
+        deco_plan.first.root.edges[1].key,
+        super::types::EdgeKey::Unkeyed
+    );
 
-    // Compile-time perf rails: forbid nested/paired unkeyed siblings, ancestor+sibling, and unkeyed after + contains.
+    // Cyclic sibling equalities (`after` and `before` keying off each other) never infer a cyclic key.
+    assert!(matches!(
+        lower(
+            "match item { after a: leaf, before b: leaf } where a.static_name = b.static_name; emit a;"
+        ),
+        Err(PatternFault::Element)
+    ));
+
+    // Compile-time perf rails: forbid nested/paired unkeyed siblings, ancestor+sibling, and after + contains.
     assert!(matches!(
         lower("match n: item { after item { after item } }; emit n;"),
         Err(PatternFault::Element)
@@ -418,10 +433,13 @@ fn keyed_after_inference_and_sibling_cartesian_rails_enforce_at_compile_time()
         lower("match n: item { after item { contains leaf } }; emit n;"),
         Err(PatternFault::Element)
     ));
-    // Existential `after` keyed automatically via `where` allows nested `contains`.
-    let _keyed_nested = lower(
-        "match item { has b: leaf, after item { has n: leaf, contains box } } where n.static_name = b.static_name; emit n;",
-    )?;
+    // Even keyed `after` forbids nested `contains` until the O(N) hash-indexed sibling executor lands.
+    assert!(matches!(
+        lower(
+            "match item { has b: leaf, after item { has n: leaf, contains box } } where n.static_name = b.static_name; emit n;"
+        ),
+        Err(PatternFault::Element)
+    ));
     Ok(())
 }
 
@@ -448,7 +466,7 @@ fn qualified_name_and_where_or_enforce_rails() -> Result<(), PatternFault> {
     assert_eq!(disj.first.or_groups.len(), 1);
     assert_eq!(disj.first.or_groups[0].0.len(), 2);
 
-    // Reject window aggregates, flow paths, and multi-item collections inside `where (... or ...)`.
+    // Reject window aggregates, flow paths, SameSet, and multi-item collections inside `where (... or ...)`.
     assert!(matches!(
         lower(
             "match n: call { has a: name } where (max(a.start) = a.start or a.start = 1); emit n;"
@@ -456,8 +474,18 @@ fn qualified_name_and_where_or_enforce_rails() -> Result<(), PatternFault> {
         Err(PatternFault::Element)
     ));
     assert!(matches!(
+        lower("match n: call { has a: name } where (same(a.start) = 1 or a.start = 1); emit n;"),
+        Err(PatternFault::Element)
+    ));
+    assert!(matches!(
         lower(
             r#"match n: call { has a: name } where (a.binding_target = "x" or a.start = 1); emit n;"#
+        ),
+        Err(PatternFault::Element)
+    ));
+    assert!(matches!(
+        lower(
+            r#"match n: call { has a: name } where (a.binding_declaration = "x" or a.start = 1); emit n;"#
         ),
         Err(PatternFault::Element)
     ));

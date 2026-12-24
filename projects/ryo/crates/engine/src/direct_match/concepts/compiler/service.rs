@@ -414,8 +414,41 @@ fn compile_clause_conditions(
     })
 }
 
+/// Validate that regex conditions never target raw bytes of an AST node binding.
+fn validate_condition_regex(
+    root: &StructuralMatch,
+    cond: &MatchCondition,
+) -> Result<(), DirectCompileError> {
+    if !matches!(cond.comparison, Comparison::Matches | Comparison::Excludes) {
+        return Ok(());
+    }
+    if let MatchValue::Read(slot, MatchProperty::Text) = &cond.left
+        && binding_element(root, *slot) != Some(MatchElement::Token)
+    {
+        return Err(DirectCompileError::InvalidRegex);
+    }
+    Ok(())
+}
+
+/// Find the `MatchElement` of a bound capture slot inside `shape`.
+fn binding_element(shape: &StructuralMatch, slot: Count) -> Option<MatchElement> {
+    let mode = if slot == Count(0) {
+        CaptureMode::Project
+    } else {
+        CaptureMode::Operand(slot)
+    };
+    if shape.capture == mode {
+        return Some(shape.element);
+    }
+    shape
+        .edges
+        .iter()
+        .find_map(|edge| binding_element(&edge.target, slot))
+}
+
 /// Compile and validate scalar `where (... or ...)` disjunction groups.
 fn compile_or_groups(
+    root: &StructuralMatch,
     groups: &[ryo_plan::pattern_plan::types::OrBranches],
     needs_cfg: &mut Flag,
 ) -> Result<Vec<CompiledOrGroup>, DirectCompileError> {
@@ -425,6 +458,7 @@ fn compile_or_groups(
         for branch in &group.0 {
             let mut compiled_branch = Vec::with_capacity(branch.len());
             for cond in branch {
+                validate_condition_regex(root, cond)?;
                 if value_has_window(&cond.left) == Flag::Raised
                     || value_has_window(&cond.right) == Flag::Raised
                     || matches!(cond.right, MatchValue::Path(_))
@@ -433,19 +467,12 @@ fn compile_or_groups(
                 }
                 let compiled = compile_condition(cond)?;
                 if compiled.reads.iter().any(|(_, prop)| {
-                    matches!(
-                        prop,
-                        SyntaxProperty::FlowPath
-                            | SyntaxProperty::PatternCharacter
-                            | SyntaxProperty::PatternSequence
-                            | SyntaxProperty::PatternReference
-                            | SyntaxProperty::PatternIssue
-                            | SyntaxProperty::PatternClass
-                            | SyntaxProperty::BindingTarget
-                            | SyntaxProperty::DecorationItem
-                            | SyntaxProperty::DecorationTarget
-                            | SyntaxProperty::DecorationArguments
-                    )
+                    *prop == SyntaxProperty::FlowPath
+                        || is_collection_property(*prop) == Flag::Raised
+                        || matches!(
+                            prop,
+                            SyntaxProperty::DecorationTarget | SyntaxProperty::DecorationArguments
+                        )
                 }) {
                     return Err(DirectCompileError::InvalidRegex);
                 }
@@ -510,6 +537,9 @@ fn compile_clause(
         uses_index,
         has_window: has_window_pre,
     };
+    for cond in &clause.conditions {
+        validate_condition_regex(&clause.root, cond)?;
+    }
     let root = compile_shape(&clause.root, &mut shape_ctx, Flag::Raised, is_token_root)?;
     let CompiledConditions {
         file_guards,
@@ -518,7 +548,7 @@ fn compile_clause(
         has_collection,
         mut needs_cfg,
     } = compile_clause_conditions(&clause.conditions, state, &mut literal_groups)?;
-    let or_groups = compile_or_groups(&clause.or_groups, &mut needs_cfg)?;
+    let or_groups = compile_or_groups(&clause.root, &clause.or_groups, &mut needs_cfg)?;
 
     let policy = compile_policy(&clause.suppression, state)?;
     let equi_joins = extract_equi_joins(&conditions);
@@ -1455,14 +1485,32 @@ fn edge_is_capturing(edge: &CompiledEdge) -> Flag {
     }
 }
 
-/// Order edges cheapest-first while keeping keyed sibling edges after unkeyed edges so owner slots bind first.
+/// Whether `edge` or its target subtree contains an `EdgeKey::Equal` sibling lookup.
+fn edge_uses_key(edge: &CompiledEdge) -> Flag {
+    if edge.key != EdgeKey::Unkeyed {
+        return Flag::Raised;
+    }
+    for nested in &edge.target.edges {
+        if edge_uses_key(nested) == Flag::Raised {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Order edges cheapest-first while keeping keyed sibling edges (and subtrees containing them) after unkeyed edges so owner slots bind first.
 fn order_shape_edges(edges: &mut Vec<CompiledEdge>, has_window: Flag) {
     let capturing_count = edges
         .iter()
         .filter(|edge| edge_is_capturing(edge) == Flag::Raised)
         .count();
     if has_window == Flag::Lowered || capturing_count <= 1 {
-        edges.sort_by_key(|edge| (u8::from(edge.key != EdgeKey::Unkeyed), edge_cost_rank(edge)));
+        edges.sort_by_key(|edge| {
+            (
+                u8::from(edge_uses_key(edge) == Flag::Raised),
+                edge_cost_rank(edge),
+            )
+        });
         return;
     }
     let mut filters = Vec::new();
@@ -1474,8 +1522,13 @@ fn order_shape_edges(edges: &mut Vec<CompiledEdge>, has_window: Flag) {
             filters.push(edge);
         }
     }
-    filters.sort_by_key(|edge| (u8::from(edge.key != EdgeKey::Unkeyed), edge_cost_rank(edge)));
-    captures.sort_by_key(|edge| u8::from(edge.key != EdgeKey::Unkeyed));
+    filters.sort_by_key(|edge| {
+        (
+            u8::from(edge_uses_key(edge) == Flag::Raised),
+            edge_cost_rank(edge),
+        )
+    });
+    captures.sort_by_key(|edge| u8::from(edge_uses_key(edge) == Flag::Raised));
     edges.extend(filters);
     edges.extend(captures);
 }

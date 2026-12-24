@@ -853,12 +853,15 @@ fn eval_keyed_edge<T>(
 where
     T: SyntaxTreeServicePort,
 {
-    // Evaluate raw sibling candidates once using an Exists-sealed copy so Absent/First/Last
-    // do not prematurely stop before key filtering.
-    let mut raw_edge = edge.clone();
-    raw_edge.seal = Seal::Exists;
+    // Evaluate raw sibling candidates once (avoiding redundant clone on the common Seal::Exists path).
     let mut raw_acc = WitnessAcc::with_mode(Flag::Raised);
-    eval_edge(env, candidate, &raw_edge, &mut raw_acc)?;
+    if edge.seal == Seal::Exists {
+        eval_edge(env, candidate, edge, &mut raw_acc)?;
+    } else {
+        let mut raw_edge = edge.clone();
+        raw_edge.seal = Seal::Exists;
+        eval_edge(env, candidate, &raw_edge, &mut raw_acc)?;
+    }
 
     let mut combined = Vec::new();
     for prefix in prefixes {

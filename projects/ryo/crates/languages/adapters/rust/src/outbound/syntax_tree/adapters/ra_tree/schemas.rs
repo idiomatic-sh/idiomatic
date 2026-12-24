@@ -1691,33 +1691,354 @@ fn signed_literal(value: &ra_ap_syntax::ast::Literal, sign: Signedness) -> Resul
     i64::try_from(signed).map_err(|_error| FactMiss::Overflow)
 }
 
-/// Collect `use` import aliases across top-level Rust items for `SyntaxProperty::QualifiedName`.
-pub(super) fn collect_uses(root: &GreenData) -> std::collections::HashMap<Box<str>, Box<str>> {
-    let mut map = std::collections::HashMap::new();
-    for child in root.children() {
-        if let NodeOrToken::Node(node) = child
-            && raw_kind(node.kind().0) == SyntaxKind::USE
-        {
+/// Lexical binding tracked while computing Rust `SyntaxProperty::QualifiedName`.
+#[derive(Clone)]
+enum RaBinding {
+    /// Imported path introduced by a `use` declaration in lexical scope.
+    Use(Box<str>),
+    /// Local parameter, `let` binding, or item name shadowing outer `use` imports.
+    Local,
+}
+
+/// Alias target of a Rust `RENAME` node (`as foo` vs `as _`).
+enum RenameTarget<'a> {
+    /// No `as` rename clause present.
+    None,
+    /// Renamed to an explicit identifier (`as alias`).
+    Alias(&'a str),
+    /// Anonymous trait-only import (`as _`) — introduces no lexical name.
+    Discard,
+}
+
+/// Collect scope-aware Rust `SyntaxProperty::QualifiedName` keyed by `(start, end)` byte span.
+pub(super) fn collect_qualified_names(
+    root: &GreenData,
+    bom: u32,
+) -> std::collections::HashMap<(u32, u32), Box<str>> {
+    let mut out = std::collections::HashMap::new();
+    let mut scopes = vec![std::collections::HashMap::new()];
+    precollect_container_bindings(root, &mut scopes);
+    walk_ra_children(root, bom, &mut scopes, &mut out);
+    out
+}
+
+/// Pre-collect direct `USE` imports and item declarations inside a Rust module or statement list.
+fn precollect_container_bindings(
+    container: &GreenData,
+    scopes: &mut [std::collections::HashMap<Box<str>, RaBinding>],
+) {
+    let Some(scope) = scopes.last_mut() else {
+        return;
+    };
+    for child in container.children() {
+        let NodeOrToken::Node(node) = child else {
+            continue;
+        };
+        let kind = raw_kind(node.kind().0);
+        if kind == SyntaxKind::USE {
             for item in node.children() {
                 if let NodeOrToken::Node(tree) = item
                     && raw_kind(tree.kind().0) == SyntaxKind::USE_TREE
                 {
-                    collect_use_tree(tree, "", &mut map);
+                    collect_use_tree(tree, "", scope);
+                }
+            }
+        } else if matches!(
+            kind,
+            SyntaxKind::FN
+                | SyntaxKind::STRUCT
+                | SyntaxKind::ENUM
+                | SyntaxKind::TRAIT
+                | SyntaxKind::TYPE_ALIAS
+                | SyntaxKind::CONST
+                | SyntaxKind::STATIC
+                | SyntaxKind::MODULE
+        ) && let Some(name) = direct_item_name(node)
+        {
+            let _prev = scope.insert(name.into(), RaBinding::Local);
+        } else {
+            // Other container children do not introduce hoisted bindings.
+        }
+    }
+}
+
+/// Extract the direct `NAME` identifier of a Rust item node, if present.
+fn direct_item_name(node: &GreenData) -> Option<&str> {
+    for child in node.children() {
+        if let NodeOrToken::Node(sub) = child
+            && raw_kind(sub.kind().0) == SyntaxKind::NAME
+        {
+            for tok in sub.children() {
+                if let NodeOrToken::Token(leaf_tok) = tok
+                    && raw_kind(leaf_tok.kind().0) == SyntaxKind::IDENT
+                {
+                    return Some(leaf_tok.text());
                 }
             }
         }
     }
-    map
+    None
 }
 
-/// Recursively flatten one `USE_TREE` (`a::b::{self, c as d}`) into local-name -> full-path entries.
+/// Bind all identifier pattern names inside `pat` as `RaBinding::Local` in the active scope.
+fn bind_ra_pat(node: &GreenData, scopes: &mut [std::collections::HashMap<Box<str>, RaBinding>]) {
+    let kind = raw_kind(node.kind().0);
+    if kind == SyntaxKind::IDENT_PAT
+        && let Some(name) = direct_item_name(node)
+        && let Some(scope) = scopes.last_mut()
+    {
+        let _prev = scope.insert(name.into(), RaBinding::Local);
+    }
+    for child in node.children() {
+        if let NodeOrToken::Node(sub) = child {
+            let sub_kind = raw_kind(sub.kind().0);
+            if matches!(
+                sub_kind,
+                SyntaxKind::IDENT_PAT
+                    | SyntaxKind::TUPLE_PAT
+                    | SyntaxKind::SLICE_PAT
+                    | SyntaxKind::RECORD_PAT
+                    | SyntaxKind::RECORD_PAT_FIELD_LIST
+                    | SyntaxKind::RECORD_PAT_FIELD
+                    | SyntaxKind::TUPLE_STRUCT_PAT
+                    | SyntaxKind::OR_PAT
+                    | SyntaxKind::REF_PAT
+                    | SyntaxKind::BOX_PAT
+                    | SyntaxKind::PAREN_PAT
+                    | SyntaxKind::PARAM
+            ) {
+                bind_ra_pat(sub, scopes);
+            }
+        }
+    }
+}
+
+/// Whether `kind` is a Rust pattern production.
+const fn is_ra_pat_kind(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::IDENT_PAT
+            | SyntaxKind::WILDCARD_PAT
+            | SyntaxKind::TUPLE_PAT
+            | SyntaxKind::SLICE_PAT
+            | SyntaxKind::RECORD_PAT
+            | SyntaxKind::TUPLE_STRUCT_PAT
+            | SyntaxKind::OR_PAT
+            | SyntaxKind::REF_PAT
+            | SyntaxKind::BOX_PAT
+            | SyntaxKind::PAREN_PAT
+            | SyntaxKind::PATH_PAT
+            | SyntaxKind::LITERAL_PAT
+            | SyntaxKind::RANGE_PAT
+            | SyntaxKind::REST_PAT
+            | SyntaxKind::CONST_BLOCK_PAT
+            | SyntaxKind::DEREF_PAT
+            | SyntaxKind::MACRO_PAT
+    )
+}
+
+/// Walk direct children of `parent` maintaining exact byte offsets.
+fn walk_ra_children(
+    parent: &GreenData,
+    start: u32,
+    scopes: &mut Vec<std::collections::HashMap<Box<str>, RaBinding>>,
+    out: &mut std::collections::HashMap<(u32, u32), Box<str>>,
+) {
+    let mut cursor = start;
+    for child in parent.children() {
+        let len = u32::from(child.text_len());
+        if let NodeOrToken::Node(node) = child {
+            walk_ra_node(node, cursor, cursor.saturating_add(len), scopes, out);
+        }
+        cursor = cursor.saturating_add(len);
+    }
+}
+
+/// Walk a Rust `FN` or `CLOSURE_EXPR` node with a parameter-binding scope frame.
+fn walk_ra_param_scope(
+    node: &GreenData,
+    start: u32,
+    scopes: &mut Vec<std::collections::HashMap<Box<str>, RaBinding>>,
+    out: &mut std::collections::HashMap<(u32, u32), Box<str>>,
+) {
+    scopes.push(std::collections::HashMap::new());
+    let mut cursor = start;
+    for child in node.children() {
+        let len = u32::from(child.text_len());
+        if let NodeOrToken::Node(sub) = child {
+            if raw_kind(sub.kind().0) == SyntaxKind::PARAM_LIST {
+                walk_ra_children(sub, cursor, scopes, out);
+                for param in sub.children() {
+                    if let NodeOrToken::Node(param_node) = param {
+                        bind_ra_pat(param_node, scopes);
+                    }
+                }
+            } else {
+                walk_ra_node(sub, cursor, cursor.saturating_add(len), scopes, out);
+            }
+        }
+        cursor = cursor.saturating_add(len);
+    }
+    let _popped = scopes.pop();
+}
+
+/// Walk a Rust `LET_STMT`, visiting initializer/type before binding the pattern in scope.
+fn walk_ra_let_stmt(
+    node: &GreenData,
+    start: u32,
+    scopes: &mut Vec<std::collections::HashMap<Box<str>, RaBinding>>,
+    out: &mut std::collections::HashMap<(u32, u32), Box<str>>,
+) {
+    let mut pat_node: Option<&GreenData> = None;
+    let mut cursor = start;
+    for child in node.children() {
+        let len = u32::from(child.text_len());
+        if let NodeOrToken::Node(sub) = child {
+            if is_ra_pat_kind(raw_kind(sub.kind().0)) && pat_node.is_none() {
+                pat_node = Some(sub);
+            } else {
+                walk_ra_node(sub, cursor, cursor.saturating_add(len), scopes, out);
+            }
+        }
+        cursor = cursor.saturating_add(len);
+    }
+    if let Some(pat) = pat_node {
+        bind_ra_pat(pat, scopes);
+    }
+}
+
+/// Walk a Rust `FOR_EXPR`, evaluating its iterable in outer scope before binding the loop pattern.
+fn walk_ra_for_expr(
+    node: &GreenData,
+    start: u32,
+    scopes: &mut Vec<std::collections::HashMap<Box<str>, RaBinding>>,
+    out: &mut std::collections::HashMap<(u32, u32), Box<str>>,
+) {
+    let mut pat_node: Option<&GreenData> = None;
+    let mut block: Option<(&GreenData, u32, u32)> = None;
+    let mut cursor = start;
+    for child in node.children() {
+        let len = u32::from(child.text_len());
+        if let NodeOrToken::Node(sub) = child {
+            let sub_kind = raw_kind(sub.kind().0);
+            if is_ra_pat_kind(sub_kind) && pat_node.is_none() {
+                pat_node = Some(sub);
+            } else if sub_kind == SyntaxKind::BLOCK_EXPR {
+                block = Some((sub, cursor, cursor.saturating_add(len)));
+            } else {
+                walk_ra_node(sub, cursor, cursor.saturating_add(len), scopes, out);
+            }
+        }
+        cursor = cursor.saturating_add(len);
+    }
+    scopes.push(std::collections::HashMap::new());
+    if let Some(pat) = pat_node {
+        bind_ra_pat(pat, scopes);
+    }
+    if let Some((body, b_start, b_end)) = block {
+        walk_ra_node(body, b_start, b_end, scopes, out);
+    }
+    let _popped = scopes.pop();
+}
+
+/// Walk a Rust `MATCH_ARM` inside a pattern-binding scope frame.
+fn walk_ra_match_arm(
+    node: &GreenData,
+    start: u32,
+    scopes: &mut Vec<std::collections::HashMap<Box<str>, RaBinding>>,
+    out: &mut std::collections::HashMap<(u32, u32), Box<str>>,
+) {
+    scopes.push(std::collections::HashMap::new());
+    let mut cursor = start;
+    for child in node.children() {
+        let len = u32::from(child.text_len());
+        if let NodeOrToken::Node(sub) = child {
+            if is_ra_pat_kind(raw_kind(sub.kind().0)) {
+                bind_ra_pat(sub, scopes);
+            } else {
+                walk_ra_node(sub, cursor, cursor.saturating_add(len), scopes, out);
+            }
+        }
+        cursor = cursor.saturating_add(len);
+    }
+    let _popped = scopes.pop();
+}
+
+/// Recursively walk one Rust green node recording lexically scoped qualified names.
+fn walk_ra_node(
+    node: &GreenData,
+    start: u32,
+    end: u32,
+    scopes: &mut Vec<std::collections::HashMap<Box<str>, RaBinding>>,
+    out: &mut std::collections::HashMap<(u32, u32), Box<str>>,
+) {
+    let kind = raw_kind(node.kind().0);
+    if matches!(kind, SyntaxKind::USE | SyntaxKind::ATTR) {
+        return;
+    }
+    if kind == SyntaxKind::PATH_EXPR {
+        if let Some(resolved) = resolve_ra_path_expr(node, scopes) {
+            let _prev = out.insert((start, end), resolved);
+        }
+        walk_ra_children(node, start, scopes, out);
+        return;
+    }
+    if kind == SyntaxKind::PATH {
+        if let Some(resolved) = resolve_ra_path(node, scopes) {
+            let _prev = out.insert((start, end), resolved);
+        }
+        walk_ra_children(node, start, scopes, out);
+        return;
+    }
+    if kind == SyntaxKind::MODULE {
+        let mut cursor = start;
+        for child in node.children() {
+            let len = u32::from(child.text_len());
+            if let NodeOrToken::Node(sub) = child
+                && raw_kind(sub.kind().0) == SyntaxKind::ITEM_LIST
+            {
+                let mut mod_scopes = vec![std::collections::HashMap::new()];
+                precollect_container_bindings(sub, &mut mod_scopes);
+                walk_ra_children(sub, cursor, &mut mod_scopes, out);
+            }
+            cursor = cursor.saturating_add(len);
+        }
+        return;
+    }
+    if matches!(kind, SyntaxKind::STMT_LIST | SyntaxKind::ITEM_LIST) {
+        scopes.push(std::collections::HashMap::new());
+        precollect_container_bindings(node, scopes);
+        walk_ra_children(node, start, scopes, out);
+        let _popped = scopes.pop();
+        return;
+    }
+    if matches!(kind, SyntaxKind::FN | SyntaxKind::CLOSURE_EXPR) {
+        walk_ra_param_scope(node, start, scopes, out);
+        return;
+    }
+    if kind == SyntaxKind::LET_STMT {
+        walk_ra_let_stmt(node, start, scopes, out);
+        return;
+    }
+    if kind == SyntaxKind::FOR_EXPR {
+        walk_ra_for_expr(node, start, scopes, out);
+        return;
+    }
+    if kind == SyntaxKind::MATCH_ARM {
+        walk_ra_match_arm(node, start, scopes, out);
+        return;
+    }
+    walk_ra_children(node, start, scopes, out);
+}
+
+/// Recursively flatten one `USE_TREE` (`a::b::{self, c as d, e as _}`) into lexical bindings.
 fn collect_use_tree(
     tree: &GreenData,
     prefix: &str,
-    map: &mut std::collections::HashMap<Box<str>, Box<str>>,
+    map: &mut std::collections::HashMap<Box<str>, RaBinding>,
 ) {
     let mut segs = Vec::new();
-    let mut rename: Option<&str> = None;
+    let mut rename = RenameTarget::None;
     let mut nested = Vec::new();
     let mut is_star = false;
     for child in tree.children() {
@@ -1728,16 +2049,24 @@ fn collect_use_tree(
                     collect_path_segments(node, &mut segs);
                 } else if kind == SyntaxKind::RENAME {
                     for part in node.children() {
-                        if let NodeOrToken::Node(name) = part
-                            && raw_kind(name.kind().0) == SyntaxKind::NAME
-                        {
-                            for tok in name.children() {
-                                if let NodeOrToken::Token(leaf_tok) = tok
-                                    && raw_kind(leaf_tok.kind().0) == SyntaxKind::IDENT
-                                {
-                                    rename = Some(leaf_tok.text());
+                        match part {
+                            NodeOrToken::Token(tok)
+                                if raw_kind(tok.kind().0) == SyntaxKind::UNDERSCORE =>
+                            {
+                                rename = RenameTarget::Discard;
+                            }
+                            NodeOrToken::Node(name)
+                                if raw_kind(name.kind().0) == SyntaxKind::NAME =>
+                            {
+                                for tok in name.children() {
+                                    if let NodeOrToken::Token(leaf_tok) = tok
+                                        && raw_kind(leaf_tok.kind().0) == SyntaxKind::IDENT
+                                    {
+                                        rename = RenameTarget::Alias(leaf_tok.text());
+                                    }
                                 }
                             }
+                            NodeOrToken::Token(_) | NodeOrToken::Node(_) => {}
                         }
                     }
                 } else if kind == SyntaxKind::USE_TREE_LIST {
@@ -1776,8 +2105,12 @@ fn collect_use_tree(
     if is_star || full.is_empty() {
         return;
     }
-    let local = rename.or_else(|| full.rsplit("::").next()).unwrap_or(&full);
-    let _prev = map.insert(local.into(), full.into_boxed_str());
+    let local = match rename {
+        RenameTarget::Discard => return,
+        RenameTarget::Alias(alias) => alias,
+        RenameTarget::None => full.rsplit("::").next().unwrap_or(&full),
+    };
+    let _prev = map.insert(local.into(), RaBinding::Use(full.into_boxed_str()));
 }
 
 /// Extract ordered identifier/keyword segments from a Rust `PATH` green node.
@@ -1824,40 +2157,43 @@ fn collect_path_segments<'a>(path: &'a GreenData, out: &mut Vec<&'a str>) {
     }
 }
 
-/// Answer `SyntaxProperty::QualifiedName` for a Rust `PATH_EXPR` or `PATH` green node.
-pub(super) fn qualified_name_fact(
+/// Resolve a Rust `PATH_EXPR` node through active lexical scopes.
+fn resolve_ra_path_expr(
     green: &GreenData,
-    uses: &std::collections::HashMap<Box<str>, Box<str>>,
-) -> SyntaxValue {
-    let kind = raw_kind(green.kind().0);
-    let path_node = if kind == SyntaxKind::PATH {
-        green
-    } else if kind == SyntaxKind::PATH_EXPR {
-        let Some(inner) = green.children().find_map(|child| match child {
-            NodeOrToken::Node(node) => {
-                (raw_kind(node.kind().0) == SyntaxKind::PATH).then_some(node)
-            }
-            NodeOrToken::Token(_) => None,
-        }) else {
-            return SyntaxValue::Absent;
-        };
-        inner
-    } else {
-        return SyntaxValue::Absent;
-    };
+    scopes: &[std::collections::HashMap<Box<str>, RaBinding>],
+) -> Option<Box<str>> {
+    let inner = green.children().find_map(|child| match child {
+        NodeOrToken::Node(node) => (raw_kind(node.kind().0) == SyntaxKind::PATH).then_some(node),
+        NodeOrToken::Token(_) => None,
+    })?;
+    resolve_ra_path(inner, scopes)
+}
+
+/// Resolve a Rust `PATH` node through active lexical scopes (respecting local shadowing).
+fn resolve_ra_path(
+    path_node: &GreenData,
+    scopes: &[std::collections::HashMap<Box<str>, RaBinding>],
+) -> Option<Box<str>> {
     let mut segs = Vec::new();
     collect_path_segments(path_node, &mut segs);
-    let Some((&head, rest)) = segs.split_first() else {
-        return SyntaxValue::Absent;
-    };
-    let resolved_head = uses.get(head).map_or(head, Box::as_ref);
+    let (&head, rest) = segs.split_first()?;
+    let mut resolved_head = head;
+    for scope in scopes.iter().rev() {
+        if let Some(binding) = scope.get(head) {
+            match binding {
+                RaBinding::Use(full) => resolved_head = full.as_ref(),
+                RaBinding::Local => resolved_head = head,
+            }
+            break;
+        }
+    }
     if rest.is_empty() {
-        return SyntaxValue::Text(resolved_head.to_owned());
+        return Some(resolved_head.into());
     }
     let mut out = String::from(resolved_head);
     for seg in rest {
         out.push_str("::");
         out.push_str(seg);
     }
-    SyntaxValue::Text(out)
+    Some(out.into_boxed_str())
 }

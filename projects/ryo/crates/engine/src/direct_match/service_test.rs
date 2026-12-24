@@ -2088,7 +2088,7 @@ fn run_op_plans(
 }
 
 #[test]
-fn op_spelling_not_in_and_public_compile_guards_execute_soundly() -> Result<(), DirectTestError> {
+fn op_spelling_and_not_in_execute_soundly() -> Result<(), DirectTestError> {
     let provider = make_op_provider();
 
     // Positive + negative OpSpelling matches only "&&", and NotIn excludes "a&&e", with 0 token calls.
@@ -2144,8 +2144,12 @@ fn op_spelling_not_in_and_public_compile_guards_execute_soundly() -> Result<(), 
         alternatives: vec![],
     };
     assert_eq!(run_op_plans(&provider, &[impossible_op])?.len(), 0);
+    Ok(())
+}
 
-    // Public compilation rejects AST-node regexes directly (closes direct_match bypass).
+#[test]
+fn public_compile_guards_reject_node_regex_and_unsafe_or_groups() {
+    // Public compilation rejects AST-node regexes in structural tests AND `where` conditions.
     let bad_node_regex = MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
@@ -2166,7 +2170,85 @@ fn op_spelling_not_in_and_public_compile_guards_execute_soundly() -> Result<(), 
         factory::compiler(QuietKit).compile(&[], &[bad_node_regex]),
         Err(DirectCompileError::InvalidRegex)
     ));
-    Ok(())
+
+    let bad_cond_regex = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![MatchCondition {
+                left: MatchValue::Read(Count(0), MatchProperty::Text),
+                comparison: Comparison::Matches,
+                right: MatchValue::Bytes(WordText::from("foo".to_owned())),
+            }],
+            or_groups: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    assert!(matches!(
+        factory::compiler(QuietKit).compile(&[], &[bad_cond_regex]),
+        Err(DirectCompileError::InvalidRegex)
+    ));
+
+    // Direct compilation rejects BindingDeclaration, SameSet, and FlowPath inside `or_groups`.
+    let make_or_plan = |cond: MatchCondition| MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            or_groups: vec![ryo_plan::pattern_plan::types::OrBranches(vec![vec![cond]])],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    assert!(matches!(
+        factory::compiler(QuietKit).compile(
+            &[],
+            &[make_or_plan(MatchCondition {
+                left: MatchValue::Read(
+                    Count(0),
+                    MatchProperty::Fact(SyntaxProperty::BindingDeclaration),
+                ),
+                comparison: Comparison::Equal,
+                right: MatchValue::Bytes(WordText::from("x".to_owned())),
+            })],
+        ),
+        Err(DirectCompileError::InvalidRegex)
+    ));
+    assert!(matches!(
+        factory::compiler(QuietKit).compile(
+            &[],
+            &[make_or_plan(MatchCondition {
+                left: MatchValue::SameSet(Count(0), Count(0)),
+                comparison: Comparison::Equal,
+                right: MatchValue::Number(1_i64.into()),
+            })],
+        ),
+        Err(DirectCompileError::InvalidRegex)
+    ));
+    assert!(matches!(
+        factory::compiler(QuietKit).compile(
+            &[],
+            &[make_or_plan(MatchCondition {
+                left: MatchValue::Read(Count(0), MatchProperty::Fact(SyntaxProperty::FlowPath)),
+                comparison: Comparison::Equal,
+                right: MatchValue::Number(1_i64.into()),
+            })],
+        ),
+        Err(DirectCompileError::InvalidRegex)
+    ));
 }
 
 #[test]

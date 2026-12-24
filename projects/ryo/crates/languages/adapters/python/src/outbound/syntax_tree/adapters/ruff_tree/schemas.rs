@@ -733,10 +733,29 @@ enum PyBinding {
     Local,
 }
 
+/// Kind of Python lexical scope frame for `CPython` LEGB lookup rules.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PyScopeKind {
+    /// Top-level module scope.
+    Module,
+    /// Function, lambda, or comprehension scope (visible to nested functions).
+    Function,
+    /// Class body scope (visible directly in the class body, skipped by nested scopes per LEGB).
+    Class,
+}
+
+/// One lexical scope frame in Python's LEGB chain.
+struct PyScope {
+    /// Scope kind controlling nested-lookup visibility.
+    kind: PyScopeKind,
+    /// Active bindings in this scope frame.
+    bindings: std::collections::HashMap<Box<str>, PyBinding>,
+}
+
 /// Lexical scope walker collecting Python `SyntaxProperty::QualifiedName` per expression span.
 struct ScopeWalker {
     /// Lexical scope stack from module root (index 0) to innermost block/comprehension.
-    scopes: Vec<std::collections::HashMap<Box<str>, PyBinding>>,
+    scopes: Vec<PyScope>,
     /// Resolved qualified names keyed by `(start, end)` byte span.
     out: std::collections::HashMap<(u32, u32), Box<str>>,
 }
@@ -755,7 +774,10 @@ pub(super) fn collect_qualified_names(
     module: &ruff_python_ast::Mod,
 ) -> std::collections::HashMap<(u32, u32), Box<str>> {
     let mut walker = ScopeWalker {
-        scopes: vec![std::collections::HashMap::new()],
+        scopes: vec![PyScope {
+            kind: PyScopeKind::Module,
+            bindings: std::collections::HashMap::new(),
+        }],
         out: std::collections::HashMap::new(),
     };
     match module {
@@ -770,10 +792,7 @@ pub(super) fn collect_qualified_names(
 }
 
 /// Record module/symbol imports from `import` or `from ... import` into the active lexical scope.
-fn record_import(
-    stmt: &ruff_python_ast::Stmt,
-    scopes: &mut [std::collections::HashMap<Box<str>, PyBinding>],
-) {
+fn record_import(stmt: &ruff_python_ast::Stmt, scopes: &mut [PyScope]) {
     if let ruff_python_ast::Stmt::Import(imp) = stmt {
         for alias in &imp.names {
             let target = alias.name.as_str();
@@ -788,10 +807,239 @@ fn record_import(
             };
             bind_py_scope(scopes, local, PyBinding::Import(resolved.into()));
         }
-    } else if let ruff_python_ast::Stmt::ImportFrom(imp) = stmt
-        && imp.level == 0
-        && let Some(module) = imp.module.as_ref()
+    } else if let ruff_python_ast::Stmt::ImportFrom(imp) = stmt {
+        if imp.level > 0 {
+            for alias in &imp.names {
+                let name = alias.name.as_str();
+                if name != "*" {
+                    let local = alias
+                        .asname
+                        .as_ref()
+                        .map_or(name, ruff_python_ast::Identifier::as_str);
+                    bind_py_scope(scopes, local, PyBinding::Local);
+                }
+            }
+        } else if let Some(module) = imp.module.as_ref() {
+            for alias in &imp.names {
+                let name = alias.name.as_str();
+                if name != "*" {
+                    let local = alias
+                        .asname
+                        .as_ref()
+                        .map_or(name, ruff_python_ast::Identifier::as_str);
+                    let full = format!("{}.{name}", module.as_str());
+                    bind_py_scope(scopes, local, PyBinding::Import(full.into_boxed_str()));
+                }
+            }
+        } else {
+            // `from . import ...` handled above; empty absolute module cannot occur in valid Python.
+        }
+    } else {
+        // Non-import statement.
+    }
+}
+
+/// Visit parameter default expressions in the enclosing scope before entering a function/lambda body.
+fn visit_py_param_defaults(walker: &mut ScopeWalker, params: &ruff_python_ast::Parameters) {
+    for param in params
+        .posonlyargs
+        .iter()
+        .chain(&params.args)
+        .chain(&params.kwonlyargs)
     {
+        if let Some(default) = &param.default {
+            ruff_python_ast::visitor::Visitor::visit_expr(walker, default);
+        }
+        if let Some(annotation) = &param.parameter.annotation {
+            ruff_python_ast::visitor::Visitor::visit_expr(walker, annotation);
+        }
+    }
+    if let Some(vararg) = &params.vararg
+        && let Some(annotation) = &vararg.annotation
+    {
+        ruff_python_ast::visitor::Visitor::visit_expr(walker, annotation);
+    }
+    if let Some(kwarg) = &params.kwarg
+        && let Some(annotation) = &kwarg.annotation
+    {
+        ruff_python_ast::visitor::Visitor::visit_expr(walker, annotation);
+    }
+}
+
+/// Collect `global` / `nonlocal` declarations in the current function body without crossing nested scopes.
+fn collect_non_hoisted_names<'a>(
+    stmts: &'a [ruff_python_ast::Stmt],
+    out: &mut std::collections::HashSet<&'a str>,
+) {
+    for stmt in stmts {
+        match stmt {
+            ruff_python_ast::Stmt::Global(node) => {
+                for name in &node.names {
+                    let _inserted = out.insert(name.as_str());
+                }
+            }
+            ruff_python_ast::Stmt::Nonlocal(node) => {
+                for name in &node.names {
+                    let _inserted = out.insert(name.as_str());
+                }
+            }
+            ruff_python_ast::Stmt::If(node) => {
+                collect_non_hoisted_names(&node.body, out);
+                for clause in &node.elif_else_clauses {
+                    collect_non_hoisted_names(&clause.body, out);
+                }
+            }
+            ruff_python_ast::Stmt::For(node) => {
+                collect_non_hoisted_names(&node.body, out);
+                collect_non_hoisted_names(&node.orelse, out);
+            }
+            ruff_python_ast::Stmt::While(node) => {
+                collect_non_hoisted_names(&node.body, out);
+                collect_non_hoisted_names(&node.orelse, out);
+            }
+            ruff_python_ast::Stmt::With(node) => {
+                collect_non_hoisted_names(&node.body, out);
+            }
+            ruff_python_ast::Stmt::Try(node) => {
+                collect_non_hoisted_names(&node.body, out);
+                for ruff_python_ast::ExceptHandler::ExceptHandler(handler) in &node.handlers {
+                    collect_non_hoisted_names(&handler.body, out);
+                }
+                collect_non_hoisted_names(&node.orelse, out);
+                collect_non_hoisted_names(&node.finalbody, out);
+            }
+            ruff_python_ast::Stmt::Match(node) => {
+                for case in &node.cases {
+                    collect_non_hoisted_names(&case.body, out);
+                }
+            }
+            ruff_python_ast::Stmt::FunctionDef(_)
+            | ruff_python_ast::Stmt::ClassDef(_)
+            | ruff_python_ast::Stmt::Return(_)
+            | ruff_python_ast::Stmt::Delete(_)
+            | ruff_python_ast::Stmt::TypeAlias(_)
+            | ruff_python_ast::Stmt::Assign(_)
+            | ruff_python_ast::Stmt::AugAssign(_)
+            | ruff_python_ast::Stmt::AnnAssign(_)
+            | ruff_python_ast::Stmt::Raise(_)
+            | ruff_python_ast::Stmt::Assert(_)
+            | ruff_python_ast::Stmt::Import(_)
+            | ruff_python_ast::Stmt::ImportFrom(_)
+            | ruff_python_ast::Stmt::Expr(_)
+            | ruff_python_ast::Stmt::Pass(_)
+            | ruff_python_ast::Stmt::Break(_)
+            | ruff_python_ast::Stmt::Continue(_)
+            | ruff_python_ast::Stmt::IpyEscapeCommand(_) => {}
+        }
+    }
+}
+
+/// Bind target names into `scope` unless declared `global` or `nonlocal`.
+fn hoist_target_into(
+    target: &ruff_python_ast::Expr,
+    excluded: &std::collections::HashSet<&str>,
+    scope: &mut PyScope,
+) {
+    if let ruff_python_ast::Expr::Name(name) = target {
+        let id = name.id.as_str();
+        if !excluded.contains(id) {
+            let _prev = scope.bindings.insert(id.into(), PyBinding::Local);
+        }
+    } else if let ruff_python_ast::Expr::Tuple(tuple) = target {
+        for elt in &tuple.elts {
+            hoist_target_into(elt, excluded, scope);
+        }
+    } else if let ruff_python_ast::Expr::List(list) = target {
+        for elt in &list.elts {
+            hoist_target_into(elt, excluded, scope);
+        }
+    } else if let ruff_python_ast::Expr::Starred(starred) = target {
+        hoist_target_into(&starred.value, excluded, scope);
+    } else {
+        // Attribute/subscript targets do not bind a local variable.
+    }
+}
+
+/// Bind pattern names from `match ... case` into `scope` unless declared `global` or `nonlocal`.
+fn hoist_pattern_into(
+    pat: &ruff_python_ast::Pattern,
+    excluded: &std::collections::HashSet<&str>,
+    scope: &mut PyScope,
+) {
+    match pat {
+        ruff_python_ast::Pattern::MatchAs(node) => {
+            if let Some(name) = &node.name
+                && !excluded.contains(name.as_str())
+            {
+                let _prev = scope
+                    .bindings
+                    .insert(name.as_str().into(), PyBinding::Local);
+            }
+            if let Some(inner) = &node.pattern {
+                hoist_pattern_into(inner, excluded, scope);
+            }
+        }
+        ruff_python_ast::Pattern::MatchStar(node) => {
+            if let Some(name) = &node.name
+                && !excluded.contains(name.as_str())
+            {
+                let _prev = scope
+                    .bindings
+                    .insert(name.as_str().into(), PyBinding::Local);
+            }
+        }
+        ruff_python_ast::Pattern::MatchSequence(node) => {
+            for item in &node.patterns {
+                hoist_pattern_into(item, excluded, scope);
+            }
+        }
+        ruff_python_ast::Pattern::MatchMapping(node) => {
+            for item in &node.patterns {
+                hoist_pattern_into(item, excluded, scope);
+            }
+            if let Some(rest) = &node.rest
+                && !excluded.contains(rest.as_str())
+            {
+                let _prev = scope
+                    .bindings
+                    .insert(rest.as_str().into(), PyBinding::Local);
+            }
+        }
+        ruff_python_ast::Pattern::MatchClass(node) => {
+            for item in &node.arguments.patterns {
+                hoist_pattern_into(item, excluded, scope);
+            }
+            for kw in &node.arguments.keywords {
+                hoist_pattern_into(&kw.pattern, excluded, scope);
+            }
+        }
+        ruff_python_ast::Pattern::MatchOr(node) => {
+            for item in &node.patterns {
+                hoist_pattern_into(item, excluded, scope);
+            }
+        }
+        ruff_python_ast::Pattern::MatchValue(_) | ruff_python_ast::Pattern::MatchSingleton(_) => {}
+    }
+}
+
+/// Hoist names introduced by a Python `import` / `from ... import` inside a function body.
+fn hoist_py_import(
+    stmt: &ruff_python_ast::Stmt,
+    excluded: &std::collections::HashSet<&str>,
+    scope: &mut PyScope,
+) {
+    if let ruff_python_ast::Stmt::Import(imp) = stmt {
+        for alias in &imp.names {
+            let target = alias.name.as_str();
+            let local = alias.asname.as_ref().map_or_else(
+                || target.split('.').next().unwrap_or(target),
+                ruff_python_ast::Identifier::as_str,
+            );
+            if !excluded.contains(local) {
+                let _prev = scope.bindings.insert(local.into(), PyBinding::Local);
+            }
+        }
+    } else if let ruff_python_ast::Stmt::ImportFrom(imp) = stmt {
         for alias in &imp.names {
             let name = alias.name.as_str();
             if name != "*" {
@@ -799,13 +1047,135 @@ fn record_import(
                     .asname
                     .as_ref()
                     .map_or(name, ruff_python_ast::Identifier::as_str);
-                let full = format!("{}.{name}", module.as_str());
-                bind_py_scope(scopes, local, PyBinding::Import(full.into_boxed_str()));
+                if !excluded.contains(local) {
+                    let _prev = scope.bindings.insert(local.into(), PyBinding::Local);
+                }
             }
         }
     } else {
         // Non-import statement.
     }
+}
+
+/// Pre-hoist all Python function-local bindings before walking the function body (`CPython` scoping).
+fn hoist_py_function_locals(
+    stmts: &[ruff_python_ast::Stmt],
+    excluded: &std::collections::HashSet<&str>,
+    scope: &mut PyScope,
+) {
+    for stmt in stmts {
+        match stmt {
+            ruff_python_ast::Stmt::Assign(node) => {
+                for target in &node.targets {
+                    hoist_target_into(target, excluded, scope);
+                }
+            }
+            ruff_python_ast::Stmt::AnnAssign(node) => {
+                hoist_target_into(&node.target, excluded, scope);
+            }
+            ruff_python_ast::Stmt::AugAssign(node) => {
+                hoist_target_into(&node.target, excluded, scope);
+            }
+            ruff_python_ast::Stmt::TypeAlias(node) => {
+                hoist_target_into(&node.name, excluded, scope);
+            }
+            ruff_python_ast::Stmt::FunctionDef(node) => {
+                if !excluded.contains(node.name.as_str()) {
+                    let _prev = scope
+                        .bindings
+                        .insert(node.name.as_str().into(), PyBinding::Local);
+                }
+            }
+            ruff_python_ast::Stmt::ClassDef(node) => {
+                if !excluded.contains(node.name.as_str()) {
+                    let _prev = scope
+                        .bindings
+                        .insert(node.name.as_str().into(), PyBinding::Local);
+                }
+            }
+            ruff_python_ast::Stmt::Import(_) | ruff_python_ast::Stmt::ImportFrom(_) => {
+                hoist_py_import(stmt, excluded, scope);
+            }
+            ruff_python_ast::Stmt::For(node) => {
+                hoist_target_into(&node.target, excluded, scope);
+                hoist_py_function_locals(&node.body, excluded, scope);
+                hoist_py_function_locals(&node.orelse, excluded, scope);
+            }
+            ruff_python_ast::Stmt::While(node) => {
+                hoist_py_function_locals(&node.body, excluded, scope);
+                hoist_py_function_locals(&node.orelse, excluded, scope);
+            }
+            ruff_python_ast::Stmt::If(node) => {
+                hoist_py_function_locals(&node.body, excluded, scope);
+                for clause in &node.elif_else_clauses {
+                    hoist_py_function_locals(&clause.body, excluded, scope);
+                }
+            }
+            ruff_python_ast::Stmt::With(node) => {
+                for item in &node.items {
+                    if let Some(vars) = &item.optional_vars {
+                        hoist_target_into(vars, excluded, scope);
+                    }
+                }
+                hoist_py_function_locals(&node.body, excluded, scope);
+            }
+            ruff_python_ast::Stmt::Try(node) => {
+                hoist_py_function_locals(&node.body, excluded, scope);
+                for ruff_python_ast::ExceptHandler::ExceptHandler(handler) in &node.handlers {
+                    if let Some(name) = &handler.name
+                        && !excluded.contains(name.as_str())
+                    {
+                        let _prev = scope
+                            .bindings
+                            .insert(name.as_str().into(), PyBinding::Local);
+                    }
+                    hoist_py_function_locals(&handler.body, excluded, scope);
+                }
+                hoist_py_function_locals(&node.orelse, excluded, scope);
+                hoist_py_function_locals(&node.finalbody, excluded, scope);
+            }
+            ruff_python_ast::Stmt::Match(node) => {
+                for case in &node.cases {
+                    hoist_pattern_into(&case.pattern, excluded, scope);
+                    hoist_py_function_locals(&case.body, excluded, scope);
+                }
+            }
+            ruff_python_ast::Stmt::Return(_)
+            | ruff_python_ast::Stmt::Delete(_)
+            | ruff_python_ast::Stmt::Raise(_)
+            | ruff_python_ast::Stmt::Assert(_)
+            | ruff_python_ast::Stmt::Global(_)
+            | ruff_python_ast::Stmt::Nonlocal(_)
+            | ruff_python_ast::Stmt::Expr(_)
+            | ruff_python_ast::Stmt::Pass(_)
+            | ruff_python_ast::Stmt::Break(_)
+            | ruff_python_ast::Stmt::Continue(_)
+            | ruff_python_ast::Stmt::IpyEscapeCommand(_) => {}
+        }
+    }
+}
+
+/// Visit a Python `def` / `async def` with enclosing defaults/annotations and hoisted locals.
+fn visit_py_func_def(walker: &mut ScopeWalker, def: &ruff_python_ast::StmtFunctionDef) {
+    for dec in &def.decorator_list {
+        ruff_python_ast::visitor::Visitor::visit_expr(walker, &dec.expression);
+    }
+    visit_py_param_defaults(walker, &def.parameters);
+    if let Some(returns) = &def.returns {
+        ruff_python_ast::visitor::Visitor::visit_expr(walker, returns);
+    }
+    bind_py_scope(&mut walker.scopes, def.name.as_str(), PyBinding::Local);
+    let mut frame = PyScope {
+        kind: PyScopeKind::Function,
+        bindings: std::collections::HashMap::new(),
+    };
+    let mut excluded = std::collections::HashSet::new();
+    collect_non_hoisted_names(&def.body, &mut excluded);
+    hoist_py_function_locals(&def.body, &excluded, &mut frame);
+    walker.scopes.push(frame);
+    bind_py_params(&def.parameters, &mut walker.scopes);
+    ruff_python_ast::visitor::walk_body(walker, &def.body);
+    let _popped = walker.scopes.pop();
 }
 
 /// Visit one Python statement maintaining scope frames and shadowing bindings.
@@ -814,16 +1184,7 @@ fn visit_py_stmt(walker: &mut ScopeWalker, stmt: &ruff_python_ast::Stmt) {
         ruff_python_ast::Stmt::Import(_) | ruff_python_ast::Stmt::ImportFrom(_) => {
             record_import(stmt, &mut walker.scopes);
         }
-        ruff_python_ast::Stmt::FunctionDef(def) => {
-            for dec in &def.decorator_list {
-                ruff_python_ast::visitor::Visitor::visit_expr(walker, &dec.expression);
-            }
-            bind_py_scope(&mut walker.scopes, def.name.as_str(), PyBinding::Local);
-            walker.scopes.push(std::collections::HashMap::new());
-            bind_py_params(&def.parameters, &mut walker.scopes);
-            ruff_python_ast::visitor::walk_body(walker, &def.body);
-            let _popped = walker.scopes.pop();
-        }
+        ruff_python_ast::Stmt::FunctionDef(def) => visit_py_func_def(walker, def),
         ruff_python_ast::Stmt::ClassDef(cls) => {
             for dec in &cls.decorator_list {
                 ruff_python_ast::visitor::Visitor::visit_expr(walker, &dec.expression);
@@ -832,7 +1193,10 @@ fn visit_py_stmt(walker: &mut ScopeWalker, stmt: &ruff_python_ast::Stmt) {
                 ruff_python_ast::visitor::walk_arguments(walker, args);
             }
             bind_py_scope(&mut walker.scopes, cls.name.as_str(), PyBinding::Local);
-            walker.scopes.push(std::collections::HashMap::new());
+            walker.scopes.push(PyScope {
+                kind: PyScopeKind::Class,
+                bindings: std::collections::HashMap::new(),
+            });
             ruff_python_ast::visitor::walk_body(walker, &cls.body);
             let _popped = walker.scopes.pop();
         }
@@ -911,7 +1275,10 @@ fn visit_py_comp<'a>(
     generators: &'a [ruff_python_ast::Comprehension],
     outputs: &[&'a ruff_python_ast::Expr],
 ) {
-    walker.scopes.push(std::collections::HashMap::new());
+    walker.scopes.push(PyScope {
+        kind: PyScopeKind::Function,
+        bindings: std::collections::HashMap::new(),
+    });
     for (idx, clause) in generators.iter().enumerate() {
         if idx == 0 {
             let saved = walker.scopes.pop();
@@ -948,7 +1315,13 @@ fn visit_py_expr(walker: &mut ScopeWalker, expr: &ruff_python_ast::Expr) {
             ruff_python_ast::visitor::Visitor::visit_expr(walker, &attr.value);
         }
         ruff_python_ast::Expr::Lambda(lam) => {
-            walker.scopes.push(std::collections::HashMap::new());
+            if let Some(params) = &lam.parameters {
+                visit_py_param_defaults(walker, params);
+            }
+            walker.scopes.push(PyScope {
+                kind: PyScopeKind::Function,
+                bindings: std::collections::HashMap::new(),
+            });
             if let Some(params) = &lam.parameters {
                 bind_py_params(params, &mut walker.scopes);
             }
@@ -1006,21 +1379,14 @@ fn visit_py_expr(walker: &mut ScopeWalker, expr: &ruff_python_ast::Expr) {
 }
 
 /// Bind `name` into the innermost lexical scope.
-fn bind_py_scope(
-    scopes: &mut [std::collections::HashMap<Box<str>, PyBinding>],
-    name: &str,
-    binding: PyBinding,
-) {
+fn bind_py_scope(scopes: &mut [PyScope], name: &str, binding: PyBinding) {
     if let Some(top) = scopes.last_mut() {
-        let _prev = top.insert(name.into(), binding);
+        let _prev = top.bindings.insert(name.into(), binding);
     }
 }
 
 /// Record all assignment targets inside `target` as local bindings in the active scope.
-fn bind_py_target(
-    target: &ruff_python_ast::Expr,
-    scopes: &mut [std::collections::HashMap<Box<str>, PyBinding>],
-) {
+fn bind_py_target(target: &ruff_python_ast::Expr, scopes: &mut [PyScope]) {
     if let ruff_python_ast::Expr::Name(name) = target {
         bind_py_scope(scopes, name.id.as_str(), PyBinding::Local);
     } else if let ruff_python_ast::Expr::Tuple(tuple) = target {
@@ -1039,10 +1405,7 @@ fn bind_py_target(
 }
 
 /// Bind all parameter names of a Python function or lambda as locals in the active scope.
-fn bind_py_params(
-    params: &ruff_python_ast::Parameters,
-    scopes: &mut [std::collections::HashMap<Box<str>, PyBinding>],
-) {
+fn bind_py_params(params: &ruff_python_ast::Parameters, scopes: &mut [PyScope]) {
     for param in params
         .posonlyargs
         .iter()
@@ -1059,13 +1422,13 @@ fn bind_py_params(
     }
 }
 
-/// Resolve `root` through lexical scopes, falling back to `builtins.<root>` when unshadowed.
-fn resolve_py_root<'a>(
-    root: &'a str,
-    scopes: &'a [std::collections::HashMap<Box<str>, PyBinding>],
-) -> Cow<'a, str> {
-    for scope in scopes.iter().rev() {
-        if let Some(binding) = scope.get(root) {
+/// Resolve `root` through `CPython` LEGB scopes, skipping enclosing class bodies for nested scopes.
+fn resolve_py_root<'a>(root: &'a str, scopes: &'a [PyScope]) -> Cow<'a, str> {
+    for (depth, scope) in scopes.iter().rev().enumerate() {
+        if depth > 0 && scope.kind == PyScopeKind::Class {
+            continue;
+        }
+        if let Some(binding) = scope.bindings.get(root) {
             return match binding {
                 PyBinding::Import(path) => Cow::Borrowed(path.as_ref()),
                 PyBinding::Local => Cow::Borrowed(root),
@@ -1088,7 +1451,7 @@ fn resolve_py_root<'a>(
 /// Record the resolved qualified name for a dotted `Attribute` chain if rooted at a `Name`.
 fn record_py_attr(
     attr: &ruff_python_ast::ExprAttribute,
-    scopes: &[std::collections::HashMap<Box<str>, PyBinding>],
+    scopes: &[PyScope],
     out: &mut std::collections::HashMap<(u32, u32), Box<str>>,
 ) {
     let mut parts = vec![attr.attr.as_str()];

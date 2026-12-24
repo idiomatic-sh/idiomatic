@@ -133,7 +133,7 @@ pub struct StructuralEdge {
     pub through: EdgePath,
     /// Reduction at close.
     pub seal: Seal,
-    /// Optional equality key (`after ... on a.prop = b.prop`).
+    /// Optional equality key inferred from `where` for sibling lookups.
     pub key: EdgeKey,
     /// Nested shape.
     pub target: StructuralMatch,

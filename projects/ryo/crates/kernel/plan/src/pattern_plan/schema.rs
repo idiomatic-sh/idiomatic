@@ -9,16 +9,42 @@ use ryo_relations::description::types::{KindVocabulary, SuppressionKind, SyntaxP
 use ryo_ryoql::pattern::types::{PathQuery, WrittenSuppression};
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
+use std::collections::HashSet;
 use std::ops::ControlFlow;
+
+/// All non-`Absent` capture slots bound anywhere inside a `StructuralMatch`.
+pub(super) struct BoundSlots(pub(super) Vec<Count>);
+
+impl From<&StructuralMatch> for BoundSlots {
+    fn from(shape: &StructuralMatch) -> Self {
+        let mut out = Vec::new();
+        let mut stack = vec![shape];
+        while let Some(current) = stack.pop() {
+            match current.capture {
+                CaptureMode::Project => out.push(Count(0)),
+                CaptureMode::Operand(index) => out.push(index),
+                CaptureMode::Local => {}
+            }
+            for edge in &current.edges {
+                if edge.seal != Seal::Absent {
+                    stack.push(&edge.target);
+                }
+            }
+        }
+        Self(out)
+    }
+}
 
 /// Equality key inferred automatically from `where` for an existential `After`/`Before` edge.
 ///
-/// Only `Seal::Exists` edges qualify because pushing an equality key below `First`, `Last`,
-/// `Count`, `MoreThan`, or `Absent` would alter which siblings enter the quantifier reduction.
+/// Only `Seal::Exists` edges whose `owner` slot is already bound in `available_owners`
+/// qualify, preventing cyclic sibling inference and preserving non-existential quantifiers.
 pub(super) struct InferredEdgeKey(pub(super) EdgeKey);
 
-impl From<(&StructuralEdge, &[MatchCondition])> for InferredEdgeKey {
-    fn from((edge, conditions): (&StructuralEdge, &[MatchCondition])) -> Self {
+impl From<(&StructuralEdge, &[MatchCondition], &HashSet<Count>)> for InferredEdgeKey {
+    fn from(
+        (edge, conditions, available_owners): (&StructuralEdge, &[MatchCondition], &HashSet<Count>),
+    ) -> Self {
         if !matches!(edge.navigation, Navigation::After | Navigation::Before)
             || edge.seal != Seal::Exists
         {
@@ -47,11 +73,13 @@ impl From<(&StructuralEdge, &[MatchCondition])> for InferredEdgeKey {
                 } else {
                     (*right_slot, *left_slot)
                 };
-                return Self(EdgeKey::Equal {
-                    sibling,
-                    owner,
-                    property: *left_prop,
-                });
+                if available_owners.contains(&owner) {
+                    return Self(EdgeKey::Equal {
+                        sibling,
+                        owner,
+                        property: *left_prop,
+                    });
+                }
             }
         }
         Self(EdgeKey::Unkeyed)
@@ -108,10 +136,10 @@ impl From<(&StructuralMatch, Count)> for SlotPresence {
     }
 }
 
-/// Whether a property can index an `after`/`before ... on` sibling lookup.
+/// Whether a scalar property can index a sibling equality key without collection or contextual semantics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum KeyIndexability {
-    /// Eligible for O(N) hash-indexed sibling lookups.
+    /// Eligible for exact scalar sibling key equality.
     Indexable,
     /// Not indexable as a sibling key.
     Unsupported,
@@ -125,16 +153,13 @@ impl From<MatchProperty> for KeyIndexability {
             | MatchProperty::End
             | MatchProperty::FieldIndex
             | MatchProperty::Fact(
-                SyntaxProperty::ExpressionKey
-                | SyntaxProperty::StaticName
+                SyntaxProperty::StaticName
                 | SyntaxProperty::QualifiedName
                 | SyntaxProperty::BindingId
                 | SyntaxProperty::ScopeId
                 | SyntaxProperty::StringDecoded
                 | SyntaxProperty::NumericOrder
-                | SyntaxProperty::NumericValue
-                | SyntaxProperty::DecorationTarget
-                | SyntaxProperty::DecorationItem,
+                | SyntaxProperty::DecorationTarget,
             ) => Self::Indexable,
             MatchProperty::File
             | MatchProperty::Line
@@ -145,12 +170,12 @@ impl From<MatchProperty> for KeyIndexability {
     }
 }
 
-/// Count descendant and unkeyed sibling scans bottom up after all definitions have been expanded.
+/// Count descendant and range-sibling scans bottom up after all definitions have been expanded.
 pub(super) struct DescendantScans {
     /// Total descendant scans inside this subtree.
     descendants: Count,
-    /// Total unkeyed `After` / `Before` scans inside this subtree.
-    unkeyed_siblings: Count,
+    /// Total `After` / `Before` range-sibling scans inside this subtree.
+    range_siblings: Count,
 }
 
 impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
@@ -159,12 +184,12 @@ impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
         (shape, vocabulary): (&StructuralMatch, &KindVocabulary),
     ) -> Result<Self, Self::Error> {
         let mut descendants = 0_usize;
-        let mut unkeyed_siblings = 0_usize;
-        let mut direct_unkeyed_siblings = 0_usize;
+        let mut range_siblings = 0_usize;
+        let mut direct_range_siblings = 0_usize;
         for edge in &shape.edges {
             let child = Self::try_from((&edge.target, vocabulary))?;
             let nested = usize::from(child.descendants);
-            let nested_sibs = usize::from(child.unkeyed_siblings);
+            let nested_sibs = usize::from(child.range_siblings);
             if edge.navigation == Navigation::Ancestor && (nested > 0 || nested_sibs > 0) {
                 if nested > 1 || nested_sibs > 0 {
                     return Err(PatternFault::Element);
@@ -179,25 +204,23 @@ impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
                     }
                 }
             }
-            let is_unkeyed_range_sib =
-                matches!(edge.navigation, Navigation::After | Navigation::Before)
-                    && edge.key == EdgeKey::Unkeyed;
-            // Compile-time perf rail: forbid O(N^3) nested/paired unkeyed sibling scans and O(N^2 * M) unkeyed sibling x descendant scans.
-            if is_unkeyed_range_sib && (nested_sibs > 0 || nested > 0) {
+            let is_range_sib = matches!(edge.navigation, Navigation::After | Navigation::Before);
+            // Compile-time perf rail: forbid O(N^3) nested/paired range sibling scans and O(N^2 * M) sibling x descendant scans.
+            if is_range_sib && (nested_sibs > 0 || nested > 0) {
                 return Err(PatternFault::Element);
             }
-            if is_unkeyed_range_sib {
-                direct_unkeyed_siblings += 1;
-                if direct_unkeyed_siblings > 1 {
+            if is_range_sib {
+                direct_range_siblings += 1;
+                if direct_range_siblings > 1 {
                     return Err(PatternFault::Element);
                 }
             }
             descendants += nested + usize::from(edge.navigation == Navigation::Descendant);
-            unkeyed_siblings += nested_sibs + usize::from(is_unkeyed_range_sib);
+            range_siblings += nested_sibs + usize::from(is_range_sib);
         }
         Ok(Self {
             descendants: descendants.into(),
-            unkeyed_siblings: unkeyed_siblings.into(),
+            range_siblings: range_siblings.into(),
         })
     }
 }
@@ -463,7 +486,10 @@ impl TryFrom<&OrBranches> for CheckedOrGroup {
         }
         while let Some(value) = stack.pop() {
             match value {
-                MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::Path(_) => {
+                MatchValue::Maximum(_)
+                | MatchValue::DistinctCount(_)
+                | MatchValue::SameSet(_, _)
+                | MatchValue::Path(_) => {
                     return Err(PatternFault::Element);
                 }
                 MatchValue::Read(
@@ -475,6 +501,7 @@ impl TryFrom<&OrBranches> for CheckedOrGroup {
                         | SyntaxProperty::PatternReference
                         | SyntaxProperty::PatternIssue
                         | SyntaxProperty::PatternClass
+                        | SyntaxProperty::BindingDeclaration
                         | SyntaxProperty::BindingTarget
                         | SyntaxProperty::DecorationItem
                         | SyntaxProperty::DecorationTarget
@@ -496,8 +523,7 @@ impl TryFrom<&OrBranches> for CheckedOrGroup {
                 | MatchValue::Bytes(_)
                 | MatchValue::ByteSet(_)
                 | MatchValue::Number(_)
-                | MatchValue::Between(_, _)
-                | MatchValue::SameSet(_, _) => {}
+                | MatchValue::Between(_, _) => {}
             }
         }
         Ok(Self)

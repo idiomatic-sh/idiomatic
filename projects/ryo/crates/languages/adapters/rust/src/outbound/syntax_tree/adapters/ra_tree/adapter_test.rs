@@ -585,11 +585,18 @@ fn operator_matches_tokens_on_binary_prefix_and_range() {
 }
 
 #[test]
-fn qualified_name_resolves_rust_use_aliases_and_paths() {
+fn qualified_name_resolves_rust_use_aliases_scoping_discard_and_shadowing() {
     let adapter = make_adapter(QuietKit);
     let mut storage = adapter.storage();
-    let src =
-        b"use std::mem::{self, drop as d};\nfn f() { d(1); mem::forget(2); std::mem::swap(); }\n";
+    let src = concat!(
+        "use std::mem::{self, drop as d};\n",
+        "use std::fmt::Debug as _;\n",
+        "fn f() { d(1); mem::forget(2); std::mem::swap(); Debug; }\n",
+        "fn g(d: i32) { d; }\n",
+        "fn h() { let d = d; d; }\n",
+        "mod inner { use std::io::Read as d; fn k() { d; } }\n",
+        "fn after_mod() { { use std::fs::File as d; d; } d; }\n",
+    );
     let mut collector = FactCollector {
         target_kind: syntax_types::kind_bits(Kind::Node(Node::PathExpr)).0,
         property: SyntaxProperty::QualifiedName,
@@ -603,7 +610,7 @@ fn qualified_name_resolves_rust_use_aliases_and_paths() {
             &mut collector,
             &mut storage,
             "qname.rs",
-            src,
+            src.as_bytes(),
             TokenDemand::NodesOnly,
         ),
         Ok(SyntaxAcceptance::Accepted)
@@ -614,6 +621,13 @@ fn qualified_name_resolves_rust_use_aliases_and_paths() {
             Ok(SyntaxValue::Text("std::mem::drop".to_owned())),
             Ok(SyntaxValue::Text("std::mem::forget".to_owned())),
             Ok(SyntaxValue::Text("std::mem::swap".to_owned())),
+            Ok(SyntaxValue::Text("Debug".to_owned())), // `as _` never binds `Debug`
+            Ok(SyntaxValue::Text("d".to_owned())),     // parameter shadows `use`
+            Ok(SyntaxValue::Text("std::mem::drop".to_owned())), // `let d = d` RHS sees outer `use`
+            Ok(SyntaxValue::Text("d".to_owned())),     // subsequent `d` shadowed by `let`
+            Ok(SyntaxValue::Text("std::io::Read".to_owned())), // nested `mod` has its own `use`
+            Ok(SyntaxValue::Text("std::fs::File".to_owned())), // block-local `use`
+            Ok(SyntaxValue::Text("std::mem::drop".to_owned())), // outer scope restored after block
         ]
     );
 }

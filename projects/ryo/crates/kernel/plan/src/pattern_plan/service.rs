@@ -2,8 +2,8 @@
 use super::constants as words;
 use super::interface::PatternPlanServicePort;
 use super::schema::{
-    BoundProperty, BoundSuppression, CheckedOpSpellings, CheckedOrGroup, CheckedPathQuery,
-    CheckedRegexGuard, DescendantScans, InferredEdgeKey, ScalarDomain,
+    BoundProperty, BoundSlots, BoundSuppression, CheckedOpSpellings, CheckedOrGroup,
+    CheckedPathQuery, CheckedRegexGuard, DescendantScans, InferredEdgeKey, ScalarDomain,
 };
 use super::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, MatchClause, MatchCondition, MatchElement,
@@ -174,7 +174,7 @@ fn bind_clause(
     if let Some(missing) = scope.names.iter().find(|name| !scope.bound.contains(*name)) {
         return Err(PatternFault::Binding(missing.clone()));
     }
-    infer_edge_keys(&mut root, &conditions);
+    infer_edge_keys(&mut root, &conditions, &HashSet::new());
     for group in &or_groups {
         let _checked = CheckedOrGroup::try_from(group)?;
     }
@@ -301,12 +301,40 @@ fn resolve_edge(
     })
 }
 
-/// Infer `EdgeKey::Equal` automatically on existential `After`/`Before` edges from `where` equalities.
-fn infer_edge_keys(shape: &mut StructuralMatch, conditions: &[MatchCondition]) {
+/// Infer `EdgeKey::Equal` strictly acyclically on existential `After`/`Before` edges from `where` equalities.
+fn infer_edge_keys(
+    shape: &mut StructuralMatch,
+    conditions: &[MatchCondition],
+    outer_owners: &HashSet<Count>,
+) {
+    let mut available = outer_owners.clone();
+    match shape.capture {
+        CaptureMode::Project => {
+            let _inserted = available.insert(Count(0));
+        }
+        CaptureMode::Operand(index) => {
+            let _inserted = available.insert(index);
+        }
+        CaptureMode::Local => {}
+    }
+    // Pass 1: recurse into non-range-sibling edges and record their non-Absent bindings as available owners.
     for edge in &mut shape.edges {
-        let InferredEdgeKey(key) = InferredEdgeKey::from((&*edge, conditions));
-        edge.key = key;
-        infer_edge_keys(&mut edge.target, conditions);
+        if !matches!(edge.navigation, Navigation::After | Navigation::Before) {
+            infer_edge_keys(&mut edge.target, conditions, &available);
+            if edge.seal != Seal::Absent {
+                for bound in BoundSlots::from(&edge.target).0 {
+                    let _inserted = available.insert(bound);
+                }
+            }
+        }
+    }
+    // Pass 2: infer keys on existential `After`/`Before` edges only against already-bound owners (guaranteed acyclic).
+    for edge in &mut shape.edges {
+        if matches!(edge.navigation, Navigation::After | Navigation::Before) {
+            let InferredEdgeKey(key) = InferredEdgeKey::from((&*edge, conditions, &available));
+            edge.key = key;
+            infer_edge_keys(&mut edge.target, conditions, &available);
+        }
     }
 }
 

@@ -122,8 +122,8 @@ pub(super) struct RaSyntaxTree<'ast, I, F> {
     token_kinds: KindMask,
     /// Lazily materialized file comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
-    /// Lazily collected `use` import aliases for `SyntaxProperty::QualifiedName`.
-    uses: OnceCell<HashMap<Box<str>, Box<str>>>,
+    /// Lazily resolved scope-aware qualified names keyed by `(start, end)` byte span.
+    qualified: OnceCell<HashMap<(u32, u32), Box<str>>>,
 }
 
 impl<'ast, I, F> RaSyntaxTree<'ast, I, F>
@@ -206,8 +206,13 @@ where
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         self.instruments.measure(TreePoint::Fact.into(), || {
             if property == SyntaxProperty::QualifiedName {
-                let uses = self.uses.get_or_init(|| schemas::collect_uses(self.root));
-                return Ok(schemas::qualified_name_fact(node.green, uses));
+                let map = self
+                    .qualified
+                    .get_or_init(|| schemas::collect_qualified_names(self.root, self.bom));
+                let span = (u32::from(node.start), self.node_end(node));
+                return Ok(map.get(&span).map_or(SyntaxValue::Absent, |text| {
+                    SyntaxValue::Text(text.to_string())
+                }));
             }
             schemas::node_fact(node.green, property)
         })
@@ -323,7 +328,7 @@ where
             instruments: kit,
             token_kinds,
             comments: OnceCell::new(),
-            uses: OnceCell::new(),
+            qualified: OnceCell::new(),
         };
         C::Walk::from((&mut *self.consumer, &tree)).run()?;
         Ok(SyntaxAcceptance::Accepted)

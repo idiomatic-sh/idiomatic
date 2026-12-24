@@ -551,3 +551,61 @@ fn qualified_name_resolves_python_imports_builtins_and_shadowing() {
         ]
     );
 }
+
+#[test]
+fn qualified_name_enforces_cpython_legb_hoisting_defaults_class_skip_and_relative_imports() {
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+    let src = concat!(
+        "def hoisted():\n",
+        "    eval('a')\n",
+        "    eval = 1\n",
+        "def defaults(x=eval):\n",
+        "    eval = 2\n",
+        "    return eval\n",
+        "class Box:\n",
+        "    eval = 3\n",
+        "    y = eval\n",
+        "    def method(self):\n",
+        "        return eval('b')\n",
+        "from . import len\n",
+        "len([])\n",
+    );
+    let mut names = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::Name)).0,
+        property: SyntaxProperty::QualifiedName,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut names,
+            &mut storage,
+            "legb.py",
+            src.as_bytes(),
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    // Filter out Absent (LHS assignment targets) and inspect resolved RHS/call references in order.
+    let resolved: Vec<&str> = names
+        .values
+        .iter()
+        .filter_map(|item| match item {
+            Ok(SyntaxValue::Text(text)) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        resolved,
+        vec![
+            "eval",          // hoisted local in hoisted()
+            "builtins.eval", // default arg in defaults(x=eval) evaluated in enclosing scope
+            "eval",          // hoisted local in defaults() return
+            "eval",          // class-body y = eval sees class scope
+            "builtins.eval", // method() skips enclosing class scope per CPython LEGB
+            "len",           // relative `from . import len` shadows builtins.len
+        ]
+    );
+}
