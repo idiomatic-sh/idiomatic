@@ -3,10 +3,10 @@
 use super::interface::CompilerServicePort;
 use crate::direct_match::schema::{
     ByteBitMask, CapturePattern, ClauseId, CommentDirectiveGrammar, CompiledClause,
-    CompiledCondition, CompiledEdge, CompiledPolicy, CompiledShape, ConditionRegex,
-    DirectCompileError, DirectProgram, DirectoryGate, EquiJoin, EquiJoinProperty, LineExact,
-    LiteralScreen, MaxByteOffset, RegexScreen, RequiredNeedle, ScreenByteGuard, ScreenedRegex,
-    SourceExact, is_file_only_condition, value_has_window,
+    CompiledCondition, CompiledEdge, CompiledOrGroup, CompiledPolicy, CompiledShape,
+    ConditionRegex, DirectCompileError, DirectProgram, DirectoryGate, EquiJoin, EquiJoinProperty,
+    LineExact, LiteralScreen, MaxByteOffset, OpSpellingFilter, RegexScreen, RequiredNeedle,
+    ScreenByteGuard, ScreenedRegex, SourceExact, is_file_only_condition, value_has_window,
 };
 use crate::direct_walk::schema::WalkAction;
 use aho_corasick::{AhoCorasick, AhoCorasickKind};
@@ -17,8 +17,8 @@ use regex_syntax::hir::{Capture, Class, Hir, HirKind, Look, Repetition};
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
 use ryo_language::{Flag, GrammarClosure, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, Comparison, EdgePath, EmissionPolicy, MatchClause, MatchCondition, MatchElement,
-    MatchPlan, MatchProperty, MatchValue, Navigation, Seal, Series, StructuralMatch,
+    CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, MatchClause, MatchCondition,
+    MatchElement, MatchPlan, MatchProperty, MatchValue, Navigation, Seal, Series, StructuralMatch,
     StructuralTest,
 };
 use ryo_table::table::types::Count;
@@ -414,6 +414,58 @@ fn compile_clause_conditions(
     })
 }
 
+/// Compile and validate scalar `where (... or ...)` disjunction groups.
+fn compile_or_groups(
+    groups: &[ryo_plan::pattern_plan::types::OrBranches],
+    needs_cfg: &mut Flag,
+) -> Result<Vec<CompiledOrGroup>, DirectCompileError> {
+    let mut compiled_groups = Vec::with_capacity(groups.len());
+    for group in groups {
+        let mut branches = Vec::with_capacity(group.0.len());
+        for branch in &group.0 {
+            let mut compiled_branch = Vec::with_capacity(branch.len());
+            for cond in branch {
+                if value_has_window(&cond.left) == Flag::Raised
+                    || value_has_window(&cond.right) == Flag::Raised
+                    || matches!(cond.right, MatchValue::Path(_))
+                {
+                    return Err(DirectCompileError::InvalidRegex);
+                }
+                let compiled = compile_condition(cond)?;
+                if compiled.reads.iter().any(|(_, prop)| {
+                    matches!(
+                        prop,
+                        SyntaxProperty::FlowPath
+                            | SyntaxProperty::PatternCharacter
+                            | SyntaxProperty::PatternSequence
+                            | SyntaxProperty::PatternReference
+                            | SyntaxProperty::PatternIssue
+                            | SyntaxProperty::PatternClass
+                            | SyntaxProperty::BindingTarget
+                            | SyntaxProperty::DecorationItem
+                            | SyntaxProperty::DecorationTarget
+                            | SyntaxProperty::DecorationArguments
+                    )
+                }) {
+                    return Err(DirectCompileError::InvalidRegex);
+                }
+                if compiled.reads.iter().any(|(_, prop)| {
+                    matches!(
+                        prop,
+                        SyntaxProperty::FlowReachable | SyntaxProperty::FlowImplicitReturn
+                    )
+                }) {
+                    *needs_cfg = Flag::Raised;
+                }
+                compiled_branch.push(compiled);
+            }
+            branches.push(compiled_branch.into_boxed_slice());
+        }
+        compiled_groups.push(CompiledOrGroup(branches.into_boxed_slice()));
+    }
+    Ok(compiled_groups)
+}
+
 /// Compile one `MatchClause` into a `CompiledClause`.
 fn compile_clause(
     rule: usize,
@@ -421,7 +473,11 @@ fn compile_clause(
     state: &mut PackState,
     max_kind: &mut usize,
 ) -> Result<CompiledClause, DirectCompileError> {
-    let uses_index = if clause.conditions.iter().any(|cond| {
+    let all_or_conds = clause
+        .or_groups
+        .iter()
+        .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter()));
+    let uses_index = if clause.conditions.iter().chain(all_or_conds).any(|cond| {
         value_reads_index(&cond.left) == Flag::Raised
             || value_reads_index(&cond.right) == Flag::Raised
     }) {
@@ -462,31 +518,7 @@ fn compile_clause(
         has_collection,
         mut needs_cfg,
     } = compile_clause_conditions(&clause.conditions, state, &mut literal_groups)?;
-    let mut or_groups = Vec::with_capacity(clause.or_groups.len());
-    for group in &clause.or_groups {
-        let mut branches = Vec::with_capacity(group.0.len());
-        for branch in &group.0 {
-            let mut compiled_branch = Vec::with_capacity(branch.len());
-            for cond in branch {
-                let compiled = compile_condition(cond)?;
-                if compiled.reads.iter().any(|(_, prop)| {
-                    matches!(
-                        prop,
-                        SyntaxProperty::FlowPath
-                            | SyntaxProperty::FlowReachable
-                            | SyntaxProperty::FlowImplicitReturn
-                    )
-                }) {
-                    needs_cfg = Flag::Raised;
-                }
-                compiled_branch.push(compiled);
-            }
-            branches.push(compiled_branch.into_boxed_slice());
-        }
-        or_groups.push(crate::direct_match::schema::CompiledOrGroup(
-            branches.into_boxed_slice(),
-        ));
-    }
+    let or_groups = compile_or_groups(&clause.or_groups, &mut needs_cfg)?;
 
     let policy = compile_policy(&clause.suppression, state)?;
     let equi_joins = extract_equi_joins(&conditions);
@@ -993,7 +1025,7 @@ struct CompiledShapeTests {
     /// Allowed operator/modifier tags.
     tags: Vec<KindBits>,
     /// Required exact operator spellings (`tree.operator(node)`).
-    op_spellings: Vec<Box<[u8]>>,
+    op_spellings: OpSpellingFilter,
     /// Forbidden exact operator spellings.
     exclude_op_spellings: Vec<Box<[u8]>>,
     /// Optional exact source bytes filter.
@@ -1101,11 +1133,24 @@ fn compile_exact_set_test(
                 .iter()
                 .map(|word| word.as_ref().as_bytes().into())
                 .collect();
-            if out.op_spellings.is_empty() {
-                out.op_spellings = bytes;
-            } else {
-                out.op_spellings.retain(|existing| bytes.contains(existing));
-            }
+            out.op_spellings = match std::mem::replace(&mut out.op_spellings, OpSpellingFilter::Any)
+            {
+                OpSpellingFilter::Impossible => OpSpellingFilter::Impossible,
+                OpSpellingFilter::Any if bytes.is_empty() => OpSpellingFilter::Impossible,
+                OpSpellingFilter::Any => OpSpellingFilter::OneOf(bytes.into_boxed_slice()),
+                OpSpellingFilter::OneOf(existing) => {
+                    let intersected: Vec<Box<[u8]>> = existing
+                        .into_vec()
+                        .into_iter()
+                        .filter(|item| bytes.contains(item))
+                        .collect();
+                    if intersected.is_empty() {
+                        OpSpellingFilter::Impossible
+                    } else {
+                        OpSpellingFilter::OneOf(intersected.into_boxed_slice())
+                    }
+                }
+            };
         }
         StructuralTest::ExcludeOpSpelling(words) => {
             for word in words {
@@ -1147,6 +1192,7 @@ fn compile_exact_set_test(
 
 /// Compile all `StructuralTest`s on one shape and intern positive pre-screen needles/regexes.
 fn compile_shape_tests(
+    element: MatchElement,
     tests: &[StructuralTest],
     state: &mut PackState,
     literal_groups: &mut Vec<Box<[usize]>>,
@@ -1156,7 +1202,7 @@ fn compile_shape_tests(
 ) -> Result<CompiledShapeTests, DirectCompileError> {
     let mut out = CompiledShapeTests {
         tags: Vec::new(),
-        op_spellings: Vec::new(),
+        op_spellings: OpSpellingFilter::Any,
         exclude_op_spellings: Vec::new(),
         source_exact: SourceExact::Any,
         source_one_of: Vec::new(),
@@ -1169,6 +1215,16 @@ fn compile_shape_tests(
         capture_pattern: CapturePattern::Whole,
     };
     for test in tests {
+        if element != MatchElement::Token
+            && matches!(
+                test,
+                StructuralTest::Matches(_)
+                    | StructuralTest::Excludes(_)
+                    | StructuralTest::Capture(_)
+            )
+        {
+            return Err(DirectCompileError::InvalidRegex);
+        }
         match test {
             StructuralTest::Tag(items) => out.tags.extend_from_slice(items),
             StructuralTest::OpSpelling(_)
@@ -1304,6 +1360,7 @@ fn compile_shape(
         excludes,
         capture_pattern,
     } = compile_shape_tests(
+        shape.element,
         &shape.tests,
         ctx.pack,
         ctx.literal_groups,
@@ -1358,7 +1415,7 @@ fn compile_shape(
         kinds: shape.kinds.clone().into_boxed_slice(),
         kind_mask,
         tags: tags.into_boxed_slice(),
-        op_spellings: op_spellings.into_boxed_slice(),
+        op_spellings,
         exclude_op_spellings: exclude_op_spellings.into_boxed_slice(),
         source_exact,
         source_one_of: source_one_of.into_boxed_slice(),
@@ -1398,14 +1455,14 @@ fn edge_is_capturing(edge: &CompiledEdge) -> Flag {
     }
 }
 
-/// Order edges cheapest-first while preserving relative order of capturing edges on windowed clauses.
+/// Order edges cheapest-first while keeping keyed sibling edges after unkeyed edges so owner slots bind first.
 fn order_shape_edges(edges: &mut Vec<CompiledEdge>, has_window: Flag) {
     let capturing_count = edges
         .iter()
         .filter(|edge| edge_is_capturing(edge) == Flag::Raised)
         .count();
     if has_window == Flag::Lowered || capturing_count <= 1 {
-        edges.sort_by_key(edge_cost_rank);
+        edges.sort_by_key(|edge| (u8::from(edge.key != EdgeKey::Unkeyed), edge_cost_rank(edge)));
         return;
     }
     let mut filters = Vec::new();
@@ -1417,7 +1474,8 @@ fn order_shape_edges(edges: &mut Vec<CompiledEdge>, has_window: Flag) {
             filters.push(edge);
         }
     }
-    filters.sort_by_key(edge_cost_rank);
+    filters.sort_by_key(|edge| (u8::from(edge.key != EdgeKey::Unkeyed), edge_cost_rank(edge)));
+    captures.sort_by_key(|edge| u8::from(edge.key != EdgeKey::Unkeyed));
     edges.extend(filters);
     edges.extend(captures);
 }

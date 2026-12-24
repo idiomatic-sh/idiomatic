@@ -3,10 +3,10 @@ use super::constants::{self as words, Terminal};
 use super::interface::PatternServicePort;
 use super::types::{
     CaptureName, ElementClass, InstructionSelector, MatchRule, NodeProperty, OccurrenceTest,
-    PathQuery, PatternAxis, PatternDefinition, PatternEdge, PatternEdgeKey, PatternError,
-    PatternHead, PatternLibrary, PatternPath, Quantifier, StepDefinition, SuppressionCall,
-    WitnessSelection, WrapperStep, WrittenClause, WrittenComparison, WrittenExtent,
-    WrittenOrBranches, WrittenPattern, WrittenSuppression, WrittenValue,
+    PathQuery, PatternAxis, PatternDefinition, PatternEdge, PatternError, PatternHead,
+    PatternLibrary, PatternPath, Quantifier, StepDefinition, SuppressionCall, WitnessSelection,
+    WrapperStep, WrittenClause, WrittenComparison, WrittenExtent, WrittenOrBranches,
+    WrittenPattern, WrittenSuppression, WrittenValue,
 };
 use crate::query_tokens::interface::QueryTokensServicePort;
 use crate::query_tokens::schema::QueryCursor;
@@ -149,16 +149,7 @@ where
         };
         let mut kinds = Vec::new();
         let head = if read_mark(cursor, Punctuation('@')).is_ok() {
-            let mut refs = vec![self.read_name(cursor)?];
-            while read_mark(cursor, Punctuation('|')).is_ok() {
-                read_mark(cursor, Punctuation('@'))?;
-                refs.push(self.read_name(cursor)?);
-            }
-            if refs.len() == 1 {
-                PatternHead::Reference(refs.remove(0))
-            } else {
-                PatternHead::References(refs)
-            }
+            PatternHead::Reference(self.read_name(cursor)?)
         } else {
             let complement = self.consume_keyword(cursor, words::EXCEPT).is_ok();
             kinds.push(self.read_name(cursor)?);
@@ -189,7 +180,6 @@ where
                 axis: PatternAxis::Nearest,
                 through: PatternPath::Direct,
                 seal: Quantifier::Exists,
-                key: PatternEdgeKey::Unkeyed,
                 target: self.read_tree(cursor)?,
             });
         }
@@ -385,25 +375,6 @@ where
             PatternPath::Direct
         };
         let target = self.read_tree(cursor)?;
-        let key = if self.consume_keyword(cursor, words::ON).is_ok() {
-            let left = self.read_name(cursor)?;
-            read_mark(cursor, Punctuation('.'))?;
-            let left_prop = self.read_name(cursor)?;
-            read_mark(cursor, Punctuation('='))?;
-            let right = self.read_name(cursor)?;
-            read_mark(cursor, Punctuation('.'))?;
-            let right_prop = self.read_name(cursor)?;
-            if left_prop != right_prop {
-                return Err(cursor.position);
-            }
-            PatternEdgeKey::Equal {
-                left,
-                right,
-                property: left_prop,
-            }
-        } else {
-            PatternEdgeKey::Unkeyed
-        };
         if count.is_ok() {
             read_mark(cursor, Punctuation(')'))?;
             seal = if read_mark(cursor, Punctuation('>')).is_ok() {
@@ -417,7 +388,6 @@ where
             axis,
             through,
             seal,
-            key,
             target,
         })
     }

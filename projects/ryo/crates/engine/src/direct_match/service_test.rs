@@ -1897,3 +1897,357 @@ fn op_spelling_and_source_one_of_execute_without_token_scans() -> Result<(), Dir
     assert_eq!(provider.fact_calls.get(), 0);
     Ok(())
 }
+
+/// Fixture tree exposing explicit `NodeOperator` spans and counting `tokens()` invocations.
+struct OpProvider {
+    nodes: Vec<FixtureNode>,
+    operators: Vec<ryo_language::walk::concepts::syntax_tree::schema::NodeOperator>,
+    token_calls: Cell<usize>,
+}
+
+struct OpTree<'a>(&'a OpProvider);
+
+impl SyntaxTreeServicePort for OpTree<'_> {
+    type Node = usize;
+    fn root(&self) -> usize {
+        0
+    }
+    fn node(&self, node: usize) -> NodeFacts {
+        self.0.nodes[node].facts
+    }
+    fn operator(
+        &self,
+        node: usize,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::NodeOperator {
+        self.0.operators[node]
+    }
+    fn children(&self, node: usize, out: &mut Vec<usize>) {
+        out.extend_from_slice(&self.0.nodes[node].children);
+    }
+    fn tokens(
+        &self,
+        _node: usize,
+        _sel: ryo_language::walk::concepts::syntax_tree::schema::TokenSelection,
+        _out: &mut Vec<SyntaxToken>,
+    ) {
+        self.0.token_calls.set(self.0.token_calls.get() + 1);
+    }
+    fn fact(&self, node: usize, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+        if property == SyntaxProperty::StaticName {
+            Ok(self.0.nodes[node]
+                .fact_name
+                .as_ref()
+                .map_or(SyntaxValue::Absent, |name| SyntaxValue::Text(name.clone())))
+        } else if property == SyntaxProperty::NumericValue {
+            Ok(self.0.nodes[node]
+                .fact_number
+                .map_or(SyntaxValue::Absent, |val| SyntaxValue::Number(val.into())))
+        } else {
+            Ok(SyntaxValue::Absent)
+        }
+    }
+    fn token_fact(
+        &self,
+        _owner: usize,
+        _tok: SyntaxToken,
+        _prop: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        Ok(SyntaxValue::Absent)
+    }
+    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn has_token_kind(&self, _kind: KindBits) -> ryo_language::Flag {
+        ryo_language::Flag::Lowered
+    }
+    fn comments(&self) -> &[RawComment] {
+        &[]
+    }
+    fn annotation_kind(&self) -> AnnotationKind {
+        AnnotationKind::Absent
+    }
+    fn flow_graph(&self) -> Result<&FileFlow, WalkError> {
+        Err(WalkError::Unsupported)
+    }
+}
+
+struct OpSession<'a, C>(&'a OpProvider, &'a mut C);
+
+impl<'a, C> From<(&'a OpProvider, &'a mut C, &'a mut ())> for OpSession<'a, C> {
+    fn from((provider, consumer, ()): (&'a OpProvider, &'a mut C, &'a mut ())) -> Self {
+        Self(provider, consumer)
+    }
+}
+
+impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for OpSession<'_, C> {
+    fn open_tree(
+        &mut self,
+        _file: NameText<'_>,
+        _source: ByteSlice<'_>,
+        _demand: TokenDemand,
+        _flow: ryo_language::walk::concepts::syntax_tree::schema::FlowDemand,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        let tree = OpTree(self.0);
+        C::Walk::from((&mut *self.1, &tree)).run()?;
+        Ok(SyntaxAcceptance::Accepted)
+    }
+}
+
+impl SyntaxTreeProviderServicePort for OpProvider {
+    type Storage = ();
+    type Session<'a, C>
+        = OpSession<'a, C>
+    where
+        Self: 'a,
+        C: TreeConsumerServicePort + 'a;
+    fn storage(&self) {}
+    fn grammar(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
+        ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
+            roots: Vec::new(),
+            kinds: ryo_language::connection::concepts::vocabulary::types::WalkKinds(Vec::new()),
+            fields: ryo_language::connection::concepts::vocabulary::types::FieldNames(Vec::new()),
+            fixed: ryo_language::author::types::FixedNames(Vec::new()),
+            node_kinds: Count(8),
+            grammar: Vec::new(),
+        }
+    }
+}
+
+/// Build the 3-sibling operator/key test fixture (`"a&&b;c||d;a&&e;"`).
+fn make_op_provider() -> OpProvider {
+    use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
+    let mk_node = |start: u32, end: u32, name: &str, num: i64| FixtureNode {
+        facts: NodeFacts {
+            kind: KindBits(2),
+            field: FieldCode(1),
+            tag: OperatorTag::Absent,
+            span: ByteSpan {
+                start: Offset(start),
+                end: Offset(end),
+            },
+        },
+        children: vec![],
+        fact_name: Some(name.to_owned()),
+        fact_number: Some(num),
+    };
+    let mk_op = |start: u32, end: u32| NodeOperator::Present {
+        kind: KindBits(10),
+        field: FieldCode(2),
+        span: ByteSpan {
+            start: Offset(start),
+            end: Offset(end),
+        },
+    };
+    OpProvider {
+        nodes: vec![
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(1),
+                    field: FieldCode::NO_FIELD,
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(0),
+                        end: Offset(15),
+                    },
+                },
+                children: vec![1, 2, 3],
+                fact_name: None,
+                fact_number: None,
+            },
+            mk_node(0, 4, "x", 1),
+            mk_node(5, 9, "y", 2),
+            mk_node(10, 14, "x", 3),
+        ],
+        operators: vec![
+            NodeOperator::Absent,
+            mk_op(1, 3),
+            mk_op(6, 8),
+            mk_op(11, 13),
+        ],
+        token_calls: Cell::new(0),
+    }
+}
+
+/// Execute plans against `provider` on `"a&&b;c||d;a&&e;"`.
+fn run_op_plans(
+    provider: &OpProvider,
+    plans: &[MatchPlan],
+) -> Result<Vec<DirectHit>, DirectTestError> {
+    let compiler = factory::compiler(QuietKit);
+    let program = compiler.compile(&[], plans)?;
+    let policy = RecordingPolicy::default();
+    let mut exec = factory::executor(
+        provider,
+        &policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+    Ok(exec.execute(
+        &program,
+        NameText::from("op.ts"),
+        ByteSlice::from(b"a&&b;c||d;a&&e;".as_slice()),
+    )?)
+}
+
+#[test]
+fn op_spelling_not_in_and_public_compile_guards_execute_soundly() -> Result<(), DirectTestError> {
+    let provider = make_op_provider();
+
+    // Positive + negative OpSpelling matches only "&&", and NotIn excludes "a&&e", with 0 token calls.
+    let op_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![
+                    StructuralTest::OpSpelling(vec![
+                        WordText::from("&&".to_owned()),
+                        WordText::from("||".to_owned()),
+                    ]),
+                    StructuralTest::ExcludeOpSpelling(vec![WordText::from("||".to_owned())]),
+                ],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![MatchCondition {
+                left: MatchValue::Read(Count(0), MatchProperty::Text),
+                comparison: Comparison::NotIn,
+                right: MatchValue::ByteSet(vec![WordText::from("a&&e".to_owned())]),
+            }],
+            or_groups: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let op_hits = run_op_plans(&provider, &[op_plan])?;
+    assert_eq!(op_hits.len(), 1);
+    assert_eq!((op_hits[0].start, op_hits[0].end), (0, 4));
+    assert_eq!(provider.token_calls.get(), 0);
+
+    // Contradictory OpSpelling intersection ("&&" AND "||") becomes Impossible -> 0 hits.
+    let impossible_op = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![
+                    StructuralTest::OpSpelling(vec![WordText::from("&&".to_owned())]),
+                    StructuralTest::OpSpelling(vec![WordText::from("||".to_owned())]),
+                ],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            or_groups: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    assert_eq!(run_op_plans(&provider, &[impossible_op])?.len(), 0);
+
+    // Public compilation rejects AST-node regexes directly (closes direct_match bypass).
+    let bad_node_regex = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![StructuralTest::Matches(WordText::from("foo".to_owned()))],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            or_groups: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    assert!(matches!(
+        factory::compiler(QuietKit).compile(&[], &[bad_node_regex]),
+        Err(DirectCompileError::InvalidRegex)
+    ));
+    Ok(())
+}
+
+#[test]
+fn edge_key_and_or_groups_execute_soundly() -> Result<(), DirectTestError> {
+    use ryo_plan::pattern_plan::types::{EdgeKey, OrBranches};
+    let provider = make_op_provider();
+
+    // EdgeKey::Equal on After filters unequal siblings at runtime (node 3 matches node 1 "x"; node 2 "y" does not).
+    let keyed_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![],
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::After,
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    key: EdgeKey::Equal {
+                        sibling: Count(1),
+                        owner: Count(0),
+                        property: MatchProperty::Fact(SyntaxProperty::StaticName),
+                    },
+                    target: StructuralMatch {
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits(2)],
+                        tests: vec![],
+                        edges: vec![],
+                        capture: CaptureMode::Operand(Count(1)),
+                    },
+                }],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            or_groups: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let keyed_hits = run_op_plans(&provider, &[keyed_plan])?;
+    assert_eq!(keyed_hits.len(), 1);
+    assert_eq!((keyed_hits[0].start, keyed_hits[0].end), (10, 14));
+
+    // `where (... or ...)` evaluates true on branch 1 (num=1) or branch 2 (num=3), rejects num=2.
+    let disj_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            or_groups: vec![OrBranches(vec![
+                vec![MatchCondition {
+                    left: MatchValue::Read(
+                        Count(0),
+                        MatchProperty::Fact(SyntaxProperty::NumericValue),
+                    ),
+                    comparison: Comparison::Equal,
+                    right: MatchValue::Number(1_i64.into()),
+                }],
+                vec![MatchCondition {
+                    left: MatchValue::Read(
+                        Count(0),
+                        MatchProperty::Fact(SyntaxProperty::NumericValue),
+                    ),
+                    comparison: Comparison::Equal,
+                    right: MatchValue::Number(3_i64.into()),
+                }],
+            ])],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let disj_hits = run_op_plans(&provider, &[disj_plan])?;
+    assert_eq!(disj_hits.len(), 2);
+    assert_eq!((disj_hits[0].start, disj_hits[0].end), (0, 4));
+    assert_eq!((disj_hits[1].start, disj_hits[1].end), (10, 14));
+    Ok(())
+}

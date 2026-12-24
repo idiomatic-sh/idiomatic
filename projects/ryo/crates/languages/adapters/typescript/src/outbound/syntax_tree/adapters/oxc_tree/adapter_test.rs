@@ -878,7 +878,80 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || run_syntax_error,
         expect: Expect::Error(WalkError::Rejected),
     },
+    Case {
+        name: CaseName("qualified_name_resolves_imports_and_respects_shadowing"),
+        word: Word::Succeeds,
+        input: || run_qualified_name_imports,
+        expect: Expect::Value("qname_ok"),
+    },
 ];
+
+/// Verify `SyntaxProperty::QualifiedName` resolves ES imports and respects local shadowing.
+fn run_qualified_name_imports() -> Result<Value, Failure> {
+    struct QNameConsumer {
+        names: Vec<SyntaxValue>,
+    }
+    struct QNameWalk<'a, T>(&'a mut QNameConsumer, &'a T);
+    impl<'a, T> From<(&'a mut QNameConsumer, &'a T)> for QNameWalk<'a, T> {
+        fn from((consumer, tree): (&'a mut QNameConsumer, &'a T)) -> Self {
+            Self(consumer, tree)
+        }
+    }
+    impl TreeConsumerServicePort for QNameConsumer {
+        fn finish_unreported(&mut self) {}
+        type Walk<'a, T: SyntaxTreeServicePort + 'a>
+            = QNameWalk<'a, T>
+        where
+            Self: 'a;
+    }
+    impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QNameWalk<'_, T> {
+        fn run(&mut self) -> Result<(), WalkError> {
+            let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
+            let member_kind = syntax_types::kind_bits(Kind::Node(Node::MemberExpression));
+            let mut stack = vec![self.1.root()];
+            let mut children = Vec::new();
+            while let Some(node) = stack.pop() {
+                let info = self.1.node(node);
+                if info.kind == ident_kind || info.kind == member_kind {
+                    let val = self.1.fact(node, SyntaxProperty::QualifiedName)?;
+                    if val != SyntaxValue::Absent {
+                        self.0.names.push(val);
+                    }
+                }
+                children.clear();
+                self.1.children(node, &mut children);
+                for &child in children.iter().rev() {
+                    stack.push(child);
+                }
+            }
+            Ok(())
+        }
+    }
+
+    let adapter = super::factory::new(QuietKit, UnitDecoder);
+    let mut storage = adapter.storage();
+    let mut consumer = QNameConsumer { names: Vec::new() };
+    let src = b"import { readFile as rf } from 'fs';\nimport * as p from 'path';\nrf();\np.join();\nfunction f(rf: any) { rf(); }\n";
+    let status = open_outbound(
+        &adapter,
+        &mut consumer,
+        &mut storage,
+        NameText::from("qname.ts"),
+        ByteSlice::from(src.as_slice()),
+        TokenDemand::NodesOnly,
+    )?;
+    assert_eq!(status, SyntaxAcceptance::Accepted);
+    assert_eq!(
+        consumer.names,
+        vec![
+            SyntaxValue::Text("fs.readFile".to_owned()),
+            SyntaxValue::Text("path.join".to_owned()),
+            SyntaxValue::Text("path".to_owned()),
+            SyntaxValue::Text("rf".to_owned()),
+        ]
+    );
+    Ok("qname_ok")
+}
 
 #[test]
 fn succeeds() {

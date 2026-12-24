@@ -15,7 +15,7 @@ use oxc_ast::AstKind;
 use oxc_cfg::InstructionKind;
 use oxc_parser::config::RuntimeParserConfig;
 use oxc_parser::{Parser, ParserReturn};
-use oxc_semantic::{NodeId, SemanticBuilder};
+use oxc_semantic::{NodeId, SemanticBuilder, SymbolId};
 use oxc_span::GetSpan as _;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
 use ryo_language::author::types::ByteSlice;
@@ -276,6 +276,8 @@ pub(super) struct OxcTreeReader<'ast, 'a, I, D> {
     token_kinds: OnceCell<KindMask>,
     /// Single lazy semantic model (built at most once with CFG iff `flow_demand == Active`).
     semantic: OnceCell<LazySemantic<'ast>>,
+    /// Lazily built ES import target table keyed by Oxc `SymbolId` for `SyntaxProperty::QualifiedName`.
+    imports: OnceCell<HashMap<SymbolId, Box<str>>>,
     /// Lazy projected `FileFlow` (`OnceCell`).
     flow: OnceCell<Result<FileFlow, WalkError>>,
     /// Per-node parsed regular-expression cache keyed by `(AstType, Address)`.
@@ -300,6 +302,7 @@ impl<'ast, 'a, I, D> From<OxcTreeInput<'ast, 'a, I, D>> for OxcTreeReader<'ast, 
             comments: OnceCell::new(),
             token_kinds: OnceCell::new(),
             semantic: OnceCell::new(),
+            imports: OnceCell::new(),
             flow: OnceCell::new(),
             regex_cache: RefCell::new(HashMap::new()),
             pure_cache: RefCell::new(HashMap::new()),
@@ -564,10 +567,20 @@ where
         ) {
             return Ok(self.expression_fact(native, property));
         }
+        if property == SyntaxProperty::QualifiedName {
+            let sem = self.ensure_semantic();
+            let imports = self
+                .imports
+                .get_or_init(|| expressions::collect_imports(&self.parsed.program));
+            return Ok(expressions::qualified_name_fact(
+                native,
+                sem.semantic.scoping(),
+                imports,
+            ));
+        }
         if matches!(
             property,
             SyntaxProperty::StaticName
-                | SyntaxProperty::QualifiedName
                 | SyntaxProperty::NumericRadix
                 | SyntaxProperty::NumericValue
                 | SyntaxProperty::NumericWidth

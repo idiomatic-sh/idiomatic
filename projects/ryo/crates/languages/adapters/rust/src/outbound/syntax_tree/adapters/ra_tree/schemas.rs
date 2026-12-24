@@ -1690,3 +1690,174 @@ fn signed_literal(value: &ra_ap_syntax::ast::Literal, sign: Signedness) -> Resul
     };
     i64::try_from(signed).map_err(|_error| FactMiss::Overflow)
 }
+
+/// Collect `use` import aliases across top-level Rust items for `SyntaxProperty::QualifiedName`.
+pub(super) fn collect_uses(root: &GreenData) -> std::collections::HashMap<Box<str>, Box<str>> {
+    let mut map = std::collections::HashMap::new();
+    for child in root.children() {
+        if let NodeOrToken::Node(node) = child
+            && raw_kind(node.kind().0) == SyntaxKind::USE
+        {
+            for item in node.children() {
+                if let NodeOrToken::Node(tree) = item
+                    && raw_kind(tree.kind().0) == SyntaxKind::USE_TREE
+                {
+                    collect_use_tree(tree, "", &mut map);
+                }
+            }
+        }
+    }
+    map
+}
+
+/// Recursively flatten one `USE_TREE` (`a::b::{self, c as d}`) into local-name -> full-path entries.
+fn collect_use_tree(
+    tree: &GreenData,
+    prefix: &str,
+    map: &mut std::collections::HashMap<Box<str>, Box<str>>,
+) {
+    let mut segs = Vec::new();
+    let mut rename: Option<&str> = None;
+    let mut nested = Vec::new();
+    let mut is_star = false;
+    for child in tree.children() {
+        match child {
+            NodeOrToken::Node(node) => {
+                let kind = raw_kind(node.kind().0);
+                if kind == SyntaxKind::PATH {
+                    collect_path_segments(node, &mut segs);
+                } else if kind == SyntaxKind::RENAME {
+                    for part in node.children() {
+                        if let NodeOrToken::Node(name) = part
+                            && raw_kind(name.kind().0) == SyntaxKind::NAME
+                        {
+                            for tok in name.children() {
+                                if let NodeOrToken::Token(leaf_tok) = tok
+                                    && raw_kind(leaf_tok.kind().0) == SyntaxKind::IDENT
+                                {
+                                    rename = Some(leaf_tok.text());
+                                }
+                            }
+                        }
+                    }
+                } else if kind == SyntaxKind::USE_TREE_LIST {
+                    for item in node.children() {
+                        if let NodeOrToken::Node(sub) = item
+                            && raw_kind(sub.kind().0) == SyntaxKind::USE_TREE
+                        {
+                            nested.push(sub);
+                        }
+                    }
+                } else {
+                    // Other children inside USE_TREE do not introduce aliases.
+                }
+            }
+            NodeOrToken::Token(tok) => {
+                if raw_kind(tok.kind().0) == SyntaxKind::STAR {
+                    is_star = true;
+                }
+            }
+        }
+    }
+    let joined = segs.join("::");
+    let full = if prefix.is_empty() {
+        joined
+    } else if joined.is_empty() || joined == "self" {
+        prefix.to_owned()
+    } else {
+        format!("{prefix}::{joined}")
+    };
+    if !nested.is_empty() {
+        for sub in nested {
+            collect_use_tree(sub, &full, map);
+        }
+        return;
+    }
+    if is_star || full.is_empty() {
+        return;
+    }
+    let local = rename.or_else(|| full.rsplit("::").next()).unwrap_or(&full);
+    let _prev = map.insert(local.into(), full.into_boxed_str());
+}
+
+/// Extract ordered identifier/keyword segments from a Rust `PATH` green node.
+fn collect_path_segments<'a>(path: &'a GreenData, out: &mut Vec<&'a str>) {
+    for child in path.children() {
+        if let NodeOrToken::Node(node) = child {
+            let kind = raw_kind(node.kind().0);
+            if kind == SyntaxKind::PATH {
+                collect_path_segments(node, out);
+            } else if kind == SyntaxKind::PATH_SEGMENT {
+                for part in node.children() {
+                    match part {
+                        NodeOrToken::Node(name_ref) => {
+                            if raw_kind(name_ref.kind().0) == SyntaxKind::NAME_REF {
+                                for tok in name_ref.children() {
+                                    if let NodeOrToken::Token(leaf_tok) = tok
+                                        && matches!(
+                                            raw_kind(leaf_tok.kind().0),
+                                            SyntaxKind::IDENT
+                                                | SyntaxKind::SELF_KW
+                                                | SyntaxKind::SUPER_KW
+                                                | SyntaxKind::CRATE_KW
+                                        )
+                                    {
+                                        out.push(leaf_tok.text());
+                                    }
+                                }
+                            }
+                        }
+                        NodeOrToken::Token(leaf_tok) => {
+                            if matches!(
+                                raw_kind(leaf_tok.kind().0),
+                                SyntaxKind::SELF_KW | SyntaxKind::SUPER_KW | SyntaxKind::CRATE_KW
+                            ) {
+                                out.push(leaf_tok.text());
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Other nodes inside PATH are not segment identifiers.
+            }
+        }
+    }
+}
+
+/// Answer `SyntaxProperty::QualifiedName` for a Rust `PATH_EXPR` or `PATH` green node.
+pub(super) fn qualified_name_fact(
+    green: &GreenData,
+    uses: &std::collections::HashMap<Box<str>, Box<str>>,
+) -> SyntaxValue {
+    let kind = raw_kind(green.kind().0);
+    let path_node = if kind == SyntaxKind::PATH {
+        green
+    } else if kind == SyntaxKind::PATH_EXPR {
+        let Some(inner) = green.children().find_map(|child| match child {
+            NodeOrToken::Node(node) => {
+                (raw_kind(node.kind().0) == SyntaxKind::PATH).then_some(node)
+            }
+            NodeOrToken::Token(_) => None,
+        }) else {
+            return SyntaxValue::Absent;
+        };
+        inner
+    } else {
+        return SyntaxValue::Absent;
+    };
+    let mut segs = Vec::new();
+    collect_path_segments(path_node, &mut segs);
+    let Some((&head, rest)) = segs.split_first() else {
+        return SyntaxValue::Absent;
+    };
+    let resolved_head = uses.get(head).map_or(head, Box::as_ref);
+    if rest.is_empty() {
+        return SyntaxValue::Text(resolved_head.to_owned());
+    }
+    let mut out = String::from(resolved_head);
+    for seg in rest {
+        out.push_str("::");
+        out.push_str(seg);
+    }
+    SyntaxValue::Text(out)
+}

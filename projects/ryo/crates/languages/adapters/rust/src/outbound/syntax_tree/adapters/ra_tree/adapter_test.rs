@@ -583,3 +583,37 @@ fn operator_matches_tokens_on_binary_prefix_and_range() {
     );
     assert!(consumer.matched >= 4);
 }
+
+#[test]
+fn qualified_name_resolves_rust_use_aliases_and_paths() {
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+    let src =
+        b"use std::mem::{self, drop as d};\nfn f() { d(1); mem::forget(2); std::mem::swap(); }\n";
+    let mut collector = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::PathExpr)).0,
+        property: SyntaxProperty::QualifiedName,
+        values: Vec::new(),
+        tags: Vec::new(),
+        fields: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut collector,
+            &mut storage,
+            "qname.rs",
+            src,
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        collector.values,
+        vec![
+            Ok(SyntaxValue::Text("std::mem::drop".to_owned())),
+            Ok(SyntaxValue::Text("std::mem::forget".to_owned())),
+            Ok(SyntaxValue::Text("std::mem::swap".to_owned())),
+        ]
+    );
+}

@@ -24,6 +24,7 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, PointName,
     SyntaxAcceptance, SyntaxProperty, TokenDemand,
 };
+use std::collections::HashMap;
 
 /// Measurement points owned by `ra_tree`.
 enum TreePoint {
@@ -121,6 +122,8 @@ pub(super) struct RaSyntaxTree<'ast, I, F> {
     token_kinds: KindMask,
     /// Lazily materialized file comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
+    /// Lazily collected `use` import aliases for `SyntaxProperty::QualifiedName`.
+    uses: OnceCell<HashMap<Box<str>, Box<str>>>,
 }
 
 impl<'ast, I, F> RaSyntaxTree<'ast, I, F>
@@ -202,6 +205,10 @@ where
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         self.instruments.measure(TreePoint::Fact.into(), || {
+            if property == SyntaxProperty::QualifiedName {
+                let uses = self.uses.get_or_init(|| schemas::collect_uses(self.root));
+                return Ok(schemas::qualified_name_fact(node.green, uses));
+            }
             schemas::node_fact(node.green, property)
         })
     }
@@ -316,6 +323,7 @@ where
             instruments: kit,
             token_kinds,
             comments: OnceCell::new(),
+            uses: OnceCell::new(),
         };
         C::Walk::from((&mut *self.consumer, &tree)).run()?;
         Ok(SyntaxAcceptance::Accepted)

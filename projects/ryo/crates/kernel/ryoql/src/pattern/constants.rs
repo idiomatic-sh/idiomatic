@@ -48,8 +48,6 @@ pub(super) const OR: Terminal = Terminal("or");
 pub(super) const SPACE: &str = " ";
 /// The `in` terminal.
 pub(super) const IN: Terminal = Terminal("in");
-/// The `on` terminal for keyed sibling lookups.
-pub(super) const ON: Terminal = Terminal("on");
 /// The `op` terminal.
 pub(super) const OP: Terminal = Terminal("op");
 /// The `text` terminal.

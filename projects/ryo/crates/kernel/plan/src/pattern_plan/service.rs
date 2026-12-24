@@ -2,9 +2,8 @@
 use super::constants as words;
 use super::interface::PatternPlanServicePort;
 use super::schema::{
-    BoundProperty, BoundSuppression, CheckedOpSpellings, CheckedPathQuery, CheckedRegexGuard,
-    DescendantScans, EdgeKeyCaptures, ExpandedClauses, KeyIndexability, LeafKind, ScalarDomain,
-    SlotPresence,
+    BoundProperty, BoundSuppression, CheckedOpSpellings, CheckedOrGroup, CheckedPathQuery,
+    CheckedRegexGuard, DescendantScans, InferredEdgeKey, ScalarDomain,
 };
 use super::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, MatchClause, MatchCondition, MatchElement,
@@ -16,9 +15,9 @@ use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::{KindVocabulary, SyntaxProperty};
 use ryo_ryoql::pattern::interface::PatternServicePort;
 use ryo_ryoql::pattern::types::{
-    CaptureName, ElementClass, MatchRule, NodeProperty, PatternAxis, PatternEdge, PatternEdgeKey,
-    PatternHead, PatternPath, Quantifier, WrittenClause, WrittenComparison, WrittenExtent,
-    WrittenOrBranches, WrittenPattern, WrittenSuppression, WrittenValue,
+    CaptureName, ElementClass, MatchRule, NodeProperty, PatternAxis, PatternEdge, PatternHead,
+    PatternPath, Quantifier, WrittenClause, WrittenComparison, WrittenExtent, WrittenOrBranches,
+    WrittenPattern, WrittenSuppression, WrittenValue,
 };
 use ryo_ryoql::query_tokens::types::{QueryView, WordText};
 use ryo_table::table::types::Count;
@@ -86,18 +85,15 @@ where
                 return Err(PatternFault::Duplicate(name.clone()));
             }
         }
-        let mut lowered = Vec::new();
-        for written in std::iter::once(&rule.first).chain(&rule.alternatives) {
-            let ExpandedClauses(expanded_clauses) = ExpandedClauses::try_from((written, &rule))?;
-            for expanded in expanded_clauses {
-                lowered.push(bind_clause(&rule, &expanded, vocabulary, node_count)?);
-            }
-        }
-        let mut iter = lowered.into_iter();
-        let first = iter.next().ok_or(PatternFault::Element)?;
+        let first = bind_clause(&rule, &rule.first, vocabulary, node_count)?;
+        let alternatives = rule
+            .alternatives
+            .iter()
+            .map(|written| bind_clause(&rule, written, vocabulary, node_count))
+            .collect::<Result<Vec<_>, _>>()?;
         let plan = MatchPlan {
             first,
-            alternatives: iter.collect(),
+            alternatives,
         };
         for clause in std::iter::once(&plan.first).chain(&plan.alternatives) {
             let _scans = DescendantScans::try_from((&clause.root, vocabulary))?;
@@ -157,9 +153,6 @@ fn bind_clause(
         .map(|test| condition(test, &mut names))
         .collect::<Result<Vec<_>, _>>()?;
     let or_groups = lower_or_groups(&clause.or_groups, &mut names)?;
-    for capture in EdgeKeyCaptures::from((&clause.root, rule)).0 {
-        let _reserved = slot(&mut names, &capture);
-    }
     let owner = match &clause.suppression {
         WrittenSuppression::Call(call) => match &call.owner {
             CaptureName::Anonymous => PolicyScope::Finding,
@@ -177,9 +170,13 @@ fn bind_clause(
         bound: HashSet::new(),
         active: HashSet::new(),
     };
-    let root = resolve_shape(&mut scope, &clause.root)?;
+    let mut root = resolve_shape(&mut scope, &clause.root)?;
     if let Some(missing) = scope.names.iter().find(|name| !scope.bound.contains(*name)) {
         return Err(PatternFault::Binding(missing.clone()));
+    }
+    infer_edge_keys(&mut root, &conditions);
+    for group in &or_groups {
+        let _checked = CheckedOrGroup::try_from(group)?;
     }
     let all_guards = conditions.iter().chain(
         or_groups
@@ -284,7 +281,6 @@ fn resolve_edge(
         PatternPath::Through(name) => EdgePath::Through(resolve_wrapper(scope, name)?),
     };
     let target = resolve_shape(scope, &edge.target)?;
-    let key = resolve_edge_key(scope, navigation, &edge.key, &target)?;
     if matches!(seal, Seal::Absent | Seal::Count(_) | Seal::MoreThan(_))
         && let ControlFlow::Break(index) = first_capture(&target)
     {
@@ -300,50 +296,18 @@ fn resolve_edge(
         navigation,
         through,
         seal,
-        key,
+        key: EdgeKey::Unkeyed,
         target,
     })
 }
 
-/// Resolve and validate an `on left.prop = right.prop` sibling edge key.
-fn resolve_edge_key(
-    scope: &mut Resolution<'_>,
-    navigation: Navigation,
-    key: &PatternEdgeKey,
-    target: &StructuralMatch,
-) -> Result<EdgeKey, PatternFault> {
-    let PatternEdgeKey::Equal {
-        left,
-        right,
-        property: prop_word,
-    } = key
-    else {
-        return Ok(EdgeKey::Unkeyed);
-    };
-    if !matches!(navigation, Navigation::After | Navigation::Before) || left == right {
-        return Err(PatternFault::Element);
+/// Infer `EdgeKey::Equal` automatically on existential `After`/`Before` edges from `where` equalities.
+fn infer_edge_keys(shape: &mut StructuralMatch, conditions: &[MatchCondition]) {
+    for edge in &mut shape.edges {
+        let InferredEdgeKey(key) = InferredEdgeKey::from((&*edge, conditions));
+        edge.key = key;
+        infer_edge_keys(&mut edge.target, conditions);
     }
-    let BoundProperty(prop) = BoundProperty::try_from(prop_word)?;
-    if KeyIndexability::from(prop) != KeyIndexability::Indexable {
-        return Err(PatternFault::Element);
-    }
-    let left_slot = slot(&mut scope.names, left);
-    let right_slot = slot(&mut scope.names, right);
-    let left_in_target = SlotPresence::from((target, left_slot)) == SlotPresence::Bound;
-    let right_in_target = SlotPresence::from((target, right_slot)) == SlotPresence::Bound;
-    if left_in_target == right_in_target {
-        return Err(PatternFault::Element);
-    }
-    let (sibling, owner) = if left_in_target {
-        (left_slot, right_slot)
-    } else {
-        (right_slot, left_slot)
-    };
-    Ok(EdgeKey::Equal {
-        sibling,
-        owner,
-        property: prop,
-    })
 }
 
 /// Identify the first escaping capture inside a reduction.
@@ -454,7 +418,6 @@ fn expand(
     tree: &WrittenPattern,
 ) -> Result<StructuralMatch, PatternFault> {
     let mut shape = match &tree.head {
-        PatternHead::References(_) => return Err(PatternFault::Element),
         PatternHead::Reference(name) => {
             if !scope.active.insert(name.clone()) {
                 return Err(PatternFault::Definition(name.clone()));
@@ -527,7 +490,7 @@ fn expand(
     Ok(shape)
 }
 
-/// Lower local `NodeProperty` predicates with strict vocabulary and leaf-node regex validation.
+/// Lower local `NodeProperty` predicates with strict vocabulary and token-only regex validation.
 fn lower_properties(
     scope: &Resolution<'_>,
     properties: &[NodeProperty],
@@ -537,14 +500,8 @@ fn lower_properties(
         .kinds
         .iter()
         .all(|kind| usize::from(u16::from(*kind)) >= usize::from(scope.node_count));
-    let leaf_node = shape.element == MatchElement::Node
-        && !shape.kinds.is_empty()
-        && shape.kinds.iter().all(|&kind| {
-            LeafKind::from((scope.vocabulary, scope.node_count, kind)) == LeafKind::Leaf
-        });
     for test in properties {
         if shape.element != MatchElement::Token
-            && !leaf_node
             && matches!(
                 test,
                 NodeProperty::Matches(_) | NodeProperty::Excludes(_) | NodeProperty::Capture(_)

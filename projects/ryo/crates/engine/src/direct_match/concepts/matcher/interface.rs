@@ -1,6 +1,6 @@
 //! Contract for stateless direct-pull matching of one root candidate.
 
-use crate::direct_match::schema::{CompiledClause, HitFactors};
+use crate::direct_match::schema::{BoundSlot, CompiledClause, HitFactors};
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -32,6 +32,8 @@ pub(crate) struct MatcherScratch<Node> {
     pub(crate) root_tokens_valid: Flag,
     /// Whether caching `root_tokens` across clauses is enabled for the visited node's kind.
     pub(crate) cache_root_tokens: Flag,
+    /// Enclosing bound slots visible to nested `EdgeKey::Equal` sibling lookups.
+    pub(crate) key_bindings: Vec<BoundSlot<Node>>,
 }
 
 impl<Node> Default for MatcherScratch<Node> {
@@ -43,6 +45,7 @@ impl<Node> Default for MatcherScratch<Node> {
             root_tokens: Vec::new(),
             root_tokens_valid: Flag::Lowered,
             cache_root_tokens: Flag::Lowered,
+            key_bindings: Vec::new(),
         }
     }
 }

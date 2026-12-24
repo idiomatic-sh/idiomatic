@@ -305,7 +305,8 @@ fn ancestor_scans_depend_on_the_declared_file_root() {
 }
 
 #[test]
-fn leaf_node_regex_op_spelling_and_in_sets_validate_against_vocabulary() {
+fn op_spelling_in_sets_and_token_only_regex_validate_against_vocabulary() -> Result<(), PatternFault>
+{
     let planner = crate::cases_test::graph::patterns(Off, Off);
     let mut vocabulary = cases::sample_kinds().0.remove(0);
     vocabulary.kinds = ["leaf", "expr", "tok"]
@@ -328,12 +329,14 @@ fn leaf_node_regex_op_spelling_and_in_sets_validate_against_vocabulary() {
     ];
     let lower = |query: &str| planner.lower(query.into(), &vocabulary, 2_usize.into());
 
-    // Leaf nodes allow matches/excludes/in/not in; compound nodes still reject regexes.
-    let _leaf_re = lower(r#"match x: leaf where x.excludes = "^_"; emit x;"#).expect("leaf regex");
-    let _leaf_in =
-        lower(r#"match x: leaf where x.text in ["bool", "char"]; emit x;"#).expect("leaf in");
-    let _leaf_not_in =
-        lower(r#"match x: leaf where x.text not in ["_"]; emit x;"#).expect("leaf not in");
+    // Exact byte sets (`in` / `not in`) work on AST nodes; regexes remain strictly token-only.
+    let _leaf_in = lower(r#"match x: leaf where x.text in ["bool", "char"]; emit x;"#)?;
+    let _leaf_not_in = lower(r#"match x: leaf where x.text not in ["_"]; emit x;"#)?;
+    let _tok_re = lower(r#"match x: token tok where x.excludes = "^_"; emit x;"#)?;
+    assert!(matches!(
+        lower(r#"match x: leaf where x.excludes = "^_"; emit x;"#),
+        Err(PatternFault::Element)
+    ));
     assert!(matches!(
         lower(r#"match x: expr where x.matches = "foo"; emit x;"#),
         Err(PatternFault::Element)
@@ -344,10 +347,9 @@ fn leaf_node_regex_op_spelling_and_in_sets_validate_against_vocabulary() {
     ));
 
     // Operator spelling validates strictly against vocabulary.fixed.
-    let _op_eq = lower(r#"match x: expr where x.op = "&&"; emit x;"#).expect("op eq");
-    let _op_in = lower(r#"match x: expr where x.op in ["&&", "||"]; emit x;"#).expect("op in");
-    let _op_not_in =
-        lower(r#"match x: expr where x.op not in ["==", "!="]; emit x;"#).expect("op not in");
+    let _op_eq = lower(r#"match x: expr where x.op = "&&"; emit x;"#)?;
+    let _op_in = lower(r#"match x: expr where x.op in ["&&", "||"]; emit x;"#)?;
+    let _op_not_in = lower(r#"match x: expr where x.op not in ["==", "!="]; emit x;"#)?;
     assert!(matches!(
         lower(r#"match x: expr where x.op = "bogus"; emit x;"#),
         Err(PatternFault::Element)
@@ -359,12 +361,13 @@ fn leaf_node_regex_op_spelling_and_in_sets_validate_against_vocabulary() {
 
     // Clause-level `in` / `not in` validates scalar domain.
     let _where_in =
-        lower(r#"match x: leaf where x.binding_kind not in ["const", "parameter"]; emit x;"#)
-            .expect("clause not in");
+        lower(r#"match x: leaf where x.binding_kind not in ["const", "parameter"]; emit x;"#)?;
+    Ok(())
 }
 
 #[test]
-fn keyed_after_and_sibling_cartesian_rails_enforce_at_compile_time() {
+fn keyed_after_inference_and_sibling_cartesian_rails_enforce_at_compile_time()
+-> Result<(), PatternFault> {
     let planner = crate::cases_test::graph::patterns(Off, Off);
     let mut vocabulary = cases::sample_kinds().0.remove(0);
     vocabulary.kinds = ["item", "leaf", "box"]
@@ -372,46 +375,58 @@ fn keyed_after_and_sibling_cartesian_rails_enforce_at_compile_time() {
         .to_vec();
     let lower = |query: &str| planner.lower(query.into(), &vocabulary, 3_usize.into());
 
-    // Valid keyed `after` (both binding orders accepted).
+    // Existential `after` with an indexable `where` equality automatically infers `EdgeKey::Equal`.
     let plan = lower(
-        "match item { has b: leaf, first after item { has n: leaf } on n.static_name = b.static_name }; emit n;",
-    )
-    .expect("keyed after");
+        "match item { has b: leaf, after item { has n: leaf } } where n.static_name = b.static_name; emit n;",
+    )?;
     assert!(matches!(
         plan.first.root.edges[1].key,
         super::types::EdgeKey::Equal { .. }
     ));
 
-    // Reject `on` on non-sibling axes, mismatched properties, or same-side bindings.
-    assert!(matches!(
-        lower("match item { has b: leaf, has n: leaf on n.static_name = b.static_name }; emit n;"),
-        Err(PatternFault::Element)
-    ));
+    // Non-existential `first after` does NOT push `where` equality into `EdgeKey` (preserving `first` semantics).
+    let first_plan = lower(
+        "match item { has b: leaf, first after item { has n: leaf } } where n.static_name = b.static_name; emit n;",
+    )?;
+    assert_eq!(
+        first_plan.first.root.edges[1].key,
+        super::types::EdgeKey::Unkeyed
+    );
+
+    // Unindexable properties (`line`) do NOT infer a key and remain subject to the sibling Cartesian rail.
     assert!(matches!(
         lower(
-            "match item { has b: leaf, after item { has n: leaf } on n.static_name = n.static_name }; emit n;"
+            "match item { has b: leaf, after item { has n: leaf, contains box } } where n.line = b.line; emit n;"
         ),
         Err(PatternFault::Element)
     ));
 
-    // Compile-time perf rails: forbid nested unkeyed after/before and unkeyed after + contains.
+    // Compile-time perf rails: forbid nested/paired unkeyed siblings, ancestor+sibling, and unkeyed after + contains.
     assert!(matches!(
         lower("match n: item { after item { after item } }; emit n;"),
+        Err(PatternFault::Element)
+    ));
+    assert!(matches!(
+        lower("match n: item { after item, after box }; emit n;"),
+        Err(PatternFault::Element)
+    ));
+    assert!(matches!(
+        lower("match n: item { ancestor box { after item } }; emit n;"),
         Err(PatternFault::Element)
     ));
     assert!(matches!(
         lower("match n: item { after item { contains leaf } }; emit n;"),
         Err(PatternFault::Element)
     ));
-    // Keyed `after ... on` with nested `contains` is allowed because the outer sibling lookup is O(N) indexed.
+    // Existential `after` keyed automatically via `where` allows nested `contains`.
     let _keyed_nested = lower(
-        "match item { has b: leaf, after item { has n: leaf, contains box } on n.static_name = b.static_name }; emit n;",
-    )
-    .expect("keyed after with nested contains");
+        "match item { has b: leaf, after item { has n: leaf, contains box } } where n.static_name = b.static_name; emit n;",
+    )?;
+    Ok(())
 }
 
 #[test]
-fn qualified_name_where_or_and_pattern_alternation_lower_cleanly() {
+fn qualified_name_and_where_or_enforce_rails() -> Result<(), PatternFault> {
     let planner = crate::cases_test::graph::patterns(Off, Off);
     let mut vocabulary = cases::sample_kinds().0.remove(0);
     vocabulary.kinds = ["call", "name", "expr"]
@@ -422,23 +437,29 @@ fn qualified_name_where_or_and_pattern_alternation_lower_cleanly() {
     // QualifiedName with `in [...]` for import-resolved call matching.
     let qn = lower(
         r#"match n: call { has f: name } where f.qualified_name in ["pkg.alpha", "pkg.beta"]; emit n;"#,
-    )
-    .expect("qualified_name in");
+    )?;
     assert_eq!(qn.first.conditions.len(), 1);
 
     // Parenthesized `or` in `where` with nested `and` branch.
     let disj = lower(
         "match n: call { has a: name, has b: name } where (a.start != b.start or (a.start = b.start and a.end < b.end)) and a.qualified_name = b.qualified_name; emit n;",
-    )
-    .expect("where or");
+    )?;
     assert_eq!(disj.first.conditions.len(), 1);
     assert_eq!(disj.first.or_groups.len(), 1);
     assert_eq!(disj.first.or_groups[0].0.len(), 2);
 
-    // `@patA | @patB` alternation expands cleanly into alternatives.
-    let alt = lower(
-        "pattern lhs = a: name; pattern rhs = a: expr; match n: call { has @lhs | @rhs }; emit n;",
-    )
-    .expect("pattern alternation");
-    assert_eq!(alt.alternatives.len(), 1);
+    // Reject window aggregates, flow paths, and multi-item collections inside `where (... or ...)`.
+    assert!(matches!(
+        lower(
+            "match n: call { has a: name } where (max(a.start) = a.start or a.start = 1); emit n;"
+        ),
+        Err(PatternFault::Element)
+    ));
+    assert!(matches!(
+        lower(
+            r#"match n: call { has a: name } where (a.binding_target = "x" or a.start = 1); emit n;"#
+        ),
+        Err(PatternFault::Element)
+    ));
+    Ok(())
 }

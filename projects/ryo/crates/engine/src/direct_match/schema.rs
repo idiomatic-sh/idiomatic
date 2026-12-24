@@ -201,6 +201,17 @@ impl RequiredNeedle {
 /// Immutable set of exact byte spellings (`n.text in [...]`).
 pub type ByteSet = Box<[Box<[u8]>]>;
 
+/// Closed operator-spelling constraint evaluated via `tree.operator(node)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OpSpellingFilter {
+    /// No positive operator-spelling constraint.
+    Any,
+    /// Must match one of these exact operator byte spellings.
+    OneOf(ByteSet),
+    /// Disjoint intersection of positive operator constraints; matches zero nodes.
+    Impossible,
+}
+
 /// Compiled stateless structural shape evaluated directly over `SyntaxTreeServicePort`.
 #[derive(Clone, Debug)]
 pub struct CompiledShape {
@@ -212,8 +223,8 @@ pub struct CompiledShape {
     pub kind_mask: TokenSelection,
     /// Allowed operator/modifier tags (empty means unconstrained).
     pub tags: Box<[KindBits]>,
-    /// Required exact operator spellings via `tree.operator(node)` (empty means unconstrained).
-    pub op_spellings: Box<[Box<[u8]>]>,
+    /// Required exact operator spellings via `tree.operator(node)`.
+    pub op_spellings: OpSpellingFilter,
     /// Forbidden exact operator spellings via `tree.operator(node)`.
     pub exclude_op_spellings: Box<[Box<[u8]>]>,
     /// Optional exact source bytes filter.

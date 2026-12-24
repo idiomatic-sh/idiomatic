@@ -495,11 +495,10 @@ fn token_presence_mask_covers_whitespace_and_zero_width_dedent_tokens() {
 }
 
 #[test]
-fn qualified_name_resolves_python_imports_and_aliases() {
+fn qualified_name_resolves_python_imports_builtins_and_shadowing() {
     let adapter = make_adapter(QuietKit);
     let mut storage = adapter.storage();
-    let src =
-        b"import asyncio as a\nfrom asyncio import timeout as t\na.timeout(1)\nt(2)\neval('x')\n";
+    let src = b"import asyncio as a\nfrom asyncio import timeout as t\na.timeout(1)\nt(2)\neval('x')\ndef f(eval):\n    eval('y')\neval = custom\neval('z')\n";
     let mut attr_collector = FactCollector {
         target_kind: syntax_types::kind_bits(Kind::Node(Node::Attribute)).0,
         property: SyntaxProperty::QualifiedName,
@@ -544,6 +543,10 @@ fn qualified_name_resolves_python_imports_and_aliases() {
         vec![
             Ok(SyntaxValue::Text("asyncio".to_owned())),
             Ok(SyntaxValue::Text("asyncio.timeout".to_owned())),
+            Ok(SyntaxValue::Text("builtins.eval".to_owned())),
+            Ok(SyntaxValue::Text("eval".to_owned())),
+            Ok(SyntaxValue::Absent),
+            Ok(SyntaxValue::Text("custom".to_owned())),
             Ok(SyntaxValue::Text("eval".to_owned())),
         ]
     );

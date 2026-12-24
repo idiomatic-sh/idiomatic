@@ -134,8 +134,8 @@ pub(super) struct RuffSyntaxTree<'ast, I, F, G> {
     token_kinds: OnceCell<KindMask>,
     /// Lazily materialized file comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
-    /// Lazily built module import alias table for `SyntaxProperty::QualifiedName`.
-    imports: OnceCell<HashMap<Box<str>, Box<str>>>,
+    /// Lazily resolved scope-aware qualified names keyed by `(start, end)` byte span.
+    qualified: OnceCell<HashMap<(u32, u32), Box<str>>>,
 }
 
 impl<'ast, I, F, G> RuffSyntaxTree<'ast, I, F, G> {
@@ -227,10 +227,15 @@ where
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         self.instruments.measure(TreePoint::Fact.into(), || {
             if property == SyntaxProperty::QualifiedName {
-                let imports = self
-                    .imports
-                    .get_or_init(|| schemas::collect_imports(self.parsed.syntax()));
-                return Ok(schemas::qualified_name_fact(node.ast, imports));
+                let table = self
+                    .qualified
+                    .get_or_init(|| schemas::collect_qualified_names(self.parsed.syntax()));
+                let span = self.node_span(node);
+                return Ok(table
+                    .get(&(u32::from(span.start), u32::from(span.end)))
+                    .map_or(SyntaxValue::Absent, |name| {
+                        SyntaxValue::Text(name.as_ref().to_owned())
+                    }));
             }
             schemas::node_fact(node.ast, self.source, property)
         })
@@ -333,7 +338,7 @@ where
             instruments: kit,
             token_kinds: OnceCell::new(),
             comments: OnceCell::new(),
-            imports: OnceCell::new(),
+            qualified: OnceCell::new(),
         };
         C::Walk::from((&mut *self.consumer, &tree)).run()?;
         Ok(accepted)

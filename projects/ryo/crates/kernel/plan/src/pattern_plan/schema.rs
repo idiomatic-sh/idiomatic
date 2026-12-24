@@ -2,195 +2,59 @@
 use super::constants as words;
 use super::types::{
     CaptureMode, Comparison, EdgeKey, EmissionPolicy, MatchCondition, MatchElement, MatchProperty,
-    MatchValue, Navigation, PatternFault, PolicyRequest, PolicyScope, Seal, StructuralMatch,
+    MatchValue, Navigation, OrBranches, PatternFault, PolicyRequest, PolicyScope, Seal,
+    StructuralEdge, StructuralMatch,
 };
 use ryo_relations::description::types::{KindVocabulary, SuppressionKind, SyntaxProperty};
-use ryo_ryoql::pattern::types::{
-    MatchRule, PathQuery, PatternEdge, PatternEdgeKey, PatternHead, WrittenClause, WrittenPattern,
-    WrittenSuppression,
-};
+use ryo_ryoql::pattern::types::{PathQuery, WrittenSuppression};
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
-use ryo_tree::tree_read::types::KindBits;
-use std::collections::HashSet;
 use std::ops::ControlFlow;
 
-/// Maximum expanded clauses allowed from `@a | @b` pattern alternations in one written clause.
-const MAX_ALTERNATION_EXPANSION: usize = 16;
+/// Equality key inferred automatically from `where` for an existential `After`/`Before` edge.
+///
+/// Only `Seal::Exists` edges qualify because pushing an equality key below `First`, `Last`,
+/// `Count`, `MoreThan`, or `Absent` would alter which siblings enter the quantifier reduction.
+pub(super) struct InferredEdgeKey(pub(super) EdgeKey);
 
-/// Clauses produced by expanding `@a | @b` pattern alternations in one written clause.
-pub(super) struct ExpandedClauses(pub(super) Vec<WrittenClause>);
-
-impl TryFrom<(&WrittenClause, &MatchRule)> for ExpandedClauses {
-    type Error = PatternFault;
-    fn try_from((clause, rule): (&WrittenClause, &MatchRule)) -> Result<Self, Self::Error> {
-        let mut visited = HashSet::new();
-        let ExpandedPatterns(roots) =
-            ExpandedPatterns::try_from((&clause.root, rule, &mut visited))?;
-        Ok(Self(
-            roots
-                .into_iter()
-                .map(|root| WrittenClause {
-                    root,
-                    emit: clause.emit.clone(),
-                    extent: clause.extent.clone(),
-                    conditions: clause.conditions.clone(),
-                    or_groups: clause.or_groups.clone(),
-                    suppression: clause.suppression.clone(),
-                })
-                .collect(),
-        ))
-    }
-}
-
-/// Patterns produced by expanding `@a | @b` alternations with a strict expansion cap.
-struct ExpandedPatterns(Vec<WrittenPattern>);
-
-impl TryFrom<(&WrittenPattern, &MatchRule, &mut HashSet<WordText>)> for ExpandedPatterns {
-    type Error = PatternFault;
-    fn try_from(
-        (pattern, rule, visited): (&WrittenPattern, &MatchRule, &mut HashSet<WordText>),
-    ) -> Result<Self, Self::Error> {
-        let heads: Vec<PatternHead> = match &pattern.head {
-            PatternHead::References(refs) => {
-                if refs.is_empty() || refs.len() > MAX_ALTERNATION_EXPANSION {
-                    return Err(PatternFault::Element);
-                }
-                refs.iter().cloned().map(PatternHead::Reference).collect()
+impl From<(&StructuralEdge, &[MatchCondition])> for InferredEdgeKey {
+    fn from((edge, conditions): (&StructuralEdge, &[MatchCondition])) -> Self {
+        if !matches!(edge.navigation, Navigation::After | Navigation::Before)
+            || edge.seal != Seal::Exists
+        {
+            return Self(EdgeKey::Unkeyed);
+        }
+        for cond in conditions {
+            if cond.comparison != Comparison::Equal {
+                continue;
             }
-            PatternHead::Reference(name) => {
-                if visited.insert(name.clone()) {
-                    let mut out = vec![PatternHead::Reference(name.clone())];
-                    if let Some(def) = rule.patterns.iter().find(|item| item.name == *name)
-                        && let PatternHead::References(refs) = &def.body.head
-                    {
-                        if refs.is_empty() || refs.len() > MAX_ALTERNATION_EXPANSION {
-                            return Err(PatternFault::Element);
-                        }
-                        out = refs.iter().cloned().map(PatternHead::Reference).collect();
-                    }
-                    let _removed = visited.remove(name);
-                    out
+            let (MatchValue::Read(left_slot, left_prop), MatchValue::Read(right_slot, right_prop)) =
+                (&cond.left, &cond.right)
+            else {
+                continue;
+            };
+            if left_slot == right_slot
+                || left_prop != right_prop
+                || KeyIndexability::from(*left_prop) != KeyIndexability::Indexable
+            {
+                continue;
+            }
+            let left_in = SlotPresence::from((&edge.target, *left_slot)) == SlotPresence::Bound;
+            let right_in = SlotPresence::from((&edge.target, *right_slot)) == SlotPresence::Bound;
+            if left_in != right_in {
+                let (sibling, owner) = if left_in {
+                    (*left_slot, *right_slot)
                 } else {
-                    vec![PatternHead::Reference(name.clone())]
-                }
-            }
-            other @ (PatternHead::Kinds(_) | PatternHead::Except(_)) => vec![other.clone()],
-        };
-        let mut edge_lists: Vec<Vec<PatternEdge>> = vec![Vec::with_capacity(pattern.edges.len())];
-        for edge in &pattern.edges {
-            let Self(targets) = Self::try_from((&edge.target, rule, &mut *visited))?;
-            let next_len = edge_lists
-                .len()
-                .checked_mul(targets.len())
-                .ok_or(PatternFault::Element)?;
-            if next_len > MAX_ALTERNATION_EXPANSION {
-                return Err(PatternFault::Element);
-            }
-            let mut next = Vec::with_capacity(next_len);
-            for prefix in &edge_lists {
-                for target in &targets {
-                    let mut combined = prefix.clone();
-                    combined.push(PatternEdge {
-                        axis: edge.axis.clone(),
-                        through: edge.through.clone(),
-                        seal: edge.seal,
-                        key: edge.key.clone(),
-                        target: target.clone(),
-                    });
-                    next.push(combined);
-                }
-            }
-            edge_lists = next;
-        }
-        let total = heads
-            .len()
-            .checked_mul(edge_lists.len())
-            .ok_or(PatternFault::Element)?;
-        if total > MAX_ALTERNATION_EXPANSION {
-            return Err(PatternFault::Element);
-        }
-        let mut out = Vec::with_capacity(total);
-        for head in &heads {
-            for edges in &edge_lists {
-                out.push(WrittenPattern {
-                    bind: pattern.bind.clone(),
-                    head: head.clone(),
-                    class: pattern.class,
-                    properties: pattern.properties.clone(),
-                    edges: edges.clone(),
+                    (*right_slot, *left_slot)
+                };
+                return Self(EdgeKey::Equal {
+                    sibling,
+                    owner,
+                    property: *left_prop,
                 });
             }
         }
-        Ok(Self(out))
-    }
-}
-
-/// Capture names referenced inside `on a.prop = b.prop` sibling edge keys.
-pub(super) struct EdgeKeyCaptures(pub(super) Vec<WordText>);
-
-impl From<(&WrittenPattern, &MatchRule)> for EdgeKeyCaptures {
-    fn from((pattern, rule): (&WrittenPattern, &MatchRule)) -> Self {
-        let mut out = Vec::new();
-        let mut visited = HashSet::new();
-        let mut stack = vec![pattern];
-        while let Some(current) = stack.pop() {
-            match &current.head {
-                PatternHead::Reference(name) => {
-                    if visited.insert(name.clone())
-                        && let Some(def) = rule.patterns.iter().find(|item| item.name == *name)
-                    {
-                        stack.push(&def.body);
-                    }
-                }
-                PatternHead::References(refs) => {
-                    for name in refs {
-                        if visited.insert(name.clone())
-                            && let Some(def) = rule.patterns.iter().find(|item| item.name == *name)
-                        {
-                            stack.push(&def.body);
-                        }
-                    }
-                }
-                PatternHead::Kinds(_) | PatternHead::Except(_) => {}
-            }
-            for edge in &current.edges {
-                if let PatternEdgeKey::Equal { left, right, .. } = &edge.key {
-                    out.push(left.clone());
-                    out.push(right.clone());
-                }
-                stack.push(&edge.target);
-            }
-        }
-        Self(out)
-    }
-}
-
-/// Whether a vocabulary node kind is a pure lexical leaf (zero AST node descendants).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LeafKind {
-    /// No AST node descendants in the declared grammar closure.
-    Leaf,
-    /// Compound production or undeclared kind.
-    Compound,
-}
-
-impl From<(&KindVocabulary, Count, KindBits)> for LeafKind {
-    fn from((vocabulary, node_count, kind): (&KindVocabulary, Count, KindBits)) -> Self {
-        let code = u16::from(kind);
-        if usize::from(code) < usize::from(node_count)
-            && vocabulary.grammar.iter().any(|entry| {
-                entry.root == code
-                    && entry
-                        .descendants
-                        .iter()
-                        .all(|&desc| usize::from(desc) >= usize::from(node_count))
-            })
-        {
-            Self::Leaf
-        } else {
-            Self::Compound
-        }
+        Self(EdgeKey::Unkeyed)
     }
 }
 
@@ -296,12 +160,13 @@ impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
     ) -> Result<Self, Self::Error> {
         let mut descendants = 0_usize;
         let mut unkeyed_siblings = 0_usize;
+        let mut direct_unkeyed_siblings = 0_usize;
         for edge in &shape.edges {
             let child = Self::try_from((&edge.target, vocabulary))?;
             let nested = usize::from(child.descendants);
             let nested_sibs = usize::from(child.unkeyed_siblings);
-            if edge.navigation == Navigation::Ancestor && nested > 0 {
-                if nested > 1 {
+            if edge.navigation == Navigation::Ancestor && (nested > 0 || nested_sibs > 0) {
+                if nested > 1 || nested_sibs > 0 {
                     return Err(PatternFault::Element);
                 }
                 for kind in &edge.target.kinds {
@@ -317,9 +182,15 @@ impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
             let is_unkeyed_range_sib =
                 matches!(edge.navigation, Navigation::After | Navigation::Before)
                     && edge.key == EdgeKey::Unkeyed;
-            // Compile-time perf rail: forbid O(N^3) nested unkeyed sibling scans and O(N^2 * M) unkeyed sibling x descendant scans.
+            // Compile-time perf rail: forbid O(N^3) nested/paired unkeyed sibling scans and O(N^2 * M) unkeyed sibling x descendant scans.
             if is_unkeyed_range_sib && (nested_sibs > 0 || nested > 0) {
                 return Err(PatternFault::Element);
+            }
+            if is_unkeyed_range_sib {
+                direct_unkeyed_siblings += 1;
+                if direct_unkeyed_siblings > 1 {
+                    return Err(PatternFault::Element);
+                }
             }
             descendants += nested + usize::from(edge.navigation == Navigation::Descendant);
             unkeyed_siblings += nested_sibs + usize::from(is_unkeyed_range_sib);
@@ -571,6 +442,62 @@ impl TryFrom<(&PathQuery, &KindVocabulary, Count)> for CheckedPathQuery {
                     path.kinds.iter().try_for_each(node)?;
                     path.operators.values().try_for_each(operator)?;
                 }
+            }
+        }
+        Ok(Self)
+    }
+}
+
+/// Proof that a `where (... or ...)` group contains only scalar predicates (no windows, flow paths, or multi-item collections).
+pub(super) struct CheckedOrGroup;
+
+impl TryFrom<&OrBranches> for CheckedOrGroup {
+    type Error = PatternFault;
+    fn try_from(group: &OrBranches) -> Result<Self, Self::Error> {
+        let mut stack = Vec::new();
+        for branch in &group.0 {
+            for cond in branch {
+                stack.push(&cond.left);
+                stack.push(&cond.right);
+            }
+        }
+        while let Some(value) = stack.pop() {
+            match value {
+                MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::Path(_) => {
+                    return Err(PatternFault::Element);
+                }
+                MatchValue::Read(
+                    _,
+                    MatchProperty::Fact(
+                        SyntaxProperty::FlowPath
+                        | SyntaxProperty::PatternCharacter
+                        | SyntaxProperty::PatternSequence
+                        | SyntaxProperty::PatternReference
+                        | SyntaxProperty::PatternIssue
+                        | SyntaxProperty::PatternClass
+                        | SyntaxProperty::BindingTarget
+                        | SyntaxProperty::DecorationItem
+                        | SyntaxProperty::DecorationTarget
+                        | SyntaxProperty::DecorationArguments,
+                    ),
+                ) => return Err(PatternFault::Element),
+                MatchValue::Add(lhs, rhs) | MatchValue::Subtract(lhs, rhs) => {
+                    stack.push(lhs);
+                    stack.push(rhs);
+                }
+                MatchValue::BitLength(src, base) => {
+                    stack.push(src);
+                    stack.push(base);
+                }
+                MatchValue::StripPrefix(src, _) | MatchValue::StripSuffix(src, _) => {
+                    stack.push(src);
+                }
+                MatchValue::Read(_, _)
+                | MatchValue::Bytes(_)
+                | MatchValue::ByteSet(_)
+                | MatchValue::Number(_)
+                | MatchValue::Between(_, _)
+                | MatchValue::SameSet(_, _) => {}
             }
         }
         Ok(Self)

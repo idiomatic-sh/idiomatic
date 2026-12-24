@@ -3,16 +3,19 @@
 use super::interface::{DescLevel, MatcherScratch, MatcherServicePort, NodeContext};
 use crate::direct_match::schema::{
     BoundNode, BoundSlot, CapturePattern, CompiledClause, CompiledEdge, CompiledShape, HitFactors,
-    LineExact, NodeIdentity, RequiredNeedle, SourceExact,
+    LineExact, NodeIdentity, OpSpellingFilter, RequiredNeedle, SourceExact,
 };
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeFacts, NodeOperator, OperatorTag, SyntaxToken, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits};
-use ryo_plan::pattern_plan::types::{CaptureMode, EdgePath, MatchElement, Navigation, Seal};
+use ryo_plan::pattern_plan::types::{
+    CaptureMode, EdgeKey, EdgePath, MatchElement, MatchProperty, Navigation, Seal,
+};
 use std::ops::Range;
 
 /// Stateless direct-pull matcher service.
@@ -293,7 +296,10 @@ impl MatcherServicePort for MatcherService {
             item_pos: ItemPos::Unknown,
             scratch: ctx.scratch,
         };
-        if clause.equi_joins.is_empty() || clause.root.edges.is_empty() {
+        if clause.equi_joins.is_empty()
+            || clause.root.edges.is_empty()
+            || shape_has_edge_key(&clause.root) == Flag::Raised
+        {
             let mut rows = Vec::new();
             eval_shape(&mut env, candidate, &clause.root, &mut rows)?;
             out.extend(rows.into_iter().map(HitFactors::Row));
@@ -347,7 +353,10 @@ impl MatcherServicePort for MatcherService {
             item_pos: ItemPos::Unknown,
             scratch: ctx.scratch,
         };
-        let status = if clause.equi_joins.is_empty() || clause.root.edges.is_empty() {
+        let status = if clause.equi_joins.is_empty()
+            || clause.root.edges.is_empty()
+            || shape_has_edge_key(&clause.root) == Flag::Raised
+        {
             let mut rows = Vec::new();
             let res = eval_shape(&mut env, candidate, &clause.root, &mut rows);
             if res.is_ok() {
@@ -368,35 +377,41 @@ fn matches_op_spelling<T>(
     source: &[u8],
     candidate: Candidate<T::Node>,
     shape: &CompiledShape,
-) -> Result<bool, WalkError>
+) -> Result<Flag, WalkError>
 where
     T: SyntaxTreeServicePort,
 {
-    if shape.op_spellings.is_empty() && shape.exclude_op_spellings.is_empty() {
-        return Ok(true);
+    match &shape.op_spellings {
+        OpSpellingFilter::Impossible => return Ok(Flag::Lowered),
+        OpSpellingFilter::Any if shape.exclude_op_spellings.is_empty() => {
+            return Ok(Flag::Raised);
+        }
+        OpSpellingFilter::Any | OpSpellingFilter::OneOf(_) => {}
     }
     let Candidate::Node { node, .. } = candidate else {
-        return Ok(false);
+        return Ok(Flag::Lowered);
     };
     let NodeOperator::Present { span: op_span, .. } = tree.operator(node) else {
-        return Ok(false);
+        return Ok(Flag::Lowered);
     };
     let op_start =
         usize::try_from(u32::from(op_span.start)).map_err(|_error| WalkError::Library)?;
     let op_end = usize::try_from(u32::from(op_span.end)).map_err(|_error| WalkError::Library)?;
     let op_bytes = source.get(op_start..op_end).ok_or(WalkError::Library)?;
-    if !shape.op_spellings.is_empty()
-        && !shape
-            .op_spellings
-            .iter()
-            .any(|expected| expected.as_ref() == op_bytes)
+    if let OpSpellingFilter::OneOf(allowed) = &shape.op_spellings
+        && !allowed.iter().any(|expected| expected.as_ref() == op_bytes)
     {
-        return Ok(false);
+        return Ok(Flag::Lowered);
     }
-    Ok(!shape
+    if shape
         .exclude_op_spellings
         .iter()
-        .any(|forbidden| forbidden.as_ref() == op_bytes))
+        .any(|forbidden| forbidden.as_ref() == op_bytes)
+    {
+        Ok(Flag::Lowered)
+    } else {
+        Ok(Flag::Raised)
+    }
 }
 
 /// Check O(1) kind, element category, operator tag/spelling, source bytes/sets, line, line-head, and regexes.
@@ -433,7 +448,7 @@ where
             return Ok(false);
         }
     }
-    if !matches_op_spelling(tree, source, candidate, shape)? {
+    if matches_op_spelling(tree, source, candidate, shape)? == Flag::Lowered {
         return Ok(false);
     }
     let span = candidate.span();
@@ -642,6 +657,40 @@ where
     let mut rows_ready = Flag::Lowered;
 
     for edge in &shape.edges {
+        if let EdgeKey::Equal {
+            sibling,
+            owner,
+            property,
+        } = edge.key
+        {
+            if rows_ready == Flag::Lowered {
+                rows = initial_bindings(env.source, candidate, shape)?;
+                if rows.is_empty() {
+                    return Ok(());
+                }
+                rows_ready = Flag::Raised;
+            }
+            rows = eval_keyed_edge(env, candidate, edge, &rows, sibling, owner, property)?;
+            if rows.is_empty() {
+                return Ok(());
+            }
+            continue;
+        }
+        let target_has_key = shape_has_edge_key(&edge.target);
+        if target_has_key == Flag::Raised {
+            if rows_ready == Flag::Lowered {
+                rows = initial_bindings(env.source, candidate, shape)?;
+                if rows.is_empty() {
+                    return Ok(());
+                }
+                rows_ready = Flag::Raised;
+            }
+            rows = eval_edge_with_outer_keys(env, candidate, edge, &rows)?;
+            if rows.is_empty() {
+                return Ok(());
+            }
+            continue;
+        }
         let collect = if edge.seal == Seal::Absent || edge.target.has_captures == Flag::Lowered {
             Flag::Lowered
         } else {
@@ -684,6 +733,186 @@ where
         out.extend(rows);
     }
     Ok(())
+}
+
+/// Whether `shape` or any nested edge uses an `EdgeKey::Equal` sibling equality key.
+fn shape_has_edge_key(shape: &CompiledShape) -> Flag {
+    for edge in &shape.edges {
+        if edge.key != EdgeKey::Unkeyed || shape_has_edge_key(&edge.target) == Flag::Raised {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Scalar key evaluated on one bound slot for `EdgeKey::Equal` sibling filtering.
+#[derive(PartialEq, Eq)]
+enum EdgeKeyValue<'a> {
+    /// Fact was absent on this node (never equals another absent node).
+    Absent,
+    /// Borrowed source bytes (`MatchProperty::Text`).
+    Bytes(&'a [u8]),
+    /// Integer coordinate (`Start`, `End`, `FieldIndex`).
+    Number(i64),
+    /// Non-absent provider fact (`SyntaxProperty`).
+    Fact(SyntaxValue),
+}
+
+/// Evaluate an indexable `MatchProperty` on `bound` for `EdgeKey::Equal`.
+fn eval_edge_key_value<'a, T>(
+    tree: &T,
+    source: &'a [u8],
+    bound: BoundSlot<T::Node>,
+    property: MatchProperty,
+) -> Result<EdgeKeyValue<'a>, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    match property {
+        MatchProperty::Text => {
+            let start = usize::try_from(bound.start).map_err(|_error| WalkError::Library)?;
+            let end = usize::try_from(bound.end).map_err(|_error| WalkError::Library)?;
+            let slice = source.get(start..end).ok_or(WalkError::Library)?;
+            Ok(EdgeKeyValue::Bytes(slice))
+        }
+        MatchProperty::Start => Ok(EdgeKeyValue::Number(i64::from(bound.start))),
+        MatchProperty::End => Ok(EdgeKeyValue::Number(i64::from(bound.end))),
+        MatchProperty::FieldIndex => {
+            let num = i64::try_from(bound.field_index.0).map_err(|_error| WalkError::Library)?;
+            Ok(EdgeKeyValue::Number(num))
+        }
+        MatchProperty::Fact(prop) => {
+            let value = match bound.node {
+                BoundNode::Node(native) => tree.fact(native, prop)?,
+                BoundNode::Token { owner, token } => tree.token_fact(owner, token, prop)?,
+                BoundNode::Leaf => SyntaxValue::Absent,
+            };
+            if matches!(value, SyntaxValue::Absent) {
+                Ok(EdgeKeyValue::Absent)
+            } else {
+                Ok(EdgeKeyValue::Fact(value))
+            }
+        }
+        MatchProperty::File
+        | MatchProperty::Line
+        | MatchProperty::EndLine
+        | MatchProperty::Column => Ok(EdgeKeyValue::Absent),
+    }
+}
+
+/// Evaluate a non-keyed edge whose nested subtree contains a keyed sibling edge, threading `prefix` bindings.
+fn eval_edge_with_outer_keys<T>(
+    env: &mut EvalEnv<'_, T>,
+    candidate: Candidate<T::Node>,
+    edge: &CompiledEdge,
+    prefixes: &[Vec<BoundSlot<T::Node>>],
+) -> Result<Vec<Vec<BoundSlot<T::Node>>>, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    let collect = if edge.seal == Seal::Absent || edge.target.has_captures == Flag::Lowered {
+        Flag::Lowered
+    } else {
+        Flag::Raised
+    };
+    let mut combined = Vec::new();
+    for prefix in prefixes {
+        let mark = env.scratch.key_bindings.len();
+        env.scratch.key_bindings.extend_from_slice(prefix);
+        let mut acc = WitnessAcc::with_mode(collect);
+        let status = eval_edge(env, candidate, edge, &mut acc);
+        env.scratch.key_bindings.truncate(mark);
+        status?;
+        if !seal_accepts(edge.seal, acc.count()) {
+            continue;
+        }
+        if collect == Flag::Lowered {
+            combined.push(prefix.clone());
+            continue;
+        }
+        for suffix in seal_rows(edge.seal, &acc) {
+            let mut merged = Vec::with_capacity(prefix.len() + suffix.len());
+            merged.extend_from_slice(prefix);
+            merged.extend_from_slice(suffix);
+            combined.push(merged);
+        }
+    }
+    Ok(combined)
+}
+
+/// Evaluate an `EdgeKey::Equal` sibling edge, enforcing exact key equality BEFORE quantifier sealing.
+fn eval_keyed_edge<T>(
+    env: &mut EvalEnv<'_, T>,
+    candidate: Candidate<T::Node>,
+    edge: &CompiledEdge,
+    prefixes: &[Vec<BoundSlot<T::Node>>],
+    sibling_slot: Count,
+    owner_slot: Count,
+    property: MatchProperty,
+) -> Result<Vec<Vec<BoundSlot<T::Node>>>, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    // Evaluate raw sibling candidates once using an Exists-sealed copy so Absent/First/Last
+    // do not prematurely stop before key filtering.
+    let mut raw_edge = edge.clone();
+    raw_edge.seal = Seal::Exists;
+    let mut raw_acc = WitnessAcc::with_mode(Flag::Raised);
+    eval_edge(env, candidate, &raw_edge, &mut raw_acc)?;
+
+    let mut combined = Vec::new();
+    for prefix in prefixes {
+        let Some(&owner_bound) = prefix
+            .iter()
+            .rev()
+            .find(|slot| slot.slot == owner_slot)
+            .or_else(|| {
+                env.scratch
+                    .key_bindings
+                    .iter()
+                    .rev()
+                    .find(|slot| slot.slot == owner_slot)
+            })
+        else {
+            continue;
+        };
+        let owner_val = eval_edge_key_value(env.tree, env.source, owner_bound, property)?;
+        if matches!(owner_val, EdgeKeyValue::Absent) {
+            if seal_accepts(edge.seal, 0) {
+                combined.push(prefix.clone());
+            }
+            continue;
+        }
+        let mut filtered = WitnessAcc::with_mode(Flag::Raised);
+        for range in &raw_acc.ranges {
+            let start = filtered.rows.len();
+            if let Some(elem_rows) = raw_acc.rows.get(range.clone()) {
+                for row in elem_rows {
+                    if let Some(&sib_bound) = row.iter().find(|slot| slot.slot == sibling_slot)
+                        && eval_edge_key_value(env.tree, env.source, sib_bound, property)?
+                            == owner_val
+                    {
+                        filtered.rows.push(row.clone());
+                    }
+                }
+            }
+            filtered.finish_element(start);
+        }
+        if !seal_accepts(edge.seal, filtered.count()) {
+            continue;
+        }
+        if edge.seal == Seal::Absent || edge.target.has_captures == Flag::Lowered {
+            combined.push(prefix.clone());
+            continue;
+        }
+        for suffix in seal_rows(edge.seal, &filtered) {
+            let mut merged = Vec::with_capacity(prefix.len() + suffix.len());
+            merged.extend_from_slice(prefix);
+            merged.extend_from_slice(suffix);
+            combined.push(merged);
+        }
+    }
+    Ok(combined)
 }
 
 /// Produce initial binding rows from `shape.capture` and `shape.capture_pattern`.

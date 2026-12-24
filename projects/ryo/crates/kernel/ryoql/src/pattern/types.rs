@@ -128,8 +128,6 @@ pub enum PatternHead {
     Except(Vec<WordText>),
     /// Shared declaration.
     Reference(WordText),
-    /// Alternation of shared declarations (`@a | @b`).
-    References(Vec<WordText>),
 }
 
 /// Whether emission invokes a separate policy.
@@ -150,22 +148,6 @@ pub enum WrittenSuppression {
     },
 }
 
-/// Optional equality key constraining `after` / `before` sibling lookups to O(1) indexed probes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PatternEdgeKey {
-    /// Unkeyed edge.
-    Unkeyed,
-    /// Equality key `left.property = right.property` parsed after `on`.
-    Equal {
-        /// First binding name.
-        left: WordText,
-        /// Second binding name.
-        right: WordText,
-        /// Shared property name.
-        property: WordText,
-    },
-}
-
 /// A correlated subpattern.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PatternEdge {
@@ -175,8 +157,6 @@ pub struct PatternEdge {
     pub through: PatternPath,
     /// Reduction performed once per parent.
     pub seal: Quantifier,
-    /// Optional equality key (`after ... on a.prop = b.prop`).
-    pub key: PatternEdgeKey,
     /// Required nested pattern.
     pub target: WrittenPattern,
 }

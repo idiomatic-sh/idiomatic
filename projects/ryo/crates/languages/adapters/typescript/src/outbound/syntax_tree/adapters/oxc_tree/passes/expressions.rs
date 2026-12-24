@@ -11,10 +11,11 @@ use crate::domain::packages::constants::EMPTY;
 use crate::domain::syntax::types::WrittenDigits;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    ArrowFunctionExpression, Class, ClassElement, Function, MethodDefinitionKind,
-    ParenthesizedExpression, PropertyKind, UnaryOperator,
+    ArrowFunctionExpression, Class, ClassElement, Expression, Function, ImportDeclarationSpecifier,
+    MethodDefinitionKind, ParenthesizedExpression, Program, PropertyKind, Statement, UnaryOperator,
 };
 use oxc_ast_visit::{Visit, walk};
+use oxc_semantic::{Scoping, SymbolId};
 use oxc_span::GetSpan as _;
 use oxc_syntax::number::{BigintBase, NumberBase};
 use oxc_syntax::scope::ScopeFlags;
@@ -22,6 +23,7 @@ use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
 use ryo_language::{Flag, NameText, SyntaxProperty};
+use std::collections::HashMap;
 
 impl<'ast> Visit<'ast> for PurityState {
     fn enter_node(&mut self, kind: AstKind<'ast>) {
@@ -161,9 +163,6 @@ where
     if property == SyntaxProperty::StaticName {
         return static_name_fact(kind, raw);
     }
-    if property == SyntaxProperty::QualifiedName {
-        return qualified_name_fact(kind);
-    }
     if let AstKind::NumericLiteral(lit) = kind {
         return if property == SyntaxProperty::NumericExact {
             let digits = WrittenDigits::from(NameText::from(raw));
@@ -214,21 +213,59 @@ where
     SyntaxValue::Absent
 }
 
-/// Answer `QualifiedName` for identifier references and dotted static member chains.
-fn qualified_name_fact(kind: AstKind<'_>) -> SyntaxValue {
-    let mut parts = Vec::new();
-    if let AstKind::IdentifierReference(ident) = kind {
-        return SyntaxValue::Text(ident.name.to_string());
+/// Collect ES import declarations keyed by Oxc `SymbolId` for scope-accurate `QualifiedName`.
+pub(in super::super) fn collect_imports(program: &Program<'_>) -> HashMap<SymbolId, Box<str>> {
+    let mut map = HashMap::new();
+    for stmt in &program.body {
+        let Statement::ImportDeclaration(decl) = stmt else {
+            continue;
+        };
+        let module = decl.source.value.as_str();
+        let Some(specifiers) = &decl.specifiers else {
+            continue;
+        };
+        for spec in specifiers {
+            match spec {
+                ImportDeclarationSpecifier::ImportSpecifier(item) => {
+                    if let Some(sym) = item.local.symbol_id.get() {
+                        let full = format!("{module}.{}", item.imported.name());
+                        let _prev = map.insert(sym, full.into_boxed_str());
+                    }
+                }
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(item) => {
+                    if let Some(sym) = item.local.symbol_id.get() {
+                        let full = format!("{module}.default");
+                        let _prev = map.insert(sym, full.into_boxed_str());
+                    }
+                }
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(item) => {
+                    if let Some(sym) = item.local.symbol_id.get() {
+                        let _prev = map.insert(sym, module.into());
+                    }
+                }
+            }
+        }
     }
-    if let AstKind::StaticMemberExpression(member) = kind {
+    map
+}
+
+/// Answer scope-aware `QualifiedName` for identifier references and dotted static member chains.
+pub(in super::super) fn qualified_name_fact(
+    kind: AstKind<'_>,
+    scoping: &Scoping,
+    imports: &HashMap<SymbolId, Box<str>>,
+) -> SyntaxValue {
+    let mut parts = Vec::new();
+    let root = if let AstKind::IdentifierReference(ident) = kind {
+        ident
+    } else if let AstKind::StaticMemberExpression(member) = kind {
         parts.push(member.property.name.as_str());
         let mut cur = member.object.without_parentheses();
         loop {
-            if let oxc_ast::ast::Expression::Identifier(ident) = cur {
-                parts.push(ident.name.as_str());
-                break;
+            if let Expression::Identifier(ident) = cur {
+                break ident.as_ref();
             }
-            if let oxc_ast::ast::Expression::StaticMemberExpression(inner) = cur {
+            if let Expression::StaticMemberExpression(inner) = cur {
                 parts.push(inner.property.name.as_str());
                 cur = inner.object.without_parentheses();
                 continue;
@@ -237,9 +274,25 @@ fn qualified_name_fact(kind: AstKind<'_>) -> SyntaxValue {
         }
     } else {
         return SyntaxValue::Absent;
+    };
+    let head = root
+        .reference_id
+        .get()
+        .and_then(|ref_id| scoping.get_reference(ref_id).symbol_id())
+        .and_then(|sym| imports.get(&sym))
+        .map_or(root.name.as_str(), Box::as_ref);
+    if parts.is_empty() {
+        return SyntaxValue::Text(head.to_owned());
     }
     parts.reverse();
-    SyntaxValue::Text(parts.join("."))
+    let mut out =
+        String::with_capacity(head.len() + parts.iter().map(|part| part.len() + 1).sum::<usize>());
+    out.push_str(head);
+    for part in parts {
+        out.push('.');
+        out.push_str(part);
+    }
+    SyntaxValue::Text(out)
 }
 
 /// Answer `StaticName` directly from a live `AstKind`.
