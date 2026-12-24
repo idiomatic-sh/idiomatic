@@ -75,9 +75,7 @@ impl<'a> SyntaxTreeServicePort for StaticTree<'a> {
         out.extend(node.0.children.iter().map(StaticNodeRef));
     }
 
-    fn tokens(&self, _node: Self::Node) -> &[SyntaxToken] {
-        &[]
-    }
+    fn tokens(&self, _node: Self::Node, _out: &mut Vec<SyntaxToken>) {}
 
     fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Library)

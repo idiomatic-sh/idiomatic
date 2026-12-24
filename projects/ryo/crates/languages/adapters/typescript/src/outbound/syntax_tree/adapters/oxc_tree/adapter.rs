@@ -271,8 +271,6 @@ pub(super) struct OxcTreeReader<'ast, 'a, I, D> {
     instruments: &'a I,
     /// Numeric literal exactness decoder.
     decoder: &'a D,
-    /// Lazy merged contextual file token stream (`OnceCell`).
-    tokens: OnceCell<Vec<SyntaxToken>>,
     /// Lazy raw comment table (`OnceCell`).
     comments: OnceCell<Vec<RawComment>>,
     /// Lazy semantic model without CFG (`OnceCell`).
@@ -297,7 +295,6 @@ impl<'ast, 'a, I, D> From<OxcTreeInput<'ast, 'a, I, D>> for OxcTreeReader<'ast, 
             demand: input.demand,
             instruments: input.instruments,
             decoder: input.decoder,
-            tokens: OnceCell::new(),
             comments: OnceCell::new(),
             semantic: OnceCell::new(),
             cfg_semantic: OnceCell::new(),
@@ -332,20 +329,13 @@ where
         children::push_children(node, self.source_len, out);
     }
 
-    fn tokens(&self, node: Self::Node) -> &[SyntaxToken] {
+    fn tokens(&self, node: Self::Node, out: &mut Vec<SyntaxToken>) {
         if self.demand == TokenDemand::NodesOnly {
-            return &[];
+            return;
         }
-        let all = self.tokens.get_or_init(|| {
-            self.instruments.measure(OxcTreePoint::Tokens.into(), || {
-                tokens::build_tokens(self.parsed, self.source, self.source_len)
-            })
+        self.instruments.measure(OxcTreePoint::Tokens.into(), || {
+            tokens::push_node_tokens(self.parsed, self.source, self.source_len, node, out);
         });
-        let start = all.partition_point(|tok| tok.span.start < node.span.start);
-        let end = all
-            .partition_point(|tok| tok.span.end <= node.span.end)
-            .max(start);
-        all.get(start..end).unwrap_or(&[])
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -474,6 +464,11 @@ where
             | SyntaxProperty::BindingDepth
             | SyntaxProperty::BindingTarget => {
                 let NativeLookup::Native(native) = native_kind(node.kind) else {
+                    if let OxcKind::SyntheticIdentifier(span) = node.kind
+                        && property == SyntaxProperty::StaticName
+                    {
+                        return Ok(SyntaxValue::Text(span.source_text(self.source).to_owned()));
+                    }
                     return Ok(SyntaxValue::Absent);
                 };
                 self.native_fact(native, property)

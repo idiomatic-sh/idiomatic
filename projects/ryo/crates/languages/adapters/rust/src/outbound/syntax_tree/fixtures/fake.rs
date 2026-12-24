@@ -87,8 +87,8 @@ impl SyntaxTreeServicePort for FakeTree {
         }
     }
 
-    fn tokens(&self, _node: Self::Node) -> &[SyntaxToken] {
-        &self.tokens
+    fn tokens(&self, _node: Self::Node, out: &mut Vec<SyntaxToken>) {
+        out.extend_from_slice(&self.tokens);
     }
 
     fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {

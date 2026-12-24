@@ -59,11 +59,9 @@ impl SyntaxTreeServicePort for FakeTree {
         }
     }
 
-    fn tokens(&self, _node: Self::Node) -> &[SyntaxToken] {
+    fn tokens(&self, _node: Self::Node, out: &mut Vec<SyntaxToken>) {
         if self.demand == TokenDemand::WithTokens {
-            &self.tokens
-        } else {
-            &[]
+            out.extend_from_slice(&self.tokens);
         }
     }
 

@@ -115,8 +115,6 @@ pub(super) struct RaSyntaxTree<'ast, I, F> {
     fields: &'ast F,
     /// Exclusive measurement kit.
     instruments: &'ast I,
-    /// Lazily materialized file tokens in byte order.
-    tokens: OnceCell<Box<[SyntaxToken]>>,
     /// Lazily materialized file comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
 }
@@ -172,21 +170,17 @@ where
         schemas::push_children(self.fields, node, self.bom, out);
     }
 
-    fn tokens(&self, node: Self::Node) -> &[SyntaxToken] {
+    fn tokens(&self, node: Self::Node, out: &mut Vec<SyntaxToken>) {
         if self.demand == TokenDemand::NodesOnly {
-            return &[];
+            return;
         }
-        let all = self.tokens.get_or_init(|| {
-            self.instruments.measure(TreePoint::Tokens.into(), || {
-                schemas::collect_tokens(self.root, self.bom)
-            })
+        let start = match node.position {
+            NodePosition::Root => self.bom,
+            NodePosition::Child => u32::from(node.start),
+        };
+        self.instruments.measure(TreePoint::Tokens.into(), || {
+            schemas::push_tokens(node.green, start, out);
         });
-        let start = node.start;
-        let end = Offset::from(self.node_end(node));
-        let lo = all.partition_point(|tok| tok.span.start < start);
-        let tail = all.get(lo..).unwrap_or_default();
-        let hi = tail.partition_point(|tok| tok.span.end <= end);
-        tail.get(..hi).unwrap_or_default()
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -268,7 +262,6 @@ where
             demand,
             fields: &self.adapter.fields,
             instruments: kit,
-            tokens: OnceCell::new(),
             comments: OnceCell::new(),
         };
         C::Walk::from((&mut *self.consumer, &tree)).run()?;

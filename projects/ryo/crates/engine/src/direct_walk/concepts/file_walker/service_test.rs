@@ -47,9 +47,7 @@ impl SyntaxTreeServicePort for MiniTree {
             _ => {}
         }
     }
-    fn tokens(&self, _node: Self::Node) -> &[SyntaxToken] {
-        &[]
-    }
+    fn tokens(&self, _node: Self::Node, _out: &mut Vec<SyntaxToken>) {}
     fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Library)
     }

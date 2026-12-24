@@ -287,6 +287,8 @@ pub(super) struct OxcPatternInput<'a> {
 
 /// Cached regex parse outcome per carrier node.
 pub(super) struct CachedPattern {
+    /// Static vs dynamic body marker so dynamic bodies never fabricate `PatternStatus::Valid`.
+    pub(super) body_kind: OxcPatternBody,
     /// Parsed pattern validity status.
     pub(super) status: PatternStatus,
     /// Decoded flags text.

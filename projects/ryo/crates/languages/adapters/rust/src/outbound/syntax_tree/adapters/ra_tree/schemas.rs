@@ -514,16 +514,15 @@ pub(super) fn push_children<'ast>(
     }
 }
 
-/// Lazily collect every lexical token and trivia in byte order across `root`.
-pub(super) fn collect_tokens(root: &GreenData, bom: u32) -> Box<[SyntaxToken]> {
+/// Append every lexical token and trivia inside `subtree` directly into `out`.
+pub(super) fn push_tokens(subtree: &GreenData, origin: u32, out: &mut Vec<SyntaxToken>) {
     enum Step<'a> {
         Node(&'a GreenData),
         Token(SyntaxKind, u32),
     }
 
-    let mut tokens = Vec::new();
-    let mut stack = vec![Step::Node(root)];
-    let mut cursor = bom;
+    let mut stack = vec![Step::Node(subtree)];
+    let mut cursor = origin;
 
     while let Some(step) = stack.pop() {
         match step {
@@ -548,7 +547,7 @@ pub(super) fn collect_tokens(root: &GreenData, bom: u32) -> Box<[SyntaxToken]> {
                 let start = cursor;
                 cursor = cursor.saturating_add(len);
                 let tok_kind = kind_of(raw_tok);
-                tokens.push(SyntaxToken {
+                out.push(SyntaxToken {
                     kind: syntax_types::kind_bits(tok_kind),
                     span: ByteSpan {
                         start: Offset::from(start),
@@ -563,7 +562,6 @@ pub(super) fn collect_tokens(root: &GreenData, bom: u32) -> Box<[SyntaxToken]> {
             }
         }
     }
-    tokens.into_boxed_slice()
 }
 
 /// Lazily collect every raw comment in byte order across `root`.

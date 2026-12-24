@@ -47,20 +47,19 @@ impl SyntaxTreeServicePort for SampleTree<'_> {
         }
     }
 
-    fn tokens(&self, _node: Self::Node) -> &[SyntaxToken] {
+    fn tokens(&self, _node: Self::Node, out: &mut Vec<SyntaxToken>) {
         if self.demand == TokenDemand::NodesOnly {
-            return &[];
+            return;
         }
-        self.tokens
-            .get_or_init(|| {
-                self.token_builds.set(self.token_builds.get() + 1);
-                vec![SyntaxToken {
-                    kind: KindBits(8),
-                    span: self.span,
-                    significance: TokenSignificance::Significant,
-                }]
-            })
-            .as_slice()
+        let cached = self.tokens.get_or_init(|| {
+            self.token_builds.set(self.token_builds.get() + 1);
+            vec![SyntaxToken {
+                kind: KindBits(8),
+                span: self.span,
+                significance: TokenSignificance::Significant,
+            }]
+        });
+        out.extend_from_slice(cached);
     }
 
     fn fact(&self, _node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -208,7 +207,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for RecordingWalk<'_, T> {
             self.0.visited.push((facts.kind, facts.field, facts.tag));
         }
         if self.0.query_lazy {
-            self.0.tokens += self.1.tokens(root).len();
+            let mut tokens = Vec::new();
+            self.1.tokens(root, &mut tokens);
+            self.0.tokens += tokens.len();
             self.0.comments += self.1.comments().len();
             let _flow = self.1.flow_graph()?;
             self.0.flows += 1;

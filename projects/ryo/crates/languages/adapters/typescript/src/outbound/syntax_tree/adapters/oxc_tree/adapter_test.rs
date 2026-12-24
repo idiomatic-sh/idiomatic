@@ -151,7 +151,9 @@ where
             }
         }
         if facts.kind == quasi_kind {
-            assert_ne!(tree.tokens(node).len(), 0);
+            let mut toks = Vec::new();
+            tree.tokens(node, &mut toks);
+            assert_ne!(toks.len(), 0);
         }
     }
     assert_eq!(
@@ -321,13 +323,21 @@ where
             assert_eq!(key_status, SyntaxValue::Absent);
             checked_shorthand_regex = true;
         }
-        // In `({ x } = obj)`: Key=Identifier, Value=Identifier.
+        // In `({ x } = obj)`: Key=Identifier (non-binding), Value=Identifier (binding write).
         if first.field == FieldCode::from(Field::Key)
             && second.field == FieldCode::from(Field::Value)
             && first.kind == ident_kind
             && second.kind == ident_kind
             && tree.fact(children[0], SyntaxProperty::StaticName)? == SyntaxValue::Text("x".into())
         {
+            assert_eq!(
+                tree.fact(children[0], SyntaxProperty::BindingAccess)?,
+                SyntaxValue::Absent
+            );
+            assert_eq!(
+                tree.fact(children[1], SyntaxProperty::BindingAccess)?,
+                SyntaxValue::BindingAccess(BindingAccess::Write)
+            );
             checked_destr_plain = true;
         }
         // In `({ y = 1 } = obj)`: Key=Identifier, Value=AssignmentPattern(Left=Identifier, Right=Literal).
@@ -360,7 +370,8 @@ fn verify_tokens_and_cfg<T>(tree: &T) -> Result<(), WalkError>
 where
     T: SyntaxTreeServicePort,
 {
-    let root_tokens = tree.tokens(tree.root());
+    let mut root_tokens = Vec::new();
+    tree.tokens(tree.root(), &mut root_tokens);
     let jsx_ident = syntax_types::kind_bits(Kind::Token(Token::JsxIdentifier));
     let jsx_text = syntax_types::kind_bits(Kind::Token(Token::JsxText));
     let ident_tok = syntax_types::kind_bits(Kind::Token(Token::Identifier));

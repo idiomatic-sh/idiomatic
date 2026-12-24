@@ -184,6 +184,100 @@ fn interrupted_mode(
     )
 }
 
+/// Route a protected block's control transfers through its enclosing `finally` cleanup body.
+fn route_protected_edges(
+    cfg: &ControlFlowGraph,
+    regions: &BTreeMap<BlockNodeId, BlockNodeId>,
+    output: &mut FileFlow,
+    copies: &mut BTreeMap<CopyKey, Count>,
+    idx: BlockNodeId,
+    body: BlockNodeId,
+    edges: &mut Vec<(FlowEdge, Count)>,
+) -> Result<(), WalkError> {
+    let end = output
+        .blocks
+        .get(idx.index())
+        .ok_or(WalkError::Library)?
+        .end;
+    let has_break_or_continue = cfg.basic_block(idx).instructions().iter().any(|inst| {
+        matches!(
+            inst.kind,
+            InstructionKind::Break(_) | InstructionKind::Continue(_)
+        )
+    });
+    if has_break_or_continue {
+        let current = std::mem::take(edges);
+        for (edge_kind, target) in current {
+            if cleanup_body(cfg, BlockNodeId::new(target.0)) == Some(body) {
+                edges.push((edge_kind, target));
+            } else {
+                let via = clone_region(
+                    output,
+                    regions,
+                    copies,
+                    CopyKey {
+                        mode: CopyMode::Jump(target),
+                        body,
+                    },
+                )?;
+                edges.push((edge_kind, via));
+            }
+        }
+    }
+    if !edges.is_empty() || end == FlowEnd::Throw {
+        return Ok(());
+    }
+    let has_unreachable = cfg
+        .graph()
+        .edges(idx)
+        .any(|edge| matches!(edge.weight(), EdgeType::Unreachable));
+    if end == FlowEnd::Open && !has_unreachable {
+        edges.push((FlowEdge::Control, Count(body.index())));
+    } else if end == FlowEnd::Empty {
+        let to = clone_region(
+            output,
+            regions,
+            copies,
+            CopyKey {
+                mode: CopyMode::ReturnEmpty,
+                body,
+            },
+        )?;
+        edges.push((FlowEdge::Control, to));
+    } else if end == FlowEnd::Value {
+        let to = clone_region(
+            output,
+            regions,
+            copies,
+            CopyKey {
+                mode: CopyMode::ReturnValue,
+                body,
+            },
+        )?;
+        edges.push((FlowEdge::Control, to));
+    } else if has_break_or_continue {
+        for edge in cfg.graph().edges(idx) {
+            if matches!(edge.weight(), EdgeType::Unreachable)
+                && cleanup_body(cfg, edge.target()) != Some(body)
+            {
+                let to = clone_region(
+                    output,
+                    regions,
+                    copies,
+                    CopyKey {
+                        mode: CopyMode::Jump(Count(edge.target().index())),
+                        body,
+                    },
+                )?;
+                edges.push((FlowEdge::Control, to));
+            }
+        }
+    } else {
+        edges.push((FlowEdge::Control, Count(body.index())));
+    }
+    Ok(())
+}
+
 /// Wire CFG normal and exception edges across native blocks and allocate cleanup copies.
 fn wire_cfg_edges(
     cfg: &ControlFlowGraph,
@@ -192,18 +286,12 @@ fn wire_cfg_edges(
 ) -> Result<BTreeMap<CopyKey, Count>, WalkError> {
     let mut copies: BTreeMap<CopyKey, Count> = BTreeMap::new();
     for idx in cfg.graph().node_indices() {
-        let mut edges = Vec::new();
+        let mut edges: Vec<(FlowEdge, Count)> = Vec::new();
         let end = output
             .blocks
             .get(idx.index())
             .ok_or(WalkError::Library)?
             .end;
-        let has_break_or_continue = cfg.basic_block(idx).instructions().iter().any(|inst| {
-            matches!(
-                inst.kind,
-                InstructionKind::Break(_) | InstructionKind::Continue(_)
-            )
-        });
         if end == FlowEnd::Open {
             for edge in cfg.graph().edges(idx) {
                 if matches!(
@@ -221,42 +309,8 @@ fn wire_cfg_edges(
             .map(|edge| edge.target());
         let mut exc = catch.map(|target| Count(target.index()));
         if let Some(body) = cleanup_body(cfg, idx) {
-            // Reroute break/continue jumps inside a protected try block through the finally body.
-            if has_break_or_continue && !edges.is_empty() {
-                let mut rerouted = Vec::with_capacity(edges.len());
-                for (edge_kind, target) in edges {
-                    let via = clone_region(
-                        output,
-                        regions,
-                        &mut copies,
-                        CopyKey {
-                            mode: CopyMode::Jump(target),
-                            body,
-                        },
-                    )?;
-                    rerouted.push((edge_kind, via));
-                }
-                edges = rerouted;
-            }
-            let continued = !edges.is_empty();
-            if !continued && end != FlowEnd::Throw {
-                let to = if end == FlowEnd::Open
-                    && !cfg
-                        .graph()
-                        .edges(idx)
-                        .any(|edge| matches!(edge.weight(), EdgeType::Unreachable))
-                {
-                    Count(body.index())
-                } else {
-                    let mode = if end == FlowEnd::Empty {
-                        CopyMode::ReturnEmpty
-                    } else {
-                        CopyMode::ReturnValue
-                    };
-                    clone_region(output, regions, &mut copies, CopyKey { mode, body })?
-                };
-                edges.push((FlowEdge::Control, to));
-            }
+            let had_edges = !edges.is_empty();
+            route_protected_edges(cfg, regions, output, &mut copies, idx, body, &mut edges)?;
             let body_catch = cfg
                 .graph()
                 .edges(body)
@@ -265,7 +319,7 @@ fn wire_cfg_edges(
             if catch == body_catch {
                 let mode = if catch.is_some() || end == FlowEnd::Throw {
                     CopyMode::CaughtThrow
-                } else if continued {
+                } else if had_edges {
                     interrupted_mode(output, regions, body)?
                 } else {
                     CopyMode::UncaughtThrow

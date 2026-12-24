@@ -986,12 +986,13 @@ fn push_assign_ident_prop<'ast>(
     prop: &'ast AssignmentTargetPropertyIdentifier<'ast>,
     len: Offset,
 ) {
-    push_native(
-        out,
-        AstKind::IdentifierReference(&prop.binding),
-        Field::Key,
-        len,
-    );
+    // Property key is a non-binding identifier; only the value holds the writable reference.
+    out.push(OxcNode {
+        kind: OxcKind::SyntheticIdentifier(prop.binding.span),
+        node: Node::Identifier,
+        field: FieldCode::from(Field::Key),
+        span: schemas::byte_span(prop.binding.span),
+    });
     if prop.init.is_some() {
         out.push(OxcNode {
             kind: OxcKind::AssignTargetDefault(prop),

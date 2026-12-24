@@ -93,7 +93,9 @@ impl<T: SyntaxTreeServicePort, F: FnMut(InspectSnapshot)> TreeWalkServicePort
 {
     fn run(&mut self) -> Result<(), WalkError> {
         let root = self.1.root();
-        let token_count = self.1.tokens(root).len();
+        let mut tokens = Vec::new();
+        self.1.tokens(root, &mut tokens);
+        let token_count = tokens.len();
         if let Some(callback) = self.0.run.as_mut() {
             callback(InspectSnapshot { token_count });
         }

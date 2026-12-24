@@ -53,7 +53,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ProbeWalk<'_, T> {
         let mut children = Vec::new();
         self.1.children(root, &mut children);
         self.0.child_count = children.len();
-        self.0.token_count = self.1.tokens(root).len();
+        let mut tokens = Vec::new();
+        self.1.tokens(root, &mut tokens);
+        self.0.token_count = tokens.len();
         self.0.comment_count = self.1.comments().len();
         self.0.unsupported_refused =
             self.1.fact(root, SyntaxProperty::DecorationItem) == Err(WalkError::Unsupported);

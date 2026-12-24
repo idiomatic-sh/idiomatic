@@ -138,7 +138,13 @@ pub(in super::super) fn project_cached_pattern(
     property: SyntaxProperty,
 ) -> SyntaxValue {
     if property == SyntaxProperty::PatternStatus {
-        SyntaxValue::PatternStatus(cached.status)
+        if cached.body_kind == OxcPatternBody::Static
+            || cached.status == PatternStatus::MalformedFlags
+        {
+            SyntaxValue::PatternStatus(cached.status)
+        } else {
+            SyntaxValue::Absent
+        }
     } else if property == SyntaxProperty::PatternFlags {
         SyntaxValue::Text(cached.flags.clone())
     } else if property == SyntaxProperty::PatternCharacter {
@@ -231,6 +237,7 @@ pub(in super::super) fn parse_pattern(
         collect_pattern_items(source, owner, &leaves)
     };
     CachedPattern {
+        body_kind: input.body_kind,
         status,
         flags: input.flags.to_owned(),
         characters: characters.into_boxed_slice(),

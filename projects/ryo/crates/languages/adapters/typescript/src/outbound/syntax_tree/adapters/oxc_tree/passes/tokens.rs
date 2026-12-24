@@ -1,80 +1,131 @@
-//! Lazy contextual token merging over a live Oxc `ParserReturn`.
+//! Node-scoped lazy contextual token merging over a live Oxc `ParserReturn`.
 
 use super::super::schemas;
-use super::super::types::{ContextRange, LexicalContext};
+use super::super::types::{ContextRange, LexicalContext, OxcKind, OxcNode};
+use super::children;
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
+use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    IdentifierName, JSXAttribute, JSXAttributeValue, JSXElementName, JSXIdentifier,
-    JSXMemberExpressionObject, LabelIdentifier, WithClause,
+    JSXAttributeValue, JSXElementName, JSXMemberExpressionObject, ObjectPropertyKind, PropertyKey,
 };
-use oxc_ast_visit::{Visit, walk};
 use oxc_parser::ParserReturn;
 use oxc_span::Span;
 use ryo_language::Offset;
 use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSignificance};
 
-/// Collects sorted non-overlapping contextual token refinement spans lazily when `tokens()` is called.
-#[derive(Default)]
-struct ContextCollector {
-    /// Collected contextual spans in source order.
-    ranges: Vec<ContextRange>,
-}
+/// Keyword key marking TypeScript `import("...", { with: ... })` options.
+const IMPORT_OPTIONS_KEY: &str = "with";
 
-impl ContextCollector {
-    /// Record one contextual refinement span.
-    #[inline]
-    fn record(&mut self, span: Span, context: LexicalContext) {
-        self.ranges.push(ContextRange { span, context });
+/// Priority rank so `ImportOptions` overrides generic `Identifier` on the same byte span.
+const fn context_rank(context: LexicalContext) -> u8 {
+    match context {
+        LexicalContext::ImportOptions => 0,
+        LexicalContext::JsxName => 1,
+        LexicalContext::JsxString => 2,
+        LexicalContext::Identifier => 3,
+        LexicalContext::Normal => 4,
     }
 }
 
-impl<'ast> Visit<'ast> for ContextCollector {
-    fn visit_jsx_identifier(&mut self, it: &JSXIdentifier<'ast>) {
-        self.record(it.span, LexicalContext::JsxName);
-    }
+/// Collect contextual refinement spans ONLY inside `root`'s subtree (never the whole file).
+fn collect_subtree_contexts(root: OxcNode<'_>, source_len: Offset) -> Vec<ContextRange> {
+    let mut ranges = Vec::new();
+    let mut stack = vec![root];
+    let mut scratch = Vec::new();
 
-    fn visit_jsx_element_name(&mut self, it: &JSXElementName<'ast>) {
-        if let JSXElementName::IdentifierReference(ident) = it {
-            self.record(ident.span, LexicalContext::JsxName);
+    while let Some(current) = stack.pop() {
+        if let OxcKind::Native(kind) = current.kind {
+            record_node_context(kind, &mut ranges);
         }
-        walk::walk_jsx_element_name(self, it);
-    }
-
-    fn visit_jsx_member_expression_object(&mut self, it: &JSXMemberExpressionObject<'ast>) {
-        if let JSXMemberExpressionObject::IdentifierReference(ident) = it {
-            self.record(ident.span, LexicalContext::JsxName);
+        scratch.clear();
+        children::push_children(current, source_len, &mut scratch);
+        for child in scratch.iter().rev().copied() {
+            stack.push(child);
         }
-        walk::walk_jsx_member_expression_object(self, it);
     }
+    ranges.sort_unstable_by_key(|entry| {
+        (
+            entry.span.start,
+            entry.span.end,
+            context_rank(entry.context),
+        )
+    });
+    ranges
+}
 
-    fn visit_jsx_attribute(&mut self, it: &JSXAttribute<'ast>) {
+/// Record any contextual lexical overrides contributed directly by `kind`.
+fn record_node_context(kind: AstKind<'_>, ranges: &mut Vec<ContextRange>) {
+    if let AstKind::JSXIdentifier(it) = kind {
+        ranges.push(ContextRange {
+            span: it.span,
+            context: LexicalContext::JsxName,
+        });
+    } else if let AstKind::JSXOpeningElement(it) = kind {
+        if let JSXElementName::IdentifierReference(ident) = &it.name {
+            ranges.push(ContextRange {
+                span: ident.span,
+                context: LexicalContext::JsxName,
+            });
+        }
+    } else if let AstKind::JSXClosingElement(it) = kind {
+        if let JSXElementName::IdentifierReference(ident) = &it.name {
+            ranges.push(ContextRange {
+                span: ident.span,
+                context: LexicalContext::JsxName,
+            });
+        }
+    } else if let AstKind::JSXMemberExpression(it) = kind {
+        if let JSXMemberExpressionObject::IdentifierReference(ident) = &it.object {
+            ranges.push(ContextRange {
+                span: ident.span,
+                context: LexicalContext::JsxName,
+            });
+        }
+    } else if let AstKind::JSXAttribute(it) = kind {
         if let Some(JSXAttributeValue::StringLiteral(lit)) = &it.value {
-            self.record(lit.span, LexicalContext::JsxString);
+            ranges.push(ContextRange {
+                span: lit.span,
+                context: LexicalContext::JsxString,
+            });
         }
-        walk::walk_jsx_attribute(self, it);
-    }
-
-    fn visit_with_clause(&mut self, it: &WithClause<'ast>) {
+    } else if let AstKind::WithClause(it) = kind {
         let kw_len = u32::try_from(it.keyword.as_str().len()).unwrap_or(0);
-        self.record(
-            Span::new(it.span.start, it.span.start + kw_len),
-            LexicalContext::ImportOptions,
-        );
-        walk::walk_with_clause(self, it);
-    }
-
-    fn visit_identifier_name(&mut self, it: &IdentifierName<'ast>) {
-        self.record(it.span, LexicalContext::Identifier);
-    }
-
-    fn visit_label_identifier(&mut self, it: &LabelIdentifier<'ast>) {
-        self.record(it.span, LexicalContext::Identifier);
+        ranges.push(ContextRange {
+            span: Span::new(it.span.start, it.span.start + kw_len),
+            context: LexicalContext::ImportOptions,
+        });
+    } else if let AstKind::TSImportType(it) = kind {
+        if let Some(opts) = &it.options {
+            for prop in &opts.properties {
+                if let ObjectPropertyKind::ObjectProperty(entry) = prop
+                    && let PropertyKey::StaticIdentifier(ident) = &entry.key
+                    && ident.name == IMPORT_OPTIONS_KEY
+                {
+                    ranges.push(ContextRange {
+                        span: ident.span,
+                        context: LexicalContext::ImportOptions,
+                    });
+                }
+            }
+        }
+    } else if let AstKind::IdentifierName(it) = kind {
+        ranges.push(ContextRange {
+            span: it.span,
+            context: LexicalContext::Identifier,
+        });
+    } else if let AstKind::LabelIdentifier(it) = kind {
+        ranges.push(ContextRange {
+            span: it.span,
+            context: LexicalContext::Identifier,
+        });
+    } else {
+        // Other AST kinds do not override base lexical token classification.
     }
 }
 
-/// Resolve the active contextual refinement for a token span in O(log n) / amortized O(1).
+/// Resolve the active contextual refinement for a token span.
 fn context_for(ranges: &[ContextRange], cursor: &mut usize, span: Span) -> LexicalContext {
     while let Some(entry) = ranges.get(*cursor) {
         if entry.span.end <= span.start {
@@ -92,31 +143,51 @@ fn context_for(ranges: &[ContextRange], cursor: &mut usize, span: Span) -> Lexic
     LexicalContext::Normal
 }
 
-/// Lazily merge parser tokens, hashbang, comments, and gaps into one sorted contextual vector.
-pub(in super::super) fn build_tokens(
+/// Append contextual tokens, comments, and gaps inside `node`'s span ONLY into `out`.
+pub(in super::super) fn push_node_tokens(
     parsed: &ParserReturn<'_>,
     source: &str,
     source_len: Offset,
-) -> Vec<SyntaxToken> {
-    let mut collector = ContextCollector::default();
-    collector.visit_program(&parsed.program);
-    collector
-        .ranges
-        .sort_unstable_by_key(|entry| (entry.span.start, entry.span.end));
+    node: OxcNode<'_>,
+    out: &mut Vec<SyntaxToken>,
+) {
+    let start = u32::from(node.span.start);
+    let end = u32::from(node.span.end).min(u32::from(source_len));
+    if start >= end {
+        return;
+    }
 
-    let limit = u32::from(source_len);
-    let mut out = Vec::with_capacity(parsed.tokens.len() + parsed.program.comments.len());
+    let ranges = collect_subtree_contexts(node, source_len);
+
+    let tok_lo = parsed.tokens.partition_point(|tok| tok.start() < start);
     let mut tokens = parsed
         .tokens
+        .get(tok_lo..)
+        .unwrap_or_default()
         .iter()
-        .filter(|tok| tok.start() < tok.end())
+        .take_while(|tok| tok.start() < end)
+        .filter(|tok| tok.start() < tok.end() && tok.end() <= end)
         .peekable();
-    let mut trivia = parsed
+
+    let cmt_lo = parsed
+        .program
+        .comments
+        .partition_point(|comment| comment.span.start < start);
+    let hashbang = parsed
         .program
         .hashbang
         .iter()
-        .map(|hashbang| (hashbang.span, Kind::Extra(Extra::Hashbang)))
-        .chain(parsed.program.comments.iter().map(|comment| {
+        .filter(|hb| hb.span.start >= start && hb.span.end <= end)
+        .map(|hb| (hb.span, Kind::Extra(Extra::Hashbang)));
+    let comments = parsed
+        .program
+        .comments
+        .get(cmt_lo..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(|comment| comment.span.start < end)
+        .filter(|comment| comment.span.end <= end)
+        .map(|comment| {
             (
                 comment.span,
                 Kind::Token(if comment.is_line() {
@@ -125,13 +196,14 @@ pub(in super::super) fn build_tokens(
                     Token::Block
                 }),
             )
-        }))
-        .peekable();
+        });
+    let mut trivia = hashbang.chain(comments).peekable();
+
     let mut ctx_idx = 0_usize;
-    let mut cursor = 0_u32;
-    while cursor < limit {
-        let next_tok = tokens.peek().map_or(limit, |tok| tok.start());
-        let next_triv = trivia.peek().map_or(limit, |entry| entry.0.start);
+    let mut cursor = start;
+    while cursor < end {
+        let next_tok = tokens.peek().map_or(end, |tok| tok.start());
+        let next_triv = trivia.peek().map_or(end, |entry| entry.0.start);
         let (span, kind) = if cursor < next_tok.min(next_triv) {
             let (gap_span, extra) =
                 schemas::gap(source, Span::new(cursor, next_tok.min(next_triv)));
@@ -143,7 +215,7 @@ pub(in super::super) fn build_tokens(
             let Ok(base) = schemas::token_kind(tok.kind()) else {
                 continue;
             };
-            let ctx = context_for(&collector.ranges, &mut ctx_idx, tok.span());
+            let ctx = context_for(&ranges, &mut ctx_idx, tok.span());
             let mapped = schemas::lexical_kind(ctx, base);
             (tok.span(), mapped)
         } else {
@@ -160,5 +232,4 @@ pub(in super::super) fn build_tokens(
             significance,
         });
     }
-    out
 }

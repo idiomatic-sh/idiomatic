@@ -48,9 +48,7 @@ impl SyntaxTreeServicePort for UnitTree {
             out.push(1);
         }
     }
-    fn tokens(&self, _node: Self::Node) -> &[SyntaxToken] {
-        &[]
-    }
+    fn tokens(&self, _node: Self::Node, _out: &mut Vec<SyntaxToken>) {}
     fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Library)
     }

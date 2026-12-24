@@ -22,8 +22,8 @@ pub trait SyntaxTreeServicePort {
     /// Append direct child productions of `node` in grammar order into `out`.
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>);
 
-    /// Lexical tokens and trivia inside `node`'s byte span, materialized lazily.
-    fn tokens(&self, node: Self::Node) -> &[SyntaxToken];
+    /// Append lexical tokens and trivia inside `node`'s byte span into `out`.
+    fn tokens(&self, node: Self::Node, out: &mut Vec<SyntaxToken>);
 
     /// Resolve a language fact for `node` lazily on demand.
     ///
