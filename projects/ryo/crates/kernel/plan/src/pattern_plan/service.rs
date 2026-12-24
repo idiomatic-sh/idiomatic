@@ -9,7 +9,8 @@ use super::schema::{
 use super::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, MatchClause, MatchCondition, MatchElement,
     MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, OrBranches, PatternFault,
-    PolicyScope, Seal, Series, StructuralEdge, StructuralMatch, StructuralTest, Wrapper,
+    PlanProfile, PolicyScope, Seal, Series, StructuralEdge, StructuralMatch, StructuralTest,
+    Wrapper,
 };
 use instrumentation::Instruments;
 use ryo_relations::cells::types::Integer;
@@ -101,6 +102,11 @@ where
         }
         Ok(plan)
     }
+
+    fn explain(&self, plan: &MatchPlan) -> PlanProfile {
+        self.instruments
+            .measure(module_path!().into(), || PlanProfile::from(plan))
+    }
 }
 
 /// Lower parenthesized `or` condition groups into typed `OrBranches`.
@@ -108,20 +114,22 @@ fn lower_or_groups(
     groups: &[WrittenOrBranches],
     names: &mut Vec<WordText>,
 ) -> Result<Vec<OrBranches>, PatternFault> {
-    let mut out = Vec::with_capacity(groups.len());
-    for group in groups {
-        let mut branches = Vec::with_capacity(group.0.len());
-        for branch in &group.0 {
-            branches.push(
-                branch
-                    .iter()
-                    .map(|test| condition(test, names))
-                    .collect::<Result<Vec<_>, _>>()?,
-            );
-        }
-        out.push(OrBranches(branches));
-    }
-    Ok(out)
+    groups
+        .iter()
+        .map(|group| {
+            group
+                .0
+                .iter()
+                .map(|branch| {
+                    branch
+                        .iter()
+                        .map(|test| condition(test, names))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(OrBranches)
+        })
+        .collect()
 }
 
 /// Bind each alternative independently to the same lexical definitions.
@@ -316,48 +324,28 @@ fn infer_edge_keys(
 ) {
     let mut available = outer_owners.clone();
     match shape.capture {
-        CaptureMode::Project => {
-            let _inserted = available.insert(Count(0));
-        }
-        CaptureMode::Operand(index) => {
-            let _inserted = available.insert(index);
-        }
+        CaptureMode::Project => drop(available.insert(Count(0))),
+        CaptureMode::Operand(index) => drop(available.insert(index)),
         CaptureMode::Local => {}
     }
-    let next_seal = |seal: Seal| {
-        if enclosing == EnclosingSeal::ExistsOnly && seal == Seal::Exists {
-            EnclosingSeal::ExistsOnly
-        } else {
-            EnclosingSeal::Bounded
-        }
+    let next = |seal: Seal| match (enclosing, seal) {
+        (EnclosingSeal::ExistsOnly, Seal::Exists) => EnclosingSeal::ExistsOnly,
+        _ => EnclosingSeal::Bounded,
     };
     for edge in &mut shape.edges {
         if !matches!(edge.navigation, Navigation::After | Navigation::Before) {
-            infer_edge_keys(
-                &mut edge.target,
-                conditions,
-                &available,
-                next_seal(edge.seal),
-            );
+            infer_edge_keys(&mut edge.target, conditions, &available, next(edge.seal));
             if edge.seal != Seal::Absent {
-                for bound in BoundSlots::from(&edge.target).0 {
-                    let _inserted = available.insert(bound);
-                }
+                available.extend(BoundSlots::from(&edge.target).0);
             }
         }
     }
     for edge in &mut shape.edges {
         if matches!(edge.navigation, Navigation::After | Navigation::Before) {
             if enclosing == EnclosingSeal::ExistsOnly {
-                let InferredEdgeKey(key) = InferredEdgeKey::from((&*edge, conditions, &available));
-                edge.key = key;
+                edge.key = InferredEdgeKey::from((&*edge, conditions, &available)).0;
             }
-            infer_edge_keys(
-                &mut edge.target,
-                conditions,
-                &available,
-                next_seal(edge.seal),
-            );
+            infer_edge_keys(&mut edge.target, conditions, &available, next(edge.seal));
         }
     }
 }

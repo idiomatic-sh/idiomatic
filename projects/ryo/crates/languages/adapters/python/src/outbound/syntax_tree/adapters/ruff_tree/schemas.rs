@@ -742,8 +742,10 @@ enum PyBinding {
 enum PyScopeKind {
     /// Top-level module scope.
     Module,
-    /// Function, lambda, or comprehension scope (visible to nested functions).
+    /// Function or lambda scope (visible to nested functions).
     Function,
+    /// Comprehension scope (skipped as a walrus `:=` target per PEP 572).
+    Comprehension,
     /// Class body scope (visible directly in the class body, skipped by nested scopes per LEGB).
     Class,
 }
@@ -1049,21 +1051,54 @@ fn hoist_py_import(stmt: &ruff_python_ast::Stmt, scope: &mut PyScope) {
     }
 }
 
-/// Hoist walrus (`:=`) targets anywhere inside function-body expressions (stopping at nested def/class/lambda).
+/// Hoist walrus (`:=`) targets inside function-body expressions (including enclosing-scope defaults).
 struct NamedTargetHoister<'a>(&'a mut PyScope);
 
 impl<'a> ruff_python_ast::visitor::Visitor<'a> for NamedTargetHoister<'_> {
     fn visit_stmt(&mut self, stmt: &'a ruff_python_ast::Stmt) {
-        if !matches!(
-            stmt,
-            ruff_python_ast::Stmt::FunctionDef(_) | ruff_python_ast::Stmt::ClassDef(_)
-        ) {
-            ruff_python_ast::visitor::walk_stmt(self, stmt);
+        if let ruff_python_ast::Stmt::FunctionDef(def) = stmt {
+            for dec in &def.decorator_list {
+                ruff_python_ast::visitor::Visitor::visit_expr(self, &dec.expression);
+            }
+            for param in def
+                .parameters
+                .posonlyargs
+                .iter()
+                .chain(&def.parameters.args)
+                .chain(&def.parameters.kwonlyargs)
+            {
+                if let Some(default) = &param.default {
+                    ruff_python_ast::visitor::Visitor::visit_expr(self, default);
+                }
+            }
+            return;
         }
+        if let ruff_python_ast::Stmt::ClassDef(cls) = stmt {
+            for dec in &cls.decorator_list {
+                ruff_python_ast::visitor::Visitor::visit_expr(self, &dec.expression);
+            }
+            if let Some(args) = &cls.arguments {
+                ruff_python_ast::visitor::walk_arguments(self, args);
+            }
+            return;
+        }
+        ruff_python_ast::visitor::walk_stmt(self, stmt);
     }
 
     fn visit_expr(&mut self, expr: &'a ruff_python_ast::Expr) {
-        if matches!(expr, ruff_python_ast::Expr::Lambda(_)) {
+        if let ruff_python_ast::Expr::Lambda(lam) = expr {
+            if let Some(params) = &lam.parameters {
+                for param in params
+                    .posonlyargs
+                    .iter()
+                    .chain(&params.args)
+                    .chain(&params.kwonlyargs)
+                {
+                    if let Some(default) = &param.default {
+                        ruff_python_ast::visitor::Visitor::visit_expr(self, default);
+                    }
+                }
+            }
             return;
         }
         if let ruff_python_ast::Expr::Named(named) = expr {
@@ -1160,8 +1195,6 @@ fn hoist_py_function_locals(stmts: &[ruff_python_ast::Stmt], scope: &mut PyScope
             | ruff_python_ast::Stmt::IpyEscapeCommand(_) => {}
         }
     }
-    let mut walrus = NamedTargetHoister(scope);
-    ruff_python_ast::visitor::walk_body(&mut walrus, stmts);
 }
 
 /// Visit read subexpressions embedded inside a Python assignment/delete target (e.g. `arr[eval()] = 1`).
@@ -1205,6 +1238,8 @@ fn visit_py_func_def(walker: &mut ScopeWalker, def: &ruff_python_ast::StmtFuncti
     };
     collect_scope_directives(&def.body, &mut frame);
     hoist_py_function_locals(&def.body, &mut frame);
+    let mut walrus = NamedTargetHoister(&mut frame);
+    ruff_python_ast::visitor::walk_body(&mut walrus, &def.body);
     walker.scopes.push(frame);
     bind_py_params(&def.parameters, &mut walker.scopes);
     ruff_python_ast::visitor::walk_body(walker, &def.body);
@@ -1228,6 +1263,23 @@ fn visit_py_class_def(walker: &mut ScopeWalker, cls: &ruff_python_ast::StmtClass
     walker.scopes.push(frame);
     ruff_python_ast::visitor::walk_body(walker, &cls.body);
     let _popped = walker.scopes.pop();
+}
+
+/// Visit a Python `try / except / else / finally` statement maintaining handler bindings.
+fn visit_py_try(walker: &mut ScopeWalker, node: &ruff_python_ast::StmtTry) {
+    ruff_python_ast::visitor::walk_body(walker, &node.body);
+    for handler in &node.handlers {
+        let ruff_python_ast::ExceptHandler::ExceptHandler(inner) = handler;
+        if let Some(ty) = &inner.type_ {
+            ruff_python_ast::visitor::Visitor::visit_expr(walker, ty);
+        }
+        if let Some(name) = &inner.name {
+            bind_py_scope(&mut walker.scopes, name.as_str(), PyBinding::Local);
+        }
+        ruff_python_ast::visitor::walk_body(walker, &inner.body);
+    }
+    ruff_python_ast::visitor::walk_body(walker, &node.orelse);
+    ruff_python_ast::visitor::walk_body(walker, &node.finalbody);
 }
 
 /// Visit one Python statement maintaining scope frames and shadowing bindings.
@@ -1259,9 +1311,17 @@ fn visit_py_stmt(walker: &mut ScopeWalker, stmt: &ruff_python_ast::Stmt) {
             bind_py_target(&node.target, &mut walker.scopes);
         }
         ruff_python_ast::Stmt::Delete(node) => {
+            let is_non_func = walker
+                .scopes
+                .last()
+                .is_some_and(|scope| scope.kind != PyScopeKind::Function);
             for target in &node.targets {
                 visit_py_target_subexprs(walker, target);
-                bind_py_target(target, &mut walker.scopes);
+                if is_non_func {
+                    unbind_py_target(target, &mut walker.scopes);
+                } else {
+                    bind_py_target(target, &mut walker.scopes);
+                }
             }
         }
         ruff_python_ast::Stmt::For(node) => {
@@ -1281,21 +1341,7 @@ fn visit_py_stmt(walker: &mut ScopeWalker, stmt: &ruff_python_ast::Stmt) {
             }
             ruff_python_ast::visitor::walk_body(walker, &node.body);
         }
-        ruff_python_ast::Stmt::Try(node) => {
-            ruff_python_ast::visitor::walk_body(walker, &node.body);
-            for handler in &node.handlers {
-                let ruff_python_ast::ExceptHandler::ExceptHandler(inner) = handler;
-                if let Some(ty) = &inner.type_ {
-                    ruff_python_ast::visitor::Visitor::visit_expr(walker, ty);
-                }
-                if let Some(name) = &inner.name {
-                    bind_py_scope(&mut walker.scopes, name.as_str(), PyBinding::Local);
-                }
-                ruff_python_ast::visitor::walk_body(walker, &inner.body);
-            }
-            ruff_python_ast::visitor::walk_body(walker, &node.orelse);
-            ruff_python_ast::visitor::walk_body(walker, &node.finalbody);
-        }
+        ruff_python_ast::Stmt::Try(node) => visit_py_try(walker, node),
         ruff_python_ast::Stmt::Match(node) => {
             ruff_python_ast::visitor::Visitor::visit_expr(walker, &node.subject);
             for case in &node.cases {
@@ -1336,7 +1382,7 @@ fn visit_py_comp<'a>(
     outputs: &[&'a ruff_python_ast::Expr],
 ) {
     walker.scopes.push(PyScope {
-        kind: PyScopeKind::Function,
+        kind: PyScopeKind::Comprehension,
         bindings: std::collections::HashMap::new(),
     });
     for (idx, clause) in generators.iter().enumerate() {
@@ -1349,6 +1395,7 @@ fn visit_py_comp<'a>(
         } else {
             ruff_python_ast::visitor::Visitor::visit_expr(walker, &clause.iter);
         }
+        visit_py_target_subexprs(walker, &clause.target);
         bind_py_target(&clause.target, &mut walker.scopes);
         for cond in &clause.ifs {
             ruff_python_ast::visitor::Visitor::visit_expr(walker, cond);
@@ -1406,7 +1453,7 @@ fn visit_py_expr(walker: &mut ScopeWalker, expr: &ruff_python_ast::Expr) {
         }
         ruff_python_ast::Expr::Named(named) => {
             ruff_python_ast::visitor::Visitor::visit_expr(walker, &named.value);
-            bind_py_target(&named.target, &mut walker.scopes);
+            bind_py_named_target(&named.target, &mut walker.scopes);
         }
         ruff_python_ast::Expr::BoolOp(_)
         | ruff_python_ast::Expr::BinOp(_)
@@ -1438,24 +1485,43 @@ fn visit_py_expr(walker: &mut ScopeWalker, expr: &ruff_python_ast::Expr) {
     }
 }
 
-/// Bind `name` into the active lexical scope, honoring `global` / `nonlocal` directives.
+/// Bind `name` into the innermost lexical scope without mutating enclosing module/function frames.
 fn bind_py_scope(scopes: &mut [PyScope], name: &str, binding: PyBinding) {
-    let existing = scopes
-        .last()
-        .and_then(|top| top.bindings.get(name))
-        .cloned();
-    match existing {
-        Some(PyBinding::Global) => {
-            if let Some(module_scope) = scopes.first_mut() {
-                let _prev = module_scope.bindings.insert(name.into(), binding);
-            }
+    if let Some(top) = scopes.last_mut() {
+        let _prev = top.bindings.insert(name.into(), binding);
+    }
+}
+
+/// Bind a PEP 572 walrus (`:=`) target into the nearest enclosing non-comprehension scope.
+fn bind_py_named_target(target: &ruff_python_ast::Expr, scopes: &mut [PyScope]) {
+    if let ruff_python_ast::Expr::Name(name) = target
+        && let Some(owner) = scopes
+            .iter_mut()
+            .rev()
+            .find(|scope| scope.kind != PyScopeKind::Comprehension)
+    {
+        let _prev = owner
+            .bindings
+            .insert(name.id.as_str().into(), PyBinding::Local);
+    }
+}
+
+/// Remove deleted module/class bindings so subsequent lookups fall back to builtins cleanly.
+fn unbind_py_target(target: &ruff_python_ast::Expr, scopes: &mut [PyScope]) {
+    if let ruff_python_ast::Expr::Name(name) = target {
+        if let Some(top) = scopes.last_mut() {
+            let _removed = top.bindings.remove(name.id.as_str());
         }
-        Some(PyBinding::Nonlocal) => {}
-        Some(PyBinding::Import(_) | PyBinding::Local) | None => {
-            if let Some(top) = scopes.last_mut() {
-                let _prev = top.bindings.insert(name.into(), binding);
-            }
+    } else if let ruff_python_ast::Expr::Tuple(tuple) = target {
+        for elt in &tuple.elts {
+            unbind_py_target(elt, scopes);
         }
+    } else if let ruff_python_ast::Expr::List(list) = target {
+        for elt in &list.elts {
+            unbind_py_target(elt, scopes);
+        }
+    } else {
+        // Attribute/subscript deletions do not unbind a lexical name.
     }
 }
 

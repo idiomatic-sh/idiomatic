@@ -6,7 +6,7 @@ use regex::bytes::Regex;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
 use ryo_language::{Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, Comparison, EdgePath, MatchCondition, MatchExtent, MatchValue, Navigation,
+    CaptureMode, EdgePath, MatchCondition, MatchExtent, MatchValue, Navigation, PlanProfile,
     PolicyRequest, Seal,
 };
 use ryo_table::table::types::Count;
@@ -21,6 +21,10 @@ pub enum DirectCompileError {
     ConflictingCommentGrammar,
     /// Required literal pre-screen automaton failed to compile.
     LiteralAutomaton,
+    /// Cyclic `EdgeKey::Equal` dependency between sibling edges.
+    CyclicEdgeKey,
+    /// Invalid or aliased capture slot in a `StructuralMatch`.
+    InvalidCapture,
 }
 
 impl fmt::Display for DirectCompileError {
@@ -31,6 +35,8 @@ impl fmt::Display for DirectCompileError {
                 f.write_str("conflicting comment directive grammar in rule pack")
             }
             Self::LiteralAutomaton => f.write_str("failed to build literal pre-screen automaton"),
+            Self::CyclicEdgeKey => f.write_str("cyclic EdgeKey dependency between sibling edges"),
+            Self::InvalidCapture => f.write_str("invalid or aliased capture slot in match plan"),
         }
     }
 }
@@ -483,6 +489,116 @@ pub struct CompiledClause {
     pub descend_mask: Box<[Flag]>,
 }
 
+/// Static RyoQL cost profile compiled automatically for every `DirectProgram` (`EXPLAIN`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramProfile {
+    /// Total compiled rules (`plans.len()`).
+    pub rules: Count,
+    /// Total compiled clauses across all rules.
+    pub clauses: Count,
+    /// Clauses gated by at least one pre-parse literal needle, file guard, or regex screen.
+    pub screened_clauses: Count,
+    /// Clauses with zero pre-parse literal/file/regex screens (run on every parsed file).
+    pub unscreened_clauses: Count,
+    /// Clauses anchored on lexical tokens or mixed elements.
+    pub token_root_clauses: Count,
+    /// Clauses requiring lexical token materialization.
+    pub token_needing_clauses: Count,
+    /// Clauses requiring CFG / flow analysis.
+    pub cfg_needing_clauses: Count,
+    /// Clauses using window aggregates.
+    pub window_clauses: Count,
+    /// Total automatically keyed (`EdgeKey::Equal`) sibling edges across the pack.
+    pub keyed_sibling_edges: Count,
+    /// Total unkeyed range-sibling (`after` / `before`) edges across the pack.
+    pub unkeyed_sibling_edges: Count,
+    /// Total `contains` descendant edges across the pack.
+    pub descendant_edges: Count,
+    /// Total `ancestor` / `nearest` edges across the pack.
+    pub ancestor_edges: Count,
+    /// Maximum number of clauses sharing one anchor `KindBits` slot.
+    pub max_anchor_fanout: Count,
+    /// Rule indices having at least one unscreened clause.
+    pub unscreened_rules: Box<[usize]>,
+    /// Rule indices having at least one token-root clause.
+    pub token_root_rules: Box<[usize]>,
+    /// Rule indices having at least one unkeyed sibling edge.
+    pub unkeyed_sibling_rules: Box<[usize]>,
+    /// Rule indices having at least one descendant scan edge.
+    pub descendant_rules: Box<[usize]>,
+    /// Rule indices requiring CFG analysis.
+    pub cfg_rules: Box<[usize]>,
+    /// Per-rule static RyoQL `PlanProfile`s in pack order.
+    pub rule_profiles: Box<[PlanProfile]>,
+}
+
+/// Live RyoQL execution counters accumulated during `DirectExecuteServicePort::execute_profiled`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExecutionProfile {
+    /// Total files passed to `execute_profiled`.
+    pub files_seen: Count,
+    /// Files skipped before parsing by pre-parse path, literal, or regex gates.
+    pub files_screened_out: Count,
+    /// Files parsed and walked.
+    pub files_parsed: Count,
+    /// Total AST nodes visited across parsed files.
+    pub nodes_visited: Count,
+    /// Total clause anchor dispatches passing O(1) root pre-guards.
+    pub anchor_dispatches: Count,
+    /// Total structural candidate hits sent to post-structural evaluation.
+    pub structural_hits: Count,
+    /// Total emitted deduplicated findings.
+    pub emitted_hits: Count,
+    /// Anchor dispatches per rule index.
+    pub per_rule_dispatches: Box<[Count]>,
+    /// Structural candidate hits per rule index.
+    pub per_rule_hits: Box<[Count]>,
+    /// Emitted deduplicated findings per rule index.
+    pub per_rule_emitted: Box<[Count]>,
+}
+
+impl ExecutionProfile {
+    /// Allocate a zeroed `ExecutionProfile` sized for `program`.
+    #[must_use]
+    pub fn for_program(program: &DirectProgram) -> Self {
+        let rules = usize::from(program.profile.rules);
+        Self {
+            per_rule_dispatches: vec![Count(0); rules].into_boxed_slice(),
+            per_rule_hits: vec![Count(0); rules].into_boxed_slice(),
+            per_rule_emitted: vec![Count(0); rules].into_boxed_slice(),
+            ..Self::default()
+        }
+    }
+
+    /// Accumulate counters from another worker's `ExecutionProfile`.
+    pub fn merge(&mut self, other: &Self) {
+        self.files_seen = Count(self.files_seen.0 + other.files_seen.0);
+        self.files_screened_out = Count(self.files_screened_out.0 + other.files_screened_out.0);
+        self.files_parsed = Count(self.files_parsed.0 + other.files_parsed.0);
+        self.nodes_visited = Count(self.nodes_visited.0 + other.nodes_visited.0);
+        self.anchor_dispatches = Count(self.anchor_dispatches.0 + other.anchor_dispatches.0);
+        self.structural_hits = Count(self.structural_hits.0 + other.structural_hits.0);
+        self.emitted_hits = Count(self.emitted_hits.0 + other.emitted_hits.0);
+        for (dst, src) in self
+            .per_rule_dispatches
+            .iter_mut()
+            .zip(&other.per_rule_dispatches)
+        {
+            dst.0 += src.0;
+        }
+        for (dst, src) in self.per_rule_hits.iter_mut().zip(&other.per_rule_hits) {
+            dst.0 += src.0;
+        }
+        for (dst, src) in self
+            .per_rule_emitted
+            .iter_mut()
+            .zip(&other.per_rule_emitted)
+        {
+            dst.0 += src.0;
+        }
+    }
+}
+
 /// Immutable compiled direct-pull program shared across worker threads.
 #[derive(Clone, Debug)]
 pub struct DirectProgram {
@@ -508,6 +624,16 @@ pub struct DirectProgram {
     pub(crate) regex_screen: RegexScreen,
     /// Shared pack-level comment directive grammar.
     pub(crate) comment_grammar: CommentDirectiveGrammar,
+    /// Static RyoQL construct cost profile computed automatically during compilation.
+    pub(crate) profile: ProgramProfile,
+}
+
+impl DirectProgram {
+    /// Inspect the static RyoQL construct cost profile (`EXPLAIN`) for this compiled program.
+    #[must_use]
+    pub const fn profile(&self) -> &ProgramProfile {
+        &self.profile
+    }
 }
 
 /// Live bound element carried during stateless direct-pull matching.
@@ -597,15 +723,6 @@ pub(crate) fn value_has_window(value: &MatchValue) -> Flag {
 pub(crate) fn is_file_only_condition(cond: &MatchCondition) -> Flag {
     if is_file_only_value(&cond.left) == Flag::Raised
         && is_file_only_value(&cond.right) == Flag::Raised
-        && matches!(
-            cond.comparison,
-            Comparison::Equal
-                | Comparison::Unequal
-                | Comparison::Matches
-                | Comparison::Excludes
-                | Comparison::In
-                | Comparison::NotIn
-        )
     {
         Flag::Raised
     } else {

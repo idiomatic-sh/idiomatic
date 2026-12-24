@@ -3598,8 +3598,16 @@ mod structural {
         let program = direct_match::factory::compiler(kit.clone())
             .compile(&vocab.grammar, &plans)
             .map_err(|err| format!("compile {err:?}"))?;
+        let profile_ryoql = std::env::var_os("RYO_PROFILE_RYOQL").is_some();
         let execute = |next: &AtomicUsize|
-         -> Result<(Vec<(usize, Vec<CanonicalFinding>)>, usize), String> {
+         -> Result<
+            (
+                Vec<(usize, Vec<CanonicalFinding>)>,
+                usize,
+                ryo_engine::direct_match::schema::ExecutionProfile,
+            ),
+            String,
+        > {
             let worker = walk.try_worker().map_err(|e| format!("{e:?}"))?;
             let mut executor = direct_match::factory::executor(
                 &worker,
@@ -3607,6 +3615,8 @@ mod structural {
                 direct_match::concepts::flow_reachability::factory::new(kit.clone()),
                 kit.clone(),
             );
+            let mut run_prof =
+                ryo_engine::direct_match::schema::ExecutionProfile::for_program(&program);
             let mut chunks = Vec::new();
             let mut refused = 0;
             const CHUNK: usize = 8;
@@ -3630,7 +3640,17 @@ mod structural {
                             fs::read(request.root.join(file)).map_err(|e| format!("{file}: {e}"))?;
                         &disk
                     };
-                    let hits = match executor.execute(&program, file.into(), bytes.into()) {
+                    let raw = if profile_ryoql {
+                        executor.execute_profiled(
+                            &program,
+                            file.into(),
+                            bytes.into(),
+                            &mut run_prof,
+                        )
+                    } else {
+                        executor.execute(&program, file.into(), bytes.into())
+                    };
+                    let hits = match raw {
                         Ok(hits) => hits,
                         Err(ryo_language::connection::errors::WalkError::Rejected) => {
                             refused += 1;
@@ -3651,11 +3671,14 @@ mod structural {
                     chunks.push((lo, chunk_findings));
                 }
             }
-            Ok((chunks, refused))
+            Ok((chunks, refused, run_prof))
         };
         let next = AtomicUsize::new(0);
+        let mut total_prof =
+            ryo_engine::direct_match::schema::ExecutionProfile::for_program(&program);
         let (findings, refused) = if workers == 1 {
-            let (chunks, refused) = execute(&next)?;
+            let (chunks, refused, prof) = execute(&next)?;
+            total_prof.merge(&prof);
             let mut rows = Vec::new();
             for (_lo, hits) in chunks {
                 rows.extend(hits);
@@ -3673,9 +3696,10 @@ mod structural {
                 let mut all_chunks = Vec::new();
                 let mut refused = 0;
                 for job in jobs {
-                    let (chunks, count) = job.join().map_err(|_| "worker panic")??;
+                    let (chunks, count, prof) = job.join().map_err(|_| "worker panic")??;
                     all_chunks.extend(chunks);
                     refused += count;
+                    total_prof.merge(&prof);
                 }
                 all_chunks.sort_by_key(|(lo, _)| *lo);
                 let mut rows = Vec::new();
@@ -3685,6 +3709,89 @@ mod structural {
                 Ok((rows, refused))
             })?
         };
+        if profile_ryoql {
+            let sp = program.profile();
+            eprintln!(
+                "[RYOQL EXPLAIN] rules={} clauses={} screened={} unscreened={} token_roots={} keyed_sibs={} unkeyed_sibs={} descendants={} ancestors={} cfg={} max_anchor_fanout={}",
+                sp.rules.0,
+                sp.clauses.0,
+                sp.screened_clauses.0,
+                sp.unscreened_clauses.0,
+                sp.token_root_clauses.0,
+                sp.keyed_sibling_edges.0,
+                sp.unkeyed_sibling_edges.0,
+                sp.descendant_edges.0,
+                sp.ancestor_edges.0,
+                sp.cfg_needing_clauses.0,
+                sp.max_anchor_fanout.0
+            );
+            let names = |idxs: &[usize]| -> Vec<&str> {
+                idxs.iter().map(|&i| owners[i].as_str()).collect()
+            };
+            eprintln!(
+                "[RYOQL EXPLAIN] unscreened_rules({}): {:?}",
+                sp.unscreened_rules.len(),
+                names(&sp.unscreened_rules)
+            );
+            eprintln!(
+                "[RYOQL EXPLAIN] token_root_rules({}): {:?}",
+                sp.token_root_rules.len(),
+                names(&sp.token_root_rules)
+            );
+            eprintln!(
+                "[RYOQL EXPLAIN] unkeyed_sib_rules({}): {:?}",
+                sp.unkeyed_sibling_rules.len(),
+                names(&sp.unkeyed_sibling_rules)
+            );
+            eprintln!(
+                "[RYOQL EXPLAIN] descendant_rules({}): {:?}",
+                sp.descendant_rules.len(),
+                names(&sp.descendant_rules)
+            );
+            eprintln!(
+                "[RYOQL EXPLAIN] cfg_rules({}): {:?}",
+                sp.cfg_rules.len(),
+                names(&sp.cfg_rules)
+            );
+            eprintln!(
+                "[RYOQL EXEC] files_seen={} screened_out={} parsed={} nodes={} dispatches={} hits={} emitted={}",
+                total_prof.files_seen.0,
+                total_prof.files_screened_out.0,
+                total_prof.files_parsed.0,
+                total_prof.nodes_visited.0,
+                total_prof.anchor_dispatches.0,
+                total_prof.structural_hits.0,
+                total_prof.emitted_hits.0
+            );
+            let mut ranked: Vec<(usize, usize, usize, usize)> = (0..owners.len())
+                .map(|i| {
+                    (
+                        i,
+                        total_prof.per_rule_dispatches[i].0,
+                        total_prof.per_rule_hits[i].0,
+                        total_prof.per_rule_emitted[i].0,
+                    )
+                })
+                .collect();
+            ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
+            eprintln!("[RYOQL TOP RULES BY DISPATCHES]");
+            for (i, d, h, e) in ranked.into_iter().take(20) {
+                let rp = sp.rule_profiles[i];
+                eprintln!(
+                    "  {:52} dispatches={:8} hits={:7} emitted={:5} clauses={:2} unkeyed_sib={} desc={} anc={} sem={} cfg={}",
+                    owners[i],
+                    d,
+                    h,
+                    e,
+                    rp.clauses.0,
+                    rp.unkeyed_sibling_edges.0,
+                    rp.descendant_edges.0,
+                    rp.ancestor_edges.0,
+                    rp.semantic_conditions.0,
+                    rp.flow_conditions.0
+                );
+            }
+        }
         Ok(NativeBatch {
             workers,
             files: paths.len(),

@@ -438,8 +438,15 @@ fn keyed_after_inference_and_sibling_cartesian_rails_enforce_at_compile_time()
         lower("match n: item { after item, after box }; emit n;"),
         Err(PatternFault::Element)
     ));
-    // Single-witness `last after` + `first before` on the same owner is linear (at most 1 row), so allowed.
+    // Single-witness `last after` + `first before` with at most 1 row each is linear, so allowed.
     let _linear_bounded = lower("match n: item { last after item, first before box }; emit n;")?;
+    // Bounded `first after` + `first before` with inner multi-row captures can still form M x N Cartesian rows -> rejected.
+    assert!(matches!(
+        lower(
+            "match item { first after item { has a: leaf }, first before item { has b: leaf } } where a.start < b.start; emit a;"
+        ),
+        Err(PatternFault::Element)
+    ));
     assert!(matches!(
         lower("match n: item { ancestor box { after item } }; emit n;"),
         Err(PatternFault::Element)
@@ -506,5 +513,13 @@ fn qualified_name_and_where_or_enforce_rails() -> Result<(), PatternFault> {
         ),
         Err(PatternFault::Element)
     ));
+
+    // Required `explain` contract reports exact static RyoQL construct counts.
+    let profile = planner.explain(&disj);
+    assert_eq!(profile.clauses, 1_usize.into());
+    assert_eq!(profile.or_groups, 1_usize.into());
+    assert_eq!(profile.semantic_conditions, 1_usize.into());
+    assert_eq!(profile.unkeyed_sibling_edges, 0_usize.into());
+    assert_eq!(profile.token_root_clauses, 0_usize.into());
     Ok(())
 }

@@ -1,9 +1,9 @@
 //! Compile-time value domains and pure schema conversions for structural planning.
 use super::constants as words;
 use super::types::{
-    CaptureMode, Comparison, EdgeKey, EmissionPolicy, MatchCondition, MatchElement, MatchProperty,
-    MatchValue, Navigation, OrBranches, PatternFault, PolicyRequest, PolicyScope, Seal,
-    StructuralEdge, StructuralMatch,
+    CaptureMode, Comparison, EdgeKey, EmissionPolicy, MatchCondition, MatchElement, MatchPlan,
+    MatchProperty, MatchValue, Navigation, OrBranches, PatternFault, PlanProfile, PolicyRequest,
+    PolicyScope, Seal, StructuralEdge, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::{KindVocabulary, SuppressionKind, SyntaxProperty};
 use ryo_ryoql::pattern::types::{PathQuery, WrittenSuppression};
@@ -178,12 +178,25 @@ impl From<MatchProperty> for KeyIndexability {
     }
 }
 
+/// Upper bound on rows emitted by a lowered structural subtree for one matched owner element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowCardinality {
+    /// Produces at most one binding row per matched element.
+    AtMostOne,
+    /// May produce multiple binding rows per matched element.
+    Unbounded,
+}
+
 /// Count descendant and range-sibling scans bottom up after all definitions have been expanded.
 pub(super) struct DescendantScans {
     /// Total descendant scans inside this subtree.
     descendants: Count,
     /// Total `After` / `Before` range-sibling scans inside this subtree.
     range_siblings: Count,
+    /// Whether matching this shape can emit multiple capture rows for a single matched element.
+    cardinality: RowCardinality,
+    /// Whether this shape or any non-`Absent` descendant binds a capture slot.
+    has_capture: usize,
 }
 
 impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
@@ -193,7 +206,9 @@ impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
     ) -> Result<Self, Self::Error> {
         let mut descendants = 0_usize;
         let mut range_siblings = 0_usize;
-        let mut direct_range_siblings = 0_usize;
+        let mut direct_multi_row_siblings = 0_usize;
+        let mut cardinality = RowCardinality::AtMostOne;
+        let mut has_capture = usize::from(shape.capture != CaptureMode::Local);
         for edge in &shape.edges {
             let child = Self::try_from((&edge.target, vocabulary))?;
             let nested = usize::from(child.descendants);
@@ -212,16 +227,28 @@ impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
                     }
                 }
             }
+            let edge_unbounded = edge.seal != Seal::Absent
+                && (child.cardinality == RowCardinality::Unbounded
+                    || (matches!(edge.seal, Seal::Exists | Seal::MoreThan(_))
+                        && child.has_capture > 0));
             let is_range_sib = matches!(edge.navigation, Navigation::After | Navigation::Before);
             // Compile-time perf rail: forbid nested range-sibling scans, sibling x descendant scans,
-            // and paired multi-row (Cartesian) range-sibling scans on the same owner.
+            // and paired potentially multi-row (Cartesian) range-sibling scans on the same owner.
             if is_range_sib && (nested_sibs > 0 || nested > 0) {
                 return Err(PatternFault::Element);
             }
-            if is_range_sib && matches!(edge.seal, Seal::Exists | Seal::MoreThan(_)) {
-                direct_range_siblings += 1;
-                if direct_range_siblings > 1 {
+            if is_range_sib
+                && (matches!(edge.seal, Seal::Exists | Seal::MoreThan(_)) || edge_unbounded)
+            {
+                direct_multi_row_siblings += 1;
+                if direct_multi_row_siblings > 1 {
                     return Err(PatternFault::Element);
+                }
+            }
+            if edge.seal != Seal::Absent {
+                has_capture += child.has_capture;
+                if edge_unbounded {
+                    cardinality = RowCardinality::Unbounded;
                 }
             }
             descendants += nested + usize::from(edge.navigation == Navigation::Descendant);
@@ -230,6 +257,8 @@ impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
         Ok(Self {
             descendants: descendants.into(),
             range_siblings: range_siblings.into(),
+            cardinality,
+            has_capture,
         })
     }
 }
@@ -567,5 +596,188 @@ impl TryFrom<(&WrittenSuppression, PolicyScope)> for BoundSuppression {
                 owner,
             }),
         }))
+    }
+}
+
+/// Structural edge/test counts rolled up from one `StructuralMatch` tree.
+struct ShapeProfile(PlanProfile);
+
+impl From<&StructuralMatch> for ShapeProfile {
+    fn from(root: &StructuralMatch) -> Self {
+        let mut out = PlanProfile::default();
+        let mut shapes = vec![root];
+        while let Some(shape) = shapes.pop() {
+            for test in &shape.tests {
+                if matches!(
+                    test,
+                    StructuralTest::Matches(_)
+                        | StructuralTest::Excludes(_)
+                        | StructuralTest::Capture(_)
+                ) {
+                    out.regex_predicates.0 += 1;
+                }
+            }
+            for edge in &shape.edges {
+                match edge.navigation {
+                    Navigation::Descendant => out.descendant_edges.0 += 1,
+                    Navigation::Ancestor | Navigation::Nearest => out.ancestor_edges.0 += 1,
+                    Navigation::After | Navigation::Before => {
+                        if edge.key == EdgeKey::Unkeyed {
+                            out.unkeyed_sibling_edges.0 += 1;
+                        } else {
+                            out.keyed_sibling_edges.0 += 1;
+                        }
+                    }
+                    Navigation::Prev
+                    | Navigation::Prior
+                    | Navigation::Next
+                    | Navigation::Leading => out.token_edges.0 += 1,
+                    Navigation::Field(_) | Navigation::Child | Navigation::Parent => {
+                        if edge.target.element != MatchElement::Node {
+                            out.token_edges.0 += 1;
+                        }
+                    }
+                }
+                shapes.push(&edge.target);
+            }
+        }
+        Self(out)
+    }
+}
+
+/// Condition-level semantic/flow/window/regex flags for one `MatchCondition`.
+struct ConditionProfile {
+    /// Whether the condition reads semantic, binding, scope, or qualified facts.
+    semantic: usize,
+    /// Whether the condition reads control-flow facts or path reachability.
+    flow: usize,
+    /// Whether the condition reads a window aggregate.
+    window: usize,
+    /// Whether the condition compares via regex.
+    regex: usize,
+}
+
+impl From<&MatchCondition> for ConditionProfile {
+    fn from(cond: &MatchCondition) -> Self {
+        let regex = usize::from(matches!(
+            cond.comparison,
+            Comparison::Matches | Comparison::Excludes
+        ));
+        let mut stack = vec![&cond.left, &cond.right];
+        let mut semantic = 0_usize;
+        let mut flow = 0_usize;
+        let mut window = 0_usize;
+        while let Some(val) = stack.pop() {
+            match val {
+                MatchValue::Path(_) => flow = 1,
+                MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::SameSet(..) => {
+                    window = 1;
+                }
+                MatchValue::Read(_, MatchProperty::Fact(prop)) => match prop {
+                    SyntaxProperty::FlowPath
+                    | SyntaxProperty::FlowReachable
+                    | SyntaxProperty::FlowImplicitReturn => flow = 1,
+                    SyntaxProperty::QualifiedName
+                    | SyntaxProperty::BindingId
+                    | SyntaxProperty::BindingKind
+                    | SyntaxProperty::BindingState
+                    | SyntaxProperty::BindingAccess
+                    | SyntaxProperty::BindingReads
+                    | SyntaxProperty::BindingValueReads
+                    | SyntaxProperty::BindingDepth
+                    | SyntaxProperty::BindingWrites
+                    | SyntaxProperty::BindingDeclaration
+                    | SyntaxProperty::BindingTarget
+                    | SyntaxProperty::ScopeId => semantic = 1,
+                    SyntaxProperty::StaticName
+                    | SyntaxProperty::ExpressionPure
+                    | SyntaxProperty::ExpressionKey
+                    | SyntaxProperty::StringDecoded
+                    | SyntaxProperty::StringRaw
+                    | SyntaxProperty::StringEscaped
+                    | SyntaxProperty::NumericValue
+                    | SyntaxProperty::NumericFloat
+                    | SyntaxProperty::NumericRadix
+                    | SyntaxProperty::NumericDigits
+                    | SyntaxProperty::NumericSuffix
+                    | SyntaxProperty::NumericWidth
+                    | SyntaxProperty::NumericExact
+                    | SyntaxProperty::NumericOrder
+                    | SyntaxProperty::NumericIntegerGroup
+                    | SyntaxProperty::NumericFractionGroup
+                    | SyntaxProperty::NumericIntegerLength
+                    | SyntaxProperty::NumericFractionLength
+                    | SyntaxProperty::RangeStart
+                    | SyntaxProperty::RangeEnd
+                    | SyntaxProperty::DecorationTarget
+                    | SyntaxProperty::DecorationArguments
+                    | SyntaxProperty::DecorationItem
+                    | SyntaxProperty::PatternStatus
+                    | SyntaxProperty::PatternFlags
+                    | SyntaxProperty::PatternCharacter
+                    | SyntaxProperty::PatternClass
+                    | SyntaxProperty::PatternReference
+                    | SyntaxProperty::PatternSequence
+                    | SyntaxProperty::PatternIssue => {}
+                },
+                MatchValue::Add(lhs, rhs) | MatchValue::Subtract(lhs, rhs) => {
+                    stack.push(lhs);
+                    stack.push(rhs);
+                }
+                MatchValue::BitLength(src, base) => {
+                    stack.push(src);
+                    stack.push(base);
+                }
+                MatchValue::StripPrefix(src, _) | MatchValue::StripSuffix(src, _) => {
+                    stack.push(src);
+                }
+                MatchValue::Read(_, _)
+                | MatchValue::Bytes(_)
+                | MatchValue::ByteSet(_)
+                | MatchValue::Number(_)
+                | MatchValue::Between(_, _) => {}
+            }
+        }
+        Self {
+            semantic,
+            flow,
+            window,
+            regex,
+        }
+    }
+}
+
+impl From<&MatchPlan> for PlanProfile {
+    fn from(plan: &MatchPlan) -> Self {
+        let mut out = Self::default();
+        for clause in std::iter::once(&plan.first).chain(&plan.alternatives) {
+            out.clauses.0 += 1;
+            if clause.root.element != MatchElement::Node {
+                out.token_root_clauses.0 += 1;
+            }
+            out.or_groups.0 += clause.or_groups.len();
+            let ShapeProfile(shape) = ShapeProfile::from(&clause.root);
+            out.descendant_edges.0 += shape.descendant_edges.0;
+            out.ancestor_edges.0 += shape.ancestor_edges.0;
+            out.unkeyed_sibling_edges.0 += shape.unkeyed_sibling_edges.0;
+            out.keyed_sibling_edges.0 += shape.keyed_sibling_edges.0;
+            out.token_edges.0 += shape.token_edges.0;
+            out.regex_predicates.0 += shape.regex_predicates.0;
+
+            let all_conds = clause.conditions.iter().chain(
+                clause
+                    .or_groups
+                    .iter()
+                    .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
+            );
+            for cond in all_conds {
+                let cp = ConditionProfile::from(cond);
+                out.semantic_conditions.0 += cp.semantic;
+                out.flow_conditions.0 += cp.flow;
+                out.window_conditions.0 += cp.window;
+                out.regex_predicates.0 += cp.regex;
+            }
+        }
+        out
     }
 }

@@ -5,8 +5,8 @@ use super::concepts::evaluator::interface::EvaluatorServicePort;
 use super::concepts::matcher::interface::{MatcherScratch, MatcherServicePort, NodeContext};
 use super::interface::{DirectCompileServicePort, DirectExecuteServicePort};
 use super::schema::{
-    ClauseId, DirectCompileError, DirectHit, DirectProgram, DirectoryGate, HitFactors,
-    LiteralScreen, MaxByteOffset, RegexScreen, StructuralHit,
+    ClauseId, DirectCompileError, DirectHit, DirectProgram, DirectoryGate, ExecutionProfile,
+    HitFactors, LiteralScreen, MaxByteOffset, RegexScreen, StructuralHit,
 };
 use crate::direct_walk;
 use crate::direct_walk::concepts::walk_visitor::interface::{
@@ -28,6 +28,84 @@ use ryo_language::{
     ByteSpan, Count, Flag, GrammarClosure, NameText, SyntaxAcceptance, TokenDemand,
 };
 use ryo_plan::pattern_plan::types::MatchPlan;
+
+/// Static zero-overhead execution-counter sink (monomorphized so unprofiled `execute` emits zero instructions).
+trait ProfileSink {
+    /// Record one file entering execution.
+    fn on_file_seen(&mut self);
+    /// Record one file rejected before parsing.
+    fn on_file_screened_out(&mut self);
+    /// Record one file parsed and walked.
+    fn on_file_parsed(&mut self);
+    /// Record one AST node visited.
+    fn on_node(&mut self);
+    /// Record one anchor dispatch reaching structural matching.
+    fn on_dispatch(&mut self, rule: usize);
+    /// Record structural hits produced for `rule`.
+    fn on_structural_hits(&mut self, rule: usize, count: usize);
+    /// Record emitted findings produced for `rule`.
+    fn on_emitted(&mut self, rule: usize);
+}
+
+/// Zero-sized no-op profile sink for canonical production execution.
+struct NullProfile;
+
+impl ProfileSink for NullProfile {
+    #[inline]
+    fn on_file_seen(&mut self) {}
+    #[inline]
+    fn on_file_screened_out(&mut self) {}
+    #[inline]
+    fn on_file_parsed(&mut self) {}
+    #[inline]
+    fn on_node(&mut self) {}
+    #[inline]
+    fn on_dispatch(&mut self, _rule: usize) {}
+    #[inline]
+    fn on_structural_hits(&mut self, _rule: usize, _count: usize) {}
+    #[inline]
+    fn on_emitted(&mut self, _rule: usize) {}
+}
+
+impl ProfileSink for ExecutionProfile {
+    #[inline]
+    fn on_file_seen(&mut self) {
+        self.files_seen.0 += 1;
+    }
+    #[inline]
+    fn on_file_screened_out(&mut self) {
+        self.files_screened_out.0 += 1;
+    }
+    #[inline]
+    fn on_file_parsed(&mut self) {
+        self.files_parsed.0 += 1;
+    }
+    #[inline]
+    fn on_node(&mut self) {
+        self.nodes_visited.0 += 1;
+    }
+    #[inline]
+    fn on_dispatch(&mut self, rule: usize) {
+        self.anchor_dispatches.0 += 1;
+        if let Some(slot) = self.per_rule_dispatches.get_mut(rule) {
+            slot.0 += 1;
+        }
+    }
+    #[inline]
+    fn on_structural_hits(&mut self, rule: usize, count: usize) {
+        self.structural_hits.0 += count;
+        if let Some(slot) = self.per_rule_hits.get_mut(rule) {
+            slot.0 += count;
+        }
+    }
+    #[inline]
+    fn on_emitted(&mut self, rule: usize) {
+        self.emitted_hits.0 += 1;
+        if let Some(slot) = self.per_rule_emitted.get_mut(rule) {
+            slot.0 += 1;
+        }
+    }
+}
 
 /// Public facade forwarding `DirectCompileServicePort` to the internal compiler concept.
 pub(super) struct DirectCompileFacade<C> {
@@ -135,7 +213,29 @@ where
     ) -> Result<Vec<DirectHit>, WalkError> {
         let start = self.instruments.enter(PointName::from(module_path!()));
         let mut ignored = Vec::new();
-        let result = self.execute_file(program, file, source, &mut ignored, Flag::Lowered);
+        let mut null_profile = NullProfile;
+        let result = self.execute_file(
+            program,
+            file,
+            source,
+            &mut ignored,
+            Flag::Lowered,
+            &mut null_profile,
+        );
+        self.instruments.leave(start, &[]);
+        result
+    }
+
+    fn execute_profiled(
+        &mut self,
+        program: &DirectProgram,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        profile: &mut ExecutionProfile,
+    ) -> Result<Vec<DirectHit>, WalkError> {
+        let start = self.instruments.enter(PointName::from(module_path!()));
+        let mut ignored = Vec::new();
+        let result = self.execute_file(program, file, source, &mut ignored, Flag::Lowered, profile);
         self.instruments.leave(start, &[]);
         result
     }
@@ -148,7 +248,15 @@ where
         diagnostics: &mut Vec<ByteSpan>,
     ) -> Result<Vec<DirectHit>, WalkError> {
         let start = self.instruments.enter(PointName::from(module_path!()));
-        let result = self.execute_file(program, file, source, diagnostics, Flag::Raised);
+        let mut null_profile = NullProfile;
+        let result = self.execute_file(
+            program,
+            file,
+            source,
+            diagnostics,
+            Flag::Raised,
+            &mut null_profile,
+        );
         self.instruments.leave(start, &[]);
         result
     }
@@ -163,19 +271,26 @@ where
     I: Instruments,
 {
     /// Screen by path + required literals before parsing, then walk once and evaluate surviving hits.
-    fn execute_file(
+    fn execute_file<S>(
         &mut self,
         program: &DirectProgram,
         file: NameText<'_>,
         source: ByteSlice<'_>,
         diagnostics: &mut Vec<ByteSpan>,
         diagnose: Flag,
-    ) -> Result<Vec<DirectHit>, WalkError> {
+        profile: &mut S,
+    ) -> Result<Vec<DirectHit>, WalkError>
+    where
+        S: ProfileSink,
+    {
+        profile.on_file_seen();
         let bytes = <&[u8]>::from(source);
         let admitted = screen_clauses(program, &self.evaluator, file, bytes);
         if !admitted.contains(&Flag::Raised) && diagnose == Flag::Lowered {
+            profile.on_file_screened_out();
             return Ok(Vec::new());
         }
+        profile.on_file_parsed();
         let token_demand = if program
             .clauses
             .iter()
@@ -226,6 +341,7 @@ where
                 diagnostics,
                 diagnose,
                 eval_status: &mut eval_status,
+                profile,
             };
             let mut walker =
                 direct_walk::concepts::file_walker::factory::new(visitor, self.instruments.clone());
@@ -363,7 +479,7 @@ where
 }
 
 /// Per-file `WalkVisitorServicePort` bridge driving stateless direct-pull matching inside `direct_walk`.
-struct DirectWalkVisitor<'a, Pol, M, E> {
+struct DirectWalkVisitor<'a, Pol, M, E, S> {
     /// Compiled pack program.
     program: &'a DirectProgram,
     /// Per-clause admission flags after path + literal pre-screen.
@@ -394,18 +510,21 @@ struct DirectWalkVisitor<'a, Pol, M, E> {
     diagnose: Flag,
     /// Evaluation failure propagated cleanly back to the caller.
     eval_status: &'a mut Result<(), WalkError>,
+    /// Zero-overhead monomorphized execution-counter sink.
+    profile: &'a mut S,
 }
 
 /// Active per-tree session borrowing the native `SyntaxTreeServicePort` for one file.
-struct DirectTreeSession<'s, 'a, Pol, M, E, T>
+struct DirectTreeSession<'s, 'a, Pol, M, E, S, T>
 where
     Pol: PolicyServicePort,
     M: MatcherServicePort,
     E: EvaluatorServicePort,
+    S: ProfileSink,
     T: SyntaxTreeServicePort,
 {
     /// Owning per-file visitor state.
-    visitor: &'s mut DirectWalkVisitor<'a, Pol, M, E>,
+    visitor: &'s mut DirectWalkVisitor<'a, Pol, M, E, S>,
     /// Live read-only native syntax tree.
     tree: &'s T,
     /// Whether any admitted token-root clause has at least one token kind present in `tree`.
@@ -484,15 +603,16 @@ where
     (check_tokens, selection)
 }
 
-impl<'s, 'a, Pol, M, E, T> From<(&'s mut DirectWalkVisitor<'a, Pol, M, E>, &'s T)>
-    for DirectTreeSession<'s, 'a, Pol, M, E, T>
+impl<'s, 'a, Pol, M, E, S, T> From<(&'s mut DirectWalkVisitor<'a, Pol, M, E, S>, &'s T)>
+    for DirectTreeSession<'s, 'a, Pol, M, E, S, T>
 where
     Pol: PolicyServicePort,
     M: MatcherServicePort,
     E: EvaluatorServicePort,
+    S: ProfileSink,
     T: SyntaxTreeServicePort,
 {
-    fn from((visitor, tree): (&'s mut DirectWalkVisitor<'a, Pol, M, E>, &'s T)) -> Self {
+    fn from((visitor, tree): (&'s mut DirectWalkVisitor<'a, Pol, M, E, S>, &'s T)) -> Self {
         let (check_tokens, token_root_selection) = active_token_root_selection(
             visitor.program,
             visitor.admitted,
@@ -580,11 +700,12 @@ where
     }
 }
 
-impl<'a, Pol, M, E> WalkVisitorServicePort for DirectWalkVisitor<'a, Pol, M, E>
+impl<'a, Pol, M, E, S> WalkVisitorServicePort for DirectWalkVisitor<'a, Pol, M, E, S>
 where
     Pol: PolicyServicePort,
     M: MatcherServicePort,
     E: EvaluatorServicePort,
+    S: ProfileSink,
 {
     fn enter_directory(&mut self, _directory: NameText<'_>) -> Result<WalkAction, WalkError> {
         Ok(WalkAction::Descend)
@@ -599,16 +720,17 @@ where
     }
 
     type Session<'s, T: SyntaxTreeServicePort + 's>
-        = DirectTreeSession<'s, 'a, Pol, M, E, T>
+        = DirectTreeSession<'s, 'a, Pol, M, E, S, T>
     where
         Self: 's;
 }
 
-impl<Pol, M, E, T> Drop for DirectTreeSession<'_, '_, Pol, M, E, T>
+impl<Pol, M, E, S, T> Drop for DirectTreeSession<'_, '_, Pol, M, E, S, T>
 where
     Pol: PolicyServicePort,
     M: MatcherServicePort,
     E: EvaluatorServicePort,
+    S: ProfileSink,
     T: SyntaxTreeServicePort,
 {
     fn drop(&mut self) {
@@ -627,17 +749,23 @@ where
             self.visitor.source,
             hits,
         ) {
-            Ok(published) => *self.visitor.results = published,
+            Ok(published) => {
+                for hit in &published {
+                    self.visitor.profile.on_emitted(hit.rule);
+                }
+                *self.visitor.results = published;
+            }
             Err(err) => *self.visitor.eval_status = Err(err),
         }
     }
 }
 
-impl<Pol, M, E, T> NodeVisitorServicePort<T::Node> for DirectTreeSession<'_, '_, Pol, M, E, T>
+impl<Pol, M, E, S, T> NodeVisitorServicePort<T::Node> for DirectTreeSession<'_, '_, Pol, M, E, S, T>
 where
     Pol: PolicyServicePort,
     M: MatcherServicePort,
     E: EvaluatorServicePort,
+    S: ProfileSink,
     T: SyntaxTreeServicePort,
 {
     fn visit(
@@ -645,6 +773,7 @@ where
         step: VisitStep<'_, T::Node>,
         _children_out: &mut Vec<T::Node>,
     ) -> Result<WalkAction, WalkError> {
+        self.visitor.profile.on_node();
         let program = self.visitor.program;
         let kind_idx = usize::from(u16::from(step.facts.kind));
         let kind_clauses = match self.active_kind_ranges.get(kind_idx) {
@@ -710,6 +839,7 @@ where
                     &mut ctx,
                     &mut self.scratch_matched,
                     &mut self.hits,
+                    self.visitor.profile,
                 )?;
             }
             if check_tokens {
@@ -719,18 +849,23 @@ where
                     self.token_root_selection,
                     &mut self.scratch_tokens,
                 );
-                let owner = AncestorFrame {
-                    node: step.node,
-                    facts: step.facts,
-                };
                 let tok = TokenVisit {
                     program,
                     admitted: self.visitor.admitted,
                     matcher: self.visitor.matcher,
-                    owner,
+                    owner: AncestorFrame {
+                        node: step.node,
+                        facts: step.facts,
+                    },
                     tokens: &self.scratch_tokens,
                 };
-                match_node_tokens(&tok, &mut ctx, &mut self.scratch_matched, &mut self.hits)?;
+                match_node_tokens(
+                    &tok,
+                    &mut ctx,
+                    &mut self.scratch_matched,
+                    &mut self.hits,
+                    self.visitor.profile,
+                )?;
             }
         }
 
@@ -766,15 +901,17 @@ struct NodeClauseVisit<'a, M, Node> {
 }
 
 /// Evaluate all active node-root clauses for one visited production, applying O(1) root pre-guards.
-fn match_node_clauses<M, T>(
+fn match_node_clauses<M, T, S>(
     visit: &NodeClauseVisit<'_, M, T::Node>,
     ctx: &mut NodeContext<'_, T>,
     scratch_matched: &mut Vec<HitFactors<T::Node>>,
     hits: &mut Vec<StructuralHit<T::Node>>,
+    profile: &mut S,
 ) -> Result<(), WalkError>
 where
     M: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    S: ProfileSink,
 {
     for &clause_id in visit.kind_clauses.iter().chain(visit.any_clauses.iter()) {
         let clause = visit
@@ -792,10 +929,15 @@ where
         {
             continue;
         }
+        profile.on_dispatch(clause.rule);
         scratch_matched.clear();
         visit
             .matcher
             .match_root(ctx, visit.node, visit.facts, clause, scratch_matched)?;
+        let produced = scratch_matched.len();
+        if produced > 0 {
+            profile.on_structural_hits(clause.rule, produced);
+        }
         hits.extend(scratch_matched.drain(..).map(|factors| StructuralHit {
             clause: clause_id,
             factors,
@@ -877,15 +1019,17 @@ struct TokenVisit<'a, M, Node> {
 }
 
 /// Evaluate admitted token-root clauses over the filtered direct tokens of one visited node.
-fn match_node_tokens<M, T>(
+fn match_node_tokens<M, T, S>(
     visit: &TokenVisit<'_, M, T::Node>,
     ctx: &mut NodeContext<'_, T>,
     scratch_matched: &mut Vec<HitFactors<T::Node>>,
     hits: &mut Vec<StructuralHit<T::Node>>,
+    profile: &mut S,
 ) -> Result<(), WalkError>
 where
     M: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    S: ProfileSink,
 {
     for (tok_pos, &token) in visit.tokens.iter().enumerate() {
         let tok_idx = usize::from(u16::from(token.kind));
@@ -906,6 +1050,7 @@ where
                 .clauses
                 .get(clause_id.0)
                 .ok_or(WalkError::Library)?;
+            profile.on_dispatch(clause.rule);
             scratch_matched.clear();
             visit.matcher.match_token_root(
                 ctx,
@@ -915,6 +1060,10 @@ where
                 clause,
                 scratch_matched,
             )?;
+            let produced = scratch_matched.len();
+            if produced > 0 {
+                profile.on_structural_hits(clause.rule, produced);
+            }
             for factors in scratch_matched.drain(..) {
                 hits.push(StructuralHit {
                     clause: clause_id,

@@ -1,0 +1,89 @@
+description = "The direct_match contract must expose `ProgramProfile` and `execute_profiled` with `ExecutionProfile`, and forbid dynamic dispatch (`dyn`) inside `direct_match`."
+why = "Profiling RyoQL execution is mandatory at the engine interface boundary, and keeping `direct_match` 100% static-dispatch (zero `dyn`) guarantees tiny single-concept modules inline completely under LTO."
+
+query = '''
+let files = select path as file from "filesystem.file";
+let iface = select file from files where glob_any(file, "**/direct_match/interface.rs");
+let schema = select file from files where glob_any(file, "**/direct_match/schema.rs");
+let exec_trait = select file from "defines" where kind = "trait" and name = "DirectExecuteServicePort";
+let profiled_fn = select file from "syntax-tree" where kind = "ident" and text = "execute_profiled";
+let exec_prof = select file from "syntax-tree" where kind = "ident" and text = "ExecutionProfile";
+let iface_a = select l.file as file from iface as l join exec_trait as r on l.file = r.file;
+let iface_b = select l.file as file from iface_a as l join profiled_fn as r on l.file = r.file;
+let iface_ok = select l.file as file from iface_b as l join exec_prof as r on l.file = r.file;
+let bad_iface = antijoin(left=iface, right=iface_ok, left-on=["file"], right-on=["file"]);
+let prog_prof = select file from "defines" where kind = "struct" and name = "ProgramProfile";
+let exec_prof_def = select file from "defines" where kind = "struct" and name = "ExecutionProfile";
+let schema_a = select l.file as file from schema as l join prog_prof as r on l.file = r.file;
+let schema_ok = select l.file as file from schema_a as l join exec_prof_def as r on l.file = r.file;
+let bad_schema = antijoin(left=schema, right=schema_ok, left-on=["file"], right-on=["file"]);
+let dyn_uses = select file from "syntax-tree" where kind = "dyn-kw" and glob_any(file, "**/direct_match/**/*.rs");
+let contract_errs = union(left=bad_iface, right=bad_schema);
+let all_errs = union(left=contract_errs, right=dyn_uses);
+emit all_errs subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "direct_match must expose ProgramProfile + execute_profiled(ExecutionProfile) and contain zero `dyn` trait objects"
+help = "Keep `ProgramProfile` and `ExecutionProfile` on `direct_match::schema`, expose `execute_profiled` on `DirectExecuteServicePort`, and compose concepts statically without `dyn`."
+
+[given]
+include = ["src/**"]
+
+[[scenarios]]
+id = "valid-profiling-contract"
+scenario = "Valid direct_match interface and schema with zero `dyn`."
+given.files."src/direct_match/interface.rs" = '''
+pub trait DirectExecuteServicePort {
+    fn execute_profiled(&mut self, profile: &mut ExecutionProfile);
+}
+'''
+given.files."src/direct_match/schema.rs" = '''
+pub struct ProgramProfile;
+pub struct ExecutionProfile;
+'''
+
+[[scenarios]]
+id = "missing-execute-profiled"
+scenario = "Omitting `execute_profiled` from DirectExecuteServicePort fails the contract."
+given.files."src/direct_match/interface.rs" = '''
+pub trait DirectExecuteServicePort {
+    fn execute(&mut self);
+}
+'''
+given.files."src/direct_match/schema.rs" = '''
+pub struct ProgramProfile;
+pub struct ExecutionProfile;
+'''
+then.findings = [{ path = "src/direct_match/interface.rs" }]
+
+[[scenarios]]
+id = "missing-program-profile"
+scenario = "Omitting `ProgramProfile` from direct_match/schema.rs fails the contract."
+given.files."src/direct_match/interface.rs" = '''
+pub trait DirectExecuteServicePort {
+    fn execute_profiled(&mut self, profile: &mut ExecutionProfile);
+}
+'''
+given.files."src/direct_match/schema.rs" = '''
+pub struct ExecutionProfile;
+'''
+then.findings = [{ path = "src/direct_match/schema.rs" }]
+
+[[scenarios]]
+id = "dyn-dispatch-forbidden"
+scenario = "Using `dyn` inside direct_match fails the static-dispatch contract."
+given.files."src/direct_match/interface.rs" = '''
+pub trait DirectExecuteServicePort {
+    fn execute_profiled(&mut self, profile: &mut ExecutionProfile);
+}
+'''
+given.files."src/direct_match/schema.rs" = '''
+pub struct ProgramProfile;
+pub struct ExecutionProfile;
+'''
+given.files."src/direct_match/service.rs" = '''
+pub fn bad(_x: &dyn DirectExecuteServicePort) {}
+'''
+then.findings = [{ path = "src/direct_match/service.rs" }]

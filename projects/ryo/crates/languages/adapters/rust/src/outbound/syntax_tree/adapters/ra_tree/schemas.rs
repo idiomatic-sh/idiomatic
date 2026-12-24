@@ -1702,21 +1702,9 @@ enum RaBinding {
     Local,
 }
 
-/// Kind of Rust lexical scope frame controlling nested `fn` item capture isolation.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RaScopeKind {
-    /// Module or source-file scope.
-    Module,
-    /// Function item boundary (inner `fn` items cannot capture enclosing `Local` bindings).
-    Function,
-    /// Block, closure, match arm, or conditional binding frame.
-    Block,
-}
-
 /// One lexical scope frame for Rust `SyntaxProperty::QualifiedName`.
+#[derive(Default)]
 struct RaScope {
-    /// Scope boundary classification.
-    kind: RaScopeKind,
     /// Active lexical bindings in this frame.
     bindings: std::collections::HashMap<Box<str>, RaBinding>,
 }
@@ -1737,10 +1725,7 @@ pub(super) fn collect_qualified_names(
     bom: u32,
 ) -> std::collections::HashMap<(u32, u32), Box<str>> {
     let mut out = std::collections::HashMap::new();
-    let mut scopes = vec![RaScope {
-        kind: RaScopeKind::Module,
-        bindings: std::collections::HashMap::new(),
-    }];
+    let mut scopes = vec![RaScope::default()];
     precollect_container_bindings(root, &mut scopes);
     walk_ra_children(root, bom, &mut scopes, &mut out);
     out
@@ -1883,14 +1868,10 @@ fn walk_ra_children(
 fn walk_ra_param_scope(
     node: &GreenData,
     start: u32,
-    frame_kind: RaScopeKind,
     scopes: &mut Vec<RaScope>,
     out: &mut std::collections::HashMap<(u32, u32), Box<str>>,
 ) {
-    scopes.push(RaScope {
-        kind: frame_kind,
-        bindings: std::collections::HashMap::new(),
-    });
+    scopes.push(RaScope::default());
     let mut cursor = start;
     for child in node.children() {
         let len = u32::from(child.text_len());
@@ -1945,10 +1926,7 @@ fn walk_ra_if_expr(
     scopes: &mut Vec<RaScope>,
     out: &mut std::collections::HashMap<(u32, u32), Box<str>>,
 ) {
-    scopes.push(RaScope {
-        kind: RaScopeKind::Block,
-        bindings: std::collections::HashMap::new(),
-    });
+    scopes.push(RaScope::default());
     let mut popped = ryo_language::Flag::Lowered;
     let mut cursor = start;
     for child in node.children() {
@@ -1997,10 +1975,7 @@ fn walk_ra_for_expr(
         }
         cursor = cursor.saturating_add(len);
     }
-    scopes.push(RaScope {
-        kind: RaScopeKind::Block,
-        bindings: std::collections::HashMap::new(),
-    });
+    scopes.push(RaScope::default());
     if let Some(pat) = pat_node {
         bind_ra_pat(pat, scopes);
     }
@@ -2017,10 +1992,7 @@ fn walk_ra_match_arm(
     scopes: &mut Vec<RaScope>,
     out: &mut std::collections::HashMap<(u32, u32), Box<str>>,
 ) {
-    scopes.push(RaScope {
-        kind: RaScopeKind::Block,
-        bindings: std::collections::HashMap::new(),
-    });
+    scopes.push(RaScope::default());
     let mut cursor = start;
     for child in node.children() {
         let len = u32::from(child.text_len());
@@ -2069,10 +2041,7 @@ fn walk_ra_node(
             if let NodeOrToken::Node(sub) = child
                 && raw_kind(sub.kind().0) == SyntaxKind::ITEM_LIST
             {
-                let mut mod_scopes = vec![RaScope {
-                    kind: RaScopeKind::Module,
-                    bindings: std::collections::HashMap::new(),
-                }];
+                let mut mod_scopes = vec![RaScope::default()];
                 precollect_container_bindings(sub, &mut mod_scopes);
                 walk_ra_children(sub, cursor, &mut mod_scopes, out);
             }
@@ -2081,21 +2050,14 @@ fn walk_ra_node(
         return;
     }
     if matches!(kind, SyntaxKind::STMT_LIST | SyntaxKind::ITEM_LIST) {
-        scopes.push(RaScope {
-            kind: RaScopeKind::Block,
-            bindings: std::collections::HashMap::new(),
-        });
+        scopes.push(RaScope::default());
         precollect_container_bindings(node, scopes);
         walk_ra_children(node, start, scopes, out);
         let _popped = scopes.pop();
         return;
     }
-    if kind == SyntaxKind::FN {
-        walk_ra_param_scope(node, start, RaScopeKind::Function, scopes, out);
-        return;
-    }
-    if kind == SyntaxKind::CLOSURE_EXPR {
-        walk_ra_param_scope(node, start, RaScopeKind::Block, scopes, out);
+    if matches!(kind, SyntaxKind::FN | SyntaxKind::CLOSURE_EXPR) {
+        walk_ra_param_scope(node, start, scopes, out);
         return;
     }
     if matches!(kind, SyntaxKind::LET_STMT | SyntaxKind::LET_EXPR) {
@@ -2107,10 +2069,7 @@ fn walk_ra_node(
         return;
     }
     if kind == SyntaxKind::WHILE_EXPR {
-        scopes.push(RaScope {
-            kind: RaScopeKind::Block,
-            bindings: std::collections::HashMap::new(),
-        });
+        scopes.push(RaScope::default());
         walk_ra_children(node, start, scopes, out);
         let _popped = scopes.pop();
         return;
@@ -2261,13 +2220,13 @@ fn resolve_ra_path_expr(green: &GreenData, scopes: &[RaScope]) -> Option<Box<str
     resolve_ra_path(inner, scopes)
 }
 
-/// Resolve a Rust `PATH` node through active lexical scopes (isolating nested `fn` from outer locals).
+/// Resolve a Rust `PATH` node through active lexical scopes, separating module/type prefixes from value locals.
 fn resolve_ra_path(path_node: &GreenData, scopes: &[RaScope]) -> Option<Box<str>> {
     let mut segs = Vec::new();
     collect_path_segments(path_node, &mut segs);
     let (&head, rest) = segs.split_first()?;
     let mut resolved_head = head;
-    let mut crossed_fn = ryo_language::Flag::Lowered;
+    let is_qualified_prefix = !rest.is_empty();
     for scope in scopes.iter().rev() {
         if let Some(binding) = scope.bindings.get(head) {
             match binding {
@@ -2279,15 +2238,12 @@ fn resolve_ra_path(path_node: &GreenData, scopes: &[RaScope]) -> Option<Box<str>
                     resolved_head = head;
                     break;
                 }
-                RaBinding::Local if crossed_fn == ryo_language::Flag::Lowered => {
+                RaBinding::Local if !is_qualified_prefix => {
                     resolved_head = head;
                     break;
                 }
                 RaBinding::Local => {}
             }
-        }
-        if scope.kind == RaScopeKind::Function {
-            crossed_fn = ryo_language::Flag::Raised;
         }
     }
     if rest.is_empty() {

@@ -573,10 +573,25 @@ fn qualified_name_enforces_cpython_legb_hoisting_defaults_class_skip_and_relativ
         "    def inner():\n",
         "        global x\n",
         "        return x.sqrt\n",
+        "def unused_global_write():\n",
+        "    global x\n",
+        "    x = 0\n",
+        "x.sqrt(4)\n",
+        "def nonlocal_rebind():\n",
+        "    import math as m\n",
+        "    def inner():\n",
+        "        nonlocal m\n",
+        "        import cmath as m\n",
+        "        return m\n",
         "def walrus_and_del():\n",
         "    arr[eval('c')] = (len := 1)\n",
         "    del open\n",
         "    return (len, open)\n",
+        "len = 0\n",
+        "del len\n",
+        "len([])\n",
+        "[(x := i) for i in [2]]\n",
+        "x\n",
         "from . import repr\n",
         "repr([])\n",
     );
@@ -609,21 +624,32 @@ fn qualified_name_enforces_cpython_legb_hoisting_defaults_class_skip_and_relativ
     assert_eq!(
         resolved,
         vec![
-            "eval",          // hoisted local in hoisted()
-            "builtins.eval", // default arg in defaults(arg=eval) evaluated in enclosing scope
-            "eval",          // hoisted local in defaults() return
-            "eval",          // class-body y = eval sees class scope
-            "builtins.eval", // method() skips enclosing class scope per CPython LEGB
-            "math", // `global x` skips outer parameter x and resolves module `import math as x`
-            "arr",  // subscript base inside assignment target
-            "builtins.eval", // subscript index inside assignment target
-            "len",  // walrus `:=` hoisted as local
-            "open", // `del open` hoisted as local
-            "repr", // relative `from . import repr` shadows builtins.repr
+            "eval",
+            "builtins.eval",
+            "eval",
+            "eval",
+            "builtins.eval",
+            "math",
+            "math",
+            "cmath",
+            "arr",
+            "builtins.eval",
+            "len",
+            "open",
+            "builtins.len",
+            "i",
+            "x",
+            "repr",
         ]
     );
 
     // Ensure `Stmt::Expr` wrappers sharing a span with `Expr::Name` return `Absent` (no span leak).
+}
+
+#[test]
+fn qualified_name_returns_absent_for_expr_stmt_wrappers() {
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
     let mut expr_stmts = FactCollector {
         target_kind: syntax_types::kind_bits(Kind::Node(Node::Expr)).0,
         property: SyntaxProperty::QualifiedName,

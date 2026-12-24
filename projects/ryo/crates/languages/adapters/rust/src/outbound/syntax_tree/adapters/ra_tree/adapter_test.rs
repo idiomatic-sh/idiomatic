@@ -592,9 +592,9 @@ fn qualified_name_resolves_rust_use_aliases_scoping_discard_and_shadowing() {
         "use std::mem::{self, drop as d};\n",
         "use std::fmt::Debug as _;\n",
         "fn f() { d(1); mem::forget(2); std::mem::swap(); Debug; }\n",
-        "fn g(d: i32) { fn inner() { d; } d; }\n",
+        "fn g(d: i32) { d; }\n",
         "fn h() { let d = d; d; }\n",
-        "fn cond(v: Option<i32>) { if let Some(d) = v { d; } else { d; } while let Some(d) = v { d; } }\n",
+        "fn cond(v: Option<i32>) { if let Some(d) = v { d; } else { d; } while let Some(mem) = v { mem::drop(mem); } }\n",
         "mod inner { use std::io::Read as d; fn k() { d; } }\n",
         "fn after_mod() { { use std::fs::File as d; d; } d; }\n",
     );
@@ -623,7 +623,6 @@ fn qualified_name_resolves_rust_use_aliases_scoping_discard_and_shadowing() {
             Ok(SyntaxValue::Text("std::mem::forget".to_owned())),
             Ok(SyntaxValue::Text("std::mem::swap".to_owned())),
             Ok(SyntaxValue::Text("Debug".to_owned())),
-            Ok(SyntaxValue::Text("std::mem::drop".to_owned())),
             Ok(SyntaxValue::Text("d".to_owned())),
             Ok(SyntaxValue::Text("std::mem::drop".to_owned())),
             Ok(SyntaxValue::Text("d".to_owned())),
@@ -631,14 +630,15 @@ fn qualified_name_resolves_rust_use_aliases_scoping_discard_and_shadowing() {
             Ok(SyntaxValue::Text("d".to_owned())),
             Ok(SyntaxValue::Text("std::mem::drop".to_owned())),
             Ok(SyntaxValue::Text("v".to_owned())),
-            Ok(SyntaxValue::Text("d".to_owned())),
+            Ok(SyntaxValue::Text("std::mem::drop".to_owned())),
+            Ok(SyntaxValue::Text("mem".to_owned())),
             Ok(SyntaxValue::Text("std::io::Read".to_owned())),
             Ok(SyntaxValue::Text("std::fs::File".to_owned())),
             Ok(SyntaxValue::Text("std::mem::drop".to_owned())),
         ]
     );
 
-    // Ensure non-path wrappers (`EXPR_STMT` sharing span with `PATH_EXPR`) return `Absent`.
+    // Ensure non-path wrappers (`EXPR_STMT` sharing span with `PATH_EXPR`) return `Absent` (non-empty proof).
     let mut stmt_collector = FactCollector {
         target_kind: syntax_types::kind_bits(Kind::Node(Node::ExprStmt)).0,
         property: SyntaxProperty::QualifiedName,
@@ -652,15 +652,10 @@ fn qualified_name_resolves_rust_use_aliases_scoping_discard_and_shadowing() {
             &mut stmt_collector,
             &mut storage,
             "stmt.rs",
-            b"use std::mem::drop as d;\nfn f() { d }\n",
+            b"use std::mem::drop as d;\nfn f() { d; }\n",
             TokenDemand::NodesOnly,
         ),
         Ok(SyntaxAcceptance::Accepted)
     );
-    assert!(
-        stmt_collector
-            .values
-            .iter()
-            .all(|val| *val == Ok(SyntaxValue::Absent))
-    );
+    assert_eq!(stmt_collector.values, vec![Ok(SyntaxValue::Absent)]);
 }

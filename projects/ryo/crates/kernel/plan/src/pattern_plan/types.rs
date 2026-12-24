@@ -354,6 +354,35 @@ pub enum MatchValue {
     Subtract(Box<Self>, Box<Self>),
 }
 
+/// Static RyoQL construct cost profile emitted for every lowered `MatchPlan` (`EXPLAIN`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PlanProfile {
+    /// Total alternative clauses in this plan (`1 + alternatives.len()`).
+    pub clauses: Count,
+    /// Clauses anchored on a lexical token or mixed element (`Token` / `Element`).
+    pub token_root_clauses: Count,
+    /// Total descendant (`contains`) edges across all clauses.
+    pub descendant_edges: Count,
+    /// Total ancestor (`ancestor` / `nearest`) edges across all clauses.
+    pub ancestor_edges: Count,
+    /// Total unkeyed range-sibling (`after` / `before`) edges.
+    pub unkeyed_sibling_edges: Count,
+    /// Total automatically keyed (`EdgeKey::Equal`) range-sibling edges.
+    pub keyed_sibling_edges: Count,
+    /// Total lexical token edges (`has token`, `prev`, `next`, `leading`, etc.).
+    pub token_edges: Count,
+    /// Total `where` conditions reading semantic, binding, scope, or qualified facts.
+    pub semantic_conditions: Count,
+    /// Total `where` conditions reading control-flow (`Flow*`) properties.
+    pub flow_conditions: Count,
+    /// Total `where` conditions using window aggregates (`Maximum`, `DistinctCount`, `SameSet`).
+    pub window_conditions: Count,
+    /// Total parenthesized `where (... or ...)` disjunction groups.
+    pub or_groups: Count,
+    /// Total regex predicates (`matches` / `excludes`) across structural tests and conditions.
+    pub regex_predicates: Count,
+}
+
 /// Bound comparison operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Comparison {

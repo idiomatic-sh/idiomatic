@@ -1,4 +1,5 @@
 tastemaker = "0.3.1"
+rules = [{ rule = "idiomatic.ryo.kernel/plan-port-exposes-explain", include = ["crates/kernel/plan/src"], description = "The structural planner interface must expose an `explain` contract returning `PlanProfile` so every lowered RyoQL query can be statically cost-profiled." }, { rule = "idiomatic.ryo.engine/direct-match-profiling-contract", include = ["crates/engine/src/direct_match"], description = "The direct_match contract must expose `ProgramProfile` and `execute_profiled` with `ExecutionProfile`, and forbid dynamic dispatch (`dyn`) inside `direct_match`." }]
 
 [workspace]
 name = "ryo"

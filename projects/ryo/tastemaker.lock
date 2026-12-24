@@ -314,6 +314,7 @@ dependencies = ["idiomatic.arch"]
 
 [packages."idiomatic.ryo.engine".rules]
 derived-view-acquisition = "0.3.1"
+direct-match-profiling-contract = "0.1.0"
 fact-reads-through-lookup = "0.1.0"
 
 [packages."idiomatic.ryo.kernel"]
@@ -322,6 +323,7 @@ dependencies = ["idiomatic.arch"]
 
 [packages."idiomatic.ryo.kernel".rules]
 hot-operator-replays = "0.1.1"
+plan-port-exposes-explain = "0.1.0"
 program-implementation-boundary = "0.5.1"
 registered-relation-trait = "0.1.2"
 relation-columns-by-name = "0.1.0"

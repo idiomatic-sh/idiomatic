@@ -43,12 +43,15 @@ impl ReplayCase<RecordingKit> for PatternPlanReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        PatternPlanServicePort::lower(
-            &crate::graph::patterns(state.2.clone(), Off),
+        let service = crate::graph::patterns(state.2.clone(), Off);
+        let plan = PatternPlanServicePort::lower(
+            &service,
             state.0.as_str().into(),
             &state.1,
             1_usize.into(),
-        )
+        )?;
+        let _profile = PatternPlanServicePort::explain(&service, &plan);
+        Ok(plan)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

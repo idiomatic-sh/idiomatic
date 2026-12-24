@@ -5,8 +5,9 @@ use crate::direct_match::schema::{
     ByteBitMask, CapturePattern, ClauseId, CommentDirectiveGrammar, CompiledClause,
     CompiledCondition, CompiledEdge, CompiledOrGroup, CompiledPolicy, CompiledShape,
     ConditionRegex, DirectCompileError, DirectProgram, DirectoryGate, EquiJoin, EquiJoinProperty,
-    LineExact, LiteralScreen, MaxByteOffset, OpSpellingFilter, RegexScreen, RequiredNeedle,
-    ScreenByteGuard, ScreenedRegex, SourceExact, is_file_only_condition, value_has_window,
+    LineExact, LiteralScreen, MaxByteOffset, OpSpellingFilter, ProgramProfile, RegexScreen,
+    RequiredNeedle, ScreenByteGuard, ScreenedRegex, SourceExact, is_file_only_condition,
+    value_has_window,
 };
 use crate::direct_walk::schema::WalkAction;
 use aho_corasick::{AhoCorasick, AhoCorasickKind};
@@ -18,8 +19,8 @@ use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection
 use ryo_language::{Flag, GrammarClosure, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, MatchClause, MatchCondition,
-    MatchElement, MatchPlan, MatchProperty, MatchValue, Navigation, Seal, Series, StructuralMatch,
-    StructuralTest,
+    MatchElement, MatchPlan, MatchProperty, MatchValue, Navigation, PlanProfile, Seal, Series,
+    StructuralMatch, StructuralTest,
 };
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
@@ -163,6 +164,8 @@ fn compile_pack(
     let directory_gate = compute_directory_gate(&clauses);
     let (literal_screen, regex_screen, comment_grammar) = build_screens(state)?;
 
+    let profile = build_program_profile(plans, &clauses, &by_kind_vecs);
+
     Ok(DirectProgram {
         clauses: clauses.into_boxed_slice(),
         by_kind: by_kind_vecs
@@ -181,7 +184,92 @@ fn compile_pack(
         literal_screen,
         regex_screen,
         comment_grammar,
+        profile,
     })
+}
+
+/// Build the static `ProgramProfile` (`EXPLAIN`) for a compiled pack.
+fn build_program_profile(
+    plans: &[MatchPlan],
+    clauses: &[CompiledClause],
+    by_kind: &[Vec<ClauseId>],
+) -> ProgramProfile {
+    let rule_profiles: Box<[PlanProfile]> = plans.iter().map(PlanProfile::from).collect();
+    let mut screened_clauses = 0_usize;
+    let mut unscreened_clauses = 0_usize;
+    let mut token_root_clauses = 0_usize;
+    let mut token_needing_clauses = 0_usize;
+    let mut cfg_needing_clauses = 0_usize;
+    let mut window_clauses = 0_usize;
+    let mut unscreened_rules = BTreeSet::new();
+    let mut token_root_rules = BTreeSet::new();
+    let mut cfg_rules = BTreeSet::new();
+    for clause in clauses {
+        let screened = !clause.literal_groups.is_empty()
+            || !clause.regex_ids.is_empty()
+            || !clause.file_guards.is_empty()
+            || !clause.file_or_groups.is_empty();
+        if screened {
+            screened_clauses += 1;
+        } else {
+            unscreened_clauses += 1;
+            let _inserted = unscreened_rules.insert(clause.rule);
+        }
+        if clause.root.element != MatchElement::Node {
+            token_root_clauses += 1;
+            let _inserted = token_root_rules.insert(clause.rule);
+        }
+        if clause.needs_tokens == Flag::Raised {
+            token_needing_clauses += 1;
+        }
+        if clause.needs_cfg == Flag::Raised {
+            cfg_needing_clauses += 1;
+            let _inserted = cfg_rules.insert(clause.rule);
+        }
+        if clause.has_window == Flag::Raised {
+            window_clauses += 1;
+        }
+    }
+    let mut keyed_sibling_edges = 0_usize;
+    let mut unkeyed_sibling_edges = 0_usize;
+    let mut descendant_edges = 0_usize;
+    let mut ancestor_edges = 0_usize;
+    let mut unkeyed_sibling_rules = Vec::new();
+    let mut descendant_rules = Vec::new();
+    for (rule_idx, rp) in rule_profiles.iter().enumerate() {
+        keyed_sibling_edges += usize::from(rp.keyed_sibling_edges);
+        unkeyed_sibling_edges += usize::from(rp.unkeyed_sibling_edges);
+        descendant_edges += usize::from(rp.descendant_edges);
+        ancestor_edges += usize::from(rp.ancestor_edges);
+        if usize::from(rp.unkeyed_sibling_edges) > 0 {
+            unkeyed_sibling_rules.push(rule_idx);
+        }
+        if usize::from(rp.descendant_edges) > 0 {
+            descendant_rules.push(rule_idx);
+        }
+    }
+    let max_anchor_fanout = by_kind.iter().map(Vec::len).max().unwrap_or(0);
+    ProgramProfile {
+        rules: plans.len().into(),
+        clauses: clauses.len().into(),
+        screened_clauses: screened_clauses.into(),
+        unscreened_clauses: unscreened_clauses.into(),
+        token_root_clauses: token_root_clauses.into(),
+        token_needing_clauses: token_needing_clauses.into(),
+        cfg_needing_clauses: cfg_needing_clauses.into(),
+        window_clauses: window_clauses.into(),
+        keyed_sibling_edges: keyed_sibling_edges.into(),
+        unkeyed_sibling_edges: unkeyed_sibling_edges.into(),
+        descendant_edges: descendant_edges.into(),
+        ancestor_edges: ancestor_edges.into(),
+        max_anchor_fanout: max_anchor_fanout.into(),
+        unscreened_rules: unscreened_rules.into_iter().collect(),
+        token_root_rules: token_root_rules.into_iter().collect(),
+        unkeyed_sibling_rules: unkeyed_sibling_rules.into_boxed_slice(),
+        descendant_rules: descendant_rules.into_boxed_slice(),
+        cfg_rules: cfg_rules.into_iter().collect(),
+        rule_profiles,
+    }
 }
 
 /// Build the pack-wide literal automaton, regex pre-screen, and shared comment directive grammar.
@@ -528,6 +616,30 @@ fn compile_or_groups(
     Ok((file_groups, row_groups))
 }
 
+/// Validate that slot 0 is exclusively `CaptureMode::Project` and every capture slot has a unique producer.
+fn validate_capture_slots(
+    shape: &StructuralMatch,
+    seen: &mut BTreeSet<Count>,
+) -> Result<(), DirectCompileError> {
+    match shape.capture {
+        CaptureMode::Project => {
+            if !seen.insert(Count(0)) {
+                return Err(DirectCompileError::InvalidCapture);
+            }
+        }
+        CaptureMode::Operand(slot) => {
+            if slot == Count(0) || !seen.insert(slot) {
+                return Err(DirectCompileError::InvalidCapture);
+            }
+        }
+        CaptureMode::Local => {}
+    }
+    for edge in &shape.edges {
+        validate_capture_slots(&edge.target, seen)?;
+    }
+    Ok(())
+}
+
 /// Compile one `MatchClause` into a `CompiledClause`.
 fn compile_clause(
     rule: usize,
@@ -535,6 +647,8 @@ fn compile_clause(
     state: &mut PackState,
     max_kind: &mut usize,
 ) -> Result<CompiledClause, DirectCompileError> {
+    let mut seen_captures = BTreeSet::new();
+    validate_capture_slots(&clause.root, &mut seen_captures)?;
     let all_or_conds = clause
         .or_groups
         .iter()
@@ -1463,7 +1577,7 @@ fn compile_shape(
             target,
         });
     }
-    order_shape_edges(&mut edges, ctx.has_window);
+    order_shape_edges(&mut edges, ctx.has_window)?;
 
     let kind_mask = shape_kind_mask(&shape.kinds);
     let has_captures = if shape.capture != CaptureMode::Local
@@ -1552,11 +1666,15 @@ fn collect_edge_key_owners(edge: &CompiledEdge, out: &mut BTreeSet<Count>) {
 
 /// Topologically order sibling edges so every `EdgeKey::Equal` owner producer runs before its consumer,
 /// using cost rank (or original capture order under windows) only as a tie-breaker among ready edges.
-fn order_shape_edges(edges: &mut Vec<CompiledEdge>, has_window: Flag) {
+/// Fails loudly with `DirectCompileError::CyclicEdgeKey` if a dependency cycle exists.
+fn order_shape_edges(
+    edges: &mut Vec<CompiledEdge>,
+    has_window: Flag,
+) -> Result<(), DirectCompileError> {
     type EdgeOrderKey = (u8, (u8, u8, usize), usize);
     let count = edges.len();
     if count <= 1 {
-        return;
+        return Ok(());
     }
     let preserve_capture_order = has_window == Flag::Raised
         && edges
@@ -1608,15 +1726,7 @@ fn order_shape_edges(edges: &mut Vec<CompiledEdge>, has_window: Flag) {
                 best = Some((idx, key));
             }
         }
-        let chosen = best.map_or_else(
-            || {
-                placed
-                    .iter()
-                    .position(|flag| *flag == Flag::Lowered)
-                    .unwrap_or(0)
-            },
-            |(idx, _)| idx,
-        );
+        let (chosen, _) = best.ok_or(DirectCompileError::CyclicEdgeKey)?;
         if let Some(slot) = placed.get_mut(chosen) {
             *slot = Flag::Raised;
         }
@@ -1629,6 +1739,7 @@ fn order_shape_edges(edges: &mut Vec<CompiledEdge>, has_window: Flag) {
             edges.push(edge);
         }
     }
+    Ok(())
 }
 
 /// Whether a required needle is selective enough to justify querying tokens ahead of node children.

@@ -2405,12 +2405,179 @@ fn file_only_or_groups_reject_pre_parse_with_zero_facts() -> Result<(), DirectTe
     let dormant_hits = run_fixture_plans(
         &dormant_provider,
         &[],
-        &[file_or_plan],
+        std::slice::from_ref(&file_or_plan),
         "src/other.ts",
         b"abc",
     )?;
     assert_eq!(dormant_hits.len(), 0);
     assert_eq!(dormant_provider.parses.get(), 0);
     assert_eq!(dormant_provider.fact_calls.get(), 0);
+
+    // Verify required ProgramProfile + ExecutionProfile contract records exact counts.
+    let compiler = factory::compiler(QuietKit);
+    let program = compiler.compile(&[], &[file_or_plan])?;
+    let static_profile = program.profile();
+    assert_eq!(static_profile.rules, Count(1));
+    assert_eq!(static_profile.clauses, Count(1));
+    assert_eq!(static_profile.screened_clauses, Count(1));
+    assert_eq!(static_profile.unscreened_clauses, Count(0));
+
+    let policy = RecordingPolicy::default();
+    let mut exec = factory::executor(
+        &dormant_provider,
+        &policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+    let mut run_profile = super::schema::ExecutionProfile::for_program(&program);
+    let hits = exec.execute_profiled(
+        &program,
+        NameText::from("src/other.ts"),
+        ByteSlice::from(b"abc".as_slice()),
+        &mut run_profile,
+    )?;
+    assert_eq!(hits.len(), 0);
+    assert_eq!(run_profile.files_seen, Count(1));
+    assert_eq!(run_profile.files_screened_out, Count(1));
+    assert_eq!(run_profile.files_parsed, Count(0));
+    Ok(())
+}
+
+#[test]
+fn public_compiler_rejects_cyclic_edge_keys_and_slot_aliasing() {
+    use ryo_plan::pattern_plan::types::EdgeKey;
+
+    // P0-1: Cyclic EdgeKey dependencies fail loudly at compile time (zero fallback).
+    let cyclic_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                edges: vec![
+                    StructuralEdge {
+                        navigation: Navigation::After,
+                        through: EdgePath::Direct,
+                        seal: Seal::Exists,
+                        key: EdgeKey::Equal {
+                            sibling: Count(1),
+                            owner: Count(2),
+                            property: MatchProperty::Text,
+                        },
+                        target: StructuralMatch {
+                            element: MatchElement::Node,
+                            kinds: vec![KindBits(2)],
+                            tests: vec![],
+                            edges: vec![],
+                            capture: CaptureMode::Operand(Count(1)),
+                        },
+                    },
+                    StructuralEdge {
+                        navigation: Navigation::Before,
+                        through: EdgePath::Direct,
+                        seal: Seal::Exists,
+                        key: EdgeKey::Equal {
+                            sibling: Count(2),
+                            owner: Count(1),
+                            property: MatchProperty::Text,
+                        },
+                        target: StructuralMatch {
+                            element: MatchElement::Node,
+                            kinds: vec![KindBits(2)],
+                            tests: vec![],
+                            edges: vec![],
+                            capture: CaptureMode::Operand(Count(2)),
+                        },
+                    },
+                ],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            or_groups: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    assert!(matches!(
+        factory::compiler(QuietKit).compile(&[], &[cyclic_plan]),
+        Err(DirectCompileError::CyclicEdgeKey)
+    ));
+
+    // P0-3: Operand(Count(0)) slot aliasing fails loudly at compile time.
+    let aliased_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::Child,
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    key: EdgeKey::Unkeyed,
+                    target: StructuralMatch {
+                        element: MatchElement::Token,
+                        kinds: vec![KindBits(10)],
+                        tests: vec![],
+                        edges: vec![],
+                        capture: CaptureMode::Project,
+                    },
+                }],
+                capture: CaptureMode::Operand(Count(0)),
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            or_groups: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    assert!(matches!(
+        factory::compiler(QuietKit).compile(&[], &[aliased_plan]),
+        Err(DirectCompileError::InvalidCapture)
+    ));
+}
+
+#[test]
+fn ordered_file_or_groups_reject_pre_parse_with_zero_facts() -> Result<(), DirectTestError> {
+    use ryo_plan::pattern_plan::types::OrBranches;
+    // P1-1: Ordered file-only disjunction (`file < "a" or file > "z"`) rejects pre-parse with 0 parses/facts.
+    let provider = sparse_grammar_fixture();
+    let ordered_file_or = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![MatchCondition {
+                left: MatchValue::Read(Count(0), MatchProperty::Fact(SyntaxProperty::StaticName)),
+                comparison: Comparison::Equal,
+                right: MatchValue::Bytes(WordText::from("x".to_owned())),
+            }],
+            or_groups: vec![OrBranches(vec![
+                vec![MatchCondition {
+                    left: MatchValue::Read(Count(0), MatchProperty::File),
+                    comparison: Comparison::Less,
+                    right: MatchValue::Bytes(WordText::from("a".to_owned())),
+                }],
+                vec![MatchCondition {
+                    left: MatchValue::Read(Count(0), MatchProperty::File),
+                    comparison: Comparison::Greater,
+                    right: MatchValue::Bytes(WordText::from("z".to_owned())),
+                }],
+            ])],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let hits = run_fixture_plans(&provider, &[], &[ordered_file_or], "mid.ts", b"abc")?;
+    assert_eq!(hits.len(), 0);
+    assert_eq!(provider.parses.get(), 0);
+    assert_eq!(provider.fact_calls.get(), 0);
     Ok(())
 }

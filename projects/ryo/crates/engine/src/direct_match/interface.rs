@@ -1,6 +1,6 @@
 //! Compilation and direct-pull execution contracts for `direct_match`.
 
-use super::schema::{DirectCompileError, DirectHit, DirectProgram};
+use super::schema::{DirectCompileError, DirectHit, DirectProgram, ExecutionProfile};
 use crate::direct_walk::schema::WalkAction;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -41,6 +41,18 @@ pub trait DirectExecuteServicePort {
         program: &DirectProgram,
         file: NameText<'_>,
         source: ByteSlice<'_>,
+    ) -> Result<Vec<DirectHit>, WalkError>;
+
+    /// Execute `program` against one file and accumulate pure RyoQL execution counters into `profile`.
+    ///
+    /// # Errors
+    /// Propagates parser, tree, or policy failures.
+    fn execute_profiled(
+        &mut self,
+        program: &DirectProgram,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        profile: &mut ExecutionProfile,
     ) -> Result<Vec<DirectHit>, WalkError>;
 
     /// Execute `program` against one file and collect any parser syntax-error spans into `diagnostics`.
