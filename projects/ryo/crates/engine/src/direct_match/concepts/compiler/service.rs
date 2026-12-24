@@ -16,8 +16,9 @@ use regex_syntax::hir::{Capture, Hir, HirKind, Look, Repetition};
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
 use ryo_language::{Flag, GrammarClosure, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    Comparison, EdgePath, EmissionPolicy, MatchClause, MatchCondition, MatchElement, MatchPlan,
-    MatchProperty, MatchValue, Navigation, Seal, Series, StructuralMatch, StructuralTest,
+    CaptureMode, Comparison, EdgePath, EmissionPolicy, MatchClause, MatchCondition, MatchElement,
+    MatchPlan, MatchProperty, MatchValue, Navigation, Seal, Series, StructuralMatch,
+    StructuralTest,
 };
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
@@ -267,8 +268,73 @@ fn build_descent_tables(
             }
         }
         clause.descend_mask = mask.into_boxed_slice();
+        populate_edge_descend_masks(&mut clause.root, grammar, &grammar_children);
     }
     (grammar_children, descend)
+}
+
+/// Populate grammar-closure `descend_mask` on every `Navigation::Descendant` edge recursively.
+fn populate_edge_descend_masks(
+    shape: &mut CompiledShape,
+    grammar: &[GrammarClosure],
+    grammar_children: &[Box<[KindBits]>],
+) {
+    for edge in &mut shape.edges {
+        if edge.navigation == Navigation::Descendant
+            && edge.target.element == MatchElement::Node
+            && !edge.target.kinds.is_empty()
+            && !grammar.is_empty()
+        {
+            let mut mask = KindMask::empty();
+            for (slot, kids) in grammar_children.iter().enumerate() {
+                let entry_present = grammar.iter().any(|item| usize::from(item.root) == slot);
+                let reaches = kids.iter().any(|kind| edge.target.kinds.contains(kind));
+                if (!entry_present || reaches)
+                    && let Ok(code) = u16::try_from(slot)
+                {
+                    mask.insert(KindBits(code));
+                }
+            }
+            edge.descend_mask = TokenSelection::Only(mask);
+        }
+        populate_edge_descend_masks(&mut edge.target, grammar, grammar_children);
+    }
+}
+
+/// Whether `bytes` is selective enough to justify inclusion in the whole-file Aho-Corasick screen.
+fn is_selective_file_needle(bytes: &[u8]) -> Flag {
+    if bytes.len() >= 2 || bytes == b"\\" {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Whether `value` reads `MatchProperty::Index` on any bound slot.
+fn value_reads_index(value: &MatchValue) -> Flag {
+    match value {
+        MatchValue::Read(_, MatchProperty::FieldIndex) => Flag::Raised,
+        MatchValue::StripPrefix(inner, _) | MatchValue::StripSuffix(inner, _) => {
+            value_reads_index(inner)
+        }
+        MatchValue::BitLength(left, right)
+        | MatchValue::Add(left, right)
+        | MatchValue::Subtract(left, right) => {
+            if value_reads_index(left) == Flag::Raised || value_reads_index(right) == Flag::Raised {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        }
+        MatchValue::Maximum(_)
+        | MatchValue::DistinctCount(_)
+        | MatchValue::Path(_)
+        | MatchValue::Bytes(_)
+        | MatchValue::Number(_)
+        | MatchValue::Read(..)
+        | MatchValue::Between(..)
+        | MatchValue::SameSet(..) => Flag::Lowered,
+    }
 }
 
 /// Compile one `MatchClause` into a `CompiledClause`.
@@ -278,6 +344,14 @@ fn compile_clause(
     state: &mut PackState,
     max_kind: &mut usize,
 ) -> Result<CompiledClause, DirectCompileError> {
+    let uses_index = if clause.conditions.iter().any(|cond| {
+        value_reads_index(&cond.left) == Flag::Raised
+            || value_reads_index(&cond.right) == Flag::Raised
+    }) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
     let mut needs_tokens = Flag::Lowered;
     let mut literal_groups = Vec::new();
     let mut regex_ids = Vec::new();
@@ -292,6 +366,7 @@ fn compile_clause(
         needs_tokens: &mut needs_tokens,
         literal_groups: &mut literal_groups,
         regex_ids: &mut regex_ids,
+        uses_index,
     };
     let root = compile_shape(&clause.root, &mut shape_ctx, Flag::Raised, is_token_root)?;
 
@@ -334,7 +409,7 @@ fn compile_clause(
                     (&cond.left, &cond.right)
             {
                 let bytes = word.as_ref().as_bytes();
-                if !bytes.is_empty() {
+                if is_selective_file_needle(bytes) == Flag::Raised {
                     let id = state.intern_needle(bytes);
                     literal_groups.push(Box::new([id]));
                 }
@@ -343,28 +418,12 @@ fn compile_clause(
         }
     }
 
-    let policy = match &clause.suppression {
-        EmissionPolicy::Unconditional => CompiledPolicy::Unconditional,
-        EmissionPolicy::Suppress(request) => CompiledPolicy::Suppress(request.clone()),
-        EmissionPolicy::Comments {
-            rule: rule_name,
-            directive,
-            entry,
-        } => {
-            let spec = (directive.as_ref().to_owned(), entry.as_ref().to_owned());
-            if let Some(existing) = &state.comment_spec {
-                if existing != &spec {
-                    return Err(DirectCompileError::ConflictingCommentGrammar);
-                }
-            } else {
-                state.comment_spec = Some(spec);
-            }
-            CompiledPolicy::Comments(rule_name.as_ref().into())
-        }
-    };
+    let policy = compile_policy(&clause.suppression, state)?;
 
     conditions.sort_by_key(condition_stage);
     let root_kinds = root.kinds.clone();
+    let (required_child_masks, root_required_needle, root_needs_children) =
+        derive_root_guards(&root);
     Ok(CompiledClause {
         rule,
         root,
@@ -379,8 +438,79 @@ fn compile_clause(
         has_window,
         has_collection,
         root_kinds,
+        required_child_masks,
+        root_required_needle,
+        root_needs_children,
         descend_mask: Box::new([]),
     })
+}
+
+/// Compile one clause suppression policy and verify pack-wide comment directive consistency.
+fn compile_policy(
+    suppression: &EmissionPolicy,
+    state: &mut PackState,
+) -> Result<CompiledPolicy, DirectCompileError> {
+    match suppression {
+        EmissionPolicy::Unconditional => Ok(CompiledPolicy::Unconditional),
+        EmissionPolicy::Suppress(request) => Ok(CompiledPolicy::Suppress(request.clone())),
+        EmissionPolicy::Comments {
+            rule: rule_name,
+            directive,
+            entry,
+        } => {
+            let spec = (directive.as_ref().to_owned(), entry.as_ref().to_owned());
+            if let Some(existing) = &state.comment_spec {
+                if existing != &spec {
+                    return Err(DirectCompileError::ConflictingCommentGrammar);
+                }
+            } else {
+                state.comment_spec = Some(spec);
+            }
+            Ok(CompiledPolicy::Comments(rule_name.as_ref().into()))
+        }
+    }
+}
+
+/// Extract O(1) root pre-guards (required direct child masks and byte needle) from `root`.
+fn derive_root_guards(root: &CompiledShape) -> (Box<[KindMask]>, RequiredNeedle, Flag) {
+    let mut required_child_masks = Vec::new();
+    let mut root_required_needle = root.required_needle.clone();
+    let mut root_needs_children = Flag::Lowered;
+
+    for edge in &root.edges {
+        if matches!(edge.navigation, Navigation::Child | Navigation::Field(_))
+            && edge.target.element != MatchElement::Token
+        {
+            root_needs_children = Flag::Raised;
+        }
+        let positive = matches!(
+            edge.seal,
+            Seal::Exists | Seal::First | Seal::Last | Seal::MoreThan(_)
+        );
+        if !positive {
+            continue;
+        }
+        if matches!(edge.navigation, Navigation::Child | Navigation::Field(_))
+            && matches!(edge.through, EdgePath::Direct)
+            && edge.target.element == MatchElement::Node
+            && let TokenSelection::Only(mask) = edge.target.kind_mask
+        {
+            required_child_masks.push(mask);
+        }
+        if matches!(edge.navigation, Navigation::Child | Navigation::Field(_))
+            && edge.target.element == MatchElement::Token
+        {
+            update_required_needle(
+                &mut root_required_needle,
+                edge.target.required_needle.clone(),
+            );
+        }
+    }
+    (
+        required_child_masks.into_boxed_slice(),
+        root_required_needle,
+        root_needs_children,
+    )
 }
 
 /// Result of deriving a sound unanchored file-level regex from a parsed `Hir`.
@@ -451,24 +581,22 @@ fn strip_edge_anchors(hir: Hir) -> Result<Hir, ()> {
 }
 
 /// Derive a sound file-level unanchored regex from `hir` using `regex-syntax` AST semantics.
-fn file_level_regex(hir: &Hir) -> FileRegex {
+fn file_level_regex(hir: &Hir) -> Result<FileRegex, DirectCompileError> {
     let Ok(stripped) = strip_edge_anchors(hir.clone()) else {
-        return FileRegex::Unsuitable;
+        return Ok(FileRegex::Unsuitable);
     };
     let canonical = stripped.to_string();
     if canonical.is_empty() {
-        return FileRegex::Unsuitable;
+        return Ok(FileRegex::Unsuitable);
     }
-    let Ok(compiled) = Regex::new(&canonical) else {
-        return FileRegex::Unsuitable;
-    };
+    let compiled = Regex::new(&canonical).map_err(|_error| DirectCompileError::InvalidRegex)?;
     if compiled.is_match(b"") {
-        return FileRegex::Unsuitable;
+        return Ok(FileRegex::Unsuitable);
     }
-    FileRegex::Ready {
+    Ok(FileRegex::Ready {
         canonical,
         compiled,
-    }
+    })
 }
 
 /// Extract a guaranteed non-empty literal substring from `hir` (if one exists across all paths).
@@ -580,7 +708,9 @@ fn compile_shape_tests(
             StructuralTest::Source(word) => {
                 let bytes = word.as_ref().as_bytes();
                 if !bytes.is_empty() {
-                    if positive_branch == Flag::Raised {
+                    if positive_branch == Flag::Raised
+                        && is_selective_file_needle(bytes) == Flag::Raised
+                    {
                         let id = state.intern_needle(bytes);
                         literal_groups.push(Box::new([id]));
                     }
@@ -606,7 +736,7 @@ fn compile_shape_tests(
                         && let FileRegex::Ready {
                             canonical,
                             compiled,
-                        } = file_level_regex(&hir)
+                        } = file_level_regex(&hir)?
                     {
                         regex_ids.push(state.intern_regex(canonical, compiled));
                     }
@@ -635,7 +765,7 @@ fn compile_shape_tests(
                         && let FileRegex::Ready {
                             canonical,
                             compiled,
-                        } = file_level_regex(&hir)
+                        } = file_level_regex(&hir)?
                     {
                         regex_ids.push(state.intern_regex(canonical, compiled));
                     }
@@ -671,6 +801,8 @@ struct ShapeCompileCtx<'a> {
     literal_groups: &'a mut Vec<Box<[usize]>>,
     /// Required file-level regex IDs for this clause.
     regex_ids: &'a mut Vec<usize>,
+    /// Whether the owning clause reads `MatchProperty::Index`.
+    uses_index: Flag,
 }
 
 /// Compile one recursive `StructuralMatch` shape.
@@ -727,6 +859,7 @@ fn compile_shape(
             navigation: edge.navigation,
             through: edge.through.clone(),
             seal: edge.seal,
+            descend_mask: TokenSelection::All,
             target,
         });
     }
@@ -740,6 +873,15 @@ fn compile_shape(
             mask.insert(kind);
         }
         TokenSelection::Only(mask)
+    };
+    let has_captures = if shape.capture != CaptureMode::Local
+        || edges
+            .iter()
+            .any(|edge| edge.seal != Seal::Absent && edge.target.has_captures == Flag::Raised)
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
     };
 
     Ok(CompiledShape {
@@ -756,29 +898,50 @@ fn compile_shape(
         capture_pattern,
         edges: edges.into_boxed_slice(),
         capture: shape.capture,
+        has_captures,
+        uses_index: ctx.uses_index,
     })
+}
+
+/// Whether `shape` or any nested edge contains a subtree-walking `Navigation::Descendant` edge.
+fn shape_has_descendant(shape: &CompiledShape) -> Flag {
+    for edge in &shape.edges {
+        if edge.navigation == Navigation::Descendant
+            || shape_has_descendant(&edge.target) == Flag::Raised
+        {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
 }
 
 /// Order structural edges so cheapest, most selective local checks reject before subtree/token scans.
 fn edge_cost_rank(edge: &CompiledEdge) -> (u8, u8, usize) {
     let is_direct_node =
         edge.target.element == MatchElement::Node && matches!(edge.through, EdgePath::Direct);
+    let has_needle = matches!(edge.target.required_needle, RequiredNeedle::Exact(_));
+    let has_desc = shape_has_descendant(&edge.target) == Flag::Raised;
     let axis_rank = match edge.navigation {
         Navigation::Parent | Navigation::Ancestor | Navigation::Nearest => 0,
         Navigation::Field(_) | Navigation::Child
-            if is_direct_node && !edge.target.kinds.is_empty() =>
+            if edge.target.element == MatchElement::Token && has_needle =>
         {
             1
         }
-        Navigation::Field(_) | Navigation::Child if is_direct_node => 2,
-        Navigation::Field(_) | Navigation::Child => 3,
+        Navigation::Field(_) | Navigation::Child
+            if is_direct_node && !edge.target.kinds.is_empty() && !has_desc =>
+        {
+            2
+        }
+        Navigation::Field(_) | Navigation::Child if is_direct_node && !has_desc => 3,
+        Navigation::Field(_) | Navigation::Child => 4,
         Navigation::Prev
         | Navigation::Next
         | Navigation::Prior
         | Navigation::Before
         | Navigation::After
-        | Navigation::Leading => 4,
-        Navigation::Descendant => 5,
+        | Navigation::Leading => 5,
+        Navigation::Descendant => 6,
     };
     let seal_rank = match edge.seal {
         Seal::Exists | Seal::First | Seal::Last | Seal::MoreThan(_) | Seal::Count(_) => 0,

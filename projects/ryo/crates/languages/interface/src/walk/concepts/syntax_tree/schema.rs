@@ -19,6 +19,7 @@ impl KindMask {
     /// Record `kind` in this mask.
     pub fn insert(&mut self, kind: KindBits) {
         let id = usize::from(u16::from(kind));
+        debug_assert!(id < 1024, "KindMask supports kind codes 0..1024, got {id}");
         if let Some(word) = self.words.get_mut(id >> 6_u32) {
             *word |= 1_u64 << (id & 63);
         }
@@ -32,6 +33,21 @@ impl KindMask {
             .words
             .get(id >> 6_u32)
             .is_some_and(|word| (word & (1_u64 << (id & 63))) != 0)
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Whether `self` and `other` share at least one set kind bit.
+    #[must_use]
+    pub fn intersects(&self, other: &Self) -> Flag {
+        if self
+            .words
+            .iter()
+            .zip(&other.words)
+            .any(|(&lhs, &rhs)| (lhs & rhs) != 0)
         {
             Flag::Raised
         } else {

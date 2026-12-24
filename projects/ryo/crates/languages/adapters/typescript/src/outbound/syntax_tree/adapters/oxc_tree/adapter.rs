@@ -232,12 +232,21 @@ where
 
 impl<'ast> LazySemantic<'ast> {
     /// Resolve `NodeId` for any native `AstKind` in O(1) directly from Oxc's node slot.
+    ///
+    /// Validates the indexed semantic node's `(AstType, Address)` so both `Program`
+    /// (`NodeId::ROOT == NodeId::DUMMY == 0`) succeeds and unvisited nodes fail cleanly.
     fn node_id(&self, kind: AstKind<'ast>) -> Result<NodeId, OxcFactMiss> {
         let id = kind.node_id();
-        if id == NodeId::DUMMY || id.index() >= self.semantic.nodes().len() {
+        let nodes = self.semantic.nodes();
+        if id.index() >= nodes.len() {
             return Err(OxcFactMiss::Dynamic);
         }
-        Ok(id)
+        let stored = nodes.get_node(id).kind();
+        if stored.ty() == kind.ty() && stored.address() == kind.address() {
+            Ok(id)
+        } else {
+            Err(OxcFactMiss::Dynamic)
+        }
     }
 }
 

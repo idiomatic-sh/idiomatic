@@ -885,3 +885,206 @@ fn token_root_prunes_when_has_token_kind_is_lowered() {
         .expect("execute");
     assert_eq!(hits.len(), 0);
 }
+
+fn reentrancy_fixture() -> FixtureProvider {
+    FixtureProvider {
+        nodes: vec![
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(1),
+                    field: FieldCode(0),
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(0),
+                        end: Offset(5),
+                    },
+                },
+                children: vec![1, 2],
+                fact_name: None,
+                fact_number: None,
+            },
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(2),
+                    field: FieldCode(1),
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(0),
+                        end: Offset(1),
+                    },
+                },
+                children: vec![],
+                fact_name: None,
+                fact_number: None,
+            },
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(3),
+                    field: FieldCode(2),
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(4),
+                        end: Offset(5),
+                    },
+                },
+                children: vec![],
+                fact_name: None,
+                fact_number: None,
+            },
+        ],
+        tokens: vec![
+            (
+                0,
+                SyntaxToken {
+                    kind: KindBits(60),
+                    field: FieldCode(0),
+                    span: ByteSpan {
+                        start: Offset(1),
+                        end: Offset(2),
+                    },
+                    significance: TokenSignificance::Trivia,
+                },
+            ),
+            (
+                0,
+                SyntaxToken {
+                    kind: KindBits(61),
+                    field: FieldCode(0),
+                    span: ByteSpan {
+                        start: Offset(2),
+                        end: Offset(3),
+                    },
+                    significance: TokenSignificance::Significant,
+                },
+            ),
+            (
+                0,
+                SyntaxToken {
+                    kind: KindBits(60),
+                    field: FieldCode(0),
+                    span: ByteSpan {
+                        start: Offset(3),
+                        end: Offset(4),
+                    },
+                    significance: TokenSignificance::Trivia,
+                },
+            ),
+        ],
+        comments: vec![],
+        annotation_kind: AnnotationKind::Absent,
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+    }
+}
+
+#[test]
+fn child_parent_child_reentrancy_and_token_field_index_preserved()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Tree: root(kind=1, "x + y") -> [left(kind=2, field=1, "x"), right(kind=3, field=2, "y")]
+    // Direct tokens on root: [ws(kind=60, " "), plus(kind=61, "+"), ws(kind=60, " ")]
+    let source = b"x + y";
+    let provider = reentrancy_fixture();
+
+    // Plan 1 (Codex P0.3): root -> field(1) left -> parent root -> field(2) right (re-enters root!).
+    let reentrant_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::Field(FieldCode(1)),
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    target: StructuralMatch {
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits(2)],
+                        tests: vec![],
+                        edges: vec![StructuralEdge {
+                            navigation: Navigation::Parent,
+                            through: EdgePath::Direct,
+                            seal: Seal::Exists,
+                            target: StructuralMatch {
+                                element: MatchElement::Node,
+                                kinds: vec![KindBits(1)],
+                                tests: vec![],
+                                edges: vec![StructuralEdge {
+                                    navigation: Navigation::Field(FieldCode(2)),
+                                    through: EdgePath::Direct,
+                                    seal: Seal::Exists,
+                                    target: StructuralMatch {
+                                        element: MatchElement::Node,
+                                        kinds: vec![KindBits(3)],
+                                        tests: vec![],
+                                        edges: vec![],
+                                        capture: CaptureMode::Local,
+                                    },
+                                }],
+                                capture: CaptureMode::Local,
+                            },
+                        }],
+                        capture: CaptureMode::Local,
+                    },
+                }],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+
+    // Plan 2 (Codex P0.4): root -> token(kind=61) where tok.field_index == 1 (ws is 0, plus is 1).
+    let index_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::Child,
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    target: StructuralMatch {
+                        element: MatchElement::Token,
+                        kinds: vec![KindBits(61)],
+                        tests: vec![],
+                        edges: vec![],
+                        capture: CaptureMode::Project,
+                    },
+                }],
+                capture: CaptureMode::Local,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![MatchCondition {
+                left: MatchValue::Read(Count(0), MatchProperty::FieldIndex),
+                comparison: Comparison::Equal,
+                right: MatchValue::Number(1_i64.into()),
+            }],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+
+    let compiler = factory::compiler(QuietKit);
+    let program = compiler.compile(&[], &[reentrant_plan, index_plan])?;
+    let policy = RecordingPolicy::default();
+    let mut exec = factory::executor(
+        &provider,
+        &policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+    let hits = exec.execute(
+        &program,
+        NameText::from("src/c.ts"),
+        ByteSlice::from(source.as_slice()),
+    )?;
+    assert_eq!(hits.len(), 2);
+    assert_eq!((hits[0].rule, hits[0].start, hits[0].end), (0, 0, 5));
+    assert_eq!((hits[1].rule, hits[1].start, hits[1].end), (1, 2, 3));
+    Ok(())
+}

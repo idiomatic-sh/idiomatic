@@ -674,15 +674,88 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OwnershipWalk<'_, T> {
         }
         assert!(saw_debugger_comment);
         assert!(saw_this_param);
+        // Verify root Program node (NodeId::ROOT == NodeId::DUMMY == 0) resolves ScopeId & FlowReachable.
+        let root_scope = self.1.fact(self.1.root(), SyntaxProperty::ScopeId)?;
+        assert_eq!(root_scope, SyntaxValue::Number(0_i64.into()));
+        let root_flow = self.1.fact(self.1.root(), SyntaxProperty::FlowReachable)?;
+        assert_eq!(root_flow, SyntaxValue::Number(1_i64.into()));
         self.0.summary = String::from("ownership_ok");
         Ok(())
     }
 }
 
-/// Verify `({true: 1})` contextual identifier bitset, `debugger /* TODO */;` trivia, and `this: Foo` ownership.
+/// Consumer checking isolated contextual identifier bitset (`true` / `null` only) and `KindMask` soundness.
+#[derive(Default)]
+struct ContextualKindConsumer {
+    /// Summary string populated on completion.
+    summary: String,
+}
+
+/// Bound walk session for `ContextualKindConsumer`.
+struct ContextualKindWalk<'a, T>(&'a mut ContextualKindConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut ContextualKindConsumer, &'a T)> for ContextualKindWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut ContextualKindConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for ContextualKindConsumer {
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = ContextualKindWalk<'a, T>
+    where
+        Self: 'a;
+
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ryo_language::ByteSpan) {}
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ContextualKindWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let ident_tok = syntax_types::kind_bits(Kind::Token(Token::Identifier));
+        assert_eq!(self.1.has_token_kind(ident_tok), Flag::Raised);
+        // Every emitted token across the entire tree must have has_token_kind == Raised.
+        let mut stack = vec![self.1.root()];
+        let mut children = Vec::new();
+        let mut toks = Vec::new();
+        while let Some(node) = stack.pop() {
+            toks.clear();
+            self.1.tokens(
+                node,
+                ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+                &mut toks,
+            );
+            for tok in &toks {
+                assert_eq!(self.1.has_token_kind(tok.kind), Flag::Raised);
+            }
+            children.clear();
+            self.1.children(node, &mut children);
+            for child in children.iter().rev().copied() {
+                stack.push(child);
+            }
+        }
+        self.0.summary = String::from("contextual_ok");
+        Ok(())
+    }
+}
+
+/// Verify `({true: 1})` & `({null: 1})` isolated contextual bitsets, Program NodeId(0), `debugger /* TODO */;` trivia, and `this: Foo` ownership.
 fn run_token_ownership_regressions() -> Result<&'static str, WalkError> {
     let adapter = super::factory::new(QuietKit, UnitDecoder);
     let mut storage = adapter.storage();
+    for isolated in [b"({true: 1});".as_slice(), b"({null: 1});".as_slice()] {
+        let mut ctx_consumer = ContextualKindConsumer::default();
+        let status = open_outbound(
+            &adapter,
+            &mut ctx_consumer,
+            &mut storage,
+            NameText::from("isolated.ts"),
+            ByteSlice::from(isolated),
+            TokenDemand::WithTokens,
+        )?;
+        assert_eq!(status, SyntaxAcceptance::Accepted);
+        assert_eq!(ctx_consumer.summary, "contextual_ok");
+    }
     let mut consumer = OwnershipConsumer::default();
     let source = b"({true: 1});\ndebugger /* TODO */;\nfunction f(this: Foo) {}\n";
     let status = open_outbound(

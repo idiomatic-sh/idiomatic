@@ -243,10 +243,15 @@ where
         }
         let mask = self.token_kinds.get_or_init(|| {
             let mut set = KindMask::empty();
+            if !self.source.is_empty() {
+                set.insert(syntax_types::kind_bits(
+                    crate::domain::syntax::types::Kind::Extra(
+                        crate::domain::extras::types::Extra::Whitespace,
+                    ),
+                ));
+            }
             for tok in self.parsed.tokens() {
-                if !tok.range().is_empty() {
-                    set.insert(syntax_types::kind_bits(schemas::token_kind(tok.kind())));
-                }
+                set.insert(syntax_types::kind_bits(schemas::token_kind(tok.kind())));
             }
             set
         });

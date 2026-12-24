@@ -13,7 +13,7 @@ use oxc_ast::ast::{
     JSXAttributeValue, JSXElementName, JSXMemberExpressionObject, ObjectPropertyKind, PropertyKey,
 };
 use oxc_parser::ParserReturn;
-use oxc_span::Span;
+use oxc_span::{GetSpan as _, Span};
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, SyntaxToken, TokenSelection, TokenSignificance,
 };
@@ -143,8 +143,74 @@ fn context_for(ranges: &[ContextRange], cursor: &mut usize, span: Span) -> Lexic
     LexicalContext::Normal
 }
 
+/// Stack-inlined direct child spans for common 1–2 child expressions, falling back to `Vec`.
+enum ChildSpans {
+    /// One or two non-empty sorted direct child spans stored on the stack (zero heap alloc).
+    Inline {
+        /// Fixed stack array of `(start, end)` pairs.
+        items: [(u32, u32); 2],
+        /// Number of valid entries (`0..=2`).
+        len: usize,
+    },
+    /// General heap-allocated sorted child spans for nodes with more children.
+    Heap(Vec<(u32, u32)>),
+}
+
+impl ChildSpans {
+    /// Borrow the sorted `(start, end)` child ranges as a slice.
+    fn as_slice(&self) -> &[(u32, u32)] {
+        match self {
+            Self::Inline { items, len } => items.get(..*len).unwrap_or(&[]),
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+}
+
 /// Collect sorted non-empty byte ranges of `node`'s direct AST children.
-fn direct_child_spans(node: OxcNode<'_>, source_len: Offset) -> Vec<(u32, u32)> {
+fn direct_child_spans(node: OxcNode<'_>, source_len: Offset) -> ChildSpans {
+    if let OxcKind::Native(kind) = node.kind {
+        let two = |left: Span, right: Span| match (left.start < left.end, right.start < right.end) {
+            (true, true) => ChildSpans::Inline {
+                items: [(left.start, left.end), (right.start, right.end)],
+                len: 2,
+            },
+            (true, false) => ChildSpans::Inline {
+                items: [(left.start, left.end), (0, 0)],
+                len: 1,
+            },
+            (false, true) => ChildSpans::Inline {
+                items: [(right.start, right.end), (0, 0)],
+                len: 1,
+            },
+            (false, false) => ChildSpans::Inline {
+                items: [(0, 0), (0, 0)],
+                len: 0,
+            },
+        };
+        let one = |arg: Span| {
+            let mut items = [(0_u32, 0_u32); 2];
+            let len = usize::from(arg.start < arg.end);
+            if len == 1 {
+                items[0] = (arg.start, arg.end);
+            }
+            ChildSpans::Inline { items, len }
+        };
+        if let AstKind::BinaryExpression(expr) = kind {
+            return two(expr.left.span(), expr.right.span());
+        }
+        if let AstKind::LogicalExpression(expr) = kind {
+            return two(expr.left.span(), expr.right.span());
+        }
+        if let AstKind::AssignmentExpression(expr) = kind {
+            return two(expr.left.span(), expr.right.span());
+        }
+        if let AstKind::UnaryExpression(expr) = kind {
+            return one(expr.argument.span());
+        }
+        if let AstKind::UpdateExpression(expr) = kind {
+            return one(expr.argument.span());
+        }
+    }
     let mut child_nodes = Vec::new();
     children::push_children(node, source_len, &mut child_nodes);
     let mut spans: Vec<(u32, u32)> = child_nodes
@@ -153,7 +219,7 @@ fn direct_child_spans(node: OxcNode<'_>, source_len: Offset) -> Vec<(u32, u32)> 
         .filter(|(lo, hi)| lo < hi)
         .collect();
     spans.sort_unstable_by_key(|&(lo, _)| lo);
-    spans
+    ChildSpans::Heap(spans)
 }
 
 /// Collect hashbang and comment trivia inside `start..end`.
@@ -459,8 +525,9 @@ fn push_general_tokens(
     } else {
         Vec::new()
     };
-    let child_spans = direct_child_spans(node, source_len);
-    let operator_window = operator_window_for(node.node, start, end, &child_spans);
+    let child_spans_store = direct_child_spans(node, source_len);
+    let child_spans = child_spans_store.as_slice();
+    let operator_window = operator_window_for(node.node, start, end, child_spans);
     let mut operator_emitted = false;
     let mut child_idx = 0_usize;
 

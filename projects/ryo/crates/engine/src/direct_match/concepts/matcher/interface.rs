@@ -19,10 +19,12 @@ pub(crate) struct NodeContext<'a, T: SyntaxTreeServicePort> {
     pub(crate) base_ancestors: &'a [AncestorFrame<T::Node>],
     /// Extra ancestor frames pushed only while descending into child/descendant edges.
     pub(crate) extra_ancestors: &'a mut Vec<AncestorFrame<T::Node>>,
-    /// Direct children of the visited root node, cached across clauses on the same node.
-    pub(crate) root_children: &'a mut Vec<T::Node>,
-    /// Whether `root_children` has been populated for the currently visited node.
-    pub(crate) root_children_loaded: &'a mut Flag,
+    /// Immutable cached direct children of the visited node (empty when `root_children_valid == Lowered`).
+    pub(crate) root_children: &'a [T::Node],
+    /// Immutable cached `NodeFacts` parallel to `root_children`.
+    pub(crate) root_child_facts: &'a [NodeFacts],
+    /// Whether `root_children` and `root_child_facts` were preloaded for the visited node.
+    pub(crate) root_children_valid: Flag,
     /// All direct children of the immediate parent (or `[root]` at root).
     pub(crate) siblings: &'a [T::Node],
     /// Index of the current node inside `siblings`.

@@ -345,4 +345,9 @@ fn kind_mask_insert_contains_and_subset() {
     assert_eq!(wide.contains(KindBits(513)), crate::Flag::Raised);
     assert_eq!(narrow.is_subset_of(&wide), crate::Flag::Raised);
     assert_eq!(wide.is_subset_of(&narrow), crate::Flag::Lowered);
+    assert_eq!(narrow.intersects(&wide), crate::Flag::Raised);
+    assert_eq!(
+        narrow.intersects(&crate::walk::concepts::syntax_tree::schema::KindMask::empty()),
+        crate::Flag::Lowered
+    );
 }

@@ -399,7 +399,9 @@ where
     /// Compact flat list of admitted node-root clause IDs grouped by `KindBits`.
     active_node_clauses: Vec<ClauseId>,
     /// `(start, end)` range inside `active_node_clauses` per `KindBits` slot.
-    active_kind_ranges: Vec<(u32, u32)>,
+    active_kind_ranges: Vec<(usize, usize)>,
+    /// Whether any admitted clause for a given `KindBits` inspects direct children of the root.
+    kind_needs_children: Vec<Flag>,
     /// Admitted wildcard node-root clauses (`kinds.is_empty()`).
     active_any_clauses: Vec<ClauseId>,
     /// Lazily populated line-start offsets shared across visits in this file.
@@ -408,8 +410,10 @@ where
     hits: Vec<StructuralHit<T::Node>>,
     /// Extra ancestor frames pushed only when descending into child/descendant edges.
     extra_ancestors: Vec<AncestorFrame<T::Node>>,
-    /// Cached direct children of the currently visited node across clauses.
+    /// Preloaded direct children of the currently visited node (immutable during clause matching).
     root_children: Vec<T::Node>,
+    /// Preloaded `NodeFacts` parallel to `root_children`.
+    root_child_facts: Vec<NodeFacts>,
     /// Reusable binding-match scratch buffer (zero per-node allocation).
     scratch_matched: Vec<Vec<BoundSlot<T::Node>>>,
     /// Reusable direct-token buffer (zero per-node allocation).
@@ -454,19 +458,6 @@ where
             TokenSelection::Only(token_mask)
         };
 
-        let kind_count = visitor.program.by_kind.len();
-        let mut active_node_clauses = Vec::new();
-        let mut active_kind_ranges = Vec::with_capacity(kind_count);
-        for bucket in &visitor.program.by_kind {
-            let start = u32::try_from(active_node_clauses.len()).unwrap_or(u32::MAX);
-            for &id in bucket {
-                if visitor.admitted.get(id.0) == Some(&Flag::Raised) {
-                    active_node_clauses.push(id);
-                }
-            }
-            let end = u32::try_from(active_node_clauses.len()).unwrap_or(u32::MAX);
-            active_kind_ranges.push((start, end));
-        }
         let active_any_clauses: Vec<ClauseId> = visitor
             .program
             .any_kind_clauses
@@ -474,6 +465,39 @@ where
             .copied()
             .filter(|id| visitor.admitted.get(id.0) == Some(&Flag::Raised))
             .collect();
+        let any_needs_children = active_any_clauses.iter().any(|id| {
+            visitor
+                .program
+                .clauses
+                .get(id.0)
+                .is_some_and(|clause| clause.root_needs_children == Flag::Raised)
+        });
+
+        let kind_count = visitor.program.by_kind.len();
+        let mut active_node_clauses = Vec::new();
+        let mut active_kind_ranges = Vec::with_capacity(kind_count);
+        let mut kind_needs_children = Vec::with_capacity(kind_count);
+        for bucket in &visitor.program.by_kind {
+            let start = active_node_clauses.len();
+            let mut needs = any_needs_children;
+            for &id in bucket {
+                if visitor.admitted.get(id.0) == Some(&Flag::Raised) {
+                    active_node_clauses.push(id);
+                    if !needs
+                        && visitor
+                            .program
+                            .clauses
+                            .get(id.0)
+                            .is_some_and(|clause| clause.root_needs_children == Flag::Raised)
+                    {
+                        needs = true;
+                    }
+                }
+            }
+            let end = active_node_clauses.len();
+            active_kind_ranges.push((start, end));
+            kind_needs_children.push(if needs { Flag::Raised } else { Flag::Lowered });
+        }
 
         Self {
             visitor,
@@ -482,11 +506,13 @@ where
             token_root_selection,
             active_node_clauses,
             active_kind_ranges,
+            kind_needs_children,
             active_any_clauses,
             line_starts: Vec::new(),
             hits: Vec::new(),
             extra_ancestors: Vec::new(),
             root_children: Vec::new(),
+            root_child_facts: Vec::new(),
             scratch_matched: Vec::new(),
             scratch_tokens: Vec::new(),
         }
@@ -564,85 +590,85 @@ where
     ) -> Result<WalkAction, WalkError> {
         let program = self.visitor.program;
         let kind_idx = usize::from(u16::from(facts.kind));
-        let (range_lo, range_hi) = self
-            .active_kind_ranges
-            .get(kind_idx)
-            .copied()
-            .unwrap_or((0, 0));
-        let kind_clauses = self
-            .active_node_clauses
-            .get(usize::try_from(range_lo).unwrap_or(0)..usize::try_from(range_hi).unwrap_or(0))
-            .unwrap_or(&[]);
+        let kind_clauses = match self.active_kind_ranges.get(kind_idx) {
+            Some(&(range_lo, range_hi)) => self
+                .active_node_clauses
+                .get(range_lo..range_hi)
+                .ok_or(WalkError::Library)?,
+            None => &[],
+        };
         let any_clauses = &self.active_any_clauses;
         let check_tokens = self.check_tokens == Flag::Raised;
         let has_node_work = !kind_clauses.is_empty() || !any_clauses.is_empty();
 
         if has_node_work || check_tokens {
             self.extra_ancestors.clear();
-            self.root_children.clear();
-            let mut root_children_loaded = Flag::Lowered;
+            let want_children = if has_node_work {
+                self.kind_needs_children
+                    .get(kind_idx)
+                    .copied()
+                    .unwrap_or(Flag::Lowered)
+            } else {
+                Flag::Lowered
+            };
+            let (root_children_valid, root_child_kinds) = maybe_preload_children(
+                want_children,
+                self.tree,
+                node,
+                &mut self.root_children,
+                &mut self.root_child_facts,
+            );
+            let node_bytes = if has_node_work {
+                slice_span_bytes(self.visitor.source, facts.span)?
+            } else {
+                &[]
+            };
             let mut ctx = NodeContext {
                 tree: self.tree,
                 source: self.visitor.source,
                 line_starts: &mut self.line_starts,
                 base_ancestors: ancestors,
                 extra_ancestors: &mut self.extra_ancestors,
-                root_children: &mut self.root_children,
-                root_children_loaded: &mut root_children_loaded,
+                root_children: &self.root_children,
+                root_child_facts: &self.root_child_facts,
+                root_children_valid,
                 siblings,
                 sibling_index,
             };
             if has_node_work {
-                for &clause_id in kind_clauses.iter().chain(any_clauses.iter()) {
-                    let clause = program.clauses.get(clause_id.0).ok_or(WalkError::Library)?;
-                    self.scratch_matched.clear();
-                    self.visitor.matcher.match_root(
-                        &mut ctx,
+                match_node_clauses(
+                    &NodeClauseVisit {
+                        program,
+                        matcher: self.visitor.matcher,
                         node,
                         facts,
-                        &clause.root,
-                        &mut self.scratch_matched,
-                    )?;
-                    for bindings in self.scratch_matched.drain(..) {
-                        self.hits.push(StructuralHit {
-                            clause: clause_id,
-                            bindings,
-                        });
-                    }
-                }
+                        kind_clauses,
+                        any_clauses,
+                        root_children_valid,
+                        root_child_kinds,
+                        node_bytes,
+                    },
+                    &mut ctx,
+                    &mut self.scratch_matched,
+                    &mut self.hits,
+                )?;
             }
             if check_tokens {
                 self.scratch_tokens.clear();
                 self.tree
                     .tokens(node, self.token_root_selection, &mut self.scratch_tokens);
-                let owner = AncestorFrame { node, facts };
-                for &token in &self.scratch_tokens {
-                    let tok_idx = usize::from(u16::from(token.kind));
-                    let tok_clauses = program
-                        .token_by_kind
-                        .get(tok_idx)
-                        .map_or(&[][..], Box::as_ref);
-                    for &clause_id in tok_clauses.iter().chain(program.any_token_clauses.iter()) {
-                        if self.visitor.admitted.get(clause_id.0) != Some(&Flag::Raised) {
-                            continue;
-                        }
-                        let clause = program.clauses.get(clause_id.0).ok_or(WalkError::Library)?;
-                        self.scratch_matched.clear();
-                        self.visitor.matcher.match_token_root(
-                            &mut ctx,
-                            owner,
-                            token,
-                            &clause.root,
-                            &mut self.scratch_matched,
-                        )?;
-                        for bindings in self.scratch_matched.drain(..) {
-                            self.hits.push(StructuralHit {
-                                clause: clause_id,
-                                bindings,
-                            });
-                        }
-                    }
-                }
+                match_node_tokens(
+                    &TokenVisit {
+                        program,
+                        admitted: self.visitor.admitted,
+                        matcher: self.visitor.matcher,
+                        owner: AncestorFrame { node, facts },
+                        tokens: &self.scratch_tokens,
+                    },
+                    &mut ctx,
+                    &mut self.scratch_matched,
+                    &mut self.hits,
+                )?;
             }
         }
 
@@ -653,4 +679,179 @@ where
             .copied()
             .unwrap_or(WalkAction::Descend))
     }
+}
+
+/// Borrowed inputs for evaluating active node-root clauses on one visited production.
+struct NodeClauseVisit<'a, M, Node> {
+    /// Compiled pack program.
+    program: &'a DirectProgram,
+    /// Stateless matcher service.
+    matcher: &'a M,
+    /// Visited node handle.
+    node: Node,
+    /// Visited node structural facts.
+    facts: NodeFacts,
+    /// Admitted kind-specific clauses for `facts.kind`.
+    kind_clauses: &'a [ClauseId],
+    /// Admitted wildcard-kind clauses.
+    any_clauses: &'a [ClauseId],
+    /// Whether `root_child_kinds` was preloaded for `node`.
+    root_children_valid: Flag,
+    /// Union `KindMask` of direct children of `node`.
+    root_child_kinds: KindMask,
+    /// Source slice covering `facts.span`.
+    node_bytes: &'a [u8],
+}
+
+/// Evaluate all active node-root clauses for one visited production, applying O(1) root pre-guards.
+fn match_node_clauses<M, T>(
+    visit: &NodeClauseVisit<'_, M, T::Node>,
+    ctx: &mut NodeContext<'_, T>,
+    scratch_matched: &mut Vec<Vec<BoundSlot<T::Node>>>,
+    hits: &mut Vec<StructuralHit<T::Node>>,
+) -> Result<(), WalkError>
+where
+    M: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    for &clause_id in visit.kind_clauses.iter().chain(visit.any_clauses.iter()) {
+        let clause = visit
+            .program
+            .clauses
+            .get(clause_id.0)
+            .ok_or(WalkError::Library)?;
+        if clause_passes_root_guards(
+            clause,
+            visit.root_children_valid,
+            &visit.root_child_kinds,
+            visit.node_bytes,
+        ) == Flag::Lowered
+        {
+            continue;
+        }
+        scratch_matched.clear();
+        visit
+            .matcher
+            .match_root(ctx, visit.node, visit.facts, &clause.root, scratch_matched)?;
+        hits.extend(scratch_matched.drain(..).map(|bindings| StructuralHit {
+            clause: clause_id,
+            bindings,
+        }));
+    }
+    Ok(())
+}
+
+/// Check O(1) precomputed child-kind and required-needle guards for one clause on the visited node.
+fn clause_passes_root_guards(
+    clause: &crate::direct_match::schema::CompiledClause,
+    root_children_valid: Flag,
+    root_child_kinds: &KindMask,
+    node_bytes: &[u8],
+) -> Flag {
+    if root_children_valid == Flag::Raised
+        && !clause
+            .required_child_masks
+            .iter()
+            .all(|req| root_child_kinds.intersects(req) == Flag::Raised)
+    {
+        return Flag::Lowered;
+    }
+    clause.root_required_needle.matches(node_bytes)
+}
+
+/// Slice `source` by `span`, failing loudly on out-of-bounds spans.
+fn slice_span_bytes(source: &[u8], span: ByteSpan) -> Result<&[u8], WalkError> {
+    let start = usize::try_from(u32::from(span.start)).map_err(|_error| WalkError::Library)?;
+    let end = usize::try_from(u32::from(span.end)).map_err(|_error| WalkError::Library)?;
+    source.get(start..end).ok_or(WalkError::Library)
+}
+
+/// Preload direct children, their `NodeFacts`, and their union `KindMask` when needed.
+fn maybe_preload_children<T>(
+    preload: Flag,
+    tree: &T,
+    node: T::Node,
+    children: &mut Vec<T::Node>,
+    facts: &mut Vec<NodeFacts>,
+) -> (Flag, KindMask)
+where
+    T: SyntaxTreeServicePort,
+{
+    if preload == Flag::Lowered {
+        return (Flag::Lowered, KindMask::empty());
+    }
+    children.clear();
+    facts.clear();
+    tree.children(node, children);
+    facts.reserve(children.len());
+    let mut kinds = KindMask::empty();
+    for &child in children.iter() {
+        let child_facts = tree.node(child);
+        kinds.insert(child_facts.kind);
+        facts.push(child_facts);
+    }
+    (Flag::Raised, kinds)
+}
+
+/// Borrowed inputs for matching admitted token-root clauses on one visited node.
+struct TokenVisit<'a, M, Node> {
+    /// Compiled pack program.
+    program: &'a DirectProgram,
+    /// Per-clause file admission flags.
+    admitted: &'a [Flag],
+    /// Stateless matcher service.
+    matcher: &'a M,
+    /// Enclosing AST node frame.
+    owner: AncestorFrame<Node>,
+    /// Filtered direct tokens of `owner`.
+    tokens: &'a [SyntaxToken],
+}
+
+/// Evaluate admitted token-root clauses over the filtered direct tokens of one visited node.
+fn match_node_tokens<M, T>(
+    visit: &TokenVisit<'_, M, T::Node>,
+    ctx: &mut NodeContext<'_, T>,
+    scratch_matched: &mut Vec<Vec<BoundSlot<T::Node>>>,
+    hits: &mut Vec<StructuralHit<T::Node>>,
+) -> Result<(), WalkError>
+where
+    M: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    for &token in visit.tokens {
+        let tok_idx = usize::from(u16::from(token.kind));
+        let tok_clauses = visit
+            .program
+            .token_by_kind
+            .get(tok_idx)
+            .map_or(&[][..], Box::as_ref);
+        for &clause_id in tok_clauses
+            .iter()
+            .chain(visit.program.any_token_clauses.iter())
+        {
+            if visit.admitted.get(clause_id.0) != Some(&Flag::Raised) {
+                continue;
+            }
+            let clause = visit
+                .program
+                .clauses
+                .get(clause_id.0)
+                .ok_or(WalkError::Library)?;
+            scratch_matched.clear();
+            visit.matcher.match_token_root(
+                ctx,
+                visit.owner,
+                token,
+                &clause.root,
+                scratch_matched,
+            )?;
+            for bindings in scratch_matched.drain(..) {
+                hits.push(StructuralHit {
+                    clause: clause_id,
+                    bindings,
+                });
+            }
+        }
+    }
+    Ok(())
 }

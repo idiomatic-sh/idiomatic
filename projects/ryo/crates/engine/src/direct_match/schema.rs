@@ -3,7 +3,7 @@
 use crate::direct_walk::schema::WalkAction;
 use aho_corasick::AhoCorasick;
 use regex::bytes::Regex;
-use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
 use ryo_language::{Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgePath, MatchCondition, MatchExtent, MatchValue, Navigation,
@@ -121,6 +121,8 @@ pub struct CompiledEdge {
     pub through: EdgePath,
     /// Quantifier / witness selector.
     pub seal: Seal,
+    /// Precomputed grammar-closure descent mask for `Navigation::Descendant` node searches.
+    pub descend_mask: TokenSelection,
     /// Target shape evaluated on pulled candidates.
     pub target: CompiledShape,
 }
@@ -132,6 +134,45 @@ pub enum RequiredNeedle {
     None,
     /// Any matching element (and its enclosing owner) must contain these exact bytes.
     Exact(Box<[u8]>),
+}
+
+impl RequiredNeedle {
+    /// Whether `haystack` contains this required literal needle (or `Flag::Raised` when `None`).
+    #[inline]
+    #[must_use]
+    pub fn matches(&self, haystack: &[u8]) -> Flag {
+        let Self::Exact(needle) = self else {
+            return Flag::Raised;
+        };
+        let Some((&first, rest)) = needle.split_first() else {
+            return Flag::Raised;
+        };
+        if rest.is_empty() {
+            return if haystack.contains(&first) {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
+        }
+        let Some(limit) = haystack.len().checked_sub(needle.len()) else {
+            return Flag::Lowered;
+        };
+        let mut pos = 0_usize;
+        while pos <= limit {
+            let Some(window) = haystack.get(pos..=limit) else {
+                return Flag::Lowered;
+            };
+            let Some(rel) = window.iter().position(|&byte| byte == first) else {
+                return Flag::Lowered;
+            };
+            let start = pos + rel;
+            if haystack.get(start + 1..start + needle.len()) == Some(rest) {
+                return Flag::Raised;
+            }
+            pos = start + 1;
+        }
+        Flag::Lowered
+    }
 }
 
 /// Compiled stateless structural shape evaluated directly over `SyntaxTreeServicePort`.
@@ -163,6 +204,10 @@ pub struct CompiledShape {
     pub edges: Box<[CompiledEdge]>,
     /// Output slot assignment for this shape.
     pub capture: CaptureMode,
+    /// Raised if this shape or any nested edge binds an output slot (`CaptureMode != Local`).
+    pub has_captures: Flag,
+    /// Raised if the owning clause reads `MatchProperty::Index` (preserving unfiltered token ordinals).
+    pub uses_index: Flag,
 }
 
 /// Compiled suppression policy attached to a clause.
@@ -251,6 +296,12 @@ pub struct CompiledClause {
     pub has_collection: Flag,
     /// Grammar closure bitmask/table index reachability for this clause's root kinds.
     pub root_kinds: Box<[KindBits]>,
+    /// Direct child kind masks required on the root node before evaluating this clause.
+    pub required_child_masks: Box<[KindMask]>,
+    /// Guaranteed byte substring required inside the root node's span before evaluating this clause.
+    pub root_required_needle: RequiredNeedle,
+    /// Whether evaluating this clause's root shape inspects direct children of the root node.
+    pub root_needs_children: Flag,
     /// Precomputed per-clause subtree descent mask (indexed by `KindBits`):
     /// `Flag::Raised` iff this clause can match a node inside a subtree of that kind.
     pub descend_mask: Box<[Flag]>,
