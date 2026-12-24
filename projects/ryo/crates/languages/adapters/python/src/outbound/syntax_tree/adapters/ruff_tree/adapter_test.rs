@@ -410,6 +410,8 @@ fn standalone_impure_expressions_mapping_fields_fstring_spec_and_trailing_tokens
 #[derive(Default)]
 struct TokenPresenceChecker {
     checked: usize,
+    whitespace_count: usize,
+    zero_width_dedent_count: usize,
 }
 
 struct TokenPresenceWalk<'a, T>(&'a mut TokenPresenceChecker, &'a T);
@@ -432,6 +434,10 @@ impl TreeConsumerServicePort for TokenPresenceChecker {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TokenPresenceWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut stack = vec![self.1.root()];
+        let whitespace_kind = crate::domain::syntax::types::kind_bits(Kind::Extra(
+            crate::domain::extras::types::Extra::Whitespace,
+        ));
+        let dedent_kind = crate::domain::syntax::types::kind_bits(Kind::Token(Token::Dedent));
         let mut children = Vec::new();
         let mut toks = Vec::new();
         while let Some(node) = stack.pop() {
@@ -443,6 +449,12 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TokenPresenceWalk<'_, T> 
             );
             for tok in &toks {
                 assert_eq!(self.1.has_token_kind(tok.kind), ryo_language::Flag::Raised);
+                if tok.kind == whitespace_kind && tok.span.start < tok.span.end {
+                    self.0.whitespace_count += 1;
+                }
+                if tok.kind == dedent_kind && tok.span.start == tok.span.end {
+                    self.0.zero_width_dedent_count += 1;
+                }
                 self.0.checked += 1;
             }
             children.clear();
@@ -473,4 +485,6 @@ fn token_presence_mask_covers_whitespace_and_zero_width_dedent_tokens() {
         Ok(SyntaxAcceptance::Accepted)
     );
     assert!(checker.checked >= 6);
+    assert!(checker.whitespace_count >= 1);
+    assert!(checker.zero_width_dedent_count >= 1);
 }

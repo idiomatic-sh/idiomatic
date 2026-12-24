@@ -4,17 +4,17 @@ use super::interface::EvaluatorServicePort;
 use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use crate::direct_match::schema::{
     BoundNode, BoundSlot, CommentDirectiveGrammar, CompiledClause, CompiledCondition,
-    CompiledPolicy, ConditionRegex, DirectHit, DirectProgram, NodeIdentity, StructuralHit,
-    value_has_window,
+    CompiledPolicy, ConditionRegex, DirectHit, DirectProgram, EquiJoinProperty, HitFactors,
+    NodeIdentity, StructuralHit, value_has_window,
 };
 use instrumentation::{Instruments, PointName};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    CharacterEscape, Compatibility, Disposition, FloatPrecision, RawComment, ScopedAnnotation,
-    SuppressionRequest, SyntaxItem, SyntaxItemKey, SyntaxValue,
+    CharacterEscape, Compatibility, Disposition, FloatPrecision, LiteralKey, RawComment,
+    ScopedAnnotation, SuppressionRequest, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::AnnotationKind;
@@ -238,32 +238,40 @@ where
                 .clauses
                 .get(hit.clause.0)
                 .ok_or(WalkError::Library)?;
-            let owners = (clause.has_collection == Flag::Raised).then(|| hit.bindings.clone());
-            let mut pending: Vec<FactRow<T::Node>> = vec![(hit.bindings, Vec::new())];
-
-            'row: while let Some((bindings, mut facts)) = pending.pop() {
-                let fact_owners = owners.as_deref().unwrap_or(&bindings);
-                for cond in &clause.conditions {
-                    let mut row_state = RowState {
-                        line_starts: &mut out.line_starts,
-                        bindings: &bindings,
-                        fact_owners,
-                        facts: &mut facts,
-                        pending: &mut pending,
-                    };
-                    if !self.materialize_and_check(cond, &view, &mut row_state)? {
-                        continue 'row;
-                    }
+            let mut initial_rows = match hit.factors {
+                HitFactors::Row(bindings) => vec![(bindings, Vec::new())],
+                HitFactors::Factored { prefix, columns } => {
+                    expand_factored_hit(clause, prefix, columns, &view)?
                 }
-                if clause.has_window == Flag::Raised {
-                    if let Ok(key) = output_identity(clause.extent, &bindings) {
-                        groups
-                            .entry((hit.clause.0, key.id, key.start, key.end))
-                            .or_default()
-                            .push((bindings, facts));
+            };
+            for (init_bindings, init_facts) in initial_rows.drain(..) {
+                let owners = (clause.has_collection == Flag::Raised).then(|| init_bindings.clone());
+                let mut pending: Vec<FactRow<T::Node>> = vec![(init_bindings, init_facts)];
+
+                'row: while let Some((bindings, mut facts)) = pending.pop() {
+                    let fact_owners = owners.as_deref().unwrap_or(&bindings);
+                    for cond in &clause.conditions {
+                        let mut row_state = RowState {
+                            line_starts: &mut out.line_starts,
+                            bindings: &bindings,
+                            fact_owners,
+                            facts: &mut facts,
+                            pending: &mut pending,
+                        };
+                        if !self.materialize_and_check(cond, &view, &mut row_state)? {
+                            continue 'row;
+                        }
                     }
-                } else {
-                    record_projection(clause, hit.clause.0, &bindings, &view, &mut out)?;
+                    if clause.has_window == Flag::Raised {
+                        if let Ok(key) = output_identity(clause.extent, &bindings) {
+                            groups
+                                .entry((hit.clause.0, key.id, key.start, key.end))
+                                .or_default()
+                                .push((bindings, facts));
+                        }
+                    } else {
+                        record_projection(clause, hit.clause.0, &bindings, &view, &mut out)?;
+                    }
                 }
             }
         }
@@ -400,6 +408,286 @@ where
         )
         .is_ok())
     }
+}
+
+/// Exact non-inferred literal inside an `ExpressionKey` for canonical equi-join bucketing.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum ExactLiteral {
+    /// Non-empty integer suffix.
+    Integer(Box<str>),
+    /// Explicit double precision bit pattern.
+    Double(u64),
+}
+
+/// Exact hashable join key for canonical prefix-major equi-joins in `evaluator`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum JoinKey {
+    /// Signed integer key (`FieldIndex`, `Start`, `End`, `BindingId`, `ScopeId`, etc.).
+    Number(i64),
+    /// Exact byte sequence (`Text`, `StaticName`, `StringDecoded`, etc.).
+    Bytes(Box<[u8]>),
+    /// Exact non-inferred `ExpressionKey` whose `Compatibility` reduces to structural equality.
+    Expression {
+        /// Canonical structural expression shape.
+        shape: Box<str>,
+        /// Exact literal keys in source order.
+        literals: Box<[ExactLiteral]>,
+    },
+}
+
+/// Classification of one slot's equi-join property value.
+enum JoinBucket {
+    /// Undefined/absent value; cannot satisfy `Comparison::Equal`.
+    Unsatisfiable,
+    /// Context-sensitive value (`Single`/`Inferred`/empty-integer `ExpressionKey`); pairs with all valid rows.
+    Wildcard,
+    /// Exact deterministic key safe for hash-bucketing.
+    Exact(JoinKey),
+}
+
+/// Classify a `SyntaxValue` for equi-join bucketing, failing loudly on unexpected `Items`.
+fn classify_syntax_value(value: &SyntaxValue) -> Result<JoinBucket, WalkError> {
+    match value {
+        SyntaxValue::Number(num) => Ok(JoinBucket::Exact(JoinKey::Number(i64::from(*num)))),
+        SyntaxValue::Text(text) => Ok(JoinBucket::Exact(JoinKey::Bytes(text.as_bytes().into()))),
+        SyntaxValue::Expression(key) => {
+            let mut exact_literals = Vec::with_capacity(key.literals.len());
+            for lit in &key.literals {
+                match lit {
+                    LiteralKey::Integer(digits) if !digits.is_empty() => {
+                        exact_literals.push(ExactLiteral::Integer(digits.clone()));
+                    }
+                    LiteralKey::Double(bits) => {
+                        exact_literals.push(ExactLiteral::Double(*bits));
+                    }
+                    LiteralKey::Integer(_) | LiteralKey::Single(_) | LiteralKey::Inferred(..) => {
+                        return Ok(JoinBucket::Wildcard);
+                    }
+                }
+            }
+            Ok(JoinBucket::Exact(JoinKey::Expression {
+                shape: key.shape.clone(),
+                literals: exact_literals.into_boxed_slice(),
+            }))
+        }
+        SyntaxValue::Absent => Ok(JoinBucket::Unsatisfiable),
+        SyntaxValue::Items(_) => Err(WalkError::Library),
+        SyntaxValue::FloatOrder { .. }
+        | SyntaxValue::BindingState(_)
+        | SyntaxValue::BindingAccess(_)
+        | SyntaxValue::PatternStatus(_) => Ok(JoinBucket::Wildcard),
+    }
+}
+
+/// Evaluate one `EquiJoinProperty` on `bindings` (reusing cached `facts` when already materialized).
+fn eval_join_property<T, Pol>(
+    view: &FileView<'_, T, Pol>,
+    bindings: &[BoundSlot<T::Node>],
+    facts: &mut Vec<(Count, SyntaxProperty, SyntaxValue)>,
+    slot: Count,
+    property: EquiJoinProperty,
+) -> Result<JoinBucket, WalkError>
+where
+    T: SyntaxTreeServicePort,
+    Pol: PolicyServicePort,
+{
+    let Some(bound) = find_slot(bindings, slot) else {
+        return Ok(JoinBucket::Unsatisfiable);
+    };
+    match property {
+        EquiJoinProperty::FieldIndex => {
+            let val = i64::try_from(bound.field_index.0).map_err(|_err| WalkError::Library)?;
+            Ok(JoinBucket::Exact(JoinKey::Number(val)))
+        }
+        EquiJoinProperty::Start => Ok(JoinBucket::Exact(JoinKey::Number(i64::from(bound.start)))),
+        EquiJoinProperty::End => Ok(JoinBucket::Exact(JoinKey::Number(i64::from(bound.end)))),
+        EquiJoinProperty::Text => {
+            let Ok(bytes) = slice_bytes(view.source, bound.start, bound.end) else {
+                return Ok(JoinBucket::Unsatisfiable);
+            };
+            Ok(JoinBucket::Exact(JoinKey::Bytes(bytes.into())))
+        }
+        EquiJoinProperty::Fact(prop) => {
+            if let Some((_, _, existing)) = facts
+                .iter()
+                .find(|(seen_slot, seen_prop, _)| *seen_slot == slot && *seen_prop == prop)
+            {
+                return classify_syntax_value(existing);
+            }
+            let value = match bound.node {
+                BoundNode::Node(native) => view.tree.fact(native, prop)?,
+                BoundNode::Token { owner, token } => view.tree.token_fact(owner, token, prop)?,
+                BoundNode::Leaf => SyntaxValue::Absent,
+            };
+            let bucket = classify_syntax_value(&value)?;
+            facts.push((slot, prop, value));
+            Ok(bucket)
+        }
+    }
+}
+
+/// Merge two sorted ascending index slices without duplicates, preserving exact column order.
+fn merge_sorted_indices(exact: &[usize], wildcards: &[usize], out: &mut Vec<usize>) {
+    out.clear();
+    let (mut left_idx, mut right_idx) = (0_usize, 0_usize);
+    while let (Some(&left_val), Some(&right_val)) = (exact.get(left_idx), wildcards.get(right_idx))
+    {
+        match left_val.cmp(&right_val) {
+            Ordering::Less => {
+                out.push(left_val);
+                left_idx += 1;
+            }
+            Ordering::Greater => {
+                out.push(right_val);
+                right_idx += 1;
+            }
+            Ordering::Equal => {
+                out.push(left_val);
+                left_idx += 1;
+                right_idx += 1;
+            }
+        }
+    }
+    if let Some(rest) = exact.get(left_idx..) {
+        out.extend_from_slice(rest);
+    }
+    if let Some(rest) = wildcards.get(right_idx..) {
+        out.extend_from_slice(rest);
+    }
+}
+
+/// Join `current` prefix rows with `column` in exact prefix-major order using one canonical equi-join.
+fn hash_join_column<T, Pol>(
+    view: &FileView<'_, T, Pol>,
+    current: Vec<FactRow<T::Node>>,
+    column: &[Vec<BoundSlot<T::Node>>],
+    left_slot: Count,
+    right_slot: Count,
+    property: EquiJoinProperty,
+) -> Result<Vec<FactRow<T::Node>>, WalkError>
+where
+    T: SyntaxTreeServicePort,
+    Pol: PolicyServicePort,
+{
+    let mut right_index: FxHashMap<JoinKey, Vec<usize>> =
+        FxHashMap::with_capacity_and_hasher(column.len(), FxBuildHasher);
+    let mut right_wildcards = Vec::new();
+    let mut right_valid = Vec::new();
+    let mut right_facts: Vec<Vec<(Count, SyntaxProperty, SyntaxValue)>> =
+        Vec::with_capacity(column.len());
+
+    for (col_idx, suffix) in column.iter().enumerate() {
+        let mut facts = Vec::new();
+        match eval_join_property(view, suffix, &mut facts, right_slot, property)? {
+            JoinBucket::Unsatisfiable => {}
+            JoinBucket::Wildcard => {
+                right_wildcards.push(col_idx);
+                right_valid.push(col_idx);
+            }
+            JoinBucket::Exact(key) => {
+                right_index.entry(key).or_default().push(col_idx);
+                right_valid.push(col_idx);
+            }
+        }
+        right_facts.push(facts);
+    }
+    if right_valid.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut out = Vec::new();
+    let mut merged_indices = Vec::new();
+    for (prefix_bindings, mut prefix_facts) in current {
+        let bucket = eval_join_property(
+            view,
+            &prefix_bindings,
+            &mut prefix_facts,
+            left_slot,
+            property,
+        )?;
+        let indices: &[usize] = match bucket {
+            JoinBucket::Unsatisfiable => continue,
+            JoinBucket::Wildcard => &right_valid,
+            JoinBucket::Exact(key) => {
+                let exact = right_index.get(&key).map_or(&[][..], Vec::as_slice);
+                if right_wildcards.is_empty() {
+                    exact
+                } else {
+                    merge_sorted_indices(exact, &right_wildcards, &mut merged_indices);
+                    &merged_indices
+                }
+            }
+        };
+        for &col_idx in indices {
+            if let (Some(suffix), Some(suffix_facts)) =
+                (column.get(col_idx), right_facts.get(col_idx))
+            {
+                let mut bindings = Vec::with_capacity(prefix_bindings.len() + suffix.len());
+                bindings.extend_from_slice(&prefix_bindings);
+                bindings.extend_from_slice(suffix);
+                let mut facts = Vec::with_capacity(prefix_facts.len() + suffix_facts.len());
+                facts.extend_from_slice(&prefix_facts);
+                facts.extend_from_slice(suffix_facts);
+                out.push((bindings, facts));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Expand one factored root structural hit into surviving `FactRow`s in canonical prefix-major order.
+fn expand_factored_hit<T, Pol>(
+    clause: &CompiledClause,
+    prefix: Vec<BoundSlot<T::Node>>,
+    columns: Vec<Vec<Vec<BoundSlot<T::Node>>>>,
+    view: &FileView<'_, T, Pol>,
+) -> Result<Vec<FactRow<T::Node>>, WalkError>
+where
+    T: SyntaxTreeServicePort,
+    Pol: PolicyServicePort,
+{
+    let mut current: Vec<FactRow<T::Node>> = vec![(prefix, Vec::new())];
+    for column in columns {
+        if current.is_empty() || column.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some((first_left, _)) = current.first() else {
+            return Ok(Vec::new());
+        };
+        let Some(first_right) = column.first() else {
+            return Ok(Vec::new());
+        };
+        let mut matched_join = None;
+        for join in &clause.equi_joins {
+            let left_in_cur = first_left.iter().any(|item| item.slot == join.left);
+            let right_in_col = first_right.iter().any(|item| item.slot == join.right);
+            if left_in_cur && right_in_col {
+                matched_join = Some((join.left, join.right, join.property));
+                break;
+            }
+            let right_in_cur = first_left.iter().any(|item| item.slot == join.right);
+            let left_in_col = first_right.iter().any(|item| item.slot == join.left);
+            if right_in_cur && left_in_col {
+                matched_join = Some((join.right, join.left, join.property));
+                break;
+            }
+        }
+        if let Some((left_slot, right_slot, property)) = matched_join {
+            current = hash_join_column(view, current, &column, left_slot, right_slot, property)?;
+        } else {
+            let mut next = Vec::with_capacity(current.len().saturating_mul(column.len()));
+            for (prefix_bindings, prefix_facts) in &current {
+                for suffix in &column {
+                    let mut bindings = Vec::with_capacity(prefix_bindings.len() + suffix.len());
+                    bindings.extend_from_slice(prefix_bindings);
+                    bindings.extend_from_slice(suffix);
+                    next.push((bindings, prefix_facts.clone()));
+                }
+            }
+            current = next;
+        }
+    }
+    Ok(current)
 }
 
 /// Expand a `SyntaxValue::Items` collection into per-item candidate rows.

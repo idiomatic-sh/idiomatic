@@ -34,6 +34,58 @@ use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use std::cell::Cell;
 
+use super::schema::{DirectCompileError, DirectHit};
+
+/// Typed test execution error (zero `dyn`, zero `.expect()`).
+#[derive(Debug)]
+enum DirectTestError {
+    /// Pack compilation failed.
+    Compile(DirectCompileError),
+    /// Direct execution failed.
+    Walk(WalkError),
+}
+
+impl std::fmt::Display for DirectTestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Compile(err) => write!(f, "compile error: {err}"),
+            Self::Walk(err) => write!(f, "walk error: {err}"),
+        }
+    }
+}
+
+impl From<DirectCompileError> for DirectTestError {
+    fn from(err: DirectCompileError) -> Self {
+        Self::Compile(err)
+    }
+}
+
+impl From<WalkError> for DirectTestError {
+    fn from(err: WalkError) -> Self {
+        Self::Walk(err)
+    }
+}
+
+/// Compile and execute plans against a `FixtureProvider` without `.expect()`.
+fn run_fixture_plans(
+    provider: &FixtureProvider,
+    grammar: &[GrammarClosure],
+    plans: &[MatchPlan],
+    file: &str,
+    source: &[u8],
+) -> Result<Vec<DirectHit>, DirectTestError> {
+    let compiler = factory::compiler(QuietKit);
+    let program = compiler.compile(grammar, plans)?;
+    let policy = RecordingPolicy::default();
+    let mut exec = factory::executor(
+        provider,
+        &policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+    Ok(exec.execute(&program, NameText::from(file), ByteSlice::from(source))?)
+}
+
 /// Quiet no-op recorder for unit tests.
 #[derive(Clone, Copy, Default)]
 struct QuietKit;
@@ -980,7 +1032,7 @@ fn reentrancy_fixture() -> FixtureProvider {
 }
 
 #[test]
-fn child_parent_child_reentrancy_preserved() {
+fn child_parent_child_reentrancy_preserved() -> Result<(), DirectTestError> {
     let source = b"x + y";
     let provider = reentrancy_fixture();
     let reentrant_plan = MatchPlan {
@@ -1031,28 +1083,14 @@ fn child_parent_child_reentrancy_preserved() {
         },
         alternatives: vec![],
     };
-    let compiler = factory::compiler(QuietKit);
-    let program = compiler.compile(&[], &[reentrant_plan]).expect("compile");
-    let policy = RecordingPolicy::default();
-    let mut exec = factory::executor(
-        &provider,
-        &policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
-    let hits = exec
-        .execute(
-            &program,
-            NameText::from("src/c.ts"),
-            ByteSlice::from(source.as_slice()),
-        )
-        .expect("execute");
+    let hits = run_fixture_plans(&provider, &[], &[reentrant_plan], "src/c.ts", source)?;
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].rule, hits[0].start, hits[0].end), (0, 0, 5));
+    Ok(())
 }
 
 #[test]
-fn child_token_field_index_preserves_unfiltered_ordinal() {
+fn child_token_field_index_preserves_unfiltered_ordinal() -> Result<(), DirectTestError> {
     let source = b"x + y";
     let provider = reentrancy_fixture();
     let index_plan = MatchPlan {
@@ -1085,28 +1123,14 @@ fn child_token_field_index_preserves_unfiltered_ordinal() {
         },
         alternatives: vec![],
     };
-    let compiler = factory::compiler(QuietKit);
-    let program = compiler.compile(&[], &[index_plan]).expect("compile");
-    let policy = RecordingPolicy::default();
-    let mut exec = factory::executor(
-        &provider,
-        &policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
-    let hits = exec
-        .execute(
-            &program,
-            NameText::from("src/c.ts"),
-            ByteSlice::from(source.as_slice()),
-        )
-        .expect("execute");
+    let hits = run_fixture_plans(&provider, &[], &[index_plan], "src/c.ts", source)?;
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].rule, hits[0].start, hits[0].end), (0, 2, 3));
+    Ok(())
 }
 
 #[test]
-fn token_root_field_index_preserves_unfiltered_ordinal() {
+fn token_root_field_index_preserves_unfiltered_ordinal() -> Result<(), DirectTestError> {
     let source = b"x + y";
     let provider = reentrancy_fixture();
     let token_root_index_plan = MatchPlan {
@@ -1128,26 +1152,16 @@ fn token_root_field_index_preserves_unfiltered_ordinal() {
         },
         alternatives: vec![],
     };
-    let compiler = factory::compiler(QuietKit);
-    let program = compiler
-        .compile(&[], &[token_root_index_plan])
-        .expect("compile");
-    let policy = RecordingPolicy::default();
-    let mut exec = factory::executor(
+    let hits = run_fixture_plans(
         &provider,
-        &policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
-    let hits = exec
-        .execute(
-            &program,
-            NameText::from("src/tok_idx.ts"),
-            ByteSlice::from(source.as_slice()),
-        )
-        .expect("execute");
+        &[],
+        &[token_root_index_plan],
+        "src/tok_idx.ts",
+        source,
+    )?;
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].start, hits[0].end), (2, 3));
+    Ok(())
 }
 
 fn sparse_grammar_fixture() -> FixtureProvider {
@@ -1207,7 +1221,8 @@ fn sparse_grammar_fixture() -> FixtureProvider {
 }
 
 #[test]
-fn sparse_grammar_descendant_never_skips_undeclared_intermediate_kind() {
+fn sparse_grammar_descendant_never_skips_undeclared_intermediate_kind()
+-> Result<(), DirectTestError> {
     let source = b"abc";
     let provider = sparse_grammar_fixture();
     let sparse_grammar = [GrammarClosure {
@@ -1241,22 +1256,509 @@ fn sparse_grammar_descendant_never_skips_undeclared_intermediate_kind() {
         },
         alternatives: vec![],
     };
-    let compiler = factory::compiler(QuietKit);
-    let program = compiler.compile(&sparse_grammar, &[plan]).expect("compile");
-    let policy = RecordingPolicy::default();
-    let mut exec = factory::executor(
-        &provider,
-        &policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
-    let hits = exec
-        .execute(
-            &program,
-            NameText::from("src/sparse.ts"),
-            ByteSlice::from(source.as_slice()),
-        )
-        .expect("execute");
+    let hits = run_fixture_plans(&provider, &sparse_grammar, &[plan], "src/sparse.ts", source)?;
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].start, hits[0].end), (1, 2));
+    Ok(())
+}
+
+fn make_leaf_node(kind: u16, field: u16, start: u32, end: u32, name: &str) -> FixtureNode {
+    FixtureNode {
+        facts: NodeFacts {
+            kind: KindBits(kind),
+            field: FieldCode(field),
+            tag: OperatorTag::Absent,
+            span: ByteSpan {
+                start: Offset(start),
+                end: Offset(end),
+            },
+        },
+        children: vec![],
+        fact_name: Some(name.to_owned()),
+        fact_number: None,
+    }
+}
+
+fn first_seal_join_fixture() -> FixtureProvider {
+    let mut nodes = vec![
+        FixtureNode {
+            facts: NodeFacts {
+                kind: KindBits(1),
+                field: FieldCode(0),
+                tag: OperatorTag::Absent,
+                span: ByteSpan {
+                    start: Offset(0),
+                    end: Offset(16),
+                },
+            },
+            children: vec![1, 2],
+            fact_name: None,
+            fact_number: None,
+        },
+        FixtureNode {
+            facts: NodeFacts {
+                kind: KindBits(2),
+                field: FieldCode(1),
+                tag: OperatorTag::Absent,
+                span: ByteSpan {
+                    start: Offset(0),
+                    end: Offset(8),
+                },
+            },
+            children: (3..13).collect(),
+            fact_name: Some("miss".to_owned()),
+            fact_number: None,
+        },
+        FixtureNode {
+            facts: NodeFacts {
+                kind: KindBits(2),
+                field: FieldCode(1),
+                tag: OperatorTag::Absent,
+                span: ByteSpan {
+                    start: Offset(8),
+                    end: Offset(16),
+                },
+            },
+            children: (13..23).collect(),
+            fact_name: Some("hit".to_owned()),
+            fact_number: None,
+        },
+    ];
+    for idx in 0_u32..10 {
+        nodes.push(make_leaf_node(3, 2, idx % 7, (idx % 7) + 1, "other"));
+    }
+    for idx in 0_u32..10 {
+        nodes.push(make_leaf_node(3, 2, 8 + (idx % 7), 9 + (idx % 7), "hit"));
+    }
+    FixtureProvider {
+        nodes,
+        tokens: vec![],
+        comments: vec![],
+        annotation_kind: AnnotationKind::Absent,
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+    }
+}
+
+#[test]
+fn equi_join_preserves_first_seal_structural_witness_selection() -> Result<(), DirectTestError> {
+    let source = b"0123456789abcdef";
+    let provider = first_seal_join_fixture();
+    let plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::Field(FieldCode(1)),
+                    through: EdgePath::Direct,
+                    seal: Seal::First,
+                    target: StructuralMatch {
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits(2)],
+                        tests: vec![],
+                        edges: vec![StructuralEdge {
+                            navigation: Navigation::Field(FieldCode(2)),
+                            through: EdgePath::Direct,
+                            seal: Seal::Exists,
+                            target: StructuralMatch {
+                                element: MatchElement::Node,
+                                kinds: vec![KindBits(3)],
+                                tests: vec![],
+                                edges: vec![],
+                                capture: CaptureMode::Operand(Count(1)),
+                            },
+                        }],
+                        capture: CaptureMode::Project,
+                    },
+                }],
+                capture: CaptureMode::Local,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![MatchCondition {
+                left: MatchValue::Read(Count(0), MatchProperty::Fact(SyntaxProperty::StaticName)),
+                comparison: Comparison::Equal,
+                right: MatchValue::Read(Count(1), MatchProperty::Fact(SyntaxProperty::StaticName)),
+            }],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let hits = run_fixture_plans(&provider, &[], &[plan], "src/first.ts", source)?;
+    assert_eq!(hits.len(), 0);
+    Ok(())
+}
+
+fn prefix_major_join_fixture() -> FixtureProvider {
+    FixtureProvider {
+        nodes: vec![
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(1),
+                    field: FieldCode(0),
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(0),
+                        end: Offset(10),
+                    },
+                },
+                children: vec![1, 2, 3, 4, 5, 6],
+                fact_name: None,
+                fact_number: None,
+            },
+            make_leaf_node(2, 1, 0, 1, "k"),
+            make_leaf_node(2, 1, 1, 2, "k"),
+            make_leaf_node(3, 2, 2, 3, "k"),
+            make_leaf_node(3, 2, 4, 5, "k"),
+            make_leaf_node(3, 2, 6, 7, "k"),
+            make_leaf_node(3, 2, 8, 9, "k"),
+        ],
+        tokens: vec![],
+        comments: vec![],
+        annotation_kind: AnnotationKind::Absent,
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+    }
+}
+
+fn two_field_join_edges() -> Vec<StructuralEdge> {
+    vec![
+        StructuralEdge {
+            navigation: Navigation::Field(FieldCode(1)),
+            through: EdgePath::Direct,
+            seal: Seal::Exists,
+            target: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![],
+                edges: vec![],
+                capture: CaptureMode::Operand(Count(1)),
+            },
+        },
+        StructuralEdge {
+            navigation: Navigation::Field(FieldCode(2)),
+            through: EdgePath::Direct,
+            seal: Seal::Exists,
+            target: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(3)],
+                tests: vec![],
+                edges: vec![],
+                capture: CaptureMode::Operand(Count(2)),
+            },
+        },
+    ]
+}
+
+#[test]
+fn equi_join_preserves_prefix_major_window_order() -> Result<(), DirectTestError> {
+    let source = b"0123456789";
+    let provider = prefix_major_join_fixture();
+    let window_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                edges: two_field_join_edges(),
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![
+                MatchCondition {
+                    left: MatchValue::Read(
+                        Count(1),
+                        MatchProperty::Fact(SyntaxProperty::StaticName),
+                    ),
+                    comparison: Comparison::Equal,
+                    right: MatchValue::Read(
+                        Count(2),
+                        MatchProperty::Fact(SyntaxProperty::StaticName),
+                    ),
+                },
+                MatchCondition {
+                    left: MatchValue::Maximum(Series::Difference(
+                        Box::new(Series::PriorMax(
+                            Box::new(Series::Start(Count(2))),
+                            Box::new(Series::Start(Count(0))),
+                        )),
+                        Box::new(Series::Start(Count(2))),
+                    )),
+                    comparison: Comparison::Equal,
+                    right: MatchValue::Number(6_i64.into()),
+                },
+            ],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let hits = run_fixture_plans(&provider, &[], &[window_plan], "src/win.ts", source)?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].start, hits[0].end), (0, 10));
+    Ok(())
+}
+
+#[test]
+fn equi_join_keeps_facts_dormant_when_structural_edge_rejects() -> Result<(), DirectTestError> {
+    let source = b"0123456789";
+    let provider = prefix_major_join_fixture();
+    let mut edges = two_field_join_edges();
+    edges.push(StructuralEdge {
+        navigation: Navigation::Child,
+        through: EdgePath::Direct,
+        seal: Seal::Absent,
+        target: StructuralMatch {
+            element: MatchElement::Node,
+            kinds: vec![KindBits(2)],
+            tests: vec![],
+            edges: vec![],
+            capture: CaptureMode::Local,
+        },
+    });
+    let dormant_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                edges,
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![MatchCondition {
+                left: MatchValue::Read(Count(1), MatchProperty::Fact(SyntaxProperty::StaticName)),
+                comparison: Comparison::Equal,
+                right: MatchValue::Read(Count(2), MatchProperty::Fact(SyntaxProperty::StaticName)),
+            }],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let rejected = run_fixture_plans(&provider, &[], &[dormant_plan], "src/dorm.ts", source)?;
+    assert_eq!(rejected.len(), 0);
+    assert_eq!(provider.fact_calls.get(), 0);
+    Ok(())
+}
+
+fn zero_width_siblings_fixture() -> FixtureProvider {
+    let tok = |kind: u16, start: u32, end: u32| {
+        (
+            0_usize,
+            SyntaxToken {
+                kind: KindBits(kind),
+                field: FieldCode(0),
+                span: ByteSpan {
+                    start: Offset(start),
+                    end: Offset(end),
+                },
+                significance: TokenSignificance::Significant,
+            },
+        )
+    };
+    FixtureProvider {
+        nodes: vec![FixtureNode {
+            facts: NodeFacts {
+                kind: KindBits(1),
+                field: FieldCode(0),
+                tag: OperatorTag::Absent,
+                span: ByteSpan {
+                    start: Offset(0),
+                    end: Offset(2),
+                },
+            },
+            children: vec![],
+            fact_name: None,
+            fact_number: None,
+        }],
+        tokens: vec![tok(60, 0, 1), tok(62, 1, 1), tok(62, 1, 1), tok(61, 1, 2)],
+        comments: vec![],
+        annotation_kind: AnnotationKind::Absent,
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+    }
+}
+
+#[test]
+fn identical_zero_width_sibling_tokens_keep_distinct_prev_and_next() -> Result<(), DirectTestError>
+{
+    let source = b"ab";
+    let provider = zero_width_siblings_fixture();
+    let plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::Child,
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    target: StructuralMatch {
+                        element: MatchElement::Token,
+                        kinds: vec![KindBits(62)],
+                        tests: vec![],
+                        edges: vec![
+                            StructuralEdge {
+                                navigation: Navigation::Prev,
+                                through: EdgePath::Direct,
+                                seal: Seal::Exists,
+                                target: StructuralMatch {
+                                    element: MatchElement::Token,
+                                    kinds: vec![KindBits(62)],
+                                    tests: vec![],
+                                    edges: vec![],
+                                    capture: CaptureMode::Local,
+                                },
+                            },
+                            StructuralEdge {
+                                navigation: Navigation::Next,
+                                through: EdgePath::Direct,
+                                seal: Seal::Exists,
+                                target: StructuralMatch {
+                                    element: MatchElement::Token,
+                                    kinds: vec![KindBits(61)],
+                                    tests: vec![],
+                                    edges: vec![],
+                                    capture: CaptureMode::Local,
+                                },
+                            },
+                        ],
+                        capture: CaptureMode::Project,
+                    },
+                }],
+                capture: CaptureMode::Local,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let hits = run_fixture_plans(&provider, &[], &[plan], "src/zw.py", source)?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].start, hits[0].end), (1, 1));
+    Ok(())
+}
+
+fn single_token_fixture() -> FixtureProvider {
+    FixtureProvider {
+        nodes: vec![FixtureNode {
+            facts: NodeFacts {
+                kind: KindBits(1),
+                field: FieldCode(0),
+                tag: OperatorTag::Absent,
+                span: ByteSpan {
+                    start: Offset(0),
+                    end: Offset(6),
+                },
+            },
+            children: vec![],
+            fact_name: None,
+            fact_number: None,
+        }],
+        tokens: vec![(
+            0,
+            SyntaxToken {
+                kind: KindBits(60),
+                field: FieldCode(0),
+                span: ByteSpan {
+                    start: Offset(0),
+                    end: Offset(6),
+                },
+                significance: TokenSignificance::Significant,
+            },
+        )],
+        comments: vec![],
+        annotation_kind: AnnotationKind::Absent,
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+    }
+}
+
+#[test]
+fn byte_guard_inner_concat_hir_and_root_end_bound_prune_before_work() -> Result<(), DirectTestError>
+{
+    let provider = single_token_fixture();
+    let token_match_plan = |pattern: &str| MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Token,
+                kinds: vec![KindBits(60)],
+                tests: vec![StructuralTest::Matches(WordText::from(pattern.to_owned()))],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+
+    let ws_plan = token_match_plan("[\x0b\x0c\u{00a0}]");
+    let ascii_hits = run_fixture_plans(
+        &provider,
+        &[],
+        std::slice::from_ref(&ws_plan),
+        "a.ts",
+        b"abcdef",
+    )?;
+    assert_eq!(ascii_hits.len(), 0);
+    assert_eq!(provider.parses.get(), 0);
+    let nbsp_hits = run_fixture_plans(
+        &provider,
+        &[],
+        &[ws_plan],
+        "b.ts",
+        "ab\u{00a0}cd".as_bytes(),
+    )?;
+    assert_eq!(nbsp_hits.len(), 1);
+    assert_eq!(provider.parses.get(), 1);
+
+    provider.parses.set(0);
+    let escape_plan = token_match_plan(r"(?:\\)*(\\[89])");
+    let miss_hits = run_fixture_plans(
+        &provider,
+        &[],
+        std::slice::from_ref(&escape_plan),
+        "c.ts",
+        b"abcdef",
+    )?;
+    assert_eq!(miss_hits.len(), 0);
+    assert_eq!(provider.parses.get(), 0);
+    let hit_esc = run_fixture_plans(&provider, &[], &[escape_plan], "d.ts", b"ab\\8cd")?;
+    assert_eq!(hit_esc.len(), 1);
+    assert_eq!(provider.parses.get(), 1);
+
+    let bound_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![MatchCondition {
+                left: MatchValue::Read(Count(0), MatchProperty::End),
+                comparison: Comparison::AtMost,
+                right: MatchValue::Number(4_i64.into()),
+            }],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let bound_hits = run_fixture_plans(&provider, &[], &[bound_plan], "e.ts", b"abcdef")?;
+    assert_eq!(bound_hits.len(), 0);
+    Ok(())
 }

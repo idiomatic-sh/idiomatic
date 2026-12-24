@@ -4,7 +4,7 @@ use crate::direct_walk::schema::WalkAction;
 use aho_corasick::AhoCorasick;
 use regex::bytes::Regex;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
-use ryo_language::{Flag, KindBits, SyntaxProperty};
+use ryo_language::{Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgePath, MatchCondition, MatchExtent, MatchValue, Navigation,
     PolicyRequest, Seal,
@@ -272,29 +272,70 @@ pub enum LiteralScreen {
     },
 }
 
+/// 256-bit byte-set mask used for sound regex pre-screening.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ByteBitMask {
+    /// Four 64-bit bitset words covering byte values `0..=255`.
+    words: [u64; 4],
+}
+
+impl ByteBitMask {
+    /// Create an empty 256-bit byte mask.
+    pub(crate) const fn empty() -> Self {
+        Self { words: [0_u64; 4] }
+    }
+
+    /// Mark `byte` as present in this mask.
+    pub(crate) fn insert(&mut self, byte: u8) {
+        let idx = usize::from(byte);
+        if let Some(word) = self.words.get_mut(idx >> 6_u32) {
+            *word |= 1_u64 << (idx & 63);
+        }
+    }
+
+    /// Mark all non-ASCII UTF-8 bytes (`0x80..=0xFF`) as present in this mask.
+    pub(crate) const fn insert_non_ascii(&mut self) {
+        self.words[2] = u64::MAX;
+        self.words[3] = u64::MAX;
+    }
+
+    /// Whether `byte` is present in this mask.
+    #[inline]
+    pub(crate) fn contains(&self, byte: u8) -> Flag {
+        let idx = usize::from(byte);
+        if self
+            .words
+            .get(idx >> 6_u32)
+            .is_some_and(|word| (word & (1_u64 << (idx & 63))) != 0)
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+}
+
 /// Fast 256-bit byte-presence pre-filter before running a full file-level regex.
 #[derive(Clone, Copy, Debug)]
-pub enum ScreenByteGuard {
+pub(crate) enum ScreenByteGuard {
     /// Run the compiled regex directly.
     None,
-    /// Every match must contain at least one byte with its bit set in `words`.
-    AnyByte([u64; 4]),
+    /// Every match must contain at least one byte present in this mask.
+    AnyByte(ByteBitMask),
 }
 
 impl ScreenByteGuard {
     /// Whether `source` may satisfy this byte guard.
     #[inline]
     #[must_use]
-    pub fn may_match(&self, source: &[u8]) -> Flag {
-        let Self::AnyByte(words) = self else {
+    pub(crate) fn may_match(&self, source: &[u8]) -> Flag {
+        let Self::AnyByte(mask) = self else {
             return Flag::Raised;
         };
-        if source.iter().any(|&byte| {
-            let idx = usize::from(byte);
-            words
-                .get(idx >> 6_u32)
-                .is_some_and(|word| (word & (1_u64 << (idx & 63))) != 0)
-        }) {
+        if source
+            .iter()
+            .any(|&byte| mask.contains(byte) == Flag::Raised)
+        {
             Flag::Raised
         } else {
             Flag::Lowered
@@ -304,16 +345,16 @@ impl ScreenByteGuard {
 
 /// One file-level regex paired with its optional sound byte-presence guard.
 #[derive(Clone, Debug)]
-pub struct ScreenedRegex {
+pub(crate) struct ScreenedRegex {
     /// Fast byte-class pre-filter derived from the regex HIR.
-    pub byte_guard: ScreenByteGuard,
+    pub(crate) byte_guard: ScreenByteGuard,
     /// Compiled unanchored byte regex.
-    pub regex: Regex,
+    pub(crate) regex: Regex,
 }
 
 /// Optional pre-parse regex screener for token-root clauses.
 #[derive(Clone, Debug)]
-pub enum RegexScreen {
+pub(crate) enum RegexScreen {
     /// No token-root file-level regex guards exist in the pack.
     Disabled,
     /// Individual regexes tested on source bytes for token-root clauses.
@@ -329,15 +370,39 @@ pub enum DirectoryGate {
     Prefixes(Box<[Box<str>]>),
 }
 
-/// Equi-join fact condition (`left.property == right.property`) used to prune large Cartesian edge joins.
+/// Optional inclusive upper bound on the root node's end byte offset (`root.end <= limit`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EquiFactJoin {
+pub enum MaxByteOffset {
+    /// Root end offset is unconstrained.
+    Unbounded,
+    /// Root end offset must not exceed this byte offset.
+    AtMost(Offset),
+}
+
+/// Typed property compared for equality across two bound slots in a factored root equi-join.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EquiJoinProperty {
+    /// Zero-based position inside the matched field list (`MatchProperty::FieldIndex`).
+    FieldIndex,
+    /// Inclusive UTF-8 byte start offset (`MatchProperty::Start`).
+    Start,
+    /// Exclusive UTF-8 byte end offset (`MatchProperty::End`).
+    End,
+    /// Source byte slice (`MatchProperty::Text`).
+    Text,
+    /// Language-adapter scalar or expression fact (`MatchProperty::Fact`).
+    Fact(SyntaxProperty),
+}
+
+/// Equi-join condition (`left.property == right.property`) executed canonically by `evaluator`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EquiJoin {
     /// First bound slot index.
     pub left: Count,
     /// Second bound slot index.
     pub right: Count,
-    /// Language property compared for equality.
-    pub property: SyntaxProperty,
+    /// Typed property compared for equality.
+    pub property: EquiJoinProperty,
 }
 
 /// One compiled `MatchClause` belonging to a `MatchPlan`.
@@ -353,8 +418,8 @@ pub struct CompiledClause {
     pub file_guards: Box<[CompiledCondition]>,
     /// Remaining conditions evaluated ONLY on surviving candidates.
     pub conditions: Box<[CompiledCondition]>,
-    /// Equi-fact conditions (`a.prop == b.prop`) used to hash-join large edge combinations.
-    pub equi_joins: Box<[EquiFactJoin]>,
+    /// Equi-join conditions (`a.prop == b.prop`) used by `evaluator` to join factored root hits.
+    pub equi_joins: Box<[EquiJoin]>,
     /// Suppression policy for surviving candidates.
     pub policy: CompiledPolicy,
     /// CNF literal needle groups in `DirectProgram::literal_screen`.
@@ -375,8 +440,12 @@ pub struct CompiledClause {
     pub required_child_masks: Box<[KindMask]>,
     /// Guaranteed byte substring required inside the root node's span before evaluating this clause.
     pub root_required_needle: RequiredNeedle,
+    /// Optional upper bound on the root node's end offset (`root.end <= limit`).
+    pub max_root_end: MaxByteOffset,
     /// Whether evaluating this clause's root shape inspects direct children of the root node.
     pub root_needs_children: Flag,
+    /// Whether evaluating this clause's root shape inspects direct tokens of the root node.
+    pub root_needs_tokens: Flag,
     /// Precomputed per-clause subtree descent mask (indexed by `KindBits`):
     /// `Flag::Raised` iff this clause can match a node inside a subtree of that kind.
     pub descend_mask: Box<[Flag]>,
@@ -386,29 +455,27 @@ pub struct CompiledClause {
 #[derive(Clone, Debug)]
 pub struct DirectProgram {
     /// All compiled clauses in pack order.
-    pub clauses: Box<[CompiledClause]>,
+    pub(crate) clauses: Box<[CompiledClause]>,
     /// Direct O(1) lookup table indexed by `KindBits`: node clauses whose root matches that kind.
-    pub by_kind: Box<[Box<[ClauseId]>]>,
+    pub(crate) by_kind: Box<[Box<[ClauseId]>]>,
     /// Node clauses whose root matches any kind (unconstrained root kind list).
-    pub any_kind_clauses: Box<[ClauseId]>,
+    pub(crate) any_kind_clauses: Box<[ClauseId]>,
     /// Direct O(1) lookup table indexed by `KindBits`: token/element root clauses.
-    pub token_by_kind: Box<[Box<[ClauseId]>]>,
+    pub(crate) token_by_kind: Box<[Box<[ClauseId]>]>,
     /// Token/element root clauses matching any token kind.
-    pub any_token_clauses: Box<[ClauseId]>,
+    pub(crate) any_token_clauses: Box<[ClauseId]>,
     /// Whether any clause in the pack has a `Token` or `Element` root.
-    pub has_token_roots: Flag,
+    pub(crate) has_token_roots: Flag,
     /// Precomputed `GrammarClosure` descent table indexed by `KindBits` (union over all clauses).
-    pub descend: Box<[WalkAction]>,
-    /// Per-production reachable kind sets from `GrammarClosure` for per-file pruning.
-    pub grammar_children: Box<[Box<[KindBits]>]>,
+    pub(crate) descend: Box<[WalkAction]>,
     /// Up-front directory gate before listing files.
-    pub directory_gate: DirectoryGate,
+    pub(crate) directory_gate: DirectoryGate,
     /// Optional single-pass literal screener before parsing.
-    pub literal_screen: LiteralScreen,
+    pub(crate) literal_screen: LiteralScreen,
     /// Optional single-pass regex screener before parsing.
-    pub regex_screen: RegexScreen,
+    pub(crate) regex_screen: RegexScreen,
     /// Shared pack-level comment directive grammar.
-    pub comment_grammar: CommentDirectiveGrammar,
+    pub(crate) comment_grammar: CommentDirectiveGrammar,
 }
 
 /// Live bound element carried during stateless direct-pull matching.
@@ -444,13 +511,27 @@ pub struct BoundSlot<Node> {
     pub node: BoundNode<Node>,
 }
 
+/// Structurally matched bindings emitted by `matcher` for `evaluator`.
+#[derive(Clone, Debug)]
+pub enum HitFactors<Node> {
+    /// Single pre-merged binding row (`slot 0` first).
+    Row(Vec<BoundSlot<Node>>),
+    /// Factored root-edge binding columns joined canonically in prefix-major order by `evaluator`.
+    Factored {
+        /// Root shape's own initial bindings.
+        prefix: Vec<BoundSlot<Node>>,
+        /// One sealed row list per capturing root edge, in canonical edge order.
+        columns: Vec<Vec<Vec<BoundSlot<Node>>>>,
+    },
+}
+
 /// One structurally matched candidate ready for surviving-candidate condition evaluation.
 #[derive(Clone, Debug)]
 pub struct StructuralHit<Node> {
     /// Index into `DirectProgram::clauses`.
     pub clause: ClauseId,
-    /// Ordered capture slots (`slot 0` first).
-    pub bindings: Vec<BoundSlot<Node>>,
+    /// Pre-merged row or factored root-edge binding columns.
+    pub factors: HitFactors<Node>,
 }
 
 /// Check whether `value` contains a window aggregate (`Maximum`, `DistinctCount`, `SameSet`).
