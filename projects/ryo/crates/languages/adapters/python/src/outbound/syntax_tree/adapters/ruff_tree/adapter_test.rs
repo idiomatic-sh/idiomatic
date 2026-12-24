@@ -406,3 +406,71 @@ fn standalone_impure_expressions_mapping_fields_fstring_spec_and_trailing_tokens
             .any(|tok| u32::from(tok.span.end) == 58)
     );
 }
+
+#[derive(Default)]
+struct TokenPresenceChecker {
+    checked: usize,
+}
+
+struct TokenPresenceWalk<'a, T>(&'a mut TokenPresenceChecker, &'a T);
+
+impl<'a, T> From<(&'a mut TokenPresenceChecker, &'a T)> for TokenPresenceWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut TokenPresenceChecker, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for TokenPresenceChecker {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ryo_language::ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = TokenPresenceWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TokenPresenceWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let mut stack = vec![self.1.root()];
+        let mut children = Vec::new();
+        let mut toks = Vec::new();
+        while let Some(node) = stack.pop() {
+            toks.clear();
+            self.1.tokens(
+                node,
+                ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+                &mut toks,
+            );
+            for tok in &toks {
+                assert_eq!(self.1.has_token_kind(tok.kind), ryo_language::Flag::Raised);
+                self.0.checked += 1;
+            }
+            children.clear();
+            self.1.children(node, &mut children);
+            for child in children.iter().rev().copied() {
+                stack.push(child);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn token_presence_mask_covers_whitespace_and_zero_width_dedent_tokens() {
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+    let mut checker = TokenPresenceChecker::default();
+    let src = b"def f():\n    x = 1\ny = 2\n";
+    assert_eq!(
+        open(
+            &adapter,
+            &mut checker,
+            &mut storage,
+            "indent.py",
+            src,
+            TokenDemand::WithTokens,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert!(checker.checked >= 6);
+}

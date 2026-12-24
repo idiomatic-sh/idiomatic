@@ -330,7 +330,10 @@ where
                 if state != ScreenVerdict::Pending {
                     return state == ScreenVerdict::Matched;
                 }
-                let matched = patterns.get(id).is_some_and(|re| re.is_match(source));
+                let matched = patterns.get(id).is_some_and(|entry| {
+                    entry.byte_guard.may_match(source) == Flag::Raised
+                        && entry.regex.is_match(source)
+                });
                 if let Some(cell) = cache.get_mut(id) {
                     *cell = if matched {
                         ScreenVerdict::Matched
@@ -447,6 +450,9 @@ where
                         if tree.has_token_kind(kind) == Flag::Raised {
                             check_tokens = Flag::Raised;
                             token_mask.insert(kind);
+                            if clause.root.uses_index == Flag::Raised {
+                                token_wildcard = Flag::Raised;
+                            }
                         }
                     }
                 }
@@ -732,7 +738,7 @@ where
         scratch_matched.clear();
         visit
             .matcher
-            .match_root(ctx, visit.node, visit.facts, &clause.root, scratch_matched)?;
+            .match_root(ctx, visit.node, visit.facts, clause, scratch_matched)?;
         hits.extend(scratch_matched.drain(..).map(|bindings| StructuralHit {
             clause: clause_id,
             bindings,
@@ -818,7 +824,7 @@ where
     M: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    for &token in visit.tokens {
+    for (tok_pos, &token) in visit.tokens.iter().enumerate() {
         let tok_idx = usize::from(u16::from(token.kind));
         let tok_clauses = visit
             .program
@@ -842,7 +848,8 @@ where
                 ctx,
                 visit.owner,
                 token,
-                &clause.root,
+                Count(tok_pos),
+                clause,
                 scratch_matched,
             )?;
             for bindings in scratch_matched.drain(..) {

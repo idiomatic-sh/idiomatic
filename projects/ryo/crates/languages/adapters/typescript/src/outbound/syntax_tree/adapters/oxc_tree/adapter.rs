@@ -280,6 +280,8 @@ pub(super) struct OxcTreeReader<'ast, 'a, I, D> {
     regex_cache: RefCell<HashMap<NodeKey, CachedPattern>>,
     /// Memoized `ExpressionPure` verdicts keyed by arena address.
     pure_cache: RefCell<HashMap<Address, OxcExpressionEffect>>,
+    /// Reusable scratch buffers for `push_node_tokens` (zero per-call child-span heap allocs).
+    token_scratch: RefCell<tokens::TokenScratch<'ast>>,
 }
 
 impl<'ast, 'a, I, D> From<OxcTreeInput<'ast, 'a, I, D>> for OxcTreeReader<'ast, 'a, I, D> {
@@ -299,6 +301,7 @@ impl<'ast, 'a, I, D> From<OxcTreeInput<'ast, 'a, I, D>> for OxcTreeReader<'ast, 
             flow: OnceCell::new(),
             regex_cache: RefCell::new(HashMap::new()),
             pure_cache: RefCell::new(HashMap::new()),
+            token_scratch: RefCell::new(tokens::TokenScratch::default()),
         }
     }
 }
@@ -331,12 +334,14 @@ where
         if self.demand == TokenDemand::NodesOnly {
             return;
         }
+        let mut scratch = self.token_scratch.borrow_mut();
         tokens::push_node_tokens(
             self.parsed,
             self.source,
             self.source_len,
             node,
             selection,
+            &mut scratch,
             out,
         );
     }

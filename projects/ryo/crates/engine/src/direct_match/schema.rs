@@ -121,57 +121,78 @@ pub struct CompiledEdge {
     pub through: EdgePath,
     /// Quantifier / witness selector.
     pub seal: Seal,
-    /// Precomputed grammar-closure descent mask for `Navigation::Descendant` node searches.
-    pub descend_mask: TokenSelection,
+    /// Proven grammar-closure exclusion mask for `Navigation::Descendant` node searches.
+    ///
+    /// A kind bit is set ONLY when explicitly declared in `GrammarClosure` and proven
+    /// unable to reach any target kind; undeclared sparse kinds are never skipped.
+    pub skip_descend_mask: KindMask,
     /// Target shape evaluated on pulled candidates.
     pub target: CompiledShape,
 }
 
-/// Optional exact byte substring guaranteed to occur inside any matching element.
+/// Optional exact byte substring(s) guaranteed to occur inside any matching element.
 #[derive(Clone, Debug)]
 pub enum RequiredNeedle {
     /// No guaranteed literal substring was extracted.
     None,
     /// Any matching element (and its enclosing owner) must contain these exact bytes.
     Exact(Box<[u8]>),
+    /// Any matching element must contain at least one of these byte slices.
+    AnyOf(Box<[Box<[u8]>]>),
+}
+
+/// Fast byte-subslice containment helper.
+#[inline]
+fn contains_subslice(haystack: &[u8], needle: &[u8]) -> Flag {
+    let Some((&first, rest)) = needle.split_first() else {
+        return Flag::Raised;
+    };
+    if rest.is_empty() {
+        return if haystack.contains(&first) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
+    }
+    let Some(limit) = haystack.len().checked_sub(needle.len()) else {
+        return Flag::Lowered;
+    };
+    let mut pos = 0_usize;
+    while pos <= limit {
+        let Some(window) = haystack.get(pos..=limit) else {
+            return Flag::Lowered;
+        };
+        let Some(rel) = window.iter().position(|&byte| byte == first) else {
+            return Flag::Lowered;
+        };
+        let start = pos + rel;
+        if haystack.get(start + 1..start + needle.len()) == Some(rest) {
+            return Flag::Raised;
+        }
+        pos = start + 1;
+    }
+    Flag::Lowered
 }
 
 impl RequiredNeedle {
-    /// Whether `haystack` contains this required literal needle (or `Flag::Raised` when `None`).
+    /// Whether `haystack` satisfies this required literal needle (or `Flag::Raised` when `None`).
     #[inline]
     #[must_use]
     pub fn matches(&self, haystack: &[u8]) -> Flag {
-        let Self::Exact(needle) = self else {
-            return Flag::Raised;
-        };
-        let Some((&first, rest)) = needle.split_first() else {
-            return Flag::Raised;
-        };
-        if rest.is_empty() {
-            return if haystack.contains(&first) {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            };
-        }
-        let Some(limit) = haystack.len().checked_sub(needle.len()) else {
-            return Flag::Lowered;
-        };
-        let mut pos = 0_usize;
-        while pos <= limit {
-            let Some(window) = haystack.get(pos..=limit) else {
-                return Flag::Lowered;
-            };
-            let Some(rel) = window.iter().position(|&byte| byte == first) else {
-                return Flag::Lowered;
-            };
-            let start = pos + rel;
-            if haystack.get(start + 1..start + needle.len()) == Some(rest) {
-                return Flag::Raised;
+        match self {
+            Self::None => Flag::Raised,
+            Self::Exact(needle) => contains_subslice(haystack, needle),
+            Self::AnyOf(needles) => {
+                if needles
+                    .iter()
+                    .any(|needle| contains_subslice(haystack, needle) == Flag::Raised)
+                {
+                    Flag::Raised
+                } else {
+                    Flag::Lowered
+                }
             }
-            pos = start + 1;
         }
-        Flag::Lowered
     }
 }
 
@@ -188,7 +209,7 @@ pub struct CompiledShape {
     pub tags: Box<[KindBits]>,
     /// Optional exact source bytes filter.
     pub source_exact: SourceExact,
-    /// Optional guaranteed byte substring required inside any match of this shape.
+    /// Optional guaranteed byte substring(s) required inside any match of this shape.
     pub required_needle: RequiredNeedle,
     /// Optional exact one-based start line filter.
     pub line_exact: LineExact,
@@ -206,7 +227,9 @@ pub struct CompiledShape {
     pub capture: CaptureMode,
     /// Raised if this shape or any nested edge binds an output slot (`CaptureMode != Local`).
     pub has_captures: Flag,
-    /// Raised if the owning clause reads `MatchProperty::Index` (preserving unfiltered token ordinals).
+    /// Raised if any direct edge of this shape uses a sibling axis (`Prev`/`Prior`/`Next`/`After`/`Before`/`Leading`).
+    pub needs_siblings: Flag,
+    /// Raised if the owning clause reads `MatchProperty::FieldIndex` (preserving unfiltered token ordinals).
     pub uses_index: Flag,
 }
 
@@ -249,13 +272,52 @@ pub enum LiteralScreen {
     },
 }
 
-/// Optional pre-parse SIMD regex screener for token-root clauses.
+/// Fast 256-bit byte-presence pre-filter before running a full file-level regex.
+#[derive(Clone, Copy, Debug)]
+pub enum ScreenByteGuard {
+    /// Run the compiled regex directly.
+    None,
+    /// Every match must contain at least one byte with its bit set in `words`.
+    AnyByte([u64; 4]),
+}
+
+impl ScreenByteGuard {
+    /// Whether `source` may satisfy this byte guard.
+    #[inline]
+    #[must_use]
+    pub fn may_match(&self, source: &[u8]) -> Flag {
+        let Self::AnyByte(words) = self else {
+            return Flag::Raised;
+        };
+        if source.iter().any(|&byte| {
+            let idx = usize::from(byte);
+            words
+                .get(idx >> 6_u32)
+                .is_some_and(|word| (word & (1_u64 << (idx & 63))) != 0)
+        }) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+}
+
+/// One file-level regex paired with its optional sound byte-presence guard.
+#[derive(Clone, Debug)]
+pub struct ScreenedRegex {
+    /// Fast byte-class pre-filter derived from the regex HIR.
+    pub byte_guard: ScreenByteGuard,
+    /// Compiled unanchored byte regex.
+    pub regex: Regex,
+}
+
+/// Optional pre-parse regex screener for token-root clauses.
 #[derive(Clone, Debug)]
 pub enum RegexScreen {
     /// No token-root file-level regex guards exist in the pack.
     Disabled,
-    /// Individual LazyDFA/SIMD regexes tested on source bytes for token-root clauses.
-    Patterns(Box<[Regex]>),
+    /// Individual regexes tested on source bytes for token-root clauses.
+    Patterns(Box<[ScreenedRegex]>),
 }
 
 /// Up-front directory gate derived from clause file-path conditions.
@@ -265,6 +327,17 @@ pub enum DirectoryGate {
     AllDirectories,
     /// Every clause requires the path to begin with one of these literal prefixes.
     Prefixes(Box<[Box<str>]>),
+}
+
+/// Equi-join fact condition (`left.property == right.property`) used to prune large Cartesian edge joins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EquiFactJoin {
+    /// First bound slot index.
+    pub left: Count,
+    /// Second bound slot index.
+    pub right: Count,
+    /// Language property compared for equality.
+    pub property: SyntaxProperty,
 }
 
 /// One compiled `MatchClause` belonging to a `MatchPlan`.
@@ -280,6 +353,8 @@ pub struct CompiledClause {
     pub file_guards: Box<[CompiledCondition]>,
     /// Remaining conditions evaluated ONLY on surviving candidates.
     pub conditions: Box<[CompiledCondition]>,
+    /// Equi-fact conditions (`a.prop == b.prop`) used to hash-join large edge combinations.
+    pub equi_joins: Box<[EquiFactJoin]>,
     /// Suppression policy for surviving candidates.
     pub policy: CompiledPolicy,
     /// CNF literal needle groups in `DirectProgram::literal_screen`.

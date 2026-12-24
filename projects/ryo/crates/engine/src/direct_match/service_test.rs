@@ -980,14 +980,9 @@ fn reentrancy_fixture() -> FixtureProvider {
 }
 
 #[test]
-fn child_parent_child_reentrancy_and_token_field_index_preserved()
--> Result<(), Box<dyn std::error::Error>> {
-    // Tree: root(kind=1, "x + y") -> [left(kind=2, field=1, "x"), right(kind=3, field=2, "y")]
-    // Direct tokens on root: [ws(kind=60, " "), plus(kind=61, "+"), ws(kind=60, " ")]
+fn child_parent_child_reentrancy_preserved() {
     let source = b"x + y";
     let provider = reentrancy_fixture();
-
-    // Plan 1 (Codex P0.3): root -> field(1) left -> parent root -> field(2) right (re-enters root!).
     let reentrant_plan = MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
@@ -1036,8 +1031,30 @@ fn child_parent_child_reentrancy_and_token_field_index_preserved()
         },
         alternatives: vec![],
     };
+    let compiler = factory::compiler(QuietKit);
+    let program = compiler.compile(&[], &[reentrant_plan]).expect("compile");
+    let policy = RecordingPolicy::default();
+    let mut exec = factory::executor(
+        &provider,
+        &policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+    let hits = exec
+        .execute(
+            &program,
+            NameText::from("src/c.ts"),
+            ByteSlice::from(source.as_slice()),
+        )
+        .expect("execute");
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].rule, hits[0].start, hits[0].end), (0, 0, 5));
+}
 
-    // Plan 2 (Codex P0.4): root -> token(kind=61) where tok.field_index == 1 (ws is 0, plus is 1).
+#[test]
+fn child_token_field_index_preserves_unfiltered_ordinal() {
+    let source = b"x + y";
+    let provider = reentrancy_fixture();
     let index_plan = MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
@@ -1068,9 +1085,8 @@ fn child_parent_child_reentrancy_and_token_field_index_preserved()
         },
         alternatives: vec![],
     };
-
     let compiler = factory::compiler(QuietKit);
-    let program = compiler.compile(&[], &[reentrant_plan, index_plan])?;
+    let program = compiler.compile(&[], &[index_plan]).expect("compile");
     let policy = RecordingPolicy::default();
     let mut exec = factory::executor(
         &provider,
@@ -1078,13 +1094,169 @@ fn child_parent_child_reentrancy_and_token_field_index_preserved()
         flow_reachability::factory::new(QuietKit),
         QuietKit,
     );
-    let hits = exec.execute(
-        &program,
-        NameText::from("src/c.ts"),
-        ByteSlice::from(source.as_slice()),
-    )?;
-    assert_eq!(hits.len(), 2);
-    assert_eq!((hits[0].rule, hits[0].start, hits[0].end), (0, 0, 5));
-    assert_eq!((hits[1].rule, hits[1].start, hits[1].end), (1, 2, 3));
-    Ok(())
+    let hits = exec
+        .execute(
+            &program,
+            NameText::from("src/c.ts"),
+            ByteSlice::from(source.as_slice()),
+        )
+        .expect("execute");
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].rule, hits[0].start, hits[0].end), (0, 2, 3));
+}
+
+#[test]
+fn token_root_field_index_preserves_unfiltered_ordinal() {
+    let source = b"x + y";
+    let provider = reentrancy_fixture();
+    let token_root_index_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Token,
+                kinds: vec![KindBits(61)],
+                tests: vec![],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![MatchCondition {
+                left: MatchValue::Read(Count(0), MatchProperty::FieldIndex),
+                comparison: Comparison::Equal,
+                right: MatchValue::Number(1_i64.into()),
+            }],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let compiler = factory::compiler(QuietKit);
+    let program = compiler
+        .compile(&[], &[token_root_index_plan])
+        .expect("compile");
+    let policy = RecordingPolicy::default();
+    let mut exec = factory::executor(
+        &provider,
+        &policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+    let hits = exec
+        .execute(
+            &program,
+            NameText::from("src/tok_idx.ts"),
+            ByteSlice::from(source.as_slice()),
+        )
+        .expect("execute");
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].start, hits[0].end), (2, 3));
+}
+
+fn sparse_grammar_fixture() -> FixtureProvider {
+    FixtureProvider {
+        nodes: vec![
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(1),
+                    field: FieldCode(0),
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(0),
+                        end: Offset(3),
+                    },
+                },
+                children: vec![1],
+                fact_name: None,
+                fact_number: None,
+            },
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(99),
+                    field: FieldCode(1),
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(0),
+                        end: Offset(3),
+                    },
+                },
+                children: vec![2],
+                fact_name: None,
+                fact_number: None,
+            },
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(3),
+                    field: FieldCode(1),
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(1),
+                        end: Offset(2),
+                    },
+                },
+                children: vec![],
+                fact_name: None,
+                fact_number: None,
+            },
+        ],
+        tokens: vec![],
+        comments: vec![],
+        annotation_kind: AnnotationKind::Absent,
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+    }
+}
+
+#[test]
+fn sparse_grammar_descendant_never_skips_undeclared_intermediate_kind() {
+    let source = b"abc";
+    let provider = sparse_grammar_fixture();
+    let sparse_grammar = [GrammarClosure {
+        root: 1,
+        children: vec![],
+        descendants: vec![3],
+    }];
+    let plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::Descendant,
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    target: StructuralMatch {
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits(3)],
+                        tests: vec![],
+                        edges: vec![],
+                        capture: CaptureMode::Project,
+                    },
+                }],
+                capture: CaptureMode::Local,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let compiler = factory::compiler(QuietKit);
+    let program = compiler.compile(&sparse_grammar, &[plan]).expect("compile");
+    let policy = RecordingPolicy::default();
+    let mut exec = factory::executor(
+        &provider,
+        &policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+    let hits = exec
+        .execute(
+            &program,
+            NameText::from("src/sparse.ts"),
+            ByteSlice::from(source.as_slice()),
+        )
+        .expect("execute");
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].start, hits[0].end), (1, 2));
 }

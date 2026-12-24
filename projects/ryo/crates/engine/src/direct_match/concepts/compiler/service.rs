@@ -4,15 +4,15 @@ use super::interface::CompilerServicePort;
 use crate::direct_match::schema::{
     CapturePattern, ClauseId, CommentDirectiveGrammar, CompiledClause, CompiledCondition,
     CompiledEdge, CompiledPolicy, CompiledShape, ConditionRegex, DirectCompileError, DirectProgram,
-    DirectoryGate, LineExact, LiteralScreen, RegexScreen, RequiredNeedle, SourceExact,
-    is_file_only_condition, value_has_window,
+    DirectoryGate, EquiFactJoin, LineExact, LiteralScreen, RegexScreen, RequiredNeedle,
+    ScreenByteGuard, ScreenedRegex, SourceExact, is_file_only_condition, value_has_window,
 };
 use crate::direct_walk::schema::WalkAction;
 use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use instrumentation::{Instruments, PointName};
 use regex::bytes::Regex;
 use regex_syntax::hir::literal::Extractor;
-use regex_syntax::hir::{Capture, Hir, HirKind, Look, Repetition};
+use regex_syntax::hir::{Capture, Class, Hir, HirKind, Look, Repetition};
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
 use ryo_language::{Flag, GrammarClosure, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
@@ -44,7 +44,7 @@ struct PackState {
     /// Index of each distinct needle in `needles`.
     needle_ids: BTreeMap<Box<[u8]>, usize>,
     /// Deduplicated compiled file-level regexes for token-root pre-screening.
-    regexes: Vec<Regex>,
+    regexes: Vec<ScreenedRegex>,
     /// Index of each distinct canonical file-level regex string in `regexes`.
     regex_ids: BTreeMap<String, usize>,
     /// Shared comment directive regex pair, if any clause uses comment directives.
@@ -65,12 +65,12 @@ impl PackState {
     }
 
     /// Intern a precompiled file-level regex pattern keyed by its canonical HIR string.
-    fn intern_regex(&mut self, canonical: String, compiled: Regex) -> usize {
+    fn intern_regex(&mut self, canonical: String, screened: ScreenedRegex) -> usize {
         if let Some(&id) = self.regex_ids.get(&canonical) {
             return id;
         }
         let id = self.regexes.len();
-        self.regexes.push(compiled);
+        self.regexes.push(screened);
         let _prev = self.regex_ids.insert(canonical, id);
         id
     }
@@ -268,36 +268,35 @@ fn build_descent_tables(
             }
         }
         clause.descend_mask = mask.into_boxed_slice();
-        populate_edge_descend_masks(&mut clause.root, grammar, &grammar_children);
+        populate_edge_skip_masks(&mut clause.root, grammar);
     }
     (grammar_children, descend)
 }
 
-/// Populate grammar-closure `descend_mask` on every `Navigation::Descendant` edge recursively.
-fn populate_edge_descend_masks(
-    shape: &mut CompiledShape,
-    grammar: &[GrammarClosure],
-    grammar_children: &[Box<[KindBits]>],
-) {
+/// Populate proven-exclusion `skip_descend_mask` on every `Navigation::Descendant` edge.
+///
+/// Only kinds explicitly present in `grammar` whose declared descendants cannot reach any
+/// target kind are marked skippable; undeclared sparse kinds are never skipped.
+fn populate_edge_skip_masks(shape: &mut CompiledShape, grammar: &[GrammarClosure]) {
     for edge in &mut shape.edges {
         if edge.navigation == Navigation::Descendant
             && edge.target.element == MatchElement::Node
             && !edge.target.kinds.is_empty()
             && !grammar.is_empty()
         {
-            let mut mask = KindMask::empty();
-            for (slot, kids) in grammar_children.iter().enumerate() {
-                let entry_present = grammar.iter().any(|item| usize::from(item.root) == slot);
-                let reaches = kids.iter().any(|kind| edge.target.kinds.contains(kind));
-                if (!entry_present || reaches)
-                    && let Ok(code) = u16::try_from(slot)
-                {
-                    mask.insert(KindBits(code));
+            let mut skip = KindMask::empty();
+            for item in grammar {
+                let reaches = item
+                    .descendants
+                    .iter()
+                    .any(|&kind| edge.target.kinds.contains(&KindBits(kind)));
+                if !reaches && usize::from(item.root) < 1024 {
+                    skip.insert(KindBits(item.root));
                 }
             }
-            edge.descend_mask = TokenSelection::Only(mask);
+            edge.skip_descend_mask = skip;
         }
-        populate_edge_descend_masks(&mut edge.target, grammar, grammar_children);
+        populate_edge_skip_masks(&mut edge.target, grammar);
     }
 }
 
@@ -337,46 +336,33 @@ fn value_reads_index(value: &MatchValue) -> Flag {
     }
 }
 
-/// Compile one `MatchClause` into a `CompiledClause`.
-fn compile_clause(
-    rule: usize,
-    clause: &MatchClause,
-    state: &mut PackState,
-    max_kind: &mut usize,
-) -> Result<CompiledClause, DirectCompileError> {
-    let uses_index = if clause.conditions.iter().any(|cond| {
-        value_reads_index(&cond.left) == Flag::Raised
-            || value_reads_index(&cond.right) == Flag::Raised
-    }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-    let mut needs_tokens = Flag::Lowered;
-    let mut literal_groups = Vec::new();
-    let mut regex_ids = Vec::new();
-    let is_token_root = if clause.root.element == MatchElement::Node {
-        Flag::Lowered
-    } else {
-        Flag::Raised
-    };
-    let mut shape_ctx = ShapeCompileCtx {
-        pack: state,
-        max_kind,
-        needs_tokens: &mut needs_tokens,
-        literal_groups: &mut literal_groups,
-        regex_ids: &mut regex_ids,
-        uses_index,
-    };
-    let root = compile_shape(&clause.root, &mut shape_ctx, Flag::Raised, is_token_root)?;
+/// Compiled condition partition and clause-level property flags.
+struct CompiledConditions {
+    /// Path-only conditions evaluated before parsing.
+    file_guards: Vec<CompiledCondition>,
+    /// Remaining conditions sorted by evaluation stage.
+    conditions: Vec<CompiledCondition>,
+    /// Whether any condition uses a window aggregate.
+    has_window: Flag,
+    /// Whether any condition reads a collection-expanding property.
+    has_collection: Flag,
+    /// Whether any condition reads a CFG property.
+    needs_cfg: Flag,
+}
 
+/// Compile and partition a clause's conditions into pre-parse file guards and post-match checks.
+fn compile_clause_conditions(
+    raw_conditions: &[MatchCondition],
+    state: &mut PackState,
+    literal_groups: &mut Vec<Box<[usize]>>,
+) -> Result<CompiledConditions, DirectCompileError> {
     let mut file_guards = Vec::new();
     let mut conditions = Vec::new();
     let mut has_window = Flag::Lowered;
     let mut has_collection = Flag::Lowered;
     let mut needs_cfg = Flag::Lowered;
 
-    for cond in &clause.conditions {
+    for cond in raw_conditions {
         let compiled = compile_condition(cond)?;
         if value_has_window(&cond.left) == Flag::Raised
             || value_has_window(&cond.right) == Flag::Raised
@@ -417,10 +403,62 @@ fn compile_clause(
             conditions.push(compiled);
         }
     }
+    conditions.sort_by_key(condition_stage);
+    Ok(CompiledConditions {
+        file_guards,
+        conditions,
+        has_window,
+        has_collection,
+        needs_cfg,
+    })
+}
+
+/// Compile one `MatchClause` into a `CompiledClause`.
+fn compile_clause(
+    rule: usize,
+    clause: &MatchClause,
+    state: &mut PackState,
+    max_kind: &mut usize,
+) -> Result<CompiledClause, DirectCompileError> {
+    let uses_index = if clause.conditions.iter().any(|cond| {
+        value_reads_index(&cond.left) == Flag::Raised
+            || value_reads_index(&cond.right) == Flag::Raised
+    }) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    let mut needs_tokens = Flag::Lowered;
+    let mut literal_groups = Vec::new();
+    let mut regex_ids = Vec::new();
+    let is_token_root = if clause.root.element == MatchElement::Node {
+        Flag::Lowered
+    } else {
+        Flag::Raised
+    };
+    let mut shape_ctx = ShapeCompileCtx {
+        pack: state,
+        max_kind,
+        needs_tokens: &mut needs_tokens,
+        literal_groups: &mut literal_groups,
+        regex_ids: &mut regex_ids,
+        uses_index,
+    };
+    let root = compile_shape(&clause.root, &mut shape_ctx, Flag::Raised, is_token_root)?;
+    let CompiledConditions {
+        file_guards,
+        conditions,
+        has_window,
+        has_collection,
+        needs_cfg,
+    } = compile_clause_conditions(&clause.conditions, state, &mut literal_groups)?;
 
     let policy = compile_policy(&clause.suppression, state)?;
-
-    conditions.sort_by_key(condition_stage);
+    let equi_joins = if has_collection == Flag::Lowered {
+        extract_equi_joins(&conditions)
+    } else {
+        Box::new([])
+    };
     let root_kinds = root.kinds.clone();
     let (required_child_masks, root_required_needle, root_needs_children) =
         derive_root_guards(&root);
@@ -430,6 +468,7 @@ fn compile_clause(
         extent: clause.extent,
         file_guards: file_guards.into_boxed_slice(),
         conditions: conditions.into_boxed_slice(),
+        equi_joins,
         policy,
         literal_groups: literal_groups.into_boxed_slice(),
         regex_ids: regex_ids.into_boxed_slice(),
@@ -443,6 +482,47 @@ fn compile_clause(
         root_needs_children,
         descend_mask: Box::new([]),
     })
+}
+
+/// Extract slot-to-slot fact equality joins (`left.prop == right.prop`) safe for early hash-joins.
+fn extract_equi_joins(conditions: &[CompiledCondition]) -> Box<[EquiFactJoin]> {
+    let mut joins = Vec::new();
+    for compiled in conditions {
+        if compiled.condition.comparison != Comparison::Equal {
+            continue;
+        }
+        if let (
+            MatchValue::Read(left, MatchProperty::Fact(left_prop)),
+            MatchValue::Read(right, MatchProperty::Fact(right_prop)),
+        ) = (&compiled.condition.left, &compiled.condition.right)
+            && left != right
+            && left_prop == right_prop
+            && is_equi_join_property(*left_prop) == Flag::Raised
+        {
+            joins.push(EquiFactJoin {
+                left: *left,
+                right: *right,
+                property: *left_prop,
+            });
+        }
+    }
+    joins.into_boxed_slice()
+}
+
+/// Whether `property` supports exact hash-join bucketing before materializing Cartesian rows.
+const fn is_equi_join_property(property: SyntaxProperty) -> Flag {
+    if matches!(
+        property,
+        SyntaxProperty::ExpressionKey
+            | SyntaxProperty::BindingId
+            | SyntaxProperty::ScopeId
+            | SyntaxProperty::StaticName
+            | SyntaxProperty::StringDecoded
+    ) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
 }
 
 /// Compile one clause suppression policy and verify pack-wide comment directive consistency.
@@ -517,12 +597,12 @@ fn derive_root_guards(root: &CompiledShape) -> (Box<[KindMask]>, RequiredNeedle,
 enum FileRegex {
     /// Regex contains word-boundary lookarounds or can match empty bytes; cannot screen soundly.
     Unsuitable,
-    /// Sound file-level necessary regex paired with its canonical string key.
+    /// Sound file-level necessary regex paired with its canonical string key and byte guard.
     Ready {
         /// Canonical string key for deduplication.
         canonical: String,
-        /// Compiled unanchored byte regex.
-        compiled: Regex,
+        /// Compiled unanchored byte regex paired with optional fast byte-presence guard.
+        screened: ScreenedRegex,
     },
 }
 
@@ -593,51 +673,188 @@ fn file_level_regex(hir: &Hir) -> Result<FileRegex, DirectCompileError> {
     if compiled.is_match(b"") {
         return Ok(FileRegex::Unsuitable);
     }
+    let byte_guard = derive_byte_guard(&stripped);
     Ok(FileRegex::Ready {
         canonical,
-        compiled,
+        screened: ScreenedRegex {
+            byte_guard,
+            regex: compiled,
+        },
     })
 }
 
-/// Extract a guaranteed non-empty literal substring from `hir` (if one exists across all paths).
-fn extract_required_needle(hir: &Hir) -> RequiredNeedle {
-    let seq = Extractor::new().extract(hir);
-    let Some(literals) = seq.literals() else {
-        return RequiredNeedle::None;
-    };
-    if literals.is_empty() {
-        return RequiredNeedle::None;
+/// Set one byte bit inside a 256-bit byte mask.
+fn set_byte_bit(words: &mut [u64; 4], byte: u8) {
+    let idx = usize::from(byte);
+    if let Some(word) = words.get_mut(idx >> 6_u32) {
+        *word |= 1_u64 << (idx & 63);
     }
-    if literals.len() == 1
-        && let Some(lit) = literals.first()
-        && !lit.as_bytes().is_empty()
-    {
-        return RequiredNeedle::Exact(lit.as_bytes().into());
-    }
-    if let Some(prefix) = seq.longest_common_prefix()
-        && !prefix.is_empty()
-    {
-        return RequiredNeedle::Exact(prefix.into());
-    }
-    if let Some(suffix) = seq.longest_common_suffix()
-        && !suffix.is_empty()
-    {
-        return RequiredNeedle::Exact(suffix.into());
-    }
-    RequiredNeedle::None
 }
 
-/// Prefer the longer required needle so cheap byte-substring checks reject more non-matches.
+/// Whether `words` excludes all common ASCII text bytes (`\t`, `\n`, `\r`, `0x20..=0x7e`).
+fn is_selective_byte_mask(words: &[u64; 4]) -> Flag {
+    for byte in *b"\t\n\r" {
+        let idx = usize::from(byte);
+        if words
+            .get(idx >> 6_u32)
+            .is_some_and(|w| (w & (1_u64 << (idx & 63))) != 0)
+        {
+            return Flag::Lowered;
+        }
+    }
+    for byte in 0x20_u8..=0x7e_u8 {
+        let idx = usize::from(byte);
+        if words
+            .get(idx >> 6_u32)
+            .is_some_and(|w| (w & (1_u64 << (idx & 63))) != 0)
+        {
+            return Flag::Lowered;
+        }
+    }
+    Flag::Raised
+}
+
+/// Derive a sound 256-bit byte-presence guard from a character-class HIR when selective.
+fn derive_byte_guard(hir: &Hir) -> ScreenByteGuard {
+    match hir.kind() {
+        HirKind::Capture(cap) => derive_byte_guard(&cap.sub),
+        HirKind::Repetition(rep) if rep.min >= 1 => derive_byte_guard(&rep.sub),
+        HirKind::Concat(parts) => {
+            for part in parts {
+                let guard = derive_byte_guard(part);
+                if matches!(guard, ScreenByteGuard::AnyByte(_)) {
+                    return guard;
+                }
+            }
+            ScreenByteGuard::None
+        }
+        HirKind::Class(Class::Bytes(cls)) => {
+            let mut words = [0_u64; 4];
+            for range in cls.ranges() {
+                for byte in range.start()..=range.end() {
+                    set_byte_bit(&mut words, byte);
+                }
+            }
+            if is_selective_byte_mask(&words) == Flag::Raised {
+                ScreenByteGuard::AnyByte(words)
+            } else {
+                ScreenByteGuard::None
+            }
+        }
+        HirKind::Class(Class::Unicode(cls)) => {
+            let mut words = [0_u64; 4];
+            let mut has_non_ascii = Flag::Lowered;
+            for range in cls.ranges() {
+                let lo = u32::from(range.start());
+                let hi = u32::from(range.end());
+                if lo <= 0x7f {
+                    let ascii_hi = hi.min(0x7f);
+                    for cp in lo..=ascii_hi {
+                        if let Ok(byte) = u8::try_from(cp) {
+                            set_byte_bit(&mut words, byte);
+                        }
+                    }
+                }
+                if hi >= 0x80 {
+                    has_non_ascii = Flag::Raised;
+                }
+            }
+            if has_non_ascii == Flag::Raised {
+                words[2] = u64::MAX;
+                words[3] = u64::MAX;
+            }
+            if is_selective_byte_mask(&words) == Flag::Raised {
+                ScreenByteGuard::AnyByte(words)
+            } else {
+                ScreenByteGuard::None
+            }
+        }
+        HirKind::Empty
+        | HirKind::Literal(_)
+        | HirKind::Look(_)
+        | HirKind::Repetition(_)
+        | HirKind::Alternation(_) => ScreenByteGuard::None,
+    }
+}
+
+/// Collect mandatory sub-HIR expressions that must appear in every match of `hir`.
+fn collect_mandatory_hirs<'a>(hir: &'a Hir, out: &mut Vec<&'a Hir>) {
+    out.push(hir);
+    match hir.kind() {
+        HirKind::Capture(cap) => collect_mandatory_hirs(&cap.sub, out),
+        HirKind::Repetition(rep) if rep.min >= 1 => collect_mandatory_hirs(&rep.sub, out),
+        HirKind::Concat(parts) => {
+            for part in parts {
+                collect_mandatory_hirs(part, out);
+            }
+        }
+        HirKind::Empty
+        | HirKind::Literal(_)
+        | HirKind::Class(_)
+        | HirKind::Look(_)
+        | HirKind::Repetition(_)
+        | HirKind::Alternation(_) => {}
+    }
+}
+
+/// Extract a guaranteed non-empty literal substring or small alternation set from `hir`.
+fn extract_required_needle(hir: &Hir) -> RequiredNeedle {
+    let mut best = RequiredNeedle::None;
+    let mut mandatory = Vec::new();
+    collect_mandatory_hirs(hir, &mut mandatory);
+
+    for sub in mandatory {
+        let seq = Extractor::new().extract(sub);
+        let Some(literals) = seq.literals() else {
+            continue;
+        };
+        if literals.is_empty() {
+            continue;
+        }
+        if literals.len() == 1
+            && let Some(lit) = literals.first()
+            && !lit.as_bytes().is_empty()
+        {
+            update_required_needle(&mut best, RequiredNeedle::Exact(lit.as_bytes().into()));
+            continue;
+        }
+        if let Some(prefix) = seq.longest_common_prefix()
+            && !prefix.is_empty()
+        {
+            update_required_needle(&mut best, RequiredNeedle::Exact(prefix.into()));
+            continue;
+        }
+        if let Some(suffix) = seq.longest_common_suffix()
+            && !suffix.is_empty()
+        {
+            update_required_needle(&mut best, RequiredNeedle::Exact(suffix.into()));
+            continue;
+        }
+        if literals.len() <= 6 && literals.iter().all(|lit| !lit.as_bytes().is_empty()) {
+            let group: Box<[Box<[u8]>]> =
+                literals.iter().map(|lit| lit.as_bytes().into()).collect();
+            update_required_needle(&mut best, RequiredNeedle::AnyOf(group));
+        }
+    }
+    best
+}
+
+/// Rank two required needles: prefer `Exact` over `AnyOf`, longer needles, and fewer alternatives.
+fn needle_rank(needle: &RequiredNeedle) -> (u8, usize, usize) {
+    match needle {
+        RequiredNeedle::None => (0, 0, 0),
+        RequiredNeedle::AnyOf(group) => {
+            let min_len = group.iter().map(|item| item.len()).min().unwrap_or(0);
+            (1, min_len, usize::MAX.saturating_sub(group.len()))
+        }
+        RequiredNeedle::Exact(bytes) => (2, bytes.len(), usize::MAX),
+    }
+}
+
+/// Prefer the more selective required needle so cheap byte checks reject more non-matches.
 fn update_required_needle(current: &mut RequiredNeedle, candidate: RequiredNeedle) {
-    let RequiredNeedle::Exact(cand_bytes) = candidate else {
-        return;
-    };
-    let replace = match current {
-        RequiredNeedle::None => true,
-        RequiredNeedle::Exact(existing) => cand_bytes.len() > existing.len(),
-    };
-    if replace {
-        *current = RequiredNeedle::Exact(cand_bytes);
+    if needle_rank(&candidate) > needle_rank(current) {
+        *current = candidate;
     }
 }
 
@@ -661,27 +878,35 @@ struct CompiledShapeTests {
     capture_pattern: CapturePattern,
 }
 
-/// Intern finite non-empty required literals from `hir` into `literal_groups` when selective.
+/// Intern finite non-empty required literal groups from mandatory sub-HIRs when selective.
 fn intern_hir_literals(hir: &Hir, state: &mut PackState, literal_groups: &mut Vec<Box<[usize]>>) {
-    let seq = Extractor::new().extract(hir);
-    let Some(literals) = seq.literals() else {
-        return;
-    };
-    if literals.is_empty() || literals.len() > 8 {
-        return;
+    let mut mandatory = Vec::new();
+    collect_mandatory_hirs(hir, &mut mandatory);
+    for sub in mandatory {
+        let seq = Extractor::new().extract(sub);
+        let Some(literals) = seq.literals() else {
+            continue;
+        };
+        if literals.is_empty() || literals.len() > 8 {
+            continue;
+        }
+        let selective = literals
+            .iter()
+            .all(|lit| is_selective_file_needle(lit.as_bytes()) == Flag::Raised);
+        if !selective {
+            continue;
+        }
+        let mut group = Vec::with_capacity(literals.len());
+        for lit in literals {
+            group.push(state.intern_needle(lit.as_bytes()));
+        }
+        if !literal_groups
+            .iter()
+            .any(|existing| existing.as_ref() == group.as_slice())
+        {
+            literal_groups.push(group.into_boxed_slice());
+        }
     }
-    let selective = literals.iter().all(|lit| {
-        let bytes = lit.as_bytes();
-        bytes.len() >= 2 || bytes == b"\\"
-    });
-    if !selective {
-        return;
-    }
-    let mut group = Vec::with_capacity(literals.len());
-    for lit in literals {
-        group.push(state.intern_needle(lit.as_bytes()));
-    }
-    literal_groups.push(group.into_boxed_slice());
 }
 
 /// Compile all `StructuralTest`s on one shape and intern positive pre-screen needles/regexes.
@@ -735,10 +960,10 @@ fn compile_shape_tests(
                     if screen_regex == Flag::Raised
                         && let FileRegex::Ready {
                             canonical,
-                            compiled,
+                            screened,
                         } = file_level_regex(&hir)?
                     {
-                        regex_ids.push(state.intern_regex(canonical, compiled));
+                        regex_ids.push(state.intern_regex(canonical, screened));
                     }
                 }
                 matches.push(
@@ -764,10 +989,10 @@ fn compile_shape_tests(
                     if screen_regex == Flag::Raised
                         && let FileRegex::Ready {
                             canonical,
-                            compiled,
+                            screened,
                         } = file_level_regex(&hir)?
                     {
-                        regex_ids.push(state.intern_regex(canonical, compiled));
+                        regex_ids.push(state.intern_regex(canonical, screened));
                     }
                 }
                 capture_pattern = CapturePattern::Group(
@@ -803,6 +1028,37 @@ struct ShapeCompileCtx<'a> {
     regex_ids: &'a mut Vec<usize>,
     /// Whether the owning clause reads `MatchProperty::Index`.
     uses_index: Flag,
+}
+
+/// Build a `TokenSelection` mask from a shape's kind list.
+fn shape_kind_mask(kinds: &[KindBits]) -> TokenSelection {
+    if kinds.is_empty() {
+        return TokenSelection::All;
+    }
+    let mut mask = KindMask::empty();
+    for &kind in kinds {
+        mask.insert(kind);
+    }
+    TokenSelection::Only(mask)
+}
+
+/// Whether any edge directly on a shape navigates a sibling axis.
+fn edges_need_siblings(edges: &[CompiledEdge]) -> Flag {
+    if edges.iter().any(|edge| {
+        matches!(
+            edge.navigation,
+            Navigation::Prev
+                | Navigation::Prior
+                | Navigation::Next
+                | Navigation::After
+                | Navigation::Before
+                | Navigation::Leading
+        )
+    }) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
 }
 
 /// Compile one recursive `StructuralMatch` shape.
@@ -859,21 +1115,13 @@ fn compile_shape(
             navigation: edge.navigation,
             through: edge.through.clone(),
             seal: edge.seal,
-            descend_mask: TokenSelection::All,
+            skip_descend_mask: KindMask::empty(),
             target,
         });
     }
     edges.sort_by_key(edge_cost_rank);
 
-    let kind_mask = if shape.kinds.is_empty() {
-        TokenSelection::All
-    } else {
-        let mut mask = KindMask::empty();
-        for &kind in &shape.kinds {
-            mask.insert(kind);
-        }
-        TokenSelection::Only(mask)
-    };
+    let kind_mask = shape_kind_mask(&shape.kinds);
     let has_captures = if shape.capture != CaptureMode::Local
         || edges
             .iter()
@@ -883,6 +1131,7 @@ fn compile_shape(
     } else {
         Flag::Lowered
     };
+    let needs_siblings = edges_need_siblings(&edges);
 
     Ok(CompiledShape {
         element: shape.element,
@@ -899,6 +1148,7 @@ fn compile_shape(
         edges: edges.into_boxed_slice(),
         capture: shape.capture,
         has_captures,
+        needs_siblings,
         uses_index: ctx.uses_index,
     })
 }
@@ -915,14 +1165,18 @@ fn shape_has_descendant(shape: &CompiledShape) -> Flag {
     Flag::Lowered
 }
 
-/// Order structural edges so cheapest, most selective local checks reject before subtree/token scans.
+/// Order structural edges so cheapest, most selective local checks reject before subtree/ancestor/token scans.
 fn edge_cost_rank(edge: &CompiledEdge) -> (u8, u8, usize) {
     let is_direct_node =
         edge.target.element == MatchElement::Node && matches!(edge.through, EdgePath::Direct);
-    let has_needle = matches!(edge.target.required_needle, RequiredNeedle::Exact(_));
+    let has_needle = !matches!(edge.target.required_needle, RequiredNeedle::None);
     let has_desc = shape_has_descendant(&edge.target) == Flag::Raised;
     let axis_rank = match edge.navigation {
-        Navigation::Parent | Navigation::Ancestor | Navigation::Nearest => 0,
+        Navigation::Parent | Navigation::Ancestor | Navigation::Nearest
+            if edge.target.edges.is_empty() =>
+        {
+            0
+        }
         Navigation::Field(_) | Navigation::Child
             if edge.target.element == MatchElement::Token && has_needle =>
         {
@@ -934,14 +1188,15 @@ fn edge_cost_rank(edge: &CompiledEdge) -> (u8, u8, usize) {
             2
         }
         Navigation::Field(_) | Navigation::Child if is_direct_node && !has_desc => 3,
-        Navigation::Field(_) | Navigation::Child => 4,
+        Navigation::Parent | Navigation::Ancestor | Navigation::Nearest => 4,
+        Navigation::Field(_) | Navigation::Child => 5,
         Navigation::Prev
         | Navigation::Next
         | Navigation::Prior
         | Navigation::Before
         | Navigation::After
-        | Navigation::Leading => 5,
-        Navigation::Descendant => 6,
+        | Navigation::Leading => 6,
+        Navigation::Descendant => 7,
     };
     let seal_rank = match edge.seal {
         Seal::Exists | Seal::First | Seal::Last | Seal::MoreThan(_) | Seal::Count(_) => 0,

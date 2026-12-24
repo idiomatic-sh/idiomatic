@@ -2,16 +2,18 @@
 
 use super::interface::{MatcherServicePort, NodeContext};
 use crate::direct_match::schema::{
-    BoundNode, BoundSlot, CapturePattern, CompiledEdge, CompiledShape, LineExact, NodeIdentity,
-    RequiredNeedle, SourceExact,
+    BoundNode, BoundSlot, CapturePattern, CompiledClause, CompiledEdge, CompiledShape,
+    EquiFactJoin, LineExact, NodeIdentity, RequiredNeedle, SourceExact,
 };
 use crate::direct_walk::schema::AncestorFrame;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::{LiteralKey, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeFacts, OperatorTag, SyntaxToken, TokenSelection, TokenSignificance,
 };
-use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits};
+use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{CaptureMode, EdgePath, MatchElement, Navigation, Seal};
 use std::ops::Range;
 
@@ -142,6 +144,15 @@ fn span_has_required_needle(
     Ok(needle.matches(slice))
 }
 
+/// Optional prebuilt source-ordered union of direct child nodes and tokens of the immediate parent.
+#[derive(Clone, Copy)]
+enum ParentItems<'a, Node> {
+    /// Not prebuilt; `eval_sibling_axis` builds on demand when needed.
+    Unloaded,
+    /// Prebuilt source-ordered union of direct child nodes and all direct tokens of `last_ancestor`.
+    Loaded(&'a [DirectItem<Node>]),
+}
+
 /// Borrowed navigation environment mutated in place during nested shape evaluation.
 struct EvalEnv<'a, T: SyntaxTreeServicePort> {
     /// Read-only native syntax tree.
@@ -166,6 +177,10 @@ struct EvalEnv<'a, T: SyntaxTreeServicePort> {
     siblings: &'a [T::Node],
     /// Index of the current candidate inside `siblings`.
     sibling_index: usize,
+    /// Optional prebuilt unified sibling items of the immediate parent (eliminates O(N^2) rebuilds).
+    parent_items: ParentItems<'a, T::Node>,
+    /// Clause-level equi-fact joins (`left.prop == right.prop`) used to hash-join large edge products.
+    equi_joins: &'a [EquiFactJoin],
 }
 
 impl<T: SyntaxTreeServicePort> EvalEnv<'_, T> {
@@ -231,7 +246,7 @@ impl MatcherServicePort for MatcherService {
         ctx: &mut NodeContext<'_, T>,
         node: T::Node,
         facts: NodeFacts,
-        shape: &CompiledShape,
+        clause: &CompiledClause,
         out: &mut Vec<Vec<BoundSlot<T::Node>>>,
     ) -> Result<(), WalkError>
     where
@@ -243,7 +258,7 @@ impl MatcherServicePort for MatcherService {
             id: canonical_id(facts.span, facts.kind),
             field_index: Count(0),
         };
-        if !matches_local(ctx.source, ctx.line_starts, candidate, shape)? {
+        if !matches_local(ctx.source, ctx.line_starts, candidate, &clause.root)? {
             return Ok(());
         }
         let mut env = EvalEnv {
@@ -258,8 +273,10 @@ impl MatcherServicePort for MatcherService {
             root_children_valid: ctx.root_children_valid,
             siblings: ctx.siblings,
             sibling_index: ctx.sibling_index.0,
+            parent_items: ParentItems::Unloaded,
+            equi_joins: &clause.equi_joins,
         };
-        eval_shape(&mut env, candidate, shape, out)
+        eval_shape(&mut env, candidate, &clause.root, out)
     }
 
     fn match_token_root<T>(
@@ -267,7 +284,8 @@ impl MatcherServicePort for MatcherService {
         ctx: &mut NodeContext<'_, T>,
         owner: AncestorFrame<T::Node>,
         token: SyntaxToken,
-        shape: &CompiledShape,
+        field_index: Count,
+        clause: &CompiledClause,
         out: &mut Vec<Vec<BoundSlot<T::Node>>>,
     ) -> Result<(), WalkError>
     where
@@ -277,9 +295,9 @@ impl MatcherServicePort for MatcherService {
             owner: owner.node,
             token,
             id: canonical_id(token.span, token.kind),
-            field_index: Count(0),
+            field_index,
         };
-        if !matches_local(ctx.source, ctx.line_starts, candidate, shape)? {
+        if !matches_local(ctx.source, ctx.line_starts, candidate, &clause.root)? {
             return Ok(());
         }
         ctx.extra_ancestors.push(owner);
@@ -295,8 +313,10 @@ impl MatcherServicePort for MatcherService {
             root_children_valid: ctx.root_children_valid,
             siblings: &[],
             sibling_index: 0,
+            parent_items: ParentItems::Unloaded,
+            equi_joins: &clause.equi_joins,
         };
-        let status = eval_shape(&mut env, candidate, shape, out);
+        let status = eval_shape(&mut env, candidate, &clause.root, out);
         let _popped = env.extra_ancestors.pop();
         status
     }
@@ -485,16 +505,10 @@ where
                 }
                 rows_ready = Flag::Raised;
             }
-            let mut combined = Vec::with_capacity(rows.len() * selected.len());
-            for prefix in &rows {
-                for suffix in selected {
-                    let mut merged = Vec::with_capacity(prefix.len() + suffix.len());
-                    merged.extend_from_slice(prefix);
-                    merged.extend_from_slice(suffix);
-                    combined.push(merged);
-                }
+            rows = combine_edge_rows(env.tree, env.equi_joins, &rows, selected)?;
+            if rows.is_empty() {
+                return Ok(());
             }
-            rows = combined;
         }
     }
 
@@ -505,6 +519,213 @@ where
         out.extend(rows);
     }
     Ok(())
+}
+
+/// Exact non-inferred literal key inside an `ExpressionKey`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum ExactLiteral {
+    /// Non-empty integer suffix.
+    Integer(Box<str>),
+    /// Explicit double precision bit pattern.
+    Double(u64),
+}
+
+/// Hashable exact key extracted from a scalar/key `SyntaxValue` for sound equi-join bucketing.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum ExactJoinKey {
+    /// Exact integer value (`BindingId`, `ScopeId`, etc.).
+    Number(i64),
+    /// Exact text value (`StaticName`, `StringDecoded`, etc.).
+    Text(Box<str>),
+    /// Exact non-inferred `ExpressionKey` whose `Compatibility` reduces to structural equality.
+    Expression {
+        /// Canonical structural expression shape.
+        shape: Box<str>,
+        /// Exact literal keys in source order.
+        literals: Box<[ExactLiteral]>,
+    },
+}
+
+/// Join-bucket classification of one slot's property value.
+enum JoinBucket {
+    /// Undefined/absent property; cannot satisfy `Comparison::Equal`.
+    Unsatisfiable,
+    /// Context-sensitive value (`Single`/`Inferred`/empty-integer `ExpressionKey`); joins with all rows.
+    Wildcard,
+    /// Exact deterministic key safe for hash-bucketing.
+    Exact(ExactJoinKey),
+}
+
+/// Evaluate `property` on one bound slot and classify it for hash-join bucketing.
+fn slot_join_bucket<T>(
+    tree: &T,
+    row: &[BoundSlot<T::Node>],
+    slot: Count,
+    property: SyntaxProperty,
+) -> Result<JoinBucket, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    let Some(bound) = row.iter().find(|item| item.slot == slot) else {
+        return Ok(JoinBucket::Wildcard);
+    };
+    let value = match bound.node {
+        BoundNode::Node(native) => tree.fact(native, property)?,
+        BoundNode::Token { owner, token } => tree.token_fact(owner, token, property)?,
+        BoundNode::Leaf => SyntaxValue::Absent,
+    };
+    match value {
+        SyntaxValue::Number(num) => Ok(JoinBucket::Exact(ExactJoinKey::Number(i64::from(num)))),
+        SyntaxValue::Text(text) => Ok(JoinBucket::Exact(ExactJoinKey::Text(text.into_boxed_str()))),
+        SyntaxValue::Expression(key) => {
+            let mut exact_literals = Vec::with_capacity(key.literals.len());
+            for lit in key.literals.into_vec() {
+                match lit {
+                    LiteralKey::Integer(digits) if !digits.is_empty() => {
+                        exact_literals.push(ExactLiteral::Integer(digits));
+                    }
+                    LiteralKey::Double(bits) => {
+                        exact_literals.push(ExactLiteral::Double(bits));
+                    }
+                    LiteralKey::Integer(_) | LiteralKey::Single(_) | LiteralKey::Inferred(..) => {
+                        return Ok(JoinBucket::Wildcard);
+                    }
+                }
+            }
+            Ok(JoinBucket::Exact(ExactJoinKey::Expression {
+                shape: key.shape,
+                literals: exact_literals.into_boxed_slice(),
+            }))
+        }
+        SyntaxValue::Absent | SyntaxValue::Items(_) => Ok(JoinBucket::Unsatisfiable),
+        SyntaxValue::FloatOrder { .. }
+        | SyntaxValue::BindingState(_)
+        | SyntaxValue::BindingAccess(_)
+        | SyntaxValue::PatternStatus(_) => Ok(JoinBucket::Wildcard),
+    }
+}
+
+/// Combine prefix `rows` with `selected` edge rows, hash-joining on `equi_joins` when the product is large.
+fn combine_edge_rows<T>(
+    tree: &T,
+    equi_joins: &[EquiFactJoin],
+    rows: &[Vec<BoundSlot<T::Node>>],
+    selected: &[Vec<BoundSlot<T::Node>>],
+) -> Result<Vec<Vec<BoundSlot<T::Node>>>, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    let product = rows.len().saturating_mul(selected.len());
+    if !equi_joins.is_empty()
+        && let (Some(first_left), Some(first_right)) = (rows.first(), selected.first())
+    {
+        for join in equi_joins {
+            let threshold = if matches!(
+                join.property,
+                SyntaxProperty::BindingId | SyntaxProperty::ScopeId
+            ) {
+                64
+            } else {
+                8
+            };
+            if product < threshold {
+                continue;
+            }
+            let left_in_rows = first_left.iter().any(|item| item.slot == join.left);
+            let right_in_selected = first_right.iter().any(|item| item.slot == join.right);
+            let right_in_rows = first_left.iter().any(|item| item.slot == join.right);
+            let left_in_selected = first_right.iter().any(|item| item.slot == join.left);
+            let slots = if left_in_rows && right_in_selected {
+                Some((join.left, join.right))
+            } else if right_in_rows && left_in_selected {
+                Some((join.right, join.left))
+            } else {
+                None
+            };
+            if let Some((row_slot, sel_slot)) = slots {
+                return hash_join_rows(tree, rows, selected, row_slot, sel_slot, join.property);
+            }
+        }
+    }
+
+    let mut combined = Vec::with_capacity(product);
+    for prefix in rows {
+        for suffix in selected {
+            let mut merged = Vec::with_capacity(prefix.len() + suffix.len());
+            merged.extend_from_slice(prefix);
+            merged.extend_from_slice(suffix);
+            combined.push(merged);
+        }
+    }
+    Ok(combined)
+}
+
+/// Hash-join `rows` and `selected` on `(row_slot.property == sel_slot.property)` in O(M + N).
+fn hash_join_rows<T>(
+    tree: &T,
+    rows: &[Vec<BoundSlot<T::Node>>],
+    selected: &[Vec<BoundSlot<T::Node>>],
+    row_slot: Count,
+    sel_slot: Count,
+    property: SyntaxProperty,
+) -> Result<Vec<Vec<BoundSlot<T::Node>>>, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    let mut index: FxHashMap<ExactJoinKey, Vec<usize>> =
+        FxHashMap::with_capacity_and_hasher(rows.len(), FxBuildHasher);
+    let mut left_wildcards = Vec::new();
+    let mut any_left_exact = Flag::Lowered;
+
+    for (idx, prefix) in rows.iter().enumerate() {
+        match slot_join_bucket(tree, prefix, row_slot, property)? {
+            JoinBucket::Unsatisfiable => {}
+            JoinBucket::Wildcard => left_wildcards.push(idx),
+            JoinBucket::Exact(key) => {
+                any_left_exact = Flag::Raised;
+                index.entry(key).or_default().push(idx);
+            }
+        }
+    }
+    if any_left_exact == Flag::Lowered && left_wildcards.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut combined = Vec::new();
+    for suffix in selected {
+        match slot_join_bucket(tree, suffix, sel_slot, property)? {
+            JoinBucket::Unsatisfiable => {}
+            JoinBucket::Wildcard => {
+                for prefix in rows {
+                    let mut merged = Vec::with_capacity(prefix.len() + suffix.len());
+                    merged.extend_from_slice(prefix);
+                    merged.extend_from_slice(suffix);
+                    combined.push(merged);
+                }
+            }
+            JoinBucket::Exact(key) => {
+                if let Some(matches) = index.get(&key) {
+                    for &row_idx in matches {
+                        if let Some(prefix) = rows.get(row_idx) {
+                            let mut merged = Vec::with_capacity(prefix.len() + suffix.len());
+                            merged.extend_from_slice(prefix);
+                            merged.extend_from_slice(suffix);
+                            combined.push(merged);
+                        }
+                    }
+                }
+                for &row_idx in &left_wildcards {
+                    if let Some(prefix) = rows.get(row_idx) {
+                        let mut merged = Vec::with_capacity(prefix.len() + suffix.len());
+                        merged.extend_from_slice(prefix);
+                        merged.extend_from_slice(suffix);
+                        combined.push(merged);
+                    }
+                }
+            }
+        }
+    }
+    Ok(combined)
 }
 
 /// Produce initial binding rows from `shape.capture` and `shape.capture_pattern`.
@@ -597,6 +818,7 @@ where
 }
 
 /// Direct child item ordered by source byte start when `MatchElement::Element` merges nodes & tokens.
+#[derive(Clone, Copy)]
 enum DirectItem<Node> {
     /// Direct child AST production with its index inside `children`.
     Node {
@@ -700,13 +922,16 @@ where
     let use_root_cache =
         want_nodes && owner_node == env.root_node && env.root_children_valid == Flag::Raised;
     let mut owned_children = Vec::new();
-    let (children, cached_facts): (&[T::Node], &[NodeFacts]) = if use_root_cache {
-        (env.root_children, env.root_child_facts)
+    let child_slice: ChildSlice<'_, T::Node> = if use_root_cache {
+        ChildSlice::Preloaded {
+            nodes: env.root_children,
+            facts: env.root_child_facts,
+        }
     } else {
         if want_nodes {
             env.tree.children(owner_node, &mut owned_children);
         }
-        (&owned_children, &[])
+        ChildSlice::NodesOnly(&owned_children)
     };
 
     // Fast path: node-only child/field edges avoid allocating `DirectItem` and `tokens`.
@@ -715,15 +940,13 @@ where
             env,
             owner_node,
             owner_facts,
-            ChildSlice {
-                nodes: children,
-                facts: cached_facts,
-            },
+            child_slice,
             required_field,
             edge,
             acc,
         );
     }
+    let children = child_slice.nodes();
 
     let token_selection = if edge.target.uses_index == Flag::Raised {
         TokenSelection::All
@@ -749,6 +972,40 @@ where
     loop_status
 }
 
+/// Build unified source-ordered direct child nodes and all direct tokens of `owner_node`.
+fn build_unified_items<T>(
+    tree: &T,
+    owner_node: T::Node,
+    known_children: &[T::Node],
+    owned_children: &mut Vec<T::Node>,
+) -> Vec<DirectItem<T::Node>>
+where
+    T: SyntaxTreeServicePort,
+{
+    let siblings: &[T::Node] = if known_children.is_empty() {
+        owned_children.clear();
+        tree.children(owner_node, owned_children);
+        owned_children.as_slice()
+    } else {
+        known_children
+    };
+    let mut tokens = Vec::new();
+    tree.tokens(owner_node, TokenSelection::All, &mut tokens);
+    let mut items = Vec::with_capacity(siblings.len() + tokens.len());
+    for (child_idx, &node) in siblings.iter().enumerate() {
+        items.push(DirectItem::Node {
+            node,
+            facts: tree.node(node),
+            child_idx,
+        });
+    }
+    for tok in tokens {
+        items.push(DirectItem::Token(tok));
+    }
+    items.sort_by_key(DirectItem::start);
+    items
+}
+
 /// Evaluate collected direct child nodes and tokens in source order.
 fn eval_direct_items<T>(
     env: &mut EvalEnv<'_, T>,
@@ -761,6 +1018,10 @@ fn eval_direct_items<T>(
 where
     T: SyntaxTreeServicePort,
 {
+    let mut lazy_children: Vec<T::Node> = Vec::new();
+    let mut unified_items: Vec<DirectItem<T::Node>> = Vec::new();
+    let mut unified_ready = Flag::Lowered;
+
     for (field_pos, item) in items.into_iter().enumerate() {
         match item {
             DirectItem::Token(tok) => {
@@ -771,6 +1032,22 @@ where
                     field_index: Count(field_pos),
                 };
                 if matches_local(env.source, env.line_starts, cand, &edge.target)? {
+                    if edge.target.needs_siblings == Flag::Raised && unified_ready == Flag::Lowered
+                    {
+                        unified_items =
+                            build_unified_items(env.tree, owner_node, children, &mut lazy_children);
+                        unified_ready = Flag::Raised;
+                    }
+                    let siblings_slice = if children.is_empty() {
+                        lazy_children.as_slice()
+                    } else {
+                        children
+                    };
+                    let parent_items = if unified_ready == Flag::Raised {
+                        ParentItems::Loaded(&unified_items)
+                    } else {
+                        ParentItems::Unloaded
+                    };
                     let mut child_env = EvalEnv {
                         tree: env.tree,
                         source: env.source,
@@ -781,8 +1058,10 @@ where
                         root_children: env.root_children,
                         root_child_facts: env.root_child_facts,
                         root_children_valid: env.root_children_valid,
-                        siblings: children,
+                        siblings: siblings_slice,
                         sibling_index: 0,
+                        parent_items,
+                        equi_joins: env.equi_joins,
                     };
                     eval_candidate_into_acc(&mut child_env, cand, &edge.target, acc)?;
                 }
@@ -808,13 +1087,38 @@ where
     Ok(())
 }
 
-/// Borrowed direct child nodes paired with optional preloaded `NodeFacts`.
+/// Borrowed direct child nodes with explicit preloaded-facts state (no silent fallback).
 #[derive(Clone, Copy)]
-struct ChildSlice<'a, Node> {
-    /// Direct child handles in grammar order.
-    nodes: &'a [Node],
-    /// Preloaded facts parallel to `nodes` (empty when not preloaded).
-    facts: &'a [NodeFacts],
+enum ChildSlice<'a, Node> {
+    /// Direct child handles paired one-to-one with preloaded `NodeFacts`.
+    Preloaded {
+        /// Direct child handles in grammar order.
+        nodes: &'a [Node],
+        /// Preloaded facts parallel to `nodes`.
+        facts: &'a [NodeFacts],
+    },
+    /// Direct child handles whose facts are read directly from `SyntaxTreeServicePort`.
+    NodesOnly(&'a [Node]),
+}
+
+impl<'a, Node> ChildSlice<'a, Node> {
+    /// Borrow the underlying direct child handles.
+    const fn nodes(self) -> &'a [Node] {
+        match self {
+            Self::Preloaded { nodes, .. } | Self::NodesOnly(nodes) => nodes,
+        }
+    }
+
+    /// Resolve `NodeFacts` for child at `idx` without any silent fallback.
+    fn facts_at<T>(self, tree: &T, idx: usize, node: Node) -> Result<NodeFacts, WalkError>
+    where
+        T: SyntaxTreeServicePort<Node = Node>,
+    {
+        match self {
+            Self::Preloaded { facts, .. } => facts.get(idx).copied().ok_or(WalkError::Library),
+            Self::NodesOnly(_) => Ok(tree.node(node)),
+        }
+    }
 }
 
 /// Fast path for node-only `Child`/`Field` edges without allocating `DirectItem` or querying tokens.
@@ -830,29 +1134,28 @@ fn eval_node_only_children<T>(
 where
     T: SyntaxTreeServicePort,
 {
-    let facts_of = |idx: usize, node: T::Node| -> NodeFacts {
-        children
-            .facts
-            .get(idx)
-            .copied()
-            .unwrap_or_else(|| env.tree.node(node))
-    };
+    let nodes = children.nodes();
     let base_ancestors = env.extra_ancestors.len();
     env.extra_ancestors.push(AncestorFrame {
         node: owner_node,
         facts: owner_facts,
     });
     if edge.seal == Seal::Last {
-        let mut field_pos = children
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|&(idx, &node)| {
-                required_field.accepts(facts_of(idx, node).field) == Flag::Raised
-            })
-            .count();
-        for (child_idx, &child_node) in children.nodes.iter().enumerate().rev() {
-            let child_facts = facts_of(child_idx, child_node);
+        let mut field_pos = 0_usize;
+        for (idx, &node) in nodes.iter().enumerate() {
+            let child_facts = children.facts_at(env.tree, idx, node)?;
+            if required_field.accepts(child_facts.field) == Flag::Raised {
+                field_pos += 1;
+            }
+        }
+        for (child_idx, &child_node) in nodes.iter().enumerate().rev() {
+            let child_facts = match children.facts_at(env.tree, child_idx, child_node) {
+                Ok(facts) => facts,
+                Err(err) => {
+                    env.extra_ancestors.truncate(base_ancestors);
+                    return Err(err);
+                }
+            };
             if required_field.accepts(child_facts.field) == Flag::Lowered {
                 continue;
             }
@@ -863,7 +1166,7 @@ where
                 child_idx,
                 field_pos,
             };
-            if let Err(err) = eval_child_node(env, children.nodes, target, edge, acc) {
+            if let Err(err) = eval_child_node(env, nodes, target, edge, acc) {
                 env.extra_ancestors.truncate(base_ancestors);
                 return Err(err);
             }
@@ -873,8 +1176,14 @@ where
         }
     } else {
         let mut field_pos = 0_usize;
-        for (child_idx, &child_node) in children.nodes.iter().enumerate() {
-            let child_facts = facts_of(child_idx, child_node);
+        for (child_idx, &child_node) in nodes.iter().enumerate() {
+            let child_facts = match children.facts_at(env.tree, child_idx, child_node) {
+                Ok(facts) => facts,
+                Err(err) => {
+                    env.extra_ancestors.truncate(base_ancestors);
+                    return Err(err);
+                }
+            };
             if required_field.accepts(child_facts.field) == Flag::Lowered {
                 continue;
             }
@@ -885,7 +1194,7 @@ where
                 field_pos,
             };
             field_pos += 1;
-            if let Err(err) = eval_child_node(env, children.nodes, target, edge, acc) {
+            if let Err(err) = eval_child_node(env, nodes, target, edge, acc) {
                 env.extra_ancestors.truncate(base_ancestors);
                 return Err(err);
             }
@@ -954,6 +1263,8 @@ where
                 root_children_valid: env.root_children_valid,
                 siblings: cur_siblings,
                 sibling_index: cur_idx,
+                parent_items: ParentItems::Unloaded,
+                equi_joins: env.equi_joins,
             };
             let status = eval_candidate_into_acc(&mut child_env, cand, &edge.target, acc);
             if let Err(err) = status {
@@ -1072,10 +1383,7 @@ where
             env.extra_ancestors.truncate(base_ancestors);
             return Ok(());
         }
-        if !want_tokens
-            && let TokenSelection::Only(mask) = edge.descend_mask
-            && mask.contains(facts.kind) == Flag::Lowered
-        {
+        if !want_tokens && edge.skip_descend_mask.contains(facts.kind) == Flag::Raised {
             continue;
         }
         let mut grand = Vec::new();
@@ -1137,6 +1445,8 @@ where
             root_children_valid: env.root_children_valid,
             siblings,
             sibling_index: idx,
+            parent_items: ParentItems::Unloaded,
+            equi_joins: env.equi_joins,
         };
         eval_candidate_into_acc(&mut desc_env, cand, &edge.target, acc)?;
         if matches!(edge.seal, Seal::Absent | Seal::First) && acc.count() != 0 {
@@ -1189,6 +1499,8 @@ where
                 root_children_valid: env.root_children_valid,
                 siblings: &[],
                 sibling_index: 0,
+                parent_items: ParentItems::Unloaded,
+                equi_joins: env.equi_joins,
             };
             eval_candidate_into_acc(&mut tok_env, cand, &edge.target, acc)?;
             if matches!(edge.seal, Seal::Absent | Seal::First) && acc.count() != 0 {
@@ -1248,8 +1560,11 @@ where
         let len = env.base_ancestors.len().saturating_sub(1);
         (None, env.base_ancestors.get(..len).unwrap_or(&[]))
     };
-    let (parent_siblings, parent_idx) =
-        resolve_siblings(env.tree, base_slice, env.extra_ancestors, parent.node);
+    let (parent_siblings, parent_idx) = if edge.target.needs_siblings == Flag::Raised {
+        resolve_siblings(env.tree, base_slice, env.extra_ancestors, parent.node)
+    } else {
+        (Vec::new(), 0)
+    };
     let mut parent_env = EvalEnv {
         tree: env.tree,
         source: env.source,
@@ -1262,6 +1577,8 @@ where
         root_children_valid: env.root_children_valid,
         siblings: &parent_siblings,
         sibling_index: parent_idx,
+        parent_items: ParentItems::Unloaded,
+        equi_joins: env.equi_joins,
     };
     let status = eval_candidate_into_acc(&mut parent_env, cand, &edge.target, acc);
     if let Some(frame) = popped {
@@ -1290,8 +1607,11 @@ where
     if !matches_local(env.source, env.line_starts, cand, &edge.target)? {
         return Ok(Flag::Lowered);
     }
-    let (anc_siblings, anc_idx) =
-        resolve_siblings(env.tree, base_slice, env.extra_ancestors, frame.node);
+    let (anc_siblings, anc_idx) = if edge.target.needs_siblings == Flag::Raised {
+        resolve_siblings(env.tree, base_slice, env.extra_ancestors, frame.node)
+    } else {
+        (Vec::new(), 0)
+    };
     let mut anc_env = EvalEnv {
         tree: env.tree,
         source: env.source,
@@ -1304,6 +1624,8 @@ where
         root_children_valid: env.root_children_valid,
         siblings: &anc_siblings,
         sibling_index: anc_idx,
+        parent_items: ParentItems::Unloaded,
+        equi_joins: env.equi_joins,
     };
     eval_candidate_into_acc(&mut anc_env, cand, &edge.target, acc)?;
     Ok(Flag::Raised)
@@ -1394,43 +1716,55 @@ where
 
     // Unified source-ordered sequence of parent's direct AST children + direct tokens.
     let mut owned_siblings = Vec::new();
-    let siblings: &[T::Node] =
-        if matches!(owner, Candidate::Node { .. }) && !env.siblings.is_empty() {
-            env.siblings
-        } else {
-            env.tree.children(parent.node, &mut owned_siblings);
-            &owned_siblings
-        };
+    let siblings: &[T::Node] = if env.siblings.is_empty() {
+        env.tree.children(parent.node, &mut owned_siblings);
+        &owned_siblings
+    } else {
+        env.siblings
+    };
 
-    let mut tokens = Vec::new();
-    env.tree
-        .tokens(parent.node, TokenSelection::All, &mut tokens);
-
-    let mut items: Vec<DirectItem<T::Node>> = Vec::with_capacity(siblings.len() + tokens.len());
-    for (child_idx, &node) in siblings.iter().enumerate() {
-        items.push(DirectItem::Node {
-            node,
-            facts: env.tree.node(node),
-            child_idx,
-        });
-    }
-    for tok in tokens {
-        items.push(DirectItem::Token(tok));
-    }
-    items.sort_by_key(DirectItem::start);
-
-    let Some(pos) = items.iter().position(|item| match (item, owner) {
-        (DirectItem::Node { node, .. }, Candidate::Node { node: target, .. }) => *node == target,
-        (DirectItem::Token(tok), Candidate::Token { token: target, .. }) => {
-            tok.span == target.span && tok.kind == target.kind
+    let mut built_items = Vec::new();
+    let items: &[DirectItem<T::Node>] = match env.parent_items {
+        ParentItems::Loaded(cached) => cached,
+        ParentItems::Unloaded => {
+            let mut tokens = Vec::new();
+            env.tree
+                .tokens(parent.node, TokenSelection::All, &mut tokens);
+            built_items.reserve(siblings.len() + tokens.len());
+            for (child_idx, &node) in siblings.iter().enumerate() {
+                built_items.push(DirectItem::Node {
+                    node,
+                    facts: env.tree.node(node),
+                    child_idx,
+                });
+            }
+            for tok in tokens {
+                built_items.push(DirectItem::Token(tok));
+            }
+            built_items.sort_by_key(DirectItem::start);
+            &built_items
         }
-        _ => false,
+    };
+
+    let owner_start = u32::from(owner.span().start);
+    let first = items.partition_point(|item| item.start() < owner_start);
+    let Some(rel) = items.get(first..).and_then(|tail| {
+        tail.iter().position(|item| match (item, owner) {
+            (DirectItem::Node { node, .. }, Candidate::Node { node: target, .. }) => {
+                *node == target
+            }
+            (DirectItem::Token(tok), Candidate::Token { token: target, .. }) => {
+                tok.span == target.span && tok.kind == target.kind
+            }
+            _ => false,
+        })
     }) else {
         return Ok(());
     };
+    let pos = first + rel;
 
-    let selected = select_sibling_indices(&items, pos, edge.navigation);
-    eval_selected_siblings(env, parent.node, siblings, &items, &selected, edge, acc)
+    let selected = select_sibling_indices(items, pos, edge.navigation);
+    eval_selected_siblings(env, parent.node, siblings, items, &selected, edge, acc)
 }
 
 /// Fast path for node-only `After`/`Before` sibling scans without querying lexical tokens.
@@ -1499,6 +1833,8 @@ where
         root_children_valid: env.root_children_valid,
         siblings: env.siblings,
         sibling_index: sib_idx,
+        parent_items: env.parent_items,
+        equi_joins: env.equi_joins,
     };
     eval_candidate_into_acc(&mut sib_env, cand, &edge.target, acc)?;
     Ok(Flag::Raised)
@@ -1605,6 +1941,8 @@ where
                     root_children_valid: env.root_children_valid,
                     siblings,
                     sibling_index: child_idx,
+                    parent_items: ParentItems::Loaded(items),
+                    equi_joins: env.equi_joins,
                 };
                 eval_candidate_into_acc(&mut sib_env, cand, &edge.target, acc)?;
             }
@@ -1633,6 +1971,8 @@ where
                     root_children_valid: env.root_children_valid,
                     siblings,
                     sibling_index: 0,
+                    parent_items: ParentItems::Loaded(items),
+                    equi_joins: env.equi_joins,
                 };
                 eval_candidate_into_acc(&mut sib_env, cand, &edge.target, acc)?;
             }

@@ -1,6 +1,6 @@
 //! Contract for stateless direct-pull matching of one root candidate.
 
-use crate::direct_match::schema::{BoundSlot, CompiledShape};
+use crate::direct_match::schema::{BoundSlot, CompiledClause};
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -43,7 +43,7 @@ pub(crate) trait MatcherServicePort: Send + Sync {
         ctx: &mut NodeContext<'_, T>,
         node: T::Node,
         facts: NodeFacts,
-        shape: &CompiledShape,
+        clause: &CompiledClause,
         out: &mut Vec<Vec<BoundSlot<T::Node>>>,
     ) -> Result<(), WalkError>
     where
@@ -58,7 +58,8 @@ pub(crate) trait MatcherServicePort: Send + Sync {
         ctx: &mut NodeContext<'_, T>,
         owner: AncestorFrame<T::Node>,
         token: SyntaxToken,
-        shape: &CompiledShape,
+        field_index: Count,
+        clause: &CompiledClause,
         out: &mut Vec<Vec<BoundSlot<T::Node>>>,
     ) -> Result<(), WalkError>
     where

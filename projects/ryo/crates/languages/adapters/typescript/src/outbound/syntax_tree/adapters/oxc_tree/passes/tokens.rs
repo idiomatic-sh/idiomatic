@@ -13,7 +13,7 @@ use oxc_ast::ast::{
     JSXAttributeValue, JSXElementName, JSXMemberExpressionObject, ObjectPropertyKind, PropertyKey,
 };
 use oxc_parser::ParserReturn;
-use oxc_span::{GetSpan as _, Span};
+use oxc_span::Span;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, SyntaxToken, TokenSelection, TokenSignificance,
 };
@@ -143,83 +143,34 @@ fn context_for(ranges: &[ContextRange], cursor: &mut usize, span: Span) -> Lexic
     LexicalContext::Normal
 }
 
-/// Stack-inlined direct child spans for common 1–2 child expressions, falling back to `Vec`.
-enum ChildSpans {
-    /// One or two non-empty sorted direct child spans stored on the stack (zero heap alloc).
-    Inline {
-        /// Fixed stack array of `(start, end)` pairs.
-        items: [(u32, u32); 2],
-        /// Number of valid entries (`0..=2`).
-        len: usize,
-    },
-    /// General heap-allocated sorted child spans for nodes with more children.
-    Heap(Vec<(u32, u32)>),
+/// Reusable scratch buffers shared across `push_node_tokens` calls on one parsed file.
+#[derive(Default)]
+pub(in super::super) struct TokenScratch<'ast> {
+    /// Direct child nodes populated by the single authoritative `children::push_children`.
+    child_nodes: Vec<OxcNode<'ast>>,
+    /// Sorted non-empty `(start, end)` child byte ranges derived from `child_nodes`.
+    child_spans: Vec<(u32, u32)>,
 }
 
-impl ChildSpans {
-    /// Borrow the sorted `(start, end)` child ranges as a slice.
-    fn as_slice(&self) -> &[(u32, u32)] {
-        match self {
-            Self::Inline { items, len } => items.get(..*len).unwrap_or(&[]),
-            Self::Heap(vec) => vec.as_slice(),
+/// Populate `scratch.child_spans` with sorted non-empty byte ranges of `node`'s direct AST children.
+fn fill_direct_child_spans<'ast>(
+    node: OxcNode<'ast>,
+    source_len: Offset,
+    scratch: &mut TokenScratch<'ast>,
+) {
+    scratch.child_nodes.clear();
+    children::push_children(node, source_len, &mut scratch.child_nodes);
+    scratch.child_spans.clear();
+    for child in &scratch.child_nodes {
+        let lo = u32::from(child.span.start);
+        let hi = u32::from(child.span.end);
+        if lo < hi {
+            scratch.child_spans.push((lo, hi));
         }
     }
-}
-
-/// Collect sorted non-empty byte ranges of `node`'s direct AST children.
-fn direct_child_spans(node: OxcNode<'_>, source_len: Offset) -> ChildSpans {
-    if let OxcKind::Native(kind) = node.kind {
-        let two = |left: Span, right: Span| match (left.start < left.end, right.start < right.end) {
-            (true, true) => ChildSpans::Inline {
-                items: [(left.start, left.end), (right.start, right.end)],
-                len: 2,
-            },
-            (true, false) => ChildSpans::Inline {
-                items: [(left.start, left.end), (0, 0)],
-                len: 1,
-            },
-            (false, true) => ChildSpans::Inline {
-                items: [(right.start, right.end), (0, 0)],
-                len: 1,
-            },
-            (false, false) => ChildSpans::Inline {
-                items: [(0, 0), (0, 0)],
-                len: 0,
-            },
-        };
-        let one = |arg: Span| {
-            let mut items = [(0_u32, 0_u32); 2];
-            let len = usize::from(arg.start < arg.end);
-            if len == 1 {
-                items[0] = (arg.start, arg.end);
-            }
-            ChildSpans::Inline { items, len }
-        };
-        if let AstKind::BinaryExpression(expr) = kind {
-            return two(expr.left.span(), expr.right.span());
-        }
-        if let AstKind::LogicalExpression(expr) = kind {
-            return two(expr.left.span(), expr.right.span());
-        }
-        if let AstKind::AssignmentExpression(expr) = kind {
-            return two(expr.left.span(), expr.right.span());
-        }
-        if let AstKind::UnaryExpression(expr) = kind {
-            return one(expr.argument.span());
-        }
-        if let AstKind::UpdateExpression(expr) = kind {
-            return one(expr.argument.span());
-        }
+    if scratch.child_spans.len() > 1 {
+        scratch.child_spans.sort_unstable_by_key(|&(lo, _)| lo);
     }
-    let mut child_nodes = Vec::new();
-    children::push_children(node, source_len, &mut child_nodes);
-    let mut spans: Vec<(u32, u32)> = child_nodes
-        .into_iter()
-        .map(|child| (u32::from(child.span.start), u32::from(child.span.end)))
-        .filter(|(lo, hi)| lo < hi)
-        .collect();
-    spans.sort_unstable_by_key(|&(lo, _)| lo);
-    ChildSpans::Heap(spans)
 }
 
 /// Collect hashbang and comment trivia inside `start..end`.
@@ -449,12 +400,13 @@ fn advance_valid_token(tok_slice: &[oxc_parser::Token], tok_idx: &mut usize, end
 }
 
 /// Append direct lexical tokens, comments, and gaps owned by `node` (zero child-subtree tokens).
-pub(in super::super) fn push_node_tokens(
-    parsed: &ParserReturn<'_>,
+pub(in super::super) fn push_node_tokens<'ast>(
+    parsed: &ParserReturn<'ast>,
     source: &str,
     source_len: Offset,
-    node: OxcNode<'_>,
+    node: OxcNode<'ast>,
     selection: TokenSelection,
+    scratch: &mut TokenScratch<'ast>,
     out: &mut Vec<SyntaxToken>,
 ) {
     let start = u32::from(node.span.start);
@@ -479,10 +431,11 @@ pub(in super::super) fn push_node_tokens(
     if skip_by_template_or_regex_owner(node, selection) == Flag::Raised {
         return;
     }
+    fill_direct_child_spans(node, source_len, scratch);
     push_general_tokens(
         parsed,
         source,
-        source_len,
+        &scratch.child_spans,
         node,
         Span::new(start, end),
         selection,
@@ -512,7 +465,7 @@ fn advance_past_child(
 fn push_general_tokens(
     parsed: &ParserReturn<'_>,
     source: &str,
-    source_len: Offset,
+    child_spans: &[(u32, u32)],
     node: OxcNode<'_>,
     bounds: Span,
     selection: TokenSelection,
@@ -525,8 +478,6 @@ fn push_general_tokens(
     } else {
         Vec::new()
     };
-    let child_spans_store = direct_child_spans(node, source_len);
-    let child_spans = child_spans_store.as_slice();
     let operator_window = operator_window_for(node.node, start, end, child_spans);
     let mut operator_emitted = false;
     let mut child_idx = 0_usize;
