@@ -1,6 +1,8 @@
 //! Behavioral, fact, dormancy, and adversarial tests for `ruff_tree`.
 
 use super::factory;
+use crate::domain::labels::types::Field;
+use crate::domain::node::interface::NodeIndexServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
@@ -11,13 +13,13 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::OperatorTag;
+use ryo_language::walk::concepts::syntax_tree::schema::{OperatorTag, SyntaxToken};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{
-    Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
+    FieldCode, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
     SyntaxProperty, TokenDemand,
 };
 use std::sync::{Arc, Mutex};
@@ -266,7 +268,7 @@ fn async_kinds_operator_tags_and_python_facts_resolve_directly() {
 }
 
 #[test]
-fn syntax_errors_report_rejected() {
+fn syntax_errors_and_invalid_utf8_report_rejected() {
     let adapter = make_adapter(QuietKit);
     let mut storage = adapter.storage();
     let mut consumer = DormancyConsumer;
@@ -280,5 +282,123 @@ fn syntax_errors_report_rejected() {
             TokenDemand::NodesOnly,
         ),
         Ok(SyntaxAcceptance::Rejected)
+    );
+    assert_eq!(
+        open(
+            &adapter,
+            &mut consumer,
+            &mut storage,
+            "bad_utf8.py",
+            b"x = '\xff'\n",
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Rejected)
+    );
+}
+
+/// Consumer recording visited `(kind, field)` pairs and root tokens.
+#[derive(Default)]
+struct TreeCapture {
+    nodes: Vec<(u16, FieldCode)>,
+    tokens: Vec<SyntaxToken>,
+}
+
+struct TreeCaptureWalk<'a, T>(&'a mut TreeCapture, &'a T);
+
+impl<'a, T> From<(&'a mut TreeCapture, &'a T)> for TreeCaptureWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut TreeCapture, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for TreeCapture {
+    fn finish_unreported(&mut self) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = TreeCaptureWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TreeCaptureWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let root = self.1.root();
+        self.1.tokens(root, &mut self.0.tokens);
+        let mut stack = vec![root];
+        let mut children = Vec::new();
+        while let Some(node) = stack.pop() {
+            let info = self.1.node(node);
+            self.0.nodes.push((info.kind.0, info.field));
+            children.clear();
+            self.1.children(node, &mut children);
+            for child in children.iter().rev().copied() {
+                stack.push(child);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn standalone_impure_expressions_mapping_fields_fstring_spec_and_trailing_tokens() {
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+
+    let mut calls = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::Call)).0,
+        property: SyntaxProperty::ExpressionPure,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut calls,
+            &mut storage,
+            "call.py",
+            b"f()\n",
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(calls.values, vec![Ok(SyntaxValue::Number(0_i64.into()))]);
+
+    let mut tree_capture = TreeCapture::default();
+    assert_eq!(
+        open(
+            &adapter,
+            &mut tree_capture,
+            &mut storage,
+            "edge.py",
+            b"match d:\n    case {1: a, 2: b}:\n        s = f'{x:>{w}}'   ",
+            TokenDemand::WithTokens,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    let node_index =
+        crate::domain::node::factory::new(ryo_provider_fixtures::cells(QuietKit), QuietKit);
+    let keys_code = node_index.field_code(Field::Keys);
+    let patterns_code = node_index.field_code(Field::Patterns);
+    let spec_code = node_index.field_code(Field::FormatSpec);
+    let key_count = tree_capture
+        .nodes
+        .iter()
+        .filter(|(_, field)| *field == keys_code)
+        .count();
+    let pat_count = tree_capture
+        .nodes
+        .iter()
+        .filter(|(_, field)| *field == patterns_code)
+        .count();
+    let has_format_spec = tree_capture.nodes.iter().any(|(kind, field)| {
+        *kind == syntax_types::kind_bits(Kind::Node(Node::JoinedStr)).0 && *field == spec_code
+    });
+    assert_eq!(key_count, 2);
+    assert_eq!(pat_count, 2);
+    assert!(has_format_spec);
+    assert!(
+        tree_capture
+            .tokens
+            .iter()
+            .any(|tok| u32::from(tok.span.end) == 58)
     );
 }

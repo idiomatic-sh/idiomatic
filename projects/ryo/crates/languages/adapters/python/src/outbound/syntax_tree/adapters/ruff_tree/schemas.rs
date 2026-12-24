@@ -518,6 +518,34 @@ pub(super) fn push_children<'ast>(
     parent: PyNode<'ast>,
     out: &mut Vec<PyNode<'ast>>,
 ) {
+    let child_strings = if parent.ast.kind() == RuffNode::ExprFString {
+        StringContext::Formatted
+    } else if parent.ast.kind() == RuffNode::ExprTString {
+        StringContext::Template
+    } else {
+        parent.strings
+    };
+
+    if let AnyNodeRef::InterpolatedElement(element) = parent.ast {
+        out.push(PyNode {
+            ast: AnyNodeRef::from(element.expression.as_ref()),
+            parent: ParentNode::Node(parent.ast),
+            field: Field::Value,
+            field_code: nodes.field_code(Field::Value),
+            strings: child_strings,
+        });
+        if let Some(spec) = &element.format_spec {
+            out.push(PyNode {
+                ast: AnyNodeRef::InterpolatedStringFormatSpec(spec.as_ref()),
+                parent: ParentNode::Node(parent.ast),
+                field: Field::FormatSpec,
+                field_code: nodes.field_code(Field::FormatSpec),
+                strings: child_strings,
+            });
+        }
+        return;
+    }
+
     let mut raw_children = Vec::new();
     let mut collector = DirectChildren {
         out: &mut raw_children,
@@ -535,35 +563,21 @@ pub(super) fn push_children<'ast>(
     };
     fields.child_fields(placed, &mut named);
 
-    let child_strings = if parent.ast.kind() == RuffNode::ExprFString {
-        StringContext::Formatted
-    } else if parent.ast.kind() == RuffNode::ExprTString {
-        StringContext::Template
-    } else {
-        parent.strings
-    };
-
-    let mut next_named = 0_usize;
+    let mut used = vec![Flag::Lowered; named.len()];
     for child in raw_children {
-        let field = if let Some(entry) = named.get(next_named)
-            && entry.child.range() == child.range()
-            && entry.child.kind() == child.kind()
-        {
-            next_named += 1;
-            entry.field
-        } else if let Some(offset) = named.get(next_named..).and_then(|rest| {
-            rest.iter().position(|entry| {
-                entry.child.range() == child.range() && entry.child.kind() == child.kind()
-            })
-        }) {
-            let found = named
-                .get(next_named + offset)
-                .map_or(Field::None, |entry| entry.field);
-            next_named += offset + 1;
-            found
-        } else {
-            Field::None
-        };
+        let mut field = Field::None;
+        for (idx, entry) in named.iter().enumerate() {
+            if used.get(idx) == Some(&Flag::Lowered)
+                && entry.child.range() == child.range()
+                && entry.child.kind() == child.kind()
+            {
+                if let Some(slot) = used.get_mut(idx) {
+                    *slot = Flag::Raised;
+                }
+                field = entry.field;
+                break;
+            }
+        }
         out.push(PyNode {
             ast: child,
             parent: ParentNode::Node(parent.ast),
@@ -584,7 +598,7 @@ pub(super) fn push_node_tokens(tokens: &[RuffToken], span: ByteSpan, out: &mut V
     for tok in tokens.get(lo..).unwrap_or_default() {
         let tok_start = tok.start().to_u32();
         let tok_end = tok.end().to_u32();
-        if tok_start >= end {
+        if tok_start > end || (tok_start == end && tok_end > end) {
             break;
         }
         if tok_end > end {
@@ -618,6 +632,16 @@ pub(super) fn push_node_tokens(tokens: &[RuffToken], span: ByteSpan, out: &mut V
             significance,
         });
         cursor = cursor.max(tok_end);
+    }
+    if cursor < end {
+        out.push(SyntaxToken {
+            kind: syntax_types::kind_bits(Kind::Extra(Extra::Whitespace)),
+            span: ByteSpan {
+                start: Offset::from(cursor),
+                end: Offset::from(end),
+            },
+            significance: TokenSignificance::Trivia,
+        });
     }
 }
 
@@ -815,6 +839,22 @@ fn numeric_fact(
     Err(FactMiss::Inapplicable)
 }
 
+/// Whether a single Python expression node itself carries side effects.
+const fn is_impure_kind(kind: RuffNode) -> Flag {
+    if matches!(
+        kind,
+        RuffNode::ExprCall
+            | RuffNode::ExprAwait
+            | RuffNode::ExprYield
+            | RuffNode::ExprYieldFrom
+            | RuffNode::ExprNamed
+    ) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
 /// Pure-expression predicate over Python `Expr` nodes.
 fn expression_pure(node: AnyNodeRef<'_>) -> Result<SyntaxValue, FactMiss> {
     struct PurityVisitor {
@@ -822,14 +862,7 @@ fn expression_pure(node: AnyNodeRef<'_>) -> Result<SyntaxValue, FactMiss> {
     }
     impl<'a> SourceOrderVisitor<'a> for PurityVisitor {
         fn enter_node(&mut self, child: AnyNodeRef<'a>) -> TraversalSignal {
-            if matches!(
-                child.kind(),
-                RuffNode::ExprCall
-                    | RuffNode::ExprAwait
-                    | RuffNode::ExprYield
-                    | RuffNode::ExprYieldFrom
-                    | RuffNode::ExprNamed
-            ) {
+            if is_impure_kind(child.kind()) == Flag::Raised {
                 self.impure = Flag::Raised;
                 TraversalSignal::Skip
             } else {
@@ -839,6 +872,9 @@ fn expression_pure(node: AnyNodeRef<'_>) -> Result<SyntaxValue, FactMiss> {
     }
     if !node.is_expression() {
         return Err(FactMiss::Inapplicable);
+    }
+    if is_impure_kind(node.kind()) == Flag::Raised {
+        return Ok(SyntaxValue::Number(0_i64.into()));
     }
     let mut visitor = PurityVisitor {
         impure: Flag::Lowered,

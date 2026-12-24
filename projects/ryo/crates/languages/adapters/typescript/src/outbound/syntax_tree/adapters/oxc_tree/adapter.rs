@@ -208,12 +208,6 @@ where
             if parsed.panicked || !parsed.diagnostics.is_empty() {
                 return Err(WalkError::Rejected);
             }
-            if demand == TokenDemand::WithTokens {
-                for tok in &parsed.tokens {
-                    let _verified =
-                        schemas::token_kind(tok.kind()).map_err(|_unknown| WalkError::Library)?;
-                }
-            }
             let tree = <Self as TreeSession<I, D>>::Tree::from(OxcTreeInput {
                 parsed: &parsed,
                 arena: &*arena,

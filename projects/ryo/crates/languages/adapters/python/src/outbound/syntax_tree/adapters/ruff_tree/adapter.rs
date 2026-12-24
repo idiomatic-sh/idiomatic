@@ -242,16 +242,19 @@ where
         let source_len =
             Offset::from(u32::try_from(bytes.len()).map_err(|_error| WalkError::Library)?);
         let text = schemas::readable(source);
+        let utf8_valid = matches!(text, std::borrow::Cow::Borrowed(_));
         let options = schemas::parse_options(file, self.adapter.settings);
         let parsed = kit.measure(TreePoint::Parse.into(), || {
             ruff_python_parser::parse_unchecked(&text, options)
         });
-        let accepted =
-            if parsed.errors().is_empty() && parsed.unsupported_syntax_errors().is_empty() {
-                SyntaxAcceptance::Accepted
-            } else {
-                SyntaxAcceptance::Rejected
-            };
+        let accepted = if utf8_valid
+            && parsed.errors().is_empty()
+            && parsed.unsupported_syntax_errors().is_empty()
+        {
+            SyntaxAcceptance::Accepted
+        } else {
+            SyntaxAcceptance::Rejected
+        };
         let tree = RuffSyntaxTree {
             parsed: &parsed,
             source: &text,

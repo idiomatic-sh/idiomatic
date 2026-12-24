@@ -392,11 +392,13 @@ fn link_cleanup_copies(
             let blk = output.blocks.get_mut(dst).ok_or(WalkError::Library)?;
             if !edges.iter().any(|(edge, _)| *edge == FlowEdge::Control) {
                 blk.end = match mode {
-                    CopyMode::UncaughtThrow => FlowEnd::Throw,
-                    CopyMode::CaughtThrow if blk.end == FlowEnd::Open => FlowEnd::Throw,
+                    CopyMode::UncaughtThrow | CopyMode::CaughtThrow if blk.end == FlowEnd::Open => {
+                        FlowEnd::Throw
+                    }
                     CopyMode::ReturnEmpty if blk.end == FlowEnd::Open => FlowEnd::Empty,
                     CopyMode::ReturnValue if blk.end == FlowEnd::Open => FlowEnd::Value,
-                    CopyMode::ReturnEmpty
+                    CopyMode::UncaughtThrow
+                    | CopyMode::ReturnEmpty
                     | CopyMode::ReturnValue
                     | CopyMode::Jump(_)
                     | CopyMode::CaughtThrow
