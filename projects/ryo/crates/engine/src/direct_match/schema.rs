@@ -444,9 +444,11 @@ pub struct CompiledClause {
     pub extent: MatchExtent,
     /// Path-only conditions evaluated BEFORE parsing in `enter_file`.
     pub file_guards: Box<[CompiledCondition]>,
+    /// Path-only disjunctive `where (... or ...)` groups evaluated BEFORE parsing in `enter_file`.
+    pub file_or_groups: Box<[CompiledOrGroup]>,
     /// Remaining conditions evaluated ONLY on surviving candidates.
     pub conditions: Box<[CompiledCondition]>,
-    /// Disjunctive `where` groups evaluated on surviving candidates.
+    /// Non-file disjunctive `where` groups evaluated on surviving candidates.
     pub or_groups: Box<[CompiledOrGroup]>,
     /// Equi-join conditions (`a.prop == b.prop`) used by `evaluator` to join factored root hits.
     pub equi_joins: Box<[EquiJoin]>,

@@ -557,10 +557,11 @@ fn qualified_name_enforces_cpython_legb_hoisting_defaults_class_skip_and_relativ
     let adapter = make_adapter(QuietKit);
     let mut storage = adapter.storage();
     let src = concat!(
+        "import math as x\n",
         "def hoisted():\n",
         "    eval('a')\n",
         "    eval = 1\n",
-        "def defaults(x=eval):\n",
+        "def defaults(arg=eval):\n",
         "    eval = 2\n",
         "    return eval\n",
         "class Box:\n",
@@ -568,8 +569,16 @@ fn qualified_name_enforces_cpython_legb_hoisting_defaults_class_skip_and_relativ
         "    y = eval\n",
         "    def method(self):\n",
         "        return eval('b')\n",
-        "from . import len\n",
-        "len([])\n",
+        "def outer(x):\n",
+        "    def inner():\n",
+        "        global x\n",
+        "        return x.sqrt\n",
+        "def walrus_and_del():\n",
+        "    arr[eval('c')] = (len := 1)\n",
+        "    del open\n",
+        "    return (len, open)\n",
+        "from . import repr\n",
+        "repr([])\n",
     );
     let mut names = FactCollector {
         target_kind: syntax_types::kind_bits(Kind::Node(Node::Name)).0,
@@ -588,24 +597,49 @@ fn qualified_name_enforces_cpython_legb_hoisting_defaults_class_skip_and_relativ
         ),
         Ok(SyntaxAcceptance::Accepted)
     );
-    // Filter out Absent (LHS assignment targets) and inspect resolved RHS/call references in order.
-    let resolved: Vec<&str> = names
-        .values
-        .iter()
-        .filter_map(|item| match item {
-            Ok(SyntaxValue::Text(text)) => Some(text.as_str()),
-            _ => None,
-        })
-        .collect();
+    // Verify EVERY collected result is `Ok(...)` (never swallow errors) and inspect non-Absent names.
+    let mut resolved = Vec::new();
+    for item in &names.values {
+        match item {
+            Ok(SyntaxValue::Text(text)) => resolved.push(text.as_str()),
+            Ok(SyntaxValue::Absent) => {}
+            other => panic!("unexpected QualifiedName result: {other:?}"),
+        }
+    }
     assert_eq!(
         resolved,
         vec![
             "eval",          // hoisted local in hoisted()
-            "builtins.eval", // default arg in defaults(x=eval) evaluated in enclosing scope
+            "builtins.eval", // default arg in defaults(arg=eval) evaluated in enclosing scope
             "eval",          // hoisted local in defaults() return
             "eval",          // class-body y = eval sees class scope
             "builtins.eval", // method() skips enclosing class scope per CPython LEGB
-            "len",           // relative `from . import len` shadows builtins.len
+            "math", // `global x` skips outer parameter x and resolves module `import math as x`
+            "arr",  // subscript base inside assignment target
+            "builtins.eval", // subscript index inside assignment target
+            "len",  // walrus `:=` hoisted as local
+            "open", // `del open` hoisted as local
+            "repr", // relative `from . import repr` shadows builtins.repr
         ]
     );
+
+    // Ensure `Stmt::Expr` wrappers sharing a span with `Expr::Name` return `Absent` (no span leak).
+    let mut expr_stmts = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::Expr)).0,
+        property: SyntaxProperty::QualifiedName,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut expr_stmts,
+            &mut storage,
+            "stmt.py",
+            b"eval\n",
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(expr_stmts.values, vec![Ok(SyntaxValue::Absent)]);
 }

@@ -206,6 +206,12 @@ where
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         self.instruments.measure(TreePoint::Fact.into(), || {
             if property == SyntaxProperty::QualifiedName {
+                if !matches!(
+                    schemas::raw_kind(node.green.kind().0),
+                    ra_ap_syntax::SyntaxKind::PATH_EXPR | ra_ap_syntax::SyntaxKind::PATH
+                ) {
+                    return Ok(SyntaxValue::Absent);
+                }
                 let map = self
                     .qualified
                     .get_or_init(|| schemas::collect_qualified_names(self.root, self.bom));

@@ -414,7 +414,7 @@ fn compile_clause_conditions(
     })
 }
 
-/// Validate that regex conditions never target raw bytes of an AST node binding.
+/// Positive allowlist validating regex conditions target only lexical tokens or bounded string facts.
 fn validate_condition_regex(
     root: &StructuralMatch,
     cond: &MatchCondition,
@@ -422,37 +422,62 @@ fn validate_condition_regex(
     if !matches!(cond.comparison, Comparison::Matches | Comparison::Excludes) {
         return Ok(());
     }
-    if let MatchValue::Read(slot, MatchProperty::Text) = &cond.left
-        && binding_element(root, *slot) != Some(MatchElement::Token)
-    {
-        return Err(DirectCompileError::InvalidRegex);
+    let allowed_fact = matches!(
+        &cond.left,
+        MatchValue::Between(_, _)
+            | MatchValue::Read(
+                _,
+                MatchProperty::File
+                    | MatchProperty::Fact(
+                        SyntaxProperty::StringDecoded
+                            | SyntaxProperty::StaticName
+                            | SyntaxProperty::QualifiedName
+                            | SyntaxProperty::BindingTarget
+                            | SyntaxProperty::PatternFlags
+                            | SyntaxProperty::PatternCharacter
+                            | SyntaxProperty::DecorationItem
+                            | SyntaxProperty::DecorationTarget
+                            | SyntaxProperty::NumericDigits
+                            | SyntaxProperty::NumericSuffix,
+                    ),
+            )
+    );
+    let allowed_token = matches!(
+        &cond.left,
+        MatchValue::Read(slot, MatchProperty::Text)
+            if binding_element(root, *slot) == std::ops::ControlFlow::Break(MatchElement::Token)
+    );
+    if allowed_fact || allowed_token {
+        Ok(())
+    } else {
+        Err(DirectCompileError::InvalidRegex)
     }
-    Ok(())
 }
 
 /// Find the `MatchElement` of a bound capture slot inside `shape`.
-fn binding_element(shape: &StructuralMatch, slot: Count) -> Option<MatchElement> {
+fn binding_element(shape: &StructuralMatch, slot: Count) -> std::ops::ControlFlow<MatchElement> {
     let mode = if slot == Count(0) {
         CaptureMode::Project
     } else {
         CaptureMode::Operand(slot)
     };
     if shape.capture == mode {
-        return Some(shape.element);
+        return std::ops::ControlFlow::Break(shape.element);
     }
     shape
         .edges
         .iter()
-        .find_map(|edge| binding_element(&edge.target, slot))
+        .try_for_each(|edge| binding_element(&edge.target, slot))
 }
 
-/// Compile and validate scalar `where (... or ...)` disjunction groups.
+/// Compile and partition scalar `where (... or ...)` groups into pre-parse file groups and row groups.
 fn compile_or_groups(
     root: &StructuralMatch,
     groups: &[ryo_plan::pattern_plan::types::OrBranches],
     needs_cfg: &mut Flag,
-) -> Result<Vec<CompiledOrGroup>, DirectCompileError> {
-    let mut compiled_groups = Vec::with_capacity(groups.len());
+) -> Result<(Vec<CompiledOrGroup>, Vec<CompiledOrGroup>), DirectCompileError> {
+    let mut file_groups = Vec::new();
+    let mut row_groups = Vec::new();
     for group in groups {
         let mut branches = Vec::with_capacity(group.0.len());
         for branch in &group.0 {
@@ -488,9 +513,19 @@ fn compile_or_groups(
             }
             branches.push(compiled_branch.into_boxed_slice());
         }
-        compiled_groups.push(CompiledOrGroup(branches.into_boxed_slice()));
+        let is_file_only = branches.iter().all(|branch| {
+            branch
+                .iter()
+                .all(|cond| is_file_only_condition(&cond.condition) == Flag::Raised)
+        });
+        let compiled = CompiledOrGroup(branches.into_boxed_slice());
+        if is_file_only {
+            file_groups.push(compiled);
+        } else {
+            row_groups.push(compiled);
+        }
     }
-    Ok(compiled_groups)
+    Ok((file_groups, row_groups))
 }
 
 /// Compile one `MatchClause` into a `CompiledClause`.
@@ -548,7 +583,8 @@ fn compile_clause(
         has_collection,
         mut needs_cfg,
     } = compile_clause_conditions(&clause.conditions, state, &mut literal_groups)?;
-    let or_groups = compile_or_groups(&clause.root, &clause.or_groups, &mut needs_cfg)?;
+    let (file_or_groups, or_groups) =
+        compile_or_groups(&clause.root, &clause.or_groups, &mut needs_cfg)?;
 
     let policy = compile_policy(&clause.suppression, state)?;
     let equi_joins = extract_equi_joins(&conditions);
@@ -561,6 +597,7 @@ fn compile_clause(
         root,
         extent: clause.extent,
         file_guards: file_guards.into_boxed_slice(),
+        file_or_groups: file_or_groups.into_boxed_slice(),
         conditions: conditions.into_boxed_slice(),
         or_groups: or_groups.into_boxed_slice(),
         equi_joins,
@@ -1485,52 +1522,113 @@ fn edge_is_capturing(edge: &CompiledEdge) -> Flag {
     }
 }
 
-/// Whether `edge` or its target subtree contains an `EdgeKey::Equal` sibling lookup.
-fn edge_uses_key(edge: &CompiledEdge) -> Flag {
-    if edge.key != EdgeKey::Unkeyed {
-        return Flag::Raised;
+/// Collect all capture slots bound inside `shape` (ignoring `Seal::Absent` subtrees).
+fn collect_shape_bound_slots(shape: &CompiledShape, out: &mut BTreeSet<Count>) {
+    match shape.capture {
+        CaptureMode::Project => {
+            let _inserted = out.insert(Count(0));
+        }
+        CaptureMode::Operand(slot) => {
+            let _inserted = out.insert(slot);
+        }
+        CaptureMode::Local => {}
     }
-    for nested in &edge.target.edges {
-        if edge_uses_key(nested) == Flag::Raised {
-            return Flag::Raised;
+    for edge in &shape.edges {
+        if edge.seal != Seal::Absent {
+            collect_shape_bound_slots(&edge.target, out);
         }
     }
-    Flag::Lowered
 }
 
-/// Order edges cheapest-first while keeping keyed sibling edges (and subtrees containing them) after unkeyed edges so owner slots bind first.
+/// Collect all `EdgeKey::Equal` owner slots referenced inside `edge` (recursively).
+fn collect_edge_key_owners(edge: &CompiledEdge, out: &mut BTreeSet<Count>) {
+    if let EdgeKey::Equal { owner, .. } = edge.key {
+        let _inserted = out.insert(owner);
+    }
+    for nested in &edge.target.edges {
+        collect_edge_key_owners(nested, out);
+    }
+}
+
+/// Topologically order sibling edges so every `EdgeKey::Equal` owner producer runs before its consumer,
+/// using cost rank (or original capture order under windows) only as a tie-breaker among ready edges.
 fn order_shape_edges(edges: &mut Vec<CompiledEdge>, has_window: Flag) {
-    let capturing_count = edges
-        .iter()
-        .filter(|edge| edge_is_capturing(edge) == Flag::Raised)
-        .count();
-    if has_window == Flag::Lowered || capturing_count <= 1 {
-        edges.sort_by_key(|edge| {
-            (
-                u8::from(edge_uses_key(edge) == Flag::Raised),
-                edge_cost_rank(edge),
-            )
-        });
+    type EdgeOrderKey = (u8, (u8, u8, usize), usize);
+    let count = edges.len();
+    if count <= 1 {
         return;
     }
-    let mut filters = Vec::new();
-    let mut captures = Vec::new();
-    for edge in edges.drain(..) {
-        if edge_is_capturing(&edge) == Flag::Raised {
-            captures.push(edge);
-        } else {
-            filters.push(edge);
+    let preserve_capture_order = has_window == Flag::Raised
+        && edges
+            .iter()
+            .filter(|edge| edge_is_capturing(edge) == Flag::Raised)
+            .count()
+            > 1;
+
+    let mut bound: Vec<BTreeSet<Count>> = Vec::with_capacity(count);
+    let mut owners: Vec<BTreeSet<Count>> = Vec::with_capacity(count);
+    for edge in edges.iter() {
+        let mut slots = BTreeSet::new();
+        if edge.seal != Seal::Absent {
+            collect_shape_bound_slots(&edge.target, &mut slots);
+        }
+        let mut needed = BTreeSet::new();
+        collect_edge_key_owners(edge, &mut needed);
+        for internal in &slots {
+            let _removed = needed.remove(internal);
+        }
+        bound.push(slots);
+        owners.push(needed);
+    }
+
+    let mut placed = vec![Flag::Lowered; count];
+    let mut order = Vec::with_capacity(count);
+    for _ in 0..count {
+        let mut best: Option<(usize, EdgeOrderKey)> = None;
+        for (idx, (edge, needed)) in edges.iter().zip(&owners).enumerate() {
+            if placed.get(idx) == Some(&Flag::Raised) {
+                continue;
+            }
+            let ready = bound.iter().enumerate().all(|(pred, pred_slots)| {
+                pred == idx
+                    || placed.get(pred) == Some(&Flag::Raised)
+                    || needed.is_disjoint(pred_slots)
+            });
+            if !ready {
+                continue;
+            }
+            let is_cap = u8::from(edge_is_capturing(edge) == Flag::Raised);
+            let rank = if preserve_capture_order && is_cap == 1 {
+                (u8::MAX, u8::MAX, idx)
+            } else {
+                edge_cost_rank(edge)
+            };
+            let key = (if preserve_capture_order { is_cap } else { 0 }, rank, idx);
+            if best.is_none_or(|(_, best_key)| key < best_key) {
+                best = Some((idx, key));
+            }
+        }
+        let chosen = best.map_or_else(
+            || {
+                placed
+                    .iter()
+                    .position(|flag| *flag == Flag::Lowered)
+                    .unwrap_or(0)
+            },
+            |(idx, _)| idx,
+        );
+        if let Some(slot) = placed.get_mut(chosen) {
+            *slot = Flag::Raised;
+        }
+        order.push(chosen);
+    }
+
+    let mut slots: Vec<Option<CompiledEdge>> = edges.drain(..).map(Some).collect();
+    for idx in order {
+        if let Some(edge) = slots.get_mut(idx).and_then(Option::take) {
+            edges.push(edge);
         }
     }
-    filters.sort_by_key(|edge| {
-        (
-            u8::from(edge_uses_key(edge) == Flag::Raised),
-            edge_cost_rank(edge),
-        )
-    });
-    captures.sort_by_key(|edge| u8::from(edge_uses_key(edge) == Flag::Raised));
-    edges.extend(filters);
-    edges.extend(captures);
 }
 
 /// Whether a required needle is selective enough to justify querying tokens ahead of node children.

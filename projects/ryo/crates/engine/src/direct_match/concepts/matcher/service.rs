@@ -877,7 +877,7 @@ where
                     .find(|slot| slot.slot == owner_slot)
             })
         else {
-            continue;
+            return Err(WalkError::Library);
         };
         let owner_val = eval_edge_key_value(env.tree, env.source, owner_bound, property)?;
         if matches!(owner_val, EdgeKeyValue::Absent) {

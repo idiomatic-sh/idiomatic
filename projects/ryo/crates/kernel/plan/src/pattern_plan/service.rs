@@ -3,7 +3,8 @@ use super::constants as words;
 use super::interface::PatternPlanServicePort;
 use super::schema::{
     BoundProperty, BoundSlots, BoundSuppression, CheckedOpSpellings, CheckedOrGroup,
-    CheckedPathQuery, CheckedRegexGuard, DescendantScans, InferredEdgeKey, ScalarDomain,
+    CheckedPathQuery, CheckedRegexGuard, DescendantScans, EnclosingSeal, InferredEdgeKey,
+    ScalarDomain,
 };
 use super::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, MatchClause, MatchCondition, MatchElement,
@@ -174,7 +175,12 @@ fn bind_clause(
     if let Some(missing) = scope.names.iter().find(|name| !scope.bound.contains(*name)) {
         return Err(PatternFault::Binding(missing.clone()));
     }
-    infer_edge_keys(&mut root, &conditions, &HashSet::new());
+    infer_edge_keys(
+        &mut root,
+        &conditions,
+        &HashSet::new(),
+        EnclosingSeal::ExistsOnly,
+    );
     for group in &or_groups {
         let _checked = CheckedOrGroup::try_from(group)?;
     }
@@ -306,6 +312,7 @@ fn infer_edge_keys(
     shape: &mut StructuralMatch,
     conditions: &[MatchCondition],
     outer_owners: &HashSet<Count>,
+    enclosing: EnclosingSeal,
 ) {
     let mut available = outer_owners.clone();
     match shape.capture {
@@ -317,10 +324,21 @@ fn infer_edge_keys(
         }
         CaptureMode::Local => {}
     }
-    // Pass 1: recurse into non-range-sibling edges and record their non-Absent bindings as available owners.
+    let next_seal = |seal: Seal| {
+        if enclosing == EnclosingSeal::ExistsOnly && seal == Seal::Exists {
+            EnclosingSeal::ExistsOnly
+        } else {
+            EnclosingSeal::Bounded
+        }
+    };
     for edge in &mut shape.edges {
         if !matches!(edge.navigation, Navigation::After | Navigation::Before) {
-            infer_edge_keys(&mut edge.target, conditions, &available);
+            infer_edge_keys(
+                &mut edge.target,
+                conditions,
+                &available,
+                next_seal(edge.seal),
+            );
             if edge.seal != Seal::Absent {
                 for bound in BoundSlots::from(&edge.target).0 {
                     let _inserted = available.insert(bound);
@@ -328,12 +346,18 @@ fn infer_edge_keys(
             }
         }
     }
-    // Pass 2: infer keys on existential `After`/`Before` edges only against already-bound owners (guaranteed acyclic).
     for edge in &mut shape.edges {
         if matches!(edge.navigation, Navigation::After | Navigation::Before) {
-            let InferredEdgeKey(key) = InferredEdgeKey::from((&*edge, conditions, &available));
-            edge.key = key;
-            infer_edge_keys(&mut edge.target, conditions, &available);
+            if enclosing == EnclosingSeal::ExistsOnly {
+                let InferredEdgeKey(key) = InferredEdgeKey::from((&*edge, conditions, &available));
+                edge.key = key;
+            }
+            infer_edge_keys(
+                &mut edge.target,
+                conditions,
+                &available,
+                next_seal(edge.seal),
+            );
         }
     }
 }

@@ -136,6 +136,15 @@ impl From<(&StructuralMatch, Count)> for SlotPresence {
     }
 }
 
+/// Whether every enclosing edge down to a subtree has `Seal::Exists`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EnclosingSeal {
+    /// Every ancestor edge is `Seal::Exists`; pushing `where` equality into `EdgeKey` is sound.
+    ExistsOnly,
+    /// At least one ancestor edge is bounded (`First`, `Last`, `MoreThan`, `Count`, `Absent`).
+    Bounded,
+}
+
 /// Whether a scalar property can index a sibling equality key without collection or contextual semantics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum KeyIndexability {
@@ -158,7 +167,6 @@ impl From<MatchProperty> for KeyIndexability {
                 | SyntaxProperty::BindingId
                 | SyntaxProperty::ScopeId
                 | SyntaxProperty::StringDecoded
-                | SyntaxProperty::NumericOrder
                 | SyntaxProperty::DecorationTarget,
             ) => Self::Indexable,
             MatchProperty::File
@@ -205,11 +213,12 @@ impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
                 }
             }
             let is_range_sib = matches!(edge.navigation, Navigation::After | Navigation::Before);
-            // Compile-time perf rail: forbid O(N^3) nested/paired range sibling scans and O(N^2 * M) sibling x descendant scans.
+            // Compile-time perf rail: forbid nested range-sibling scans, sibling x descendant scans,
+            // and paired multi-row (Cartesian) range-sibling scans on the same owner.
             if is_range_sib && (nested_sibs > 0 || nested > 0) {
                 return Err(PatternFault::Element);
             }
-            if is_range_sib {
+            if is_range_sib && matches!(edge.seal, Seal::Exists | Seal::MoreThan(_)) {
                 direct_range_siblings += 1;
                 if direct_range_siblings > 1 {
                     return Err(PatternFault::Element);

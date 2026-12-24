@@ -2196,6 +2196,38 @@ fn public_compile_guards_reject_node_regex_and_unsafe_or_groups() {
         Err(DirectCompileError::InvalidRegex)
     ));
 
+    // Wrapped AST-node text (`StripPrefix(Read(node, Text), "")`) is also rejected by the allowlist.
+    let bad_wrapped_regex = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![MatchCondition {
+                left: MatchValue::StripPrefix(
+                    Box::new(MatchValue::Read(Count(0), MatchProperty::Text)),
+                    WordText::from(String::new()),
+                ),
+                comparison: Comparison::Matches,
+                right: MatchValue::Bytes(WordText::from("foo".to_owned())),
+            }],
+            or_groups: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    assert!(matches!(
+        factory::compiler(QuietKit).compile(&[], &[bad_wrapped_regex]),
+        Err(DirectCompileError::InvalidRegex)
+    ));
+}
+
+#[test]
+fn public_compile_guards_reject_unsafe_or_groups() {
     // Direct compilation rejects BindingDeclaration, SameSet, and FlowPath inside `or_groups`.
     let make_or_plan = |cond: MatchCondition| MatchPlan {
         first: MatchClause {
@@ -2331,5 +2363,54 @@ fn edge_key_and_or_groups_execute_soundly() -> Result<(), DirectTestError> {
     assert_eq!(disj_hits.len(), 2);
     assert_eq!((disj_hits[0].start, disj_hits[0].end), (0, 4));
     assert_eq!((disj_hits[1].start, disj_hits[1].end), (10, 14));
+    Ok(())
+}
+
+#[test]
+fn file_only_or_groups_reject_pre_parse_with_zero_facts() -> Result<(), DirectTestError> {
+    use ryo_plan::pattern_plan::types::OrBranches;
+    // File-only `where (... or ...)` rejects pre-parse with 0 parses and 0 fact reads (full dormancy).
+    let dormant_provider = sparse_grammar_fixture();
+    let file_or_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![MatchCondition {
+                left: MatchValue::Read(Count(0), MatchProperty::Fact(SyntaxProperty::StaticName)),
+                comparison: Comparison::Equal,
+                right: MatchValue::Bytes(WordText::from("x".to_owned())),
+            }],
+            or_groups: vec![OrBranches(vec![
+                vec![MatchCondition {
+                    left: MatchValue::Read(Count(0), MatchProperty::File),
+                    comparison: Comparison::Equal,
+                    right: MatchValue::Bytes(WordText::from("src/a.ts".to_owned())),
+                }],
+                vec![MatchCondition {
+                    left: MatchValue::Read(Count(0), MatchProperty::File),
+                    comparison: Comparison::Equal,
+                    right: MatchValue::Bytes(WordText::from("src/b.ts".to_owned())),
+                }],
+            ])],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let dormant_hits = run_fixture_plans(
+        &dormant_provider,
+        &[],
+        &[file_or_plan],
+        "src/other.ts",
+        b"abc",
+    )?;
+    assert_eq!(dormant_hits.len(), 0);
+    assert_eq!(dormant_provider.parses.get(), 0);
+    assert_eq!(dormant_provider.fact_calls.get(), 0);
     Ok(())
 }

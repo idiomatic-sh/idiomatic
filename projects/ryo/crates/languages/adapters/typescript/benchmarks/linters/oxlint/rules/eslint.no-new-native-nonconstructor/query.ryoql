@@ -1,3 +1,3 @@
-pattern construct = "new-expression" { not exists has lp: token punctuator { after k: token keyword, not exists after identifier } where lp.text = "(", has n: token keyword where n.text = "new", callee: c: identifier { has id: token "identifier-token" where id.matches = "^(Symbol|BigInt)$" } };
+pattern construct = "new-expression" { has n: token keyword where n.text = "new", callee: c: identifier { has id: token "identifier-token" where id.text in ["Symbol", "BigInt"], not exists prev lp: token punctuator where lp.text = "(" } };
 match @construct where c.binding_state = "builtin";
 emit n suppress comments("no-new-native-nonconstructor") from "typescript/oxlint/eslint-directives";

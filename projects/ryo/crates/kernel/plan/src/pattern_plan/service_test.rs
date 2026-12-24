@@ -384,7 +384,7 @@ fn keyed_after_inference_and_sibling_cartesian_rails_enforce_at_compile_time()
         super::types::EdgeKey::Equal { .. }
     ));
 
-    // Non-existential `first after` does NOT push `where` equality into `EdgeKey` (preserving `first` semantics).
+    // Non-existential `first after` or `first has ... { after ... }` does NOT push `where` equality into `EdgeKey`.
     let first_plan = lower(
         "match item { has b: leaf, first after item { has n: leaf } } where n.static_name = b.static_name; emit n;",
     )?;
@@ -392,8 +392,14 @@ fn keyed_after_inference_and_sibling_cartesian_rails_enforce_at_compile_time()
         first_plan.first.root.edges[1].key,
         super::types::EdgeKey::Unkeyed
     );
+    let nested_first_plan =
+        lower("match item { first has a: leaf { after b: leaf } } where a.text = b.text; emit a;")?;
+    assert_eq!(
+        nested_first_plan.first.root.edges[0].target.edges[0].key,
+        super::types::EdgeKey::Unkeyed
+    );
 
-    // Unindexable properties (`line`, `decoration_item`) do NOT infer a key and remain subject to sibling rails.
+    // Unindexable properties (`line`, `decoration_item`, `numeric_order`) do NOT infer a key.
     assert!(matches!(
         lower(
             "match item { has b: leaf, after item { has n: leaf, contains box } } where n.line = b.line; emit n;"
@@ -407,6 +413,13 @@ fn keyed_after_inference_and_sibling_cartesian_rails_enforce_at_compile_time()
         deco_plan.first.root.edges[1].key,
         super::types::EdgeKey::Unkeyed
     );
+    let float_plan = lower(
+        "match item { has b: leaf, after item { has n: leaf } } where n.numeric_order = b.numeric_order; emit n;",
+    )?;
+    assert_eq!(
+        float_plan.first.root.edges[1].key,
+        super::types::EdgeKey::Unkeyed
+    );
 
     // Cyclic sibling equalities (`after` and `before` keying off each other) never infer a cyclic key.
     assert!(matches!(
@@ -416,7 +429,7 @@ fn keyed_after_inference_and_sibling_cartesian_rails_enforce_at_compile_time()
         Err(PatternFault::Element)
     ));
 
-    // Compile-time perf rails: forbid nested/paired unkeyed siblings, ancestor+sibling, and after + contains.
+    // Compile-time perf rails: forbid nested/paired multi-row siblings, ancestor+sibling, and after + contains.
     assert!(matches!(
         lower("match n: item { after item { after item } }; emit n;"),
         Err(PatternFault::Element)
@@ -425,6 +438,8 @@ fn keyed_after_inference_and_sibling_cartesian_rails_enforce_at_compile_time()
         lower("match n: item { after item, after box }; emit n;"),
         Err(PatternFault::Element)
     ));
+    // Single-witness `last after` + `first before` on the same owner is linear (at most 1 row), so allowed.
+    let _linear_bounded = lower("match n: item { last after item, first before box }; emit n;")?;
     assert!(matches!(
         lower("match n: item { ancestor box { after item } }; emit n;"),
         Err(PatternFault::Element)
@@ -474,7 +489,9 @@ fn qualified_name_and_where_or_enforce_rails() -> Result<(), PatternFault> {
         Err(PatternFault::Element)
     ));
     assert!(matches!(
-        lower("match n: call { has a: name } where (same(a.start) = 1 or a.start = 1); emit n;"),
+        lower(
+            "match n: call { has a: name, has b: name } where (same_set(a.text, b.text) = 1 or a.start = 1); emit n;"
+        ),
         Err(PatternFault::Element)
     ));
     assert!(matches!(

@@ -1,7 +1,7 @@
 step cast = "ts-as-expression".expression;
 pattern assign = n: "assignment-expression" { left: "member-expression" { object: "this-expression", property: x: identifier | literal, not exists property: identifier { after bracket: token punctuator where bracket.text = "[" } }, right: through(cast)* y: identifier, operator: op: token punctuator where op.matches = "^(?:[|][|]|&&|[?][?])?=$" };
 pattern parameter = "ts-parameter-property" { contains p: token "identifier-token" };
-pattern constructor = "method-definition" { key: k: identifier where k.text = "constructor", not exists after "property-definition" { contains "assignment-expression" { left: "member-expression" { object: "this-expression" } } } };
+pattern constructor = "method-definition" { key: k: identifier where k.text = "constructor", parent "class-body" { not exists body: "property-definition" { contains "assignment-expression" { left: "member-expression" { object: "this-expression" } } } } };
 match @constructor { value: "function-expression" { params: @parameter, body: "block-statement" { body: "expression-statement" { expression: @assign, not exists after "expression-statement" { expression: "assignment-expression" { operator: write: token punctuator where write.matches = "^[-+*/%]=$" } } } } } } where p.text = x.static_name and y.text = p.text;
 emit n suppress comments("no-unnecessary-parameter-property-assignment") from "typescript/oxlint/eslint-directives";
 

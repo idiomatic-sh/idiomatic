@@ -9,7 +9,7 @@ emit until(start,rest) suppress attributes("clippy::unneeded_wildcard_pattern,cl
 
 match rest: "rest-pat" {
     parent @tuple,
-    before "wildcard-pat" { prior token comma { prior "rest-pat" } },
+    first before "wildcard-pat" { prior token comma { prior "rest-pat" } },
     before end: "wildcard-pat",
     first before limit: except "wildcard-pat"
 } where end.start < limit.start and max(end.start) = end.start;

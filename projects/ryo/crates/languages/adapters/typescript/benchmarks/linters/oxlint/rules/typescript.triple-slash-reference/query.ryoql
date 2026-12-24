@@ -1,5 +1,8 @@
 match n: token line | block { not exists after except "expression-statement" } where n.matches = "^/[/*]/\s*<reference\s+(?:no-default-lib=\x22true\x22\s+)?path=[\x22'][^\x22'=]+[\x22']\s*/>";
 emit n suppress comments("triple-slash-reference") from "typescript/oxlint/eslint-directives";
 
-match "import-declaration" | "ts-import-equals-declaration" { after n: token line { not exists after except "expression-statement" } where n.matches = "^///\s*<reference\s+types=", contains s: literal { has token string } } where strip_prefix(strip_suffix(n.text, " />"), "/// <reference types=") = s.text;
+match "import-declaration" | "ts-import-equals-declaration" { after n: token line where n.matches = "^///\s*<reference\s+types=", contains s: literal { has token string } } where strip_prefix(strip_suffix(n.text, " />"), "/// <reference types=") = s.text;
 emit keyed(n,s) suppress comments("triple-slash-reference") from "typescript/oxlint/eslint-directives";
+
+match program { first body: first_stmt: except "expression-statement", body: "import-declaration" | "ts-import-equals-declaration" { after n: token line where n.matches = "^///\s*<reference\s+types=", contains s: literal { has token string } } } where n.start > first_stmt.start and strip_prefix(strip_suffix(n.text, " />"), "/// <reference types=") = s.text;
+exclude keyed(n,s);

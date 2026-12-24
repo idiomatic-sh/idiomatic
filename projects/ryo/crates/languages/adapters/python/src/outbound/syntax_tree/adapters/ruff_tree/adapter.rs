@@ -227,6 +227,12 @@ where
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         self.instruments.measure(TreePoint::Fact.into(), || {
             if property == SyntaxProperty::QualifiedName {
+                if !matches!(
+                    node.ast,
+                    AnyNodeRef::ExprName(_) | AnyNodeRef::ExprAttribute(_)
+                ) {
+                    return Ok(SyntaxValue::Absent);
+                }
                 let table = self
                     .qualified
                     .get_or_init(|| schemas::collect_qualified_names(self.parsed.syntax()));

@@ -281,7 +281,7 @@ where
     let mut path_ok = Vec::with_capacity(program.clauses.len());
     let mut any_path_ok = false;
     for clause in &program.clauses {
-        let ok = evaluator.file_guards_hold(&clause.file_guards, file);
+        let ok = evaluator.file_guards_hold(&clause.file_guards, &clause.file_or_groups, file);
         if ok {
             any_path_ok = true;
             path_ok.push(Flag::Raised);
