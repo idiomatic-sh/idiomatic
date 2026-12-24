@@ -588,10 +588,42 @@ pub(super) fn push_children<'ast>(
     }
 }
 
-/// Append tokens and trivia strictly inside `span` ONLY from Ruff's pre-lexed token slice.
-pub(super) fn push_node_tokens(tokens: &[RuffToken], span: ByteSpan, out: &mut Vec<SyntaxToken>) {
+/// Emit a trivia whitespace gap `cursor..limit` when `cursor < limit`.
+fn push_whitespace_gap(cursor: u32, limit: u32, out: &mut Vec<SyntaxToken>) {
+    if cursor < limit {
+        out.push(SyntaxToken {
+            kind: syntax_types::kind_bits(Kind::Extra(Extra::Whitespace)),
+            field: ryo_language::FieldCode::NO_FIELD,
+            span: ByteSpan {
+                start: Offset::from(cursor),
+                end: Offset::from(limit),
+            },
+            significance: TokenSignificance::Trivia,
+        });
+    }
+}
+
+/// Append direct tokens and trivia owned by `parent` (excluding tokens inside direct child nodes).
+pub(super) fn push_node_tokens(
+    fields: &impl NodeFieldsServicePort,
+    nodes: &impl NodeIndexServicePort,
+    parent: PyNode<'_>,
+    tokens: &[RuffToken],
+    span: ByteSpan,
+    out: &mut Vec<SyntaxToken>,
+) {
     let start = u32::from(span.start);
     let end = u32::from(span.end);
+    let mut children = Vec::new();
+    push_children(fields, nodes, parent, &mut children);
+    let mut child_spans: Vec<(u32, u32)> = children
+        .into_iter()
+        .map(|child| (child.ast.start().to_u32(), child.ast.end().to_u32()))
+        .filter(|(lo, hi)| lo < hi)
+        .collect();
+    child_spans.sort_unstable_by_key(|&(lo, _)| lo);
+    let mut child_idx = 0_usize;
+
     let lo = tokens.partition_point(|tok| tok.start().to_u32() < start);
     let mut cursor = start;
 
@@ -604,16 +636,24 @@ pub(super) fn push_node_tokens(tokens: &[RuffToken], span: ByteSpan, out: &mut V
         if tok_end > end {
             continue;
         }
-        if cursor < tok_start {
-            out.push(SyntaxToken {
-                kind: syntax_types::kind_bits(Kind::Extra(Extra::Whitespace)),
-                span: ByteSpan {
-                    start: Offset::from(cursor),
-                    end: Offset::from(tok_start),
-                },
-                significance: TokenSignificance::Trivia,
-            });
+        while let Some(&(child_start, child_end)) = child_spans.get(child_idx) {
+            if child_end <= tok_start {
+                push_whitespace_gap(cursor, child_start, out);
+                cursor = cursor.max(child_end);
+                child_idx += 1;
+            } else {
+                break;
+            }
         }
+        if let Some(&(child_start, child_end)) = child_spans.get(child_idx)
+            && tok_start >= child_start
+            && tok_end <= child_end
+        {
+            push_whitespace_gap(cursor, child_start, out);
+            cursor = cursor.max(child_end);
+            continue;
+        }
+        push_whitespace_gap(cursor, tok_start, out);
         let kind = token_kind(tok.kind());
         let significance = if matches!(
             tok.kind(),
@@ -625,6 +665,7 @@ pub(super) fn push_node_tokens(tokens: &[RuffToken], span: ByteSpan, out: &mut V
         };
         out.push(SyntaxToken {
             kind: syntax_types::kind_bits(kind),
+            field: ryo_language::FieldCode::NO_FIELD,
             span: ByteSpan {
                 start: Offset::from(tok_start),
                 end: Offset::from(tok_end),
@@ -633,16 +674,15 @@ pub(super) fn push_node_tokens(tokens: &[RuffToken], span: ByteSpan, out: &mut V
         });
         cursor = cursor.max(tok_end);
     }
-    if cursor < end {
-        out.push(SyntaxToken {
-            kind: syntax_types::kind_bits(Kind::Extra(Extra::Whitespace)),
-            span: ByteSpan {
-                start: Offset::from(cursor),
-                end: Offset::from(end),
-            },
-            significance: TokenSignificance::Trivia,
-        });
+    while let Some(&(child_start, child_end)) = child_spans.get(child_idx) {
+        if child_start >= end {
+            break;
+        }
+        push_whitespace_gap(cursor, child_start, out);
+        cursor = cursor.max(child_end.min(end));
+        child_idx += 1;
     }
+    push_whitespace_gap(cursor, end, out);
 }
 
 /// Collect raw `#` comments from Ruff's pre-lexed token stream lazily on demand.

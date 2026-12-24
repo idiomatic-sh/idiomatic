@@ -92,6 +92,7 @@ pub(super) fn root_node<'ast>(program: &'ast Program<'ast>, length: Offset) -> O
             start: 0_u32.into(),
             end: length,
         },
+        context: LexicalContext::Normal,
     }
 }
 

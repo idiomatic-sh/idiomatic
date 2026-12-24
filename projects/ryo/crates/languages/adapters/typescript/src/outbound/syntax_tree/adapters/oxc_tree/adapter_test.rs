@@ -365,23 +365,37 @@ where
     Ok(())
 }
 
-/// Verify contextual JSX/property token kinds and CFG `finally` cleanup semantics.
+/// Verify direct contextual JSX/property token kinds (zero duplicate spans) and CFG `finally`.
 fn verify_tokens_and_cfg<T>(tree: &T) -> Result<(), WalkError>
 where
     T: SyntaxTreeServicePort,
 {
-    let mut root_tokens = Vec::new();
-    tree.tokens(tree.root(), &mut root_tokens);
+    let mut all_tokens = Vec::new();
+    let mut stack = vec![tree.root()];
+    let mut children = Vec::new();
+    while let Some(node) = stack.pop() {
+        tree.tokens(node, &mut all_tokens);
+        children.clear();
+        tree.children(node, &mut children);
+        for child in children.iter().rev().copied() {
+            stack.push(child);
+        }
+    }
     let jsx_ident = syntax_types::kind_bits(Kind::Token(Token::JsxIdentifier));
     let jsx_text = syntax_types::kind_bits(Kind::Token(Token::JsxText));
     let ident_tok = syntax_types::kind_bits(Kind::Token(Token::Identifier));
-    assert!(root_tokens.iter().any(|tok| tok.kind == jsx_ident));
-    assert!(root_tokens.iter().any(|tok| tok.kind == jsx_text));
+    assert!(all_tokens.iter().any(|tok| tok.kind == jsx_ident));
+    assert!(all_tokens.iter().any(|tok| tok.kind == jsx_text));
     // `obj.default` refines `default` keyword to Identifier.
-    let default_tok = root_tokens.iter().find(|tok| {
+    let default_tok = all_tokens.iter().find(|tok| {
         u32::from(tok.span.end) - u32::from(tok.span.start) == 7 && tok.kind == ident_tok
     });
     assert!(default_tok.is_some());
+    // Root direct tokens must NOT flood child-subtree JSX tokens.
+    let mut root_tokens = Vec::new();
+    tree.tokens(tree.root(), &mut root_tokens);
+    assert!(!root_tokens.iter().any(|tok| tok.kind == jsx_ident));
+    assert!(!root_tokens.iter().any(|tok| tok.kind == jsx_text));
 
     let flow = tree.flow_graph()?;
     assert!(flow.blocks.iter().any(|blk| blk.end == FlowEnd::Empty));

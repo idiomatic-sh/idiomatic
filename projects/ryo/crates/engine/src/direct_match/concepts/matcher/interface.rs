@@ -1,7 +1,7 @@
 //! Contract for stateless direct-pull matching of one root candidate.
 
 use crate::direct_match::schema::{BoundSlot, CompiledShape};
-use crate::direct_walk::schema::{AncestorFrame, PreorderId};
+use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::Count;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -15,14 +15,12 @@ pub(crate) struct NodeContext<'a, T: SyntaxTreeServicePort> {
     pub(crate) source: &'a [u8],
     /// Lazily populated byte offsets of line starts when a line predicate runs.
     pub(crate) line_starts: &'a mut Vec<usize>,
-    /// Open ancestors from root to immediate parent.
-    pub(crate) ancestors: &'a [AncestorFrame<T::Node>],
+    /// Reusable ancestor buffer mutated in place (no per-visit cloning).
+    pub(crate) ancestors: &'a mut Vec<AncestorFrame<T::Node>>,
     /// All direct children of the immediate parent (or `[root]` at root).
     pub(crate) siblings: &'a [T::Node],
     /// Index of the current node inside `siblings`.
     pub(crate) sibling_index: Count,
-    /// Preorder visit ordinal of the current node.
-    pub(crate) preorder_id: PreorderId,
 }
 
 /// Evaluate one compiled structural shape against one visited production.

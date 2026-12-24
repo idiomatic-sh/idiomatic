@@ -12,8 +12,8 @@ use oxc_ast::ast::{
 };
 use oxc_parser::ParserReturn;
 use oxc_span::Span;
-use ryo_language::Offset;
 use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSignificance};
+use ryo_language::{FieldCode, Offset};
 
 /// Keyword key marking TypeScript `import("...", { with: ... })` options.
 const IMPORT_OPTIONS_KEY: &str = "with";
@@ -29,21 +29,17 @@ const fn context_rank(context: LexicalContext) -> u8 {
     }
 }
 
-/// Collect contextual refinement spans ONLY inside `root`'s subtree (never the whole file).
-fn collect_subtree_contexts(root: OxcNode<'_>, source_len: Offset) -> Vec<ContextRange> {
+/// Collect contextual refinement spans directly contributed by `root` (zero subtree DFS).
+fn collect_direct_contexts(root: OxcNode<'_>) -> Vec<ContextRange> {
     let mut ranges = Vec::new();
-    let mut stack = vec![root];
-    let mut scratch = Vec::new();
-
-    while let Some(current) = stack.pop() {
-        if let OxcKind::Native(kind) = current.kind {
-            record_node_context(kind, &mut ranges);
-        }
-        scratch.clear();
-        children::push_children(current, source_len, &mut scratch);
-        for child in scratch.iter().rev().copied() {
-            stack.push(child);
-        }
+    if root.context != LexicalContext::Normal {
+        ranges.push(ContextRange {
+            span: Span::new(u32::from(root.span.start), u32::from(root.span.end)),
+            context: root.context,
+        });
+    }
+    if let OxcKind::Native(kind) = root.kind {
+        record_node_context(kind, &mut ranges);
     }
     ranges.sort_unstable_by_key(|entry| {
         (
@@ -143,7 +139,53 @@ fn context_for(ranges: &[ContextRange], cursor: &mut usize, span: Span) -> Lexic
     LexicalContext::Normal
 }
 
-/// Append contextual tokens, comments, and gaps inside `node`'s span ONLY into `out`.
+/// Collect sorted non-empty byte ranges of `node`'s direct AST children.
+fn direct_child_spans(node: OxcNode<'_>, source_len: Offset) -> Vec<(u32, u32)> {
+    let mut child_nodes = Vec::new();
+    children::push_children(node, source_len, &mut child_nodes);
+    let mut spans: Vec<(u32, u32)> = child_nodes
+        .into_iter()
+        .map(|child| (u32::from(child.span.start), u32::from(child.span.end)))
+        .filter(|(lo, hi)| lo < hi)
+        .collect();
+    spans.sort_unstable_by_key(|&(lo, _)| lo);
+    spans
+}
+
+/// Collect hashbang and comment trivia inside `start..end`.
+fn slice_trivia(parsed: &ParserReturn<'_>, start: u32, end: u32) -> Vec<(Span, Kind)> {
+    let cmt_lo = parsed
+        .program
+        .comments
+        .partition_point(|comment| comment.span.start < start);
+    let mut out = Vec::new();
+    if let Some(hb) = &parsed.program.hashbang
+        && hb.span.start >= start
+        && hb.span.end <= end
+    {
+        out.push((hb.span, Kind::Extra(Extra::Hashbang)));
+    }
+    for comment in parsed
+        .program
+        .comments
+        .get(cmt_lo..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(|comment| comment.span.start < end)
+    {
+        if comment.span.end <= end {
+            let kind = Kind::Token(if comment.is_line() {
+                Token::Line
+            } else {
+                Token::Block
+            });
+            out.push((comment.span, kind));
+        }
+    }
+    out
+}
+
+/// Append direct lexical tokens, comments, and gaps owned by `node` (zero child-subtree tokens).
 pub(in super::super) fn push_node_tokens(
     parsed: &ParserReturn<'_>,
     source: &str,
@@ -157,7 +199,9 @@ pub(in super::super) fn push_node_tokens(
         return;
     }
 
-    let ranges = collect_subtree_contexts(node, source_len);
+    let ranges = collect_direct_contexts(node);
+    let child_spans = direct_child_spans(node, source_len);
+    let mut child_idx = 0_usize;
 
     let tok_lo = parsed.tokens.partition_point(|tok| tok.start() < start);
     let mut tokens = parsed
@@ -168,50 +212,49 @@ pub(in super::super) fn push_node_tokens(
         .take_while(|tok| tok.start() < end)
         .filter(|tok| tok.start() < tok.end() && tok.end() <= end)
         .peekable();
-
-    let cmt_lo = parsed
-        .program
-        .comments
-        .partition_point(|comment| comment.span.start < start);
-    let hashbang = parsed
-        .program
-        .hashbang
-        .iter()
-        .filter(|hb| hb.span.start >= start && hb.span.end <= end)
-        .map(|hb| (hb.span, Kind::Extra(Extra::Hashbang)));
-    let comments = parsed
-        .program
-        .comments
-        .get(cmt_lo..)
-        .unwrap_or_default()
-        .iter()
-        .take_while(|comment| comment.span.start < end)
-        .filter(|comment| comment.span.end <= end)
-        .map(|comment| {
-            (
-                comment.span,
-                Kind::Token(if comment.is_line() {
-                    Token::Line
-                } else {
-                    Token::Block
-                }),
-            )
-        });
-    let mut trivia = hashbang.chain(comments).peekable();
+    let trivia_vec = slice_trivia(parsed, start, end);
+    let mut trivia = trivia_vec.into_iter().peekable();
 
     let mut ctx_idx = 0_usize;
     let mut cursor = start;
     while cursor < end {
-        let next_tok = tokens.peek().map_or(end, |tok| tok.start());
-        let next_triv = trivia.peek().map_or(end, |entry| entry.0.start);
+        while let Some(&(_, child_end)) = child_spans.get(child_idx) {
+            if child_end <= cursor {
+                child_idx += 1;
+            } else {
+                break;
+            }
+        }
+        if let Some(&(child_start, child_end)) = child_spans.get(child_idx)
+            && cursor >= child_start
+            && cursor < child_end
+        {
+            cursor = child_end;
+            while tokens.peek().is_some_and(|tok| tok.start() < cursor) {
+                let _skipped = tokens.next();
+            }
+            while trivia.peek().is_some_and(|entry| entry.0.start < cursor) {
+                let _skipped = trivia.next();
+            }
+            continue;
+        }
+        let limit = child_spans
+            .get(child_idx)
+            .map_or(end, |&(child_start, _)| child_start.min(end));
+        let next_tok = tokens.peek().map_or(limit, |tok| tok.start().min(limit));
+        let next_triv = trivia
+            .peek()
+            .map_or(limit, |entry| entry.0.start.min(limit));
         let (span, kind) = if cursor < next_tok.min(next_triv) {
             let (gap_span, extra) =
                 schemas::gap(source, Span::new(cursor, next_tok.min(next_triv)));
             (gap_span, Kind::Extra(extra))
-        } else if next_triv <= next_tok && trivia.peek().is_some() {
+        } else if next_triv <= next_tok && trivia.peek().is_some_and(|entry| entry.0.start < limit)
+        {
             let Some(entry) = trivia.next() else { break };
             entry
-        } else if let Some(tok) = tokens.next() {
+        } else if tokens.peek().is_some_and(|tok| tok.start() < limit) {
+            let Some(tok) = tokens.next() else { break };
             let Ok(base) = schemas::token_kind(tok.kind()) else {
                 continue;
             };
@@ -219,7 +262,8 @@ pub(in super::super) fn push_node_tokens(
             let mapped = schemas::lexical_kind(ctx, base);
             (tok.span(), mapped)
         } else {
-            break;
+            cursor = limit;
+            continue;
         };
         cursor = cursor.max(span.end);
         let significance = match kind {
@@ -228,6 +272,7 @@ pub(in super::super) fn push_node_tokens(
         };
         out.push(SyntaxToken {
             kind: syntax_types::kind_bits(kind),
+            field: FieldCode::NO_FIELD,
             span: schemas::byte_span(span),
             significance,
         });

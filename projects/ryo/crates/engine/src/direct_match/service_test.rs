@@ -2,7 +2,6 @@
 
 use super::factory;
 use super::interface::{DirectCompileServicePort as _, DirectExecuteServicePort as _};
-use super::schema::DirectHit;
 use crate::direct_walk::schema::WalkAction;
 use crate::shared_flow::concepts::flow_reachability;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
@@ -14,7 +13,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -96,14 +95,13 @@ struct FixtureNode {
 /// Synthetic `SyntaxTreeProviderServicePort` tracking parse calls and lazy fact/comment queries.
 struct FixtureProvider {
     nodes: Vec<FixtureNode>,
-    tokens: Vec<SyntaxToken>,
+    tokens: Vec<(usize, SyntaxToken)>,
     comments: Vec<RawComment>,
-    annotations: Vec<ScopedAnnotation>,
+    annotation_kind: AnnotationKind,
     acceptance: SyntaxAcceptance,
     parses: Cell<usize>,
     fact_calls: Cell<usize>,
     comment_calls: Cell<usize>,
-    annotation_calls: Cell<usize>,
 }
 
 struct FixtureTree<'a>(&'a FixtureProvider);
@@ -124,9 +122,8 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
     }
 
     fn tokens(&self, node: Self::Node, out: &mut Vec<SyntaxToken>) {
-        let span = self.0.nodes[node].facts.span;
-        for &tok in &self.0.tokens {
-            if tok.span.start >= span.start && tok.span.end <= span.end {
+        for &(owner, tok) in &self.0.tokens {
+            if owner == node {
                 out.push(tok);
             }
         }
@@ -153,11 +150,8 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
         &self.0.comments
     }
 
-    fn annotations(&self) -> &[ScopedAnnotation] {
-        self.0
-            .annotation_calls
-            .set(self.0.annotation_calls.get() + 1);
-        &self.0.annotations
+    fn annotation_kind(&self) -> AnnotationKind {
+        self.0.annotation_kind
     }
 
     fn flow_graph(&self) -> Result<&FileFlow, WalkError> {
@@ -271,21 +265,24 @@ fn sample_provider(acceptance: SyntaxAcceptance) -> FixtureProvider {
                 fact_number: None,
             },
         ],
-        tokens: vec![SyntaxToken {
-            kind: KindBits(5),
-            span: span(0, 22),
-            significance: TokenSignificance::Trivia,
-        }],
+        tokens: vec![(
+            0,
+            SyntaxToken {
+                kind: KindBits(5),
+                field: FieldCode::NO_FIELD,
+                span: span(0, 22),
+                significance: TokenSignificance::Trivia,
+            },
+        )],
         comments: vec![RawComment {
             span: span(0, 22),
             body: span(2, 22),
         }],
-        annotations: Vec::new(),
+        annotation_kind: AnnotationKind::Absent,
         acceptance,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
-        annotation_calls: Cell::new(0),
     }
 }
 
@@ -411,16 +408,19 @@ fn directory_and_file_gating_and_literal_screen_skip_parsing_completely() {
     assert_eq!(provider.parses.get(), 1);
     assert_eq!(provider.fact_calls.get(), 1);
     assert_eq!(provider.comment_calls.get(), 0);
-    assert_eq!(provider.annotation_calls.get(), 0);
     assert_eq!(policy.prepare_calls.get(), 0);
+    assert_eq!(matched.len(), 1);
     assert_eq!(
-        matched,
-        vec![DirectHit {
-            rule: 0,
-            id: 1,
-            start: 23,
-            end: 32,
-        }]
+        (matched[0].rule, matched[0].start, matched[0].end),
+        (0, 23, 32)
+    );
+
+    // Top-level regex alternation MUST NOT prune alternate directory branches!
+    let alt_plan = eval_call_plan("^src/app/|^tests/", EmissionPolicy::Unconditional);
+    let alt_prog = compiler.compile(&[], &[alt_plan]).expect("compile");
+    assert_eq!(
+        exec.enter_directory(&alt_prog, NameText::from("tests/unit")),
+        Ok(WalkAction::Descend)
     );
 }
 
@@ -432,9 +432,10 @@ fn comment_directive_and_policy_suppression_and_rejected_files() {
         EmissionPolicy::Comments {
             rule: WordText::from("r".to_owned()),
             directive: WordText::from(
-                r"^\s*(?P<action>disable-next-line)\s+(?P<list>.+)$".to_owned(),
+                r"(?s)^\s*(?:(?P<same>disable-line)|(?P<next>disable-next-line)|(?P<disable>disable)|(?P<enable>enable))(?:\s+(?P<list>.*?))?$"
+                    .to_owned(),
             ),
-            entry: WordText::from("([a-zA-Z0-9_-]+)".to_owned()),
+            entry: WordText::from(r"(?:^|,)\s*(?P<name>[^,\s]+)\s*".to_owned()),
         },
     );
     let program = compiler.compile(&[], &[plan]).expect("compile");
@@ -459,9 +460,18 @@ fn comment_directive_and_policy_suppression_and_rejected_files() {
     assert_eq!(provider.comment_calls.get(), 1);
 
     let mut annotated_provider = sample_provider(SyntaxAcceptance::Accepted);
-    annotated_provider.annotations.push(ScopedAnnotation {
-        span: span(0, 11),
-        owner: span(0, 33),
+    annotated_provider.annotation_kind = AnnotationKind::Kind(KindBits(11));
+    annotated_provider.nodes[0].children.push(5);
+    annotated_provider.nodes.push(FixtureNode {
+        facts: NodeFacts {
+            kind: KindBits(11),
+            field: FieldCode(0),
+            tag: OperatorTag::Absent,
+            span: span(0, 11),
+        },
+        children: vec![],
+        fact_name: None,
+        fact_number: None,
     });
     let attr_source = b"#[allow(r)]            eval((x));\n";
     let suppress_plan = eval_call_plan(
@@ -488,7 +498,6 @@ fn comment_directive_and_policy_suppression_and_rejected_files() {
         )
         .expect("execute");
     assert_eq!(sup_hits, Vec::new());
-    assert_eq!(annotated_provider.annotation_calls.get(), 1);
     assert_eq!(suppress_policy.prepare_calls.get(), 1);
 
     let rejected = sample_provider(SyntaxAcceptance::Rejected);
@@ -532,12 +541,11 @@ fn axes_provider() -> FixtureProvider {
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotations: Vec::new(),
+        annotation_kind: AnnotationKind::Absent,
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
-        annotation_calls: Cell::new(0),
     }
 }
 
@@ -623,20 +631,14 @@ fn axes_seals_and_extents() {
             ByteSlice::from(b"a + b + c\n".as_slice()),
         )
         .expect("execute");
-    assert_eq!(
-        hits,
-        vec![DirectHit {
-            rule: 0,
-            id: 2,
-            start: 0,
-            end: 5,
-        }]
-    );
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].rule, hits[0].start, hits[0].end), (0, 0, 5));
 }
 
 #[test]
 fn windows_and_dedup() {
     let provider = axes_provider();
+    // Test right-side window aggregate (`25 == Maximum(NumericValue)`) too.
     let plan_window = MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
@@ -653,9 +655,9 @@ fn windows_and_dedup() {
             },
             extent: MatchExtent::Single,
             conditions: vec![MatchCondition {
-                left: MatchValue::Maximum(Series::Column(Count(1), SyntaxProperty::NumericValue)),
+                left: MatchValue::Number(25_i64.into()),
                 comparison: Comparison::Equal,
-                right: MatchValue::Number(25_i64.into()),
+                right: MatchValue::Maximum(Series::Column(Count(1), SyntaxProperty::NumericValue)),
             }],
             suppression: EmissionPolicy::Unconditional,
         },
@@ -678,15 +680,8 @@ fn windows_and_dedup() {
             ByteSlice::from(b"a + b + c\n".as_slice()),
         )
         .expect("execute");
-    assert_eq!(
-        hits,
-        vec![DirectHit {
-            rule: 0,
-            id: 0,
-            start: 0,
-            end: 10,
-        }]
-    );
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].rule, hits[0].start, hits[0].end), (0, 0, 10));
 }
 
 #[test]

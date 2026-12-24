@@ -3,7 +3,7 @@
 use super::interface::EvaluatorServicePort;
 use crate::direct_match::schema::{
     BoundNode, BoundSlot, CommentDirectiveGrammar, CompiledClause, CompiledCondition,
-    CompiledPolicy, ConditionRegex, DirectHit, DirectProgram, StructuralHit,
+    CompiledPolicy, ConditionRegex, DirectHit, DirectProgram, StructuralHit, value_has_window,
 };
 use crate::pack_compile::schema::Capture;
 use crate::shared_flow::concepts::flow_reachability::interface::FlowReachabilityServicePort;
@@ -13,11 +13,12 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    CharacterEscape, Compatibility, Disposition, FloatPrecision, RawComment, SuppressionRequest,
-    SyntaxItem, SyntaxItemKey, SyntaxValue,
+    CharacterEscape, Compatibility, Disposition, FloatPrecision, RawComment, ScopedAnnotation,
+    SuppressionRequest, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::{ByteSpan, Flag, NameText, SyntaxProperty};
+use ryo_language::walk::concepts::syntax_tree::schema::AnnotationKind;
+use ryo_language::{ByteSpan, Flag, KindBits, NameText, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     Comparison, MatchExtent, MatchProperty, MatchValue, PolicyRequest, PolicyScope, Series,
 };
@@ -75,7 +76,7 @@ type FactRow<Node> = (
 );
 
 /// Grouped correlated rows keyed by `(clause_idx, identity_id, identity_start, identity_end)`.
-type WindowGroups<Node> = BTreeMap<(usize, u32, u32, u32), Vec<FactRow<Node>>>;
+type WindowGroups<Node> = BTreeMap<(usize, u64, u32, u32), Vec<FactRow<Node>>>;
 
 /// Computed window aggregate paired with its owning condition.
 type WindowResult<'c> = (&'c CompiledCondition, Result<i64, EvalReject>);
@@ -154,9 +155,9 @@ struct OutputState<Facts> {
     /// Findings awaiting comment-directive filtering.
     governed: Vec<(DirectHit, usize)>,
     /// Findings excluded by `MatchExtent::Exclude`.
-    excluded: BTreeSet<((usize, u32), (u32, u32))>,
+    excluded: BTreeSet<((usize, u64), (u32, u32))>,
     /// Earliest projected span per `(rule, id)` for `MatchExtent::First`.
-    earliest: BTreeMap<(usize, u32), (u32, u32)>,
+    earliest: BTreeMap<(usize, u64), (u32, u32)>,
     /// Lazily populated byte offsets of line starts.
     line_starts: Vec<usize>,
     /// Lazily prepared language policy facts (`#[allow(...)]`, etc.).
@@ -314,11 +315,7 @@ where
                 return Ok(false);
             };
             let value = match owner.node {
-                BoundNode::Node(native) => match view.tree.fact(native, property) {
-                    Ok(val) => val,
-                    Err(WalkError::Unsupported) => SyntaxValue::Absent,
-                    Err(err) => return Err(err),
-                },
+                BoundNode::Node(native) => view.tree.fact(native, property)?,
                 BoundNode::Leaf => SyntaxValue::Absent,
             };
 
@@ -335,7 +332,7 @@ where
                         .unwrap_or(u32::MAX)
                         .into(),
                     slot: owner.slot,
-                    id: owner.id,
+                    id: owner.start,
                     start: owner.start,
                     end: owner.end,
                 };
@@ -364,10 +361,8 @@ where
         }
 
         if matches!(cond.condition.right, MatchValue::Path(_))
-            || matches!(
-                cond.condition.left,
-                MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::SameSet(..)
-            )
+            || value_has_window(&cond.condition.left) == Flag::Raised
+            || value_has_window(&cond.condition.right) == Flag::Raised
         {
             return Ok(true);
         }
@@ -408,7 +403,7 @@ where
                 target.start = u32::from(item.span.start);
                 target.end = u32::from(item.span.end);
                 if property == SyntaxProperty::BindingDeclaration {
-                    target.id = target.start;
+                    target.id = u64::from(target.start) << 32_u32;
                 }
             } else {
                 target.start = owner
@@ -470,6 +465,37 @@ where
     find_slot(bindings, slot).ok_or(EvalReject::Undefined)
 }
 
+/// Collect scoped suppression annotations using `tree.root()` + `tree.children()` ONLY when
+/// a `Suppress` candidate actually survives and the grammar declares an `AnnotationKind`.
+fn collect_scoped_annotations<T>(tree: &T, attr_kind: KindBits) -> Vec<ScopedAnnotation>
+where
+    T: SyntaxTreeServicePort,
+{
+    let mut out = Vec::new();
+    let root = tree.root();
+    let root_span = tree.node(root).span;
+    let mut stack = vec![(root, root_span)];
+    let mut children = Vec::new();
+    while let Some((node, owner_span)) = stack.pop() {
+        children.clear();
+        tree.children(node, &mut children);
+        for &child in &children {
+            let facts = tree.node(child);
+            if facts.kind == attr_kind {
+                out.push(ScopedAnnotation {
+                    span: facts.span,
+                    owner: owner_span,
+                });
+            }
+        }
+        for child in children.iter().rev().copied() {
+            let span = tree.node(child).span;
+            stack.push((child, span));
+        }
+    }
+    out
+}
+
 /// Resolve policy suppression lazily ONLY on a surviving candidate.
 fn policy_disposition<T, Pol>(
     request: &PolicyRequest,
@@ -484,11 +510,12 @@ where
 {
     let shared = facts_cell.get_or_init(|| {
         let mut prepared = Pol::Facts::default();
-        view.policy.prepare(
-            ByteSlice::from(view.source),
-            view.tree.annotations(),
-            &mut prepared,
-        );
+        let annotations = match view.tree.annotation_kind() {
+            AnnotationKind::Absent => Vec::new(),
+            AnnotationKind::Kind(attr_kind) => collect_scoped_annotations(view.tree, attr_kind),
+        };
+        view.policy
+            .prepare(ByteSlice::from(view.source), &annotations, &mut prepared);
         prepared
     });
     let (start, end) = match request.owner {
@@ -916,46 +943,60 @@ where
 {
     let mut out = Vec::new();
     for cond in &clause.conditions {
-        match &cond.condition.left {
-            MatchValue::SameSet(lhs, rhs) => {
-                let col = |slot: Count| -> Result<BTreeSet<&[u8]>, EvalReject> {
-                    group
-                        .iter()
-                        .map(|(bindings, _)| {
-                            let item = find_slot(bindings, slot).ok_or(EvalReject::Undefined)?;
-                            slice_bytes(source, item.start, item.end)
-                        })
-                        .collect()
-                };
-                let value =
-                    col(*lhs).and_then(|left| col(*rhs).map(|right| i64::from(left == right)));
+        for operand in [&cond.condition.left, &cond.condition.right] {
+            if let Some(value) = eval_window_expr(operand, group, source) {
                 out.push((cond, value));
+                break;
             }
-            MatchValue::DistinctCount(series) => {
-                let value = eval_series(series, group).and_then(|vals| {
-                    let distinct = vals.into_iter().collect::<BTreeSet<_>>().len();
-                    i64::try_from(distinct).map_err(|_err| EvalReject::Undefined)
-                });
-                out.push((cond, value));
-            }
-            MatchValue::Maximum(series) => {
-                let value = eval_series(series, group)
-                    .and_then(|vals| vals.into_iter().max().ok_or(EvalReject::Undefined));
-                out.push((cond, value));
-            }
-            MatchValue::Path(_)
-            | MatchValue::Bytes(_)
-            | MatchValue::Number(_)
-            | MatchValue::Read(..)
-            | MatchValue::Between(..)
-            | MatchValue::StripPrefix(..)
-            | MatchValue::StripSuffix(..)
-            | MatchValue::BitLength(..)
-            | MatchValue::Add(..)
-            | MatchValue::Subtract(..) => {}
         }
     }
     out
+}
+
+/// Evaluate one window aggregate expression if `expr` contains one.
+fn eval_window_expr<Node>(
+    expr: &MatchValue,
+    group: &[FactRow<Node>],
+    source: &[u8],
+) -> Option<Result<i64, EvalReject>>
+where
+    Node: Copy,
+{
+    match expr {
+        MatchValue::SameSet(lhs, rhs) => {
+            let col = |slot: Count| -> Result<BTreeSet<&[u8]>, EvalReject> {
+                group
+                    .iter()
+                    .map(|(bindings, _)| {
+                        let item = find_slot(bindings, slot).ok_or(EvalReject::Undefined)?;
+                        slice_bytes(source, item.start, item.end)
+                    })
+                    .collect()
+            };
+            Some(col(*lhs).and_then(|left| col(*rhs).map(|right| i64::from(left == right))))
+        }
+        MatchValue::DistinctCount(series) => Some(eval_series(series, group).and_then(|vals| {
+            let distinct = vals.into_iter().collect::<BTreeSet<_>>().len();
+            i64::try_from(distinct).map_err(|_err| EvalReject::Undefined)
+        })),
+        MatchValue::Maximum(series) => Some(
+            eval_series(series, group)
+                .and_then(|vals| vals.into_iter().max().ok_or(EvalReject::Undefined)),
+        ),
+        MatchValue::StripPrefix(inner, _) | MatchValue::StripSuffix(inner, _) => {
+            eval_window_expr(inner, group, source)
+        }
+        MatchValue::BitLength(left, right)
+        | MatchValue::Add(left, right)
+        | MatchValue::Subtract(left, right) => {
+            eval_window_expr(left, group, source).or_else(|| eval_window_expr(right, group, source))
+        }
+        MatchValue::Path(_)
+        | MatchValue::Bytes(_)
+        | MatchValue::Number(_)
+        | MatchValue::Read(..)
+        | MatchValue::Between(..) => None,
+    }
 }
 
 /// Evaluate a numeric `Series` over correlated rows.
@@ -1056,7 +1097,94 @@ fn ensure_line_starts<'a>(source: &[u8], starts: &'a mut Vec<usize>) -> &'a [usi
     starts
 }
 
-/// Apply pack-defined comment directives (`disable`, `enable`, `disable-line`, `disable-next-line`).
+/// Build per-rule directive suppression marks from raw comments.
+fn index_comment_directives<'a>(
+    directive: &regex::bytes::Regex,
+    entry: &regex::bytes::Regex,
+    source: &'a [u8],
+    starts: &[usize],
+    comments: &[RawComment],
+) -> Result<FxHashMap<&'a [u8], DirectiveMarks>, WalkError> {
+    let mut marks: FxHashMap<&'a [u8], DirectiveMarks> = FxHashMap::default();
+    let mut line = 0_usize;
+    let mut previous = 0_u32;
+
+    for comment in comments {
+        let start_u32 = u32::from(comment.span.start);
+        let end_u32 = u32::from(comment.span.end);
+        if start_u32 < previous
+            || comment.body.start < comment.span.start
+            || comment.body.end > comment.span.end
+            || slice_bytes(source, start_u32, end_u32).is_err()
+        {
+            return Err(WalkError::Library);
+        }
+        previous = end_u32;
+        let body = slice_bytes(
+            source,
+            u32::from(comment.body.start),
+            u32::from(comment.body.end),
+        )
+        .map_err(|_err| WalkError::Library)?;
+        let Some(captures) = directive.captures(body) else {
+            continue;
+        };
+        let start_usize = usize::try_from(start_u32).map_err(|_err| WalkError::Library)?;
+        while starts
+            .get(line + 1)
+            .is_some_and(|&next| next <= start_usize)
+        {
+            line += 1;
+        }
+        let first_line = line;
+        let end_usize = usize::try_from(end_u32).map_err(|_err| WalkError::Library)?;
+        while starts.get(line + 1).is_some_and(|&next| next <= end_usize) {
+            line += 1;
+        }
+        let mut record = |name: &'a [u8]| -> Result<(), WalkError> {
+            let entry_marks = marks.entry(name).or_default();
+            if captures.name("same").is_some() {
+                let _first = entry_marks.lines.insert(first_line);
+                let _last = entry_marks.lines.insert(line);
+            } else if captures.name("next").is_some() {
+                let _next = entry_marks.lines.insert(line + 1);
+            } else if captures.name("disable").is_some() {
+                if entry_marks
+                    .ranges
+                    .last()
+                    .is_none_or(|range| range.end != u32::MAX)
+                {
+                    entry_marks.ranges.push(end_u32..u32::MAX);
+                }
+            } else if captures.name("enable").is_some() {
+                if let Some(range) = entry_marks.ranges.last_mut()
+                    && range.end == u32::MAX
+                {
+                    range.end = start_u32;
+                }
+            } else {
+                return Err(WalkError::Library);
+            }
+            Ok(())
+        };
+        if let Some(list) = captures.name("list")
+            && !list.as_bytes().trim_ascii().is_empty()
+        {
+            for item in entry.captures_iter(list.as_bytes()) {
+                let name = item.name("name").ok_or(WalkError::Library)?.as_bytes();
+                if !name.is_empty() {
+                    record(name)?;
+                }
+            }
+        } else {
+            record(&[])?;
+        }
+    }
+    Ok(marks)
+}
+
+/// Apply pack-defined comment directives using RyoQL's named capture groups
+/// (`same`, `next`, `disable`, `enable`, `list`, `name`) with zero hardcoded spellings.
 fn apply_comment_directives(
     program: &DirectProgram,
     source: &[u8],
@@ -1071,65 +1199,7 @@ fn apply_comment_directives(
         }
         return Ok(());
     };
-
-    let mut marks: FxHashMap<Box<[u8]>, DirectiveMarks> = FxHashMap::default();
-    let mut open: BTreeMap<Box<[u8]>, u32> = BTreeMap::new();
-    let mut line = 0_usize;
-
-    for comment in comments {
-        let start_u32 = u32::from(comment.span.start);
-        let start_usize = usize::try_from(start_u32).map_err(|_err| WalkError::Library)?;
-        while starts
-            .get(line + 1)
-            .is_some_and(|&next| next <= start_usize)
-        {
-            line += 1;
-        }
-        let body_lo =
-            usize::try_from(u32::from(comment.body.start)).map_err(|_err| WalkError::Library)?;
-        let body_hi =
-            usize::try_from(u32::from(comment.body.end)).map_err(|_err| WalkError::Library)?;
-        let Some(body) = source.get(body_lo..body_hi) else {
-            continue;
-        };
-        let Some(captures) = directive.captures(body) else {
-            continue;
-        };
-        let Some(action) = captures.name("action").map(|matched| matched.as_bytes()) else {
-            continue;
-        };
-        let mut names: Vec<Box<[u8]>> = Vec::new();
-        if let Some(list) = captures.name("list") {
-            for item in entry.captures_iter(list.as_bytes()) {
-                if let Some(word) = item.get(1) {
-                    names.push(word.as_bytes().into());
-                }
-            }
-        }
-        if names.is_empty() {
-            names.push(Box::new([]));
-        }
-        let end_u32 = u32::from(comment.span.end);
-        for name in names {
-            if action == b"disable-line" {
-                let _ins = marks.entry(name).or_default().lines.insert(line);
-            } else if action == b"disable-next-line" {
-                let _ins = marks.entry(name).or_default().lines.insert(line + 1);
-            } else if action == b"disable" {
-                let _prev = open.entry(name).or_insert(end_u32);
-            } else if action == b"enable" {
-                if let Some(begin) = open.remove(&name) {
-                    marks.entry(name).or_default().ranges.push(begin..start_u32);
-                }
-            } else {
-                // Unknown directive action is ignored.
-            }
-        }
-    }
-    let eof = u32::try_from(source.len()).unwrap_or(u32::MAX);
-    for (name, begin) in open {
-        marks.entry(name).or_default().ranges.push(begin..eof);
-    }
+    let marks = index_comment_directives(directive, entry, source, starts, comments)?;
 
     governed.sort_unstable_by_key(|(hit, _)| (hit.start, hit.end));
     let mut hit_line = 0_usize;

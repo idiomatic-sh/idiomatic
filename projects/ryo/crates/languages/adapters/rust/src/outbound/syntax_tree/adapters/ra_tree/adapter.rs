@@ -4,17 +4,16 @@ use super::constants::BOM;
 use super::schemas;
 use super::types::{GreenData, NodePosition, RaNode, RaTreeStorage};
 use crate::domain::fields::interface::FieldsServicePort;
-use crate::domain::syntax::types as syntax_types;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
 use core::cell::OnceCell;
 use ra_ap_parser::{LexedStr, StrStep, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxTreeBuilder, TextSize};
 use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    FileFlow, RawComment, ScopedAnnotation, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, SyntaxToken};
+use ryo_language::walk::concepts::syntax_tree::schema::{AnnotationKind, NodeFacts, SyntaxToken};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
@@ -38,8 +37,6 @@ enum TreePoint {
     Tokens,
     /// Lazily materialize file comments on demand.
     Comments,
-    /// Lazily materialize scoped attribute annotations on demand.
-    Annotations,
     /// Lazily resolve a single node-local language fact.
     Fact,
 }
@@ -53,7 +50,6 @@ impl From<TreePoint> for PointName {
             TreePoint::BuildGreen => concat!(module_path!(), ".build_green").into(),
             TreePoint::Tokens => concat!(module_path!(), ".tokens").into(),
             TreePoint::Comments => concat!(module_path!(), ".comments").into(),
-            TreePoint::Annotations => concat!(module_path!(), ".annotations").into(),
             TreePoint::Fact => concat!(module_path!(), ".fact").into(),
         }
     }
@@ -122,8 +118,6 @@ pub(super) struct RaSyntaxTree<'ast, I, F> {
     instruments: &'ast I,
     /// Lazily materialized file comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
-    /// Lazily materialized scoped attribute annotations in grammar order.
-    annotations: OnceCell<Box<[ScopedAnnotation]>>,
 }
 
 impl<'ast, I, F> RaSyntaxTree<'ast, I, F>
@@ -181,12 +175,8 @@ where
         if self.demand == TokenDemand::NodesOnly {
             return;
         }
-        let start = match node.position {
-            NodePosition::Root => self.bom,
-            NodePosition::Child => u32::from(node.start),
-        };
         self.instruments.measure(TreePoint::Tokens.into(), || {
-            schemas::push_tokens(node.green, start, out);
+            schemas::push_tokens(self.fields, node, self.bom, out);
         });
     }
 
@@ -204,12 +194,8 @@ where
         })
     }
 
-    fn annotations(&self) -> &[ScopedAnnotation] {
-        self.annotations.get_or_init(|| {
-            self.instruments.measure(TreePoint::Annotations.into(), || {
-                schemas::collect_annotations(self.root, self.bom)
-            })
-        })
+    fn annotation_kind(&self) -> AnnotationKind {
+        AnnotationKind::Kind(syntax_types::kind_bits(Kind::Node(Node::Attr)))
     }
 
     fn flow_graph(&self) -> Result<&FileFlow, WalkError> {
@@ -278,7 +264,6 @@ where
             fields: &self.adapter.fields,
             instruments: kit,
             comments: OnceCell::new(),
-            annotations: OnceCell::new(),
         };
         C::Walk::from((&mut *self.consumer, &tree)).run()?;
         Ok(if recovered {

@@ -13,11 +13,9 @@ use ruff_python_parser::Parsed;
 use ruff_text_size::Ranged as _;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    FileFlow, RawComment, ScopedAnnotation, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, SyntaxToken};
+use ryo_language::walk::concepts::syntax_tree::schema::{AnnotationKind, NodeFacts, SyntaxToken};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
@@ -194,7 +192,14 @@ where
         }
         let span = self.node_span(node);
         self.instruments.measure(TreePoint::Tokens.into(), || {
-            schemas::push_node_tokens(self.parsed.tokens(), span, out);
+            schemas::push_node_tokens(
+                self.fields,
+                self.nodes,
+                node,
+                self.parsed.tokens(),
+                span,
+                out,
+            );
         });
     }
 
@@ -212,8 +217,8 @@ where
         })
     }
 
-    fn annotations(&self) -> &[ScopedAnnotation] {
-        &[]
+    fn annotation_kind(&self) -> AnnotationKind {
+        AnnotationKind::Absent
     }
 
     fn flow_graph(&self) -> Result<&FileFlow, WalkError> {

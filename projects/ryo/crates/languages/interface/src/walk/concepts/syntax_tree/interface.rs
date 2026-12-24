@@ -1,11 +1,9 @@
 //! Pure read-only language facts for one parsed file.
 
-use super::schema::{NodeFacts, SyntaxToken};
+use super::schema::{AnnotationKind, NodeFacts, SyntaxToken};
 use crate::SyntaxProperty;
 use crate::connection::errors::WalkError;
-use crate::walk::concepts::syntax_stream::schema::{
-    FileFlow, RawComment, ScopedAnnotation, SyntaxValue,
-};
+use crate::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 
 /// Read-only view of a native syntax tree.
 ///
@@ -24,7 +22,8 @@ pub trait SyntaxTreeServicePort {
     /// Append direct child productions of `node` in grammar order into `out`.
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>);
 
-    /// Append lexical tokens and trivia inside `node`'s byte span into `out`.
+    /// Append direct lexical tokens and trivia owned by `node` (excluding tokens inside
+    /// direct child productions) in byte order into `out`.
     fn tokens(&self, node: Self::Node, out: &mut Vec<SyntaxToken>);
 
     /// Resolve a language fact for `node` lazily on demand.
@@ -36,8 +35,8 @@ pub trait SyntaxTreeServicePort {
     /// Raw source comments in byte order, materialized lazily.
     fn comments(&self) -> &[RawComment];
 
-    /// Scoped suppression annotations in grammar order, materialized lazily.
-    fn annotations(&self) -> &[ScopedAnnotation];
+    /// Optional vocabulary kind of scoped suppression annotations in this grammar.
+    fn annotation_kind(&self) -> AnnotationKind;
 
     /// Control-flow graph for this file, materialized lazily.
     ///

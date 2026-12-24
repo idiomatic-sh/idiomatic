@@ -12,6 +12,16 @@ pub enum OperatorTag {
     Kind(KindBits),
 }
 
+/// Optional grammar kind identifying scoped suppression annotations (e.g., Rust `#[...]`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub enum AnnotationKind {
+    /// This language carries no scoped AST suppression annotations.
+    #[default]
+    Absent,
+    /// Vocabulary kind of scoped annotation productions.
+    Kind(KindBits),
+}
+
 /// Structural identity and location of one grammar production.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct NodeFacts {
@@ -34,11 +44,13 @@ pub enum TokenSignificance {
     Significant,
 }
 
-/// One lexical token or trivia slice exposed lazily on demand.
+/// One direct lexical token or trivia slice exposed lazily on demand.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct SyntaxToken {
     /// Vocabulary kind of this lexical element.
     pub kind: KindBits,
+    /// Incoming grammar role from the enclosing production, zero when unfielded.
+    pub field: FieldCode,
     /// Half-open original byte range in the file source.
     pub span: ByteSpan,
     /// Whether this element is significant or trivia.

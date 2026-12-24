@@ -97,6 +97,8 @@ pub(crate) struct OxcNode<'ast> {
     pub(crate) field: FieldCode,
     /// `ESTree` byte span in the source file.
     pub(crate) span: ByteSpan,
+    /// Parent-inherited lexical context override (`JsxName`, `JsxString`, `ImportOptions`).
+    pub(super) context: LexicalContext,
 }
 
 /// Borrowed inputs used to construct a live read-only `OxcTreeReader`.

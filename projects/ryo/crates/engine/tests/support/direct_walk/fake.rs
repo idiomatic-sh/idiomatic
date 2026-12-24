@@ -7,11 +7,11 @@ use ryo_engine::direct_walk::concepts::walk_visitor::interface::{
 use ryo_engine::direct_walk::schema::{AncestorFrame, FileSelection, PreorderId, WalkAction};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    FileFlow, RawComment, ScopedAnnotation, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag, SyntaxToken};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
@@ -68,8 +68,8 @@ impl SyntaxTreeServicePort for CompactByteTree {
         &[]
     }
 
-    fn annotations(&self) -> &[ScopedAnnotation] {
-        &[]
+    fn annotation_kind(&self) -> AnnotationKind {
+        AnnotationKind::Absent
     }
 
     fn flow_graph(&self) -> Result<&FileFlow, WalkError> {

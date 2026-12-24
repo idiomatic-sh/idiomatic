@@ -311,6 +311,7 @@ fn compile_clause(
         }
     };
 
+    conditions.sort_by_key(condition_stage);
     let root_kinds = root.kinds.clone();
     Ok(CompiledClause {
         rule,
@@ -533,7 +534,24 @@ fn compute_directory_gate(clauses: &[CompiledClause]) -> DirectoryGate {
     DirectoryGate::Prefixes(prefixes.into_iter().map(String::into_boxed_str).collect())
 }
 
-/// Extract a guaranteed literal path prefix from a clause's file-only guards when present.
+/// Execution stage rank ensuring collection/path expansions precede coordinate checks.
+fn condition_stage(cond: &CompiledCondition) -> u8 {
+    let expands_collection = cond
+        .reads
+        .iter()
+        .any(|(_, prop)| is_collection_property(*prop) == Flag::Raised);
+    if expands_collection || matches!(cond.condition.right, MatchValue::Path(_)) {
+        0
+    } else if value_has_window(&cond.condition.left) == Flag::Raised
+        || value_has_window(&cond.condition.right) == Flag::Raised
+    {
+        2
+    } else {
+        1
+    }
+}
+
+/// Extract a guaranteed literal path prefix from a clause's file-only guards when sound.
 fn clause_required_prefix(guards: &[CompiledCondition]) -> Option<String> {
     for guard in guards {
         if guard.condition.comparison == Comparison::Equal
@@ -552,15 +570,56 @@ fn clause_required_prefix(guards: &[CompiledCondition]) -> Option<String> {
             )
             && let MatchValue::Bytes(pattern) = &guard.condition.right
             && let Some(anchored) = pattern.as_ref().strip_prefix('^')
+            && !has_top_level_alternation(anchored)
         {
-            let literal: String = anchored
-                .chars()
-                .take_while(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '/' | '_' | '-' | '.'))
-                .collect();
-            if literal.contains('/') {
-                return Some(literal);
+            let mut literal = String::new();
+            let mut chars = anchored.chars().peekable();
+            while let Some(ch) = chars.next() {
+                if !(ch.is_ascii_alphanumeric() || matches!(ch, '/' | '_' | '-')) {
+                    break;
+                }
+                if matches!(chars.peek(), Some('?' | '*' | '{')) {
+                    break;
+                }
+                literal.push(ch);
+            }
+            if let Some((dir_prefix, _)) = literal.rsplit_once('/')
+                && !dir_prefix.is_empty()
+            {
+                return Some(format!("{dir_prefix}/"));
             }
         }
     }
     None
+}
+
+/// Check whether `pattern` contains an unescaped top-level `|` alternation.
+fn has_top_level_alternation(pattern: &str) -> bool {
+    let mut depth = 0_usize;
+    let mut in_class = false;
+    let mut escaped = false;
+    for ch in pattern.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if in_class {
+            if ch == ']' {
+                in_class = false;
+            }
+            continue;
+        }
+        match ch {
+            '[' => in_class = true,
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            '|' if depth == 0 => return true,
+            _ => {}
+        }
+    }
+    false
 }

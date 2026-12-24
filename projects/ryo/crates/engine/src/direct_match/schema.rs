@@ -41,8 +41,8 @@ impl std::error::Error for DirectCompileError {}
 pub struct DirectHit {
     /// Zero-based index of the emitting `MatchPlan` in the pack.
     pub rule: usize,
-    /// Preorder identity of the primary or keyed binding.
-    pub id: u32,
+    /// Canonical identity of the primary or keyed binding.
+    pub id: u64,
     /// Inclusive UTF-8 byte start offset in the file.
     pub start: u32,
     /// Exclusive UTF-8 byte end offset in the file.
@@ -259,8 +259,8 @@ pub enum BoundNode<Node> {
 pub struct BoundSlot<Node> {
     /// Capture slot index (`0` = primary projection).
     pub slot: Count,
-    /// Preorder or synthetic element identity.
-    pub id: u32,
+    /// Canonical structural identity independent of traversal path.
+    pub id: u64,
     /// Inclusive byte start offset.
     pub start: u32,
     /// Exclusive byte end offset.

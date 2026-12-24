@@ -2,7 +2,7 @@
 
 use super::super::constants::{IMPORT_META, NEW_TARGET};
 use super::super::schemas::{self, NodeFormSchema};
-use super::super::types::{BindingAnnotation, OxcKind, OxcNode};
+use super::super::types::{BindingAnnotation, LexicalContext, OxcKind, OxcNode};
 use super::ts_children::push_ts_decl_children;
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
@@ -52,6 +52,7 @@ pub(super) fn push_native<'ast>(
         node,
         field: FieldCode::from(field),
         span: schemas::byte_span(span),
+        context: LexicalContext::Normal,
     });
 }
 
@@ -76,6 +77,7 @@ fn push_jsx_ident<'ast>(out: &mut Vec<OxcNode<'ast>>, kind: AstKind<'ast>, field
         node: Node::JSXIdentifier,
         field: FieldCode::from(field),
         span: schemas::byte_span(kind.span()),
+        context: LexicalContext::JsxName,
     });
 }
 
@@ -87,6 +89,7 @@ pub(super) fn push_synth(out: &mut Vec<OxcNode<'_>>, span: Span, field: Field) {
         node: Node::Identifier,
         field: FieldCode::from(field),
         span: schemas::byte_span(span),
+        context: LexicalContext::Normal,
     });
 }
 
@@ -300,6 +303,7 @@ fn push_binding<'ast>(
         node,
         field: FieldCode::from(field),
         span: schemas::byte_span(span),
+        context: LexicalContext::Normal,
     });
 }
 
@@ -317,6 +321,7 @@ fn push_param_inner<'ast>(
             node: Node::AssignmentPattern,
             field: FieldCode::from(field),
             span: schemas::byte_span(span),
+            context: LexicalContext::Normal,
         });
         return;
     }
@@ -353,6 +358,7 @@ pub(super) fn push_params<'ast>(
                 node: Node::TSParameterProperty,
                 field: FieldCode::from(field),
                 span: schemas::byte_span(param.span),
+                context: LexicalContext::Normal,
             });
         } else {
             push_param_inner(out, param, field, &param.decorators);
@@ -992,6 +998,7 @@ fn push_assign_ident_prop<'ast>(
         node: Node::Identifier,
         field: FieldCode::from(Field::Key),
         span: schemas::byte_span(prop.binding.span),
+        context: LexicalContext::Normal,
     });
     if prop.init.is_some() {
         out.push(OxcNode {
@@ -999,6 +1006,7 @@ fn push_assign_ident_prop<'ast>(
             node: Node::AssignmentPattern,
             field: FieldCode::from(Field::Value),
             span: schemas::byte_span(prop.span),
+            context: LexicalContext::Normal,
         });
     } else {
         push_native(
@@ -1762,12 +1770,44 @@ macro_rules! push_ast_children {
     };
 }
 
+/// Propagate parent-owned lexical token contexts (`JsxString`, `ImportOptions`) to direct children.
+fn propagate_child_contexts(parent: OxcNode<'_>, children: &mut [OxcNode<'_>]) {
+    if let OxcKind::Native(AstKind::JSXAttribute(_)) = parent.kind {
+        for child in children {
+            if let OxcKind::Native(AstKind::StringLiteral(_)) = child.kind {
+                child.context = LexicalContext::JsxString;
+            }
+        }
+    } else if let OxcKind::Native(AstKind::TSImportType(_)) = parent.kind {
+        for child in children {
+            if let OxcKind::Native(AstKind::ObjectExpression(_)) = child.kind {
+                child.context = LexicalContext::ImportOptions;
+            }
+        }
+    } else if parent.context == LexicalContext::ImportOptions {
+        for child in children {
+            if let OxcKind::Native(AstKind::ObjectProperty(_)) = child.kind {
+                child.context = LexicalContext::ImportOptions;
+            } else if let OxcKind::Native(AstKind::IdentifierName(ident)) = child.kind
+                && ident.name == "with"
+            {
+                child.context = LexicalContext::ImportOptions;
+            } else {
+                // Other children inside import options keep normal context.
+            }
+        }
+    } else {
+        // Other parents do not override child lexical token contexts.
+    }
+}
+
 /// Push direct `ESTree` children of any `OxcNode` in O(k) source order with zero shadow tree.
 pub(in super::super) fn push_children<'ast>(
     node: OxcNode<'ast>,
     len: Offset,
     out: &mut Vec<OxcNode<'ast>>,
 ) {
+    let start_len = out.len();
     match node.kind {
         OxcKind::SyntheticIdentifier(_) => {}
         OxcKind::ParameterProperty(param) => {
@@ -1824,5 +1864,8 @@ pub(in super::super) fn push_children<'ast>(
             }
         }
         OxcKind::Native(kind) => push_ast_children!(kind, len, out),
+    }
+    if let Some(added) = out.get_mut(start_len..) {
+        propagate_child_contexts(node, added);
     }
 }

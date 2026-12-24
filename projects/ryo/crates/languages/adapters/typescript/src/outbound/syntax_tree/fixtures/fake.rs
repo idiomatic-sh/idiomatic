@@ -7,12 +7,10 @@ use crate::domain::syntax::types::{self as syntax_types, Dialect, Kind, ScriptPa
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::{ByteSlice, SourcePath};
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    FileFlow, RawComment, ScopedAnnotation, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -79,8 +77,8 @@ impl SyntaxTreeServicePort for FakeTree {
         &self.comments
     }
 
-    fn annotations(&self) -> &[ScopedAnnotation] {
-        &[]
+    fn annotation_kind(&self) -> AnnotationKind {
+        AnnotationKind::Absent
     }
 
     fn flow_graph(&self) -> Result<&FileFlow, WalkError> {
@@ -131,6 +129,7 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for FakeSession<'_
             demand,
             tokens: [SyntaxToken {
                 kind: syntax_types::kind_bits(Kind::Token(Token::Keyword)),
+                field: FieldCode::NO_FIELD,
                 span,
                 significance: TokenSignificance::Significant,
             }],

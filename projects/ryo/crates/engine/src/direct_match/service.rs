@@ -331,6 +331,8 @@ where
     line_starts: Vec<usize>,
     /// Structurally matched hits collected during the single preorder pass.
     hits: Vec<StructuralHit<T::Node>>,
+    /// Reusable ancestor buffer mutated in place during direct-pull matching.
+    scratch_ancestors: Vec<AncestorFrame<T::Node>>,
 }
 
 impl<'s, 'a, Pol, M, E, T> From<(&'s mut DirectWalkVisitor<'a, Pol, M, E>, &'s T)>
@@ -347,6 +349,7 @@ where
             tree,
             line_starts: Vec::new(),
             hits: Vec::new(),
+            scratch_ancestors: Vec::new(),
         }
     }
 }
@@ -411,7 +414,7 @@ where
         ancestors: &[AncestorFrame<T::Node>],
         siblings: &[T::Node],
         sibling_index: Count,
-        preorder_id: PreorderId,
+        _preorder_id: PreorderId,
     ) -> Result<WalkAction, WalkError> {
         let program = self.visitor.program;
         let kind_idx = usize::from(u16::from(facts.kind));
@@ -420,14 +423,15 @@ where
         let check_tokens = self.visitor.has_admitted_token_roots == Flag::Raised;
 
         if !kind_clauses.is_empty() || !any_clauses.is_empty() || check_tokens {
+            self.scratch_ancestors.clear();
+            self.scratch_ancestors.extend_from_slice(ancestors);
             let mut ctx = NodeContext {
                 tree: self.tree,
                 source: self.visitor.source,
                 line_starts: &mut self.line_starts,
-                ancestors,
+                ancestors: &mut self.scratch_ancestors,
                 siblings,
                 sibling_index,
-                preorder_id,
             };
             let mut matched = Vec::new();
             for &clause_id in kind_clauses.iter().chain(any_clauses.iter()) {
@@ -451,22 +455,10 @@ where
                 }
             }
             if check_tokens {
-                let mut child_nodes = Vec::new();
-                self.tree.children(node, &mut child_nodes);
-                let child_spans: Vec<_> = child_nodes
-                    .into_iter()
-                    .map(|child| self.tree.node(child).span)
-                    .collect();
                 let mut tokens = Vec::new();
                 self.tree.tokens(node, &mut tokens);
                 let owner = AncestorFrame { node, facts };
                 for token in tokens {
-                    let inside_child = child_spans
-                        .iter()
-                        .any(|span| token.span.start >= span.start && token.span.end <= span.end);
-                    if inside_child {
-                        continue;
-                    }
                     let tok_idx = usize::from(u16::from(token.kind));
                     let tok_clauses = program
                         .token_by_kind

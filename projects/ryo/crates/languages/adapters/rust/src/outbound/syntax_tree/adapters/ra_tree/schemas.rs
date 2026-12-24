@@ -26,8 +26,7 @@ use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::author::types::ValidatedSource;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    ExpressionKey, FloatPrecision, LiteralKey, RawComment, ScopedAnnotation, SyntaxItem,
-    SyntaxItemKey, SyntaxValue,
+    ExpressionKey, FloatPrecision, LiteralKey, RawComment, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     OperatorTag, SyntaxToken, TokenSignificance,
@@ -515,53 +514,67 @@ pub(super) fn push_children<'ast>(
     }
 }
 
-/// Append every lexical token and trivia inside `subtree` directly into `out`.
-pub(super) fn push_tokens(subtree: &GreenData, origin: u32, out: &mut Vec<SyntaxToken>) {
-    enum Step<'a> {
-        Node(&'a GreenData),
-        Token(SyntaxKind, u32),
-    }
+/// Append direct lexical tokens and trivia owned by `parent` (O(k), zero recursion).
+pub(super) fn push_tokens(
+    fields: &impl FieldsServicePort,
+    parent: RaNode<'_>,
+    bom: u32,
+    out: &mut Vec<SyntaxToken>,
+) {
+    let parent_kind = kind_of(raw_kind(parent.green.kind().0));
+    let mut cursor = match parent.position {
+        NodePosition::Root => bom,
+        NodePosition::Child => u32::from(parent.start),
+    };
+    let mut prior = Precedence::Alone;
+    let mut trees = Precedence::Alone;
 
-    let mut stack = vec![Step::Node(subtree)];
-    let mut cursor = origin;
-
-    while let Some(step) = stack.pop() {
-        match step {
-            Step::Node(green) => {
-                let start = stack.len();
-                for child in green.children() {
-                    match child {
-                        NodeOrToken::Node(node) => stack.push(Step::Node(node)),
-                        NodeOrToken::Token(tok) => {
-                            stack.push(Step::Token(
-                                raw_kind(tok.kind().0),
-                                u32::from(tok.text_len()),
-                            ));
-                        }
-                    }
+    for child in parent.green.children() {
+        let len = u32::from(child.text_len());
+        match child {
+            NodeOrToken::Node(green) => {
+                let child_kind = kind_of(raw_kind(green.kind().0));
+                if child_kind != Kind::Node(Node::Attr) {
+                    prior = Precedence::Preceded;
                 }
-                if let Some(added) = stack.get_mut(start..) {
-                    added.reverse();
+                if child_kind == Kind::Node(Node::TokenTree) {
+                    trees = Precedence::Preceded;
                 }
             }
-            Step::Token(raw_tok, len) => {
-                let start = cursor;
-                cursor = cursor.saturating_add(len);
+            NodeOrToken::Token(tok) => {
+                let raw_tok = raw_kind(tok.kind().0);
                 let tok_kind = kind_of(raw_tok);
+                let significance = if raw_tok.is_trivia() {
+                    TokenSignificance::Trivia
+                } else {
+                    TokenSignificance::Significant
+                };
+                let field = if significance == TokenSignificance::Trivia {
+                    ryo_language::FieldCode::NO_FIELD
+                } else {
+                    fields.role(
+                        parent_kind,
+                        tok_kind,
+                        SiblingContext {
+                            prior,
+                            trees,
+                            closing: Closing::NotLast,
+                            separator: Following::Unseparated,
+                        },
+                    )
+                };
                 out.push(SyntaxToken {
                     kind: syntax_types::kind_bits(tok_kind),
+                    field,
                     span: ByteSpan {
-                        start: Offset::from(start),
-                        end: Offset::from(cursor),
+                        start: Offset::from(cursor),
+                        end: Offset::from(cursor.saturating_add(len)),
                     },
-                    significance: if raw_tok.is_trivia() {
-                        TokenSignificance::Trivia
-                    } else {
-                        TokenSignificance::Significant
-                    },
+                    significance,
                 });
             }
         }
+        cursor = cursor.saturating_add(len);
     }
 }
 
@@ -621,51 +634,6 @@ pub(super) fn collect_comments(root: &GreenData, bom: u32) -> Box<[RawComment]> 
         }
     }
     comments.into_boxed_slice()
-}
-
-/// Collect scoped Rust attribute annotations (`#[...]` / `#![...]`) lazily in grammar order.
-pub(super) fn collect_annotations(root: &GreenData, bom: u32) -> Box<[ScopedAnnotation]> {
-    let mut annotations = Vec::new();
-    let root_end = bom.saturating_add(u32::from(root.text_len()));
-    let mut stack = vec![(
-        root,
-        bom,
-        ByteSpan {
-            start: Offset::from(0),
-            end: Offset::from(root_end),
-        },
-    )];
-    while let Some((green, mut cursor, owner_span)) = stack.pop() {
-        let mut children = Vec::new();
-        for child in green.children() {
-            match child {
-                NodeOrToken::Node(node) => {
-                    let start = cursor;
-                    let end = start.saturating_add(u32::from(node.text_len()));
-                    cursor = end;
-                    let span = ByteSpan {
-                        start: Offset::from(start),
-                        end: Offset::from(end),
-                    };
-                    if raw_kind(node.kind().0) == SyntaxKind::ATTR {
-                        annotations.push(ScopedAnnotation {
-                            span,
-                            owner: owner_span,
-                        });
-                    }
-                    children.push((node, start, span));
-                }
-                NodeOrToken::Token(tok) => {
-                    let len = u32::try_from(tok.text().len()).unwrap_or(u32::MAX);
-                    cursor = cursor.saturating_add(len);
-                }
-            }
-        }
-        for entry in children.into_iter().rev() {
-            stack.push(entry);
-        }
-    }
-    annotations.into_boxed_slice()
 }
 
 /// Resolve one requested Rust language fact directly from a borrowed `GreenData` node.
