@@ -1306,6 +1306,7 @@ fn compile_shape(
             navigation: edge.navigation,
             through: edge.through.clone(),
             seal: edge.seal,
+            key: edge.key,
             skip_descend_mask: KindMask::empty(),
             target,
         });

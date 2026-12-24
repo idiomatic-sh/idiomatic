@@ -46,6 +46,8 @@ pub(super) const AND: Terminal = Terminal("and");
 pub(super) const IN: Terminal = Terminal("in");
 /// The `not in` operator spelling.
 pub(super) const NOT_IN: Terminal = Terminal("not in");
+/// The `on` terminal for keyed sibling lookups.
+pub(super) const ON: Terminal = Terminal("on");
 /// The `op` terminal.
 pub(super) const OP: Terminal = Terminal("op");
 /// The `text` terminal.

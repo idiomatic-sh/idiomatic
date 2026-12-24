@@ -405,6 +405,7 @@ fn eval_call_plan(file_regex: &str, suppression: EmissionPolicy) -> MatchPlan {
                 navigation: Navigation::Field(FieldCode(1)),
                 through: EdgePath::Direct,
                 seal: Seal::Exists,
+                key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                 target: callee,
             },
             StructuralEdge {
@@ -414,6 +415,7 @@ fn eval_call_plan(file_regex: &str, suppression: EmissionPolicy) -> MatchPlan {
                     field: FieldCode(3),
                 }),
                 seal: Seal::Exists,
+                key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                 target: unwrapped_arg,
             },
         ],
@@ -668,18 +670,21 @@ fn axes_seals_and_extents() {
                         navigation: Navigation::Prev,
                         through: EdgePath::Direct,
                         seal: Seal::Exists,
+                        key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                         target: item_shape(CaptureMode::Operand(Count(1))),
                     },
                     StructuralEdge {
                         navigation: Navigation::Next,
                         through: EdgePath::Direct,
                         seal: Seal::Exists,
+                        key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                         target: item_shape(CaptureMode::Local),
                     },
                     StructuralEdge {
                         navigation: Navigation::Parent,
                         through: EdgePath::Direct,
                         seal: Seal::Exists,
+                        key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                         target: StructuralMatch {
                             element: MatchElement::Node,
                             kinds: vec![KindBits(1)],
@@ -692,6 +697,7 @@ fn axes_seals_and_extents() {
                         navigation: Navigation::Descendant,
                         through: EdgePath::Outside(vec![KindBits(7)]),
                         seal: Seal::Count(Count(1)),
+                        key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                         target: StructuralMatch {
                             element: MatchElement::Node,
                             kinds: vec![KindBits(8)],
@@ -744,6 +750,7 @@ fn windows_and_dedup() {
                     navigation: Navigation::Child,
                     through: EdgePath::Direct,
                     seal: Seal::MoreThan(Count(2)),
+                    key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                     target: item_shape(CaptureMode::Operand(Count(1))),
                 }],
                 capture: CaptureMode::Project,
@@ -1053,6 +1060,7 @@ fn child_parent_child_reentrancy_preserved() -> Result<(), DirectTestError> {
                     navigation: Navigation::Field(FieldCode(1)),
                     through: EdgePath::Direct,
                     seal: Seal::Exists,
+                    key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                     target: StructuralMatch {
                         element: MatchElement::Node,
                         kinds: vec![KindBits(2)],
@@ -1061,6 +1069,7 @@ fn child_parent_child_reentrancy_preserved() -> Result<(), DirectTestError> {
                             navigation: Navigation::Parent,
                             through: EdgePath::Direct,
                             seal: Seal::Exists,
+                            key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                             target: StructuralMatch {
                                 element: MatchElement::Node,
                                 kinds: vec![KindBits(1)],
@@ -1069,6 +1078,7 @@ fn child_parent_child_reentrancy_preserved() -> Result<(), DirectTestError> {
                                     navigation: Navigation::Field(FieldCode(2)),
                                     through: EdgePath::Direct,
                                     seal: Seal::Exists,
+                                    key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                                     target: StructuralMatch {
                                         element: MatchElement::Node,
                                         kinds: vec![KindBits(3)],
@@ -1111,6 +1121,7 @@ fn child_token_field_index_preserves_unfiltered_ordinal() -> Result<(), DirectTe
                     navigation: Navigation::Child,
                     through: EdgePath::Direct,
                     seal: Seal::Exists,
+                    key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                     target: StructuralMatch {
                         element: MatchElement::Token,
                         kinds: vec![KindBits(61)],
@@ -1248,6 +1259,7 @@ fn sparse_grammar_descendant_never_skips_undeclared_intermediate_kind()
                     navigation: Navigation::Descendant,
                     through: EdgePath::Direct,
                     seal: Seal::Exists,
+                    key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                     target: StructuralMatch {
                         element: MatchElement::Node,
                         kinds: vec![KindBits(3)],
@@ -1364,6 +1376,7 @@ fn equi_join_preserves_first_seal_structural_witness_selection() -> Result<(), D
                     navigation: Navigation::Field(FieldCode(1)),
                     through: EdgePath::Direct,
                     seal: Seal::First,
+                    key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                     target: StructuralMatch {
                         element: MatchElement::Node,
                         kinds: vec![KindBits(2)],
@@ -1372,6 +1385,7 @@ fn equi_join_preserves_first_seal_structural_witness_selection() -> Result<(), D
                             navigation: Navigation::Field(FieldCode(2)),
                             through: EdgePath::Direct,
                             seal: Seal::Exists,
+                            key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                             target: StructuralMatch {
                                 element: MatchElement::Node,
                                 kinds: vec![KindBits(3)],
@@ -1440,6 +1454,7 @@ fn two_field_join_edges() -> Vec<StructuralEdge> {
             navigation: Navigation::Field(FieldCode(1)),
             through: EdgePath::Direct,
             seal: Seal::Exists,
+            key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
             target: StructuralMatch {
                 element: MatchElement::Node,
                 kinds: vec![KindBits(2)],
@@ -1452,6 +1467,7 @@ fn two_field_join_edges() -> Vec<StructuralEdge> {
             navigation: Navigation::Field(FieldCode(2)),
             through: EdgePath::Direct,
             seal: Seal::Exists,
+            key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
             target: StructuralMatch {
                 element: MatchElement::Node,
                 kinds: vec![KindBits(3)],
@@ -1520,6 +1536,7 @@ fn equi_join_keeps_facts_dormant_when_structural_edge_rejects() -> Result<(), Di
         navigation: Navigation::Child,
         through: EdgePath::Direct,
         seal: Seal::Absent,
+        key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
         target: StructuralMatch {
             element: MatchElement::Node,
             kinds: vec![KindBits(2)],
@@ -1608,6 +1625,7 @@ fn identical_zero_width_sibling_tokens_keep_distinct_prev_and_next() -> Result<(
                     navigation: Navigation::Child,
                     through: EdgePath::Direct,
                     seal: Seal::Exists,
+                    key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                     target: StructuralMatch {
                         element: MatchElement::Token,
                         kinds: vec![KindBits(62)],
@@ -1617,6 +1635,7 @@ fn identical_zero_width_sibling_tokens_keep_distinct_prev_and_next() -> Result<(
                                 navigation: Navigation::Prev,
                                 through: EdgePath::Direct,
                                 seal: Seal::Exists,
+                                key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                                 target: StructuralMatch {
                                     element: MatchElement::Token,
                                     kinds: vec![KindBits(62)],
@@ -1629,6 +1648,7 @@ fn identical_zero_width_sibling_tokens_keep_distinct_prev_and_next() -> Result<(
                                 navigation: Navigation::Next,
                                 through: EdgePath::Direct,
                                 seal: Seal::Exists,
+                                key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
                                 target: StructuralMatch {
                                     element: MatchElement::Token,
                                     kinds: vec![KindBits(61)],

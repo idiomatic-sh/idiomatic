@@ -1,11 +1,14 @@
 //! Bind structural patterns to a single provider's closed vocabulary.
 use super::constants as words;
 use super::interface::PatternPlanServicePort;
-use super::schema::{DescendantScans, LeafKind, ScalarDomain, validate_op_spellings};
+use super::schema::{
+    DescendantScans, LeafKind, ScalarDomain, SlotPresence, is_indexable_key, validate_op_spellings,
+};
 use super::types::{
-    CaptureMode, Comparison, EdgePath, EmissionPolicy, MatchClause, MatchCondition, MatchElement,
-    MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, PatternFault, PolicyRequest,
-    PolicyScope, Seal, Series, StructuralEdge, StructuralMatch, StructuralTest, Wrapper,
+    CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, MatchClause, MatchCondition,
+    MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, PatternFault,
+    PolicyRequest, PolicyScope, Seal, Series, StructuralEdge, StructuralMatch, StructuralTest,
+    Wrapper,
 };
 use instrumentation::Instruments;
 use ryo_relations::cells::types::Integer;
@@ -13,8 +16,8 @@ use ryo_relations::description::types::{KindVocabulary, SuppressionKind, SyntaxP
 use ryo_ryoql::pattern::interface::PatternServicePort;
 use ryo_ryoql::pattern::types::{
     CaptureName, ElementClass, MatchRule, NodeProperty, PathQuery, PatternAxis, PatternEdge,
-    PatternHead, PatternPath, Quantifier, WrittenClause, WrittenComparison, WrittenExtent,
-    WrittenPattern, WrittenSuppression, WrittenValue,
+    PatternEdgeKey, PatternHead, PatternPath, Quantifier, WrittenClause, WrittenComparison,
+    WrittenExtent, WrittenPattern, WrittenSuppression, WrittenValue,
 };
 use ryo_ryoql::query_tokens::types::{QueryView, WordText};
 use ryo_table::table::types::Count;
@@ -188,6 +191,8 @@ fn bind_clause(
         .iter()
         .map(|test| condition(test, &mut names))
         .collect::<Result<Vec<_>, _>>()?;
+    let mut seen_refs = HashSet::new();
+    reserve_edge_key_slots(&clause.root, rule, &mut names, &mut seen_refs);
     let owner = match &clause.suppression {
         WrittenSuppression::Call(call) => match &call.owner {
             CaptureName::Anonymous => PolicyScope::Finding,
@@ -222,6 +227,7 @@ fn bind_clause(
                         MatchProperty::File
                             | MatchProperty::Fact(
                                 SyntaxProperty::StringDecoded
+                                    | SyntaxProperty::StaticName
                                     | SyntaxProperty::BindingTarget
                                     | SyntaxProperty::PatternFlags
                                     | SyntaxProperty::PatternCharacter
@@ -364,6 +370,7 @@ fn resolve_edge(
         PatternPath::Through(name) => EdgePath::Through(resolve_wrapper(scope, name)?),
     };
     let target = resolve_shape(scope, &edge.target)?;
+    let key = resolve_edge_key(scope, navigation, &edge.key, &target)?;
     if matches!(seal, Seal::Absent | Seal::Count(_) | Seal::MoreThan(_))
         && let ControlFlow::Break(index) = first_capture(&target)
     {
@@ -379,7 +386,72 @@ fn resolve_edge(
         navigation,
         through,
         seal,
+        key,
         target,
+    })
+}
+
+/// Pre-allocate slot indices for any `on a.prop = b.prop` edge keys before resolving shapes.
+fn reserve_edge_key_slots(
+    pattern: &WrittenPattern,
+    rule: &MatchRule,
+    names: &mut Vec<WordText>,
+    visited: &mut HashSet<WordText>,
+) {
+    if let PatternHead::Reference(name) = &pattern.head
+        && visited.insert(name.clone())
+        && let Some(def) = rule.patterns.iter().find(|item| item.name == *name)
+    {
+        reserve_edge_key_slots(&def.body, rule, names, visited);
+        let _removed = visited.remove(name);
+    }
+    for edge in &pattern.edges {
+        if let PatternEdgeKey::Equal { left, right, .. } = &edge.key {
+            let _left = slot(names, left);
+            let _right = slot(names, right);
+        }
+        reserve_edge_key_slots(&edge.target, rule, names, visited);
+    }
+}
+
+/// Resolve and validate an `on left.prop = right.prop` sibling edge key.
+fn resolve_edge_key(
+    scope: &mut Resolution<'_>,
+    navigation: Navigation,
+    key: &PatternEdgeKey,
+    target: &StructuralMatch,
+) -> Result<EdgeKey, PatternFault> {
+    let PatternEdgeKey::Equal {
+        left,
+        right,
+        property: prop_word,
+    } = key
+    else {
+        return Ok(EdgeKey::Unkeyed);
+    };
+    if !matches!(navigation, Navigation::After | Navigation::Before) || left == right {
+        return Err(PatternFault::Element);
+    }
+    let prop = property(prop_word)?;
+    if is_indexable_key(prop) != LeafKind::Leaf {
+        return Err(PatternFault::Element);
+    }
+    let left_slot = slot(&mut scope.names, left);
+    let right_slot = slot(&mut scope.names, right);
+    let left_in_target = SlotPresence::inspect(target, left_slot) == SlotPresence::Bound;
+    let right_in_target = SlotPresence::inspect(target, right_slot) == SlotPresence::Bound;
+    if left_in_target == right_in_target {
+        return Err(PatternFault::Element);
+    }
+    let (sibling, owner) = if left_in_target {
+        (left_slot, right_slot)
+    } else {
+        (right_slot, left_slot)
+    };
+    Ok(EdgeKey::Equal {
+        sibling,
+        owner,
+        property: prop,
     })
 }
 

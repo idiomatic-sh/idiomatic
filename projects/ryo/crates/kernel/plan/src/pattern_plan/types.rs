@@ -108,6 +108,22 @@ pub enum EdgePath {
     Outside(Vec<KindBits>),
 }
 
+/// Optional equality key constraining `After` / `Before` sibling lookups to O(N) indexed probes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EdgeKey {
+    /// Unkeyed edge.
+    Unkeyed,
+    /// Equality key between a slot bound inside `target` and an enclosing slot.
+    Equal {
+        /// Slot bound inside `target`.
+        sibling: Count,
+        /// Slot bound outside `target`.
+        owner: Count,
+        /// Shared key property.
+        property: MatchProperty,
+    },
+}
+
 /// Correlated nested match.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct StructuralEdge {
@@ -117,6 +133,8 @@ pub struct StructuralEdge {
     pub through: EdgePath,
     /// Reduction at close.
     pub seal: Seal,
+    /// Optional equality key (`after ... on a.prop = b.prop`).
+    pub key: EdgeKey,
     /// Nested shape.
     pub target: StructuralMatch,
 }

@@ -121,6 +121,8 @@ pub struct CompiledEdge {
     pub through: EdgePath,
     /// Quantifier / witness selector.
     pub seal: Seal,
+    /// Optional equality key constraining `After` / `Before` sibling lookups (`after ... on a.p = b.p`).
+    pub key: ryo_plan::pattern_plan::types::EdgeKey,
     /// Proven grammar-closure exclusion mask for `Navigation::Descendant` node searches.
     ///
     /// A kind bit is set ONLY when explicitly declared in `GrammarClosure` and proven

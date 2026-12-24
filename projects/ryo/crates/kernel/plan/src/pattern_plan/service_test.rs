@@ -362,3 +362,50 @@ fn leaf_node_regex_op_spelling_and_in_sets_validate_against_vocabulary() {
         lower(r#"match x: leaf where x.binding_kind not in ["const", "parameter"]; emit x;"#)
             .expect("clause not in");
 }
+
+#[test]
+fn keyed_after_and_sibling_cartesian_rails_enforce_at_compile_time() {
+    let planner = crate::cases_test::graph::patterns(Off, Off);
+    let mut vocabulary = cases::sample_kinds().0.remove(0);
+    vocabulary.kinds = ["item", "leaf", "box"]
+        .map(|name| KindWord::from(name.to_owned()))
+        .to_vec();
+    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 3_usize.into());
+
+    // Valid keyed `after` (both binding orders accepted).
+    let plan = lower(
+        "match item { has b: leaf, first after item { has n: leaf } on n.static_name = b.static_name }; emit n;",
+    )
+    .expect("keyed after");
+    assert!(matches!(
+        plan.first.root.edges[1].key,
+        super::types::EdgeKey::Equal { .. }
+    ));
+
+    // Reject `on` on non-sibling axes, mismatched properties, or same-side bindings.
+    assert!(matches!(
+        lower("match item { has b: leaf, has n: leaf on n.static_name = b.static_name }; emit n;"),
+        Err(PatternFault::Element)
+    ));
+    assert!(matches!(
+        lower(
+            "match item { has b: leaf, after item { has n: leaf } on n.static_name = n.static_name }; emit n;"
+        ),
+        Err(PatternFault::Element)
+    ));
+
+    // Compile-time perf rails: forbid nested unkeyed after/before and unkeyed after + contains.
+    assert!(matches!(
+        lower("match n: item { after item { after item } }; emit n;"),
+        Err(PatternFault::Element)
+    ));
+    assert!(matches!(
+        lower("match n: item { after item { contains leaf } }; emit n;"),
+        Err(PatternFault::Element)
+    ));
+    // Keyed `after ... on` with nested `contains` is allowed because the outer sibling lookup is O(N) indexed.
+    let _keyed_nested = lower(
+        "match item { has b: leaf, after item { has n: leaf, contains box } on n.static_name = b.static_name }; emit n;",
+    )
+    .expect("keyed after with nested contains");
+}

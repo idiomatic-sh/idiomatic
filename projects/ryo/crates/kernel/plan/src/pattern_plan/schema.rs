@@ -1,5 +1,5 @@
 //! Compile-time value domains.
-use super::types::{MatchProperty, MatchValue, Navigation, PatternFault, StructuralMatch};
+use super::types::{EdgeKey, MatchProperty, MatchValue, Navigation, PatternFault, StructuralMatch};
 use ryo_relations::description::types::{KindVocabulary, SyntaxProperty};
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
@@ -54,17 +54,81 @@ pub(super) fn validate_op_spellings(
     Ok(names.to_vec())
 }
 
-/// Count descendant searches bottom up after all definitions have been expanded.
-pub(super) struct DescendantScans(Count);
+/// Whether a shape or its non-`Absent` descendants bind a given capture slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SlotPresence {
+    /// Slot is bound inside the shape.
+    Bound,
+    /// Slot is not bound inside the shape.
+    Absent,
+}
+
+impl SlotPresence {
+    /// Inspect `shape` and its non-`Absent` nested edges for `wanted`.
+    pub(super) fn inspect(shape: &StructuralMatch, wanted: Count) -> Self {
+        let here = match shape.capture {
+            super::types::CaptureMode::Project => wanted == Count(0),
+            super::types::CaptureMode::Operand(index) => wanted == index,
+            super::types::CaptureMode::Local => false,
+        };
+        if here
+            || shape.edges.iter().any(|edge| {
+                edge.seal != super::types::Seal::Absent
+                    && Self::inspect(&edge.target, wanted) == Self::Bound
+            })
+        {
+            Self::Bound
+        } else {
+            Self::Absent
+        }
+    }
+}
+
+/// Whether `property` is an indexable key column for `after`/`before ... on` sibling indexes.
+pub(super) fn is_indexable_key(property: MatchProperty) -> LeafKind {
+    match property {
+        MatchProperty::Text
+        | MatchProperty::Start
+        | MatchProperty::End
+        | MatchProperty::FieldIndex
+        | MatchProperty::Fact(
+            SyntaxProperty::ExpressionKey
+            | SyntaxProperty::StaticName
+            | SyntaxProperty::BindingId
+            | SyntaxProperty::ScopeId
+            | SyntaxProperty::StringDecoded
+            | SyntaxProperty::NumericOrder
+            | SyntaxProperty::NumericValue
+            | SyntaxProperty::DecorationTarget
+            | SyntaxProperty::DecorationItem,
+        ) => LeafKind::Leaf,
+        MatchProperty::File
+        | MatchProperty::Line
+        | MatchProperty::EndLine
+        | MatchProperty::Column
+        | MatchProperty::Fact(_) => LeafKind::Compound,
+    }
+}
+
+/// Count descendant and unkeyed sibling scans bottom up after all definitions have been expanded.
+pub(super) struct DescendantScans {
+    /// Total descendant scans inside this subtree.
+    descendants: Count,
+    /// Total unkeyed `After` / `Before` scans inside this subtree.
+    unkeyed_siblings: Count,
+}
 
 impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
     type Error = PatternFault;
     fn try_from(
         (shape, vocabulary): (&StructuralMatch, &KindVocabulary),
     ) -> Result<Self, PatternFault> {
-        let mut scans = 0_usize;
+        let mut descendants = 0_usize;
+        let mut unkeyed_siblings = 0_usize;
         for edge in &shape.edges {
-            let nested = usize::from(Self::try_from((&edge.target, vocabulary))?.0);
+            let child = Self::try_from((&edge.target, vocabulary))?;
+            let nested = usize::from(child.descendants);
+            let nested_sibs = usize::from(child.unkeyed_siblings);
             if edge.navigation == Navigation::Ancestor && nested > 0 {
                 if nested > 1 {
                     return Err(PatternFault::Element);
@@ -79,9 +143,20 @@ impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
                     }
                 }
             }
-            scans += nested + usize::from(edge.navigation == Navigation::Descendant);
+            let is_unkeyed_range_sib =
+                matches!(edge.navigation, Navigation::After | Navigation::Before)
+                    && edge.key == EdgeKey::Unkeyed;
+            // Compile-time perf rail: forbid O(N^3) nested unkeyed sibling scans and O(N^2 * M) unkeyed sibling x descendant scans.
+            if is_unkeyed_range_sib && (nested_sibs > 0 || nested > 0) {
+                return Err(PatternFault::Element);
+            }
+            descendants += nested + usize::from(edge.navigation == Navigation::Descendant);
+            unkeyed_siblings += nested_sibs + usize::from(is_unkeyed_range_sib);
         }
-        Ok(Self(scans.into()))
+        Ok(Self {
+            descendants: descendants.into(),
+            unkeyed_siblings: unkeyed_siblings.into(),
+        })
     }
 }
 

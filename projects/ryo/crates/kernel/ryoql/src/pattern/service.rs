@@ -3,9 +3,9 @@ use super::constants::{self as words, Terminal};
 use super::interface::PatternServicePort;
 use super::types::{
     CaptureName, ElementClass, InstructionSelector, MatchRule, NodeProperty, OccurrenceTest,
-    PathQuery, PatternAxis, PatternDefinition, PatternEdge, PatternError, PatternHead,
-    PatternLibrary, PatternPath, Quantifier, StepDefinition, SuppressionCall, WitnessSelection,
-    WrapperStep, WrittenClause, WrittenComparison, WrittenExtent, WrittenPattern,
+    PathQuery, PatternAxis, PatternDefinition, PatternEdge, PatternEdgeKey, PatternError,
+    PatternHead, PatternLibrary, PatternPath, Quantifier, StepDefinition, SuppressionCall,
+    WitnessSelection, WrapperStep, WrittenClause, WrittenComparison, WrittenExtent, WrittenPattern,
     WrittenSuppression, WrittenValue,
 };
 use crate::query_tokens::interface::QueryTokensServicePort;
@@ -178,6 +178,7 @@ where
                 axis: PatternAxis::Nearest,
                 through: PatternPath::Direct,
                 seal: Quantifier::Exists,
+                key: PatternEdgeKey::Unkeyed,
                 target: self.read_tree(cursor)?,
             });
         }
@@ -347,6 +348,25 @@ where
             PatternPath::Direct
         };
         let target = self.read_tree(cursor)?;
+        let key = if self.consume_keyword(cursor, words::ON).is_ok() {
+            let left = self.read_name(cursor)?;
+            read_mark(cursor, Punctuation('.'))?;
+            let left_prop = self.read_name(cursor)?;
+            read_mark(cursor, Punctuation('='))?;
+            let right = self.read_name(cursor)?;
+            read_mark(cursor, Punctuation('.'))?;
+            let right_prop = self.read_name(cursor)?;
+            if left_prop != right_prop {
+                return Err(cursor.position);
+            }
+            PatternEdgeKey::Equal {
+                left,
+                right,
+                property: left_prop,
+            }
+        } else {
+            PatternEdgeKey::Unkeyed
+        };
         if count.is_ok() {
             read_mark(cursor, Punctuation(')'))?;
             seal = if read_mark(cursor, Punctuation('>')).is_ok() {
@@ -360,6 +380,7 @@ where
             axis,
             through,
             seal,
+            key,
             target,
         })
     }
