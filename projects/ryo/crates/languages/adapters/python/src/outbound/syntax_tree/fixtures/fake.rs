@@ -6,7 +6,9 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    FileFlow, RawComment, ScopedAnnotation, SyntaxValue,
+};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
@@ -97,6 +99,10 @@ impl SyntaxTreeServicePort for FakeTree {
 
     fn comments(&self) -> &[RawComment] {
         &self.comments
+    }
+
+    fn annotations(&self) -> &[ScopedAnnotation] {
+        &[]
     }
 
     fn flow_graph(&self) -> Result<&FileFlow, WalkError> {

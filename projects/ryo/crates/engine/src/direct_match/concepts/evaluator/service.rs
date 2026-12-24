@@ -1,0 +1,1164 @@
+//! Surviving-candidate condition evaluation, windowing, extents, and comment directive filtering.
+
+use super::interface::EvaluatorServicePort;
+use crate::direct_match::schema::{
+    BoundNode, BoundSlot, CommentDirectiveGrammar, CompiledClause, CompiledCondition,
+    CompiledPolicy, ConditionRegex, DirectHit, DirectProgram, StructuralHit,
+};
+use crate::pack_compile::schema::Capture;
+use crate::shared_flow::concepts::flow_reachability::interface::FlowReachabilityServicePort;
+use instrumentation::{Instruments, PointName};
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    CharacterEscape, Compatibility, Disposition, FloatPrecision, RawComment, SuppressionRequest,
+    SyntaxItem, SyntaxItemKey, SyntaxValue,
+};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::{ByteSpan, Flag, NameText, SyntaxProperty};
+use ryo_plan::pattern_plan::types::{
+    Comparison, MatchExtent, MatchProperty, MatchValue, PolicyRequest, PolicyScope, Series,
+};
+use ryo_table::table::types::Count;
+use std::borrow::Cow;
+use std::cell::OnceCell;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+/// Measured surviving-candidate evaluator.
+pub(super) struct EvaluatorService<I, G> {
+    /// Exclusive measurement kit.
+    instruments: I,
+    /// Flow-graph reachability evaluator for `MatchValue::Path`.
+    reachability: G,
+}
+
+impl<I: Instruments, G> EvaluatorService<I, G> {
+    /// Bind the evaluator to its recorder and flow-reachability service.
+    pub(super) const fn new(instruments: I, reachability: G) -> Self {
+        Self {
+            instruments,
+            reachability,
+        }
+    }
+}
+
+/// Typed scalar value during condition evaluation.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Scalar<'a> {
+    /// Borrowed or owned byte slice.
+    Bytes(Cow<'a, [u8]>),
+    /// Signed integer scalar.
+    Number(i64),
+    /// Canonical expression key for structural compatibility checks.
+    Expression(&'a ryo_language::walk::concepts::syntax_stream::schema::ExpressionKey),
+    /// Lexical float ordering key with optional inferred single-precision alternate.
+    Float(&'a str, &'a FloatPrecision),
+}
+
+/// Internal condition evaluation failure (rejection, not an engine error).
+#[derive(Clone, Copy)]
+enum EvalReject {
+    /// Undefined operand or out-of-range slice.
+    Undefined,
+    /// Predicate evaluated to false.
+    Mismatch,
+}
+
+/// One candidate row paired with its materialized `(slot, property)` facts.
+type FactRow<Node> = (
+    Vec<BoundSlot<Node>>,
+    Vec<(Count, SyntaxProperty, SyntaxValue)>,
+);
+
+/// Grouped correlated rows keyed by `(clause_idx, identity_id, identity_start, identity_end)`.
+type WindowGroups<Node> = BTreeMap<(usize, u32, u32, u32), Vec<FactRow<Node>>>;
+
+/// Computed window aggregate paired with its owning condition.
+type WindowResult<'c> = (&'c CompiledCondition, Result<i64, EvalReject>);
+
+/// Line and range suppression marks compiled from comment directives for one rule name.
+#[derive(Default)]
+struct DirectiveMarks {
+    /// Zero-based line indices suppressed by `disable-line` / `disable-next-line`.
+    lines: FxHashSet<usize>,
+    /// Byte offset ranges suppressed by `disable` .. `enable`.
+    ranges: Vec<Range<u32>>,
+}
+
+/// Active candidate row buffers mutated while materializing lazy facts.
+struct RowState<'a, Node> {
+    /// Mutable line-start index shared across the file.
+    line_starts: &'a mut Vec<usize>,
+    /// Current binding tuple (may have collection item spans).
+    bindings: &'a [BoundSlot<Node>],
+    /// Immutable original owners for fact reads.
+    fact_owners: &'a [BoundSlot<Node>],
+    /// Materialized `(slot, property, value)` triples for this row.
+    facts: &'a mut Vec<(Count, SyntaxProperty, SyntaxValue)>,
+    /// Pending expanded rows scheduled by collections or flow paths.
+    pending: &'a mut Vec<FactRow<Node>>,
+}
+
+impl<I, G> EvaluatorServicePort for EvaluatorService<I, G>
+where
+    I: Instruments,
+    G: FlowReachabilityServicePort + Send + Sync,
+{
+    fn file_guards_hold(&self, guards: &[CompiledCondition], file: NameText<'_>) -> bool {
+        let empty_starts = Vec::new();
+        guards.iter().all(|guard| {
+            eval_condition::<()>(
+                guard,
+                &[],
+                &[],
+                file,
+                &empty_starts,
+                &[],
+                Err(EvalReject::Undefined),
+            )
+            .is_ok()
+        })
+    }
+
+    fn evaluate<T, Pol>(
+        &self,
+        program: &DirectProgram,
+        tree: &T,
+        policy: &Pol,
+        file: NameText<'_>,
+        source: &[u8],
+        hits: Vec<StructuralHit<T::Node>>,
+    ) -> Result<Vec<DirectHit>, WalkError>
+    where
+        T: SyntaxTreeServicePort,
+        Pol: PolicyServicePort,
+    {
+        if hits.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.instruments
+            .measure(PointName::from(module_path!()), || {
+                self.evaluate_hits(program, tree, policy, file, source, hits)
+            })
+    }
+}
+
+/// Mutable per-file output accumulators passed during projection.
+struct OutputState<Facts> {
+    /// Accepted findings ready for publication.
+    published: Vec<DirectHit>,
+    /// Findings awaiting comment-directive filtering.
+    governed: Vec<(DirectHit, usize)>,
+    /// Findings excluded by `MatchExtent::Exclude`.
+    excluded: BTreeSet<((usize, u32), (u32, u32))>,
+    /// Earliest projected span per `(rule, id)` for `MatchExtent::First`.
+    earliest: BTreeMap<(usize, u32), (u32, u32)>,
+    /// Lazily populated byte offsets of line starts.
+    line_starts: Vec<usize>,
+    /// Lazily prepared language policy facts (`#[allow(...)]`, etc.).
+    policy_facts: OnceCell<Facts>,
+}
+
+/// Shared read-only file inputs for surviving-candidate fact materialization.
+struct FileView<'a, T, Pol> {
+    /// Read-only native syntax tree.
+    tree: &'a T,
+    /// Language-supplied attribute suppression policy.
+    policy: &'a Pol,
+    /// Original UTF-8 source bytes.
+    source: &'a [u8],
+    /// Logical file name.
+    file: NameText<'a>,
+}
+
+impl<I, G> EvaluatorService<I, G>
+where
+    I: Instruments,
+    G: FlowReachabilityServicePort + Send + Sync,
+{
+    /// Evaluate all surviving structural hits for one file and produce deduplicated `DirectHit`s.
+    fn evaluate_hits<T, Pol>(
+        &self,
+        program: &DirectProgram,
+        tree: &T,
+        policy: &Pol,
+        file: NameText<'_>,
+        source: &[u8],
+        hits: Vec<StructuralHit<T::Node>>,
+    ) -> Result<Vec<DirectHit>, WalkError>
+    where
+        T: SyntaxTreeServicePort,
+        Pol: PolicyServicePort,
+    {
+        let view = FileView {
+            tree,
+            policy,
+            source,
+            file,
+        };
+        let mut out = OutputState::<Pol::Facts> {
+            published: Vec::new(),
+            governed: Vec::new(),
+            excluded: BTreeSet::new(),
+            earliest: BTreeMap::new(),
+            line_starts: Vec::new(),
+            policy_facts: OnceCell::new(),
+        };
+        let mut groups: WindowGroups<T::Node> = BTreeMap::new();
+
+        for hit in hits {
+            let clause = program
+                .clauses
+                .get(hit.clause.0)
+                .ok_or(WalkError::Library)?;
+            let owners = (clause.has_collection == Flag::Raised).then(|| hit.bindings.clone());
+            let mut pending: Vec<FactRow<T::Node>> = vec![(hit.bindings, Vec::new())];
+
+            'row: while let Some((bindings, mut facts)) = pending.pop() {
+                let fact_owners = owners.as_deref().unwrap_or(&bindings);
+                for cond in &clause.conditions {
+                    let mut row_state = RowState {
+                        line_starts: &mut out.line_starts,
+                        bindings: &bindings,
+                        fact_owners,
+                        facts: &mut facts,
+                        pending: &mut pending,
+                    };
+                    if !self.materialize_and_check(cond, &view, &mut row_state)? {
+                        continue 'row;
+                    }
+                }
+                if clause.has_window == Flag::Raised {
+                    if let Ok(key) = output_identity(clause.extent, &bindings) {
+                        groups
+                            .entry((hit.clause.0, key.id, key.start, key.end))
+                            .or_default()
+                            .push((bindings, facts));
+                    }
+                } else {
+                    record_projection(clause, hit.clause.0, &bindings, &view, &mut out)?;
+                }
+            }
+        }
+
+        for ((clause_idx, ..), group) in groups {
+            let clause = program.clauses.get(clause_idx).ok_or(WalkError::Library)?;
+            let windows = compute_windows(clause, &group, source);
+            for (bindings, facts) in group {
+                let starts = ensure_line_starts(source, &mut out.line_starts);
+                if windows.iter().all(|(cond, value)| {
+                    eval_condition(cond, &bindings, source, file, starts, &facts, *value).is_ok()
+                }) {
+                    record_projection(clause, clause_idx, &bindings, &view, &mut out)?;
+                }
+            }
+        }
+
+        if !out.governed.is_empty() {
+            let comments = tree.comments();
+            if comments.is_empty() {
+                for (candidate, _) in out.governed {
+                    out.published.push(candidate);
+                }
+            } else {
+                let starts = ensure_line_starts(source, &mut out.line_starts);
+                apply_comment_directives(
+                    program,
+                    source,
+                    starts,
+                    comments,
+                    &mut out.governed,
+                    &mut out.published,
+                )?;
+            }
+        }
+
+        out.published.retain(|item| {
+            !out.excluded
+                .contains(&((item.rule, item.id), (item.start, item.end)))
+                && out
+                    .earliest
+                    .get(&(item.rule, item.id))
+                    .is_none_or(|span| *span == (item.start, item.end))
+        });
+        out.published
+            .sort_unstable_by_key(|item| (item.rule, item.id, item.start, item.end));
+        out.published.dedup();
+        Ok(out.published)
+    }
+
+    /// Materialize lazy facts for one condition, expanding collections/flow paths if needed.
+    fn materialize_and_check<T, Pol>(
+        &self,
+        cond: &CompiledCondition,
+        view: &FileView<'_, T, Pol>,
+        row: &mut RowState<'_, T::Node>,
+    ) -> Result<bool, WalkError>
+    where
+        T: SyntaxTreeServicePort,
+        Pol: PolicyServicePort,
+    {
+        for &(slot, property) in &cond.reads {
+            if row
+                .facts
+                .iter()
+                .any(|(seen_slot, seen_prop, _)| *seen_slot == slot && *seen_prop == property)
+            {
+                continue;
+            }
+            let Some(owner) = find_slot(row.fact_owners, slot) else {
+                return Ok(false);
+            };
+            let value = match owner.node {
+                BoundNode::Node(native) => match view.tree.fact(native, property) {
+                    Ok(val) => val,
+                    Err(WalkError::Unsupported) => SyntaxValue::Absent,
+                    Err(err) => return Err(err),
+                },
+                BoundNode::Leaf => SyntaxValue::Absent,
+            };
+
+            if let MatchValue::Path(query) = &cond.condition.right {
+                let SyntaxValue::Number(entry_num) = value else {
+                    return Ok(false);
+                };
+                let Ok(entry) = usize::try_from(i64::from(entry_num)) else {
+                    return Ok(false);
+                };
+                let graph = view.tree.flow_graph()?;
+                let capture = Capture {
+                    field_index: u32::try_from(owner.field_index.0)
+                        .unwrap_or(u32::MAX)
+                        .into(),
+                    slot: owner.slot,
+                    id: owner.id,
+                    start: owner.start,
+                    end: owner.end,
+                };
+                for span in self
+                    .reachability
+                    .paths(graph, entry.into(), query, capture)?
+                {
+                    let mut next_bindings = row.bindings.to_vec();
+                    if let Some(target) = find_slot_mut(&mut next_bindings, slot) {
+                        target.start = u32::from(span.start);
+                        target.end = u32::from(span.end);
+                    }
+                    let mut next_facts = row.facts.clone();
+                    next_facts.push((slot, property, SyntaxValue::Number(entry_num)));
+                    row.pending.push((next_bindings, next_facts));
+                }
+                return Ok(false);
+            }
+
+            if let SyntaxValue::Items(items) = &value {
+                expand_items(slot, property, owner, items, row)?;
+                return Ok(false);
+            }
+
+            row.facts.push((slot, property, value));
+        }
+
+        if matches!(cond.condition.right, MatchValue::Path(_))
+            || matches!(
+                cond.condition.left,
+                MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::SameSet(..)
+            )
+        {
+            return Ok(true);
+        }
+
+        let starts = ensure_line_starts(view.source, row.line_starts);
+        Ok(eval_condition(
+            cond,
+            row.bindings,
+            view.source,
+            view.file,
+            starts,
+            row.facts,
+            Err(EvalReject::Undefined),
+        )
+        .is_ok())
+    }
+}
+
+/// Expand a `SyntaxValue::Items` collection into per-item candidate rows.
+fn expand_items<Node>(
+    slot: Count,
+    property: SyntaxProperty,
+    owner: BoundSlot<Node>,
+    items: &[SyntaxItem],
+    row: &mut RowState<'_, Node>,
+) -> Result<(), WalkError>
+where
+    Node: Copy,
+{
+    for item in items {
+        let text = render_item(property, item)?;
+        let mut next_bindings = row.bindings.to_vec();
+        if let Some(target) = find_slot_mut(&mut next_bindings, slot) {
+            if matches!(
+                property,
+                SyntaxProperty::BindingDeclaration | SyntaxProperty::BindingTarget
+            ) {
+                target.start = u32::from(item.span.start);
+                target.end = u32::from(item.span.end);
+                if property == SyntaxProperty::BindingDeclaration {
+                    target.id = target.start;
+                }
+            } else {
+                target.start = owner
+                    .start
+                    .checked_add(u32::from(item.span.start))
+                    .ok_or(WalkError::Library)?;
+                target.end = owner
+                    .start
+                    .checked_add(u32::from(item.span.end))
+                    .ok_or(WalkError::Library)?;
+                if target.start > target.end || target.end > owner.end {
+                    return Err(WalkError::Library);
+                }
+            }
+        }
+        let mut next_facts = row.facts.clone();
+        next_facts.push((slot, property, SyntaxValue::Text(text)));
+        row.pending.push((next_bindings, next_facts));
+    }
+    Ok(())
+}
+
+/// Find a captured slot by its `Count` index.
+fn find_slot<Node>(bindings: &[BoundSlot<Node>], slot: Count) -> Option<BoundSlot<Node>>
+where
+    Node: Copy,
+{
+    bindings.iter().copied().find(|entry| entry.slot == slot)
+}
+
+/// Find a mutable captured slot by its `Count` index.
+fn find_slot_mut<Node>(
+    bindings: &mut [BoundSlot<Node>],
+    slot: Count,
+) -> Option<&mut BoundSlot<Node>> {
+    bindings.iter_mut().find(|entry| entry.slot == slot)
+}
+
+/// Resolve the identity slot (`Keyed`/`Exclude` or primary `slot 0`).
+fn output_identity<Node>(
+    extent: MatchExtent,
+    bindings: &[BoundSlot<Node>],
+) -> Result<BoundSlot<Node>, EvalReject>
+where
+    Node: Copy,
+{
+    let slot = match extent {
+        MatchExtent::Keyed(index) | MatchExtent::Exclude(index) => index,
+        MatchExtent::First
+        | MatchExtent::Single
+        | MatchExtent::Span(_)
+        | MatchExtent::FromLine(_)
+        | MatchExtent::ThroughLine(_)
+        | MatchExtent::Gap(_)
+        | MatchExtent::LineUntil(_)
+        | MatchExtent::Since(_)
+        | MatchExtent::Until(_) => Count(0),
+    };
+    find_slot(bindings, slot).ok_or(EvalReject::Undefined)
+}
+
+/// Resolve policy suppression lazily ONLY on a surviving candidate.
+fn policy_disposition<T, Pol>(
+    request: &PolicyRequest,
+    bindings: &[BoundSlot<T::Node>],
+    candidate: DirectHit,
+    view: &FileView<'_, T, Pol>,
+    facts_cell: &OnceCell<Pol::Facts>,
+) -> Result<Disposition, WalkError>
+where
+    T: SyntaxTreeServicePort,
+    Pol: PolicyServicePort,
+{
+    let shared = facts_cell.get_or_init(|| {
+        let mut prepared = Pol::Facts::default();
+        view.policy.prepare(
+            ByteSlice::from(view.source),
+            view.tree.annotations(),
+            &mut prepared,
+        );
+        prepared
+    });
+    let (start, end) = match request.owner {
+        PolicyScope::Binding(index) => {
+            let owner = find_slot(bindings, index).ok_or(WalkError::Library)?;
+            (owner.start, owner.end)
+        }
+        PolicyScope::Finding => (candidate.start, candidate.end),
+    };
+    Ok(view.policy.decide(
+        shared,
+        SuppressionRequest {
+            kind: request.kind,
+            argument: request.argument.as_ref().into(),
+            span: ByteSpan {
+                start: start.into(),
+                end: end.into(),
+            },
+        },
+    ))
+}
+
+/// Project one surviving binding row into `out`.
+fn record_projection<T, Pol>(
+    clause: &CompiledClause,
+    clause_idx: usize,
+    bindings: &[BoundSlot<T::Node>],
+    view: &FileView<'_, T, Pol>,
+    out: &mut OutputState<Pol::Facts>,
+) -> Result<(), WalkError>
+where
+    T: SyntaxTreeServicePort,
+    Pol: PolicyServicePort,
+{
+    let Ok(candidate) = project_extent(clause, bindings, view.source, &mut out.line_starts) else {
+        return Ok(());
+    };
+    if matches!(clause.extent, MatchExtent::Exclude(_)) {
+        let _inserted = out.excluded.insert((
+            (candidate.rule, candidate.id),
+            (candidate.start, candidate.end),
+        ));
+        return Ok(());
+    }
+    if clause.extent == MatchExtent::First {
+        let span = (candidate.start, candidate.end);
+        let entry = out
+            .earliest
+            .entry((candidate.rule, candidate.id))
+            .or_insert(span);
+        *entry = span.min(*entry);
+    }
+    match &clause.policy {
+        CompiledPolicy::Comments(_) => out.governed.push((candidate, clause_idx)),
+        CompiledPolicy::Suppress(request) => {
+            if policy_disposition(request, bindings, candidate, view, &out.policy_facts)?
+                == Disposition::Publish
+            {
+                out.published.push(candidate);
+            }
+        }
+        CompiledPolicy::Unconditional => {
+            out.published.push(candidate);
+        }
+    }
+    Ok(())
+}
+
+/// Compute the output span across all 11 `MatchExtent` modes.
+fn project_extent<Node>(
+    clause: &CompiledClause,
+    bindings: &[BoundSlot<Node>],
+    source: &[u8],
+    line_starts: &mut Vec<usize>,
+) -> Result<DirectHit, EvalReject>
+where
+    Node: Copy,
+{
+    let first = find_slot(bindings, Count(0)).ok_or(EvalReject::Undefined)?;
+    let (start, end) = match clause.extent {
+        MatchExtent::Exclude(_)
+        | MatchExtent::First
+        | MatchExtent::Single
+        | MatchExtent::Keyed(_) => (first.start, first.end),
+        MatchExtent::Span(slot) => {
+            let last = find_slot(bindings, slot).ok_or(EvalReject::Undefined)?;
+            (first.start.min(last.start), first.end.max(last.end))
+        }
+        MatchExtent::FromLine(slot) | MatchExtent::LineUntil(slot) => {
+            let last = find_slot(bindings, slot).ok_or(EvalReject::Undefined)?;
+            let starts = ensure_line_starts(source, line_starts);
+            let pos = usize::try_from(first.start.min(last.start))
+                .map_err(|_err| EvalReject::Undefined)?;
+            let line = starts.partition_point(|&line_start| line_start <= pos);
+            let begin_usize = *starts
+                .get(line.checked_sub(1).ok_or(EvalReject::Undefined)?)
+                .ok_or(EvalReject::Undefined)?;
+            let begin = u32::try_from(begin_usize).map_err(|_err| EvalReject::Undefined)?;
+            let stop = if matches!(clause.extent, MatchExtent::LineUntil(_)) {
+                last.start
+            } else {
+                first.end.max(last.end)
+            };
+            (begin, stop)
+        }
+        MatchExtent::ThroughLine(slot) => {
+            let last = find_slot(bindings, slot).ok_or(EvalReject::Undefined)?;
+            let starts = ensure_line_starts(source, line_starts);
+            let pos = usize::try_from(last.end.saturating_sub(1).max(last.start))
+                .map_err(|_err| EvalReject::Undefined)?;
+            let line = starts.partition_point(|&line_start| line_start <= pos);
+            let stop_usize = starts.get(line).copied().unwrap_or(source.len());
+            let stop = u32::try_from(stop_usize).map_err(|_err| EvalReject::Undefined)?;
+            (first.start, stop)
+        }
+        MatchExtent::Since(slot) => {
+            let last = find_slot(bindings, slot).ok_or(EvalReject::Undefined)?;
+            (first.end, last.end)
+        }
+        MatchExtent::Until(slot) => {
+            let last = find_slot(bindings, slot).ok_or(EvalReject::Undefined)?;
+            (first.start, last.start)
+        }
+        MatchExtent::Gap(slot) => {
+            let last = find_slot(bindings, slot).ok_or(EvalReject::Undefined)?;
+            (first.end, last.start)
+        }
+    };
+    if start > end {
+        return Err(EvalReject::Undefined);
+    }
+    let identity = output_identity(clause.extent, bindings)?;
+    Ok(DirectHit {
+        rule: clause.rule,
+        id: identity.id,
+        start,
+        end,
+    })
+}
+
+/// Evaluate one compiled condition against materialized facts and optional window aggregate.
+fn eval_condition<Node>(
+    cond: &CompiledCondition,
+    bindings: &[BoundSlot<Node>],
+    source: &[u8],
+    file: NameText<'_>,
+    line_starts: &[usize],
+    facts: &[(Count, SyntaxProperty, SyntaxValue)],
+    window: Result<i64, EvalReject>,
+) -> Result<(), EvalReject>
+where
+    Node: Copy,
+{
+    let left = eval_value(
+        &cond.condition.left,
+        bindings,
+        source,
+        file,
+        line_starts,
+        facts,
+        window,
+    )?;
+    let right = eval_value(
+        &cond.condition.right,
+        bindings,
+        source,
+        file,
+        line_starts,
+        facts,
+        window,
+    )?;
+    match cond.condition.comparison {
+        Comparison::Matches | Comparison::Excludes => {
+            let Scalar::Bytes(bytes) = left else {
+                return Err(EvalReject::Undefined);
+            };
+            let ConditionRegex::Pattern(pattern) = &cond.regex else {
+                return Err(EvalReject::Undefined);
+            };
+            let matched = pattern.is_match(&bytes);
+            if matched == (cond.condition.comparison == Comparison::Matches) {
+                Ok(())
+            } else {
+                Err(EvalReject::Mismatch)
+            }
+        }
+        cmp @ (Comparison::Equal
+        | Comparison::Unequal
+        | Comparison::Less
+        | Comparison::AtMost
+        | Comparison::Greater
+        | Comparison::AtLeast) => {
+            let order = compare_scalars(&left, &right);
+            let satisfied = match cmp {
+                Comparison::Equal => order == Ordering::Equal,
+                Comparison::Unequal => order != Ordering::Equal,
+                Comparison::Less => order == Ordering::Less,
+                Comparison::Greater => order == Ordering::Greater,
+                Comparison::AtMost => order != Ordering::Greater,
+                Comparison::AtLeast => order != Ordering::Less,
+                Comparison::Matches | Comparison::Excludes => false,
+            };
+            if satisfied {
+                Ok(())
+            } else {
+                Err(EvalReject::Mismatch)
+            }
+        }
+    }
+}
+
+/// Compare two typed scalars honoring `ExpressionKey` compatibility and inferred float precision.
+fn compare_scalars(left: &Scalar<'_>, right: &Scalar<'_>) -> Ordering {
+    match (left, right) {
+        (Scalar::Expression(lhs), Scalar::Expression(rhs))
+            if Compatibility::from((*lhs, *rhs)) == Compatibility::Compatible =>
+        {
+            Ordering::Equal
+        }
+        (
+            Scalar::Float(_, FloatPrecision::Inferred(single)),
+            Scalar::Float(rhs, FloatPrecision::Single),
+        ) => single.as_str().cmp(*rhs),
+        (
+            Scalar::Float(lhs, FloatPrecision::Single),
+            Scalar::Float(_, FloatPrecision::Inferred(single)),
+        ) => (*lhs).cmp(single.as_str()),
+        (Scalar::Float(lhs, _), Scalar::Float(rhs, _)) => lhs.cmp(rhs),
+        _ => left.cmp(right),
+    }
+}
+
+/// Evaluate one `MatchValue` expression.
+fn eval_value<'a, Node>(
+    expr: &'a MatchValue,
+    bindings: &[BoundSlot<Node>],
+    source: &'a [u8],
+    file: NameText<'a>,
+    line_starts: &[usize],
+    facts: &'a [(Count, SyntaxProperty, SyntaxValue)],
+    window: Result<i64, EvalReject>,
+) -> Result<Scalar<'a>, EvalReject>
+where
+    Node: Copy,
+{
+    match expr {
+        MatchValue::Bytes(text) => Ok(Scalar::Bytes(Cow::Borrowed(text.as_ref().as_bytes()))),
+        MatchValue::Path(_) => Err(EvalReject::Undefined),
+        MatchValue::Number(value) => Ok(Scalar::Number(i64::from(*value))),
+        MatchValue::Read(_, MatchProperty::File) => {
+            Ok(Scalar::Bytes(Cow::Borrowed(file.0.as_bytes())))
+        }
+        MatchValue::Read(slot, prop) => {
+            let bound = find_slot(bindings, *slot).ok_or(EvalReject::Undefined)?;
+            eval_property(bound, *prop, source, file, line_starts, facts)
+        }
+        MatchValue::Between(lhs, rhs) => {
+            let left = find_slot(bindings, *lhs).ok_or(EvalReject::Undefined)?;
+            let right = find_slot(bindings, *rhs).ok_or(EvalReject::Undefined)?;
+            let slice = slice_bytes(source, left.end, right.start)?;
+            Ok(Scalar::Bytes(Cow::Borrowed(slice)))
+        }
+        MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::SameSet(..) => {
+            Ok(Scalar::Number(window?))
+        }
+        MatchValue::BitLength(input, base_expr) => {
+            let Scalar::Bytes(digits) =
+                eval_value(input, bindings, source, file, line_starts, facts, window)?
+            else {
+                return Err(EvalReject::Undefined);
+            };
+            let Scalar::Number(base_i64) = eval_value(
+                base_expr,
+                bindings,
+                source,
+                file,
+                line_starts,
+                facts,
+                window,
+            )?
+            else {
+                return Err(EvalReject::Undefined);
+            };
+            let base = u32::try_from(base_i64).map_err(|_err| EvalReject::Undefined)?;
+            if !(2..=36).contains(&base) {
+                return Err(EvalReject::Undefined);
+            }
+            let text = std::str::from_utf8(&digits).map_err(|_err| EvalReject::Undefined)?;
+            let cleaned = text.replace('_', "");
+            let val = u128::from_str_radix(&cleaned, base).map_err(|_err| EvalReject::Undefined)?;
+            Ok(Scalar::Number(i64::from(val.bit_width())))
+        }
+        MatchValue::StripPrefix(inner, fix) | MatchValue::StripSuffix(inner, fix) => {
+            let Scalar::Bytes(bytes) =
+                eval_value(inner, bindings, source, file, line_starts, facts, window)?
+            else {
+                return Err(EvalReject::Undefined);
+            };
+            let needle = fix.as_ref().as_bytes();
+            let stripped = match bytes {
+                Cow::Borrowed(slice) => {
+                    let out = if matches!(expr, MatchValue::StripPrefix(..)) {
+                        slice.strip_prefix(needle)
+                    } else {
+                        slice.strip_suffix(needle)
+                    }
+                    .ok_or(EvalReject::Mismatch)?;
+                    Cow::Borrowed(out)
+                }
+                Cow::Owned(vec) => {
+                    let out = if matches!(expr, MatchValue::StripPrefix(..)) {
+                        vec.strip_prefix(needle)
+                    } else {
+                        vec.strip_suffix(needle)
+                    }
+                    .ok_or(EvalReject::Mismatch)?;
+                    Cow::Owned(out.to_vec())
+                }
+            };
+            Ok(Scalar::Bytes(stripped))
+        }
+        MatchValue::Add(lhs, rhs) | MatchValue::Subtract(lhs, rhs) => {
+            let Scalar::Number(left) =
+                eval_value(lhs, bindings, source, file, line_starts, facts, window)?
+            else {
+                return Err(EvalReject::Undefined);
+            };
+            let Scalar::Number(right) =
+                eval_value(rhs, bindings, source, file, line_starts, facts, window)?
+            else {
+                return Err(EvalReject::Undefined);
+            };
+            let out = if matches!(expr, MatchValue::Add(..)) {
+                left.checked_add(right)
+            } else {
+                left.checked_sub(right)
+            }
+            .ok_or(EvalReject::Undefined)?;
+            Ok(Scalar::Number(out))
+        }
+    }
+}
+
+/// Evaluate one `MatchProperty` on a bound slot.
+fn eval_property<'a, Node>(
+    slot: BoundSlot<Node>,
+    prop: MatchProperty,
+    source: &'a [u8],
+    file: NameText<'a>,
+    line_starts: &[usize],
+    facts: &'a [(Count, SyntaxProperty, SyntaxValue)],
+) -> Result<Scalar<'a>, EvalReject>
+where
+    Node: Copy,
+{
+    match prop {
+        MatchProperty::File => Ok(Scalar::Bytes(Cow::Borrowed(file.0.as_bytes()))),
+        MatchProperty::Text => Ok(Scalar::Bytes(Cow::Borrowed(slice_bytes(
+            source, slot.start, slot.end,
+        )?))),
+        MatchProperty::FieldIndex => Ok(Scalar::Number(
+            i64::try_from(slot.field_index.0).map_err(|_err| EvalReject::Undefined)?,
+        )),
+        MatchProperty::Start => Ok(Scalar::Number(i64::from(slot.start))),
+        MatchProperty::End => Ok(Scalar::Number(i64::from(slot.end))),
+        MatchProperty::Line | MatchProperty::EndLine | MatchProperty::Column => {
+            let pos = if prop == MatchProperty::EndLine {
+                slot.end.saturating_sub(1).max(slot.start)
+            } else {
+                slot.start
+            };
+            let offset = usize::try_from(pos).map_err(|_err| EvalReject::Undefined)?;
+            if offset > source.len() {
+                return Err(EvalReject::Undefined);
+            }
+            let line = line_starts.partition_point(|&start| start <= offset);
+            let value = if prop == MatchProperty::Column {
+                let line_start = *line_starts
+                    .get(line.checked_sub(1).ok_or(EvalReject::Undefined)?)
+                    .ok_or(EvalReject::Undefined)?;
+                offset - line_start + 1
+            } else {
+                line
+            };
+            Ok(Scalar::Number(
+                i64::try_from(value).map_err(|_err| EvalReject::Undefined)?,
+            ))
+        }
+        MatchProperty::Fact(property) => {
+            let (_, _, value) = facts
+                .iter()
+                .find(|(seen_slot, seen_prop, _)| *seen_slot == slot.slot && *seen_prop == property)
+                .ok_or(EvalReject::Undefined)?;
+            match value {
+                SyntaxValue::BindingState(state) => {
+                    let name: NameText<'static> = (*state).into();
+                    Ok(Scalar::Bytes(Cow::Borrowed(name.0.as_bytes())))
+                }
+                SyntaxValue::BindingAccess(access) => {
+                    let name: NameText<'static> = (*access).into();
+                    Ok(Scalar::Bytes(Cow::Borrowed(name.0.as_bytes())))
+                }
+                SyntaxValue::PatternStatus(status) => {
+                    let name: NameText<'static> = (*status).into();
+                    Ok(Scalar::Bytes(Cow::Borrowed(name.0.as_bytes())))
+                }
+                SyntaxValue::Absent | SyntaxValue::Items(_) => Err(EvalReject::Undefined),
+                SyntaxValue::Number(num) => Ok(Scalar::Number(i64::from(*num))),
+                SyntaxValue::FloatOrder { key, precision } => Ok(Scalar::Float(key, precision)),
+                SyntaxValue::Expression(key) => Ok(Scalar::Expression(key)),
+                SyntaxValue::Text(text) => Ok(Scalar::Bytes(Cow::Borrowed(text.as_bytes()))),
+            }
+        }
+    }
+}
+
+/// Compute window aggregates (`Maximum`, `DistinctCount`, `SameSet`) for one grouped projection.
+fn compute_windows<'c, Node>(
+    clause: &'c CompiledClause,
+    group: &[FactRow<Node>],
+    source: &[u8],
+) -> Vec<WindowResult<'c>>
+where
+    Node: Copy,
+{
+    let mut out = Vec::new();
+    for cond in &clause.conditions {
+        match &cond.condition.left {
+            MatchValue::SameSet(lhs, rhs) => {
+                let col = |slot: Count| -> Result<BTreeSet<&[u8]>, EvalReject> {
+                    group
+                        .iter()
+                        .map(|(bindings, _)| {
+                            let item = find_slot(bindings, slot).ok_or(EvalReject::Undefined)?;
+                            slice_bytes(source, item.start, item.end)
+                        })
+                        .collect()
+                };
+                let value =
+                    col(*lhs).and_then(|left| col(*rhs).map(|right| i64::from(left == right)));
+                out.push((cond, value));
+            }
+            MatchValue::DistinctCount(series) => {
+                let value = eval_series(series, group).and_then(|vals| {
+                    let distinct = vals.into_iter().collect::<BTreeSet<_>>().len();
+                    i64::try_from(distinct).map_err(|_err| EvalReject::Undefined)
+                });
+                out.push((cond, value));
+            }
+            MatchValue::Maximum(series) => {
+                let value = eval_series(series, group)
+                    .and_then(|vals| vals.into_iter().max().ok_or(EvalReject::Undefined));
+                out.push((cond, value));
+            }
+            MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::Number(_)
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::StripPrefix(..)
+            | MatchValue::StripSuffix(..)
+            | MatchValue::BitLength(..)
+            | MatchValue::Add(..)
+            | MatchValue::Subtract(..) => {}
+        }
+    }
+    out
+}
+
+/// Evaluate a numeric `Series` over correlated rows.
+fn eval_series<Node>(series: &Series, rows: &[FactRow<Node>]) -> Result<Vec<i64>, EvalReject>
+where
+    Node: Copy,
+{
+    match series {
+        Series::Start(slot) => rows
+            .iter()
+            .map(|(bindings, _)| {
+                find_slot(bindings, *slot)
+                    .map(|item| i64::from(item.start))
+                    .ok_or(EvalReject::Undefined)
+            })
+            .collect(),
+        Series::Column(slot, prop) => rows
+            .iter()
+            .map(|(_, facts)| {
+                let (_, _, SyntaxValue::Number(num)) = facts
+                    .iter()
+                    .find(|(seen_slot, seen_prop, _)| seen_slot == slot && seen_prop == prop)
+                    .ok_or(EvalReject::Undefined)?
+                else {
+                    return Err(EvalReject::Undefined);
+                };
+                Ok(i64::from(*num))
+            })
+            .collect(),
+        Series::Difference(lhs, rhs) => eval_series(lhs, rows)?
+            .into_iter()
+            .zip(eval_series(rhs, rows)?)
+            .map(|(left, right)| left.checked_sub(right).ok_or(EvalReject::Undefined))
+            .collect(),
+        Series::PriorMax(values, keys) => {
+            let mut output = eval_series(values, rows)?;
+            let mut ordered: Vec<(i64, &mut i64)> = eval_series(keys, rows)?
+                .into_iter()
+                .zip(output.iter_mut())
+                .collect();
+            ordered.sort_by_key(|(key, _)| *key);
+            let mut max_so_far: Option<i64> = None;
+            for (_, val) in ordered {
+                let current = *val;
+                *val = max_so_far.unwrap_or(current);
+                max_so_far = Some(current.max(*val));
+            }
+            Ok(output)
+        }
+    }
+}
+
+/// Render one `SyntaxItem` into its canonical string key.
+fn render_item(property: SyntaxProperty, item: &SyntaxItem) -> Result<String, WalkError> {
+    let name: NameText<'static> = match (property, &item.key) {
+        (SyntaxProperty::PatternReference, SyntaxItemKey::PatternReference(val)) => (*val).into(),
+        (SyntaxProperty::PatternIssue, SyntaxItemKey::PatternIssue(val)) => (*val).into(),
+        (SyntaxProperty::PatternSequence, SyntaxItemKey::PatternSequence(val)) => (*val).into(),
+        (SyntaxProperty::PatternClass, SyntaxItemKey::PatternClass(val)) => (*val).into(),
+        (
+            SyntaxProperty::PatternCharacter,
+            SyntaxItemKey::PatternCharacter { escape, code_point },
+        ) => {
+            let notation = NameText::from(*escape);
+            if let CharacterEscape::Octal(digits) = escape {
+                return Ok(format!("{} {digits} U+{code_point:04X}", notation.0));
+            }
+            return Ok(format!("{} U+{code_point:04X}", notation.0));
+        }
+        (
+            SyntaxProperty::DecorationItem
+            | SyntaxProperty::BindingTarget
+            | SyntaxProperty::BindingDeclaration,
+            SyntaxItemKey::Text(text),
+        ) => return Ok(text.to_string()),
+        (_, _) => return Err(WalkError::Library),
+    };
+    Ok(name.0.to_owned())
+}
+
+/// Borrow `source[start..end]` safely.
+fn slice_bytes(source: &[u8], start: u32, end: u32) -> Result<&[u8], EvalReject> {
+    let lo = usize::try_from(start).map_err(|_err| EvalReject::Undefined)?;
+    let hi = usize::try_from(end).map_err(|_err| EvalReject::Undefined)?;
+    source.get(lo..hi).ok_or(EvalReject::Undefined)
+}
+
+/// Populate `line_starts` once on demand.
+fn ensure_line_starts<'a>(source: &[u8], starts: &'a mut Vec<usize>) -> &'a [usize] {
+    if starts.is_empty() {
+        starts.push(0);
+        for (idx, &byte) in source.iter().enumerate() {
+            if byte == b'\n' {
+                starts.push(idx + 1);
+            }
+        }
+    }
+    starts
+}
+
+/// Apply pack-defined comment directives (`disable`, `enable`, `disable-line`, `disable-next-line`).
+fn apply_comment_directives(
+    program: &DirectProgram,
+    source: &[u8],
+    starts: &[usize],
+    comments: &[RawComment],
+    governed: &mut [(DirectHit, usize)],
+    published: &mut Vec<DirectHit>,
+) -> Result<(), WalkError> {
+    let CommentDirectiveGrammar::Active { directive, entry } = &program.comment_grammar else {
+        for &(hit, _) in governed.iter() {
+            published.push(hit);
+        }
+        return Ok(());
+    };
+
+    let mut marks: FxHashMap<Box<[u8]>, DirectiveMarks> = FxHashMap::default();
+    let mut open: BTreeMap<Box<[u8]>, u32> = BTreeMap::new();
+    let mut line = 0_usize;
+
+    for comment in comments {
+        let start_u32 = u32::from(comment.span.start);
+        let start_usize = usize::try_from(start_u32).map_err(|_err| WalkError::Library)?;
+        while starts
+            .get(line + 1)
+            .is_some_and(|&next| next <= start_usize)
+        {
+            line += 1;
+        }
+        let body_lo =
+            usize::try_from(u32::from(comment.body.start)).map_err(|_err| WalkError::Library)?;
+        let body_hi =
+            usize::try_from(u32::from(comment.body.end)).map_err(|_err| WalkError::Library)?;
+        let Some(body) = source.get(body_lo..body_hi) else {
+            continue;
+        };
+        let Some(captures) = directive.captures(body) else {
+            continue;
+        };
+        let Some(action) = captures.name("action").map(|matched| matched.as_bytes()) else {
+            continue;
+        };
+        let mut names: Vec<Box<[u8]>> = Vec::new();
+        if let Some(list) = captures.name("list") {
+            for item in entry.captures_iter(list.as_bytes()) {
+                if let Some(word) = item.get(1) {
+                    names.push(word.as_bytes().into());
+                }
+            }
+        }
+        if names.is_empty() {
+            names.push(Box::new([]));
+        }
+        let end_u32 = u32::from(comment.span.end);
+        for name in names {
+            if action == b"disable-line" {
+                let _ins = marks.entry(name).or_default().lines.insert(line);
+            } else if action == b"disable-next-line" {
+                let _ins = marks.entry(name).or_default().lines.insert(line + 1);
+            } else if action == b"disable" {
+                let _prev = open.entry(name).or_insert(end_u32);
+            } else if action == b"enable" {
+                if let Some(begin) = open.remove(&name) {
+                    marks.entry(name).or_default().ranges.push(begin..start_u32);
+                }
+            } else {
+                // Unknown directive action is ignored.
+            }
+        }
+    }
+    let eof = u32::try_from(source.len()).unwrap_or(u32::MAX);
+    for (name, begin) in open {
+        marks.entry(name).or_default().ranges.push(begin..eof);
+    }
+
+    governed.sort_unstable_by_key(|(hit, _)| (hit.start, hit.end));
+    let mut hit_line = 0_usize;
+    for &(candidate, clause_idx) in governed.iter() {
+        let pos = usize::try_from(candidate.start).map_err(|_err| WalkError::Library)?;
+        while starts.get(hit_line + 1).is_some_and(|&next| next <= pos) {
+            hit_line += 1;
+        }
+        let CompiledPolicy::Comments(rule_name) = &program
+            .clauses
+            .get(clause_idx)
+            .ok_or(WalkError::Library)?
+            .policy
+        else {
+            published.push(candidate);
+            continue;
+        };
+        let suppressed = [&[][..], rule_name.as_bytes()].into_iter().any(|key| {
+            marks.get(key).is_some_and(|entry_marks| {
+                entry_marks.lines.contains(&hit_line)
+                    || entry_marks
+                        .ranges
+                        .iter()
+                        .any(|range| candidate.start < range.end && candidate.end > range.start)
+            })
+        });
+        if !suppressed {
+            published.push(candidate);
+        }
+    }
+    Ok(())
+}

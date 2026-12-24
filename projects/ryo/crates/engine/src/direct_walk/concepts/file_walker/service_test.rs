@@ -8,7 +8,9 @@ use crate::direct_walk::concepts::walk_visitor::interface::{
 use crate::direct_walk::schema::{AncestorFrame, FileSelection, PreorderId, WalkAction};
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    FileFlow, RawComment, ScopedAnnotation, SyntaxValue,
+};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag, SyntaxToken};
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -52,6 +54,9 @@ impl SyntaxTreeServicePort for MiniTree {
         Err(WalkError::Library)
     }
     fn comments(&self) -> &[RawComment] {
+        &[]
+    }
+    fn annotations(&self) -> &[ScopedAnnotation] {
         &[]
     }
     fn flow_graph(&self) -> Result<&FileFlow, WalkError> {

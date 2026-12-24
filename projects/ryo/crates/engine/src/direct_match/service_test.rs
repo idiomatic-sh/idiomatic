@@ -1,0 +1,725 @@
+//! End-to-end tests for stateless direct-pull matching (`direct_match`).
+
+use super::factory;
+use super::interface::{DirectCompileServicePort as _, DirectExecuteServicePort as _};
+use super::schema::DirectHit;
+use crate::direct_walk::schema::WalkAction;
+use crate::shared_flow::concepts::flow_reachability;
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    Disposition, FileFlow, RawComment, ScopedAnnotation, SuppressionRequest, SyntaxValue,
+};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort as _,
+};
+use ryo_language::{
+    ByteSpan, FieldCode, GrammarClosure, KindBits, NameText, Offset, SuppressionKind,
+    SyntaxAcceptance, SyntaxProperty, TokenDemand,
+};
+use ryo_plan::pattern_plan::types::{
+    CaptureMode, Comparison, EdgePath, EmissionPolicy, MatchClause, MatchCondition, MatchElement,
+    MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, PolicyRequest, PolicyScope,
+    Seal, Series, StructuralEdge, StructuralMatch, StructuralTest, Wrapper,
+};
+use ryo_ryoql::query_tokens::types::WordText;
+use ryo_table::table::types::Count;
+use std::cell::Cell;
+
+/// Quiet no-op recorder for unit tests.
+#[derive(Clone, Copy, Default)]
+struct QuietKit;
+
+impl Instruments for QuietKit {
+    type Start = ();
+    fn enter(&self, _point: PointName) -> Self::Start {}
+    fn leave(&self, (): Self::Start, _counts: &[MeasurementCount]) {}
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+/// Test policy counting lazy `prepare` calls and suppressing spans inside matching annotations.
+#[derive(Default)]
+struct RecordingPolicy {
+    prepare_calls: Cell<usize>,
+}
+
+impl PolicyServicePort for RecordingPolicy {
+    type Facts = Vec<ByteSpan>;
+
+    fn prepare(
+        &self,
+        source: ByteSlice<'_>,
+        annotations: &[ScopedAnnotation],
+        facts: &mut Self::Facts,
+    ) {
+        self.prepare_calls.set(self.prepare_calls.get() + 1);
+        let bytes = <&[u8]>::from(source);
+        for annotation in annotations {
+            let start = usize::try_from(u32::from(annotation.span.start)).unwrap_or(0);
+            let end = usize::try_from(u32::from(annotation.span.end)).unwrap_or(0);
+            if bytes.get(start..end) == Some(b"#[allow(r)]") {
+                facts.push(annotation.owner);
+            }
+        }
+    }
+
+    fn decide(&self, facts: &Self::Facts, request: SuppressionRequest<'_>) -> Disposition {
+        if facts
+            .iter()
+            .any(|owner| owner.start <= request.span.start && owner.end >= request.span.end)
+        {
+            Disposition::Suppress
+        } else {
+            Disposition::Publish
+        }
+    }
+}
+
+/// Synthetic AST node stored in a tiny flat fixture tree.
+#[derive(Clone)]
+struct FixtureNode {
+    facts: NodeFacts,
+    children: Vec<usize>,
+    fact_name: Option<String>,
+    fact_number: Option<i64>,
+}
+
+/// Synthetic `SyntaxTreeProviderServicePort` tracking parse calls and lazy fact/comment queries.
+struct FixtureProvider {
+    nodes: Vec<FixtureNode>,
+    tokens: Vec<SyntaxToken>,
+    comments: Vec<RawComment>,
+    annotations: Vec<ScopedAnnotation>,
+    acceptance: SyntaxAcceptance,
+    parses: Cell<usize>,
+    fact_calls: Cell<usize>,
+    comment_calls: Cell<usize>,
+    annotation_calls: Cell<usize>,
+}
+
+struct FixtureTree<'a>(&'a FixtureProvider);
+
+impl SyntaxTreeServicePort for FixtureTree<'_> {
+    type Node = usize;
+
+    fn root(&self) -> Self::Node {
+        0
+    }
+
+    fn node(&self, node: Self::Node) -> NodeFacts {
+        self.0.nodes[node].facts
+    }
+
+    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
+        out.extend_from_slice(&self.0.nodes[node].children);
+    }
+
+    fn tokens(&self, node: Self::Node, out: &mut Vec<SyntaxToken>) {
+        let span = self.0.nodes[node].facts.span;
+        for &tok in &self.0.tokens {
+            if tok.span.start >= span.start && tok.span.end <= span.end {
+                out.push(tok);
+            }
+        }
+    }
+
+    fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+        self.0.fact_calls.set(self.0.fact_calls.get() + 1);
+        if property == SyntaxProperty::StaticName {
+            return Ok(self.0.nodes[node]
+                .fact_name
+                .as_ref()
+                .map_or(SyntaxValue::Absent, |name| SyntaxValue::Text(name.clone())));
+        }
+        if property == SyntaxProperty::NumericValue {
+            return Ok(self.0.nodes[node]
+                .fact_number
+                .map_or(SyntaxValue::Absent, |val| SyntaxValue::Number(val.into())));
+        }
+        Err(WalkError::Unsupported)
+    }
+
+    fn comments(&self) -> &[RawComment] {
+        self.0.comment_calls.set(self.0.comment_calls.get() + 1);
+        &self.0.comments
+    }
+
+    fn annotations(&self) -> &[ScopedAnnotation] {
+        self.0
+            .annotation_calls
+            .set(self.0.annotation_calls.get() + 1);
+        &self.0.annotations
+    }
+
+    fn flow_graph(&self) -> Result<&FileFlow, WalkError> {
+        Err(WalkError::Unsupported)
+    }
+}
+
+struct FixtureSession<'a, C>(&'a FixtureProvider, &'a mut C);
+
+impl<'a, C> From<(&'a FixtureProvider, &'a mut C, &'a mut ())> for FixtureSession<'a, C> {
+    fn from((provider, consumer, ()): (&'a FixtureProvider, &'a mut C, &'a mut ())) -> Self {
+        Self(provider, consumer)
+    }
+}
+
+impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for FixtureSession<'_, C> {
+    fn open_tree(
+        &mut self,
+        _file: NameText<'_>,
+        _source: ByteSlice<'_>,
+        _demand: TokenDemand,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        self.0.parses.set(self.0.parses.get() + 1);
+        let tree = FixtureTree(self.0);
+        C::Walk::from((&mut *self.1, &tree)).run()?;
+        Ok(self.0.acceptance)
+    }
+}
+
+impl SyntaxTreeProviderServicePort for FixtureProvider {
+    type Storage = ();
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = FixtureSession<'a, C>
+    where
+        Self: 'a;
+
+    fn storage(&self) -> Self::Storage {}
+}
+
+fn span(start: u32, end: u32) -> ByteSpan {
+    ByteSpan {
+        start: Offset::from(start),
+        end: Offset::from(end),
+    }
+}
+
+/// Build a small sample tree for `// disable-next-line r\neval((x));\n`.
+///
+/// Nodes:
+/// 0: Root(kind=1, 0..33) -> [1 (Call, 23..32)].
+/// 1: Call(kind=2, 23..32) -> [2 (Ident "eval", field=1, 23..27), 3 (Paren, field=2, 28..31)].
+/// 2: Ident(kind=3, field=1, 23..27).
+/// 3: Paren(kind=4, field=2, 28..31) -> [4 (Ident "x", field=3, 29..30)].
+/// 4: Ident(kind=3, field=3, 29..30).
+fn sample_provider(acceptance: SyntaxAcceptance) -> FixtureProvider {
+    FixtureProvider {
+        nodes: vec![
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(1),
+                    field: FieldCode(0),
+                    tag: OperatorTag::Absent,
+                    span: span(0, 33),
+                },
+                children: vec![1],
+                fact_name: None,
+                fact_number: None,
+            },
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(2),
+                    field: FieldCode(0),
+                    tag: OperatorTag::Kind(KindBits(9)),
+                    span: span(23, 32),
+                },
+                children: vec![2, 3],
+                fact_name: None,
+                fact_number: None,
+            },
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(3),
+                    field: FieldCode(1),
+                    tag: OperatorTag::Absent,
+                    span: span(23, 27),
+                },
+                children: vec![],
+                fact_name: Some("eval".to_owned()),
+                fact_number: None,
+            },
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(4),
+                    field: FieldCode(2),
+                    tag: OperatorTag::Absent,
+                    span: span(28, 31),
+                },
+                children: vec![4],
+                fact_name: None,
+                fact_number: None,
+            },
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(3),
+                    field: FieldCode(3),
+                    tag: OperatorTag::Absent,
+                    span: span(29, 30),
+                },
+                children: vec![],
+                fact_name: Some("x".to_owned()),
+                fact_number: None,
+            },
+        ],
+        tokens: vec![SyntaxToken {
+            kind: KindBits(5),
+            span: span(0, 22),
+            significance: TokenSignificance::Trivia,
+        }],
+        comments: vec![RawComment {
+            span: span(0, 22),
+            body: span(2, 22),
+        }],
+        annotations: Vec::new(),
+        acceptance,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+        annotation_calls: Cell::new(0),
+    }
+}
+
+fn eval_call_plan(file_regex: &str, suppression: EmissionPolicy) -> MatchPlan {
+    let callee = StructuralMatch {
+        element: MatchElement::Node,
+        kinds: vec![KindBits(3)],
+        tests: vec![StructuralTest::Source(WordText::from("eval".to_owned()))],
+        edges: vec![],
+        capture: CaptureMode::Operand(Count(1)),
+    };
+    let unwrapped_arg = StructuralMatch {
+        element: MatchElement::Node,
+        kinds: vec![KindBits(3)],
+        tests: vec![],
+        edges: vec![],
+        capture: CaptureMode::Operand(Count(2)),
+    };
+    let root = StructuralMatch {
+        element: MatchElement::Node,
+        kinds: vec![KindBits(2)],
+        tests: vec![StructuralTest::Tag(vec![KindBits(9)])],
+        edges: vec![
+            StructuralEdge {
+                navigation: Navigation::Field(FieldCode(1)),
+                through: EdgePath::Direct,
+                seal: Seal::Exists,
+                target: callee,
+            },
+            StructuralEdge {
+                navigation: Navigation::Field(FieldCode(2)),
+                through: EdgePath::Through(Wrapper {
+                    kind: KindBits(4),
+                    field: FieldCode(3),
+                }),
+                seal: Seal::Exists,
+                target: unwrapped_arg,
+            },
+        ],
+        capture: CaptureMode::Project,
+    };
+    MatchPlan {
+        first: MatchClause {
+            root,
+            extent: MatchExtent::Single,
+            conditions: vec![
+                MatchCondition {
+                    left: MatchValue::Read(Count(0), MatchProperty::File),
+                    comparison: Comparison::Matches,
+                    right: MatchValue::Bytes(WordText::from(file_regex.to_owned())),
+                },
+                MatchCondition {
+                    left: MatchValue::Read(
+                        Count(2),
+                        MatchProperty::Fact(SyntaxProperty::StaticName),
+                    ),
+                    comparison: Comparison::Equal,
+                    right: MatchValue::Bytes(WordText::from("x".to_owned())),
+                },
+            ],
+            suppression,
+        },
+        alternatives: vec![],
+    }
+}
+
+#[test]
+fn directory_and_file_gating_and_literal_screen_skip_parsing_completely() {
+    let compiler = factory::compiler(QuietKit);
+    let plan = eval_call_plan("^src/app/", EmissionPolicy::Unconditional);
+    let program = compiler.compile(&[], &[plan]).expect("compile");
+
+    let provider = sample_provider(SyntaxAcceptance::Accepted);
+    let policy = RecordingPolicy::default();
+    let mut exec = factory::executor(
+        &provider,
+        &policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+
+    assert_eq!(
+        exec.enter_directory(&program, NameText::from("tests/unit")),
+        Ok(WalkAction::SkipSubtree)
+    );
+    assert_eq!(
+        exec.enter_directory(&program, NameText::from("src/apple")),
+        Ok(WalkAction::SkipSubtree)
+    );
+    assert_eq!(
+        exec.enter_directory(&program, NameText::from("src/app/sub")),
+        Ok(WalkAction::Descend)
+    );
+
+    let source = b"// disable-next-line r\neval((x));\n";
+    let wrong_path = exec
+        .execute(
+            &program,
+            NameText::from("other/foo.ts"),
+            ByteSlice::from(source.as_slice()),
+        )
+        .expect("execute");
+    assert_eq!(wrong_path, Vec::new());
+    assert_eq!(provider.parses.get(), 0);
+
+    let missing_literal = exec
+        .execute(
+            &program,
+            NameText::from("src/app/foo.ts"),
+            ByteSlice::from(b"foo(x);\n".as_slice()),
+        )
+        .expect("execute");
+    assert_eq!(missing_literal, Vec::new());
+    assert_eq!(provider.parses.get(), 0);
+
+    let matched = exec
+        .execute(
+            &program,
+            NameText::from("src/app/foo.ts"),
+            ByteSlice::from(source.as_slice()),
+        )
+        .expect("execute");
+    assert_eq!(provider.parses.get(), 1);
+    assert_eq!(provider.fact_calls.get(), 1);
+    assert_eq!(provider.comment_calls.get(), 0);
+    assert_eq!(provider.annotation_calls.get(), 0);
+    assert_eq!(policy.prepare_calls.get(), 0);
+    assert_eq!(
+        matched,
+        vec![DirectHit {
+            rule: 0,
+            id: 1,
+            start: 23,
+            end: 32,
+        }]
+    );
+}
+
+#[test]
+fn comment_directive_and_policy_suppression_and_rejected_files() {
+    let compiler = factory::compiler(QuietKit);
+    let plan = eval_call_plan(
+        "^src/",
+        EmissionPolicy::Comments {
+            rule: WordText::from("r".to_owned()),
+            directive: WordText::from(
+                r"^\s*(?P<action>disable-next-line)\s+(?P<list>.+)$".to_owned(),
+            ),
+            entry: WordText::from("([a-zA-Z0-9_-]+)".to_owned()),
+        },
+    );
+    let program = compiler.compile(&[], &[plan]).expect("compile");
+    let source = b"// disable-next-line r\neval((x));\n";
+
+    let provider = sample_provider(SyntaxAcceptance::Accepted);
+    let policy = RecordingPolicy::default();
+    let mut exec = factory::executor(
+        &provider,
+        &policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+    let comment_hits = exec
+        .execute(
+            &program,
+            NameText::from("src/a.ts"),
+            ByteSlice::from(source.as_slice()),
+        )
+        .expect("execute");
+    assert_eq!(comment_hits, Vec::new());
+    assert_eq!(provider.comment_calls.get(), 1);
+
+    let mut annotated_provider = sample_provider(SyntaxAcceptance::Accepted);
+    annotated_provider.annotations.push(ScopedAnnotation {
+        span: span(0, 11),
+        owner: span(0, 33),
+    });
+    let attr_source = b"#[allow(r)]            eval((x));\n";
+    let suppress_plan = eval_call_plan(
+        "^src/",
+        EmissionPolicy::Suppress(PolicyRequest {
+            kind: SuppressionKind::Attributes,
+            argument: WordText::from("r".to_owned()),
+            owner: PolicyScope::Finding,
+        }),
+    );
+    let suppress_prog = compiler.compile(&[], &[suppress_plan]).expect("compile");
+    let suppress_policy = RecordingPolicy::default();
+    let mut exec_sup = factory::executor(
+        &annotated_provider,
+        &suppress_policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+    let sup_hits = exec_sup
+        .execute(
+            &suppress_prog,
+            NameText::from("src/a.rs"),
+            ByteSlice::from(attr_source.as_slice()),
+        )
+        .expect("execute");
+    assert_eq!(sup_hits, Vec::new());
+    assert_eq!(annotated_provider.annotation_calls.get(), 1);
+    assert_eq!(suppress_policy.prepare_calls.get(), 1);
+
+    let rejected = sample_provider(SyntaxAcceptance::Rejected);
+    let mut exec_rej = factory::executor(
+        &rejected,
+        &policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+    let plan_unc = eval_call_plan("^src/", EmissionPolicy::Unconditional);
+    let prog_unc = compiler.compile(&[], &[plan_unc]).expect("compile");
+    let rej_result = exec_rej.execute(
+        &prog_unc,
+        NameText::from("src/a.ts"),
+        ByteSlice::from(source.as_slice()),
+    );
+    assert_eq!(rej_result, Err(WalkError::Rejected));
+}
+
+fn axes_provider() -> FixtureProvider {
+    let mk = |kind, field, start, end, children, fact_number| FixtureNode {
+        facts: NodeFacts {
+            kind: KindBits(kind),
+            field: FieldCode(field),
+            tag: OperatorTag::Absent,
+            span: span(start, end),
+        },
+        children,
+        fact_name: None,
+        fact_number,
+    };
+    FixtureProvider {
+        nodes: vec![
+            mk(1, 0, 0, 10, vec![1, 2, 3], None),
+            mk(2, 1, 0, 1, vec![], Some(10)),
+            mk(2, 1, 4, 5, vec![4, 6], Some(25)),
+            mk(2, 1, 8, 9, vec![], Some(5)),
+            mk(7, 0, 4, 5, vec![5], None),
+            mk(8, 0, 4, 5, vec![], None),
+            mk(8, 0, 4, 5, vec![], None),
+        ],
+        tokens: Vec::new(),
+        comments: Vec::new(),
+        annotations: Vec::new(),
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+        annotation_calls: Cell::new(0),
+    }
+}
+
+fn item_shape(capture: CaptureMode) -> StructuralMatch {
+    StructuralMatch {
+        element: MatchElement::Node,
+        kinds: vec![KindBits(2)],
+        tests: vec![],
+        edges: vec![],
+        capture,
+    }
+}
+
+#[test]
+fn axes_seals_and_extents() {
+    let provider = axes_provider();
+    let plan_axes = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![],
+                edges: vec![
+                    StructuralEdge {
+                        navigation: Navigation::Prev,
+                        through: EdgePath::Direct,
+                        seal: Seal::Exists,
+                        target: item_shape(CaptureMode::Operand(Count(1))),
+                    },
+                    StructuralEdge {
+                        navigation: Navigation::Next,
+                        through: EdgePath::Direct,
+                        seal: Seal::Exists,
+                        target: item_shape(CaptureMode::Local),
+                    },
+                    StructuralEdge {
+                        navigation: Navigation::Parent,
+                        through: EdgePath::Direct,
+                        seal: Seal::Exists,
+                        target: StructuralMatch {
+                            element: MatchElement::Node,
+                            kinds: vec![KindBits(1)],
+                            tests: vec![],
+                            edges: vec![],
+                            capture: CaptureMode::Local,
+                        },
+                    },
+                    StructuralEdge {
+                        navigation: Navigation::Descendant,
+                        through: EdgePath::Outside(vec![KindBits(7)]),
+                        seal: Seal::Count(Count(1)),
+                        target: StructuralMatch {
+                            element: MatchElement::Node,
+                            kinds: vec![KindBits(8)],
+                            tests: vec![],
+                            edges: vec![],
+                            capture: CaptureMode::Local,
+                        },
+                    },
+                ],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Span(Count(1)),
+            conditions: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+
+    let compiler = factory::compiler(QuietKit);
+    let program = compiler.compile(&[], &[plan_axes]).expect("compile");
+    let policy = RecordingPolicy::default();
+    let mut exec = factory::executor(
+        &provider,
+        &policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+    let hits = exec
+        .execute(
+            &program,
+            NameText::from("src/m.rs"),
+            ByteSlice::from(b"a + b + c\n".as_slice()),
+        )
+        .expect("execute");
+    assert_eq!(
+        hits,
+        vec![DirectHit {
+            rule: 0,
+            id: 2,
+            start: 0,
+            end: 5,
+        }]
+    );
+}
+
+#[test]
+fn windows_and_dedup() {
+    let provider = axes_provider();
+    let plan_window = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::Child,
+                    through: EdgePath::Direct,
+                    seal: Seal::MoreThan(Count(2)),
+                    target: item_shape(CaptureMode::Operand(Count(1))),
+                }],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![MatchCondition {
+                left: MatchValue::Maximum(Series::Column(Count(1), SyntaxProperty::NumericValue)),
+                comparison: Comparison::Equal,
+                right: MatchValue::Number(25_i64.into()),
+            }],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+
+    let compiler = factory::compiler(QuietKit);
+    let program = compiler.compile(&[], &[plan_window]).expect("compile");
+    let policy = RecordingPolicy::default();
+    let mut exec = factory::executor(
+        &provider,
+        &policy,
+        flow_reachability::factory::new(QuietKit),
+        QuietKit,
+    );
+    let hits = exec
+        .execute(
+            &program,
+            NameText::from("src/m.rs"),
+            ByteSlice::from(b"a + b + c\n".as_slice()),
+        )
+        .expect("execute");
+    assert_eq!(
+        hits,
+        vec![DirectHit {
+            rule: 0,
+            id: 0,
+            start: 0,
+            end: 10,
+        }]
+    );
+}
+
+#[test]
+fn grammar_closure_prunes_unreachable_subtrees() {
+    let compiler = factory::compiler(QuietKit);
+    // Kind 1 (Root) cannot reach Kind 99 -> descend[1] == SkipSubtree.
+    let grammar = vec![
+        GrammarClosure {
+            root: 0,
+            children: vec![],
+            descendants: vec![],
+        },
+        GrammarClosure {
+            root: 1,
+            children: vec![2],
+            descendants: vec![2, 3],
+        },
+    ];
+    let plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(99)],
+                tests: vec![],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let program = compiler.compile(&grammar, &[plan]).expect("compile");
+    assert_eq!(program.descend[1], WalkAction::SkipSubtree);
+}

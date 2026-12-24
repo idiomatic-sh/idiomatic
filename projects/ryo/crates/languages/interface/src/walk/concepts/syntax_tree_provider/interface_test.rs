@@ -3,7 +3,9 @@
 use super::interface::{SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort};
 use crate::author::types::ByteSlice;
 use crate::connection::errors::WalkError;
-use crate::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
+use crate::walk::concepts::syntax_stream::schema::{
+    FileFlow, RawComment, ScopedAnnotation, SyntaxValue,
+};
 use crate::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use crate::walk::concepts::syntax_tree::schema::{
     NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
@@ -79,6 +81,10 @@ impl SyntaxTreeServicePort for SampleTree<'_> {
                 Vec::new()
             })
             .as_slice()
+    }
+
+    fn annotations(&self) -> &[ScopedAnnotation] {
+        &[]
     }
 
     fn flow_graph(&self) -> Result<&FileFlow, WalkError> {

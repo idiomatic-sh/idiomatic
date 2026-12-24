@@ -10,7 +10,9 @@ use ra_ap_parser::{LexedStr, StrStep, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxTreeBuilder, TextSize};
 use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    FileFlow, RawComment, ScopedAnnotation, SyntaxValue,
+};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, SyntaxToken};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
@@ -36,6 +38,8 @@ enum TreePoint {
     Tokens,
     /// Lazily materialize file comments on demand.
     Comments,
+    /// Lazily materialize scoped attribute annotations on demand.
+    Annotations,
     /// Lazily resolve a single node-local language fact.
     Fact,
 }
@@ -49,6 +53,7 @@ impl From<TreePoint> for PointName {
             TreePoint::BuildGreen => concat!(module_path!(), ".build_green").into(),
             TreePoint::Tokens => concat!(module_path!(), ".tokens").into(),
             TreePoint::Comments => concat!(module_path!(), ".comments").into(),
+            TreePoint::Annotations => concat!(module_path!(), ".annotations").into(),
             TreePoint::Fact => concat!(module_path!(), ".fact").into(),
         }
     }
@@ -117,6 +122,8 @@ pub(super) struct RaSyntaxTree<'ast, I, F> {
     instruments: &'ast I,
     /// Lazily materialized file comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
+    /// Lazily materialized scoped attribute annotations in grammar order.
+    annotations: OnceCell<Box<[ScopedAnnotation]>>,
 }
 
 impl<'ast, I, F> RaSyntaxTree<'ast, I, F>
@@ -197,6 +204,14 @@ where
         })
     }
 
+    fn annotations(&self) -> &[ScopedAnnotation] {
+        self.annotations.get_or_init(|| {
+            self.instruments.measure(TreePoint::Annotations.into(), || {
+                schemas::collect_annotations(self.root, self.bom)
+            })
+        })
+    }
+
     fn flow_graph(&self) -> Result<&FileFlow, WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -263,6 +278,7 @@ where
             fields: &self.adapter.fields,
             instruments: kit,
             comments: OnceCell::new(),
+            annotations: OnceCell::new(),
         };
         C::Walk::from((&mut *self.consumer, &tree)).run()?;
         Ok(if recovered {

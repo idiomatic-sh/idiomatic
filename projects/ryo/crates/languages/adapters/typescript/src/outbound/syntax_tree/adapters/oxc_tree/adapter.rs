@@ -20,7 +20,9 @@ use oxc_span::GetSpan as _;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    FileFlow, RawComment, ScopedAnnotation, SyntaxValue,
+};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, SyntaxToken};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
@@ -355,6 +357,10 @@ where
                 })
             })
             .as_slice()
+    }
+
+    fn annotations(&self) -> &[ScopedAnnotation] {
+        &[]
     }
 
     fn flow_graph(&self) -> Result<&FileFlow, WalkError> {

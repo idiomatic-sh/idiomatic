@@ -26,7 +26,8 @@ use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::author::types::ValidatedSource;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    ExpressionKey, FloatPrecision, LiteralKey, RawComment, SyntaxItem, SyntaxItemKey, SyntaxValue,
+    ExpressionKey, FloatPrecision, LiteralKey, RawComment, ScopedAnnotation, SyntaxItem,
+    SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     OperatorTag, SyntaxToken, TokenSignificance,
@@ -597,7 +598,11 @@ pub(super) fn collect_comments(root: &GreenData, bom: u32) -> Box<[RawComment]> 
                 cursor = cursor.saturating_add(len);
                 if raw_tok == SyntaxKind::COMMENT {
                     let finish = if text.as_bytes().get(1) == Some(&b'*') {
-                        cursor.saturating_sub(2)
+                        if text.ends_with("*/") {
+                            cursor.saturating_sub(2)
+                        } else {
+                            cursor
+                        }
                     } else {
                         cursor.saturating_sub(u32::from(text.ends_with('\r')))
                     };
@@ -616,6 +621,51 @@ pub(super) fn collect_comments(root: &GreenData, bom: u32) -> Box<[RawComment]> 
         }
     }
     comments.into_boxed_slice()
+}
+
+/// Collect scoped Rust attribute annotations (`#[...]` / `#![...]`) lazily in grammar order.
+pub(super) fn collect_annotations(root: &GreenData, bom: u32) -> Box<[ScopedAnnotation]> {
+    let mut annotations = Vec::new();
+    let root_end = bom.saturating_add(u32::from(root.text_len()));
+    let mut stack = vec![(
+        root,
+        bom,
+        ByteSpan {
+            start: Offset::from(0),
+            end: Offset::from(root_end),
+        },
+    )];
+    while let Some((green, mut cursor, owner_span)) = stack.pop() {
+        let mut children = Vec::new();
+        for child in green.children() {
+            match child {
+                NodeOrToken::Node(node) => {
+                    let start = cursor;
+                    let end = start.saturating_add(u32::from(node.text_len()));
+                    cursor = end;
+                    let span = ByteSpan {
+                        start: Offset::from(start),
+                        end: Offset::from(end),
+                    };
+                    if raw_kind(node.kind().0) == SyntaxKind::ATTR {
+                        annotations.push(ScopedAnnotation {
+                            span,
+                            owner: owner_span,
+                        });
+                    }
+                    children.push((node, start, span));
+                }
+                NodeOrToken::Token(tok) => {
+                    let len = u32::try_from(tok.text().len()).unwrap_or(u32::MAX);
+                    cursor = cursor.saturating_add(len);
+                }
+            }
+        }
+        for entry in children.into_iter().rev() {
+            stack.push(entry);
+        }
+    }
+    annotations.into_boxed_slice()
 }
 
 /// Resolve one requested Rust language fact directly from a borrowed `GreenData` node.

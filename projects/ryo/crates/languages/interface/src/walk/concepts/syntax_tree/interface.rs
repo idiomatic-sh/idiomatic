@@ -3,7 +3,9 @@
 use super::schema::{NodeFacts, SyntaxToken};
 use crate::SyntaxProperty;
 use crate::connection::errors::WalkError;
-use crate::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
+use crate::walk::concepts::syntax_stream::schema::{
+    FileFlow, RawComment, ScopedAnnotation, SyntaxValue,
+};
 
 /// Read-only view of a native syntax tree.
 ///
@@ -33,6 +35,9 @@ pub trait SyntaxTreeServicePort {
 
     /// Raw source comments in byte order, materialized lazily.
     fn comments(&self) -> &[RawComment];
+
+    /// Scoped suppression annotations in grammar order, materialized lazily.
+    fn annotations(&self) -> &[ScopedAnnotation];
 
     /// Control-flow graph for this file, materialized lazily.
     ///
