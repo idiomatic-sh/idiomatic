@@ -10,9 +10,9 @@ use super::schema::{
 };
 use crate::direct_walk;
 use crate::direct_walk::concepts::walk_visitor::interface::{
-    NodeVisitorServicePort, WalkVisitorServicePort,
+    NodeVisitorServicePort, VisitStep, WalkVisitorServicePort,
 };
-use crate::direct_walk::schema::{AncestorFrame, FileSelection, PreorderId, WalkAction};
+use crate::direct_walk::schema::{AncestorFrame, FileSelection, WalkAction};
 use instrumentation::{Instruments, PointName};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -186,6 +186,16 @@ where
         } else {
             TokenDemand::NodesOnly
         };
+        let flow_demand = if program
+            .clauses
+            .iter()
+            .zip(&admitted)
+            .any(|(clause, &ok)| ok == Flag::Raised && clause.needs_cfg == Flag::Raised)
+        {
+            ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Active
+        } else {
+            ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Dormant
+        };
 
         let file_descend = compute_file_descend(program, &admitted);
         let has_admitted_token_roots = if program.has_token_roots == Flag::Raised
@@ -206,6 +216,7 @@ where
                 file_descend: &file_descend,
                 has_admitted_token_roots,
                 token_demand,
+                flow_demand,
                 file,
                 source: bytes,
                 policy: self.policy,
@@ -219,7 +230,7 @@ where
             let mut walker =
                 direct_walk::concepts::file_walker::factory::new(visitor, self.instruments.clone());
             let mut session = P::Session::from((self.provider, &mut walker, &mut self.storage));
-            session.open_tree(file, source, token_demand)?
+            session.open_tree(file, source, token_demand, flow_demand)?
         };
         eval_status?;
         match acceptance {
@@ -363,6 +374,8 @@ struct DirectWalkVisitor<'a, Pol, M, E> {
     has_admitted_token_roots: Flag,
     /// Pre-computed token demand for this file.
     token_demand: TokenDemand,
+    /// Pre-computed control-flow demand for this file.
+    flow_demand: ryo_language::walk::concepts::syntax_tree::schema::FlowDemand,
     /// Logical file path.
     file: NameText<'a>,
     /// Original UTF-8 source bytes.
@@ -578,7 +591,7 @@ where
     }
 
     fn enter_file(&mut self, _file: NameText<'_>) -> Result<FileSelection, WalkError> {
-        Ok(FileSelection::Parse(self.token_demand))
+        Ok(FileSelection::Parse(self.token_demand, self.flow_demand))
     }
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -629,15 +642,11 @@ where
 {
     fn visit(
         &mut self,
-        node: T::Node,
-        facts: NodeFacts,
-        ancestors: &[AncestorFrame<T::Node>],
-        siblings: &[T::Node],
-        sibling_index: Count,
-        _preorder_id: PreorderId,
+        step: VisitStep<'_, T::Node>,
+        _children_out: &mut Vec<T::Node>,
     ) -> Result<WalkAction, WalkError> {
         let program = self.visitor.program;
-        let kind_idx = usize::from(u16::from(facts.kind));
+        let kind_idx = usize::from(u16::from(step.facts.kind));
         let kind_clauses = match self.active_kind_ranges.get(kind_idx) {
             Some(&(range_lo, range_hi)) => self
                 .active_node_clauses
@@ -651,46 +660,38 @@ where
 
         if has_node_work || check_tokens {
             self.extra_ancestors.clear();
-            let want_children = if has_node_work {
-                self.kind_needs_children
-                    .get(kind_idx)
-                    .copied()
-                    .unwrap_or(Flag::Lowered)
-            } else {
-                Flag::Lowered
+            let flag_at = |table: &[Flag]| {
+                if has_node_work {
+                    table.get(kind_idx).copied().unwrap_or(Flag::Lowered)
+                } else {
+                    Flag::Lowered
+                }
             };
             let (root_children_valid, root_child_kinds) = maybe_preload_children(
-                want_children,
+                flag_at(&self.kind_needs_children),
                 self.tree,
-                node,
+                step.node,
                 &mut self.root_children,
                 &mut self.root_child_facts,
             );
             let node_bytes = if has_node_work {
-                slice_span_bytes(self.visitor.source, facts.span)?
+                slice_span_bytes(self.visitor.source, step.facts.span)?
             } else {
                 &[]
             };
             self.matcher_scratch.root_tokens_valid = Flag::Lowered;
-            self.matcher_scratch.cache_root_tokens = if has_node_work {
-                self.kind_caches_root_tokens
-                    .get(kind_idx)
-                    .copied()
-                    .unwrap_or(Flag::Lowered)
-            } else {
-                Flag::Lowered
-            };
+            self.matcher_scratch.cache_root_tokens = flag_at(&self.kind_caches_root_tokens);
             let mut ctx = NodeContext {
                 tree: self.tree,
                 source: self.visitor.source,
                 line_starts: &mut self.line_starts,
-                base_ancestors: ancestors,
+                base_ancestors: step.ancestors,
                 extra_ancestors: &mut self.extra_ancestors,
                 root_children: &self.root_children,
                 root_child_facts: &self.root_child_facts,
                 root_children_valid,
-                siblings,
-                sibling_index,
+                siblings: step.siblings,
+                sibling_index: step.sibling_index,
                 scratch: &mut self.matcher_scratch,
             };
             if has_node_work {
@@ -698,8 +699,8 @@ where
                     &NodeClauseVisit {
                         program,
                         matcher: self.visitor.matcher,
-                        node,
-                        facts,
+                        node: step.node,
+                        facts: step.facts,
                         kind_clauses,
                         any_clauses,
                         root_children_valid,
@@ -713,20 +714,23 @@ where
             }
             if check_tokens {
                 self.scratch_tokens.clear();
-                self.tree
-                    .tokens(node, self.token_root_selection, &mut self.scratch_tokens);
-                match_node_tokens(
-                    &TokenVisit {
-                        program,
-                        admitted: self.visitor.admitted,
-                        matcher: self.visitor.matcher,
-                        owner: AncestorFrame { node, facts },
-                        tokens: &self.scratch_tokens,
-                    },
-                    &mut ctx,
-                    &mut self.scratch_matched,
-                    &mut self.hits,
-                )?;
+                self.tree.tokens(
+                    step.node,
+                    self.token_root_selection,
+                    &mut self.scratch_tokens,
+                );
+                let owner = AncestorFrame {
+                    node: step.node,
+                    facts: step.facts,
+                };
+                let tok = TokenVisit {
+                    program,
+                    admitted: self.visitor.admitted,
+                    matcher: self.visitor.matcher,
+                    owner,
+                    tokens: &self.scratch_tokens,
+                };
+                match_node_tokens(&tok, &mut ctx, &mut self.scratch_matched, &mut self.hits)?;
             }
         }
 

@@ -30,7 +30,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     ExpressionKey, FloatPrecision, LiteralKey, RawComment, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    OperatorTag, SyntaxToken, TokenSignificance,
+    NodeOperator, OperatorTag, SyntaxToken, TokenSignificance,
 };
 use ryo_language::{ByteSpan, NameText, Offset, SyntaxProperty};
 use std::borrow::Cow;
@@ -513,6 +513,47 @@ pub(super) fn push_children<'ast>(
         }
         cursor = cursor.saturating_add(child_len);
     }
+}
+
+/// Extract the direct operator token metadata in O(1) directly from operator-bearing green nodes.
+pub(super) fn node_operator(
+    fields: &impl FieldsServicePort,
+    parent: RaNode<'_>,
+    bom: u32,
+) -> NodeOperator {
+    let parent_kind = kind_of(raw_kind(parent.green.kind().0));
+    if !matches!(
+        parent_kind,
+        Kind::Node(Node::BinExpr | Node::PrefixExpr | Node::RangeExpr | Node::RangePat)
+    ) {
+        return NodeOperator::Absent;
+    }
+    let mut cursor = match parent.position {
+        NodePosition::Root => bom,
+        NodePosition::Child => u32::from(parent.start),
+    };
+    for child in parent.green.children() {
+        let len = u32::from(child.text_len());
+        if let NodeOrToken::Token(tok) = child {
+            let raw_tok = raw_kind(tok.kind().0);
+            if !raw_tok.is_trivia() {
+                let tok_kind = kind_of(raw_tok);
+                let role = fields.token_role(parent_kind, tok_kind);
+                if role == Field::Op {
+                    return NodeOperator::Present {
+                        kind: syntax_types::kind_bits(tok_kind),
+                        field: fields.field_bits(role),
+                        span: ByteSpan {
+                            start: Offset::from(cursor),
+                            end: Offset::from(cursor.saturating_add(len)),
+                        },
+                    };
+                }
+            }
+        }
+        cursor = cursor.saturating_add(len);
+    }
+    NodeOperator::Absent
 }
 
 /// Append direct lexical tokens and trivia owned by `parent` (O(k), zero recursion).

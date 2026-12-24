@@ -2,15 +2,15 @@
 
 use crate::direct_walk_fixture::TraceEntry;
 use ryo_engine::direct_walk::concepts::walk_visitor::interface::{
-    NodeVisitorServicePort, WalkVisitorServicePort,
+    NodeVisitorServicePort, VisitStep, WalkVisitorServicePort,
 };
-use ryo_engine::direct_walk::schema::{AncestorFrame, FileSelection, PreorderId, WalkAction};
+use ryo_engine::direct_walk::schema::{FileSelection, WalkAction};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken,
+    AnnotationKind, FlowDemand, NodeFacts, NodeOperator, OperatorTag, SyntaxToken,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -19,7 +19,7 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
-    ByteSpan, Count, FieldCode, KindBits, NameText, SyntaxAcceptance, SyntaxProperty, TokenDemand,
+    ByteSpan, FieldCode, KindBits, NameText, SyntaxAcceptance, SyntaxProperty, TokenDemand,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -50,6 +50,10 @@ impl SyntaxTreeServicePort for CompactByteTree {
                 end: end.into(),
             },
         }
+    }
+
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
+        NodeOperator::Absent
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
@@ -134,6 +138,7 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for SwapSession<'_
         _file: NameText<'_>,
         _source: ByteSlice<'_>,
         _demand: TokenDemand,
+        _flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let tree = CompactByteTree(FileFlow::default());
         C::Walk::from((&mut *self.0, &tree)).run()?;
@@ -174,6 +179,7 @@ impl SyntaxTreeSessionServicePort for RejectingSession {
         _file: NameText<'_>,
         _source: ByteSlice<'_>,
         _demand: TokenDemand,
+        _flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         Err(WalkError::Rejected)
     }
@@ -205,7 +211,10 @@ impl WalkVisitorServicePort for CountingVisitor {
     }
 
     fn enter_file(&mut self, _file: NameText<'_>) -> Result<FileSelection, WalkError> {
-        Ok(FileSelection::Parse(TokenDemand::NodesOnly))
+        Ok(FileSelection::Parse(
+            TokenDemand::NodesOnly,
+            FlowDemand::Dormant,
+        ))
     }
 
     type Session<'a, T: SyntaxTreeServicePort + 'a>
@@ -217,13 +226,17 @@ impl WalkVisitorServicePort for CountingVisitor {
 impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for CountingSession<'_, T> {
     fn visit(
         &mut self,
-        _node: T::Node,
-        facts: NodeFacts,
-        ancestors: &[AncestorFrame<T::Node>],
-        siblings: &[T::Node],
-        sibling_index: Count,
-        preorder_id: PreorderId,
+        step: VisitStep<'_, T::Node>,
+        _children_out: &mut Vec<T::Node>,
     ) -> Result<WalkAction, WalkError> {
+        let VisitStep {
+            facts,
+            ancestors,
+            siblings,
+            sibling_index,
+            preorder_id,
+            ..
+        } = step;
         let ancestor_kinds = ancestors.iter().map(|frame| frame.facts.kind.0).collect();
         let sibling_kinds = siblings
             .iter()
@@ -276,7 +289,10 @@ impl WalkVisitorServicePort for RecoverableVisitor {
         if file.0 == self.fail_file {
             Err(WalkError::Rejected)
         } else {
-            Ok(FileSelection::Parse(TokenDemand::NodesOnly))
+            Ok(FileSelection::Parse(
+                TokenDemand::NodesOnly,
+                FlowDemand::Dormant,
+            ))
         }
     }
 
@@ -289,13 +305,12 @@ impl WalkVisitorServicePort for RecoverableVisitor {
 impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for RecoverableSession<'_, T> {
     fn visit(
         &mut self,
-        _node: T::Node,
-        facts: NodeFacts,
-        _ancestors: &[AncestorFrame<T::Node>],
-        _siblings: &[T::Node],
-        _sibling_index: Count,
-        preorder_id: PreorderId,
+        step: VisitStep<'_, T::Node>,
+        _children_out: &mut Vec<T::Node>,
     ) -> Result<WalkAction, WalkError> {
+        let VisitStep {
+            facts, preorder_id, ..
+        } = step;
         let _root = self.1.root();
         self.0
             .visited

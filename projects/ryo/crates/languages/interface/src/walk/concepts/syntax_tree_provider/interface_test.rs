@@ -6,7 +6,8 @@ use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use crate::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use crate::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+    AnnotationKind, FlowDemand, NodeFacts, NodeOperator, OperatorTag, SyntaxToken,
+    TokenSignificance,
 };
 use crate::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -39,6 +40,10 @@ impl SyntaxTreeServicePort for SampleTree<'_> {
 
     fn node(&self, node: Self::Node) -> NodeFacts {
         self.nodes[node]
+    }
+
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
+        NodeOperator::Absent
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
@@ -155,6 +160,7 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for SampleSession<
         _file: NameText<'_>,
         source: ByteSlice<'_>,
         demand: TokenDemand,
+        _flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let bytes = <&[u8]>::from(source);
         let end = u32::try_from(bytes.len()).map_err(|_error| WalkError::Library)?;
@@ -226,6 +232,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for RecordingWalk<'_, T> {
         self.0.visited.clear();
         let root = self.1.root();
         let root_facts = self.1.node(root);
+        let _operator = self.1.operator(root);
         self.0
             .visited
             .push((root_facts.kind, root_facts.field, root_facts.tag));
@@ -274,7 +281,8 @@ fn bound_provider_lends_lazy_read_only_tree_across_files() {
             session.open_tree(
                 "a.ts".into(),
                 b"alpha".as_slice().into(),
-                TokenDemand::NodesOnly
+                TokenDemand::NodesOnly,
+                FlowDemand::Dormant,
             ),
             Ok(SyntaxAcceptance::Accepted)
         );
@@ -296,7 +304,8 @@ fn bound_provider_lends_lazy_read_only_tree_across_files() {
             session.open_tree(
                 "b.ts".into(),
                 b"beta".as_slice().into(),
-                TokenDemand::NodesOnly
+                TokenDemand::NodesOnly,
+                FlowDemand::Active,
             ),
             Ok(SyntaxAcceptance::Accepted)
         );
@@ -304,7 +313,8 @@ fn bound_provider_lends_lazy_read_only_tree_across_files() {
             session.open_tree(
                 "c.ts".into(),
                 b"gamma".as_slice().into(),
-                TokenDemand::WithTokens
+                TokenDemand::WithTokens,
+                FlowDemand::Active,
             ),
             Ok(SyntaxAcceptance::Accepted)
         );

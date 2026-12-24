@@ -1,6 +1,6 @@
 //! Pure read-only language facts for one parsed file.
 
-use super::schema::{AnnotationKind, NodeFacts, SyntaxToken, TokenSelection};
+use super::schema::{AnnotationKind, NodeFacts, NodeOperator, SyntaxToken, TokenSelection};
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use crate::{Flag, KindBits, SyntaxProperty};
@@ -18,6 +18,9 @@ pub trait SyntaxTreeServicePort {
 
     /// Structural kind, incoming role, operator tag, and source span of `node`.
     fn node(&self, node: Self::Node) -> NodeFacts;
+
+    /// Direct operator token of `node` resolved lazily in O(1) without scanning child tokens.
+    fn operator(&self, node: Self::Node) -> NodeOperator;
 
     /// Append direct child productions of `node` in grammar order into `out`.
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>);

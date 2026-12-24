@@ -23,7 +23,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, KindMask, NodeFacts, SyntaxToken, TokenSelection,
+    AnnotationKind, FlowDemand, KindMask, NodeFacts, NodeOperator, SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -183,6 +183,7 @@ where
         file: NameText<'_>,
         source: ByteSlice<'_>,
         demand: TokenDemand,
+        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let arena = &mut self.storage.allocator;
         let result = (|| {
@@ -219,6 +220,7 @@ where
                 source: text,
                 source_len,
                 demand,
+                flow_demand: flow,
                 instruments: &self.adapter.instruments,
                 decoder: &self.adapter.decoder,
             });
@@ -262,6 +264,8 @@ pub(super) struct OxcTreeReader<'ast, 'a, I, D> {
     source_len: Offset,
     /// Caller's lexical token demand.
     demand: TokenDemand,
+    /// Caller's control-flow demand (determines whether the single lazy semantic build includes CFG).
+    flow_demand: FlowDemand,
     /// Disjoint recorder.
     instruments: &'a I,
     /// Numeric literal exactness decoder.
@@ -270,10 +274,8 @@ pub(super) struct OxcTreeReader<'ast, 'a, I, D> {
     comments: OnceCell<Vec<RawComment>>,
     /// Lazy bitset of lexical token kinds present in `parsed.tokens` + comments (`OnceCell`).
     token_kinds: OnceCell<KindMask>,
-    /// Lazy semantic model without CFG (`OnceCell`).
+    /// Single lazy semantic model (built at most once with CFG iff `flow_demand == Active`).
     semantic: OnceCell<LazySemantic<'ast>>,
-    /// Lazy semantic model with CFG (`OnceCell`).
-    cfg_semantic: OnceCell<LazySemantic<'ast>>,
     /// Lazy projected `FileFlow` (`OnceCell`).
     flow: OnceCell<Result<FileFlow, WalkError>>,
     /// Per-node parsed regular-expression cache keyed by `(AstType, Address)`.
@@ -292,12 +294,12 @@ impl<'ast, 'a, I, D> From<OxcTreeInput<'ast, 'a, I, D>> for OxcTreeReader<'ast, 
             source: input.source,
             source_len: input.source_len,
             demand: input.demand,
+            flow_demand: input.flow_demand,
             instruments: input.instruments,
             decoder: input.decoder,
             comments: OnceCell::new(),
             token_kinds: OnceCell::new(),
             semantic: OnceCell::new(),
-            cfg_semantic: OnceCell::new(),
             flow: OnceCell::new(),
             regex_cache: RefCell::new(HashMap::new()),
             pure_cache: RefCell::new(HashMap::new()),
@@ -324,6 +326,10 @@ where
             tag: schemas::operator_tag(node.kind),
             span: node.span,
         }
+    }
+
+    fn operator(&self, node: Self::Node) -> NodeOperator {
+        schemas::node_operator(node.kind, self.source)
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
@@ -440,8 +446,11 @@ where
     }
 
     fn flow_graph(&self) -> Result<&FileFlow, WalkError> {
+        if self.flow_demand == FlowDemand::Dormant {
+            return Err(WalkError::Library);
+        }
         let cached = self.flow.get_or_init(|| {
-            let sem = self.ensure_cfg_semantic();
+            let sem = self.ensure_semantic();
             self.instruments.measure(OxcTreePoint::Flow.into(), || {
                 flow::build_file_flow(&sem.semantic)
             })
@@ -455,33 +464,19 @@ where
     I: Instruments,
     D: DecodedServicePort,
 {
-    /// Build or borrow the lazy semantic tables (reuses `cfg_semantic` if already built).
+    /// Build or borrow the single lazy semantic model (with CFG iff `flow_demand == Active`).
     fn ensure_semantic(&self) -> &LazySemantic<'ast> {
-        if let Some(cfg) = self.cfg_semantic.get() {
-            return cfg;
-        }
         self.semantic.get_or_init(|| {
-            let analysis = self.instruments.measure(OxcTreePoint::Semantic.into(), || {
+            let with_cfg = self.flow_demand == FlowDemand::Active;
+            let point = if with_cfg {
+                OxcTreePoint::Cfg.into()
+            } else {
+                OxcTreePoint::Semantic.into()
+            };
+            let analysis = self.instruments.measure(point, || {
                 SemanticBuilder::new()
                     .with_build_nodes(true)
-                    .with_cfg(false)
-                    .build(&self.parsed.program)
-            });
-            LazySemantic {
-                semantic: analysis.semantic,
-                live: OnceCell::new(),
-                counts: RefCell::new(AccessCounts::default()),
-            }
-        })
-    }
-
-    /// Build or borrow the lazy semantic + CFG tables.
-    fn ensure_cfg_semantic(&self) -> &LazySemantic<'ast> {
-        self.cfg_semantic.get_or_init(|| {
-            let analysis = self.instruments.measure(OxcTreePoint::Cfg.into(), || {
-                SemanticBuilder::new()
-                    .with_build_nodes(true)
-                    .with_cfg(true)
+                    .with_cfg(with_cfg)
                     .build(&self.parsed.program)
             });
             LazySemantic {
@@ -700,13 +695,16 @@ where
         value
     }
 
-    /// Answer `FlowPath`, `FlowReachable`, or `FlowImplicitReturn` via the lazy CFG.
+    /// Answer `FlowPath`, `FlowReachable`, or `FlowImplicitReturn` via the single lazy semantic model.
     fn flow_fact(
         &self,
         kind: AstKind<'ast>,
         property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
-        let sem = self.ensure_cfg_semantic();
+        if self.flow_demand == FlowDemand::Dormant {
+            return Err(WalkError::Library);
+        }
+        let sem = self.ensure_semantic();
         let Ok(node_id) = sem.node_id(kind) else {
             return Ok(SyntaxValue::Absent);
         };

@@ -52,6 +52,7 @@ use ryo_language::walk::concepts::syntax_read::interface::{
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Disposition, ScopedAnnotation, SuppressionRequest,
 };
+use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
@@ -768,13 +769,14 @@ where
         file: NameText<'_>,
         source: ByteSlice<'_>,
         demand: TokenDemand,
+        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         Tr::Session::from((
             &self.worker.ports.tree,
             &mut *self.consumer,
             &mut *self.storage,
         ))
-        .open_tree(file, source, demand)
+        .open_tree(file, source, demand, flow)
     }
 }
 

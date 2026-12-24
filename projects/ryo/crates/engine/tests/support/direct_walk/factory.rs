@@ -1,15 +1,15 @@
 //! Independent deterministic tree fixtures for `direct_walk` contract, allocation, and replay suites.
 
 use ryo_engine::direct_walk::concepts::walk_visitor::interface::{
-    NodeVisitorServicePort, WalkVisitorServicePort,
+    NodeVisitorServicePort, VisitStep, WalkVisitorServicePort,
 };
-use ryo_engine::direct_walk::schema::{AncestorFrame, FileSelection, PreorderId, WalkAction};
+use ryo_engine::direct_walk::schema::{FileSelection, WalkAction};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken,
+    AnnotationKind, FlowDemand, NodeFacts, NodeOperator, OperatorTag, SyntaxToken,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -18,7 +18,7 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
-    ByteSpan, Count, FieldCode, KindBits, NameText, SyntaxAcceptance, SyntaxProperty, TokenDemand,
+    ByteSpan, FieldCode, KindBits, NameText, SyntaxAcceptance, SyntaxProperty, TokenDemand,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -70,6 +70,10 @@ impl<'a> SyntaxTreeServicePort for StaticTree<'a> {
 
     fn node(&self, node: Self::Node) -> NodeFacts {
         node.0.facts
+    }
+
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
+        NodeOperator::Absent
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
@@ -221,6 +225,7 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for StaticSession<
         _file: NameText<'_>,
         _source: ByteSlice<'_>,
         _demand: TokenDemand,
+        _flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         self.0.parse_calls.set(self.0.parse_calls.get() + 1_usize);
         self.2.0 += 1_usize;
@@ -304,13 +309,17 @@ impl WalkVisitorServicePort for TraceVisitor {
 impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for TraceSession<'_, T> {
     fn visit(
         &mut self,
-        _node: T::Node,
-        facts: NodeFacts,
-        ancestors: &[AncestorFrame<T::Node>],
-        siblings: &[T::Node],
-        sibling_index: Count,
-        preorder_id: PreorderId,
+        step: VisitStep<'_, T::Node>,
+        _children_out: &mut Vec<T::Node>,
     ) -> Result<WalkAction, WalkError> {
+        let VisitStep {
+            facts,
+            ancestors,
+            siblings,
+            sibling_index,
+            preorder_id,
+            ..
+        } = step;
         let ancestor_kinds = ancestors.iter().map(|frame| frame.facts.kind.0).collect();
         let sibling_kinds = siblings
             .iter()

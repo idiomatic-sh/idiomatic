@@ -17,7 +17,6 @@ use ryo_language::SyntaxProperty;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
-use std::collections::BTreeSet;
 
 /// Check whether an `IdentifierReference` is lexically unbound (not shadowed by a local declaration).
 pub(super) fn is_unbound_ident(semantic: &Semantic<'_>, ident: &IdentifierReference<'_>) -> bool {
@@ -53,7 +52,9 @@ pub(in super::super) fn resolve_target<'ast>(
     mut kind: AstKind<'ast>,
 ) -> Result<OxcResolvedTarget<'ast>, OxcFactMiss> {
     let scopes = semantic.scoping();
-    let mut seen = BTreeSet::new();
+    let mut inline_seen = [SymbolId::from_usize(0); 8];
+    let mut inline_len = 0_usize;
+    let mut overflow_seen: Vec<SymbolId> = Vec::new();
     let mut depth = 0_i64;
     while let AstKind::IdentifierReference(ident) = kind {
         let Some(sym) = scopes
@@ -62,11 +63,21 @@ pub(in super::super) fn resolve_target<'ast>(
         else {
             break;
         };
-        if !seen.insert(sym)
+        let duplicate = inline_seen
+            .get(..inline_len)
+            .is_some_and(|slice| slice.contains(&sym))
+            || overflow_seen.contains(&sym);
+        if duplicate
             || !scopes.symbol_redeclarations(sym).is_empty()
             || scopes.symbol_is_mutated(sym)
         {
             return Err(OxcFactMiss::Binding);
+        }
+        if let Some(slot) = inline_seen.get_mut(inline_len) {
+            *slot = sym;
+            inline_len += 1;
+        } else {
+            overflow_seen.push(sym);
         }
         let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(sym).kind() else {
             return Err(OxcFactMiss::Binding);

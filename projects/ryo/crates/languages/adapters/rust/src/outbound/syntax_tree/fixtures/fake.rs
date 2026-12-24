@@ -9,7 +9,8 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+    AnnotationKind, FlowDemand, NodeFacts, NodeOperator, OperatorTag, SyntaxToken,
+    TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -81,6 +82,10 @@ impl SyntaxTreeServicePort for FakeTree {
         }
     }
 
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
+        NodeOperator::Absent
+    }
+
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
         if node == FakeNode::Root {
             out.push(FakeNode::Item);
@@ -134,6 +139,7 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for FakeSession<'_
         file: NameText<'_>,
         _source: ByteSlice<'_>,
         demand: TokenDemand,
+        _flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         if file.0.as_bytes().contains(&0) {
             return Err(WalkError::Library);

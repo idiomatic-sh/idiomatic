@@ -27,7 +27,10 @@ fn full_preorder_walk_emits_exact_ordered_trace_and_sibling_slices() {
     let children_calls = Rc::clone(&provider.children_calls);
     let log = PointLog::default();
     let (visitor, trace) = TraceVisitor::new(VisitorRule {
-        file: FileSelection::Parse(TokenDemand::NodesOnly),
+        file: FileSelection::Parse(
+            TokenDemand::NodesOnly,
+            ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Dormant,
+        ),
         skip_kind: 0_u16,
         reject_kind: 0_u16,
     });
@@ -75,7 +78,10 @@ fn skip_subtree_prunes_1024_children_without_querying_them() {
     let children_calls = Rc::clone(&provider.children_calls);
     let log = PointLog::default();
     let (visitor, trace) = TraceVisitor::new(VisitorRule {
-        file: FileSelection::Parse(TokenDemand::NodesOnly),
+        file: FileSelection::Parse(
+            TokenDemand::NodesOnly,
+            ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Dormant,
+        ),
         skip_kind: 2_u16,
         reject_kind: 0_u16,
     });
@@ -145,7 +151,10 @@ fn pre_parse_skip_and_parser_rejection_emit_counts_once() {
 
     let parse_reject_log = PointLog::default();
     let (parse_reject_visitor, _) = TraceVisitor::new(VisitorRule {
-        file: FileSelection::Parse(TokenDemand::NodesOnly),
+        file: FileSelection::Parse(
+            TokenDemand::NodesOnly,
+            ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Dormant,
+        ),
         skip_kind: 0_u16,
         reject_kind: 0_u16,
     });
@@ -247,7 +256,10 @@ fn public_dependency_injection_swaps_provider_and_visitor_with_equivalent_teleme
 
     let baseline_log = PointLog::default();
     let (baseline_visitor, baseline_trace) = TraceVisitor::new(VisitorRule {
-        file: FileSelection::Parse(TokenDemand::NodesOnly),
+        file: FileSelection::Parse(
+            TokenDemand::NodesOnly,
+            ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Dormant,
+        ),
         skip_kind: 0_u16,
         reject_kind: 0_u16,
     });

@@ -16,7 +16,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, KindMask, NodeFacts, SyntaxToken, TokenSelection,
+    AnnotationKind, FlowDemand, KindMask, NodeFacts, NodeOperator, SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -183,6 +183,10 @@ where
         }
     }
 
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
+        NodeOperator::Absent
+    }
+
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
         schemas::push_children(self.fields, self.nodes, node, out);
     }
@@ -287,6 +291,7 @@ where
         file: NameText<'_>,
         source: ByteSlice<'_>,
         demand: TokenDemand,
+        _flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         if file.0.as_bytes().contains(&0) {
             return Err(WalkError::Library);

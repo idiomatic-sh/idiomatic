@@ -81,7 +81,12 @@ where
     C: TreeConsumerServicePort,
 {
     let mut session = P::Session::from((adapter, consumer, storage));
-    session.open_tree(file, source, demand)
+    session.open_tree(
+        file,
+        source,
+        demand,
+        ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Active,
+    )
 }
 
 /// Verify that any `SyntaxTreeOutboundPort` satisfies the shared language-fact contract.

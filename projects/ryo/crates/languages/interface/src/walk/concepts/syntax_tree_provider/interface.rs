@@ -3,6 +3,7 @@
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
+use crate::walk::concepts::syntax_tree::schema::FlowDemand;
 use crate::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use crate::{NameText, SyntaxAcceptance, TokenDemand};
 
@@ -36,5 +37,6 @@ pub trait SyntaxTreeSessionServicePort {
         file: NameText<'_>,
         source: ByteSlice<'_>,
         demand: TokenDemand,
+        flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError>;
 }

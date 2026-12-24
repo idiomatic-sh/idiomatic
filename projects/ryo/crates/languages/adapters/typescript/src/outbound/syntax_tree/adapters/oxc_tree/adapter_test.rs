@@ -86,7 +86,12 @@ where
     C: TreeConsumerServicePort,
 {
     let mut session = P::Session::from((adapter, consumer, storage));
-    session.open_tree(file, source, demand)
+    session.open_tree(
+        file,
+        source,
+        demand,
+        ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Active,
+    )
 }
 
 /// Collect all nodes in preorder with their `NodeFacts`.
@@ -768,7 +773,77 @@ fn run_token_ownership_regressions() -> Result<&'static str, WalkError> {
     )?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     assert_eq!(consumer.summary, "ownership_ok");
+
+    let op_source = b"class C { #x = 1; m(a: any, b: any) { return ((a) /* && */) && (b) || (a // +\n + b) && (!a) && (typeof b) && (++a) && ((b)++) && (#x in this) && (a += b); } }\n";
+    let mut op_consumer = OperatorParityConsumer {
+        checked: 0,
+        matched: 0,
+    };
+    let op_status = open_outbound(
+        &adapter,
+        &mut op_consumer,
+        &mut storage,
+        NameText::from("operators.ts"),
+        ByteSlice::from(op_source.as_slice()),
+        TokenDemand::WithTokens,
+    )?;
+    assert_eq!(op_status, SyntaxAcceptance::Accepted);
+    assert!(op_consumer.matched >= 10);
     Ok("ownership_ok")
+}
+
+struct OperatorParityConsumer {
+    checked: usize,
+    matched: usize,
+}
+
+struct OperatorParityWalk<'a, T>(&'a mut OperatorParityConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut OperatorParityConsumer, &'a T)> for OperatorParityWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut OperatorParityConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for OperatorParityConsumer {
+    fn finish_unreported(&mut self) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = OperatorParityWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OperatorParityWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let mut toks = Vec::new();
+        let op_field = FieldCode::from(Field::Operator);
+        for (node, _facts) in collect_nodes(self.1) {
+            toks.clear();
+            self.1.tokens(
+                node,
+                ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+                &mut toks,
+            );
+            let expected = toks
+                .iter()
+                .find(|tok| tok.field == op_field)
+                .map(|tok| (tok.kind, tok.field, tok.span));
+            let actual = match self.1.operator(node) {
+                ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Absent => None,
+                ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Present {
+                    kind,
+                    field,
+                    span,
+                } => Some((kind, field, span)),
+            };
+            assert_eq!(actual, expected, "operator() must match tokens() exactly");
+            self.0.checked += 1;
+            if actual.is_some() {
+                self.0.matched += 1;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Behavioral cases specific to `SyntaxTreeOxcTreeAdapter`.

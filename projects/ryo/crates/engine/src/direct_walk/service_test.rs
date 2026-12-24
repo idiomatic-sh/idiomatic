@@ -1,17 +1,19 @@
 //! Unit tests for `DirectWalkService`.
 
 use super::concepts::file_walker;
-use super::concepts::walk_visitor::interface::{NodeVisitorServicePort, WalkVisitorServicePort};
+use super::concepts::walk_visitor::interface::{
+    NodeVisitorServicePort, VisitStep, WalkVisitorServicePort,
+};
 use super::factory;
 use super::interface::DirectWalkServicePort;
-use super::schema::{AncestorFrame, FileSelection, PreorderId, WalkAction};
+use super::schema::{FileSelection, WalkAction};
 use instrumentation::Off;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken,
+    AnnotationKind, FlowDemand, NodeFacts, NodeOperator, OperatorTag, SyntaxToken,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -20,7 +22,7 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
-    ByteSpan, Count, FieldCode, KindBits, NameText, SyntaxAcceptance, SyntaxProperty, TokenDemand,
+    ByteSpan, FieldCode, KindBits, NameText, SyntaxAcceptance, SyntaxProperty, TokenDemand,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -44,6 +46,9 @@ impl SyntaxTreeServicePort for UnitTree {
                 end: 1_u32.into(),
             },
         }
+    }
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
+        NodeOperator::Absent
     }
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
         if node == 0 {
@@ -114,6 +119,7 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for UnitSession<'_
         _file: NameText<'_>,
         _source: ByteSlice<'_>,
         _demand: TokenDemand,
+        _flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         self.0.0.set(self.0.0.get() + 1);
         let tree = UnitTree {
@@ -156,12 +162,8 @@ impl WalkVisitorServicePort for UnitVisitor {
 impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for UnitVisit<'_, T> {
     fn visit(
         &mut self,
-        _node: T::Node,
-        _facts: NodeFacts,
-        _ancestors: &[AncestorFrame<T::Node>],
-        _siblings: &[T::Node],
-        _sibling_index: Count,
-        _preorder_id: PreorderId,
+        _step: VisitStep<'_, T::Node>,
+        _children_out: &mut Vec<T::Node>,
     ) -> Result<WalkAction, WalkError> {
         let _root = self.1.root();
         self.0.visited.set(self.0.visited.get() + 1);
@@ -210,7 +212,7 @@ fn parse_selection_opens_tree_and_visits_all_productions() {
     let visited = Rc::new(Cell::new(0));
     let walker = file_walker::factory::new(
         UnitVisitor {
-            selection: FileSelection::Parse(TokenDemand::NodesOnly),
+            selection: FileSelection::Parse(TokenDemand::NodesOnly, FlowDemand::Dormant),
             visited: Rc::clone(&visited),
         },
         Off,

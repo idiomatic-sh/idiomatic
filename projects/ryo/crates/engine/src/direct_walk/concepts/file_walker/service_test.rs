@@ -3,20 +3,20 @@
 use super::factory;
 use super::interface::FileWalkerServicePort;
 use crate::direct_walk::concepts::walk_visitor::interface::{
-    NodeVisitorServicePort, WalkVisitorServicePort,
+    NodeVisitorServicePort, VisitStep, WalkVisitorServicePort,
 };
-use crate::direct_walk::schema::{AncestorFrame, FileSelection, PreorderId, WalkAction};
+use crate::direct_walk::schema::{FileSelection, WalkAction};
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken,
+    AnnotationKind, FlowDemand, NodeFacts, NodeOperator, OperatorTag, SyntaxToken,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
-use ryo_language::{ByteSpan, Count, FieldCode, KindBits, NameText, SyntaxProperty, TokenDemand};
+use ryo_language::{ByteSpan, FieldCode, KindBits, NameText, SyntaxProperty, TokenDemand};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -40,6 +40,9 @@ impl SyntaxTreeServicePort for MiniTree {
                 end: 1_u32.into(),
             },
         }
+    }
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
+        NodeOperator::Absent
     }
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
         self.children_calls.set(self.children_calls.get() + 1);
@@ -105,7 +108,10 @@ impl WalkVisitorServicePort for SkipOneVisitor {
         Ok(WalkAction::Descend)
     }
     fn enter_file(&mut self, _file: NameText<'_>) -> Result<FileSelection, WalkError> {
-        Ok(FileSelection::Parse(TokenDemand::NodesOnly))
+        Ok(FileSelection::Parse(
+            TokenDemand::NodesOnly,
+            FlowDemand::Dormant,
+        ))
     }
     type Session<'a, T: SyntaxTreeServicePort + 'a>
         = SkipOneSession<'a, T>
@@ -116,13 +122,17 @@ impl WalkVisitorServicePort for SkipOneVisitor {
 impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for SkipOneSession<'_, T> {
     fn visit(
         &mut self,
-        _node: T::Node,
-        facts: NodeFacts,
-        ancestors: &[AncestorFrame<T::Node>],
-        siblings: &[T::Node],
-        sibling_index: Count,
-        preorder_id: PreorderId,
+        step: VisitStep<'_, T::Node>,
+        _children_out: &mut Vec<T::Node>,
     ) -> Result<WalkAction, WalkError> {
+        let VisitStep {
+            facts,
+            ancestors,
+            siblings,
+            sibling_index,
+            preorder_id,
+            ..
+        } = step;
         let sibling_kinds = siblings
             .iter()
             .map(|&sibling| self.1.node(sibling).kind.0)
@@ -149,7 +159,10 @@ fn check(mut subject: impl FileWalkerServicePort, tree: &MiniTree) {
     );
     assert_eq!(
         subject.select_file("sample.rs".into()),
-        Ok(FileSelection::Parse(TokenDemand::NodesOnly))
+        Ok(FileSelection::Parse(
+            TokenDemand::NodesOnly,
+            FlowDemand::Dormant,
+        ))
     );
     assert_eq!(drive(&mut subject, tree), Ok(()));
 }

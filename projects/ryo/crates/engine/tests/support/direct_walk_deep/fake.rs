@@ -1,15 +1,15 @@
 //! Zero-allocation deep-chain provider and counting visitor for `direct_walk` allocation budgets.
 
 use ryo_engine::direct_walk::concepts::walk_visitor::interface::{
-    NodeVisitorServicePort, WalkVisitorServicePort,
+    NodeVisitorServicePort, VisitStep, WalkVisitorServicePort,
 };
-use ryo_engine::direct_walk::schema::{AncestorFrame, FileSelection, PreorderId, WalkAction};
+use ryo_engine::direct_walk::schema::{FileSelection, WalkAction};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken,
+    AnnotationKind, FlowDemand, NodeFacts, NodeOperator, OperatorTag, SyntaxToken,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -18,7 +18,7 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
-    ByteSpan, Count, FieldCode, KindBits, NameText, SyntaxAcceptance, SyntaxProperty, TokenDemand,
+    ByteSpan, FieldCode, KindBits, NameText, SyntaxAcceptance, SyntaxProperty, TokenDemand,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -49,6 +49,10 @@ impl SyntaxTreeServicePort for DeepChainTree {
                 end: (offset + 1_u32).into(),
             },
         }
+    }
+
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
+        NodeOperator::Absent
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
@@ -138,6 +142,7 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for DeepChainSessi
         _file: NameText<'_>,
         _source: ByteSlice<'_>,
         _demand: TokenDemand,
+        _flow: FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let tree = DeepChainTree {
             depth: self.0.0,
@@ -172,7 +177,10 @@ impl WalkVisitorServicePort for CountOnlyVisitor {
     }
 
     fn enter_file(&mut self, _file: NameText<'_>) -> Result<FileSelection, WalkError> {
-        Ok(FileSelection::Parse(TokenDemand::NodesOnly))
+        Ok(FileSelection::Parse(
+            TokenDemand::NodesOnly,
+            FlowDemand::Dormant,
+        ))
     }
 
     type Session<'a, T: SyntaxTreeServicePort + 'a>
@@ -184,12 +192,8 @@ impl WalkVisitorServicePort for CountOnlyVisitor {
 impl<N: Copy + Eq> NodeVisitorServicePort<N> for CountOnlySession<'_> {
     fn visit(
         &mut self,
-        _node: N,
-        _facts: NodeFacts,
-        _ancestors: &[AncestorFrame<N>],
-        _siblings: &[N],
-        _sibling_index: Count,
-        _preorder_id: PreorderId,
+        _step: VisitStep<'_, N>,
+        _children_out: &mut Vec<N>,
     ) -> Result<WalkAction, WalkError> {
         self.0.0.set(self.0.0.get() + 1_usize);
         Ok(WalkAction::Descend)

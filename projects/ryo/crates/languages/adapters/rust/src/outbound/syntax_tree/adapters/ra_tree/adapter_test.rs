@@ -204,7 +204,12 @@ where
     C: TreeConsumerServicePort,
 {
     let mut session = P::Session::from((adapter, consumer, storage));
-    session.open_tree(NameText::from(file), ByteSlice::from(source), demand)
+    session.open_tree(
+        NameText::from(file),
+        ByteSlice::from(source),
+        demand,
+        ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Dormant,
+    )
 }
 
 #[test]
@@ -496,4 +501,85 @@ fn bom_and_syntax_errors_report_accurate_spans_and_rejection() {
         ),
         Ok(SyntaxAcceptance::Rejected)
     );
+}
+
+#[test]
+fn operator_matches_tokens_on_binary_prefix_and_range() {
+    struct OperatorParityConsumer {
+        matched: usize,
+    }
+    struct OperatorParityWalk<'a, T>(&'a mut OperatorParityConsumer, &'a T);
+    impl<'a, T> From<(&'a mut OperatorParityConsumer, &'a T)> for OperatorParityWalk<'a, T> {
+        fn from((consumer, tree): (&'a mut OperatorParityConsumer, &'a T)) -> Self {
+            Self(consumer, tree)
+        }
+    }
+    impl TreeConsumerServicePort for OperatorParityConsumer {
+        fn finish_unreported(&mut self) {}
+        type Walk<'a, T: SyntaxTreeServicePort + 'a>
+            = OperatorParityWalk<'a, T>
+        where
+            Self: 'a;
+    }
+    impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OperatorParityWalk<'_, T> {
+        fn run(&mut self) -> Result<(), WalkError> {
+            let mut stack = vec![self.1.root()];
+            let mut children = Vec::new();
+            let mut toks = Vec::new();
+            let op_field = crate::domain::fields::interface::FieldsServicePort::field_bits(
+                &crate::domain::fields::factory::new(
+                    QuietKit,
+                    crate::domain::labels::factory::new(QuietKit),
+                ),
+                crate::domain::labels::types::Field::Op,
+            );
+            while let Some(node) = stack.pop() {
+                toks.clear();
+                self.1.tokens(
+                    node,
+                    ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+                    &mut toks,
+                );
+                let expected = toks
+                    .iter()
+                    .find(|tok| tok.field == op_field)
+                    .map(|tok| (tok.kind, tok.field, tok.span));
+                let actual = match self.1.operator(node) {
+                    ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Absent => None,
+                    ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Present {
+                        kind,
+                        field,
+                        span,
+                    } => Some((kind, field, span)),
+                };
+                assert_eq!(actual, expected, "ra_tree operator() must match tokens()");
+                if actual.is_some() {
+                    self.0.matched += 1;
+                }
+                children.clear();
+                self.1.children(node, &mut children);
+                for &child in children.iter().rev() {
+                    stack.push(child);
+                }
+            }
+            Ok(())
+        }
+    }
+
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+    let mut consumer = OperatorParityConsumer { matched: 0 };
+    let src = b"fn f(a: i32, b: i32) { let _ = (a + b) == -a; for _ in 0..=10 {} }\n";
+    assert_eq!(
+        open(
+            &adapter,
+            &mut consumer,
+            &mut storage,
+            "ops.rs",
+            src,
+            TokenDemand::WithTokens
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert!(consumer.matched >= 4);
 }

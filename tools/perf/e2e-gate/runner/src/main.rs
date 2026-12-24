@@ -3814,6 +3814,7 @@ mod structural {
                 file.into(),
                 wrapped.as_bytes().into(),
                 TokenDemand::NodesOnly,
+                ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Active,
             );
             probe.value
         }

@@ -23,6 +23,9 @@ fn direct_walk_schema_types_preserve_closed_variants() {
     assert_ne!(WalkAction::Descend, WalkAction::SkipSubtree);
     assert_ne!(
         FileSelection::Skip,
-        FileSelection::Parse(TokenDemand::NodesOnly)
+        FileSelection::Parse(
+            TokenDemand::NodesOnly,
+            ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Dormant,
+        )
     );
 }

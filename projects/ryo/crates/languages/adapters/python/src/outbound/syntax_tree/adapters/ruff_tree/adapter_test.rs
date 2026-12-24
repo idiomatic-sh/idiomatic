@@ -152,7 +152,12 @@ where
     C: TreeConsumerServicePort,
 {
     let mut session = P::Session::from((adapter, consumer, storage));
-    session.open_tree(NameText::from(file), ByteSlice::from(source), demand)
+    session.open_tree(
+        NameText::from(file),
+        ByteSlice::from(source),
+        demand,
+        ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Dormant,
+    )
 }
 
 #[test]

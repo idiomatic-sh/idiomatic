@@ -1322,6 +1322,7 @@ fn probe_rust_expr_fact(text: &str, property: SyntaxProperty) -> SyntaxValue {
         "case.rs".into(),
         wrapped.as_bytes().into(),
         TokenDemand::NodesOnly,
+        ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Dormant,
     );
     probe.value
 }

@@ -22,7 +22,10 @@ fn allocation_budget() {
     let before = HeapStats::get();
     {
         let (visitor, trace) = TraceVisitor::new(VisitorRule {
-            file: FileSelection::Parse(TokenDemand::NodesOnly),
+            file: FileSelection::Parse(
+                TokenDemand::NodesOnly,
+                ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Dormant,
+            ),
             skip_kind: 2_u16,
             reject_kind: 0_u16,
         });

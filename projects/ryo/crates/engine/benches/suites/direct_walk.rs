@@ -69,7 +69,10 @@ impl<const INNER: bool> ReplayCase<RecordingKit> for DirectWalkReplay<INNER> {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let provider = StaticProvider::tree(2_usize);
         let (visitor, trace) = TraceVisitor::new(VisitorRule {
-            file: FileSelection::Parse(TokenDemand::NodesOnly),
+            file: FileSelection::Parse(
+                TokenDemand::NodesOnly,
+                ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Dormant,
+            ),
             skip_kind: 2_u16,
             reject_kind: 0_u16,
         });

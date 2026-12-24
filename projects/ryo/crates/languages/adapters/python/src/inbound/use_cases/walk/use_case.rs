@@ -958,7 +958,8 @@ where
         file: NameText<'_>,
         source: ByteSlice<'_>,
         demand: TokenDemand,
+        flow: ryo_language::walk::concepts::syntax_tree::schema::FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        self.inner.open_tree(file, source, demand)
+        self.inner.open_tree(file, source, demand, flow)
     }
 }

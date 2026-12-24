@@ -80,6 +80,33 @@ pub enum TokenSelection {
     Only(KindMask),
 }
 
+/// Whether a parsed file may require control-flow graph construction during lazy analysis.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub enum FlowDemand {
+    /// No active clause on this file reads control-flow properties.
+    #[default]
+    Dormant,
+    /// At least one active clause on this file may request `flow_graph()` or `Flow*` facts.
+    Active,
+}
+
+/// Direct operator token of a production resolved lazily in O(1) without scanning child tokens.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub enum NodeOperator {
+    /// This production has no direct operator token.
+    #[default]
+    Absent,
+    /// Direct operator token with its vocabulary kind, incoming grammar field, and source span.
+    Present {
+        /// Vocabulary kind of the operator token.
+        kind: KindBits,
+        /// Incoming grammar field code (for example `op` or `operator`).
+        field: FieldCode,
+        /// Half-open UTF-8 byte span of the operator in the file source.
+        span: ByteSpan,
+    },
+}
+
 /// Grammar-specific operator or modifier tag when present on a production.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub enum OperatorTag {

@@ -70,9 +70,9 @@ impl<P: SyntaxTreeProviderServicePort, W: FileWalkerServicePort, I: Instruments>
         self.instruments.leave(started, &[]);
         let result = match selection {
             Ok(FileSelection::Skip) => Ok(SyntaxAcceptance::Undetermined),
-            Ok(FileSelection::Parse(demand)) => {
+            Ok(FileSelection::Parse(demand, flow)) => {
                 P::Session::from((&self.provider, &mut self.walker, &mut self.storage))
-                    .open_tree(file, source, demand)
+                    .open_tree(file, source, demand, flow)
             }
             Err(error) => Err(error),
         };

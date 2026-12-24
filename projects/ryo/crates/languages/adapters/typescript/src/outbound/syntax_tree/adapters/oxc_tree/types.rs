@@ -17,6 +17,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, PatternStatus, SyntaxItem,
 };
+use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, Offset, TokenDemand};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -113,6 +114,8 @@ pub(super) struct OxcTreeInput<'ast, 'a, I, D> {
     pub(super) source_len: Offset,
     /// Caller's lexical token demand.
     pub(super) demand: TokenDemand,
+    /// Caller's control-flow demand.
+    pub(super) flow_demand: FlowDemand,
     /// Disjoint recorder.
     pub(super) instruments: &'a I,
     /// Numeric literal exactness decoder.

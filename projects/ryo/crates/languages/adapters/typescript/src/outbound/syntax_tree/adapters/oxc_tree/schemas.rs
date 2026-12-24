@@ -13,11 +13,11 @@ use crate::domain::tokens::types::Token;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{ClassType, Comment, FunctionType, Program, TSAccessibility};
 use oxc_parser::{Kind as Lexeme, ParseOptions};
-use oxc_span::{SourceType, Span};
+use oxc_span::{GetSpan as _, SourceType, Span};
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
-use ryo_language::walk::concepts::syntax_tree::schema::OperatorTag;
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, OperatorTag};
 use ryo_language::{ByteSpan, FieldCode, NameText, Offset};
 
 /// Whether an `AstKind` emits an `ESTree` node or is a transparent Oxc wrapper.
@@ -346,6 +346,113 @@ pub(super) fn mark_possible_lexical_kinds(
     ];
     for context in ALL_CONTEXTS {
         mask.insert(syntax_types::kind_bits(lexical_kind(context, base)));
+    }
+}
+
+/// Find the exact byte span of `needle` inside `lo..hi`, skipping whitespace, `)`, and comments.
+fn find_operator_span(source: &str, lo: u32, hi: u32, needle: &str) -> Option<ByteSpan> {
+    let start_idx = usize::try_from(lo).ok()?;
+    let end_idx = usize::try_from(hi).ok()?;
+    if start_idx > end_idx || end_idx > source.len() {
+        return None;
+    }
+    let mut pos = start_idx;
+    while pos < end_idx {
+        let rest = source.get(pos..end_idx)?;
+        if let Some(after_line) = rest.strip_prefix("//") {
+            let advance = after_line
+                .find(['\n', '\r', '\u{2028}', '\u{2029}'])
+                .map_or(rest.len(), |idx| 2 + idx + 1);
+            pos += advance;
+        } else if let Some(after_block) = rest.strip_prefix("/*") {
+            let advance = after_block.find("*/").map_or(rest.len(), |idx| 2 + idx + 2);
+            pos += advance;
+        } else if let Some(ch) = rest.chars().next()
+            && (ch.is_whitespace() || ch == ')')
+        {
+            pos += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let rest = source.get(pos..end_idx)?;
+    if rest.starts_with(needle) {
+        let op_start = u32::try_from(pos).ok()?;
+        let op_end = u32::try_from(pos + needle.len()).ok()?;
+        Some(ByteSpan {
+            start: op_start.into(),
+            end: op_end.into(),
+        })
+    } else {
+        None
+    }
+}
+
+/// Extract the direct operator token metadata in O(1) directly from native Oxc AST nodes.
+pub(super) fn node_operator(kind: OxcKind<'_>, source: &str) -> NodeOperator {
+    let OxcKind::Native(native) = kind else {
+        return NodeOperator::Absent;
+    };
+    let (token, lo, hi, needle) = if let AstKind::BinaryExpression(expr) = native {
+        (
+            if expr.operator.is_keyword() {
+                Token::Keyword
+            } else {
+                Token::Punctuator
+            },
+            expr.left.span().end,
+            expr.right.span().start,
+            expr.operator.as_str(),
+        )
+    } else if let AstKind::PrivateInExpression(expr) = native {
+        (
+            Token::Keyword,
+            expr.left.span.end,
+            expr.right.span().start,
+            "in",
+        )
+    } else if let AstKind::LogicalExpression(expr) = native {
+        (
+            Token::Punctuator,
+            expr.left.span().end,
+            expr.right.span().start,
+            expr.operator.as_str(),
+        )
+    } else if let AstKind::AssignmentExpression(expr) = native {
+        (
+            Token::Punctuator,
+            expr.left.span().end,
+            expr.right.span().start,
+            expr.operator.as_str(),
+        )
+    } else if let AstKind::UnaryExpression(expr) = native {
+        (
+            if expr.operator.is_keyword() {
+                Token::Keyword
+            } else {
+                Token::Punctuator
+            },
+            expr.span.start,
+            expr.argument.span().start,
+            expr.operator.as_str(),
+        )
+    } else if let AstKind::UpdateExpression(expr) = native {
+        let (lo, hi) = if expr.prefix {
+            (expr.span.start, expr.argument.span().start)
+        } else {
+            (expr.argument.span().end, expr.span.end)
+        };
+        (Token::Punctuator, lo, hi, expr.operator.as_str())
+    } else {
+        return NodeOperator::Absent;
+    };
+    match find_operator_span(source, lo, hi, needle) {
+        Some(span) => NodeOperator::Present {
+            kind: syntax_types::kind_bits(Kind::Token(token)),
+            field: FieldCode::from(Field::Operator),
+            span,
+        },
+        None => NodeOperator::Absent,
     }
 }
 

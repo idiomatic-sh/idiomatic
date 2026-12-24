@@ -169,6 +169,13 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
         self.0.nodes[node].facts
     }
 
+    fn operator(
+        &self,
+        _node: Self::Node,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::NodeOperator {
+        ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Absent
+    }
+
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
         out.extend_from_slice(&self.0.nodes[node].children);
     }
@@ -257,6 +264,7 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for FixtureSession
         _file: NameText<'_>,
         _source: ByteSlice<'_>,
         _demand: TokenDemand,
+        _flow: ryo_language::walk::concepts::syntax_tree::schema::FlowDemand,
     ) -> Result<SyntaxAcceptance, WalkError> {
         self.0.parses.set(self.0.parses.get() + 1);
         let tree = FixtureTree(self.0);
