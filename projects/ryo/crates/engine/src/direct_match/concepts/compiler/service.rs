@@ -164,7 +164,14 @@ fn compile_pack(
     let directory_gate = compute_directory_gate(&clauses);
     let (literal_screen, regex_screen, comment_grammar) = build_screens(state)?;
 
-    let profile = build_program_profile(plans, &clauses, &by_kind_vecs);
+    let profile = build_program_profile(
+        plans,
+        &clauses,
+        &by_kind_vecs,
+        &any_kind_clauses,
+        &token_by_kind_vecs,
+        &any_token_clauses,
+    );
 
     Ok(DirectProgram {
         clauses: clauses.into_boxed_slice(),
@@ -193,6 +200,9 @@ fn build_program_profile(
     plans: &[MatchPlan],
     clauses: &[CompiledClause],
     by_kind: &[Vec<ClauseId>],
+    any_kind_clauses: &[ClauseId],
+    token_by_kind: &[Vec<ClauseId>],
+    any_token_clauses: &[ClauseId],
 ) -> ProgramProfile {
     let rule_profiles: Box<[PlanProfile]> = plans.iter().map(PlanProfile::from).collect();
     let mut screened_clauses = 0_usize;
@@ -248,7 +258,17 @@ fn build_program_profile(
             descendant_rules.push(rule_idx);
         }
     }
-    let max_anchor_fanout = by_kind.iter().map(Vec::len).max().unwrap_or(0);
+    let node_max = by_kind
+        .iter()
+        .map(|bucket| bucket.len() + any_kind_clauses.len())
+        .max()
+        .unwrap_or(any_kind_clauses.len());
+    let token_max = token_by_kind
+        .iter()
+        .map(|bucket| bucket.len() + any_token_clauses.len())
+        .max()
+        .unwrap_or(any_token_clauses.len());
+    let max_anchor_fanout = node_max.max(token_max);
     ProgramProfile {
         rules: plans.len().into(),
         clauses: clauses.len().into(),
@@ -690,6 +710,7 @@ fn compile_clause(
         validate_condition_regex(&clause.root, cond)?;
     }
     let root = compile_shape(&clause.root, &mut shape_ctx, Flag::Raised, is_token_root)?;
+    validate_edge_key_provenance(&root, &BTreeSet::new())?;
     let CompiledConditions {
         file_guards,
         conditions,
@@ -845,6 +866,7 @@ const fn equi_join_property(property: MatchProperty) -> Option<EquiJoinProperty>
             Some(EquiJoinProperty::Fact(prop))
         }
         MatchProperty::File
+        | MatchProperty::Op
         | MatchProperty::Line
         | MatchProperty::EndLine
         | MatchProperty::Column
@@ -1314,6 +1336,15 @@ fn compile_exact_set_test(
                 .iter()
                 .map(|word| word.as_ref().as_bytes().into())
                 .collect();
+            if positive_branch == Flag::Raised
+                && !bytes.is_empty()
+                && bytes.len() <= 8
+                && bytes
+                    .iter()
+                    .all(|item| is_selective_file_needle(item) == Flag::Raised)
+            {
+                literal_groups.push(bytes.iter().map(|item| state.intern_needle(item)).collect());
+            }
             out.op_spellings = match std::mem::replace(&mut out.op_spellings, OpSpellingFilter::Any)
             {
                 OpSpellingFilter::Impossible => OpSpellingFilter::Impossible,
@@ -1664,15 +1695,59 @@ fn collect_edge_key_owners(edge: &CompiledEdge, out: &mut BTreeSet<Count>) {
     }
 }
 
+/// Validate that every `EdgeKey::Equal` owner is already bound in an enclosing or earlier sibling
+/// scope (never self-dependent, forward-referenced, or missing) and its member is bound inside target.
+fn validate_edge_key_provenance(
+    shape: &CompiledShape,
+    enclosing_slots: &BTreeSet<Count>,
+) -> Result<(), DirectCompileError> {
+    let mut available = enclosing_slots.clone();
+    match shape.capture {
+        CaptureMode::Project => {
+            let _inserted = available.insert(Count(0));
+        }
+        CaptureMode::Operand(slot) => {
+            let _inserted = available.insert(slot);
+        }
+        CaptureMode::Local => {}
+    }
+    for edge in &shape.edges {
+        if let EdgeKey::Equal { sibling, owner, .. } = edge.key {
+            if !available.contains(&owner) {
+                return Err(DirectCompileError::CyclicEdgeKey);
+            }
+            let mut target_slots = BTreeSet::new();
+            collect_shape_bound_slots(&edge.target, &mut target_slots);
+            if !target_slots.contains(&sibling) {
+                return Err(DirectCompileError::CyclicEdgeKey);
+            }
+        }
+        validate_edge_key_provenance(&edge.target, &available)?;
+        if edge.seal != Seal::Absent {
+            collect_shape_bound_slots(&edge.target, &mut available);
+        }
+    }
+    Ok(())
+}
+
 /// Topologically order sibling edges so every `EdgeKey::Equal` owner producer runs before its consumer,
 /// using cost rank (or original capture order under windows) only as a tie-breaker among ready edges.
-/// Fails loudly with `DirectCompileError::CyclicEdgeKey` if a dependency cycle exists.
+/// Fails loudly with `DirectCompileError::CyclicEdgeKey` if a dependency cycle or self-dependency exists.
 fn order_shape_edges(
     edges: &mut Vec<CompiledEdge>,
     has_window: Flag,
 ) -> Result<(), DirectCompileError> {
     type EdgeOrderKey = (u8, (u8, u8, usize), usize);
     let count = edges.len();
+    for edge in edges.iter() {
+        if let EdgeKey::Equal { owner, .. } = edge.key {
+            let mut own_slots = BTreeSet::new();
+            collect_shape_bound_slots(&edge.target, &mut own_slots);
+            if own_slots.contains(&owner) {
+                return Err(DirectCompileError::CyclicEdgeKey);
+            }
+        }
+    }
     if count <= 1 {
         return Ok(());
     }
@@ -1694,6 +1769,9 @@ fn order_shape_edges(
         collect_edge_key_owners(edge, &mut needed);
         for internal in &slots {
             let _removed = needed.remove(internal);
+        }
+        if let EdgeKey::Equal { owner, .. } = edge.key {
+            let _inserted = needed.insert(owner);
         }
         bound.push(slots);
         owners.push(needed);

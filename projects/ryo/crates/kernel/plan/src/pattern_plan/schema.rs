@@ -158,6 +158,7 @@ impl From<MatchProperty> for KeyIndexability {
     fn from(property: MatchProperty) -> Self {
         match property {
             MatchProperty::Text
+            | MatchProperty::Op
             | MatchProperty::Start
             | MatchProperty::End
             | MatchProperty::FieldIndex
@@ -207,7 +208,15 @@ impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
         let mut descendants = 0_usize;
         let mut range_siblings = 0_usize;
         let mut direct_multi_row_siblings = 0_usize;
-        let mut cardinality = RowCardinality::AtMostOne;
+        let has_regex_capture = shape
+            .tests
+            .iter()
+            .any(|test| matches!(test, StructuralTest::Capture(_)));
+        let mut cardinality = if has_regex_capture {
+            RowCardinality::Unbounded
+        } else {
+            RowCardinality::AtMostOne
+        };
         let mut has_capture = usize::from(shape.capture != CaptureMode::Local);
         for edge in &shape.edges {
             let child = Self::try_from((&edge.target, vocabulary))?;
@@ -285,6 +294,7 @@ impl From<&MatchValue> for ScalarDomain {
             | MatchValue::Read(
                 _,
                 MatchProperty::Text
+                | MatchProperty::Op
                 | MatchProperty::File
                 | MatchProperty::Fact(
                     SyntaxProperty::NumericOrder
@@ -370,6 +380,7 @@ impl TryFrom<&WordText> for BoundProperty {
             words::STRING_RAW => MatchProperty::Fact(SyntaxProperty::StringRaw),
             words::STRING_ESCAPED => MatchProperty::Fact(SyntaxProperty::StringEscaped),
             words::FILE => MatchProperty::File,
+            words::OP => MatchProperty::Op,
             words::BINDING_ID => MatchProperty::Fact(SyntaxProperty::BindingId),
             words::BINDING_KIND => MatchProperty::Fact(SyntaxProperty::BindingKind),
             words::BINDING_STATE => MatchProperty::Fact(SyntaxProperty::BindingState),

@@ -1,38 +1,24 @@
 pattern number = literal { has num: token numeric where num.excludes = "n$" };
-match n: "call-expression" { callee: "member-expression" { property: method: identifier where method.text = "toString" }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 } where firstArg.start = x.start and x.numeric_value > 36;
+match n: "call-expression" { callee: "member-expression" { property: method: identifier where method.text in ["toString", "toFixed", "toExponential", "toPrecision"] }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 }
+where firstArg.start = x.start and (
+    (method.text = "toString" and x.numeric_value > 36)
+    or (method.text = "toString" and x.numeric_value < 2)
+    or (method.text = "toFixed" and x.numeric_value > 20)
+    or (method.text = "toExponential" and x.numeric_value > 20)
+    or (method.text = "toPrecision" and x.numeric_value > 21)
+    or (method.text = "toPrecision" and x.numeric_value < 1)
+);
 emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
 
-match n: "call-expression" { callee: "member-expression" { property: method: identifier where method.text = "toString" }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 } where firstArg.start = x.start and x.numeric_value < 2;
-emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
-
-match n: "call-expression" { callee: "member-expression" { property: method: literal | "template-literal" }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 } where firstArg.start = x.start and method.string_decoded = "toString" and x.numeric_value > 36;
-emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
-
-match n: "call-expression" { callee: "member-expression" { property: method: literal | "template-literal" }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 } where firstArg.start = x.start and method.string_decoded = "toString" and x.numeric_value < 2;
-emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
-
-match n: "call-expression" { callee: "member-expression" { property: method: identifier where method.text = "toFixed" }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 } where firstArg.start = x.start and x.numeric_value > 20;
-emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
-
-match n: "call-expression" { callee: "member-expression" { property: method: literal | "template-literal" }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 } where firstArg.start = x.start and method.string_decoded = "toFixed" and x.numeric_value > 20;
-emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
-
-match n: "call-expression" { callee: "member-expression" { property: method: identifier where method.text = "toExponential" }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 } where firstArg.start = x.start and x.numeric_value > 20;
-emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
-
-match n: "call-expression" { callee: "member-expression" { property: method: literal | "template-literal" }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 } where firstArg.start = x.start and method.string_decoded = "toExponential" and x.numeric_value > 20;
-emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
-
-match n: "call-expression" { callee: "member-expression" { property: method: identifier where method.text = "toPrecision" }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 } where firstArg.start = x.start and x.numeric_value > 21;
-emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
-
-match n: "call-expression" { callee: "member-expression" { property: method: identifier where method.text = "toPrecision" }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 } where firstArg.start = x.start and x.numeric_value < 1;
-emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
-
-match n: "call-expression" { callee: "member-expression" { property: method: literal | "template-literal" }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 } where firstArg.start = x.start and method.string_decoded = "toPrecision" and x.numeric_value > 21;
-emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
-
-match n: "call-expression" { callee: "member-expression" { property: method: literal | "template-literal" }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 } where firstArg.start = x.start and method.string_decoded = "toPrecision" and x.numeric_value < 1;
+match n: "call-expression" { callee: "member-expression" { property: method: literal | "template-literal" }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 }
+where firstArg.start = x.start and (
+    (method.string_decoded = "toString" and x.numeric_value > 36)
+    or (method.string_decoded = "toString" and x.numeric_value < 2)
+    or (method.string_decoded = "toFixed" and x.numeric_value > 20)
+    or (method.string_decoded = "toExponential" and x.numeric_value > 20)
+    or (method.string_decoded = "toPrecision" and x.numeric_value > 21)
+    or (method.string_decoded = "toPrecision" and x.numeric_value < 1)
+);
 emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
 
 match n: "call-expression" { callee: "member-expression" { property: p: identifier where p.text = "toString" }, first arguments: firstArg: _, arguments: x: literal { has t: token numeric where t.matches = "^(?:[01]|36)[.][0-9]*[1-9]" } } where firstArg.start = x.start;

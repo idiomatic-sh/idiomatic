@@ -577,6 +577,14 @@ fn lower_properties(
                 continue;
             }
             NodeProperty::OpIn(words) if !token => {
+                let resolved_kinds: Result<Vec<_>, _> = words
+                    .iter()
+                    .map(|word| resolve_kind(scope, word))
+                    .collect();
+                if let Ok(kinds) = resolved_kinds {
+                    refine_tag(&mut shape.tests, &kinds);
+                    continue;
+                }
                 let CheckedOpSpellings(spellings) =
                     CheckedOpSpellings::try_from((scope.vocabulary, words.as_slice()))?;
                 StructuralTest::OpSpelling(spellings)

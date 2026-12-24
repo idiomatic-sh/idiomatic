@@ -775,6 +775,20 @@ where
             let slice = source.get(start..end).ok_or(WalkError::Library)?;
             Ok(EdgeKeyValue::Bytes(slice))
         }
+        MatchProperty::Op => {
+            let BoundNode::Node(native) = bound.node else {
+                return Ok(EdgeKeyValue::Absent);
+            };
+            let NodeOperator::Present { span: op_span, .. } = tree.operator(native) else {
+                return Ok(EdgeKeyValue::Absent);
+            };
+            let start = usize::try_from(u32::from(op_span.start))
+                .map_err(|_error| WalkError::Library)?;
+            let end =
+                usize::try_from(u32::from(op_span.end)).map_err(|_error| WalkError::Library)?;
+            let slice = source.get(start..end).ok_or(WalkError::Library)?;
+            Ok(EdgeKeyValue::Bytes(slice))
+        }
         MatchProperty::Start => Ok(EdgeKeyValue::Number(i64::from(bound.start))),
         MatchProperty::End => Ok(EdgeKeyValue::Number(i64::from(bound.end))),
         MatchProperty::FieldIndex => {

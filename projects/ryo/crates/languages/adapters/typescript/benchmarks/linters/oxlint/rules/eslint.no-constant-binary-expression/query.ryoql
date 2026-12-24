@@ -1,10 +1,10 @@
 import pattern constant from "typescript/oxlint/constant-values";
 import pattern unaryConstant from "typescript/oxlint/constness";
 pattern logicalOperand = literal | "object-expression" | "array-expression" | "function-expression" | "arrow-function-expression" | "class-expression" | "unary-expression" { not exists argument: except literal | "object-expression" | "array-expression" | "function-expression" | "arrow-function-expression" | "class-expression" };
-pattern eq = "binary-expression" { operator: eqop: token punctuator where eqop.matches = "^[!=]==?$" };
-pattern strict = "binary-expression" { operator: se: token punctuator where se.matches = "^[!=]==$" };
+pattern eq = eqbin: "binary-expression" where eqbin.op in ["==", "!=", "===", "!=="];
+pattern strict = sbin: "binary-expression" where sbin.op in ["===", "!=="];
 pattern bool = literal { has token boolean };
-pattern coalesce = "logical-expression" { operator: nullish: token punctuator where nullish.text = "??" };
+pattern coalesce = nullish: "logical-expression" where nullish.op = "??";
 match n: "logical-expression" { left: @constant };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
@@ -20,16 +20,16 @@ emit n suppress comments("no-constant-binary-expression") from "typescript/oxlin
 match n: @coalesce { left: "binary-expression" | "update-expression" | "new-expression" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @coalesce { left: "call-expression" { callee: name: identifier { has type: token "identifier-token" where type.matches = "^(?:String|Boolean|Number|BigInt|Object)$" } } } where name.binding_state = "builtin";
+match n: @coalesce { left: "call-expression" { callee: name: identifier where name.text in ["String", "Boolean", "Number", "BigInt", "Object"] } } where name.binding_state = "builtin";
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @coalesce { left: "logical-expression" { operator: op: token punctuator where op.text = "??", right: "array-expression" | "object-expression" } };
+match n: @coalesce { left: inner: "logical-expression" { right: "array-expression" | "object-expression" } where inner.op = "??" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @coalesce { left: "assignment-expression" { operator: op: token punctuator where op.text = "=", right: @constant } };
+match n: @coalesce { left: assign: "assignment-expression" { right: @constant } where assign.op = "=" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @coalesce { left: "assignment-expression" { operator: op: token punctuator where op.matches = "^[-+*/%&|^]=$" } };
+match n: @coalesce { left: assign: "assignment-expression" where assign.op in ["-=", "+=", "*=", "/=", "%=", "&=", "|=", "^="] };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
 match n: @coalesce { left: "sequence-expression" { expressions: @constant { after _ } } };
@@ -62,28 +62,28 @@ emit n suppress comments("no-constant-binary-expression") from "typescript/oxlin
 match n: @eq { has @bool, has "template-literal" { not exists expressions: _ } };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @eq { has @bool, has "unary-expression" { operator: op: token keyword where op.text = "typeof" } };
+match n: @eq { has @bool, has u: "unary-expression" where u.op = "typeof" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @strict { has @bool, has "binary-expression" { operator: op: token punctuator where op.matches = "^[-+*/%&|^]$" } };
+match n: @strict { has @bool, has b: "binary-expression" where b.op in ["-", "+", "*", "/", "%", "&", "|", "^"] };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @strict { has @bool, has "unary-expression" { operator: op: token punctuator where op.matches = "^[-+~]$" } };
+match n: @strict { has @bool, has u: "unary-expression" where u.op in ["-", "+", "~"] };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @strict { has @bool, has "call-expression" { callee: identifier { has type: token "identifier-token" where type.matches = "^(Number|String|Object|BigInt)$" } } };
+match n: @strict { has @bool, has "call-expression" { callee: id: identifier where id.text in ["Number", "String", "Object", "BigInt"] } };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @strict { has "unary-expression" { operator: op: token punctuator where op.text = "!", argument: @constant }, has "binary-expression" { operator: calc: token punctuator where calc.matches = "^[-+*/%]$" } };
+match n: @strict { has u: "unary-expression" { argument: @constant } where u.op = "!", has calc: "binary-expression" where calc.op in ["-", "+", "*", "/", "%"] };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: "binary-expression" { operator: op: token punctuator where op.matches = "^[<>]=?$", left: literal | "template-literal", right: literal | "template-literal" };
+match n: "binary-expression" { left: literal | "template-literal", right: literal | "template-literal" } where n.op in ["<", "<=", ">", ">="];
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: "binary-expression" { operator: op: token punctuator where op.matches = "^[<>]=?$", left: "unary-expression" { argument: literal }, right: "unary-expression" { argument: literal } };
+match n: "binary-expression" { left: "unary-expression" { argument: literal }, right: "unary-expression" { argument: literal } } where n.op in ["<", "<=", ">", ">="];
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: "binary-expression" { operator: op: token punctuator where op.matches = "^[<>]=?$", left: l: identifier where l.text = "undefined", right: literal } where l.binding_state = "builtin";
+match n: "binary-expression" { left: l: identifier where l.text = "undefined", right: literal } where n.op in ["<", "<=", ">", ">="] and l.binding_state = "builtin";
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
 match n: @eq { has "object-expression", has "array-expression" };

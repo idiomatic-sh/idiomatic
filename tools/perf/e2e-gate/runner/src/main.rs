@@ -3604,7 +3604,7 @@ mod structural {
             (
                 Vec<(usize, Vec<CanonicalFinding>)>,
                 usize,
-                ryo_engine::direct_match::schema::ExecutionProfile,
+                Option<ryo_engine::direct_match::schema::ExecutionProfile>,
             ),
             String,
         > {
@@ -3615,8 +3615,8 @@ mod structural {
                 direct_match::concepts::flow_reachability::factory::new(kit.clone()),
                 kit.clone(),
             );
-            let mut run_prof =
-                ryo_engine::direct_match::schema::ExecutionProfile::for_program(&program);
+            let mut run_prof = profile_ryoql
+                .then(|| ryo_engine::direct_match::schema::ExecutionProfile::for_program(&program));
             let mut chunks = Vec::new();
             let mut refused = 0;
             const CHUNK: usize = 8;
@@ -3640,13 +3640,8 @@ mod structural {
                             fs::read(request.root.join(file)).map_err(|e| format!("{file}: {e}"))?;
                         &disk
                     };
-                    let raw = if profile_ryoql {
-                        executor.execute_profiled(
-                            &program,
-                            file.into(),
-                            bytes.into(),
-                            &mut run_prof,
-                        )
+                    let raw = if let Some(prof) = run_prof.as_mut() {
+                        executor.execute_profiled(&program, file.into(), bytes.into(), prof)
                     } else {
                         executor.execute(&program, file.into(), bytes.into())
                     };
@@ -3674,11 +3669,13 @@ mod structural {
             Ok((chunks, refused, run_prof))
         };
         let next = AtomicUsize::new(0);
-        let mut total_prof =
-            ryo_engine::direct_match::schema::ExecutionProfile::for_program(&program);
+        let mut total_prof = profile_ryoql
+            .then(|| ryo_engine::direct_match::schema::ExecutionProfile::for_program(&program));
         let (findings, refused) = if workers == 1 {
             let (chunks, refused, prof) = execute(&next)?;
-            total_prof.merge(&prof);
+            if let (Some(total), Some(part)) = (total_prof.as_mut(), prof.as_ref()) {
+                total.merge(part);
+            }
             let mut rows = Vec::new();
             for (_lo, hits) in chunks {
                 rows.extend(hits);
@@ -3699,7 +3696,9 @@ mod structural {
                     let (chunks, count, prof) = job.join().map_err(|_| "worker panic")??;
                     all_chunks.extend(chunks);
                     refused += count;
-                    total_prof.merge(&prof);
+                    if let (Some(total), Some(part)) = (total_prof.as_mut(), prof.as_ref()) {
+                        total.merge(part);
+                    }
                 }
                 all_chunks.sort_by_key(|(lo, _)| *lo);
                 let mut rows = Vec::new();
@@ -3709,7 +3708,7 @@ mod structural {
                 Ok((rows, refused))
             })?
         };
-        if profile_ryoql {
+        if let Some(total_prof) = total_prof.as_ref() {
             let sp = program.profile();
             eprintln!(
                 "[RYOQL EXPLAIN] rules={} clauses={} screened={} unscreened={} token_roots={} keyed_sibs={} unkeyed_sibs={} descendants={} ancestors={} cfg={} max_anchor_fanout={}",
@@ -4520,6 +4519,31 @@ mod structural {
                     "eslint.no-unused-vars",
                     "let n = 0; run(() => { n++; }); run(() => { ++n; });",
                     1,
+                ),
+                (
+                    "eslint.no-dupe-keys",
+                    "const o = { get a() {}, get a() {}, set a(v) {} };",
+                    1,
+                ),
+                (
+                    "eslint.no-dupe-keys",
+                    "const o = { get a() {}, set a(v) {}, get a() {} };",
+                    0,
+                ),
+                (
+                    "eslint.no-dupe-keys",
+                    "const o = { get a() {}, a: 1, set a(v) {} };",
+                    2,
+                ),
+                (
+                    "eslint.no-dupe-keys",
+                    "const o = { set a(v) {}, a: 1, get a() {} };",
+                    2,
+                ),
+                (
+                    "eslint.no-dupe-keys",
+                    "const o = { get a() {}, get a() {}, get a() {} };",
+                    2,
                 ),
                 (
                     "eslint.no-unused-vars",

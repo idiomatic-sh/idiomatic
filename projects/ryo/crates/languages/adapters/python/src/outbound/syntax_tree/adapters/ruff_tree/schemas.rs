@@ -1070,6 +1070,22 @@ impl<'a> ruff_python_ast::visitor::Visitor<'a> for NamedTargetHoister<'_> {
                 if let Some(default) = &param.default {
                     ruff_python_ast::visitor::Visitor::visit_expr(self, default);
                 }
+                if let Some(annotation) = &param.parameter.annotation {
+                    ruff_python_ast::visitor::Visitor::visit_expr(self, annotation);
+                }
+            }
+            if let Some(vararg) = &def.parameters.vararg
+                && let Some(annotation) = &vararg.annotation
+            {
+                ruff_python_ast::visitor::Visitor::visit_expr(self, annotation);
+            }
+            if let Some(kwarg) = &def.parameters.kwarg
+                && let Some(annotation) = &kwarg.annotation
+            {
+                ruff_python_ast::visitor::Visitor::visit_expr(self, annotation);
+            }
+            if let Some(returns) = &def.returns {
+                ruff_python_ast::visitor::Visitor::visit_expr(self, returns);
             }
             return;
         }
@@ -1311,17 +1327,9 @@ fn visit_py_stmt(walker: &mut ScopeWalker, stmt: &ruff_python_ast::Stmt) {
             bind_py_target(&node.target, &mut walker.scopes);
         }
         ruff_python_ast::Stmt::Delete(node) => {
-            let is_non_func = walker
-                .scopes
-                .last()
-                .is_some_and(|scope| scope.kind != PyScopeKind::Function);
             for target in &node.targets {
                 visit_py_target_subexprs(walker, target);
-                if is_non_func {
-                    unbind_py_target(target, &mut walker.scopes);
-                } else {
-                    bind_py_target(target, &mut walker.scopes);
-                }
+                delete_py_target(target, &mut walker.scopes);
             }
         }
         ruff_python_ast::Stmt::For(node) => {
@@ -1425,10 +1433,12 @@ fn visit_py_expr(walker: &mut ScopeWalker, expr: &ruff_python_ast::Expr) {
             if let Some(params) = &lam.parameters {
                 visit_py_param_defaults(walker, params);
             }
-            walker.scopes.push(PyScope {
+            let mut scope = PyScope {
                 kind: PyScopeKind::Function,
                 bindings: std::collections::HashMap::new(),
-            });
+            };
+            ruff_python_ast::visitor::Visitor::visit_expr(&mut NamedTargetHoister(&mut scope), &lam.body);
+            walker.scopes.push(scope);
             if let Some(params) = &lam.parameters {
                 bind_py_params(params, &mut walker.scopes);
             }
@@ -1506,19 +1516,36 @@ fn bind_py_named_target(target: &ruff_python_ast::Expr, scopes: &mut [PyScope]) 
     }
 }
 
-/// Remove deleted module/class bindings so subsequent lookups fall back to builtins cleanly.
-fn unbind_py_target(target: &ruff_python_ast::Expr, scopes: &mut [PyScope]) {
+/// Apply `del target` in the active Python scope while honoring `global` / `nonlocal` declarations.
+fn delete_py_target(target: &ruff_python_ast::Expr, scopes: &mut [PyScope]) {
     if let ruff_python_ast::Expr::Name(name) = target {
-        if let Some(top) = scopes.last_mut() {
+        let Some(top) = scopes.last_mut() else {
+            return;
+        };
+        if top.kind != PyScopeKind::Function {
             let _removed = top.bindings.remove(name.id.as_str());
+            return;
+        }
+        match top.bindings.get(name.id.as_str()) {
+            Some(PyBinding::Global) => {
+                if let Some(module_scope) = scopes.first_mut() {
+                    let _removed = module_scope.bindings.remove(name.id.as_str());
+                }
+            }
+            Some(PyBinding::Nonlocal) => {}
+            _ => {
+                let _prev = top
+                    .bindings
+                    .insert(name.id.as_str().into(), PyBinding::Local);
+            }
         }
     } else if let ruff_python_ast::Expr::Tuple(tuple) = target {
         for elt in &tuple.elts {
-            unbind_py_target(elt, scopes);
+            delete_py_target(elt, scopes);
         }
     } else if let ruff_python_ast::Expr::List(list) = target {
         for elt in &list.elts {
-            unbind_py_target(elt, scopes);
+            delete_py_target(elt, scopes);
         }
     } else {
         // Attribute/subscript deletions do not unbind a lexical name.

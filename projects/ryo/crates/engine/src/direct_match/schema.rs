@@ -550,11 +550,11 @@ pub struct ExecutionProfile {
     /// Total emitted deduplicated findings.
     pub emitted_hits: Count,
     /// Anchor dispatches per rule index.
-    pub per_rule_dispatches: Box<[Count]>,
+    pub per_rule_dispatches: Vec<Count>,
     /// Structural candidate hits per rule index.
-    pub per_rule_hits: Box<[Count]>,
+    pub per_rule_hits: Vec<Count>,
     /// Emitted deduplicated findings per rule index.
-    pub per_rule_emitted: Box<[Count]>,
+    pub per_rule_emitted: Vec<Count>,
 }
 
 impl ExecutionProfile {
@@ -563,14 +563,14 @@ impl ExecutionProfile {
     pub fn for_program(program: &DirectProgram) -> Self {
         let rules = usize::from(program.profile.rules);
         Self {
-            per_rule_dispatches: vec![Count(0); rules].into_boxed_slice(),
-            per_rule_hits: vec![Count(0); rules].into_boxed_slice(),
-            per_rule_emitted: vec![Count(0); rules].into_boxed_slice(),
+            per_rule_dispatches: vec![Count(0); rules],
+            per_rule_hits: vec![Count(0); rules],
+            per_rule_emitted: vec![Count(0); rules],
             ..Self::default()
         }
     }
 
-    /// Accumulate counters from another worker's `ExecutionProfile`.
+    /// Accumulate counters from another worker's `ExecutionProfile`, growing per-rule vectors so no counts are dropped.
     pub fn merge(&mut self, other: &Self) {
         self.files_seen = Count(self.files_seen.0 + other.files_seen.0);
         self.files_screened_out = Count(self.files_screened_out.0 + other.files_screened_out.0);
@@ -579,6 +579,18 @@ impl ExecutionProfile {
         self.anchor_dispatches = Count(self.anchor_dispatches.0 + other.anchor_dispatches.0);
         self.structural_hits = Count(self.structural_hits.0 + other.structural_hits.0);
         self.emitted_hits = Count(self.emitted_hits.0 + other.emitted_hits.0);
+        if self.per_rule_dispatches.len() < other.per_rule_dispatches.len() {
+            self.per_rule_dispatches
+                .resize(other.per_rule_dispatches.len(), Count(0));
+        }
+        if self.per_rule_hits.len() < other.per_rule_hits.len() {
+            self.per_rule_hits
+                .resize(other.per_rule_hits.len(), Count(0));
+        }
+        if self.per_rule_emitted.len() < other.per_rule_emitted.len() {
+            self.per_rule_emitted
+                .resize(other.per_rule_emitted.len(), Count(0));
+        }
         for (dst, src) in self
             .per_rule_dispatches
             .iter_mut()

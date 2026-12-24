@@ -1,11 +1,11 @@
 pattern member = n: "member-expression" { object: obj: identifier, not exists has paren: token punctuator where paren.text = "(" };
 pattern mutate = "call-expression" { arguments: n: identifier { count(after _) = 1 }, count(has lp: token punctuator where lp.text = "(") = 1 };
-pattern target = "member-expression" { object: g: identifier { has t: token "identifier-token" where t.matches = "^(Object|Reflect)$" } };
+pattern target = "member-expression" { object: g: identifier where g.text in ["Object", "Reflect"] };
 pattern destructure = "assignment-expression" { left: "array-pattern" | "object-pattern" { contains n: identifier } };
-match "assignment-expression" | "update-expression" | "for-in-statement" | "for-of-statement" { has n: identifier } where n.binding_kind = "import" and n.binding_access != "read";
+match "assignment-expression" | "update-expression" | "for-in-statement" | "for-of-statement" { has n: identifier } where n.binding_kind in ["import", "namespace"] and n.binding_access != "read";
 emit n suppress comments("no-import-assign") from "typescript/oxlint/eslint-directives";
 
-match @destructure where n.binding_kind = "import" and n.binding_access != "read";
+match @destructure where n.binding_kind in ["import", "namespace"] and n.binding_access != "read";
 emit n suppress comments("no-import-assign") from "typescript/oxlint/eslint-directives";
 
 match "assignment-expression" | "for-in-statement" | "for-of-statement" { left: @member } where obj.binding_kind = "namespace";
@@ -17,20 +17,14 @@ emit n suppress comments("no-import-assign") from "typescript/oxlint/eslint-dire
 match "assignment-expression" { left: "array-pattern" | "object-pattern" { contains @member } } where obj.binding_kind = "namespace";
 emit n suppress comments("no-import-assign") from "typescript/oxlint/eslint-directives";
 
-match "unary-expression" { operator: del: token keyword where del.text = "delete", argument: @member, not exists has p: token punctuator where p.text = "(" } where obj.binding_kind = "namespace";
+match u: "unary-expression" { argument: @member, not exists has p: token punctuator where p.text = "(" } where u.op = "delete" and obj.binding_kind = "namespace";
 emit n suppress comments("no-import-assign") from "typescript/oxlint/eslint-directives";
 
-match "unary-expression" { operator: del: token keyword where del.text = "delete", argument: "chain-expression" { expression: @member }, not exists has p: token punctuator where p.text = "(" } where obj.binding_kind = "namespace";
+match u: "unary-expression" { argument: "chain-expression" { expression: @member }, not exists has p: token punctuator where p.text = "(" } where u.op = "delete" and obj.binding_kind = "namespace";
 emit n suppress comments("no-import-assign") from "typescript/oxlint/eslint-directives";
 
-match @mutate { callee: @target { property: identifier { has m: token "identifier-token" where m.matches = "^(?:assign|defineProperty|defineProperties|freeze|setPrototypeOf|deleteProperty|set)$" }, not exists has bracket: token punctuator where bracket.text = "[" } } where g.binding_state = "builtin" and n.binding_kind = "namespace";
+match @mutate { callee: @target { property: m: identifier where m.text in ["assign", "defineProperty", "defineProperties", "freeze", "setPrototypeOf", "deleteProperty", "set"], not exists has bracket: token punctuator where bracket.text = "[" } } where g.binding_state = "builtin" and n.binding_kind = "namespace";
 emit n suppress comments("no-import-assign") from "typescript/oxlint/eslint-directives";
 
-match @mutate { callee: @target { property: m: literal | "template-literal" } } where g.binding_state = "builtin" and n.binding_kind = "namespace" and m.string_decoded matches "^(?:assign|defineProperty|defineProperties|freeze|setPrototypeOf|deleteProperty|set)$";
-emit n suppress comments("no-import-assign") from "typescript/oxlint/eslint-directives";
-
-match "assignment-expression" | "update-expression" | "for-in-statement" | "for-of-statement" { has n: identifier } where n.binding_kind = "namespace" and n.binding_access != "read";
-emit n suppress comments("no-import-assign") from "typescript/oxlint/eslint-directives";
-
-match @destructure where n.binding_kind = "namespace" and n.binding_access != "read";
+match @mutate { callee: @target { property: m: literal | "template-literal" } } where g.binding_state = "builtin" and n.binding_kind = "namespace" and m.string_decoded in ["assign", "defineProperty", "defineProperties", "freeze", "setPrototypeOf", "deleteProperty", "set"];
 emit n suppress comments("no-import-assign") from "typescript/oxlint/eslint-directives";

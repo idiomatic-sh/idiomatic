@@ -17,7 +17,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     ScopedAnnotation, SuppressionRequest, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::AnnotationKind;
+use ryo_language::walk::concepts::syntax_tree::schema::{AnnotationKind, NodeOperator};
 use ryo_language::{ByteSpan, Flag, KindBits, NameText, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     Comparison, MatchExtent, MatchProperty, MatchValue, PolicyRequest, PolicyScope, Series,
@@ -129,16 +129,16 @@ where
     ) -> bool {
         let empty_starts = Vec::new();
         let check = |guard: &CompiledCondition| {
-            eval_condition::<()>(
-                guard,
-                &[],
-                &[],
+            let ctx = EvalCtx {
+                ops: &NoTreeOps,
+                bindings: &[],
+                source: &[],
                 file,
-                &empty_starts,
-                &[],
-                Err(EvalReject::Undefined),
-            )
-            .is_ok()
+                line_starts: &empty_starts,
+                facts: &[],
+                window: Err(EvalReject::Undefined),
+            };
+            eval_condition(guard, &ctx).is_ok()
         };
         guards.iter().all(check)
             && or_groups
@@ -358,7 +358,16 @@ where
             for (bindings, facts) in group {
                 let starts = ensure_line_starts(source, &mut out.line_starts);
                 if windows.iter().all(|(cond, value)| {
-                    eval_condition(cond, &bindings, source, file, starts, &facts, *value).is_ok()
+                    let ctx = EvalCtx {
+                        ops: tree,
+                        bindings: &bindings,
+                        source,
+                        file,
+                        line_starts: starts,
+                        facts: &facts,
+                        window: *value,
+                    };
+                    eval_condition(cond, &ctx).is_ok()
                 }) {
                     record_projection(clause, clause_idx, &bindings, &view, &mut out)?;
                 }
@@ -482,16 +491,16 @@ where
         }
 
         let starts = ensure_line_starts(view.source, row.line_starts);
-        Ok(eval_condition(
-            cond,
-            row.bindings,
-            view.source,
-            view.file,
-            starts,
-            row.facts,
-            Err(EvalReject::Undefined),
-        )
-        .is_ok())
+        let ctx = EvalCtx {
+            ops: view.tree,
+            bindings: row.bindings,
+            source: view.source,
+            file: view.file,
+            line_starts: starts,
+            facts: row.facts,
+            window: Err(EvalReject::Undefined),
+        };
+        Ok(eval_condition(cond, &ctx).is_ok())
     }
 }
 
@@ -1054,37 +1063,58 @@ where
     })
 }
 
-/// Evaluate one compiled condition against materialized facts and optional window aggregate.
-fn eval_condition<Node>(
-    cond: &CompiledCondition,
-    bindings: &[BoundSlot<Node>],
-    source: &[u8],
-    file: NameText<'_>,
-    line_starts: &[usize],
-    facts: &[(Count, SyntaxProperty, SyntaxValue)],
+/// Static operator lookup for condition evaluation (zero-cost no-op for pre-parse file guards).
+trait OpLookup<Node> {
+    /// Return the node's direct operator token, if any.
+    fn node_operator(&self, node: Node) -> NodeOperator;
+}
+
+impl<T: SyntaxTreeServicePort> OpLookup<T::Node> for T {
+    #[inline]
+    fn node_operator(&self, node: T::Node) -> NodeOperator {
+        self.operator(node)
+    }
+}
+
+/// Zero-sized operator lookup for pre-parse file-only condition evaluation.
+struct NoTreeOps;
+
+impl OpLookup<()> for NoTreeOps {
+    #[inline]
+    fn node_operator(&self, (): ()) -> NodeOperator {
+        NodeOperator::Absent
+    }
+}
+
+/// Bundled read-only evaluation context for scalar condition expressions.
+struct EvalCtx<'a, Node, O> {
+    /// Static operator lookup.
+    ops: &'a O,
+    /// Bound slot table for the current candidate row.
+    bindings: &'a [BoundSlot<Node>],
+    /// Raw UTF-8 source bytes.
+    source: &'a [u8],
+    /// Logical file path.
+    file: NameText<'a>,
+    /// Line-start byte offsets.
+    line_starts: &'a [usize],
+    /// Materialized provider facts for this candidate row.
+    facts: &'a [(Count, SyntaxProperty, SyntaxValue)],
+    /// Optional window aggregate value.
     window: Result<i64, EvalReject>,
+}
+
+/// Evaluate one compiled condition against materialized facts and optional window aggregate.
+fn eval_condition<Node, O>(
+    cond: &CompiledCondition,
+    ctx: &EvalCtx<'_, Node, O>,
 ) -> Result<(), EvalReject>
 where
     Node: Copy,
+    O: OpLookup<Node>,
 {
-    let left = eval_value(
-        &cond.condition.left,
-        bindings,
-        source,
-        file,
-        line_starts,
-        facts,
-        window,
-    )?;
-    let right = eval_value(
-        &cond.condition.right,
-        bindings,
-        source,
-        file,
-        line_starts,
-        facts,
-        window,
-    )?;
+    let left = eval_value(&cond.condition.left, ctx)?;
+    let right = eval_value(&cond.condition.right, ctx)?;
     match cond.condition.comparison {
         Comparison::Matches | Comparison::Excludes => {
             let Scalar::Bytes(bytes) = left else {
@@ -1165,17 +1195,13 @@ fn compare_scalars(left: &Scalar<'_>, right: &Scalar<'_>) -> Ordering {
 }
 
 /// Evaluate one `MatchValue` expression.
-fn eval_value<'a, Node>(
+fn eval_value<'a, Node, O>(
     expr: &'a MatchValue,
-    bindings: &[BoundSlot<Node>],
-    source: &'a [u8],
-    file: NameText<'a>,
-    line_starts: &[usize],
-    facts: &'a [(Count, SyntaxProperty, SyntaxValue)],
-    window: Result<i64, EvalReject>,
+    ctx: &EvalCtx<'a, Node, O>,
 ) -> Result<Scalar<'a>, EvalReject>
 where
     Node: Copy,
+    O: OpLookup<Node>,
 {
     match expr {
         MatchValue::Bytes(text) => Ok(Scalar::Bytes(Cow::Borrowed(text.as_ref().as_bytes()))),
@@ -1183,37 +1209,29 @@ where
         MatchValue::Path(_) => Err(EvalReject::Undefined),
         MatchValue::Number(value) => Ok(Scalar::Number(i64::from(*value))),
         MatchValue::Read(_, MatchProperty::File) => {
-            Ok(Scalar::Bytes(Cow::Borrowed(file.0.as_bytes())))
+            Ok(Scalar::Bytes(Cow::Borrowed(ctx.file.0.as_bytes())))
         }
         MatchValue::Read(slot, prop) => {
-            let bound = find_slot(bindings, *slot).ok_or(EvalReject::Undefined)?;
-            eval_property(bound, *prop, source, file, line_starts, facts)
+            let bound = find_slot(ctx.bindings, *slot).ok_or(EvalReject::Undefined)?;
+            eval_property(bound, *prop, ctx)
         }
         MatchValue::Between(lhs, rhs) => {
-            let left = find_slot(bindings, *lhs).ok_or(EvalReject::Undefined)?;
-            let right = find_slot(bindings, *rhs).ok_or(EvalReject::Undefined)?;
-            let slice = slice_bytes(source, left.end, right.start)?;
-            Ok(Scalar::Bytes(Cow::Borrowed(slice)))
+            let left = find_slot(ctx.bindings, *lhs).ok_or(EvalReject::Undefined)?;
+            let right = find_slot(ctx.bindings, *rhs).ok_or(EvalReject::Undefined)?;
+            Ok(Scalar::Bytes(Cow::Borrowed(slice_bytes(
+                ctx.source,
+                left.end,
+                right.start,
+            )?)))
         }
         MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::SameSet(..) => {
-            Ok(Scalar::Number(window?))
+            Ok(Scalar::Number(ctx.window?))
         }
         MatchValue::BitLength(input, base_expr) => {
-            let Scalar::Bytes(digits) =
-                eval_value(input, bindings, source, file, line_starts, facts, window)?
-            else {
+            let Scalar::Bytes(digits) = eval_value(input, ctx)? else {
                 return Err(EvalReject::Undefined);
             };
-            let Scalar::Number(base_i64) = eval_value(
-                base_expr,
-                bindings,
-                source,
-                file,
-                line_starts,
-                facts,
-                window,
-            )?
-            else {
+            let Scalar::Number(base_i64) = eval_value(base_expr, ctx)? else {
                 return Err(EvalReject::Undefined);
             };
             let base = u32::try_from(base_i64).map_err(|_err| EvalReject::Undefined)?;
@@ -1221,29 +1239,27 @@ where
                 return Err(EvalReject::Undefined);
             }
             let text = std::str::from_utf8(&digits).map_err(|_err| EvalReject::Undefined)?;
-            let cleaned = text.replace('_', "");
-            let val = u128::from_str_radix(&cleaned, base).map_err(|_err| EvalReject::Undefined)?;
+            let val = u128::from_str_radix(&text.replace('_', ""), base)
+                .map_err(|_err| EvalReject::Undefined)?;
             Ok(Scalar::Number(i64::from(val.bit_width())))
         }
         MatchValue::StripPrefix(inner, fix) | MatchValue::StripSuffix(inner, fix) => {
-            let Scalar::Bytes(bytes) =
-                eval_value(inner, bindings, source, file, line_starts, facts, window)?
-            else {
+            let Scalar::Bytes(bytes) = eval_value(inner, ctx)? else {
                 return Err(EvalReject::Undefined);
             };
             let needle = fix.as_ref().as_bytes();
-            let stripped = match bytes {
-                Cow::Borrowed(slice) => {
-                    let out = if matches!(expr, MatchValue::StripPrefix(..)) {
-                        slice.strip_prefix(needle)
-                    } else {
-                        slice.strip_suffix(needle)
-                    }
-                    .ok_or(EvalReject::Mismatch)?;
-                    Cow::Borrowed(out)
+            let is_prefix = matches!(expr, MatchValue::StripPrefix(..));
+            let strip = |slice: &'a [u8]| {
+                if is_prefix {
+                    slice.strip_prefix(needle)
+                } else {
+                    slice.strip_suffix(needle)
                 }
+            };
+            let stripped = match bytes {
+                Cow::Borrowed(slice) => Cow::Borrowed(strip(slice).ok_or(EvalReject::Mismatch)?),
                 Cow::Owned(vec) => {
-                    let out = if matches!(expr, MatchValue::StripPrefix(..)) {
+                    let out = if is_prefix {
                         vec.strip_prefix(needle)
                     } else {
                         vec.strip_suffix(needle)
@@ -1255,14 +1271,10 @@ where
             Ok(Scalar::Bytes(stripped))
         }
         MatchValue::Add(lhs, rhs) | MatchValue::Subtract(lhs, rhs) => {
-            let Scalar::Number(left) =
-                eval_value(lhs, bindings, source, file, line_starts, facts, window)?
-            else {
+            let Scalar::Number(left) = eval_value(lhs, ctx)? else {
                 return Err(EvalReject::Undefined);
             };
-            let Scalar::Number(right) =
-                eval_value(rhs, bindings, source, file, line_starts, facts, window)?
-            else {
+            let Scalar::Number(right) = eval_value(rhs, ctx)? else {
                 return Err(EvalReject::Undefined);
             };
             let out = if matches!(expr, MatchValue::Add(..)) {
@@ -1277,22 +1289,37 @@ where
 }
 
 /// Evaluate one `MatchProperty` on a bound slot.
-fn eval_property<'a, Node>(
+fn eval_property<'a, Node, O>(
     slot: BoundSlot<Node>,
     prop: MatchProperty,
-    source: &'a [u8],
-    file: NameText<'a>,
-    line_starts: &[usize],
-    facts: &'a [(Count, SyntaxProperty, SyntaxValue)],
+    ctx: &EvalCtx<'a, Node, O>,
 ) -> Result<Scalar<'a>, EvalReject>
 where
     Node: Copy,
+    O: OpLookup<Node>,
 {
+    let source = ctx.source;
+    let file = ctx.file;
+    let line_starts = ctx.line_starts;
+    let facts = ctx.facts;
     match prop {
         MatchProperty::File => Ok(Scalar::Bytes(Cow::Borrowed(file.0.as_bytes()))),
         MatchProperty::Text => Ok(Scalar::Bytes(Cow::Borrowed(slice_bytes(
             source, slot.start, slot.end,
         )?))),
+        MatchProperty::Op => {
+            let BoundNode::Node(native) = slot.node else {
+                return Err(EvalReject::Undefined);
+            };
+            let NodeOperator::Present { span: op_span, .. } = ctx.ops.node_operator(native) else {
+                return Err(EvalReject::Undefined);
+            };
+            Ok(Scalar::Bytes(Cow::Borrowed(slice_bytes(
+                source,
+                u32::from(op_span.start),
+                u32::from(op_span.end),
+            )?)))
+        }
         MatchProperty::FieldIndex => Ok(Scalar::Number(
             i64::try_from(slot.field_index.0).map_err(|_err| EvalReject::Undefined)?,
         )),

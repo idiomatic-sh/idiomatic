@@ -1,12 +1,12 @@
-pattern builtin = c: identifier { has id: token "identifier-token" where id.matches = "^(Math|JSON|Reflect|Atomics|Intl)$" };
+pattern builtin = c: identifier where c.text in ["Math", "JSON", "Reflect", "Atomics", "Intl"];
 match n: "call-expression" | "new-expression" { callee: @builtin, count(has lp: token punctuator where lp.text = "(") = 1 } where c.binding_state = "builtin";
 emit n suppress comments("no-obj-calls") from "typescript/oxlint/eslint-directives";
 
 match n: "call-expression" | "new-expression" { callee: "member-expression" { object: g: identifier where g.text = "globalThis", property: @builtin } } where g.binding_state = "builtin";
 emit n suppress comments("no-obj-calls") from "typescript/oxlint/eslint-directives";
 
-match n: "call-expression" | "new-expression" { callee: "member-expression" { object: g: identifier where g.text = "globalThis", property: p: literal | "template-literal" } } where p.string_decoded matches "^(Math|JSON|Reflect|Atomics|Intl)$" and g.binding_state = "builtin";
+match n: "call-expression" | "new-expression" { callee: "member-expression" { object: g: identifier where g.text = "globalThis", property: p: literal | "template-literal" } } where p.string_decoded in ["Math", "JSON", "Reflect", "Atomics", "Intl"] and g.binding_state = "builtin";
 emit n suppress comments("no-obj-calls") from "typescript/oxlint/eslint-directives";
 
-match n: "call-expression" | "new-expression" { callee: a: identifier } where a.binding_target matches "^(Math|JSON|Reflect|Atomics|Intl)$";
+match n: "call-expression" | "new-expression" { callee: a: identifier } where a.binding_target in ["Math", "JSON", "Reflect", "Atomics", "Intl"];
 emit n suppress comments("no-obj-calls") from "typescript/oxlint/eslint-directives";

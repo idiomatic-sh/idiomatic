@@ -1,30 +1,28 @@
 import step peel from "rust/clippy/peel";
-pattern pipe2 = "bin-expr" {
-    lhs: through(peel)* "bin-expr" { lhs: a: _, op: l: token eq2 | "l-angle" | "r-angle", rhs: b: _ },
-    op: token pipe2,
-    rhs: through(peel)* "bin-expr" { lhs: x: _, op: r: token eq2 | "l-angle" | "r-angle", rhs: y: _ }
-};
-pattern amp2 = "bin-expr" {
-    lhs: through(peel)* "bin-expr" { lhs: a: _, op: l: token neq | lteq | gteq, rhs: b: _ },
-    op: token amp2,
-    rhs: through(peel)* "bin-expr" { lhs: x: _, op: r: token neq | lteq | gteq, rhs: y: _ }
-};
+pattern pipe2 = conj: "bin-expr" {
+    lhs: through(peel)* l: "bin-expr" { lhs: a: _, rhs: b: _ } where l.op in [eq2, "l-angle", "r-angle"],
+    rhs: through(peel)* r: "bin-expr" { lhs: x: _, rhs: y: _ } where r.op in [eq2, "l-angle", "r-angle"]
+} where conj.op = pipe2;
+pattern amp2 = conj: "bin-expr" {
+    lhs: through(peel)* l: "bin-expr" { lhs: a: _, rhs: b: _ } where l.op in [neq, lteq, gteq],
+    rhs: through(peel)* r: "bin-expr" { lhs: x: _, rhs: y: _ } where r.op in [neq, lteq, gteq]
+} where conj.op = amp2;
 match n: @pipe2 { not exists parent "paren-expr" }
-where l.text != r.text and a.expression_key = x.expression_key and b.expression_key = y.expression_key
+where l.op != r.op and a.expression_key = x.expression_key and b.expression_key = y.expression_key
     and a.expression_pure = 1 and b.expression_pure = 1;
 emit n suppress attributes("clippy::double_comparisons,clippy::complexity,clippy::all");
 
 match n: "paren-expr" { expr: through(peel)* @pipe2, not exists parent "paren-expr" }
-where l.text != r.text and a.expression_key = x.expression_key and b.expression_key = y.expression_key
+where l.op != r.op and a.expression_key = x.expression_key and b.expression_key = y.expression_key
     and a.expression_pure = 1 and b.expression_pure = 1;
 emit n suppress attributes("clippy::double_comparisons,clippy::complexity,clippy::all");
 
 match n: @amp2 { not exists parent "paren-expr" }
-where l.text != r.text and a.expression_key = x.expression_key and b.expression_key = y.expression_key
+where l.op != r.op and a.expression_key = x.expression_key and b.expression_key = y.expression_key
     and a.expression_pure = 1 and b.expression_pure = 1;
 emit n suppress attributes("clippy::double_comparisons,clippy::complexity,clippy::all");
 
 match n: "paren-expr" { expr: through(peel)* @amp2, not exists parent "paren-expr" }
-where l.text != r.text and a.expression_key = x.expression_key and b.expression_key = y.expression_key
+where l.op != r.op and a.expression_key = x.expression_key and b.expression_key = y.expression_key
     and a.expression_pure = 1 and b.expression_pure = 1;
 emit n suppress attributes("clippy::double_comparisons,clippy::complexity,clippy::all");

@@ -1,13 +1,13 @@
 match n: "macro-call" {
     has bang: token bang, not exists has token comment,
-    path: path { has "path-segment" { has "name-ref" { has id: token ident where id.matches = "^(assert_matches|debug_assert_matches|format|format_args|eprint|eprintln|print|println|write|writeln|matches)$" } } },
+    path: path { has "path-segment" { has "name-ref" { has id: token ident where id.text in ["assert_matches", "debug_assert_matches", "format", "format_args", "eprint", "eprintln", "print", "println", "write", "writeln", "matches"] } } },
     has "token-tree" { has token "l-brack" | "l-curly" }
 } where id.end = bang.start;
 emit n suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");
 
 match tree: "token-tree" {
     has token "l-brack" | "l-curly",
-    prior token bang { prior id: token ident where id.matches = "^(assert_matches|debug_assert_matches|format|format_args|eprint|eprintln|print|println|write|writeln|matches)$" },
+    prior token bang { prior id: token ident where id.text in ["assert_matches", "debug_assert_matches", "format", "format_args", "eprint", "eprintln", "print", "println", "write", "writeln", "matches"] },
     ancestor "macro-rules" | "macro-def"
 };
 emit span(id,tree) suppress attributes("clippy::nonstandard_macro_braces,clippy::style,clippy::all");

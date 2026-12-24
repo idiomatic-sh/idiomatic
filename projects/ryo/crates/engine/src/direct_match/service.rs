@@ -87,6 +87,9 @@ impl ProfileSink for ExecutionProfile {
     #[inline]
     fn on_dispatch(&mut self, rule: usize) {
         self.anchor_dispatches.0 += 1;
+        if rule >= self.per_rule_dispatches.len() {
+            self.per_rule_dispatches.resize(rule + 1, Count(0));
+        }
         if let Some(slot) = self.per_rule_dispatches.get_mut(rule) {
             slot.0 += 1;
         }
@@ -94,6 +97,9 @@ impl ProfileSink for ExecutionProfile {
     #[inline]
     fn on_structural_hits(&mut self, rule: usize, count: usize) {
         self.structural_hits.0 += count;
+        if rule >= self.per_rule_hits.len() {
+            self.per_rule_hits.resize(rule + 1, Count(0));
+        }
         if let Some(slot) = self.per_rule_hits.get_mut(rule) {
             slot.0 += count;
         }
@@ -101,6 +107,9 @@ impl ProfileSink for ExecutionProfile {
     #[inline]
     fn on_emitted(&mut self, rule: usize) {
         self.emitted_hits.0 += 1;
+        if rule >= self.per_rule_emitted.len() {
+            self.per_rule_emitted.resize(rule + 1, Count(0));
+        }
         if let Some(slot) = self.per_rule_emitted.get_mut(rule) {
             slot.0 += 1;
         }

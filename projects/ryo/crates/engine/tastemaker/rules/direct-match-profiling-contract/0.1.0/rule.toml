@@ -1,16 +1,20 @@
-description = "The direct_match contract must expose `ProgramProfile` and `execute_profiled` with `ExecutionProfile`, and forbid dynamic dispatch (`dyn`) inside `direct_match`."
+description = "The direct_match contract must expose `ProgramProfile` and `execute_profiled` with `ExecutionProfile` on `DirectExecuteServicePort`, and forbid dynamic dispatch (`dyn`) inside `direct_match`."
 why = "Profiling RyoQL execution is mandatory at the engine interface boundary, and keeping `direct_match` 100% static-dispatch (zero `dyn`) guarantees tiny single-concept modules inline completely under LTO."
 
 query = '''
 let files = select path as file from "filesystem.file";
 let iface = select file from files where glob_any(file, "**/direct_match/interface.rs");
 let schema = select file from files where glob_any(file, "**/direct_match/schema.rs");
-let exec_trait = select file from "defines" where kind = "trait" and name = "DirectExecuteServicePort";
-let profiled_fn = select file from "syntax-tree" where kind = "ident" and text = "execute_profiled";
-let exec_prof = select file from "syntax-tree" where kind = "ident" and text = "ExecutionProfile";
-let iface_a = select l.file as file from iface as l join exec_trait as r on l.file = r.file;
-let iface_b = select l.file as file from iface_a as l join profiled_fn as r on l.file = r.file;
-let iface_ok = select l.file as file from iface_b as l join exec_prof as r on l.file = r.file;
+let exec_traits = select id, file from "defines" where kind = "trait" and name = "DirectExecuteServicePort";
+let fns = select id, file from "syntax-tree" where kind = "fn";
+let trait_fns = axis(from=exec_traits, relation="syntax-child", direction=descendant, domain=fns);
+let fn_nodes = select related as id, file from trait_fns;
+let profiled_ids = select id, file from "syntax-tree" where kind = "ident" and text = "execute_profiled";
+let profiled_in_fn = axis(from=fn_nodes, relation="syntax-child", direction=descendant, domain=profiled_ids);
+let profiled_fns = select id, file from profiled_in_fn;
+let exec_prof_ids = select id, file from "syntax-tree" where kind = "ident" and text = "ExecutionProfile";
+let prof_in_fn = axis(from=profiled_fns, relation="syntax-child", direction=descendant, domain=exec_prof_ids);
+let iface_ok = select l.file as file from iface as l join prof_in_fn as r on l.file = r.file;
 let bad_iface = antijoin(left=iface, right=iface_ok, left-on=["file"], right-on=["file"]);
 let prog_prof = select file from "defines" where kind = "struct" and name = "ProgramProfile";
 let exec_prof_def = select file from "defines" where kind = "struct" and name = "ExecutionProfile";
@@ -46,11 +50,12 @@ pub struct ExecutionProfile;
 
 [[scenarios]]
 id = "missing-execute-profiled"
-scenario = "Omitting `execute_profiled` from DirectExecuteServicePort fails the contract."
+scenario = "Omitting `execute_profiled` from DirectExecuteServicePort fails even if a free function exists."
 given.files."src/direct_match/interface.rs" = '''
 pub trait DirectExecuteServicePort {
     fn execute(&mut self);
 }
+fn execute_profiled(_profile: &mut ExecutionProfile) {}
 '''
 given.files."src/direct_match/schema.rs" = '''
 pub struct ProgramProfile;

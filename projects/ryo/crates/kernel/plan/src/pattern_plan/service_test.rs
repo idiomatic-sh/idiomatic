@@ -447,6 +447,13 @@ fn keyed_after_inference_and_sibling_cartesian_rails_enforce_at_compile_time()
         ),
         Err(PatternFault::Element)
     ));
+    // Bounded `first after` + `first before` with regex captures can emit multiple capture rows per witness -> rejected.
+    assert!(matches!(
+        lower(
+            "match item { first after a: token leaf where a.capture = \"(x)\", first before b: token leaf where b.capture = \"(y)\" } where a.start < b.start; emit a;"
+        ),
+        Err(PatternFault::Element)
+    ));
     assert!(matches!(
         lower("match n: item { ancestor box { after item } }; emit n;"),
         Err(PatternFault::Element)

@@ -294,6 +294,8 @@ pub enum MatchProperty {
     File,
     /// Original source.
     Text,
+    /// Direct operator token spelling (`tree.operator(node)`).
+    Op,
     /// Zero-based witness position within a matched field.
     FieldIndex,
     /// Byte start.

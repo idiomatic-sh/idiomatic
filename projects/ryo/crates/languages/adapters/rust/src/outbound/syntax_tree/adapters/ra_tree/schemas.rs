@@ -1702,11 +1702,25 @@ enum RaBinding {
     Local,
 }
 
-/// One lexical scope frame for Rust `SyntaxProperty::QualifiedName`.
+/// Lexical frame kind for Rust nested `fn` capture isolation.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum RaScopeKind {
+    /// Block, module, or closure frame (inherits enclosing value locals).
+    #[default]
+    Block,
+    /// `fn` item boundary (blocks enclosing value locals from leaking into nested `fn`).
+    Function,
+}
+
+/// One lexical scope frame for Rust `SyntaxProperty::QualifiedName` with separate value and type/module namespaces.
 #[derive(Default)]
 struct RaScope {
-    /// Active lexical bindings in this frame.
-    bindings: std::collections::HashMap<Box<str>, RaBinding>,
+    /// Whether this frame is a `fn` item boundary.
+    kind: RaScopeKind,
+    /// Value-namespace bindings (`let`, params, `fn`, `const`, `static`, `use`).
+    values: std::collections::HashMap<Box<str>, RaBinding>,
+    /// Type/module-namespace bindings (`use`, `mod`, `struct`, `enum`, `trait`, `type`).
+    types: std::collections::HashMap<Box<str>, RaBinding>,
 }
 
 /// Alias target of a Rust `RENAME` node (`as foo` vs `as _`).
@@ -1746,22 +1760,23 @@ fn precollect_container_bindings(container: &GreenData, scopes: &mut [RaScope]) 
                 if let NodeOrToken::Node(tree) = item
                     && raw_kind(tree.kind().0) == SyntaxKind::USE_TREE
                 {
-                    collect_use_tree(tree, "", &mut scope.bindings);
+                    collect_use_tree(tree, "", scope);
                 }
             }
+        } else if matches!(kind, SyntaxKind::FN | SyntaxKind::CONST | SyntaxKind::STATIC)
+            && let Some(name) = direct_item_name(node)
+        {
+            let _prev = scope.values.insert(name.into(), RaBinding::Item);
         } else if matches!(
             kind,
-            SyntaxKind::FN
-                | SyntaxKind::STRUCT
+            SyntaxKind::STRUCT
                 | SyntaxKind::ENUM
                 | SyntaxKind::TRAIT
                 | SyntaxKind::TYPE_ALIAS
-                | SyntaxKind::CONST
-                | SyntaxKind::STATIC
                 | SyntaxKind::MODULE
         ) && let Some(name) = direct_item_name(node)
         {
-            let _prev = scope.bindings.insert(name.into(), RaBinding::Item);
+            let _prev = scope.types.insert(name.into(), RaBinding::Item);
         } else {
             // Other container children do not introduce hoisted bindings.
         }
@@ -1793,7 +1808,7 @@ fn bind_ra_pat(node: &GreenData, scopes: &mut [RaScope]) {
         && let Some(name) = direct_item_name(node)
         && let Some(scope) = scopes.last_mut()
     {
-        let _prev = scope.bindings.insert(name.into(), RaBinding::Local);
+        let _prev = scope.values.insert(name.into(), RaBinding::Local);
     }
     for child in node.children() {
         if let NodeOrToken::Node(sub) = child {
@@ -1871,7 +1886,15 @@ fn walk_ra_param_scope(
     scopes: &mut Vec<RaScope>,
     out: &mut std::collections::HashMap<(u32, u32), Box<str>>,
 ) {
-    scopes.push(RaScope::default());
+    let kind = if raw_kind(node.kind().0) == SyntaxKind::FN {
+        RaScopeKind::Function
+    } else {
+        RaScopeKind::Block
+    };
+    scopes.push(RaScope {
+        kind,
+        ..RaScope::default()
+    });
     let mut cursor = start;
     for child in node.children() {
         let len = u32::from(child.text_len());
@@ -2085,12 +2108,8 @@ fn walk_ra_node(
     walk_ra_children(node, start, scopes, out);
 }
 
-/// Recursively flatten one `USE_TREE` (`a::b::{self, c as d, e as _}`) into lexical bindings.
-fn collect_use_tree(
-    tree: &GreenData,
-    prefix: &str,
-    map: &mut std::collections::HashMap<Box<str>, RaBinding>,
-) {
+/// Recursively flatten one `USE_TREE` (`a::b::{self, c as d, e as _}`) into both value and type namespaces.
+fn collect_use_tree(tree: &GreenData, prefix: &str, scope: &mut RaScope) {
     let mut segs = Vec::new();
     let mut rename = RenameTarget::None;
     let mut nested = Vec::new();
@@ -2152,19 +2171,23 @@ fn collect_use_tree(
     };
     if !nested.is_empty() {
         for sub in nested {
-            collect_use_tree(sub, &full, map);
+            collect_use_tree(sub, &full, scope);
         }
         return;
     }
     if is_star || full.is_empty() {
         return;
     }
-    let local = match rename {
+    let local: Box<str> = match rename {
         RenameTarget::Discard => return,
-        RenameTarget::Alias(alias) => alias,
-        RenameTarget::None => full.rsplit("::").next().unwrap_or(&full),
+        RenameTarget::Alias(alias) => alias.into(),
+        RenameTarget::None => full.rsplit("::").next().unwrap_or(&full).into(),
     };
-    let _prev = map.insert(local.into(), RaBinding::Use(full.into_boxed_str()));
+    let path_val: Box<str> = full.into_boxed_str();
+    let _prev_val = scope
+        .values
+        .insert(local.clone(), RaBinding::Use(path_val.clone()));
+    let _prev_ty = scope.types.insert(local, RaBinding::Use(path_val));
 }
 
 /// Extract ordered identifier/keyword segments from a Rust `PATH` green node.
@@ -2226,23 +2249,38 @@ fn resolve_ra_path(path_node: &GreenData, scopes: &[RaScope]) -> Option<Box<str>
     collect_path_segments(path_node, &mut segs);
     let (&head, rest) = segs.split_first()?;
     let mut resolved_head = head;
-    let is_qualified_prefix = !rest.is_empty();
-    for scope in scopes.iter().rev() {
-        if let Some(binding) = scope.bindings.get(head) {
-            match binding {
-                RaBinding::Use(full) => {
-                    resolved_head = full.as_ref();
-                    break;
+    if rest.is_empty() {
+        let mut crossed_fn = ryo_language::Flag::Lowered;
+        for scope in scopes.iter().rev() {
+            if let Some(binding) = scope.values.get(head) {
+                match binding {
+                    RaBinding::Use(full) => {
+                        resolved_head = full.as_ref();
+                        break;
+                    }
+                    RaBinding::Item => {
+                        resolved_head = head;
+                        break;
+                    }
+                    RaBinding::Local if crossed_fn == ryo_language::Flag::Lowered => {
+                        resolved_head = head;
+                        break;
+                    }
+                    RaBinding::Local => {}
                 }
-                RaBinding::Item => {
-                    resolved_head = head;
-                    break;
+            }
+            if scope.kind == RaScopeKind::Function {
+                crossed_fn = ryo_language::Flag::Raised;
+            }
+        }
+    } else {
+        for scope in scopes.iter().rev() {
+            if let Some(binding) = scope.types.get(head) {
+                match binding {
+                    RaBinding::Use(full) => resolved_head = full.as_ref(),
+                    RaBinding::Item | RaBinding::Local => resolved_head = head,
                 }
-                RaBinding::Local if !is_qualified_prefix => {
-                    resolved_head = head;
-                    break;
-                }
-                RaBinding::Local => {}
+                break;
             }
         }
     }

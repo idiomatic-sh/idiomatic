@@ -2540,6 +2540,62 @@ fn public_compiler_rejects_cyclic_edge_keys_and_slot_aliasing() {
 }
 
 #[test]
+fn self_dependent_edge_key_is_rejected_and_profile_merge_preserves_counts() {
+    use ryo_plan::pattern_plan::types::EdgeKey;
+
+    // P0-1b: Single-edge self-dependent keyed edge fails loudly at compile time (never reaches runtime).
+    let self_dep_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::After,
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    key: EdgeKey::Equal {
+                        sibling: Count(1),
+                        owner: Count(1),
+                        property: MatchProperty::Text,
+                    },
+                    target: StructuralMatch {
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits(2)],
+                        tests: vec![],
+                        edges: vec![],
+                        capture: CaptureMode::Operand(Count(1)),
+                    },
+                }],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            or_groups: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    assert!(matches!(
+        factory::compiler(QuietKit).compile(&[], &[self_dep_plan]),
+        Err(DirectCompileError::CyclicEdgeKey)
+    ));
+
+    // P1-8: ExecutionProfile::default() and merge() dynamically preserve all per-rule counts without truncation.
+    let mut dst = crate::direct_match::schema::ExecutionProfile::default();
+    let src = crate::direct_match::schema::ExecutionProfile {
+        per_rule_dispatches: vec![Count(3), Count(7)],
+        per_rule_hits: vec![Count(1), Count(2)],
+        per_rule_emitted: vec![Count(0), Count(1)],
+        ..crate::direct_match::schema::ExecutionProfile::default()
+    };
+    dst.merge(&src);
+    assert_eq!(dst.per_rule_dispatches, vec![Count(3), Count(7)]);
+    assert_eq!(dst.per_rule_hits, vec![Count(1), Count(2)]);
+    assert_eq!(dst.per_rule_emitted, vec![Count(0), Count(1)]);
+}
+
+#[test]
 fn ordered_file_or_groups_reject_pre_parse_with_zero_facts() -> Result<(), DirectTestError> {
     use ryo_plan::pattern_plan::types::OrBranches;
     // P1-1: Ordered file-only disjunction (`file < "a" or file > "z"`) rejects pre-parse with 0 parses/facts.

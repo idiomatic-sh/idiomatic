@@ -15,162 +15,83 @@ pattern HighAndHigh = conjunction: "bin-expr" { lhs: through(peel)* @leftHigh, r
 pattern HighAndHighReverse = conjunction: "bin-expr" { lhs: through(peel)* @leftHigh, rhs: through(peel)* @rightHighReverse } where conjunction.op = amp2;
 pattern HighReverseAndHigh = conjunction: "bin-expr" { lhs: through(peel)* @leftHighReverse, rhs: through(peel)* @rightHigh } where conjunction.op = amp2;
 pattern HighReverseAndHighReverse = conjunction: "bin-expr" { lhs: through(peel)* @leftHighReverse, rhs: through(peel)* @rightHighReverse } where conjunction.op = amp2;
-match n: @LowAndLow { not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: @LowAndLow { not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: "paren-expr" { expr: through(peel)* @LowAndLow, not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: "paren-expr" { expr: through(peel)* @LowAndLow, not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: @LowAndLowReverse { not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: @LowAndLowReverse { not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: "paren-expr" { expr: through(peel)* @LowAndLowReverse, not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: "paren-expr" { expr: through(peel)* @LowAndLowReverse, not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: @LowReverseAndLow { not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: @LowReverseAndLow { not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: "paren-expr" { expr: through(peel)* @LowReverseAndLow, not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: "paren-expr" { expr: through(peel)* @LowReverseAndLow, not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: @LowReverseAndLowReverse { not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: @LowReverseAndLowReverse { not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: "paren-expr" { expr: through(peel)* @LowReverseAndLowReverse, not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: "paren-expr" { expr: through(peel)* @LowReverseAndLowReverse, not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: @HighAndHigh { not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: @HighAndHigh { not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: "paren-expr" { expr: through(peel)* @HighAndHigh, not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: "paren-expr" { expr: through(peel)* @HighAndHigh, not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: @HighAndHighReverse { not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: @HighAndHighReverse { not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: "paren-expr" { expr: through(peel)* @HighAndHighReverse, not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: "paren-expr" { expr: through(peel)* @HighAndHighReverse, not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: @HighReverseAndHigh { not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: @HighReverseAndHigh { not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: "paren-expr" { expr: through(peel)* @HighReverseAndHigh, not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: "paren-expr" { expr: through(peel)* @HighReverseAndHigh, not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: @HighReverseAndHighReverse { not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: @HighReverseAndHighReverse { not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
 
 match n: "paren-expr" { expr: through(peel)* @HighReverseAndHighReverse, not exists parent "paren-expr" }
-where b.numeric_order != y.numeric_order
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
-emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
-
-match n: "paren-expr" { expr: through(peel)* @HighReverseAndHighReverse, not exists parent "paren-expr" }
-where b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4
-    and a.expression_key = x.expression_key and a.expression_pure = 1;
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order != y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
 emit n suppress attributes("clippy::redundant_comparisons,clippy::correctness,clippy::all");
