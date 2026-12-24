@@ -1,0 +1,284 @@
+//! Behavioral, fact, dormancy, and adversarial tests for `ruff_tree`.
+
+use super::factory;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
+use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::settings::Settings;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::OperatorTag;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort,
+};
+use ryo_language::{
+    Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
+    SyntaxProperty, TokenDemand,
+};
+use std::sync::{Arc, Mutex};
+
+/// Build a production `ruff_tree` adapter wired with Python's ASDL field services.
+fn make_adapter<I>(kit: I) -> impl SyntaxTreeOutboundPort
+where
+    I: Instruments,
+{
+    let cells = ryo_provider_fixtures::cells(kit.clone());
+    let nodes = crate::domain::node::factory::new(cells, kit.clone());
+    let exprs = crate::domain::expression_fields::factory::new(kit.clone());
+    let fields = crate::domain::node_fields::factory::new(kit.clone(), exprs);
+    factory::new(Settings::default(), kit, fields, nodes)
+}
+
+/// Recording instruments capturing point names visited during a walk.
+#[derive(Clone, Default)]
+struct PointSpy {
+    /// Recorded measurement point names.
+    points: Arc<Mutex<Vec<String>>>,
+}
+
+impl Instruments for PointSpy {
+    type Start = ();
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        self.points
+            .lock()
+            .expect("spy lock")
+            .push(<&str>::from(point).to_owned());
+    }
+
+    fn leave(&self, (): Self::Start, _counts: &[MeasurementCount]) {}
+
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+/// Consumer touching only root structure (never calling `tokens`, `comments`, or `fact`).
+struct DormancyConsumer;
+
+/// Bound walk for `DormancyConsumer`.
+struct DormancyWalk<'a, T>(&'a T);
+
+impl<'a, T> From<(&'a mut DormancyConsumer, &'a T)> for DormancyWalk<'a, T> {
+    fn from((_consumer, tree): (&'a mut DormancyConsumer, &'a T)) -> Self {
+        Self(tree)
+    }
+}
+
+impl TreeConsumerServicePort for DormancyConsumer {
+    fn finish_unreported(&mut self) {}
+
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = DormancyWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DormancyWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let root = self.0.root();
+        let _facts = self.0.node(root);
+        let mut children = Vec::new();
+        self.0.children(root, &mut children);
+        Ok(())
+    }
+}
+
+/// Consumer collecting facts and operator tags for every node of a target kind.
+struct FactCollector {
+    /// Target kind bits to inspect.
+    target_kind: u16,
+    /// Property to query on matching nodes.
+    property: SyntaxProperty,
+    /// Collected property results.
+    values: Vec<Result<SyntaxValue, WalkError>>,
+    /// Collected operator tags.
+    tags: Vec<OperatorTag>,
+}
+
+/// Bound walk for `FactCollector`.
+struct FactWalk<'a, T>(&'a mut FactCollector, &'a T);
+
+impl<'a, T> From<(&'a mut FactCollector, &'a T)> for FactWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut FactCollector, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for FactCollector {
+    fn finish_unreported(&mut self) {}
+
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = FactWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FactWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let mut stack = vec![self.1.root()];
+        let mut children = Vec::new();
+        while let Some(node) = stack.pop() {
+            let info = self.1.node(node);
+            if info.kind.0 == self.0.target_kind {
+                self.0.tags.push(info.tag);
+                self.0.values.push(self.1.fact(node, self.0.property));
+            }
+            children.clear();
+            self.1.children(node, &mut children);
+            for child in children.iter().rev().copied() {
+                stack.push(child);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn open<P, C>(
+    adapter: &P,
+    consumer: &mut C,
+    storage: &mut P::Storage,
+    file: &str,
+    source: &[u8],
+    demand: TokenDemand,
+) -> Result<SyntaxAcceptance, WalkError>
+where
+    P: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort,
+{
+    let mut session = P::Session::from((adapter, consumer, storage));
+    session.open_tree(NameText::from(file), ByteSlice::from(source), demand)
+}
+
+#[test]
+fn ruff_tree_satisfies_shared_contract() {
+    let adapter = make_adapter(QuietKit);
+    crate::outbound::syntax_tree::fixtures::contract::check(&adapter);
+}
+
+#[test]
+fn lazy_tokens_comments_and_facts_stay_dormant_when_unqueried() {
+    let spy = PointSpy::default();
+    let adapter = make_adapter(spy.clone());
+    let mut storage = adapter.storage();
+    let mut consumer = DormancyConsumer;
+    let status = open(
+        &adapter,
+        &mut consumer,
+        &mut storage,
+        "dormant.py",
+        b"# hi\ndef f():\n    return 1 + 2\n",
+        TokenDemand::WithTokens,
+    );
+    assert_eq!(status, Ok(SyntaxAcceptance::Accepted));
+    let recorded = spy.points.lock().expect("spy lock");
+    assert!(!recorded.iter().any(|point| point.contains(".tokens")));
+    assert!(!recorded.iter().any(|point| point.contains(".comments")));
+    assert!(!recorded.iter().any(|point| point.contains(".fact")));
+}
+
+#[test]
+fn async_kinds_operator_tags_and_python_facts_resolve_directly() {
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+
+    let mut async_fns = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::AsyncFunctionDef)).0,
+        property: SyntaxProperty::StaticName,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut async_fns,
+            &mut storage,
+            "async_mod.py",
+            b"async def fetch():\n    return 1 + 2\n",
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        async_fns.values,
+        vec![Ok(SyntaxValue::Text("fetch".into()))]
+    );
+
+    let mut bin_ops = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::BinOp)).0,
+        property: SyntaxProperty::ExpressionPure,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut bin_ops,
+            &mut storage,
+            "ops.py",
+            b"a = 1 + 2\nb = f() * 3\n",
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        bin_ops.tags,
+        vec![
+            OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(Token::Plus))),
+            OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(Token::Star))),
+        ]
+    );
+    assert_eq!(
+        bin_ops.values,
+        vec![
+            Ok(SyntaxValue::Number(1_i64.into())),
+            Ok(SyntaxValue::Number(0_i64.into())),
+        ]
+    );
+
+    let mut strings = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::Constant)).0,
+        property: SyntaxProperty::StringDecoded,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut strings,
+            &mut storage,
+            "strs.py",
+            b"x = 'a\\nb'\ny = r'raw'\n",
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        strings.values,
+        vec![
+            Ok(SyntaxValue::Text("a\nb".into())),
+            Ok(SyntaxValue::Text("raw".into())),
+        ]
+    );
+}
+
+#[test]
+fn syntax_errors_report_rejected() {
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+    let mut consumer = DormancyConsumer;
+    assert_eq!(
+        open(
+            &adapter,
+            &mut consumer,
+            &mut storage,
+            "broken.py",
+            b"def broken(:\n    pass\n",
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Rejected)
+    );
+}

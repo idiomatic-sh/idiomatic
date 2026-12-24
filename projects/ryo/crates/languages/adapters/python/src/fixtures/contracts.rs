@@ -212,6 +212,7 @@ where
                 crate::domain::brace_grammar::factory::new,
                 crate::domain::percent_grammar::factory::new,
                 crate::factory::build_readers,
+                crate::outbound::syntax_tree::adapters::ruff_tree::factory::new,
             ),
         },
     )
@@ -293,6 +294,7 @@ pub(crate) fn selected_walk() -> impl WalkProviderServicePort {
                 crate::domain::brace_grammar::factory::new,
                 crate::domain::percent_grammar::factory::new,
                 crate::factory::build_readers,
+                crate::outbound::syntax_tree::adapters::ruff_tree::factory::new,
             ),
         },
     )

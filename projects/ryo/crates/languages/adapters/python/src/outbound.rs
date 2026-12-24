@@ -5,6 +5,7 @@ pub(crate) mod format_syntax;
 pub(crate) mod manifest_reading;
 pub(crate) mod notes;
 pub(crate) mod syntax;
+pub(crate) mod syntax_tree;
 
 /// The pinned syntactic literal parser adapter.
 pub(crate) mod literal_expression;

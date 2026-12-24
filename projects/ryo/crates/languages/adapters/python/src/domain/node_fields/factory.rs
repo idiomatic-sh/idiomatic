@@ -7,7 +7,7 @@ use ryo_language::Instruments;
 /// Share one typed projection between module and embedded annotation walks.
 pub(crate) fn new(
     instruments: impl Instruments,
-    expressions: impl ExpressionFieldsServicePort + Send + Sync + 'static,
-) -> impl NodeFieldsServicePort + Send + Sync + 'static {
+    expressions: impl ExpressionFieldsServicePort + Clone + Send + Sync + 'static,
+) -> impl NodeFieldsServicePort + Clone + Send + Sync + 'static {
     NodeFieldsService::new(instruments, expressions)
 }

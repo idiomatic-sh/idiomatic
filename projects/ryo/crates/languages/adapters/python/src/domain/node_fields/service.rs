@@ -9,7 +9,7 @@ use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, ModModule, Stmt};
 use ryo_language::Instruments;
 
 /// Place statement and expression fields with one root-selected expression writer.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct NodeFieldsService<I, E> {
     /// Kit selected by the Python root.
     instruments: I,

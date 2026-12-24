@@ -68,6 +68,7 @@ use ryo_language::project::types::{ReaderRoles, TextRoles};
 use ryo_language::walk::concepts::bound_walk::interface::BoundWalkServicePort as _;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
 use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use std::sync::Arc;
@@ -76,7 +77,9 @@ use std::sync::Arc;
 pub(crate) fn build_walk<I, D, Words, Lookup, Cells, Terms, Selector, Diagnostics>(
     instruments: I,
     dependencies: D,
-) -> impl WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>
+) -> impl WalkFactoryServicePort<
+    Worker: WalkProviderServicePort<Instruments = I> + SyntaxTreeProviderServicePort,
+>
 where
     I: Instruments,
     D: Fn(
@@ -139,6 +142,7 @@ where
             crate::domain::brace_grammar::factory::new,
             crate::domain::percent_grammar::factory::new,
             build_readers,
+            crate::outbound::syntax_tree::adapters::ruff_tree::factory::new,
         ),
     );
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
@@ -582,7 +586,7 @@ pub fn new<
     registrar: &R,
 ) -> Result<
     LanguageConnection<
-        impl NumberedServicePort
+        impl NumberedServicePort<Worker: SyntaxTreeProviderServicePort>
         + 'static
         + use<
             I,

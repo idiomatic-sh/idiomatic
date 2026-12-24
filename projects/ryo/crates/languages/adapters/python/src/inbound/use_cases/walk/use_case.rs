@@ -36,6 +36,7 @@ use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::ParsedModuleServicePort as _;
 
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::types::{PythonPoint, PythonWalk};
 use core::cell::OnceCell;
 use ryo_language::author::types::{
@@ -58,6 +59,10 @@ use ryo_language::connection::types::{
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::{
     WalkProviderServicePort, WalkServicePort as WalkUseCase,
 };
@@ -66,7 +71,8 @@ use ryo_language::{
     Expansions, FileColumns, FileSummary, FormatField, FormatParse, FormatSpecification,
     Instruments, KindBits, LiteralExpressionParse, MeasurementCount, NameText, OptionalCapability,
     PointName, RawFormatField, RawFormatSegment, Relation, RelationsItem, RowsServicePort as Rows,
-    TableFillServicePort as TableFill, TextCarriage, TreeReadServicePort as TreeRead, UnknownName,
+    SyntaxAcceptance, TableFillServicePort as TableFill, TextCarriage, TokenDemand,
+    TreeReadServicePort as TreeRead, UnknownName,
 };
 use strum::EnumCount as _;
 
@@ -130,6 +136,7 @@ impl<P> WalkProviderService<P> {
 /// The ports the walk calls, which the edge injects.
 pub(super) struct WalkPorts<
     S,
+    Z,
     N,
     I: Instruments,
     B,
@@ -170,6 +177,8 @@ pub(super) struct WalkPorts<
 
     /// The parser adapter.
     pub(crate) syntax: S,
+    /// Zero-shadow-tree native syntax fact adapter.
+    pub(crate) syntax_tree: Z,
     /// The per-file note collaborators, composed once at link time.
     pub(crate) notes: WalkNotes<N, E>,
     /// The brace-format parser adapter.
@@ -196,6 +205,7 @@ impl Default for PythonWalkScratch {
 
 impl<
     S,
+    Z,
     N,
     I,
     B,
@@ -216,11 +226,14 @@ impl<
     Q: BuffersServicePort,
     Y: SyntaxServicePort + Send + Sync + 'static,
 > WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>
+    for WalkProviderService<
+        WalkPorts<S, Z, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>,
+    >
 where
     E: FactNotesServicePort,
     A: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I>,
+    Z: Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
     I: Instruments,
     B: BraceFormatOutboundPort,
@@ -393,6 +406,7 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
 
 impl<
     S,
+    Z,
     N,
     I,
     B,
@@ -418,20 +432,25 @@ impl<
     for WalkUseCaseImpl<
         '_,
         Tree,
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>,
+        WalkProviderService<
+            WalkPorts<S, Z, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>,
+        >,
         V,
     >
 where
     E: FactNotesServicePort,
     A: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I>,
+    Z: Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
     I: Instruments,
     B: BraceFormatOutboundPort,
     F: FormatSyntaxOutboundPort,
     L: LiteralExpressionOutboundPort,
     V: ParsedVisitServicePort<
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>,
+        WalkProviderService<
+            WalkPorts<S, Z, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>,
+        >,
     >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -532,6 +551,7 @@ impl From<FillQuality> for FillCompleteness {
 }
 impl<
     S,
+    Z,
     N,
     I: Instruments,
     B,
@@ -551,7 +571,7 @@ impl<
     M: StandardFormatSpecServicePort + Send + Sync + 'static,
     Q: BuffersServicePort,
     Y: SyntaxServicePort + Send + Sync + 'static,
-> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>
+> WalkProviderService<WalkPorts<S, Z, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>
 {
     /// Readers shared by lazy and direct views.
     const fn direct(&self) -> &PythonWalk<I, R, U, J, G, Y, K> {
@@ -591,6 +611,7 @@ impl<
 
 impl<
     S,
+    Z,
     N,
     I,
     B,
@@ -612,12 +633,18 @@ impl<
     Y: SyntaxServicePort + Send + Sync + 'static,
 >
     SyntaxRenderer<
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>,
-    > for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>
+        WalkProviderService<
+            WalkPorts<S, Z, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>,
+        >,
+    >
+    for WalkProviderService<
+        WalkPorts<S, Z, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>,
+    >
 where
     E: FactNotesServicePort,
     A: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I>,
+    Z: Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
     I: Instruments,
     B: BraceFormatOutboundPort,
@@ -635,6 +662,7 @@ where
 
 impl<
     S,
+    Z,
     N,
     I,
     B,
@@ -655,11 +683,14 @@ impl<
     Q: BuffersServicePort,
     Y: SyntaxServicePort + Send + Sync + 'static,
 > FillersServicePort
-    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>>
+    for WalkProviderService<
+        WalkPorts<S, Z, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>,
+    >
 where
     E: FactNotesServicePort,
     A: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I>,
+    Z: Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
     I: Instruments,
     B: BraceFormatOutboundPort,
@@ -763,5 +794,121 @@ where
 
     fn vocabulary(&self) -> WalkVocabulary {
         self.ports.direct.vocabulary.vocabulary()
+    }
+}
+
+impl<
+    S,
+    Z,
+    N,
+    I: Instruments,
+    B,
+    F,
+    L,
+    A,
+    E,
+    R,
+    D,
+    P,
+    T,
+    U,
+    H: NameBatchServicePort,
+    J: LiteralFactsServicePort + Clone + Send + Sync + 'static,
+    G: NodeServicePort + Clone + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
+    K: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    M: StandardFormatSpecServicePort + Send + Sync + 'static,
+    Q: BuffersServicePort,
+> SyntaxTreeProviderServicePort
+    for WalkProviderService<
+        WalkPorts<S, Z, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>,
+    >
+where
+    Z: SyntaxTreeOutboundPort,
+{
+    type Storage = Z::Storage;
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = TreeSessionService<'a, Z, C>
+    where
+        Self: 'a;
+
+    fn storage(&self) -> Self::Storage {
+        self.ports.syntax_tree.storage()
+    }
+}
+
+/// Borrowed tree session forwarding directly to `SyntaxTreeOutboundPort`.
+pub(super) struct TreeSessionService<'a, Z, C>
+where
+    Z: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort + 'a,
+{
+    /// Underlying native tree session.
+    inner: Z::Session<'a, C>,
+}
+
+impl<
+    'a,
+    S,
+    Z,
+    N,
+    I: Instruments,
+    B,
+    F,
+    L,
+    A,
+    E,
+    R,
+    D,
+    P,
+    T,
+    U,
+    H: NameBatchServicePort,
+    J: LiteralFactsServicePort + Clone + Send + Sync + 'static,
+    G: NodeServicePort + Clone + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
+    K: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
+    M: StandardFormatSpecServicePort + Send + Sync + 'static,
+    Q: BuffersServicePort,
+    C,
+>
+    From<(
+        &'a WalkProviderService<
+            WalkPorts<S, Z, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>,
+        >,
+        &'a mut C,
+        &'a mut Z::Storage,
+    )> for TreeSessionService<'a, Z, C>
+where
+    Z: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort + 'a,
+{
+    fn from(
+        (worker, consumer, storage): (
+            &'a WalkProviderService<
+                WalkPorts<S, Z, N, I, B, F, L, A, E, R, D, P, T, U, H, J, G, Y, K, M, Q>,
+            >,
+            &'a mut C,
+            &'a mut Z::Storage,
+        ),
+    ) -> Self {
+        Self {
+            inner: Z::Session::from((&worker.ports.syntax_tree, consumer, storage)),
+        }
+    }
+}
+
+impl<'a, Z, C> SyntaxTreeSessionServicePort for TreeSessionService<'a, Z, C>
+where
+    Z: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort + 'a,
+{
+    fn open_tree(
+        &mut self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        demand: TokenDemand,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        self.inner.open_tree(file, source, demand)
     }
 }

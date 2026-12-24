@@ -6,6 +6,6 @@ use ryo_language::Instruments;
 /// Keep one expression projection on the parser worker.
 pub(crate) fn new(
     instruments: impl Instruments,
-) -> impl ExpressionFieldsServicePort + Send + Sync + 'static {
+) -> impl ExpressionFieldsServicePort + Clone + Send + Sync + 'static {
     ExpressionFieldsService::new(instruments)
 }

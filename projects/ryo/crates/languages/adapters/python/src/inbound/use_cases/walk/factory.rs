@@ -36,6 +36,7 @@ use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::settings::Settings;
 use crate::types::{FixedCatalog, ModelLookups, PythonWalk};
 use ryo_language::CellsServicePort as Cells;
@@ -48,6 +49,7 @@ use ryo_language::project::types::{ReaderRoles, TextRoles};
 use ryo_language::walk::concepts::bound_walk::types::WalkParts;
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use std::sync::Arc;
 
 /// Keep the reader and parser graphs on the same worker and dictionary.
@@ -145,6 +147,8 @@ pub(crate) fn new<
     BracesFactory,
     PercentsFactory,
     ReadersFactory,
+    TreeAdapter,
+    TreeFactory,
 >(
     instruments: I,
     WalkParts {
@@ -152,6 +156,7 @@ pub(crate) fn new<
         constructors,
     }: WalkParts<TextRoles<Words, Q, C, Source, Diag, Settings>, Constructors>,
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch: AsMut<PythonWalkScratch>>
++ SyntaxTreeProviderServicePort
 where
     I: Instruments,
     Words: Dictionaries<Instruments = I>,
@@ -202,6 +207,7 @@ where
         BracesFactory,
         PercentsFactory,
         ReadersFactory,
+        TreeFactory,
     )>,
     BindBuffers: FnOnce(I, PointName) -> Policy,
     Policy: BuffersServicePort,
@@ -275,6 +281,9 @@ where
     Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
     ChildFactory: FnOnce(I) -> Children,
     FieldsFactory: FnOnce(I, Children) -> Fields,
+    Fields: Clone,
+    TreeFactory: FnOnce(Settings, I, Fields, G) -> TreeAdapter,
+    TreeAdapter: SyntaxTreeOutboundPort,
     AnnotationsFactory: FnOnce(M, Scope, Arc<Lexical>, Semantic, I) -> Ann,
     SemanticFactory: FnOnce(Voc, G, I) -> Semantic,
     FactsFactory: FnOnce(G, I) -> E,
@@ -350,11 +359,10 @@ where
         braces,
         percents,
         readers,
+        syntax_tree,
     ) = constructors.into();
     let kit = || instruments.clone();
-    let settings = roles.relations;
-    let lookup = roles.lookup.clone();
-    let cells = roles.cells.clone();
+    let (settings, lookup, cells) = (roles.relations, roles.lookup.clone(), roles.cells.clone());
     let nodes = nodes(cells.clone(), kit());
     let models = (
         declare, define, resolve, lookups, frames, schedule, reaching, flow, builder,
@@ -371,25 +379,23 @@ where
     );
     let selected = bind_catalog(kit(), roles, nodes.clone(), models, inputs);
     let words = || selected.spelling.clone();
-    let terms = labels(kit());
     let table = lookup.clone();
-    let grammar = syntax(kit(), cells.clone(), table, terms, FIXED_CATALOG);
-    let layout = layout(nodes.clone(), links(kit()), kit());
+    let grammar = syntax(kit(), cells.clone(), table, labels(kit()), FIXED_CATALOG);
+    let lay = layout(nodes.clone(), links(kit()), kit());
     let direct = PythonWalk {
         renderer: renderer(words(), kit()),
         nodes: nodes.clone(),
         vocabulary: grammar,
-        indentation: indent(words(), nodes.clone(), layout, cells, kit()),
+        indentation: indent(words(), nodes.clone(), lay, cells, kit()),
         fills: fills(kit(), selected.items),
         literals: selected.literals,
         instruments: kit(),
     };
-    let projection = fields(kit(), children(kit()));
+    let proj = fields(kit(), children(kit()));
+    let syntax_tree = syntax_tree(settings, kit(), proj.clone(), nodes.clone());
     let specs = spec_facts(nodes.clone(), kit());
     let text = direct.literals.clone();
-    let embedded = selected.annotations;
     let reset = PointName::from(crate::domain::language::constants::POINT_WORKER_RESET);
-
     WalkProviderService::new(WalkPorts {
         buffers: buffers(kit(), reset),
         spelling: selected.spelling.clone(),
@@ -399,9 +405,10 @@ where
         fstrings: fstrings(words(), nodes.clone(), specs, text, kit()),
         direct,
         language: language(kit()),
-        syntax: parser(settings, kit(), projection, nodes.clone(), embedded),
+        syntax: parser(settings, kit(), proj, nodes.clone(), selected.annotations),
+        syntax_tree,
         notes: WalkNotes {
-            facts: facts(nodes.clone(), kit()),
+            facts: facts(nodes, kit()),
             codec: codec(kit()),
         },
         brace_format: brace(braces(kit()), kit()),

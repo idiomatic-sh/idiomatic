@@ -7,7 +7,7 @@ use ruff_python_ast::{AnyNodeRef, Expr, ExprAttribute, FStringPartRef};
 use ryo_language::Instruments;
 
 /// Places expression children in source order using the parser worker's instruments.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct ExpressionFieldsService<I> {
     /// Shared by ordinary expressions and embedded annotations.
     instruments: I,
