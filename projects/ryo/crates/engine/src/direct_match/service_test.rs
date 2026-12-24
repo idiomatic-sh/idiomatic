@@ -1770,3 +1770,93 @@ fn byte_guard_inner_concat_hir_and_root_end_bound_prune_before_work() -> Result<
     assert_eq!(bound_hits.len(), 0);
     Ok(())
 }
+
+#[test]
+fn op_spelling_and_source_one_of_execute_without_token_scans() -> Result<(), DirectTestError> {
+    let provider = FixtureProvider {
+        nodes: vec![
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(1),
+                    field: FieldCode::NO_FIELD,
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(0),
+                        end: Offset(6),
+                    },
+                },
+                children: vec![1, 2],
+                fact_name: None,
+                fact_number: None,
+            },
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(2),
+                    field: FieldCode(1),
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(0),
+                        end: Offset(3),
+                    },
+                },
+                children: vec![],
+                fact_name: None,
+                fact_number: None,
+            },
+            FixtureNode {
+                facts: NodeFacts {
+                    kind: KindBits(2),
+                    field: FieldCode(2),
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(3),
+                        end: Offset(6),
+                    },
+                },
+                children: vec![],
+                fact_name: None,
+                fact_number: None,
+            },
+        ],
+        tokens: vec![],
+        comments: vec![],
+        annotation_kind: AnnotationKind::Absent,
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+    };
+    let set_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![
+                    StructuralTest::SourceOneOf(vec![
+                        WordText::from("foo".to_owned()),
+                        WordText::from("bar".to_owned()),
+                    ]),
+                    StructuralTest::ExcludeSourceOneOf(vec![WordText::from("bar".to_owned())]),
+                ],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![MatchCondition {
+                left: MatchValue::Read(Count(0), MatchProperty::Text),
+                comparison: Comparison::In,
+                right: MatchValue::ByteSet(vec![
+                    WordText::from("foo".to_owned()),
+                    WordText::from("baz".to_owned()),
+                ]),
+            }],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let hits = run_fixture_plans(&provider, &[], &[set_plan], "x.ts", b"foobar")?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].start, hits[0].end), (0, 3));
+    assert_eq!(provider.fact_calls.get(), 0);
+    Ok(())
+}

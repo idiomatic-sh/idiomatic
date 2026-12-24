@@ -3,7 +3,7 @@ use super::interface::PatternPlanServicePort;
 use super::types::{CaptureMode, Navigation, PatternFault, Seal};
 use crate::cases;
 use instrumentation::Off;
-use ryo_relations::description::types::{FieldWord, KindWord};
+use ryo_relations::description::types::{FieldWord, FixedName, GrammarClosure, KindWord};
 use ryo_ryoql::pattern::types::PatternLibrary;
 
 #[test]
@@ -302,4 +302,63 @@ fn ancestor_scans_depend_on_the_declared_file_root() {
             }
         }
     }
+}
+
+#[test]
+fn leaf_node_regex_op_spelling_and_in_sets_validate_against_vocabulary() {
+    let planner = crate::cases_test::graph::patterns(Off, Off);
+    let mut vocabulary = cases::sample_kinds().0.remove(0);
+    vocabulary.kinds = ["leaf", "expr", "tok"]
+        .map(|name| KindWord::from(name.to_owned()))
+        .to_vec();
+    vocabulary.fixed = ["&&", "||", "==", "!="]
+        .map(|word| FixedName::from(word.to_owned()))
+        .to_vec();
+    vocabulary.grammar = vec![
+        GrammarClosure {
+            root: 0,
+            children: vec![2],
+            descendants: vec![2],
+        },
+        GrammarClosure {
+            root: 1,
+            children: vec![0, 1, 2],
+            descendants: vec![0, 1, 2],
+        },
+    ];
+    let lower = |query: &str| planner.lower(query.into(), &vocabulary, 2_usize.into());
+
+    // Leaf nodes allow matches/excludes/in/not in; compound nodes still reject regexes.
+    let _leaf_re = lower(r#"match x: leaf where x.excludes = "^_"; emit x;"#).expect("leaf regex");
+    let _leaf_in =
+        lower(r#"match x: leaf where x.text in ["bool", "char"]; emit x;"#).expect("leaf in");
+    let _leaf_not_in =
+        lower(r#"match x: leaf where x.text not in ["_"]; emit x;"#).expect("leaf not in");
+    assert!(matches!(
+        lower(r#"match x: expr where x.matches = "foo"; emit x;"#),
+        Err(PatternFault::Element)
+    ));
+    assert!(matches!(
+        lower(r#"match x: _ where x.excludes = "foo"; emit x;"#),
+        Err(PatternFault::Element)
+    ));
+
+    // Operator spelling validates strictly against vocabulary.fixed.
+    let _op_eq = lower(r#"match x: expr where x.op = "&&"; emit x;"#).expect("op eq");
+    let _op_in = lower(r#"match x: expr where x.op in ["&&", "||"]; emit x;"#).expect("op in");
+    let _op_not_in =
+        lower(r#"match x: expr where x.op not in ["==", "!="]; emit x;"#).expect("op not in");
+    assert!(matches!(
+        lower(r#"match x: expr where x.op = "bogus"; emit x;"#),
+        Err(PatternFault::Element)
+    ));
+    assert!(matches!(
+        lower(r#"match x: expr where x.op in ["&&", "bogus"]; emit x;"#),
+        Err(PatternFault::Element)
+    ));
+
+    // Clause-level `in` / `not in` validates scalar domain.
+    let _where_in =
+        lower(r#"match x: leaf where x.binding_kind not in ["const", "parameter"]; emit x;"#)
+            .expect("clause not in");
 }

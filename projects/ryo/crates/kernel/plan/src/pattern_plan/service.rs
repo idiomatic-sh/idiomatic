@@ -1,7 +1,7 @@
 //! Bind structural patterns to a single provider's closed vocabulary.
 use super::constants as words;
 use super::interface::PatternPlanServicePort;
-use super::schema::{DescendantScans, ScalarDomain};
+use super::schema::{DescendantScans, LeafKind, ScalarDomain, validate_op_spellings};
 use super::types::{
     CaptureMode, Comparison, EdgePath, EmissionPolicy, MatchClause, MatchCondition, MatchElement,
     MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, PatternFault, PolicyRequest,
@@ -544,12 +544,43 @@ fn expand(
             };
         }
     }
+    lower_properties(scope, &tree.properties, &mut shape)?;
     let token = shape
         .kinds
         .iter()
         .all(|kind| usize::from(u16::from(*kind)) >= usize::from(scope.node_count));
-    for test in &tree.properties {
+    for edge in &tree.edges {
+        if token
+            && matches!(
+                edge.axis,
+                PatternAxis::Field(_) | PatternAxis::Has | PatternAxis::Contains
+            )
+        {
+            return Err(PatternFault::Element);
+        }
+        shape.edges.push(resolve_edge(scope, edge)?);
+    }
+    Ok(shape)
+}
+
+/// Lower local `NodeProperty` predicates with strict vocabulary and leaf-node regex validation.
+fn lower_properties(
+    scope: &Resolution<'_>,
+    properties: &[NodeProperty],
+    shape: &mut StructuralMatch,
+) -> Result<(), PatternFault> {
+    let token = shape
+        .kinds
+        .iter()
+        .all(|kind| usize::from(u16::from(*kind)) >= usize::from(scope.node_count));
+    let leaf_node = shape.element == MatchElement::Node
+        && !shape.kinds.is_empty()
+        && shape.kinds.iter().all(|&kind| {
+            LeafKind::classify(scope.vocabulary, scope.node_count, kind) == LeafKind::Leaf
+        });
+    for test in properties {
         if shape.element != MatchElement::Token
+            && !leaf_node
             && matches!(
                 test,
                 NodeProperty::Matches(_) | NodeProperty::Excludes(_) | NodeProperty::Capture(_)
@@ -566,30 +597,42 @@ fn expand(
             NodeProperty::Source(bytes) | NodeProperty::Text(bytes) => {
                 StructuralTest::Source(bytes.clone())
             }
+            NodeProperty::SourceIn(words) if !words.is_empty() => {
+                StructuralTest::SourceOneOf(words.clone())
+            }
+            NodeProperty::SourceNotIn(words) if !words.is_empty() => {
+                StructuralTest::ExcludeSourceOneOf(words.clone())
+            }
             NodeProperty::Op(word) if !token => {
-                refine_tag(&mut shape.tests, &[resolve_kind(scope, word)?]);
+                if let Ok(kind) = resolve_kind(scope, word) {
+                    refine_tag(&mut shape.tests, &[kind]);
+                } else {
+                    let spellings =
+                        validate_op_spellings(scope.vocabulary, std::slice::from_ref(word))?;
+                    shape.tests.push(StructuralTest::OpSpelling(spellings));
+                }
                 continue;
+            }
+            NodeProperty::OpIn(words) if !token => {
+                StructuralTest::OpSpelling(validate_op_spellings(scope.vocabulary, words)?)
+            }
+            NodeProperty::OpNotIn(words) if !token => {
+                StructuralTest::ExcludeOpSpelling(validate_op_spellings(scope.vocabulary, words)?)
             }
             NodeProperty::LineHead => StructuralTest::LineHead,
             NodeProperty::StartLine(value) => StructuralTest::Line(count(*value)?),
-            NodeProperty::Capture(_) | NodeProperty::Op(_) => {
+            NodeProperty::Capture(_)
+            | NodeProperty::Op(_)
+            | NodeProperty::OpIn(_)
+            | NodeProperty::OpNotIn(_)
+            | NodeProperty::SourceIn(_)
+            | NodeProperty::SourceNotIn(_) => {
                 return Err(PatternFault::Element);
             }
         };
         shape.tests.push(predicate);
     }
-    for edge in &tree.edges {
-        if token
-            && matches!(
-                edge.axis,
-                PatternAxis::Field(_) | PatternAxis::Has | PatternAxis::Contains
-            )
-        {
-            return Err(PatternFault::Element);
-        }
-        shape.edges.push(resolve_edge(scope, edge)?);
-    }
-    Ok(shape)
+    Ok(())
 }
 
 /// Assign dense slots only to values live at the projection.
@@ -606,6 +649,12 @@ fn scalar(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<MatchValue,
     Ok(match value {
         WrittenValue::Path(_) => return Err(PatternFault::Element),
         WrittenValue::Bytes(text) => MatchValue::Bytes(text.clone()),
+        WrittenValue::ByteSet(values) => {
+            if values.is_empty() {
+                return Err(PatternFault::Element);
+            }
+            MatchValue::ByteSet(values.clone())
+        }
         WrittenValue::Number(number) => MatchValue::Number(*number),
         WrittenValue::Property(name, word) => MatchValue::Read(slot(names, name), property(word)?),
         WrittenValue::Add(lhs, rhs) | WrittenValue::Subtract(lhs, rhs) => {
@@ -714,6 +763,8 @@ fn condition(
         words::AT_LEAST => Comparison::AtLeast,
         words::MATCHES if matches!(right, MatchValue::Bytes(_)) => Comparison::Matches,
         words::EXCLUDES if matches!(right, MatchValue::Bytes(_)) => Comparison::Excludes,
+        words::IN if matches!(right, MatchValue::ByteSet(_)) => Comparison::In,
+        words::NOT_IN if matches!(right, MatchValue::ByteSet(_)) => Comparison::NotIn,
         _ => return Err(PatternFault::Element),
     };
     if ScalarDomain::from(&left) == ScalarDomain::Expression

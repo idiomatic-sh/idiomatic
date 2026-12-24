@@ -9,7 +9,7 @@ use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    NodeFacts, OperatorTag, SyntaxToken, TokenSelection, TokenSignificance,
+    NodeFacts, NodeOperator, OperatorTag, SyntaxToken, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{CaptureMode, EdgePath, MatchElement, Navigation, Seal};
@@ -268,7 +268,13 @@ impl MatcherServicePort for MatcherService {
             id: canonical_id(facts.span, facts.kind),
             field_index: Count(0),
         };
-        if !matches_local(ctx.source, ctx.line_starts, candidate, &clause.root)? {
+        if !matches_local(
+            ctx.tree,
+            ctx.source,
+            ctx.line_starts,
+            candidate,
+            &clause.root,
+        )? {
             return Ok(());
         }
         let mut env = EvalEnv {
@@ -315,7 +321,13 @@ impl MatcherServicePort for MatcherService {
             id: canonical_id(token.span, token.kind),
             field_index,
         };
-        if !matches_local(ctx.source, ctx.line_starts, candidate, &clause.root)? {
+        if !matches_local(
+            ctx.tree,
+            ctx.source,
+            ctx.line_starts,
+            candidate,
+            &clause.root,
+        )? {
             return Ok(());
         }
         ctx.extra_ancestors.push(owner);
@@ -350,15 +362,53 @@ impl MatcherServicePort for MatcherService {
     }
 }
 
-/// Check O(1) kind, element category, operator tag, source bytes, line, line-head, and regexes.
-fn matches_local<Node>(
+/// Check O(1) operator spelling constraints via `tree.operator(node)`.
+fn matches_op_spelling<T>(
+    tree: &T,
     source: &[u8],
-    line_starts: &mut Vec<usize>,
-    candidate: Candidate<Node>,
+    candidate: Candidate<T::Node>,
     shape: &CompiledShape,
 ) -> Result<bool, WalkError>
 where
-    Node: Copy,
+    T: SyntaxTreeServicePort,
+{
+    if shape.op_spellings.is_empty() && shape.exclude_op_spellings.is_empty() {
+        return Ok(true);
+    }
+    let Candidate::Node { node, .. } = candidate else {
+        return Ok(false);
+    };
+    let NodeOperator::Present { span: op_span, .. } = tree.operator(node) else {
+        return Ok(false);
+    };
+    let op_start =
+        usize::try_from(u32::from(op_span.start)).map_err(|_error| WalkError::Library)?;
+    let op_end = usize::try_from(u32::from(op_span.end)).map_err(|_error| WalkError::Library)?;
+    let op_bytes = source.get(op_start..op_end).ok_or(WalkError::Library)?;
+    if !shape.op_spellings.is_empty()
+        && !shape
+            .op_spellings
+            .iter()
+            .any(|expected| expected.as_ref() == op_bytes)
+    {
+        return Ok(false);
+    }
+    Ok(!shape
+        .exclude_op_spellings
+        .iter()
+        .any(|forbidden| forbidden.as_ref() == op_bytes))
+}
+
+/// Check O(1) kind, element category, operator tag/spelling, source bytes/sets, line, line-head, and regexes.
+fn matches_local<T>(
+    tree: &T,
+    source: &[u8],
+    line_starts: &mut Vec<usize>,
+    candidate: Candidate<T::Node>,
+    shape: &CompiledShape,
+) -> Result<bool, WalkError>
+where
+    T: SyntaxTreeServicePort,
 {
     let element_ok = match (shape.element, candidate) {
         (MatchElement::Node, Candidate::Node { .. })
@@ -383,6 +433,9 @@ where
             return Ok(false);
         }
     }
+    if !matches_op_spelling(tree, source, candidate, shape)? {
+        return Ok(false);
+    }
     let span = candidate.span();
     let start = usize::try_from(u32::from(span.start)).map_err(|_error| WalkError::Library)?;
     let end = usize::try_from(u32::from(span.end)).map_err(|_error| WalkError::Library)?;
@@ -390,6 +443,21 @@ where
 
     if let SourceExact::Exact(expected) = &shape.source_exact
         && bytes != expected.as_ref()
+    {
+        return Ok(false);
+    }
+    if !shape.source_one_of.is_empty()
+        && !shape
+            .source_one_of
+            .iter()
+            .all(|set| set.iter().any(|expected| expected.as_ref() == bytes))
+    {
+        return Ok(false);
+    }
+    if shape
+        .exclude_source_one_of
+        .iter()
+        .any(|forbidden| forbidden.as_ref() == bytes)
     {
         return Ok(false);
     }
@@ -1004,7 +1072,7 @@ where
                     id: canonical_id(tok.span, tok.kind),
                     field_index: Count(field_pos),
                 };
-                if matches_local(env.source, env.line_starts, cand, &edge.target)? {
+                if matches_local(env.tree, env.source, env.line_starts, cand, &edge.target)? {
                     if edge.target.needs_siblings == Flag::Raised && unified_ready == Flag::Lowered
                     {
                         unified_items =
@@ -1245,7 +1313,7 @@ where
             id: canonical_id(facts.span, facts.kind),
             field_index: Count(target.field_pos),
         };
-        if matches_local(env.source, env.line_starts, cand, &edge.target)? {
+        if matches_local(env.tree, env.source, env.line_starts, cand, &edge.target)? {
             let mut child_env = EvalEnv {
                 tree: env.tree,
                 source: env.source,
@@ -1487,7 +1555,7 @@ where
         id: canonical_id(facts.span, facts.kind),
         field_index: Count(idx),
     };
-    if matches_local(env.source, env.line_starts, cand, &edge.target)? {
+    if matches_local(env.tree, env.source, env.line_starts, cand, &edge.target)? {
         let owned_siblings = if edge.target.needs_siblings == Flag::Raised {
             env.scratch
                 .desc_nodes
@@ -1551,7 +1619,7 @@ where
             id: canonical_id(token.span, token.kind),
             field_index: Count(idx),
         };
-        if matches_local(env.source, env.line_starts, cand, &edge.target)? {
+        if matches_local(env.tree, env.source, env.line_starts, cand, &edge.target)? {
             let mut tok_env = EvalEnv {
                 tree: env.tree,
                 source: env.source,
@@ -1617,7 +1685,7 @@ where
         id: canonical_id(parent.facts.span, parent.facts.kind),
         field_index: Count(0),
     };
-    if !matches_local(env.source, env.line_starts, cand, &edge.target)? {
+    if !matches_local(env.tree, env.source, env.line_starts, cand, &edge.target)? {
         return Ok(());
     }
     let (popped, base_slice) = if let Some(frame) = env.extra_ancestors.pop() {
@@ -1671,7 +1739,7 @@ where
         id: canonical_id(frame.facts.span, frame.facts.kind),
         field_index: Count(0),
     };
-    if !matches_local(env.source, env.line_starts, cand, &edge.target)? {
+    if !matches_local(env.tree, env.source, env.line_starts, cand, &edge.target)? {
         return Ok(Flag::Lowered);
     }
     let (anc_siblings, anc_idx) = if edge.target.needs_siblings == Flag::Raised {
@@ -1897,7 +1965,7 @@ where
         id: canonical_id(facts.span, facts.kind),
         field_index: Count(sib_idx),
     };
-    if !matches_local(env.source, env.line_starts, cand, &edge.target)? {
+    if !matches_local(env.tree, env.source, env.line_starts, cand, &edge.target)? {
         return Ok(Flag::Lowered);
     }
     let mut sib_env = EvalEnv {
@@ -2006,7 +2074,7 @@ where
                     id: canonical_id(facts.span, facts.kind),
                     field_index: Count(child_idx),
                 };
-                if !matches_local(env.source, env.line_starts, cand, &edge.target)? {
+                if !matches_local(env.tree, env.source, env.line_starts, cand, &edge.target)? {
                     continue;
                 }
                 let mut sib_env = EvalEnv {
@@ -2037,7 +2105,7 @@ where
                     id: canonical_id(tok.span, tok.kind),
                     field_index: Count(item_idx),
                 };
-                if !matches_local(env.source, env.line_starts, cand, &edge.target)? {
+                if !matches_local(env.tree, env.source, env.line_starts, cand, &edge.target)? {
                     continue;
                 }
                 let mut sib_env = EvalEnv {

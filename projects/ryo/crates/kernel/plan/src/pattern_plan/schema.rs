@@ -1,7 +1,58 @@
 //! Compile-time value domains.
 use super::types::{MatchProperty, MatchValue, Navigation, PatternFault, StructuralMatch};
 use ryo_relations::description::types::{KindVocabulary, SyntaxProperty};
+use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::KindBits;
+
+/// Whether a vocabulary node kind is a pure lexical leaf (zero AST node descendants).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LeafKind {
+    /// No AST node descendants in the declared grammar closure.
+    Leaf,
+    /// Compound production or undeclared kind.
+    Compound,
+}
+
+impl LeafKind {
+    /// Classify `kind` against `vocabulary.grammar`.
+    pub(super) fn classify(vocabulary: &KindVocabulary, node_count: Count, kind: KindBits) -> Self {
+        let code = u16::from(kind);
+        if usize::from(code) < usize::from(node_count)
+            && vocabulary.grammar.iter().any(|entry| {
+                entry.root == code
+                    && entry
+                        .descendants
+                        .iter()
+                        .all(|&desc| usize::from(desc) >= usize::from(node_count))
+            })
+        {
+            Self::Leaf
+        } else {
+            Self::Compound
+        }
+    }
+}
+
+/// Validate a non-empty list of exact operator spellings against `vocabulary.fixed`.
+pub(super) fn validate_op_spellings(
+    vocabulary: &KindVocabulary,
+    names: &[WordText],
+) -> Result<Vec<WordText>, PatternFault> {
+    if names.is_empty() {
+        return Err(PatternFault::Element);
+    }
+    for name in names {
+        if !vocabulary
+            .fixed
+            .iter()
+            .any(|entry| entry.as_ref() == name.as_ref())
+        {
+            return Err(PatternFault::Element);
+        }
+    }
+    Ok(names.to_vec())
+}
 
 /// Count descendant searches bottom up after all definitions have been expanded.
 pub(super) struct DescendantScans(Count);
@@ -52,6 +103,7 @@ impl From<&MatchValue> for ScalarDomain {
                 ScalarDomain::Expression
             }
             MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
             | MatchValue::Read(
                 _,
                 MatchProperty::Text

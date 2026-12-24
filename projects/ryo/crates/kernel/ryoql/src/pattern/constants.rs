@@ -42,6 +42,10 @@ pub(super) const NEAREST: Terminal = Terminal("nearest");
 pub(super) const WHERE: Terminal = Terminal("where");
 /// The `and` terminal.
 pub(super) const AND: Terminal = Terminal("and");
+/// The `in` terminal.
+pub(super) const IN: Terminal = Terminal("in");
+/// The `not in` operator spelling.
+pub(super) const NOT_IN: Terminal = Terminal("not in");
 /// The `op` terminal.
 pub(super) const OP: Terminal = Terminal("op");
 /// The `text` terminal.

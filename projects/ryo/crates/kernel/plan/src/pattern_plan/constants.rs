@@ -43,6 +43,10 @@ pub(super) const AT_LEAST: &str = ">=";
 pub(super) const MATCHES: &str = "matches";
 /// The `excludes` terminal.
 pub(super) const EXCLUDES: &str = "excludes";
+/// The `in` terminal.
+pub(super) const IN: &str = "in";
+/// The `not in` terminal.
+pub(super) const NOT_IN: &str = "not in";
 /// The `attributes` terminal.
 pub(super) const ATTRIBUTES: &str = "attributes";
 /// The `expression_key` terminal.

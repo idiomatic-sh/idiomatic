@@ -47,7 +47,7 @@ pub(crate) const DIAGNOSTIC_CODE_UNSPECIFIED: &[u8] = b"unspecified";
 #[cfg(test)]
 pub(crate) const UNREAD_GRAMMAR: &str = "This grammar child has no standalone semantic reader dispatch; readers reach it through its owner, and syntax_tree preserves its structure";
 
-/// Operators exposed on CFG expression sites.
+/// Operators exposed on CFG expression sites and first-class RyoQL `n.op` predicates.
 pub(crate) const FLOW_OPERATORS: &[&str] = &[
     "||",
     "&&",
@@ -74,4 +74,27 @@ pub(crate) const FLOW_OPERATORS: &[&str] = &[
     "&",
     "in",
     "instanceof",
+    "=",
+    "+=",
+    "-=",
+    "*=",
+    "/=",
+    "%=",
+    "**=",
+    "<<=",
+    ">>=",
+    ">>>=",
+    "&=",
+    "^=",
+    "|=",
+    "&&=",
+    "||=",
+    "??=",
+    "!",
+    "~",
+    "typeof",
+    "void",
+    "delete",
+    "++",
+    "--",
 ];

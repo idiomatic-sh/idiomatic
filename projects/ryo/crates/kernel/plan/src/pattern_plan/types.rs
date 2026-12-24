@@ -132,8 +132,16 @@ pub enum StructuralTest {
     Capture(WordText),
     /// Operator or modifier known at entry.
     Tag(Vec<KindBits>),
+    /// Exact operator spelling read from `tree.operator(node)` (`n.op = "&&"` / `n.op in [...]`).
+    OpSpelling(Vec<WordText>),
+    /// Negated exact operator spelling (`n.op not in [...]`).
+    ExcludeOpSpelling(Vec<WordText>),
     /// Original source bytes.
     Source(WordText),
+    /// Exact byte-set match (`n.text in [...]`).
+    SourceOneOf(Vec<WordText>),
+    /// Negated exact byte-set match (`n.text not in [...]`).
+    ExcludeSourceOneOf(Vec<WordText>),
     /// One-based start line.
     Line(Count),
     /// Only indentation may precede this element on its line.
@@ -296,6 +304,8 @@ pub enum MatchValue {
     Path(PathQuery),
     /// Constant bytes.
     Bytes(WordText),
+    /// Exact set of constant byte spellings (`["a", "b"]`).
+    ByteSet(Vec<WordText>),
     /// Constant signed integer.
     Number(Integer),
     /// Indexed capture.
@@ -339,6 +349,10 @@ pub enum Comparison {
     Matches,
     /// Regex exclusion.
     Excludes,
+    /// Exact byte-set membership.
+    In,
+    /// Negated exact byte-set membership.
+    NotIn,
 }
 
 /// Comparison with both operands resolved before opening a file.

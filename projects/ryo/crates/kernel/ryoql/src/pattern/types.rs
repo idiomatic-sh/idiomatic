@@ -41,10 +41,18 @@ pub enum NodeProperty {
     Excludes(WordText),
     /// Project the first group of each non-overlapping match.
     Capture(WordText),
-    /// Provider operator.
+    /// Provider operator or exact operator spelling.
     Op(WordText),
+    /// Operator matches one of these exact spellings.
+    OpIn(Vec<WordText>),
+    /// Operator excludes all of these exact spellings.
+    OpNotIn(Vec<WordText>),
     /// Exact source bytes.
     Source(WordText),
+    /// Exact source bytes match one of these literals.
+    SourceIn(Vec<WordText>),
+    /// Exact source bytes exclude all of these literals.
+    SourceNotIn(Vec<WordText>),
     /// Exact token bytes.
     Text(WordText),
     /// One-based line number.
@@ -272,6 +280,8 @@ pub enum WrittenValue {
     Path(PathQuery),
     /// Source literal.
     Bytes(WordText),
+    /// Exact set of source literals (`["a", "b"]`).
+    ByteSet(Vec<WordText>),
     /// Signed integral constant.
     Number(Integer),
     /// Named property of a binding.

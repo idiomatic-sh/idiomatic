@@ -329,6 +329,7 @@ fn value_reads_index(value: &MatchValue) -> Flag {
         | MatchValue::DistinctCount(_)
         | MatchValue::Path(_)
         | MatchValue::Bytes(_)
+        | MatchValue::ByteSet(_)
         | MatchValue::Number(_)
         | MatchValue::Read(..)
         | MatchValue::Between(..)
@@ -963,8 +964,16 @@ fn update_required_needle(current: &mut RequiredNeedle, candidate: RequiredNeedl
 struct CompiledShapeTests {
     /// Allowed operator/modifier tags.
     tags: Vec<KindBits>,
+    /// Required exact operator spellings (`tree.operator(node)`).
+    op_spellings: Vec<Box<[u8]>>,
+    /// Forbidden exact operator spellings.
+    exclude_op_spellings: Vec<Box<[u8]>>,
     /// Optional exact source bytes filter.
     source_exact: SourceExact,
+    /// Required exact byte-set matches.
+    source_one_of: Vec<Box<[Box<[u8]>]>>,
+    /// Forbidden exact byte-set matches.
+    exclude_source_one_of: Vec<Box<[u8]>>,
     /// Optional guaranteed byte substring required inside any match of this shape.
     required_needle: RequiredNeedle,
     /// Optional exact one-based start line filter.
@@ -1020,6 +1029,94 @@ fn intern_hir_literals(hir: &Hir, state: &mut PackState, literal_groups: &mut Ve
     }
 }
 
+/// Parse, extract screening literals, and compile one positive regex pattern.
+fn compile_positive_regex(
+    pattern: &str,
+    required_needle: &mut RequiredNeedle,
+    state: &mut PackState,
+    literal_groups: &mut Vec<Box<[usize]>>,
+    regex_ids: &mut Vec<usize>,
+    positive_branch: Flag,
+    screen_regex: Flag,
+) -> Result<Regex, DirectCompileError> {
+    let hir = regex_syntax::ParserBuilder::new()
+        .utf8(false)
+        .build()
+        .parse(pattern)
+        .map_err(|_error| DirectCompileError::InvalidRegex)?;
+    update_required_needle(required_needle, extract_required_needle(&hir));
+    if positive_branch == Flag::Raised {
+        intern_hir_literals(&hir, state, literal_groups);
+        if screen_regex == Flag::Raised
+            && let FileRegex::Ready {
+                canonical,
+                screened,
+            } = file_level_regex(&hir)?
+        {
+            regex_ids.push(state.intern_regex(canonical, screened));
+        }
+    }
+    Regex::new(pattern).map_err(|_error| DirectCompileError::InvalidRegex)
+}
+
+/// Lower exact operator and source-set predicates onto `out`.
+fn compile_exact_set_test(
+    test: &StructuralTest,
+    out: &mut CompiledShapeTests,
+    state: &mut PackState,
+    literal_groups: &mut Vec<Box<[usize]>>,
+    positive_branch: Flag,
+) {
+    match test {
+        StructuralTest::OpSpelling(words) => {
+            let bytes: Vec<Box<[u8]>> = words
+                .iter()
+                .map(|word| word.as_ref().as_bytes().into())
+                .collect();
+            if out.op_spellings.is_empty() {
+                out.op_spellings = bytes;
+            } else {
+                out.op_spellings.retain(|existing| bytes.contains(existing));
+            }
+        }
+        StructuralTest::ExcludeOpSpelling(words) => {
+            for word in words {
+                out.exclude_op_spellings
+                    .push(word.as_ref().as_bytes().into());
+            }
+        }
+        StructuralTest::SourceOneOf(words) => {
+            let set: crate::direct_match::schema::ByteSet = words
+                .iter()
+                .map(|word| word.as_ref().as_bytes().into())
+                .collect();
+            if positive_branch == Flag::Raised
+                && !set.is_empty()
+                && set.len() <= 8
+                && set
+                    .iter()
+                    .all(|item| is_selective_file_needle(item) == Flag::Raised)
+            {
+                literal_groups.push(set.iter().map(|item| state.intern_needle(item)).collect());
+            }
+            out.source_one_of.push(set);
+        }
+        StructuralTest::ExcludeSourceOneOf(words) => {
+            for word in words {
+                out.exclude_source_one_of
+                    .push(word.as_ref().as_bytes().into());
+            }
+        }
+        StructuralTest::Tag(_)
+        | StructuralTest::Source(_)
+        | StructuralTest::Line(_)
+        | StructuralTest::LineHead
+        | StructuralTest::Matches(_)
+        | StructuralTest::Excludes(_)
+        | StructuralTest::Capture(_) => {}
+    }
+}
+
 /// Compile all `StructuralTest`s on one shape and intern positive pre-screen needles/regexes.
 fn compile_shape_tests(
     tests: &[StructuralTest],
@@ -1029,100 +1126,77 @@ fn compile_shape_tests(
     positive_branch: Flag,
     screen_regex: Flag,
 ) -> Result<CompiledShapeTests, DirectCompileError> {
-    let mut tags = Vec::new();
-    let mut source_exact = SourceExact::Any;
-    let mut required_needle = RequiredNeedle::None;
-    let mut line_exact = LineExact::Any;
-    let mut line_head = Flag::Lowered;
-    let mut matches = Vec::new();
-    let mut excludes = Vec::new();
-    let mut capture_pattern = CapturePattern::Whole;
-
+    let mut out = CompiledShapeTests {
+        tags: Vec::new(),
+        op_spellings: Vec::new(),
+        exclude_op_spellings: Vec::new(),
+        source_exact: SourceExact::Any,
+        source_one_of: Vec::new(),
+        exclude_source_one_of: Vec::new(),
+        required_needle: RequiredNeedle::None,
+        line_exact: LineExact::Any,
+        line_head: Flag::Lowered,
+        matches: Vec::new(),
+        excludes: Vec::new(),
+        capture_pattern: CapturePattern::Whole,
+    };
     for test in tests {
         match test {
-            StructuralTest::Tag(items) => tags.extend_from_slice(items),
+            StructuralTest::Tag(items) => out.tags.extend_from_slice(items),
+            StructuralTest::OpSpelling(_)
+            | StructuralTest::ExcludeOpSpelling(_)
+            | StructuralTest::SourceOneOf(_)
+            | StructuralTest::ExcludeSourceOneOf(_) => {
+                compile_exact_set_test(test, &mut out, state, literal_groups, positive_branch);
+            }
             StructuralTest::Source(word) => {
                 let bytes = word.as_ref().as_bytes();
                 if !bytes.is_empty() {
                     if positive_branch == Flag::Raised
                         && is_selective_file_needle(bytes) == Flag::Raised
                     {
-                        let id = state.intern_needle(bytes);
-                        literal_groups.push(Box::new([id]));
+                        literal_groups.push(Box::new([state.intern_needle(bytes)]));
                     }
                     update_required_needle(
-                        &mut required_needle,
+                        &mut out.required_needle,
                         RequiredNeedle::Exact(bytes.into()),
                     );
                 }
-                source_exact = SourceExact::Exact(bytes.into());
+                out.source_exact = SourceExact::Exact(bytes.into());
             }
-            StructuralTest::Line(line) => line_exact = LineExact::Exact(*line),
-            StructuralTest::LineHead => line_head = Flag::Raised,
+            StructuralTest::Line(line) => out.line_exact = LineExact::Exact(*line),
+            StructuralTest::LineHead => out.line_head = Flag::Raised,
             StructuralTest::Matches(pattern) => {
-                let hir = regex_syntax::ParserBuilder::new()
-                    .utf8(false)
-                    .build()
-                    .parse(pattern.as_ref())
-                    .map_err(|_error| DirectCompileError::InvalidRegex)?;
-                update_required_needle(&mut required_needle, extract_required_needle(&hir));
-                if positive_branch == Flag::Raised {
-                    intern_hir_literals(&hir, state, literal_groups);
-                    if screen_regex == Flag::Raised
-                        && let FileRegex::Ready {
-                            canonical,
-                            screened,
-                        } = file_level_regex(&hir)?
-                    {
-                        regex_ids.push(state.intern_regex(canonical, screened));
-                    }
-                }
-                matches.push(
-                    Regex::new(pattern.as_ref())
-                        .map_err(|_error| DirectCompileError::InvalidRegex)?,
-                );
+                out.matches.push(compile_positive_regex(
+                    pattern.as_ref(),
+                    &mut out.required_needle,
+                    state,
+                    literal_groups,
+                    regex_ids,
+                    positive_branch,
+                    screen_regex,
+                )?);
             }
             StructuralTest::Excludes(pattern) => {
-                excludes.push(
+                out.excludes.push(
                     Regex::new(pattern.as_ref())
                         .map_err(|_error| DirectCompileError::InvalidRegex)?,
                 );
             }
             StructuralTest::Capture(pattern) => {
-                let hir = regex_syntax::ParserBuilder::new()
-                    .utf8(false)
-                    .build()
-                    .parse(pattern.as_ref())
-                    .map_err(|_error| DirectCompileError::InvalidRegex)?;
-                update_required_needle(&mut required_needle, extract_required_needle(&hir));
-                if positive_branch == Flag::Raised {
-                    intern_hir_literals(&hir, state, literal_groups);
-                    if screen_regex == Flag::Raised
-                        && let FileRegex::Ready {
-                            canonical,
-                            screened,
-                        } = file_level_regex(&hir)?
-                    {
-                        regex_ids.push(state.intern_regex(canonical, screened));
-                    }
-                }
-                capture_pattern = CapturePattern::Group(
-                    Regex::new(pattern.as_ref())
-                        .map_err(|_error| DirectCompileError::InvalidRegex)?,
-                );
+                out.capture_pattern = CapturePattern::Group(compile_positive_regex(
+                    pattern.as_ref(),
+                    &mut out.required_needle,
+                    state,
+                    literal_groups,
+                    regex_ids,
+                    positive_branch,
+                    screen_regex,
+                )?);
             }
         }
     }
-    Ok(CompiledShapeTests {
-        tags,
-        source_exact,
-        required_needle,
-        line_exact,
-        line_head,
-        matches,
-        excludes,
-        capture_pattern,
-    })
+    Ok(out)
 }
 
 /// Mutable per-clause compilation state threaded through `compile_shape`.
@@ -1190,7 +1264,11 @@ fn compile_shape(
 
     let CompiledShapeTests {
         tags,
+        op_spellings,
+        exclude_op_spellings,
         source_exact,
+        source_one_of,
+        exclude_source_one_of,
         required_needle,
         line_exact,
         line_head,
@@ -1251,7 +1329,11 @@ fn compile_shape(
         kinds: shape.kinds.clone().into_boxed_slice(),
         kind_mask,
         tags: tags.into_boxed_slice(),
+        op_spellings: op_spellings.into_boxed_slice(),
+        exclude_op_spellings: exclude_op_spellings.into_boxed_slice(),
         source_exact,
+        source_one_of: source_one_of.into_boxed_slice(),
+        exclude_source_one_of: exclude_source_one_of.into_boxed_slice(),
         required_needle,
         line_exact,
         line_head,
@@ -1425,6 +1507,7 @@ fn collect_value_reads(value: &MatchValue, out: &mut BTreeSet<(Count, SyntaxProp
         }
         MatchValue::Path(_)
         | MatchValue::Bytes(_)
+        | MatchValue::ByteSet(_)
         | MatchValue::Number(_)
         | MatchValue::Read(..)
         | MatchValue::Between(..)

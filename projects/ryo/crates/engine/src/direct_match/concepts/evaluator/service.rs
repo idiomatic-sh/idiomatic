@@ -1015,6 +1015,22 @@ where
                 Err(EvalReject::Mismatch)
             }
         }
+        Comparison::In | Comparison::NotIn => {
+            let Scalar::Bytes(bytes) = left else {
+                return Err(EvalReject::Undefined);
+            };
+            let MatchValue::ByteSet(values) = &cond.condition.right else {
+                return Err(EvalReject::Undefined);
+            };
+            let matched = values
+                .iter()
+                .any(|item| item.as_ref().as_bytes() == bytes.as_ref());
+            if matched == (cond.condition.comparison == Comparison::In) {
+                Ok(())
+            } else {
+                Err(EvalReject::Mismatch)
+            }
+        }
         cmp @ (Comparison::Equal
         | Comparison::Unequal
         | Comparison::Less
@@ -1029,7 +1045,9 @@ where
                 Comparison::Greater => order == Ordering::Greater,
                 Comparison::AtMost => order != Ordering::Greater,
                 Comparison::AtLeast => order != Ordering::Less,
-                Comparison::Matches | Comparison::Excludes => false,
+                Comparison::Matches | Comparison::Excludes | Comparison::In | Comparison::NotIn => {
+                    false
+                }
             };
             if satisfied {
                 Ok(())
@@ -1076,6 +1094,7 @@ where
 {
     match expr {
         MatchValue::Bytes(text) => Ok(Scalar::Bytes(Cow::Borrowed(text.as_ref().as_bytes()))),
+        MatchValue::ByteSet(_) => Ok(Scalar::Bytes(Cow::Borrowed(&[]))),
         MatchValue::Path(_) => Err(EvalReject::Undefined),
         MatchValue::Number(value) => Ok(Scalar::Number(i64::from(*value))),
         MatchValue::Read(_, MatchProperty::File) => {
@@ -1306,6 +1325,7 @@ where
         }
         MatchValue::Path(_)
         | MatchValue::Bytes(_)
+        | MatchValue::ByteSet(_)
         | MatchValue::Number(_)
         | MatchValue::Read(..)
         | MatchValue::Between(..) => None,

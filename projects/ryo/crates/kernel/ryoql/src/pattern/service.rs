@@ -210,9 +210,52 @@ where
         Ok(tree)
     }
 
+    /// Parse a bracketed list of exact string or word literals (`["a", "b"]`).
+    fn read_word_set(&self, cursor: &mut QueryCursor<'_>) -> Result<Vec<WordText>, ByteOffset> {
+        read_mark(cursor, Punctuation('['))?;
+        let mut items = vec![self.read_name(cursor)?];
+        while read_mark(cursor, Punctuation(',')).is_ok() {
+            if read_mark(cursor, Punctuation(']')).is_ok() {
+                return Ok(items);
+            }
+            items.push(self.read_name(cursor)?);
+        }
+        read_mark(cursor, Punctuation(']'))?;
+        Ok(items)
+    }
+
     /// Restrictions evaluated on one captured element.
     fn read_property(&self, cursor: &mut QueryCursor<'_>) -> Result<NodeProperty, ByteOffset> {
         let name = self.read_name(cursor)?;
+        let negated_in = {
+            let mut probe = *cursor;
+            if self.consume_keyword(&mut probe, words::NOT).is_ok()
+                && self.consume_keyword(&mut probe, words::IN).is_ok()
+            {
+                *cursor = probe;
+                true
+            } else {
+                false
+            }
+        };
+        if negated_in || self.consume_keyword(cursor, words::IN).is_ok() {
+            let values = self.read_word_set(cursor)?;
+            if name.as_ref() == words::OP.0 {
+                return Ok(if negated_in {
+                    NodeProperty::OpNotIn(values)
+                } else {
+                    NodeProperty::OpIn(values)
+                });
+            }
+            if name.as_ref() == words::TEXT.0 || name.as_ref() == words::SOURCE.0 {
+                return Ok(if negated_in {
+                    NodeProperty::SourceNotIn(values)
+                } else {
+                    NodeProperty::SourceIn(values)
+                });
+            }
+            return Err(cursor.position);
+        }
         read_mark(cursor, Punctuation('='))?;
         if name.as_ref() == words::LINE_HEAD.0 {
             self.consume_keyword(cursor, words::YES)?;
@@ -446,6 +489,24 @@ where
         cursor: &mut QueryCursor<'_>,
     ) -> Result<WrittenComparison, ByteOffset> {
         let left = self.read_value(cursor)?;
+        let mut probe = *cursor;
+        if self.consume_keyword(&mut probe, words::NOT).is_ok()
+            && self.consume_keyword(&mut probe, words::IN).is_ok()
+        {
+            *cursor = probe;
+            return Ok(WrittenComparison {
+                left,
+                operator: words::NOT_IN.0.to_owned().into(),
+                right: WrittenValue::ByteSet(self.read_word_set(cursor)?),
+            });
+        }
+        if self.consume_keyword(cursor, words::IN).is_ok() {
+            return Ok(WrittenComparison {
+                left,
+                operator: words::IN.0.to_owned().into(),
+                right: WrittenValue::ByteSet(self.read_word_set(cursor)?),
+            });
+        }
         let rest = <&str>::from(read_space(cursor));
         let operator = words::COMPARISONS
             .iter()

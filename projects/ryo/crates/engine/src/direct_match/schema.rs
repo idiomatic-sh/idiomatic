@@ -196,6 +196,9 @@ impl RequiredNeedle {
     }
 }
 
+/// Immutable set of exact byte spellings (`n.text in [...]`).
+pub type ByteSet = Box<[Box<[u8]>]>;
+
 /// Compiled stateless structural shape evaluated directly over `SyntaxTreeServicePort`.
 #[derive(Clone, Debug)]
 pub struct CompiledShape {
@@ -207,8 +210,16 @@ pub struct CompiledShape {
     pub kind_mask: TokenSelection,
     /// Allowed operator/modifier tags (empty means unconstrained).
     pub tags: Box<[KindBits]>,
+    /// Required exact operator spellings via `tree.operator(node)` (empty means unconstrained).
+    pub op_spellings: Box<[Box<[u8]>]>,
+    /// Forbidden exact operator spellings via `tree.operator(node)`.
+    pub exclude_op_spellings: Box<[Box<[u8]>]>,
     /// Optional exact source bytes filter.
     pub source_exact: SourceExact,
+    /// Required exact source byte-set matches (empty means unconstrained).
+    pub source_one_of: Box<[ByteSet]>,
+    /// Forbidden exact source byte-set matches.
+    pub exclude_source_one_of: Box<[Box<[u8]>]>,
     /// Optional guaranteed byte substring(s) required inside any match of this shape.
     pub required_needle: RequiredNeedle,
     /// Optional exact one-based start line filter.
@@ -554,6 +565,7 @@ pub(crate) fn value_has_window(value: &MatchValue) -> Flag {
         }
         MatchValue::Path(_)
         | MatchValue::Bytes(_)
+        | MatchValue::ByteSet(_)
         | MatchValue::Number(_)
         | MatchValue::Read(..)
         | MatchValue::Between(..) => Flag::Lowered,
@@ -566,7 +578,12 @@ pub(crate) fn is_file_only_condition(cond: &MatchCondition) -> Flag {
         && is_file_only_value(&cond.right) == Flag::Raised
         && matches!(
             cond.comparison,
-            Comparison::Equal | Comparison::Unequal | Comparison::Matches | Comparison::Excludes
+            Comparison::Equal
+                | Comparison::Unequal
+                | Comparison::Matches
+                | Comparison::Excludes
+                | Comparison::In
+                | Comparison::NotIn
         )
     {
         Flag::Raised
@@ -579,6 +596,7 @@ pub(crate) fn is_file_only_condition(cond: &MatchCondition) -> Flag {
 fn is_file_only_value(value: &MatchValue) -> Flag {
     match value {
         MatchValue::Bytes(_)
+        | MatchValue::ByteSet(_)
         | MatchValue::Number(_)
         | MatchValue::Read(_, ryo_plan::pattern_plan::types::MatchProperty::File) => Flag::Raised,
         MatchValue::StripPrefix(inner, _) | MatchValue::StripSuffix(inner, _) => {
