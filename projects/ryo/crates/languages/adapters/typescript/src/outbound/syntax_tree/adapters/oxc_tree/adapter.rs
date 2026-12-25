@@ -13,17 +13,19 @@ use core::cell::OnceCell;
 use oxc_allocator::{Address, Allocator, GetAddress as _};
 use oxc_ast::AstKind;
 use oxc_cfg::InstructionKind;
-use oxc_parser::config::RuntimeParserConfig;
 use oxc_parser::{Parser, ParserReturn};
-use oxc_semantic::{NodeId, SemanticBuilder, SymbolId};
+use oxc_semantic::{NodeId, SemanticBuilder, Stats, SymbolId};
 use oxc_span::GetSpan as _;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    PreorderVisitor, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FlowDemand, KindMask, NodeFacts, NodeOperator, SyntaxToken, TokenSelection,
+    AnnotationKind, FieldChild, FlowDemand, KindMask, NodeFacts, NodeOperator, SiblingEdges,
+    SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -198,7 +200,6 @@ where
                 .measure(OxcTreePoint::Parse.into(), || {
                     Parser::new(&*arena, text, source_type)
                         .with_options(schemas::parse_options())
-                        .with_config(RuntimeParserConfig::new(demand == TokenDemand::WithTokens))
                         .parse()
                 });
             if parsed.panicked || !parsed.diagnostics.is_empty() {
@@ -322,21 +323,63 @@ where
         schemas::root_node(&self.parsed.program, self.source_len)
     }
 
+    #[inline]
     fn node(&self, node: Self::Node) -> NodeFacts {
         NodeFacts {
             kind: syntax_types::kind_bits(Kind::Node(node.node)),
             field: node.field,
-            tag: schemas::operator_tag(node.kind),
+            tag: if node.tag_raw == u16::MAX {
+                ryo_language::walk::concepts::syntax_tree::schema::OperatorTag::Absent
+            } else {
+                ryo_language::walk::concepts::syntax_tree::schema::OperatorTag::Kind(
+                    ryo_language::KindBits(node.tag_raw),
+                )
+            },
             span: node.span,
         }
     }
 
+    #[inline]
+    fn is_leaf(&self, node: Self::Node) -> Flag {
+        node.leaf
+    }
+
+    #[inline]
+    fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
+        node.sib_edges
+    }
+
+    #[inline]
     fn operator(&self, node: Self::Node) -> NodeOperator {
         schemas::node_operator(node.kind, self.source)
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
         children::push_children(node, self.source_len, out);
+    }
+
+    fn field_children(
+        &self,
+        node: Self::Node,
+        field: ryo_language::FieldCode,
+        out: &mut Vec<Self::Node>,
+    ) {
+        children::push_field_children(node, field, self.source_len, out);
+    }
+
+    fn field_child(
+        &self,
+        node: Self::Node,
+        field: ryo_language::FieldCode,
+    ) -> FieldChild<Self::Node> {
+        children::single_field_child(node, field, self.source_len)
+    }
+
+    fn walk_preorder<V: PreorderVisitor<Self::Node>>(
+        &self,
+        visitor: &mut V,
+    ) -> Result<(), WalkError> {
+        children::walk_preorder(self.root(), self.source_len, visitor)
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
@@ -394,32 +437,52 @@ where
             return Flag::Lowered;
         }
         let mask = self.token_kinds.get_or_init(|| {
+            use crate::domain::extras::types::Extra;
+            use crate::domain::tokens::types::Token;
             let mut set = KindMask::empty();
-            // Gaps/whitespace/errors can appear between any tokens or around trivia.
-            set.insert(syntax_types::kind_bits(Kind::Extra(
-                crate::domain::extras::types::Extra::Whitespace,
-            )));
-            set.insert(syntax_types::kind_bits(Kind::Extra(
-                crate::domain::extras::types::Extra::Error,
-            )));
+            set.insert(syntax_types::kind_bits(Kind::Extra(Extra::Whitespace)));
+            set.insert(syntax_types::kind_bits(Kind::Extra(Extra::Error)));
             if self.parsed.program.hashbang.is_some() {
-                set.insert(syntax_types::kind_bits(Kind::Extra(
-                    crate::domain::extras::types::Extra::Hashbang,
-                )));
+                set.insert(syntax_types::kind_bits(Kind::Extra(Extra::Hashbang)));
             }
             for comment in &self.parsed.program.comments {
                 set.insert(syntax_types::kind_bits(Kind::Token(if comment.is_line() {
-                    crate::domain::tokens::types::Token::Line
+                    Token::Line
                 } else {
-                    crate::domain::tokens::types::Token::Block
+                    Token::Block
                 })));
             }
-            for tok in &self.parsed.tokens {
-                if tok.start() < tok.end()
-                    && let Ok(base) = schemas::token_kind(tok.kind())
-                {
-                    schemas::mark_possible_lexical_kinds(&mut set, base);
-                }
+            let bytes = self.source.as_bytes();
+            for base in [
+                Kind::Token(Token::Identifier),
+                Kind::Token(Token::Keyword),
+                Kind::Token(Token::Punctuator),
+                Kind::Token(Token::Boolean),
+                Kind::Token(Token::Null),
+                Kind::Token(Token::JsxText),
+            ] {
+                schemas::mark_possible_lexical_kinds(&mut set, base);
+            }
+            if bytes.contains(&b'`') {
+                schemas::mark_possible_lexical_kinds(&mut set, Kind::Token(Token::Template));
+            }
+            if bytes.iter().any(|&b| b == b'"' || b == b'\'') {
+                schemas::mark_possible_lexical_kinds(&mut set, Kind::Token(Token::String));
+            }
+            if bytes.contains(&b'/') {
+                schemas::mark_possible_lexical_kinds(
+                    &mut set,
+                    Kind::Token(Token::RegularExpression),
+                );
+            }
+            if bytes.contains(&b'#') {
+                schemas::mark_possible_lexical_kinds(
+                    &mut set,
+                    Kind::Token(Token::PrivateIdentifier),
+                );
+            }
+            if bytes.iter().any(u8::is_ascii_digit) {
+                schemas::mark_possible_lexical_kinds(&mut set, Kind::Token(Token::Numeric));
             }
             set
         });
@@ -477,9 +540,17 @@ where
                 OxcTreePoint::Semantic.into()
             };
             let analysis = self.instruments.measure(point, || {
+                let bytes = u32::try_from(self.source.len()).unwrap_or(u32::MAX);
+                let stats = Stats::new(
+                    (bytes / 12).max(16),
+                    (bytes / 120).max(4),
+                    (bytes / 48).max(8),
+                    (bytes / 24).max(8),
+                );
                 SemanticBuilder::new()
                     .with_build_nodes(true)
                     .with_cfg(with_cfg)
+                    .with_stats(stats)
                     .build(&self.parsed.program)
             });
             LazySemantic {
@@ -546,7 +617,7 @@ where
                     if let OxcKind::SyntheticIdentifier(span) = node.kind
                         && property == SyntaxProperty::StaticName
                     {
-                        return Ok(SyntaxValue::Text(span.source_text(self.source).to_owned()));
+                        return Ok(SyntaxValue::Text(span.source_text(self.source).into()));
                     }
                     return Ok(SyntaxValue::Absent);
                 };
@@ -633,14 +704,14 @@ where
             let _prev = self.pure_cache.borrow_mut().insert(addr, effect);
             return num(Magnitude::from(effect == OxcExpressionEffect::Pure));
         }
-        SyntaxValue::Expression(expressions::expression_key(kind, self.source))
+        expressions::expression_key(kind, self.source)
     }
 
     /// Answer `StringDecoded`/`StringEscaped` directly or across immutable `const` alias chains.
     fn string_fact(&self, kind: AstKind<'ast>, property: SyntaxProperty) -> SyntaxValue {
         if let Ok(decoded) = semantics::decoded_string(kind) {
             return if property == SyntaxProperty::StringDecoded {
-                SyntaxValue::Text(decoded.to_owned())
+                SyntaxValue::Text(decoded.into())
             } else {
                 num(Magnitude::from(
                     kind.span().source_text(self.source).contains(ESCAPE_MARKER),
@@ -658,7 +729,7 @@ where
             return SyntaxValue::Absent;
         };
         if property == SyntaxProperty::StringDecoded {
-            SyntaxValue::Text(decoded.to_owned())
+            SyntaxValue::Text(decoded.into())
         } else {
             num(Magnitude::from(
                 resolved
@@ -782,10 +853,20 @@ where
 }
 
 /// Extract the underlying native `AstKind` for fact evaluation.
-const fn native_kind(kind: OxcKind<'_>) -> NativeLookup<'_> {
+fn native_kind(kind: OxcKind<'_>) -> NativeLookup<'_> {
     match kind {
-        OxcKind::Native(native) | OxcKind::AnnotatedBinding { inner: native, .. } => {
-            NativeLookup::Native(native)
+        OxcKind::Native(native) => NativeLookup::Native(native),
+        OxcKind::AnnotatedParam(param) | OxcKind::AnnotatedParamBare(param) => {
+            NativeLookup::Native(children::binding_kind(&param.pattern))
+        }
+        OxcKind::AnnotatedRest(rest) => {
+            NativeLookup::Native(AstKind::BindingRestElement(&rest.rest))
+        }
+        OxcKind::AnnotatedCatch(param) => {
+            NativeLookup::Native(children::binding_kind(&param.pattern))
+        }
+        OxcKind::AnnotatedVarDecl(decl) => {
+            NativeLookup::Native(children::binding_kind(&decl.id))
         }
         OxcKind::ParameterProperty(_)
         | OxcKind::ParameterDefault(_)

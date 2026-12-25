@@ -944,12 +944,52 @@ fn run_qualified_name_imports() -> Result<Value, Failure> {
     assert_eq!(
         consumer.names,
         vec![
-            SyntaxValue::Text("fs.readFile".to_owned()),
-            SyntaxValue::Text("path.join".to_owned()),
-            SyntaxValue::Text("path".to_owned()),
-            SyntaxValue::Text("rf".to_owned()),
+            SyntaxValue::Text("fs.readFile".into()),
+            SyntaxValue::Text("path.join".into()),
+            SyntaxValue::Text("path".into()),
+            SyntaxValue::Text("rf".into()),
         ]
     );
+
+    // Ensure U+2028/U+2029 line terminators inside `//` comments advance by full UTF-8 char length when locating operators.
+    struct OpConsumer {
+        src: &'static str,
+        ops: Vec<String>,
+    }
+    struct OpWalk<'a, T>(&'a mut OpConsumer, &'a T);
+    impl<'a, T> From<(&'a mut OpConsumer, &'a T)> for OpWalk<'a, T> {
+        fn from((c, t): (&'a mut OpConsumer, &'a T)) -> Self { Self(c, t) }
+    }
+    impl TreeConsumerServicePort for OpConsumer {
+        fn finish_unreported(&mut self) {}
+        type Walk<'a, T: SyntaxTreeServicePort + 'a> = OpWalk<'a, T> where Self: 'a;
+    }
+    impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OpWalk<'_, T> {
+        fn run(&mut self) -> Result<(), WalkError> {
+            for &(node, _) in &collect_nodes(self.1) {
+                if let ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Present { span, .. } = self.1.operator(node) {
+                    let lo = usize::try_from(u32::from(span.start)).unwrap_or(0);
+                    let hi = usize::try_from(u32::from(span.end)).unwrap_or(0);
+                    self.0.ops.push(self.0.src[lo..hi].to_owned());
+                }
+            }
+            Ok(())
+        }
+    }
+    let op_src = "a // c\u{2028} < b;\nc // d\u{2029} === d;\n";
+    let mut op_consumer = OpConsumer { src: op_src, ops: Vec::new() };
+    assert_eq!(
+        open_outbound(
+            &adapter,
+            &mut op_consumer,
+            &mut storage,
+            NameText::from("u2028.ts"),
+            ByteSlice::from(op_src.as_bytes()),
+            TokenDemand::NodesOnly,
+        )?,
+        SyntaxAcceptance::Accepted
+    );
+    assert_eq!(op_consumer.ops, vec!["<", "==="]);
     Ok("qname_ok")
 }
 

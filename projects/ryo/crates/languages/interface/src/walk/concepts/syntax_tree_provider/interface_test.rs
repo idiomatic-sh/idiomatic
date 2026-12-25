@@ -52,6 +52,12 @@ impl SyntaxTreeServicePort for SampleTree<'_> {
         }
     }
 
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+        if node == 0 && self.node(1).field == field {
+            out.push(1);
+        }
+    }
+
     fn tokens(
         &self,
         _node: Self::Node,
@@ -77,7 +83,7 @@ impl SyntaxTreeServicePort for SampleTree<'_> {
         self.fact_queries.set(self.fact_queries.get() + 1);
         if property == SyntaxProperty::StaticName {
             return Ok(SyntaxValue::Text(
-                String::from_utf8_lossy(self.source).into_owned(),
+                String::from_utf8_lossy(self.source).as_ref().into(),
             ));
         }
         Err(WalkError::Library)
@@ -337,8 +343,8 @@ fn bound_provider_lends_lazy_read_only_tree_across_files() {
     assert_eq!(
         consumer.facts,
         vec![
-            SyntaxValue::Text(String::from("beta")),
-            SyntaxValue::Text(String::from("gamma")),
+            SyntaxValue::Text("beta".into()),
+            SyntaxValue::Text("gamma".into()),
         ]
     );
 }

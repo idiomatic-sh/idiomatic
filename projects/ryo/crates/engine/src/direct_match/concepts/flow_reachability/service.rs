@@ -1,298 +1,243 @@
-//! Traverse only the requested control-flow region.
+//! Traverse only the requested control-flow region for `MatchValue::Path` predicates.
+
 use super::interface::FlowReachabilityServicePort;
 use instrumentation::Instruments;
-use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::FlowEdge;
-use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowEnd};
-use ryo_language::{ByteSpan, Count};
+use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowEdge, FlowEnd};
+use ryo_language::{ByteSpan, Count, Flag};
 use ryo_ryoql::pattern::types::{InstructionSelector, OccurrenceTest, PathQuery, WitnessSelection};
 use ryo_ryoql::query_tokens::types::WordText;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Dense node or block position.
-type SourceIndex = usize;
-/// Execution block and extent of an instruction occurrence.
-type Occurrence = (SourceIndex, ByteSpan);
-/// Graph evaluator bound to the caller's measurements.
+const Z: u8 = 1;
+const O: u8 = 2;
+const M: u8 = 4;
+
 pub(super) struct FlowReachabilityService<I> {
-    /// Caller-selected recorder.
     instruments: I,
 }
+
 impl<I: Instruments> FlowReachabilityService<I> {
-    /// Bind once per worker.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
+
+const fn adv(s: u8) -> u8 {
+    ((s & (Z | O)) << 1) | (s & M)
+}
+
 impl<I: Instruments> FlowReachabilityServicePort for FlowReachabilityService<I> {
-    /// Evaluate a reachability query using only the selected region's graph.
     fn paths(
         &self,
-        graph: &FileFlow,
+        g: &FileFlow,
         entry: Count,
         query: &PathQuery,
         owner: ByteSpan,
     ) -> Result<Vec<ByteSpan>, WalkError> {
         self.instruments.measure_leaf(module_path!().into(), || {
-            let entry = entry.0;
-            let span = owner;
-            let mut events = BTreeMap::new();
-            let mut targets = BTreeSet::new();
-            let mut pending = vec![entry];
-            let mut seen = BTreeSet::new();
-            while let Some(index) = pending.pop() {
-                let block = graph.blocks.get(index).ok_or(WalkError::Library)?;
-                if block.reachable == Flag::Lowered || !seen.insert(index) {
+            let mut events: BTreeMap<usize, Vec<ByteSpan>> = BTreeMap::new();
+            let (mut targets, mut pending, mut seen) =
+                (BTreeSet::new(), vec![entry.0], BTreeSet::new());
+            while let Some(idx) = pending.pop() {
+                let blk = g.blocks.get(idx).ok_or(WalkError::Library)?;
+                if blk.reachable == Flag::Lowered || !seen.insert(idx) {
                     continue;
                 }
                 match query {
-                    PathQuery::Count(_, selectors) => {
-                        for root in &block.instructions {
-                            for selector in selectors {
-                                for (target, hit) in instruction(graph, index, root.0, selector)? {
-                                    events.entry(target).or_insert_with(Vec::new).push(hit);
+                    PathQuery::Count(_, sels) => {
+                        for r in &blk.instructions {
+                            for sel in sels {
+                                for (t, sp) in match_inst(g, idx, r.0, sel)? {
+                                    events.entry(t).or_default().push(sp);
                                 }
                             }
                         }
                     }
-                    PathQuery::Before(names, parent, child) => {
-                        for &id in &block.members {
-                            let site = graph.sites.get(id.0).ok_or(WalkError::Library)?;
-                            let enclosing =
-                                graph.sites.get(site.parent.0).ok_or(WalkError::Library)?;
-                            if site.kind == child.as_ref() && enclosing.kind == parent.as_ref() {
-                                if operand_target(graph, id.0, enclosing.span, names)?
-                                    == Flag::Raised
-                                {
-                                    let _found = targets.insert(index);
+                    PathQuery::Before(names, par, ch) => {
+                        for &id in &blk.members {
+                            let s = g.sites.get(id.0).ok_or(WalkError::Library)?;
+                            let enc = g.sites.get(s.parent.0).ok_or(WalkError::Library)?;
+                            if s.kind == ch.as_ref() && enc.kind == par.as_ref() {
+                                if has_op_target(g, id.0, enc.span, names)? {
+                                    let _ = targets.insert(idx);
                                 }
-                                let _previous = events.insert(index, vec![enclosing.span]);
+                                drop(events.insert(idx, vec![enc.span]));
                                 break;
                             }
-                            if names.iter().any(|name| name.as_ref() == site.kind) {
-                                let _found = targets.insert(index);
+                            if names.iter().any(|n| n.as_ref() == s.kind) {
+                                let _ = targets.insert(idx);
                                 break;
                             }
                         }
                     }
                     PathQuery::Void => {
-                        if matches!(block.end, FlowEnd::Implicit | FlowEnd::Empty) {
-                            let _found = targets.insert(index);
+                        if matches!(blk.end, FlowEnd::Implicit | FlowEnd::Empty) {
+                            let _ = targets.insert(idx);
                         }
                     }
                 }
-                pending.extend(block.edges.iter().map(|(_, to)| to.0));
+                pending.extend(blk.edges.iter().map(|(_, to)| to.0));
             }
-            for sites in events.values_mut() {
-                sites.sort_unstable_by_key(|hit| (hit.end, hit.start));
-                sites.dedup();
+            for vs in events.values_mut() {
+                vs.sort_unstable_by_key(|h| (h.end, h.start));
+                vs.dedup();
             }
-            let entries = propagate(graph, entry, &events)?;
-            if let PathQuery::Count(mode, _) = query {
-                return occurrences(graph, entries, &events, *mode, span);
+            let mut entries = BTreeMap::from([(entry.0, Z)]);
+            let mut work = vec![entry.0];
+            while let Some(idx) = work.pop() {
+                let blk = g.blocks.get(idx).ok_or(WalkError::Library)?;
+                if blk.reachable == Flag::Lowered {
+                    continue;
+                }
+                let (mut after, mut exc) = (entries[&idx], entries[&idx]);
+                for _ in events.get(&idx).into_iter().flatten() {
+                    after = adv(after);
+                    exc |= after;
+                }
+                for &(ed, to) in &blk.edges {
+                    let inc = if ed == FlowEdge::Exception {
+                        exc
+                    } else {
+                        after
+                    };
+                    let st = entries.entry(to.0).or_default();
+                    if inc & !*st != 0 {
+                        *st |= inc;
+                        work.push(to.0);
+                    }
+                }
             }
-            Ok(targets
-                .into_iter()
-                .find(|index| {
-                    entries
-                        .get(index)
-                        .is_some_and(|state| state & HAS_ZERO != 0)
-                })
-                .map(|_| span)
-                .into_iter()
-                .collect())
+            let PathQuery::Count(mode, _) = *query else {
+                return Ok(targets
+                    .into_iter()
+                    .find(|i| entries.get(i).is_some_and(|s| s & Z != 0))
+                    .map(|_| owner)
+                    .into_iter()
+                    .collect());
+            };
+            let mut out = Vec::new();
+            for (idx, mut st) in entries {
+                let blk = g.blocks.get(idx).ok_or(WalkError::Library)?;
+                if blk.reachable == Flag::Lowered {
+                    continue;
+                }
+                for &sp in events.get(&idx).into_iter().flatten() {
+                    if mode == OccurrenceTest::Present
+                        || (mode == OccurrenceTest::Repeated && st & (O | M) != 0)
+                    {
+                        out.push(sp);
+                    }
+                    if mode == OccurrenceTest::Absent {
+                        return Ok(Vec::new());
+                    }
+                    st = adv(st);
+                }
+                if mode == OccurrenceTest::Missing
+                    && st & Z != 0
+                    && (matches!(blk.end, FlowEnd::Implicit | FlowEnd::Empty)
+                        || (blk.end == FlowEnd::Open && blk.edges.is_empty()))
+                {
+                    return Ok(vec![owner]);
+                }
+            }
+            if mode == OccurrenceTest::Absent {
+                out.push(owner);
+            }
+            out.sort_unstable();
+            out.dedup();
+            Ok(out)
         })
     }
 }
-/// Operands can branch before the enclosing operation completes. Stay inside
-/// its extent and follow evaluation edges only, excluding deferred bodies.
-fn operand_target(
-    graph: &FileFlow,
-    boundary: SourceIndex,
-    extent: ByteSpan,
+
+fn has_op_target(
+    g: &FileFlow,
+    bound: usize,
+    ext: ByteSpan,
     targets: &[WordText],
-) -> Result<Flag, WalkError> {
-    let start = graph.sites.get(boundary).ok_or(WalkError::Library)?;
-    let mut pending = vec![start.block.0];
-    let mut seen = BTreeSet::new();
-    while let Some(index) = pending.pop() {
-        if !seen.insert(index) {
+) -> Result<bool, WalkError> {
+    let (mut pend, mut seen) = (
+        vec![g.sites.get(bound).ok_or(WalkError::Library)?.block.0],
+        BTreeSet::new(),
+    );
+    while let Some(idx) = pend.pop() {
+        if !seen.insert(idx) {
             continue;
         }
-        let block = graph.blocks.get(index).ok_or(WalkError::Library)?;
-        if block.reachable == Flag::Lowered {
+        let blk = g.blocks.get(idx).ok_or(WalkError::Library)?;
+        if blk.reachable == Flag::Lowered {
             continue;
         }
-        let mut completed = false;
-        for id in block.members.iter().filter(|id| id.0 > boundary) {
-            let site = graph.sites.get(id.0).ok_or(WalkError::Library)?;
-            if site.span.start >= extent.end {
-                completed = true;
+        let mut done = false;
+        for id in blk.members.iter().filter(|id| id.0 > bound) {
+            let s = g.sites.get(id.0).ok_or(WalkError::Library)?;
+            if s.span.start >= ext.end {
+                done = true;
                 break;
             }
-            if targets.iter().any(|name| name.as_ref() == site.kind) {
-                return Ok(Flag::Raised);
+            if targets.iter().any(|n| n.as_ref() == s.kind) {
+                return Ok(true);
             }
         }
-        if !completed && block.end == FlowEnd::Open {
-            pending.extend(block.edges.iter().map(|(_, to)| to.0));
+        if !done && blk.end == FlowEnd::Open {
+            pend.extend(blk.edges.iter().map(|(_, to)| to.0));
         }
     }
-    Ok(Flag::Lowered)
+    Ok(false)
 }
 
-/// Each step descends exactly one edge, preserving sibling order.
-fn instruction(
-    graph: &FileFlow,
-    block: SourceIndex,
-    root: SourceIndex,
-    selector: &InstructionSelector,
-) -> Result<Vec<Occurrence>, WalkError> {
-    let mut matches = vec![root];
-    for (step, kind) in selector.kinds.iter().enumerate() {
+fn match_inst(
+    g: &FileFlow,
+    blk: usize,
+    root: usize,
+    sel: &InstructionSelector,
+) -> Result<Vec<(usize, ByteSpan)>, WalkError> {
+    let mut ms = vec![root];
+    for (step, kind) in sel.kinds.iter().enumerate() {
         if step > 0 {
-            let mut children = Vec::new();
-            for pos in matches {
-                let parent = graph.sites.get(pos).ok_or(WalkError::Library)?;
-                children.extend(
-                    graph
-                        .sites
+            let mut kids = Vec::new();
+            for p in ms {
+                let par = g.sites.get(p).ok_or(WalkError::Library)?;
+                kids.extend(
+                    g.sites
                         .iter()
                         .enumerate()
-                        .skip(pos + 1)
-                        .take_while(|(_, node)| node.span.start < parent.span.end)
-                        .filter_map(|(i, node)| (node.parent.0 == pos).then_some(i)),
+                        .skip(p + 1)
+                        .take_while(|(_, n)| n.span.start < par.span.end)
+                        .filter_map(|(i, n)| (n.parent.0 == p).then_some(i)),
                 );
             }
-            matches = children;
+            ms = kids;
         }
-        matches.retain(|pos| {
-            graph.sites.get(*pos).is_some_and(|site| {
-                site.kind == kind.as_ref()
-                    && selector
+        ms.retain(|&p| {
+            g.sites.get(p).is_some_and(|s| {
+                s.kind == kind.as_ref()
+                    && sel
                         .operators
                         .get(&step.into())
-                        .is_none_or(|op| site.operator == op.as_ref())
+                        .is_none_or(|op| s.operator == op.as_ref())
             })
         });
-        if matches.is_empty() {
+        if ms.is_empty() {
             return Ok(Vec::new());
         }
     }
-    let mut events = Vec::new();
-    for (index, pos) in matches.into_iter().enumerate() {
-        if let WitnessSelection::At(ordinal) = selector.selection
-            && ordinal.0 != index
+    let mut out = Vec::new();
+    for (i, p) in ms.into_iter().enumerate() {
+        if let WitnessSelection::At(ord) = sel.selection
+            && ord.0 != i
         {
             continue;
         }
-        let node = graph.sites.get(pos).ok_or(WalkError::Library)?;
-        let occurrence = if selector.kinds.len() == 1 {
+        let node = g.sites.get(p).ok_or(WalkError::Library)?;
+        let occ = if sel.kinds.len() == 1 {
             node
         } else {
-            graph.sites.get(node.parent.0).ok_or(WalkError::Library)?
+            g.sites.get(node.parent.0).ok_or(WalkError::Library)?
         };
-        let origin = graph.sites.get(root).ok_or(WalkError::Library)?.block;
-        let target = if origin == occurrence.block {
-            block
-        } else {
-            occurrence.block.0
-        };
-        events.push((target, occurrence.span));
+        let orig = g.sites.get(root).ok_or(WalkError::Library)?.block;
+        out.push((if orig == occ.block { blk } else { occ.block.0 }, occ.span));
     }
-    Ok(events)
-}
-
-/// Subset of the three possible saturated occurrence counts.
-type Counts = u8;
-/// No occurrence yet.
-const HAS_ZERO: Counts = 1;
-/// Exactly one occurrence.
-const HAS_ONE: Counts = 2;
-/// At least two occurrences.
-const HAS_MANY: Counts = 4;
-
-/// Image of the set under increment, saturating at two.
-fn advance(state: Counts) -> Counts {
-    ((state & (HAS_ZERO | HAS_ONE)) << 1) | (state & HAS_MANY)
-}
-
-/// Forward may analysis. Each entry gains at most three bits. Exceptional
-/// control can leave before the instruction completes.
-fn propagate(
-    graph: &FileFlow,
-    entry: SourceIndex,
-    events: &BTreeMap<SourceIndex, Vec<ByteSpan>>,
-) -> Result<BTreeMap<SourceIndex, Counts>, WalkError> {
-    let mut entries = BTreeMap::from([(entry, HAS_ZERO)]);
-    let mut pending = vec![entry];
-    while let Some(index) = pending.pop() {
-        let block = graph.blocks.get(index).ok_or(WalkError::Library)?;
-        if block.reachable == Flag::Lowered {
-            continue;
-        }
-        let before = *entries.get(&index).ok_or(WalkError::Library)?;
-        // A handler may run before the first completion, between any
-        // two completions, or after the last one (including a later throw).
-        let mut after = before;
-        let mut exceptional = before;
-        for _ in events.get(&index).into_iter().flatten() {
-            after = advance(after);
-            exceptional |= after;
-        }
-        for &(edge, to) in &block.edges {
-            let incoming = match edge {
-                FlowEdge::Exception => exceptional,
-                FlowEdge::Control => after,
-            };
-            let state = entries.entry(to.0).or_default();
-            if incoming & !*state != 0 {
-                *state |= incoming;
-                pending.push(to.0);
-            }
-        }
-    }
-
-    Ok(entries)
-}
-
-/// Select completed witnesses after the fixed point, independently of discovery order.
-fn occurrences(
-    graph: &FileFlow,
-    entries: BTreeMap<SourceIndex, Counts>,
-    events: &BTreeMap<SourceIndex, Vec<ByteSpan>>,
-    mode: OccurrenceTest,
-    owner: ByteSpan,
-) -> Result<Vec<ByteSpan>, WalkError> {
-    let mut result = Vec::new();
-    for (index, mut state) in entries {
-        let block = graph.blocks.get(index).ok_or(WalkError::Library)?;
-        if block.reachable == Flag::Lowered {
-            continue;
-        }
-        for &site in events.get(&index).into_iter().flatten() {
-            if mode == OccurrenceTest::Present
-                || mode == OccurrenceTest::Repeated && state & (HAS_ONE | HAS_MANY) != 0
-            {
-                result.push(site);
-            }
-            if mode == OccurrenceTest::Absent {
-                return Ok(Vec::new());
-            }
-            state = advance(state);
-        }
-        // A cleanup can finish a path without returning from its enclosing function.
-        let completed = matches!(block.end, FlowEnd::Implicit | FlowEnd::Empty)
-            || (block.end == FlowEnd::Open && block.edges.is_empty());
-        if mode == OccurrenceTest::Missing && state & HAS_ZERO != 0 && completed {
-            return Ok(vec![owner]);
-        }
-    }
-    if mode == OccurrenceTest::Absent {
-        result.push(owner);
-    }
-    result.sort_unstable();
-    result.dedup();
-    Ok(result)
+    Ok(out)
 }

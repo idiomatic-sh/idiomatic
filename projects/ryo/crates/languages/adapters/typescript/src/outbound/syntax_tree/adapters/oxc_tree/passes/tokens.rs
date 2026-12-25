@@ -10,10 +10,11 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    JSXAttributeValue, JSXElementName, JSXMemberExpressionObject, ObjectPropertyKind, PropertyKey,
+    ArrayExpressionElement, JSXAttributeValue, JSXElementName, JSXMemberExpressionObject,
+    ObjectPropertyKind, PropertyKey,
 };
 use oxc_parser::ParserReturn;
-use oxc_span::Span;
+use oxc_span::{GetSpan as _, Span};
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, SyntaxToken, TokenSelection, TokenSignificance,
 };
@@ -33,9 +34,9 @@ const fn context_rank(context: LexicalContext) -> u8 {
     }
 }
 
-/// Collect contextual refinement spans directly contributed by `root` (zero subtree DFS).
-fn collect_direct_contexts(root: OxcNode<'_>) -> Vec<ContextRange> {
-    let mut ranges = Vec::new();
+/// Collect contextual refinement spans directly contributed by `root` into `ranges` (zero subtree DFS).
+fn collect_direct_contexts(root: OxcNode<'_>, ranges: &mut Vec<ContextRange>) {
+    ranges.clear();
     if root.context != LexicalContext::Normal {
         ranges.push(ContextRange {
             span: Span::new(u32::from(root.span.start), u32::from(root.span.end)),
@@ -43,16 +44,17 @@ fn collect_direct_contexts(root: OxcNode<'_>) -> Vec<ContextRange> {
         });
     }
     if let OxcKind::Native(kind) = root.kind {
-        record_node_context(kind, &mut ranges);
+        record_node_context(kind, ranges);
     }
-    ranges.sort_unstable_by_key(|entry| {
-        (
-            entry.span.start,
-            entry.span.end,
-            context_rank(entry.context),
-        )
-    });
-    ranges
+    if ranges.len() > 1 {
+        ranges.sort_unstable_by_key(|entry| {
+            (
+                entry.span.start,
+                entry.span.end,
+                context_rank(entry.context),
+            )
+        });
+    }
 }
 
 /// Record any contextual lexical overrides contributed directly by `kind`.
@@ -150,6 +152,10 @@ pub(in super::super) struct TokenScratch<'ast> {
     child_nodes: Vec<OxcNode<'ast>>,
     /// Sorted non-empty `(start, end)` child byte ranges derived from `child_nodes`.
     child_spans: Vec<(u32, u32)>,
+    /// Reusable contextual refinement buffer.
+    contexts: Vec<ContextRange>,
+    /// Reusable comment/hashbang trivia buffer.
+    trivia: Vec<(Span, Kind)>,
 }
 
 /// Populate `scratch.child_spans` with sorted non-empty byte ranges of `node`'s direct AST children.
@@ -158,9 +164,20 @@ fn fill_direct_child_spans<'ast>(
     source_len: Offset,
     scratch: &mut TokenScratch<'ast>,
 ) {
+    scratch.child_spans.clear();
+    if let OxcKind::Native(AstKind::ArrayExpression(arr)) = node.kind {
+        for elem in &arr.elements {
+            if !matches!(elem, ArrayExpressionElement::Elision(_)) {
+                let sp = elem.span();
+                if sp.start < sp.end {
+                    scratch.child_spans.push((sp.start, sp.end));
+                }
+            }
+        }
+        return;
+    }
     scratch.child_nodes.clear();
     children::push_children(node, source_len, &mut scratch.child_nodes);
-    scratch.child_spans.clear();
     for child in &scratch.child_nodes {
         let lo = u32::from(child.span.start);
         let hi = u32::from(child.span.end);
@@ -173,13 +190,13 @@ fn fill_direct_child_spans<'ast>(
     }
 }
 
-/// Collect hashbang and comment trivia inside `start..end`.
-fn slice_trivia(parsed: &ParserReturn<'_>, start: u32, end: u32) -> Vec<(Span, Kind)> {
+/// Collect hashbang and comment trivia inside `start..end` into `out`.
+fn slice_trivia(parsed: &ParserReturn<'_>, start: u32, end: u32, out: &mut Vec<(Span, Kind)>) {
+    out.clear();
     let cmt_lo = parsed
         .program
         .comments
         .partition_point(|comment| comment.span.start < start);
-    let mut out = Vec::new();
     if let Some(hb) = &parsed.program.hashbang
         && hb.span.start >= start
         && hb.span.end <= end
@@ -203,7 +220,6 @@ fn slice_trivia(parsed: &ParserReturn<'_>, start: u32, end: u32) -> Vec<(Span, K
             out.push((comment.span, kind));
         }
     }
-    out
 }
 
 /// Compute byte window where a direct operator token may appear for `node`, if any.
@@ -301,6 +317,10 @@ const fn single_token_leaf(node: OxcNode<'_>) -> SingleTokenLeaf {
         (node.context, Kind::Token(Token::PrivateIdentifier))
     } else if matches!(kind, AstKind::ThisExpression(_) | AstKind::Super(_)) {
         (node.context, Kind::Token(Token::Keyword))
+    } else if matches!(kind, AstKind::TemplateElement(_)) {
+        (node.context, Kind::Token(Token::Template))
+    } else if matches!(kind, AstKind::JSXText(_)) {
+        (node.context, Kind::Token(Token::JsxText))
     } else {
         return SingleTokenLeaf::General;
     };
@@ -385,18 +405,271 @@ fn selection_accepts(selection: TokenSelection, bits: ryo_language::KindBits) ->
     }
 }
 
-/// Advance `tok_idx` to the next non-empty token fully within `..end`.
-fn advance_valid_token(tok_slice: &[oxc_parser::Token], tok_idx: &mut usize, end: u32) {
-    while let Some(tok) = tok_slice.get(*tok_idx) {
-        if tok.start() >= end {
-            *tok_idx = tok_slice.len();
-            break;
-        }
-        if tok.start() < tok.end() && tok.end() <= end {
-            break;
-        }
-        *tok_idx += 1;
+/// Classify an ECMAScript/TypeScript word token identically to `schemas::token_kind`.
+fn classify_word(word: &str) -> Kind {
+    match word {
+        "true" | "false" => Kind::Token(Token::Boolean),
+        "null" => Kind::Token(Token::Null),
+        "break" | "case" | "catch" | "class" | "const" | "continue" | "debugger" | "default"
+        | "delete" | "do" | "else" | "enum" | "export" | "extends" | "finally" | "for"
+        | "function" | "if" | "import" | "in" | "instanceof" | "new" | "return" | "super"
+        | "switch" | "this" | "throw" | "try" | "typeof" | "var" | "void" | "while" | "with"
+        | "implements" | "interface" | "let" | "package" | "private" | "protected" | "public"
+        | "static" | "yield" => Kind::Token(Token::Keyword),
+        _ => Kind::Token(Token::Identifier),
     }
+}
+
+/// Whether `ch` is ECMAScript whitespace.
+const fn is_gap_ws(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '\u{feff}' | '\u{200b}')
+}
+
+/// Whether `ch` can continue an ECMAScript identifier.
+const fn is_ident_cont(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '_' | '$' | '\\') || !ch.is_ascii()
+}
+
+/// Scan the next single lexical token or whitespace run inside `source[cursor..limit]`.
+fn next_gap_token(source: &str, cursor: u32, limit: u32, single_angle: bool) -> (Span, Kind) {
+    let lo = usize::try_from(cursor).unwrap_or(source.len());
+    let hi = usize::try_from(limit).unwrap_or(source.len()).min(source.len());
+    let rest = source.get(lo..hi).unwrap_or("");
+    let bytes = rest.as_bytes();
+    let Some(&b0) = bytes.first() else {
+        return (Span::new(cursor, limit), Kind::Extra(Extra::Whitespace));
+    };
+    if b0.is_ascii_whitespace() || b0 == 0x0b {
+        let mut i = 1_usize;
+        while let Some(&b) = bytes.get(i) {
+            if b.is_ascii_whitespace() || b == 0x0b {
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        if bytes.get(i).is_some_and(|&b| !b.is_ascii()) {
+            let extra = rest[i..]
+                .find(|ch| !is_gap_ws(ch))
+                .unwrap_or(rest.len() - i);
+            i += extra;
+        }
+        let end = cursor + u32::try_from(i).unwrap_or(0);
+        return (Span::new(cursor, end), Kind::Extra(Extra::Whitespace));
+    }
+    if !b0.is_ascii()
+        && let Some(ch) = rest.chars().next()
+        && is_gap_ws(ch)
+    {
+        let len = rest.find(|c| !is_gap_ws(c)).unwrap_or(rest.len());
+        let end = cursor + u32::try_from(len).unwrap_or(0);
+        return (Span::new(cursor, end), Kind::Extra(Extra::Whitespace));
+    }
+    if b0 == b'"' || b0 == b'\'' {
+        let mut i = 1_usize;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' {
+                i = (i + 2).min(bytes.len());
+            } else if bytes[i] == b0 {
+                i += 1;
+                break;
+            } else {
+                i += 1;
+            }
+        }
+        let end = cursor + u32::try_from(i).unwrap_or(0);
+        return (Span::new(cursor, end), Kind::Token(Token::String));
+    }
+    if b0 == b'`' {
+        let mut i = 1_usize;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' {
+                i = (i + 2).min(bytes.len());
+            } else if bytes[i] == b'`' {
+                i += 1;
+                break;
+            } else if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'{') {
+                i += 2;
+                break;
+            } else {
+                i += 1;
+            }
+        }
+        let end = cursor + u32::try_from(i).unwrap_or(0);
+        return (Span::new(cursor, end), Kind::Token(Token::Template));
+    }
+    if b0 == b'#'
+        && bytes.get(1).is_some_and(|&b| {
+            b.is_ascii_alphabetic() || b == b'_' || b == b'$' || b == b'\\' || !b.is_ascii()
+        })
+    {
+        let tail = rest.get(1..).unwrap_or("");
+        let tail_len = tail
+            .find(|c| !is_ident_cont(c) || is_gap_ws(c))
+            .unwrap_or(tail.len());
+        let end = cursor + u32::try_from(1 + tail_len).unwrap_or(1);
+        return (
+            Span::new(cursor, end),
+            Kind::Token(Token::PrivateIdentifier),
+        );
+    }
+    if b0.is_ascii_alphabetic() || matches!(b0, b'_' | b'$' | b'\\') || !b0.is_ascii() {
+        let len = rest
+            .find(|c| !is_ident_cont(c) || is_gap_ws(c))
+            .unwrap_or(rest.len());
+        let word = rest.get(..len).unwrap_or("");
+        let end = cursor + u32::try_from(len).unwrap_or(0);
+        return (Span::new(cursor, end), classify_word(word));
+    }
+    if b0.is_ascii_digit() || (b0 == b'.' && bytes.get(1).is_some_and(u8::is_ascii_digit)) {
+        let mut i = 1_usize;
+        while let Some(&b) = bytes.get(i) {
+            if b.is_ascii_alphanumeric() || b == b'_' || b == b'.' {
+                if matches!(b, b'e' | b'E') && matches!(bytes.get(i + 1), Some(b'+' | b'-')) {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            } else {
+                break;
+            }
+        }
+        let end = cursor + u32::try_from(i).unwrap_or(0);
+        return (Span::new(cursor, end), Kind::Token(Token::Numeric));
+    }
+    let punct_len = match b0 {
+        b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b';' | b':' | b'~' | b'@' => 1,
+        b'.' => {
+            if bytes.starts_with(b"...") {
+                3
+            } else {
+                1
+            }
+        }
+        b'?' => {
+            if bytes.starts_with(b"??=") {
+                3
+            } else if bytes.starts_with(b"??")
+                || (bytes.starts_with(b"?.") && !bytes.get(2).is_some_and(u8::is_ascii_digit))
+            {
+                2
+            } else {
+                1
+            }
+        }
+        b'=' => {
+            if bytes.starts_with(b"===") {
+                3
+            } else if bytes.starts_with(b"==") || bytes.starts_with(b"=>") {
+                2
+            } else {
+                1
+            }
+        }
+        b'!' => {
+            if bytes.starts_with(b"!==") {
+                3
+            } else if bytes.starts_with(b"!=") {
+                2
+            } else {
+                1
+            }
+        }
+        b'<' => {
+            if single_angle {
+                1
+            } else if bytes.starts_with(b"<<=") {
+                3
+            } else if bytes.starts_with(b"<=") || bytes.starts_with(b"<<") {
+                2
+            } else {
+                1
+            }
+        }
+        b'>' => {
+            if single_angle {
+                1
+            } else if bytes.starts_with(b">>>=") {
+                4
+            } else if bytes.starts_with(b">>>") || bytes.starts_with(b">>=") {
+                3
+            } else if bytes.starts_with(b">=") || bytes.starts_with(b">>") {
+                2
+            } else {
+                1
+            }
+        }
+        b'+' => {
+            if bytes.starts_with(b"++") || bytes.starts_with(b"+=") {
+                2
+            } else {
+                1
+            }
+        }
+        b'-' => {
+            if bytes.starts_with(b"--") || bytes.starts_with(b"-=") {
+                2
+            } else {
+                1
+            }
+        }
+        b'*' => {
+            if bytes.starts_with(b"**=") {
+                3
+            } else if bytes.starts_with(b"**") || bytes.starts_with(b"*=") {
+                2
+            } else {
+                1
+            }
+        }
+        b'/' => {
+            if bytes.starts_with(b"/=") {
+                2
+            } else {
+                1
+            }
+        }
+        b'%' => {
+            if bytes.starts_with(b"%=") {
+                2
+            } else {
+                1
+            }
+        }
+        b'&' => {
+            if bytes.starts_with(b"&&=") {
+                3
+            } else if bytes.starts_with(b"&&") || bytes.starts_with(b"&=") {
+                2
+            } else {
+                1
+            }
+        }
+        b'|' => {
+            if bytes.starts_with(b"||=") {
+                3
+            } else if bytes.starts_with(b"||") || bytes.starts_with(b"|=") {
+                2
+            } else {
+                1
+            }
+        }
+        b'^' => {
+            if bytes.starts_with(b"^=") {
+                2
+            } else {
+                1
+            }
+        }
+        _ => 0,
+    };
+    if punct_len > 0 {
+        let end = cursor + u32::try_from(punct_len).unwrap_or(1);
+        return (Span::new(cursor, end), Kind::Token(Token::Punctuator));
+    }
+    let ch_len = rest.chars().next().map_or(1, char::len_utf8);
+    let end = cursor + u32::try_from(ch_len).unwrap_or(1);
+    (Span::new(cursor, end), Kind::Extra(Extra::Error))
 }
 
 /// Append direct lexical tokens, comments, and gaps owned by `node` (zero child-subtree tokens).
@@ -435,7 +708,7 @@ pub(in super::super) fn push_node_tokens<'ast>(
     push_general_tokens(
         parsed,
         source,
-        &scratch.child_spans,
+        scratch,
         node,
         Span::new(start, end),
         selection,
@@ -443,29 +716,11 @@ pub(in super::super) fn push_node_tokens<'ast>(
     );
 }
 
-/// Advance token and trivia cursors past a child production span.
-fn advance_past_child(
-    cursor: u32,
-    tok_slice: &[oxc_parser::Token],
-    tok_idx: &mut usize,
-    trivia_vec: &[(Span, Kind)],
-    triv_idx: &mut usize,
-) {
-    *tok_idx += tok_slice
-        .get(*tok_idx..)
-        .unwrap_or_default()
-        .partition_point(|tok| tok.start() < cursor);
-    *triv_idx += trivia_vec
-        .get(*triv_idx..)
-        .unwrap_or_default()
-        .partition_point(|entry| entry.0.start < cursor);
-}
-
 /// Authoritative child-excluding direct token + trivia merger for general AST productions.
 fn push_general_tokens(
     parsed: &ParserReturn<'_>,
     source: &str,
-    child_spans: &[(u32, u32)],
+    scratch: &mut TokenScratch<'_>,
     node: OxcNode<'_>,
     bounds: Span,
     selection: TokenSelection,
@@ -473,25 +728,33 @@ fn push_general_tokens(
 ) {
     let (start, end) = (bounds.start, bounds.end);
     let wants_trivia = selection_wants_trivia(selection);
-    let ranges = if has_direct_context(node) == Flag::Raised {
-        collect_direct_contexts(node)
+    if has_direct_context(node) == Flag::Raised {
+        collect_direct_contexts(node, &mut scratch.contexts);
     } else {
-        Vec::new()
-    };
+        scratch.contexts.clear();
+    }
+    let child_spans = &scratch.child_spans;
+    let ranges = &scratch.contexts;
     let operator_window = operator_window_for(node.node, start, end, child_spans);
     let mut operator_emitted = false;
+    let single_angle = matches!(
+        node.kind,
+        OxcKind::Native(
+            AstKind::TSTypeParameterInstantiation(_)
+                | AstKind::TSTypeParameterDeclaration(_)
+                | AstKind::JSXOpeningElement(_)
+                | AstKind::JSXClosingElement(_)
+                | AstKind::JSXOpeningFragment(_)
+                | AstKind::JSXClosingFragment(_)
+        )
+    );
     let mut child_idx = 0_usize;
-
-    let tok_lo = parsed.tokens.partition_point(|tok| tok.start() < start);
-    let tok_slice = parsed.tokens.get(tok_lo..).unwrap_or_default();
-    let mut tok_idx = 0_usize;
-    let trivia_vec = if wants_trivia == Flag::Lowered
-        || (parsed.program.comments.is_empty() && parsed.program.hashbang.is_none())
-    {
-        Vec::new()
+    if parsed.program.comments.is_empty() && parsed.program.hashbang.is_none() {
+        scratch.trivia.clear();
     } else {
-        slice_trivia(parsed, start, end)
-    };
+        slice_trivia(parsed, start, end, &mut scratch.trivia);
+    }
+    let trivia_vec = &scratch.trivia;
     let mut triv_idx = 0_usize;
 
     let mut ctx_idx = 0_usize;
@@ -509,51 +772,60 @@ fn push_general_tokens(
             && cursor < child_end
         {
             cursor = child_end;
-            advance_past_child(cursor, tok_slice, &mut tok_idx, &trivia_vec, &mut triv_idx);
+            triv_idx += trivia_vec
+                .get(triv_idx..)
+                .unwrap_or_default()
+                .partition_point(|entry| entry.0.start < cursor);
             continue;
         }
-        advance_valid_token(tok_slice, &mut tok_idx, end);
-        let limit = child_spans
+        let child_limit = child_spans
             .get(child_idx)
             .map_or(end, |&(child_start, _)| child_start.min(end));
-        let next_tok = tok_slice
-            .get(tok_idx)
-            .map_or(limit, |tok| tok.start().min(limit));
-        let next_triv = trivia_vec
-            .get(triv_idx)
-            .map_or(limit, |entry| entry.0.start.min(limit));
-        let (span, kind) = if cursor < next_tok.min(next_triv) {
-            if wants_trivia == Flag::Lowered {
-                cursor = next_tok.min(next_triv);
-                continue;
+        while let Some(&(tspan, _)) = trivia_vec.get(triv_idx) {
+            if tspan.end <= cursor {
+                triv_idx += 1;
+            } else {
+                break;
             }
-            let (gap_span, extra) =
-                schemas::gap(source, Span::new(cursor, next_tok.min(next_triv)));
-            (gap_span, Kind::Extra(extra))
-        } else if next_triv <= next_tok
-            && let Some(&entry) = trivia_vec.get(triv_idx)
-            && entry.0.start < limit
+        }
+        if let Some(&(tspan, tkind)) = trivia_vec.get(triv_idx)
+            && tspan.start <= cursor
+            && tspan.end <= end
         {
             triv_idx += 1;
-            entry
-        } else if let Some(tok) = tok_slice.get(tok_idx)
-            && tok.start() < limit
-        {
-            tok_idx += 1;
-            let Ok(base) = schemas::token_kind(tok.kind()) else {
-                continue;
-            };
-            let ctx = context_for(&ranges, &mut ctx_idx, tok.span());
-            let mapped = schemas::lexical_kind(ctx, base);
-            (tok.span(), mapped)
-        } else {
-            cursor = limit;
+            cursor = cursor.max(tspan.end);
+            if wants_trivia == Flag::Raised {
+                let bits = syntax_types::kind_bits(tkind);
+                if selection_accepts(selection, bits) == Flag::Raised {
+                    out.push(SyntaxToken {
+                        kind: bits,
+                        field: FieldCode::NO_FIELD,
+                        span: schemas::byte_span(tspan),
+                        significance: TokenSignificance::Trivia,
+                    });
+                }
+            }
             continue;
-        };
+        }
+        let triv_limit = trivia_vec
+            .get(triv_idx)
+            .map_or(child_limit, |entry| entry.0.start.min(child_limit));
+        let (span, raw_kind) = next_gap_token(source, cursor, triv_limit, single_angle);
         cursor = cursor.max(span.end);
-        let significance = match kind {
-            Kind::Extra(_) | Kind::Token(Token::Line | Token::Block) => TokenSignificance::Trivia,
-            Kind::Node(_) | Kind::Token(_) | Kind::Pattern(_) => TokenSignificance::Significant,
+        let is_trivia = matches!(raw_kind, Kind::Extra(_) | Kind::Token(Token::Line | Token::Block));
+        if is_trivia && wants_trivia == Flag::Lowered {
+            continue;
+        }
+        let kind = if is_trivia {
+            raw_kind
+        } else {
+            let ctx = context_for(&ranges, &mut ctx_idx, span);
+            schemas::lexical_kind(ctx, raw_kind)
+        };
+        let significance = if is_trivia {
+            TokenSignificance::Trivia
+        } else {
+            TokenSignificance::Significant
         };
         let field = token_field(source, span, kind, operator_window, &mut operator_emitted);
         let bits = syntax_types::kind_bits(kind);

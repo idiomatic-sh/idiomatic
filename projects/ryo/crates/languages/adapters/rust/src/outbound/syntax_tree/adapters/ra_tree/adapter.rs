@@ -12,7 +12,9 @@ use ra_ap_syntax::{Edition, SyntaxTreeBuilder, TextSize};
 use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    PreorderVisitor, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AnnotationKind, FlowDemand, KindMask, NodeFacts, NodeOperator, SyntaxToken, TokenSelection,
 };
@@ -38,8 +40,6 @@ enum TreePoint {
     BuildGreen,
     /// Lazily materialize file comments on demand.
     Comments,
-    /// Lazily resolve a single node-local language fact.
-    Fact,
 }
 
 impl From<TreePoint> for PointName {
@@ -50,7 +50,6 @@ impl From<TreePoint> for PointName {
             TreePoint::Parse => concat!(module_path!(), ".parse").into(),
             TreePoint::BuildGreen => concat!(module_path!(), ".build_green").into(),
             TreePoint::Comments => concat!(module_path!(), ".comments").into(),
-            TreePoint::Fact => concat!(module_path!(), ".fact").into(),
         }
     }
 }
@@ -181,6 +180,25 @@ where
         schemas::push_children(self.fields, node, self.bom, out);
     }
 
+    fn field_child(
+        &self,
+        node: Self::Node,
+        field: FieldCode,
+    ) -> ryo_language::walk::concepts::syntax_tree::schema::FieldChild<Self::Node> {
+        schemas::single_field_child(self.fields, node, self.bom, field)
+    }
+
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+        schemas::push_field_children(self.fields, node, self.bom, field, out);
+    }
+
+    fn walk_preorder<V: PreorderVisitor<Self::Node>>(
+        &self,
+        visitor: &mut V,
+    ) -> Result<(), WalkError> {
+        schemas::walk_green_preorder(self.fields, self.root(), self.bom, visitor)
+    }
+
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
         if self.demand == TokenDemand::NodesOnly {
             return;
@@ -204,24 +222,24 @@ where
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
-        self.instruments.measure(TreePoint::Fact.into(), || {
-            if property == SyntaxProperty::QualifiedName {
-                if !matches!(
-                    schemas::raw_kind(node.green.kind().0),
-                    ra_ap_syntax::SyntaxKind::PATH_EXPR | ra_ap_syntax::SyntaxKind::PATH
-                ) {
-                    return Ok(SyntaxValue::Absent);
-                }
-                let map = self
-                    .qualified
-                    .get_or_init(|| schemas::collect_qualified_names(self.root, self.bom));
-                let span = (u32::from(node.start), self.node_end(node));
-                return Ok(map.get(&span).map_or(SyntaxValue::Absent, |text| {
-                    SyntaxValue::Text(text.to_string())
-                }));
+        if property == SyntaxProperty::QualifiedName {
+            if !matches!(
+                schemas::raw_kind(node.green.kind().0),
+                ra_ap_syntax::SyntaxKind::PATH_EXPR
+                    | ra_ap_syntax::SyntaxKind::PATH_TYPE
+                    | ra_ap_syntax::SyntaxKind::PATH
+            ) {
+                return Ok(SyntaxValue::Absent);
             }
-            schemas::node_fact(node.green, property)
-        })
+            let map = self
+                .qualified
+                .get_or_init(|| schemas::collect_qualified_names(self.root, self.bom));
+            let span = (u32::from(node.start), self.node_end(node));
+            return Ok(map.get(&span).map_or(SyntaxValue::Absent, |text| {
+                SyntaxValue::Text(text.as_ref().into())
+            }));
+        }
+        schemas::node_fact(node.green, property)
     }
 
     fn token_fact(
@@ -230,9 +248,7 @@ where
         token: SyntaxToken,
         property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
-        Ok(self.instruments.measure(TreePoint::Fact.into(), || {
-            schemas::token_fact(self.source, token, property)
-        }))
+        Ok(schemas::token_fact(self.source, token, property))
     }
 
     fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
@@ -285,6 +301,20 @@ where
         let text = repaired.0.strip_prefix(BOM).unwrap_or(&repaired.0);
         let bom =
             u32::try_from(repaired.0.len() - text.len()).map_err(|_error| WalkError::Library)?;
+        if text.starts_with('#') && text.len() >= 2 && !text.is_char_boundary(2) {
+            self.consumer.syntax_diagnostic(ByteSpan {
+                start: Offset::from(bom),
+                end: Offset::from(bom.saturating_add(1)),
+            });
+            return Ok(SyntaxAcceptance::Rejected);
+        }
+        if has_malformed_frontmatter_boundary(text) {
+            self.consumer.syntax_diagnostic(ByteSpan {
+                start: Offset::from(bom),
+                end: Offset::from(bom.saturating_add(3)),
+            });
+            return Ok(SyntaxAcceptance::Rejected);
+        }
 
         let lexed = kit.measure(TreePoint::Lex.into(), || {
             LexedStr::new(Edition::CURRENT, text)
@@ -339,4 +369,29 @@ where
         C::Walk::from((&mut *self.consumer, &tree)).run()?;
         Ok(SyntaxAcceptance::Accepted)
     }
+}
+
+/// Detect malformed Rust frontmatter inputs whose `-` line triggers `ra_ap_parser`'s byte-2 slice bug.
+fn has_malformed_frontmatter_boundary(mut text: &str) -> bool {
+    if text.starts_with("#!") {
+        let Some((_, rest)) = text.split_once('\n') else {
+            return false;
+        };
+        text = rest;
+    }
+    loop {
+        let trimmed = text.trim_start_matches([' ', '\t', '\r']);
+        if let Some(rest) = trimmed.strip_prefix('\n') {
+            text = rest;
+        } else {
+            text = trimmed;
+            break;
+        }
+    }
+    if !text.starts_with("---") {
+        return false;
+    }
+    text.lines()
+        .skip(1)
+        .any(|line| line.starts_with('-') && line.len() >= 2 && !line.is_char_boundary(2))
 }

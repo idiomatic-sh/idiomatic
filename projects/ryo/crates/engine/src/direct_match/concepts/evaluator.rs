@@ -1,5 +1,5 @@
-//! Surviving-candidate condition evaluation, projection, policy, and comment suppression.
+//! Post-structural condition evaluator, windows, extents, and suppression policies.
 
-pub(crate) mod factory;
-pub(crate) mod interface;
+pub mod factory;
+pub mod interface;
 mod service;

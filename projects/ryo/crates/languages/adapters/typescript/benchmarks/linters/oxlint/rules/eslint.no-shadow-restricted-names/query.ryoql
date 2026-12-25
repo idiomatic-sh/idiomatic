@@ -1,11 +1,20 @@
-match x: identifier { has n: token "identifier-token" where n.matches = "^(globalThis|NaN|Infinity|arguments|eval)$" } where x.binding_access = "declaration";
+match n: identifier where n.text in ["globalThis", "NaN", "Infinity", "arguments", "eval"] and n.binding_access = "declaration";
 emit n suppress comments("no-shadow-restricted-names") from "typescript/oxlint/eslint-directives";
 
-match "variable-declarator" { id: identifier { has n: token "identifier-token" where n.text = "undefined" }, init: _ };
+match x: identifier { "type-annotation": _, has n: token "identifier-token" where n.text in ["globalThis", "NaN", "Infinity", "arguments", "eval"] } where x.static_name in ["globalThis", "NaN", "Infinity", "arguments", "eval"] and x.binding_access = "declaration";
+emit n suppress comments("no-shadow-restricted-names") from "typescript/oxlint/eslint-directives";
+
+match x: identifier { decorators: _, has n: token "identifier-token" where n.text in ["globalThis", "NaN", "Infinity", "arguments", "eval"] } where x.static_name in ["globalThis", "NaN", "Infinity", "arguments", "eval"] and x.binding_access = "declaration";
+emit n suppress comments("no-shadow-restricted-names") from "typescript/oxlint/eslint-directives";
+
+match x: identifier { has q: token punctuator where q.text = "?", has n: token "identifier-token" where n.text in ["globalThis", "NaN", "Infinity", "arguments", "eval"] } where x.static_name in ["globalThis", "NaN", "Infinity", "arguments", "eval"] and x.binding_access = "declaration";
+emit n suppress comments("no-shadow-restricted-names") from "typescript/oxlint/eslint-directives";
+
+match "variable-declarator" { id: x: identifier { has n: token "identifier-token" where n.text = "undefined" }, init: _ } where x.static_name = "undefined";
 emit n suppress comments("no-shadow-restricted-names") from "typescript/oxlint/eslint-directives";
 
 match "rest-element" { parent "function-declaration" | "function-expression" | "arrow-function-expression", argument: n: identifier where n.text = "undefined" };
 emit n suppress comments("no-shadow-restricted-names") from "typescript/oxlint/eslint-directives";
 
-match "variable-declarator" { id: x: identifier { has n: token "identifier-token" where n.text = "undefined" } } where x.binding_writes > 0;
+match "variable-declarator" { id: x: identifier { has n: token "identifier-token" where n.text = "undefined" } } where x.static_name = "undefined" and x.binding_writes > 0;
 emit n suppress comments("no-shadow-restricted-names") from "typescript/oxlint/eslint-directives";

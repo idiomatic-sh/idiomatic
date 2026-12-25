@@ -15,54 +15,54 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     FileFlow, FlowBlock, FlowEdge, FlowEnd, FlowSite,
 };
 use ryo_language::{Count, Flag};
+use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
 
 /// Trace executable CFG blocks, respecting infinite loops without breaks.
 pub(in super::super) fn reachable_blocks(semantic: &Semantic<'_>) -> Result<Vec<Flag>, WalkError> {
     let cfg = semantic.cfg().ok_or(WalkError::Library)?;
     let graph = cfg.graph();
     let nodes = semantic.nodes();
-    let mut pending = vec![nodes.cfg_id(nodes.program().node_id.get())];
+    let mut pending = Vec::with_capacity(32);
+    pending.push(nodes.cfg_id(nodes.program().node_id.get()));
     let mut reached = vec![Flag::Lowered; graph.node_count()];
-    let mut always_taken = BTreeSet::new();
+    let mut always_taken = vec![false; graph.node_count()];
     for block in graph.node_indices() {
-        for edge in graph
-            .edges(block)
-            .filter(|edge| matches!(edge.weight(), EdgeType::Backedge))
-        {
-            let header = edge.target();
-            for cond in [header, block] {
-                let instrs = cfg.basic_block(cond).instructions();
-                let unconditional = cond == header
-                    && instrs.is_empty()
-                    && graph
-                        .edges(header)
-                        .any(|outgoing| matches!(outgoing.weight(), EdgeType::Jump));
-                if unconditional
-                    || instrs.iter().any(|inst| {
-                        matches!(inst.kind, InstructionKind::Condition)
-                            && inst.node_id.is_some_and(|id| {
-                                matches!(nodes.kind(id), AstKind::BooleanLiteral(lit) if lit.value)
-                                    && matches!(
-                                        nodes.parent_kind(id),
-                                        AstKind::DoWhileStatement(_)
-                                            | AstKind::WhileStatement(_)
-                                            | AstKind::ForStatement(_)
-                                    )
+        for edge in graph.edges(block) {
+            match edge.weight() {
+                EdgeType::NewFunction => pending.push(edge.target()),
+                EdgeType::Backedge => {
+                    let header = edge.target();
+                    for cond in [header, block] {
+                        let instrs = cfg.basic_block(cond).instructions();
+                        let unconditional = cond == header
+                            && instrs.is_empty()
+                            && graph
+                                .edges(header)
+                                .any(|outgoing| matches!(outgoing.weight(), EdgeType::Jump));
+                        if unconditional
+                            || instrs.iter().any(|inst| {
+                                matches!(inst.kind, InstructionKind::Condition)
+                                    && inst.node_id.is_some_and(|id| {
+                                        matches!(nodes.kind(id), AstKind::BooleanLiteral(lit) if lit.value)
+                                            && matches!(
+                                                nodes.parent_kind(id),
+                                                AstKind::DoWhileStatement(_)
+                                                    | AstKind::WhileStatement(_)
+                                                    | AstKind::ForStatement(_)
+                                            )
+                                    })
                             })
-                    })
-                {
-                    let _inserted = always_taken.insert(cond);
+                        {
+                            if let Some(slot) = always_taken.get_mut(cond.index()) {
+                                *slot = true;
+                            }
+                        }
+                    }
                 }
+                _ => {}
             }
         }
-        pending.extend(
-            graph
-                .edges(block)
-                .filter(|edge| matches!(edge.weight(), EdgeType::NewFunction))
-                .map(|edge| edge.target()),
-        );
     }
     while let Some(block) = pending.pop() {
         let flag = reached.get_mut(block.index()).ok_or(WalkError::Library)?;
@@ -70,9 +70,10 @@ pub(in super::super) fn reachable_blocks(semantic: &Semantic<'_>) -> Result<Vec<
             continue;
         }
         *flag = Flag::Raised;
+        let skip_normal = always_taken.get(block.index()).copied().unwrap_or(false);
         for edge in graph.edges(block) {
             if matches!(edge.weight(), EdgeType::Unreachable)
-                || (matches!(edge.weight(), EdgeType::Normal) && always_taken.contains(&block))
+                || (matches!(edge.weight(), EdgeType::Normal) && skip_normal)
             {
                 continue;
             }
@@ -87,7 +88,10 @@ pub(in super::super) fn build_file_flow(semantic: &Semantic<'_>) -> Result<FileF
     let cfg = semantic.cfg().ok_or(WalkError::Library)?;
     let graph = cfg.graph();
     let nodes = semantic.nodes();
-    let mut output = FileFlow::default();
+    let mut output = FileFlow {
+        blocks: Vec::with_capacity(graph.node_count()),
+        sites: Vec::new(),
+    };
     for index in graph.node_indices() {
         let block = cfg.basic_block(index);
         let mut end = FlowEnd::Open;
@@ -150,6 +154,9 @@ fn collect_cleanup_regions(
                 nodes.cfg_id(fin.node_id.get()),
             );
         }
+    }
+    if bodies.is_empty() {
+        return Ok(BTreeMap::new());
     }
     let mut regions = BTreeMap::new();
     let mut transfers = cfg.graph().edge_references().filter(|edge| {
@@ -317,7 +324,9 @@ fn wire_cfg_edges(
             .find(|edge| matches!(edge.weight(), EdgeType::Error(ErrorEdgeKind::Explicit)))
             .map(|edge| edge.target());
         let mut exc = catch.map(|target| Count(target.index()));
-        if let Some(body) = cleanup_body(cfg, idx) {
+        if !regions.is_empty()
+            && let Some(body) = cleanup_body(cfg, idx)
+        {
             let had_edges = !edges.is_empty();
             route_protected_edges(cfg, regions, output, &mut copies, idx, body, &mut edges)?;
             let body_catch = cfg
@@ -464,13 +473,18 @@ fn populate_flow_sites(
     output.sites.reserve_exact(nodes.len());
     for node in nodes.iter() {
         let blk = nodes.cfg_id(node.id()).index();
-        let members = &mut output
-            .blocks
-            .get_mut(blk)
-            .ok_or(WalkError::Library)?
-            .members;
-        let ordinal = Count(members.len());
-        members.push(Count(output.sites.len()));
+        let kind = match schemas::map_node_kind(node.kind()) {
+            NodeFormSchema::Emit(emitted) => emitted.into(),
+            NodeFormSchema::Transparent => EMPTY,
+        };
+        let block = output.blocks.get_mut(blk).ok_or(WalkError::Library)?;
+        let ordinal = if !kind.is_empty() && block.reachable == Flag::Raised {
+            let ord = Count(block.members.len());
+            block.members.push(Count(output.sites.len()));
+            ord
+        } else {
+            Count(0)
+        };
         let operator = if let AstKind::LogicalExpression(expr) = node.kind() {
             expr.operator.as_str()
         } else if let AstKind::BinaryExpression(expr) = node.kind() {
@@ -481,10 +495,7 @@ fn populate_flow_sites(
         output.sites.push(FlowSite {
             operator,
             span: schemas::byte_span(node.span()),
-            kind: match schemas::map_node_kind(node.kind()) {
-                NodeFormSchema::Emit(emitted) => emitted.into(),
-                NodeFormSchema::Transparent => EMPTY,
-            },
+            kind,
             parent: Count(nodes.parent_id(node.id()).index()),
             block: Count(blk),
             ordinal,

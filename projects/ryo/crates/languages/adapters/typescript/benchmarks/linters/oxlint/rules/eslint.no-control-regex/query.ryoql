@@ -1,4 +1,4 @@
-match n: token "regular-expression" where n.pattern_character matches "^((hex|unicode|octal 1) U\+00[01][0-9A-F]|octal [23] U\+0000)$";
+match l: literal { has n: token "regular-expression" where n.matches = "\\" } where l.text starts_with "/" and n.pattern_character matches "^((hex|unicode|octal 1) U\+00[01][0-9A-F]|octal [23] U\+0000)$";
 emit first(n) suppress comments("no-control-regex") from "typescript/oxlint/eslint-directives";
 
 match n: "call-expression" | "new-expression" { callee: id: identifier where id.text = "RegExp" } where id.binding_state = "builtin" and n.pattern_character matches "^((hex|unicode|octal 1) U\+00[01][0-9A-F]|octal [23] U\+0000)$";

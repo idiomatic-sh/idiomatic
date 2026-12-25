@@ -27,6 +27,16 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 };
 use ryo_language::{ByteSpan, Flag, NameText, Offset, SyntaxProperty};
 use std::borrow::Cow;
+use unicode_normalization::UnicodeNormalization as _;
+
+/// Normalize a Python identifier to NFKC per PEP 3131, borrowing ASCII directly.
+pub(super) fn nfkc_ident(name: &str) -> Cow<'_, str> {
+    if name.is_ascii() {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(name.nfkc().collect())
+    }
+}
 
 /// Map Python file name and provider settings onto Ruff `ParseOptions`.
 pub(super) fn parse_options(file: NameText<'_>, settings: Settings) -> ParseOptions {
@@ -460,6 +470,59 @@ pub(super) fn operator_tag(node: AnyNodeRef<'_>) -> OperatorTag {
     OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(token)))
 }
 
+/// Extract direct operator token metadata in O(log N) directly from native Ruff AST + token slice.
+pub(super) fn node_operator(
+    node: AnyNodeRef<'_>,
+    tokens: &[RuffToken],
+) -> ryo_language::walk::concepts::syntax_tree::schema::NodeOperator {
+    let OperatorTag::Kind(kind) = operator_tag(node) else {
+        return ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Absent;
+    };
+    let (lo, hi) = if let AnyNodeRef::ExprBinOp(expr) = node {
+        (expr.left.end().to_u32(), expr.right.start().to_u32())
+    } else if let AnyNodeRef::StmtAugAssign(stmt) = node {
+        (stmt.target.end().to_u32(), stmt.value.start().to_u32())
+    } else if let AnyNodeRef::ExprUnaryOp(expr) = node {
+        (expr.start().to_u32(), expr.operand.start().to_u32())
+    } else if let AnyNodeRef::ExprBoolOp(expr) = node {
+        let Some((first, second)) = expr.values.first().zip(expr.values.get(1)) else {
+            return ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Absent;
+        };
+        (first.end().to_u32(), second.start().to_u32())
+    } else if let AnyNodeRef::ExprCompare(expr) = node {
+        let Some((left, first_cmp)) = expr.operands.first().zip(expr.operands.get(1)) else {
+            return ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Absent;
+        };
+        (left.end().to_u32(), first_cmp.start().to_u32())
+    } else {
+        return ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Absent;
+    };
+    let idx = tokens.partition_point(|tok| tok.start().to_u32() < lo);
+    for tok in tokens.get(idx..).unwrap_or_default() {
+        let t_start = tok.start().to_u32();
+        let t_end = tok.end().to_u32();
+        if t_start >= hi {
+            break;
+        }
+        if t_end <= hi
+            && !matches!(
+                tok.kind(),
+                TokenKind::NonLogicalNewline
+                    | TokenKind::Comment
+                    | TokenKind::Lpar
+                    | TokenKind::Rpar
+            )
+        {
+            return ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Present {
+                kind,
+                field: ryo_language::FieldCode::NO_FIELD,
+                span: ByteSpan { start: Offset::from(t_start), end: Offset::from(t_end) },
+            };
+        }
+    }
+    ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Absent
+}
+
 /// Map a Python binary operator enum onto its token kind.
 const fn binary_operator_token(op: Operator) -> Token {
     match op {
@@ -518,6 +581,26 @@ pub(super) fn push_children<'ast>(
     parent: PyNode<'ast>,
     out: &mut Vec<PyNode<'ast>>,
 ) {
+    push_children_filtered::<false>(fields, nodes, parent, ryo_language::FieldCode::NO_FIELD, out);
+}
+
+pub(super) fn push_field_children<'ast>(
+    fields: &impl NodeFieldsServicePort,
+    nodes: &impl NodeIndexServicePort,
+    parent: PyNode<'ast>,
+    wanted: ryo_language::FieldCode,
+    out: &mut Vec<PyNode<'ast>>,
+) {
+    push_children_filtered::<true>(fields, nodes, parent, wanted, out);
+}
+
+fn push_children_filtered<'ast, const FILTERED: bool>(
+    fields: &impl NodeFieldsServicePort,
+    nodes: &impl NodeIndexServicePort,
+    parent: PyNode<'ast>,
+    wanted: ryo_language::FieldCode,
+    out: &mut Vec<PyNode<'ast>>,
+) {
     let child_strings = if parent.ast.kind() == RuffNode::ExprFString {
         StringContext::Formatted
     } else if parent.ast.kind() == RuffNode::ExprTString {
@@ -527,21 +610,27 @@ pub(super) fn push_children<'ast>(
     };
 
     if let AnyNodeRef::InterpolatedElement(element) = parent.ast {
-        out.push(PyNode {
-            ast: AnyNodeRef::from(element.expression.as_ref()),
-            parent: ParentNode::Node(parent.ast),
-            field: Field::Value,
-            field_code: nodes.field_code(Field::Value),
-            strings: child_strings,
-        });
-        if let Some(spec) = &element.format_spec {
+        let val_code = nodes.field_code(Field::Value);
+        if !FILTERED || val_code == wanted {
             out.push(PyNode {
-                ast: AnyNodeRef::InterpolatedStringFormatSpec(spec.as_ref()),
+                ast: AnyNodeRef::from(element.expression.as_ref()),
                 parent: ParentNode::Node(parent.ast),
-                field: Field::FormatSpec,
-                field_code: nodes.field_code(Field::FormatSpec),
+                field: Field::Value,
+                field_code: val_code,
                 strings: child_strings,
             });
+        }
+        if let Some(spec) = &element.format_spec {
+            let spec_code = nodes.field_code(Field::FormatSpec);
+            if !FILTERED || spec_code == wanted {
+                out.push(PyNode {
+                    ast: AnyNodeRef::InterpolatedStringFormatSpec(spec.as_ref()),
+                    parent: ParentNode::Node(parent.ast),
+                    field: Field::FormatSpec,
+                    field_code: spec_code,
+                    strings: child_strings,
+                });
+            }
         }
         return;
     }
@@ -578,13 +667,16 @@ pub(super) fn push_children<'ast>(
                 break;
             }
         }
-        out.push(PyNode {
-            ast: child,
-            parent: ParentNode::Node(parent.ast),
-            field,
-            field_code: nodes.field_code(field),
-            strings: child_strings,
-        });
+        let field_code = nodes.field_code(field);
+        if !FILTERED || field_code == wanted {
+            out.push(PyNode {
+                ast: child,
+                parent: ParentNode::Node(parent.ast),
+                field,
+                field_code,
+                strings: child_strings,
+            });
+        }
     }
 }
 
@@ -733,6 +825,8 @@ enum PyBinding {
     Local,
     /// `global name` declaration routing lookup directly to module/builtin scope.
     Global,
+    /// `global name` followed by `del name` inside a function (does not mutate module scope).
+    GlobalDeleted,
     /// `nonlocal name` declaration routing lookup past this frame to enclosing function scopes.
     Nonlocal,
 }
@@ -762,6 +856,8 @@ struct PyScope {
 struct ScopeWalker {
     /// Lexical scope stack from module root (index 0) to innermost block/comprehension.
     scopes: Vec<PyScope>,
+    /// Whole-module top-level bindings for late resolution inside function/class bodies.
+    module_late: std::collections::HashMap<Box<str>, PyBinding>,
     /// Resolved qualified names keyed by `(start, end)` byte span.
     out: std::collections::HashMap<(u32, u32), Box<str>>,
 }
@@ -775,15 +871,113 @@ impl<'a> ruff_python_ast::visitor::Visitor<'a> for ScopeWalker {
     }
 }
 
+/// Collect top-level module bindings across the whole module for late lookup inside nested scopes.
+fn collect_module_late_bindings(
+    stmts: &[ruff_python_ast::Stmt],
+    out: &mut std::collections::HashMap<Box<str>, PyBinding>,
+) {
+    let mut scratch = vec![PyScope {
+        kind: PyScopeKind::Module,
+        bindings: std::collections::HashMap::new(),
+    }];
+    collect_module_late_stmts(stmts, &mut scratch);
+    if let Some(module_scope) = scratch.pop() {
+        *out = module_scope.bindings;
+    }
+}
+
+/// Walk module-level statements (without entering `def`/`class` bodies) to record late bindings.
+fn collect_module_late_stmts(stmts: &[ruff_python_ast::Stmt], scopes: &mut [PyScope]) {
+    for stmt in stmts {
+        match stmt {
+            ruff_python_ast::Stmt::Import(_) | ruff_python_ast::Stmt::ImportFrom(_) => {
+                record_import(stmt, scopes);
+            }
+            ruff_python_ast::Stmt::FunctionDef(node) => {
+                bind_py_scope(scopes, node.name.as_str(), PyBinding::Local);
+            }
+            ruff_python_ast::Stmt::ClassDef(node) => {
+                bind_py_scope(scopes, node.name.as_str(), PyBinding::Local);
+            }
+            ruff_python_ast::Stmt::Assign(node) => {
+                for target in &node.targets {
+                    bind_py_target(target, scopes);
+                }
+            }
+            ruff_python_ast::Stmt::AnnAssign(node) => bind_py_target(&node.target, scopes),
+            ruff_python_ast::Stmt::AugAssign(node) => bind_py_target(&node.target, scopes),
+            ruff_python_ast::Stmt::TypeAlias(node) => bind_py_target(&node.name, scopes),
+            ruff_python_ast::Stmt::For(node) => {
+                bind_py_target(&node.target, scopes);
+                collect_module_late_stmts(&node.body, scopes);
+                collect_module_late_stmts(&node.orelse, scopes);
+            }
+            ruff_python_ast::Stmt::While(node) => {
+                collect_module_late_stmts(&node.body, scopes);
+                collect_module_late_stmts(&node.orelse, scopes);
+            }
+            ruff_python_ast::Stmt::If(node) => {
+                collect_module_late_stmts(&node.body, scopes);
+                for clause in &node.elif_else_clauses {
+                    collect_module_late_stmts(&clause.body, scopes);
+                }
+            }
+            ruff_python_ast::Stmt::With(node) => {
+                for item in &node.items {
+                    if let Some(vars) = &item.optional_vars {
+                        bind_py_target(vars, scopes);
+                    }
+                }
+                collect_module_late_stmts(&node.body, scopes);
+            }
+            ruff_python_ast::Stmt::Try(node) => {
+                collect_module_late_stmts(&node.body, scopes);
+                for ruff_python_ast::ExceptHandler::ExceptHandler(handler) in &node.handlers {
+                    if let Some(name) = &handler.name {
+                        bind_py_scope(scopes, name.as_str(), PyBinding::Local);
+                    }
+                    collect_module_late_stmts(&handler.body, scopes);
+                }
+                collect_module_late_stmts(&node.orelse, scopes);
+                collect_module_late_stmts(&node.finalbody, scopes);
+            }
+            ruff_python_ast::Stmt::Match(node) => {
+                for case in &node.cases {
+                    if let Some(top) = scopes.last_mut() {
+                        hoist_pattern_into(&case.pattern, top);
+                    }
+                    collect_module_late_stmts(&case.body, scopes);
+                }
+            }
+            ruff_python_ast::Stmt::Return(_)
+            | ruff_python_ast::Stmt::Delete(_)
+            | ruff_python_ast::Stmt::Raise(_)
+            | ruff_python_ast::Stmt::Assert(_)
+            | ruff_python_ast::Stmt::Global(_)
+            | ruff_python_ast::Stmt::Nonlocal(_)
+            | ruff_python_ast::Stmt::Expr(_)
+            | ruff_python_ast::Stmt::Pass(_)
+            | ruff_python_ast::Stmt::Break(_)
+            | ruff_python_ast::Stmt::Continue(_)
+            | ruff_python_ast::Stmt::IpyEscapeCommand(_) => {}
+        }
+    }
+}
+
 /// Resolve scope-aware Python `SyntaxProperty::QualifiedName` for every `Name` and `Attribute`.
 pub(super) fn collect_qualified_names(
     module: &ruff_python_ast::Mod,
 ) -> std::collections::HashMap<(u32, u32), Box<str>> {
+    let mut module_late = std::collections::HashMap::new();
+    if let ruff_python_ast::Mod::Module(body) = module {
+        collect_module_late_bindings(&body.body, &mut module_late);
+    }
     let mut walker = ScopeWalker {
         scopes: vec![PyScope {
             kind: PyScopeKind::Module,
             bindings: std::collections::HashMap::new(),
         }],
+        module_late,
         out: std::collections::HashMap::new(),
     };
     match module {
@@ -1238,16 +1432,52 @@ fn visit_py_target_subexprs(walker: &mut ScopeWalker, target: &ruff_python_ast::
     }
 }
 
+/// Bind PEP 695 type parameters (`def f[T]`, `class C[T]`, `type A[T] = ...`) as locals in the active scope.
+fn bind_py_type_params(
+    type_params: Option<&ruff_python_ast::TypeParams>,
+    scopes: &mut [PyScope],
+) {
+    let Some(params) = type_params else {
+        return;
+    };
+    for param in &params.type_params {
+        let name = match param {
+            ruff_python_ast::TypeParam::TypeVar(node) => node.name.as_str(),
+            ruff_python_ast::TypeParam::TypeVarTuple(node) => node.name.as_str(),
+            ruff_python_ast::TypeParam::ParamSpec(node) => node.name.as_str(),
+        };
+        bind_py_scope(scopes, name, PyBinding::Local);
+    }
+}
+
 /// Visit a Python `def` / `async def` with enclosing defaults/annotations and hoisted locals.
 fn visit_py_func_def(walker: &mut ScopeWalker, def: &ruff_python_ast::StmtFunctionDef) {
     for dec in &def.decorator_list {
         ruff_python_ast::visitor::Visitor::visit_expr(walker, &dec.expression);
     }
+    let has_tp = def.type_params.is_some();
+    if has_tp {
+        walker.scopes.push(PyScope {
+            kind: PyScopeKind::Function,
+            bindings: std::collections::HashMap::new(),
+        });
+        bind_py_type_params(def.type_params.as_deref(), &mut walker.scopes);
+    }
     visit_py_param_defaults(walker, &def.parameters);
     if let Some(returns) = &def.returns {
         ruff_python_ast::visitor::Visitor::visit_expr(walker, returns);
     }
+    if has_tp {
+        let _popped = walker.scopes.pop();
+    }
     bind_py_scope(&mut walker.scopes, def.name.as_str(), PyBinding::Local);
+    if has_tp {
+        walker.scopes.push(PyScope {
+            kind: PyScopeKind::Function,
+            bindings: std::collections::HashMap::new(),
+        });
+        bind_py_type_params(def.type_params.as_deref(), &mut walker.scopes);
+    }
     let mut frame = PyScope {
         kind: PyScopeKind::Function,
         bindings: std::collections::HashMap::new(),
@@ -1260,6 +1490,9 @@ fn visit_py_func_def(walker: &mut ScopeWalker, def: &ruff_python_ast::StmtFuncti
     bind_py_params(&def.parameters, &mut walker.scopes);
     ruff_python_ast::visitor::walk_body(walker, &def.body);
     let _popped = walker.scopes.pop();
+    if has_tp {
+        let _popped = walker.scopes.pop();
+    }
 }
 
 /// Visit a Python `class` body inside a `PyScopeKind::Class` frame.
@@ -1267,10 +1500,28 @@ fn visit_py_class_def(walker: &mut ScopeWalker, cls: &ruff_python_ast::StmtClass
     for dec in &cls.decorator_list {
         ruff_python_ast::visitor::Visitor::visit_expr(walker, &dec.expression);
     }
+    let has_tp = cls.type_params.is_some();
+    if has_tp {
+        walker.scopes.push(PyScope {
+            kind: PyScopeKind::Function,
+            bindings: std::collections::HashMap::new(),
+        });
+        bind_py_type_params(cls.type_params.as_deref(), &mut walker.scopes);
+    }
     if let Some(args) = &cls.arguments {
         ruff_python_ast::visitor::walk_arguments(walker, args);
     }
+    if has_tp {
+        let _popped = walker.scopes.pop();
+    }
     bind_py_scope(&mut walker.scopes, cls.name.as_str(), PyBinding::Local);
+    if has_tp {
+        walker.scopes.push(PyScope {
+            kind: PyScopeKind::Function,
+            bindings: std::collections::HashMap::new(),
+        });
+        bind_py_type_params(cls.type_params.as_deref(), &mut walker.scopes);
+    }
     let mut frame = PyScope {
         kind: PyScopeKind::Class,
         bindings: std::collections::HashMap::new(),
@@ -1279,6 +1530,9 @@ fn visit_py_class_def(walker: &mut ScopeWalker, cls: &ruff_python_ast::StmtClass
     walker.scopes.push(frame);
     ruff_python_ast::visitor::walk_body(walker, &cls.body);
     let _popped = walker.scopes.pop();
+    if has_tp {
+        let _popped = walker.scopes.pop();
+    }
 }
 
 /// Visit a Python `try / except / else / finally` statement maintaining handler bindings.
@@ -1353,6 +1607,7 @@ fn visit_py_stmt(walker: &mut ScopeWalker, stmt: &ruff_python_ast::Stmt) {
         ruff_python_ast::Stmt::Match(node) => {
             ruff_python_ast::visitor::Visitor::visit_expr(walker, &node.subject);
             for case in &node.cases {
+                visit_py_pattern_exprs(walker, &case.pattern);
                 if let Some(top) = walker.scopes.last_mut() {
                     hoist_pattern_into(&case.pattern, top);
                 }
@@ -1363,7 +1618,18 @@ fn visit_py_stmt(walker: &mut ScopeWalker, stmt: &ruff_python_ast::Stmt) {
             }
         }
         ruff_python_ast::Stmt::TypeAlias(node) => {
+            let has_tp = node.type_params.is_some();
+            if has_tp {
+                walker.scopes.push(PyScope {
+                    kind: PyScopeKind::Function,
+                    bindings: std::collections::HashMap::new(),
+                });
+                bind_py_type_params(node.type_params.as_deref(), &mut walker.scopes);
+            }
             ruff_python_ast::visitor::Visitor::visit_expr(walker, &node.value);
+            if has_tp {
+                let _popped = walker.scopes.pop();
+            }
             bind_py_target(&node.name, &mut walker.scopes);
         }
         ruff_python_ast::Stmt::Return(_)
@@ -1415,18 +1681,63 @@ fn visit_py_comp<'a>(
     let _popped = walker.scopes.pop();
 }
 
+/// Visit expression positions inside a `match ... case` pattern (value, mapping keys, class ref).
+fn visit_py_pattern_exprs(walker: &mut ScopeWalker, pat: &ruff_python_ast::Pattern) {
+    match pat {
+        ruff_python_ast::Pattern::MatchValue(node) => {
+            ruff_python_ast::visitor::Visitor::visit_expr(walker, &node.value);
+        }
+        ruff_python_ast::Pattern::MatchSingleton(_) | ruff_python_ast::Pattern::MatchStar(_) => {}
+        ruff_python_ast::Pattern::MatchSequence(node) => {
+            for item in &node.patterns {
+                visit_py_pattern_exprs(walker, item);
+            }
+        }
+        ruff_python_ast::Pattern::MatchMapping(node) => {
+            for key in &node.keys {
+                ruff_python_ast::visitor::Visitor::visit_expr(walker, key);
+            }
+            for item in &node.patterns {
+                visit_py_pattern_exprs(walker, item);
+            }
+        }
+        ruff_python_ast::Pattern::MatchClass(node) => {
+            ruff_python_ast::visitor::Visitor::visit_expr(walker, &node.cls);
+            for item in &node.arguments.patterns {
+                visit_py_pattern_exprs(walker, item);
+            }
+            for kw in &node.arguments.keywords {
+                visit_py_pattern_exprs(walker, &kw.pattern);
+            }
+        }
+        ruff_python_ast::Pattern::MatchAs(node) => {
+            if let Some(inner) = &node.pattern {
+                visit_py_pattern_exprs(walker, inner);
+            }
+        }
+        ruff_python_ast::Pattern::MatchOr(node) => {
+            for item in &node.patterns {
+                visit_py_pattern_exprs(walker, item);
+            }
+        }
+    }
+}
+
 /// Visit one Python expression recording scope-resolved qualified names.
 fn visit_py_expr(walker: &mut ScopeWalker, expr: &ruff_python_ast::Expr) {
     match expr {
         ruff_python_ast::Expr::Name(name) => {
-            let resolved = resolve_py_root(name.id.as_str(), &walker.scopes);
-            let _prev = walker.out.insert(
-                (name.start().to_u32(), name.end().to_u32()),
-                resolved.into_owned().into_boxed_str(),
-            );
+            if let Some(resolved) =
+                resolve_py_root(name.id.as_str(), &walker.scopes, &walker.module_late)
+            {
+                let _prev = walker.out.insert(
+                    (name.start().to_u32(), name.end().to_u32()),
+                    resolved.into_owned().into_boxed_str(),
+                );
+            }
         }
         ruff_python_ast::Expr::Attribute(attr) => {
-            record_py_attr(attr, &walker.scopes, &mut walker.out);
+            record_py_attr(attr, &walker.scopes, &walker.module_late, &mut walker.out);
             ruff_python_ast::visitor::Visitor::visit_expr(walker, &attr.value);
         }
         ruff_python_ast::Expr::Lambda(lam) => {
@@ -1498,7 +1809,8 @@ fn visit_py_expr(walker: &mut ScopeWalker, expr: &ruff_python_ast::Expr) {
 /// Bind `name` into the innermost lexical scope without mutating enclosing module/function frames.
 fn bind_py_scope(scopes: &mut [PyScope], name: &str, binding: PyBinding) {
     if let Some(top) = scopes.last_mut() {
-        let _prev = top.bindings.insert(name.into(), binding);
+        let key: Box<str> = nfkc_ident(name).into_owned().into_boxed_str();
+        let _prev = top.bindings.insert(key, binding);
     }
 }
 
@@ -1510,9 +1822,8 @@ fn bind_py_named_target(target: &ruff_python_ast::Expr, scopes: &mut [PyScope]) 
             .rev()
             .find(|scope| scope.kind != PyScopeKind::Comprehension)
     {
-        let _prev = owner
-            .bindings
-            .insert(name.id.as_str().into(), PyBinding::Local);
+        let key: Box<str> = nfkc_ident(name.id.as_str()).into_owned().into_boxed_str();
+        let _prev = owner.bindings.insert(key, PyBinding::Local);
     }
 }
 
@@ -1522,21 +1833,24 @@ fn delete_py_target(target: &ruff_python_ast::Expr, scopes: &mut [PyScope]) {
         let Some(top) = scopes.last_mut() else {
             return;
         };
-        if top.kind != PyScopeKind::Function {
+        if top.kind == PyScopeKind::Module {
             let _removed = top.bindings.remove(name.id.as_str());
             return;
         }
         match top.bindings.get(name.id.as_str()) {
-            Some(PyBinding::Global) => {
-                if let Some(module_scope) = scopes.first_mut() {
-                    let _removed = module_scope.bindings.remove(name.id.as_str());
-                }
+            Some(PyBinding::Global | PyBinding::GlobalDeleted) => {
+                let _prev = top
+                    .bindings
+                    .insert(name.id.as_str().into(), PyBinding::GlobalDeleted);
             }
             Some(PyBinding::Nonlocal) => {}
-            _ => {
+            _ if top.kind == PyScopeKind::Function => {
                 let _prev = top
                     .bindings
                     .insert(name.id.as_str().into(), PyBinding::Local);
+            }
+            _ => {
+                let _removed = top.bindings.remove(name.id.as_str());
             }
         }
     } else if let ruff_python_ast::Expr::Tuple(tuple) = target {
@@ -1589,9 +1903,17 @@ fn bind_py_params(params: &ruff_python_ast::Parameters, scopes: &mut [PyScope]) 
     }
 }
 
-/// Resolve `root` through `CPython` LEGB scopes, honoring `global`/`nonlocal` and skipping class frames.
-fn resolve_py_root<'a>(root: &'a str, scopes: &'a [PyScope]) -> Cow<'a, str> {
+/// Resolve `root` through `CPython` LEGB scopes, honoring `global`/`nonlocal`, skipping class frames,
+/// and returning `None` (`SyntaxValue::Absent`) for local/shadowed/deleted/unresolved names.
+fn resolve_py_root<'a>(
+    root: &'a str,
+    scopes: &'a [PyScope],
+    module_late: &'a std::collections::HashMap<Box<str>, PyBinding>,
+) -> Option<Cow<'a, str>> {
+    let norm = nfkc_ident(root);
+    let key = norm.as_ref();
     let mut skip_to_global = Flag::Lowered;
+    let mut global_deleted = Flag::Lowered;
     for (depth, scope) in scopes.iter().rev().enumerate() {
         if skip_to_global == Flag::Raised && scope.kind != PyScopeKind::Module {
             continue;
@@ -1599,25 +1921,40 @@ fn resolve_py_root<'a>(root: &'a str, scopes: &'a [PyScope]) -> Cow<'a, str> {
         if depth > 0 && scope.kind == PyScopeKind::Class {
             continue;
         }
-        if let Some(binding) = scope.bindings.get(root) {
+        if let Some(binding) = scope.bindings.get(key) {
             match binding {
-                PyBinding::Import(path) => return Cow::Borrowed(path.as_ref()),
-                PyBinding::Local => return Cow::Borrowed(root),
+                PyBinding::Import(path) => return Some(Cow::Borrowed(path.as_ref())),
+                PyBinding::Local => return None,
                 PyBinding::Global => skip_to_global = Flag::Raised,
+                PyBinding::GlobalDeleted => {
+                    global_deleted = Flag::Raised;
+                    break;
+                }
                 PyBinding::Nonlocal => {}
             }
         }
     }
-    if crate::domain::qualification::constants::BUILTINS
-        .binary_search_by_key(&root, |item| item.name.0)
-        .is_ok()
+    if global_deleted == Flag::Lowered
+        && scopes.len() > 1
+        && let Some(binding) = module_late.get(key)
     {
-        Cow::Owned(format!(
-            "{}.{root}",
+        match binding {
+            PyBinding::Import(path) => return Some(Cow::Borrowed(path.as_ref())),
+            PyBinding::Local | PyBinding::GlobalDeleted => return None,
+            PyBinding::Global | PyBinding::Nonlocal => {}
+        }
+    }
+    if crate::domain::qualification::constants::BUILTINS
+        .binary_search_by_key(&key, |item| item.name.0)
+        .is_ok()
+        || key == "WindowsError"
+    {
+        Some(Cow::Owned(format!(
+            "{}.{key}",
             crate::domain::qualification::constants::BUILTIN_MODULE
-        ))
+        )))
     } else {
-        Cow::Borrowed(root)
+        None
     }
 }
 
@@ -1625,9 +1962,10 @@ fn resolve_py_root<'a>(root: &'a str, scopes: &'a [PyScope]) -> Cow<'a, str> {
 fn record_py_attr(
     attr: &ruff_python_ast::ExprAttribute,
     scopes: &[PyScope],
+    module_late: &std::collections::HashMap<Box<str>, PyBinding>,
     out: &mut std::collections::HashMap<(u32, u32), Box<str>>,
 ) {
-    let mut parts = vec![attr.attr.as_str()];
+    let mut parts = vec![nfkc_ident(attr.attr.as_str())];
     let mut cur = attr.value.as_ref();
     let mut root_name = None;
     loop {
@@ -1636,14 +1974,15 @@ fn record_py_attr(
             break;
         }
         if let ruff_python_ast::Expr::Attribute(inner) = cur {
-            parts.push(inner.attr.as_str());
+            parts.push(nfkc_ident(inner.attr.as_str()));
             cur = inner.value.as_ref();
             continue;
         }
         break;
     }
-    if let Some(root) = root_name {
-        let head = resolve_py_root(root, scopes);
+    if let Some(root) = root_name
+        && let Some(head) = resolve_py_root(root, scopes, module_late)
+    {
         parts.reverse();
         let mut full = String::with_capacity(
             head.len() + parts.iter().map(|part| part.len() + 1).sum::<usize>(),
@@ -1651,7 +1990,7 @@ fn record_py_attr(
         full.push_str(head.as_ref());
         for part in parts {
             full.push('.');
-            full.push_str(part);
+            full.push_str(part.as_ref());
         }
         let _prev = out.insert(
             (attr.start().to_u32(), attr.end().to_u32()),
@@ -1680,8 +2019,10 @@ pub(super) fn node_fact(
             Ok(numeric_fact(node, source, property).unwrap_or(SyntaxValue::Absent))
         }
         SyntaxProperty::ExpressionPure => Ok(expression_pure(node).unwrap_or(SyntaxValue::Absent)),
+        SyntaxProperty::ExpressionKey => {
+            Ok(expression_key(node, source).unwrap_or(SyntaxValue::Absent))
+        }
         SyntaxProperty::QualifiedName
-        | SyntaxProperty::ExpressionKey
         | SyntaxProperty::NumericSuffix
         | SyntaxProperty::NumericWidth
         | SyntaxProperty::NumericExact
@@ -1719,7 +2060,7 @@ pub(super) fn node_fact(
     }
 }
 
-/// Static identifier name carried directly by a Python AST node.
+/// Static identifier name carried directly by a Python AST node (PEP 3131 NFKC normalized).
 fn static_name(node: AnyNodeRef<'_>) -> Result<SyntaxValue, FactMiss> {
     let text = if let AnyNodeRef::ExprName(expr) = node {
         expr.id.as_str()
@@ -1740,7 +2081,8 @@ fn static_name(node: AnyNodeRef<'_>) -> Result<SyntaxValue, FactMiss> {
     } else {
         return Err(FactMiss::Inapplicable);
     };
-    Ok(SyntaxValue::Text(text.to_owned()))
+    let norm = nfkc_ident(text);
+    Ok(SyntaxValue::Text(norm.as_ref().into()))
 }
 
 /// Decoded, raw, or escaped string facts for Python string literals.
@@ -1770,7 +2112,7 @@ fn string_fact(
         return Err(FactMiss::Inapplicable);
     };
     if property == SyntaxProperty::StringDecoded {
-        Ok(SyntaxValue::Text(decoded))
+        Ok(SyntaxValue::Text(decoded.into()))
     } else if property == SyntaxProperty::StringRaw {
         Ok(SyntaxValue::Number(i64::from(is_raw).into()))
     } else if property == SyntaxProperty::StringEscaped {
@@ -1800,7 +2142,7 @@ fn numeric_fact(
         ));
     }
     if property == SyntaxProperty::NumericDigits {
-        return Ok(SyntaxValue::Text(raw.to_owned()));
+        return Ok(SyntaxValue::Text(raw.into()));
     }
     if property == SyntaxProperty::NumericRadix {
         let radix = if raw.starts_with("0x") || raw.starts_with("0X") {
@@ -1841,12 +2183,33 @@ const fn is_impure_kind(kind: RuffNode) -> Flag {
 }
 
 /// Pure-expression predicate over Python `Expr` nodes.
+///
+/// Evaluating a `lambda` expression creates a function object without executing its body;
+/// only default argument expressions are evaluated at lambda creation time.
 fn expression_pure(node: AnyNodeRef<'_>) -> Result<SyntaxValue, FactMiss> {
     struct PurityVisitor {
         impure: Flag,
     }
     impl<'a> SourceOrderVisitor<'a> for PurityVisitor {
         fn enter_node(&mut self, child: AnyNodeRef<'a>) -> TraversalSignal {
+            if let AnyNodeRef::ExprLambda(lam) = child {
+                if let Some(params) = &lam.parameters {
+                    for param in params
+                        .posonlyargs
+                        .iter()
+                        .chain(&params.args)
+                        .chain(&params.kwonlyargs)
+                    {
+                        if let Some(default) = &param.default {
+                            self.visit_expr(default);
+                            if self.impure == Flag::Raised {
+                                break;
+                            }
+                        }
+                    }
+                }
+                return TraversalSignal::Skip;
+            }
             if is_impure_kind(child.kind()) == Flag::Raised {
                 self.impure = Flag::Raised;
                 TraversalSignal::Skip
@@ -1864,8 +2227,257 @@ fn expression_pure(node: AnyNodeRef<'_>) -> Result<SyntaxValue, FactMiss> {
     let mut visitor = PurityVisitor {
         impure: Flag::Lowered,
     };
-    node.visit_source_order(&mut visitor);
+    if let AnyNodeRef::ExprLambda(lam) = node {
+        if let Some(params) = &lam.parameters {
+            for param in params
+                .posonlyargs
+                .iter()
+                .chain(&params.args)
+                .chain(&params.kwonlyargs)
+            {
+                if let Some(default) = &param.default {
+                    visitor.visit_expr(default);
+                }
+            }
+        }
+    } else {
+        node.visit_source_order(&mut visitor);
+    }
     Ok(SyntaxValue::Number(
         i64::from(matches!(visitor.impure, Flag::Lowered)).into(),
     ))
+}
+
+/// Canonical structural key over a Python expression, ignoring formatting, parens, and quote style.
+fn expression_key(node: AnyNodeRef<'_>, source: &str) -> Result<SyntaxValue, FactMiss> {
+    let expr = node.as_expr_ref().ok_or(FactMiss::Inapplicable)?;
+    let mut out = String::new();
+    write_expr_key(expr, source, &mut out);
+    Ok(SyntaxValue::Text(out.into()))
+}
+
+/// Append a canonical structural representation of `expr` into `out`.
+fn write_expr_key(expr: ruff_python_ast::ExprRef<'_>, source: &str, out: &mut String) {
+    use std::fmt::Write as _;
+    match expr {
+        ruff_python_ast::ExprRef::Name(node) => {
+            out.push_str("N(");
+            out.push_str(nfkc_ident(node.id.as_str()).as_ref());
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::NoneLiteral(_) => out.push_str("None"),
+        ruff_python_ast::ExprRef::EllipsisLiteral(_) => out.push_str("..."),
+        ruff_python_ast::ExprRef::BooleanLiteral(node) => {
+            out.push_str(if node.value { "Bool(1)" } else { "Bool(0)" });
+        }
+        ruff_python_ast::ExprRef::NumberLiteral(node) => match &node.value {
+            Number::Int(val) => {
+                let _ = write!(out, "Int({val})");
+            }
+            Number::Float(val) => {
+                let _ = write!(out, "Float({:x})", val.to_bits());
+            }
+            Number::Complex { real, imag } => {
+                let _ = write!(out, "Complex({:x},{:x})", real.to_bits(), imag.to_bits());
+            }
+        },
+        ruff_python_ast::ExprRef::StringLiteral(node) => {
+            let text = node.value.to_str();
+            let _ = write!(out, "Str({}:{})", text.len(), text);
+        }
+        ruff_python_ast::ExprRef::BytesLiteral(node) => {
+            out.push_str("Bytes(");
+            for part in &node.value {
+                for byte in part.as_slice() {
+                    let _ = write!(out, "{byte:02x}");
+                }
+            }
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::Attribute(node) => {
+            out.push_str("Attr(");
+            write_expr_key(ruff_python_ast::ExprRef::from(node.value.as_ref()), source, out);
+            out.push('.');
+            out.push_str(nfkc_ident(node.attr.as_str()).as_ref());
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::Subscript(node) => {
+            out.push_str("Sub(");
+            write_expr_key(ruff_python_ast::ExprRef::from(node.value.as_ref()), source, out);
+            out.push('[');
+            write_expr_key(ruff_python_ast::ExprRef::from(node.slice.as_ref()), source, out);
+            out.push_str("])");
+        }
+        ruff_python_ast::ExprRef::Slice(node) => {
+            out.push_str("Slice(");
+            if let Some(lower) = &node.lower {
+                write_expr_key(ruff_python_ast::ExprRef::from(lower.as_ref()), source, out);
+            }
+            out.push(':');
+            if let Some(upper) = &node.upper {
+                write_expr_key(ruff_python_ast::ExprRef::from(upper.as_ref()), source, out);
+            }
+            out.push(':');
+            if let Some(step) = &node.step {
+                write_expr_key(ruff_python_ast::ExprRef::from(step.as_ref()), source, out);
+            }
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::UnaryOp(node) => {
+            let _ = write!(out, "Un({:?},", node.op);
+            write_expr_key(ruff_python_ast::ExprRef::from(node.operand.as_ref()), source, out);
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::BinOp(node) => {
+            let _ = write!(out, "Bin({:?},", node.op);
+            write_expr_key(ruff_python_ast::ExprRef::from(node.left.as_ref()), source, out);
+            out.push(',');
+            write_expr_key(ruff_python_ast::ExprRef::from(node.right.as_ref()), source, out);
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::BoolOp(node) => {
+            let _ = write!(out, "Bool({:?},", node.op);
+            for (idx, val) in node.values.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                write_expr_key(ruff_python_ast::ExprRef::from(val), source, out);
+            }
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::Compare(node) => {
+            out.push_str("Cmp(");
+            if let Some(first) = node.operands.first() {
+                write_expr_key(ruff_python_ast::ExprRef::from(first), source, out);
+            }
+            for (op, cmp) in node.ops.iter().zip(node.operands.get(1..).unwrap_or_default()) {
+                let _ = write!(out, ",{op:?},");
+                write_expr_key(ruff_python_ast::ExprRef::from(cmp), source, out);
+            }
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::Call(node) => {
+            out.push_str("Call(");
+            write_expr_key(ruff_python_ast::ExprRef::from(node.func.as_ref()), source, out);
+            out.push('[');
+            for (idx, arg) in node.arguments.args.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                write_expr_key(ruff_python_ast::ExprRef::from(arg), source, out);
+            }
+            out.push(';');
+            for (idx, kw) in node.arguments.keywords.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                if let Some(arg) = &kw.arg {
+                    out.push_str(nfkc_ident(arg.as_str()).as_ref());
+                    out.push('=');
+                } else {
+                    out.push_str("**");
+                }
+                write_expr_key(ruff_python_ast::ExprRef::from(&kw.value), source, out);
+            }
+            out.push_str("])");
+        }
+        ruff_python_ast::ExprRef::Tuple(node) => {
+            out.push_str("Tuple(");
+            for (idx, elt) in node.elts.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                write_expr_key(ruff_python_ast::ExprRef::from(elt), source, out);
+            }
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::List(node) => {
+            out.push_str("List(");
+            for (idx, elt) in node.elts.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                write_expr_key(ruff_python_ast::ExprRef::from(elt), source, out);
+            }
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::Set(node) => {
+            out.push_str("Set(");
+            for (idx, elt) in node.elts.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                write_expr_key(ruff_python_ast::ExprRef::from(elt), source, out);
+            }
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::Dict(node) => {
+            out.push_str("Dict(");
+            for (idx, item) in node.items.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                if let Some(key) = &item.key {
+                    write_expr_key(ruff_python_ast::ExprRef::from(key), source, out);
+                } else {
+                    out.push_str("**");
+                }
+                out.push(':');
+                write_expr_key(ruff_python_ast::ExprRef::from(&item.value), source, out);
+            }
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::Starred(node) => {
+            out.push_str("Star(");
+            write_expr_key(ruff_python_ast::ExprRef::from(node.value.as_ref()), source, out);
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::If(node) => {
+            out.push_str("If(");
+            write_expr_key(ruff_python_ast::ExprRef::from(node.test.as_ref()), source, out);
+            out.push('?');
+            write_expr_key(ruff_python_ast::ExprRef::from(node.body.as_ref()), source, out);
+            out.push(':');
+            write_expr_key(ruff_python_ast::ExprRef::from(node.orelse.as_ref()), source, out);
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::Await(node) => {
+            out.push_str("Await(");
+            write_expr_key(ruff_python_ast::ExprRef::from(node.value.as_ref()), source, out);
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::Named(node) => {
+            out.push_str("Named(");
+            write_expr_key(ruff_python_ast::ExprRef::from(node.target.as_ref()), source, out);
+            out.push_str(":=");
+            write_expr_key(ruff_python_ast::ExprRef::from(node.value.as_ref()), source, out);
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::Yield(node) => {
+            out.push_str("Yield(");
+            if let Some(val) = &node.value {
+                write_expr_key(ruff_python_ast::ExprRef::from(val.as_ref()), source, out);
+            }
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::YieldFrom(node) => {
+            out.push_str("YieldFrom(");
+            write_expr_key(ruff_python_ast::ExprRef::from(node.value.as_ref()), source, out);
+            out.push(')');
+        }
+        ruff_python_ast::ExprRef::Lambda(_)
+        | ruff_python_ast::ExprRef::ListComp(_)
+        | ruff_python_ast::ExprRef::SetComp(_)
+        | ruff_python_ast::ExprRef::DictComp(_)
+        | ruff_python_ast::ExprRef::Generator(_)
+        | ruff_python_ast::ExprRef::FString(_)
+        | ruff_python_ast::ExprRef::TString(_)
+        | ruff_python_ast::ExprRef::IpyEscapeCommand(_) => {
+            let start = usize::from(expr.range().start());
+            let end = usize::from(expr.range().end());
+            out.push_str("Raw(");
+            out.push_str(source.get(start..end).unwrap_or_default());
+            out.push(')');
+        }
+    }
 }

@@ -1,2 +1,5 @@
-match "ts-type-reference" | "ts-interface-heritage" | "ts-class-implements" { has n: identifier { has t: token "identifier-token" where t.matches = "^(Number|String|Boolean|Symbol|BigInt|Object)$" } } where n.binding_state != "unique-declaration";
+match "ts-type-reference" { "type-name": n: identifier where n.text in ["Number", "String", "Boolean", "Symbol", "BigInt", "Object"] } where n.binding_state != "unique-declaration";
+emit n suppress comments("no-wrapper-object-types") from "typescript/oxlint/eslint-directives";
+
+match "ts-interface-heritage" | "ts-class-implements" { expression: n: identifier where n.text in ["Number", "String", "Boolean", "Symbol", "BigInt", "Object"] } where n.binding_state != "unique-declaration";
 emit n suppress comments("no-wrapper-object-types") from "typescript/oxlint/eslint-directives";

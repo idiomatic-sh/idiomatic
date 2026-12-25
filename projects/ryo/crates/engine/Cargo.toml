@@ -15,7 +15,9 @@ name = "ryo_engine"
 
 [dependencies]
 aho-corasick.workspace = true
+compact_str.workspace = true
 hashbrown.workspace = true
+memchr.workspace = true
 idiomatic-instrumentation = { path = "../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
 idiomatic-sh-ryo-language = { path = "../languages/interface", version = "0.4.0" }
 idiomatic-sh-ryo-operators = { path = "../kernel/operators", version = "0.4.0" }

@@ -1,16 +1,19 @@
 step spine = "logical-expression".left;
 pattern conjunction = conj: "logical-expression" where conj.op = "&&";
 pattern logical = logi: "logical-expression" where logi.op in ["&&", "||"];
+pattern logicalBare = logi: "logical-expression" where logi.op in ["&&", "||"] and logi.text not starts_with "(";
+pattern logicalParen = logi: "logical-expression" where logi.op in ["&&", "||"] and logi.text starts_with "(";
 pattern ordered = ord: "binary-expression" where ord.op in ["<", "<=", ">", ">="];
-pattern equality = @logical { left: n: "binary-expression" { left: a: _, right: b: _ } where n.op in ["==", "!=", "===", "!=="], right: m: "binary-expression" { left: c: _, right: d: _ } where m.op in ["==", "!=", "===", "!=="] };
-pattern upperLeft = n: "binary-expression" { left: a: except literal, right: l: literal { has ldigits: token numeric where ldigits.excludes = "n$" }, not exists left: _ { prior para: token punctuator where para.text = "(" } } where n.op in ["<", "<="];
-pattern upperLeftReversed = n: "binary-expression" { right: a: except literal, left: l: literal { has ldigits: token numeric where ldigits.excludes = "n$" } } where n.op in [">", ">="];
-pattern lowerLeft = n: "binary-expression" { left: a: except literal, right: l: literal { has ldigits: token numeric where ldigits.excludes = "n$" }, not exists left: _ { prior para: token punctuator where para.text = "(" } } where n.op in [">", ">="];
-pattern lowerLeftReversed = n: "binary-expression" { right: a: except literal, left: l: literal { has ldigits: token numeric where ldigits.excludes = "n$" } } where n.op in ["<", "<="];
-pattern upperRight = m: "binary-expression" { left: b: except literal, right: r: literal { has rdigits: token numeric where rdigits.excludes = "n$" }, not exists left: _ { prior parb: token punctuator where parb.text = "(" } } where m.op in ["<", "<="];
-pattern upperRightReversed = m: "binary-expression" { right: b: except literal, left: r: literal { has rdigits: token numeric where rdigits.excludes = "n$" } } where m.op in [">", ">="];
-pattern lowerRight = m: "binary-expression" { left: b: except literal, right: r: literal { has rdigits: token numeric where rdigits.excludes = "n$" }, not exists left: _ { prior parb: token punctuator where parb.text = "(" } } where m.op in [">", ">="];
-pattern lowerRightReversed = m: "binary-expression" { right: b: except literal, left: r: literal { has rdigits: token numeric where rdigits.excludes = "n$" } } where m.op in ["<", "<="];
+pattern equalityBare = @logicalBare { left: n: "binary-expression" { left: a: _, right: b: _ } where n.op in ["==", "!=", "===", "!=="], right: m: "binary-expression" { left: c: _, right: d: _ } where m.op in ["==", "!=", "===", "!=="] };
+pattern equalityParen = @logicalParen { left: n: "binary-expression" { left: a: _, right: b: _ } where n.op in ["==", "!=", "===", "!=="], right: m: "binary-expression" { left: c: _, right: d: _ } where m.op in ["==", "!=", "===", "!=="] };
+pattern upperLeft = n: "binary-expression" { left: a: except literal, right: l: literal where l.text not ends_with "n", not exists left: _ { prior para: token punctuator where para.text = "(" } } where n.op in ["<", "<="];
+pattern upperLeftReversed = n: "binary-expression" { right: a: except literal, left: l: literal where l.text not ends_with "n" } where n.op in [">", ">="];
+pattern lowerLeft = n: "binary-expression" { left: a: except literal, right: l: literal where l.text not ends_with "n", not exists left: _ { prior para: token punctuator where para.text = "(" } } where n.op in [">", ">="];
+pattern lowerLeftReversed = n: "binary-expression" { right: a: except literal, left: l: literal where l.text not ends_with "n" } where n.op in ["<", "<="];
+pattern upperRight = m: "binary-expression" { left: b: except literal, right: r: literal where r.text not ends_with "n", not exists left: _ { prior parb: token punctuator where parb.text = "(" } } where m.op in ["<", "<="];
+pattern upperRightReversed = m: "binary-expression" { right: b: except literal, left: r: literal where r.text not ends_with "n" } where m.op in [">", ">="];
+pattern lowerRight = m: "binary-expression" { left: b: except literal, right: r: literal where r.text not ends_with "n", not exists left: _ { prior parb: token punctuator where parb.text = "(" } } where m.op in [">", ">="];
+pattern lowerRightReversed = m: "binary-expression" { right: b: except literal, left: r: literal where r.text not ends_with "n" } where m.op in ["<", "<="];
 pattern lowerLower = @conjunction { left: through(spine)* @lowerLeft, right: @lowerRight };
 pattern lowerLowerInner = @conjunction { left: through(spine)* "logical-expression" { right: @lowerLeft }, right: @lowerRight };
 pattern lowerUpper = @conjunction { left: through(spine)* @lowerLeft, right: @upperRight };
@@ -26,19 +29,19 @@ pattern preceding = @conjunction { left: through(spine)* "logical-expression" { 
 match n: @ordered { left: a: _, right: b: _ } where a.expression_key = b.expression_key and a.expression_pure = 1;
 emit n suppress comments("const-comparisons") from "typescript/oxlint/eslint-directives";
 
-match @logical { left: n: _, right: m: _, not exists has lp: token punctuator { not exists after _ } where lp.text = "(" } where n.expression_key = m.expression_key and n.expression_pure = 1;
+match @logicalBare { left: n: _, right: m: _ } where n.expression_key = m.expression_key and n.expression_pure = 1;
 emit n suppress comments("const-comparisons") from "typescript/oxlint/eslint-directives";
 
-match @equality { not exists has lp: token punctuator { not exists after _ } where lp.text = "(" }
+match @equalityBare
 where n.expression_pure = 1
     and ((n.op = "==" and m.op = "!=") or (n.op = "!=" and m.op = "==") or (n.op = "===" and m.op = "!==") or (n.op = "!==" and m.op = "==="))
     and ((a.expression_key = c.expression_key and b.expression_key = d.expression_key) or (a.expression_key = d.expression_key and b.expression_key = c.expression_key));
 emit n suppress comments("const-comparisons") from "typescript/oxlint/eslint-directives";
 
-match @logical { left: n: _, right: m: _, first has lp: token punctuator { not exists after _ } where lp.text = "(", first has rp: token punctuator where rp.text = ")" } where n.expression_key = m.expression_key and n.expression_pure = 1;
+match @logicalParen { left: n: _, right: m: _, first has lp: token punctuator { not exists after _ } where lp.text = "(", first has rp: token punctuator where rp.text = ")" } where n.expression_key = m.expression_key and n.expression_pure = 1;
 emit span(lp,rp) suppress comments("const-comparisons") from "typescript/oxlint/eslint-directives";
 
-match @equality { first has lp: token punctuator { not exists after _ } where lp.text = "(", first has rp: token punctuator where rp.text = ")" }
+match @equalityParen { first has lp: token punctuator { not exists after _ } where lp.text = "(", first has rp: token punctuator where rp.text = ")" }
 where n.expression_pure = 1
     and ((n.op = "==" and m.op = "!=") or (n.op = "!=" and m.op = "==") or (n.op = "===" and m.op = "!==") or (n.op = "!==" and m.op = "==="))
     and ((a.expression_key = c.expression_key and b.expression_key = d.expression_key) or (a.expression_key = d.expression_key and b.expression_key = c.expression_key));

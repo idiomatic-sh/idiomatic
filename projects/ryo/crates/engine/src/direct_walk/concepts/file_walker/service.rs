@@ -1,18 +1,22 @@
 //! One iterative production-only DFS walker shared across all languages.
 
 use super::super::walk_visitor::interface::{
-    NodeVisitorServicePort as _, VisitStep, WalkVisitorServicePort,
+    NodeVisitorServicePort, VisitStep, WalkVisitorServicePort,
 };
 use super::interface::FileWalkerServicePort;
-use crate::direct_walk::schema::{AncestorFrame, FileSelection, PreorderId, WalkAction};
+use crate::direct_walk::schema::{
+    AncestorFrame, ChildPreload, FileSelection, PreorderId, WalkAction,
+};
 use instrumentation::{CountName, Instruments, MeasurementCount, PointName};
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    PreorderVisitor, SyntaxTreeServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, NodeInterest, WalkDecision};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{Count, NameText};
+use ryo_language::{Count, Flag, KindBits, NameText};
 
 /// Per-file integer counter.
 type Total = u64;
@@ -67,8 +71,6 @@ struct LevelFrame {
     end: BufferSlot,
     /// Next sibling index to visit inside `children_buf`.
     next: BufferSlot,
-    /// Union `KindMask` of preceding siblings visited at this level.
-    prior_kinds: KindMask,
 }
 
 /// Whether per-file walk counts were already emitted for the active file.
@@ -142,6 +144,200 @@ impl<V: WalkVisitorServicePort, I: Instruments> FileWalkerServicePort for FileWa
         }
         Ok(selection)
     }
+
+    fn walk_tree<T: SyntaxTreeServicePort, N: NodeVisitorServicePort<T::Node>>(
+        &mut self,
+        tree: &T,
+        visitor: &mut N,
+    ) -> Result<(), WalkError> {
+        self.visited = 0;
+        self.skipped = 0;
+        self.report = WalkReport::Pending;
+        walk_with_visitor(
+            &self.instruments,
+            &mut self.visited,
+            &mut self.skipped,
+            &mut self.levels,
+            &mut self.report,
+            tree,
+            visitor,
+        )
+    }
+
+    fn walk_preorder<T: SyntaxTreeServicePort, P: PreorderVisitor<T::Node>>(
+        &mut self,
+        tree: &T,
+        visitor: &mut P,
+    ) -> Result<(), WalkError> {
+        struct CountedPreorder<'a, P> {
+            inner: &'a mut P,
+            visited: &'a mut Total,
+            skipped: &'a mut Total,
+        }
+        impl<N: Copy + Eq, P: PreorderVisitor<N>> PreorderVisitor<N> for CountedPreorder<'_, P> {
+            #[inline]
+            fn interest(&self, kind: KindBits) -> NodeInterest {
+                self.inner.interest(kind)
+            }
+            #[inline]
+            fn enter(&mut self, node: N, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
+                *self.visited += 1;
+                let decision = self.inner.enter(node, facts)?;
+                if decision == WalkDecision::SkipSubtree {
+                    *self.skipped += 1;
+                }
+                Ok(decision)
+            }
+            #[inline]
+            fn leave(&mut self, node: N) {
+                self.inner.leave(node);
+            }
+            #[inline]
+            fn visit_leaf(&mut self, node: N, facts: NodeFacts) -> Result<(), WalkError> {
+                *self.visited += 1;
+                self.inner.visit_leaf(node, facts)
+            }
+        }
+        self.visited = 0;
+        self.skipped = 0;
+        self.report = WalkReport::Pending;
+        let start = self.instruments.enter(FileWalkerPoint::Walk.into());
+        let mut counted = CountedPreorder {
+            inner: visitor,
+            visited: &mut self.visited,
+            skipped: &mut self.skipped,
+        };
+        let result = tree.walk_preorder(&mut counted);
+        self.report = WalkReport::Emitted;
+        self.finish(start);
+        result
+    }
+}
+
+fn walk_with_visitor<I: Instruments, T: SyntaxTreeServicePort, N: NodeVisitorServicePort<T::Node>>(
+    instruments: &I,
+    visited: &mut Total,
+    skipped: &mut Total,
+    levels: &mut Vec<LevelFrame>,
+    report: &mut WalkReport,
+    tree: &T,
+    visitor: &mut N,
+) -> Result<(), WalkError> {
+    let start = instruments.enter(FileWalkerPoint::Walk.into());
+    let result = (|| {
+        let mut children_buf: Vec<T::Node> = Vec::with_capacity(64);
+        let mut ancestors: Vec<AncestorFrame<T::Node>> = Vec::with_capacity(32);
+        levels.clear();
+
+        children_buf.push(tree.root());
+        levels.push(LevelFrame {
+            start: BufferSlot(0),
+            end: BufferSlot(1),
+            next: BufferSlot(0),
+        });
+
+        while let Some(top) = levels.last_mut() {
+            if top.next.0 == top.end.0 {
+                let level_start = top.start.0;
+                levels.truncate(levels.len() - 1);
+                if !ancestors.is_empty() {
+                    ancestors.truncate(ancestors.len() - 1);
+                }
+                children_buf.truncate(level_start);
+                continue;
+            }
+            let slot = top.next.0;
+            let sibling_index = slot - top.start.0;
+            let sibling_start = top.start.0;
+            let sibling_end = top.end.0;
+            top.next.0 += 1;
+
+            let node = *children_buf.get(slot).ok_or(WalkError::Library)?;
+            let facts = tree.node(node);
+            let leaf = tree.is_leaf(node) == Flag::Raised;
+            let id = PreorderId(*visited);
+            *visited += 1;
+
+            let preload = if leaf {
+                ChildPreload::Skip
+            } else {
+                visitor.preload_children(facts.kind)
+            };
+            let mut kids_start = children_buf.len();
+            if preload == ChildPreload::Load {
+                tree.children(node, &mut children_buf);
+            }
+            let (siblings, children) = if preload == ChildPreload::Load {
+                let (left, right) = children_buf.split_at(kids_start);
+                (
+                    left.get(sibling_start..sibling_end)
+                        .ok_or(WalkError::Library)?,
+                    right,
+                )
+            } else {
+                (
+                    children_buf
+                        .get(sibling_start..sibling_end)
+                        .ok_or(WalkError::Library)?,
+                    &[][..],
+                )
+            };
+            let step = VisitStep {
+                node,
+                facts,
+                ancestors: &ancestors,
+                siblings,
+                sibling_index: Count(sibling_index),
+                children,
+                preorder_id: id,
+            };
+            let action = visitor.visit(step)?;
+
+            match action {
+                WalkAction::SkipSubtree => {
+                    *skipped += 1;
+                    if preload == ChildPreload::Load {
+                        children_buf.truncate(kids_start);
+                    }
+                }
+                WalkAction::Descend => {
+                    if !leaf {
+                        if preload == ChildPreload::Skip {
+                            kids_start = children_buf.len();
+                            tree.children(node, &mut children_buf);
+                        }
+                        let child_end = children_buf.len();
+                        if child_end > kids_start {
+                            ancestors.push(AncestorFrame { node, facts });
+                            levels.push(LevelFrame {
+                                start: BufferSlot(kids_start),
+                                end: BufferSlot(child_end),
+                                next: BufferSlot(kids_start),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        visitor.finish()
+    })();
+    levels.clear();
+    levels.shrink_to(LEVELS_RETAIN_CAP);
+    *report = WalkReport::Emitted;
+    instruments.leave(
+        start,
+        &[
+            MeasurementCount {
+                name: FileWalkerCount::NodesVisited.into(),
+                value: (*visited).into(),
+            },
+            MeasurementCount {
+                name: FileWalkerCount::SubtreesSkipped.into(),
+                value: (*skipped).into(),
+            },
+        ],
+    );
+    result
 }
 
 impl<V: WalkVisitorServicePort, I: Instruments> TreeConsumerServicePort
@@ -190,100 +386,16 @@ impl<V: WalkVisitorServicePort, I: Instruments, T: SyntaxTreeServicePort> TreeWa
     for WalkReader<'_, FileWalkerService<V, I>, T>
 {
     fn run(&mut self) -> Result<(), WalkError> {
-        let start = self.owner.instruments.enter(FileWalkerPoint::Walk.into());
-        let result = (|| {
-            let mut visitor = V::Session::from((&mut self.owner.visitor, self.tree));
-            let mut children_buf: Vec<T::Node> = Vec::with_capacity(64);
-            let mut visit_children: Vec<T::Node> = Vec::new();
-            let mut ancestors: Vec<AncestorFrame<T::Node>> = Vec::with_capacity(32);
-            let levels = &mut self.owner.levels;
-            levels.clear();
-
-            children_buf.push(self.tree.root());
-            levels.push(LevelFrame {
-                start: BufferSlot(0),
-                end: BufferSlot(1),
-                next: BufferSlot(0),
-                prior_kinds: KindMask::empty(),
-            });
-
-            while let Some(top) = levels.last_mut() {
-                if top.next.0 == top.end.0 {
-                    let level_start = top.start.0;
-                    levels.truncate(levels.len() - 1);
-                    if !ancestors.is_empty() {
-                        ancestors.truncate(ancestors.len() - 1);
-                    }
-                    children_buf.truncate(level_start);
-                    continue;
-                }
-                let slot = top.next.0;
-                let sibling_index = slot - top.start.0;
-                let sibling_start = top.start.0;
-                let sibling_end = top.end.0;
-                top.next.0 += 1;
-
-                let siblings = children_buf
-                    .get(sibling_start..sibling_end)
-                    .ok_or(WalkError::Library)?;
-                let node = *siblings.get(sibling_index).ok_or(WalkError::Library)?;
-                let facts = self.tree.node(node);
-                let id = PreorderId(self.owner.visited);
-                self.owner.visited += 1;
-
-                visit_children.clear();
-                let step = VisitStep {
-                    node,
-                    facts,
-                    ancestors: &ancestors,
-                    siblings,
-                    sibling_index: Count(sibling_index),
-                    prior_sibling_kinds: &top.prior_kinds,
-                    preorder_id: id,
-                };
-                let action = visitor.visit(step, &mut visit_children)?;
-                top.prior_kinds.insert(facts.kind);
-
-                match action {
-                    WalkAction::SkipSubtree => {
-                        self.owner.skipped += 1;
-                    }
-                    WalkAction::DescendLoaded => {
-                        if !visit_children.is_empty() {
-                            let child_start = children_buf.len();
-                            children_buf.extend_from_slice(&visit_children);
-                            let child_end = children_buf.len();
-                            ancestors.push(AncestorFrame { node, facts });
-                            levels.push(LevelFrame {
-                                start: BufferSlot(child_start),
-                                end: BufferSlot(child_end),
-                                next: BufferSlot(child_start),
-                                prior_kinds: KindMask::empty(),
-                            });
-                        }
-                    }
-                    WalkAction::Descend => {
-                        let child_start = children_buf.len();
-                        self.tree.children(node, &mut children_buf);
-                        let child_end = children_buf.len();
-                        if child_end > child_start {
-                            ancestors.push(AncestorFrame { node, facts });
-                            levels.push(LevelFrame {
-                                start: BufferSlot(child_start),
-                                end: BufferSlot(child_end),
-                                next: BufferSlot(child_start),
-                                prior_kinds: KindMask::empty(),
-                            });
-                        }
-                    }
-                }
-            }
-            Ok(())
-        })();
-        self.owner.levels.clear();
-        self.owner.levels.shrink_to(LEVELS_RETAIN_CAP);
-        self.owner.report = WalkReport::Emitted;
-        self.owner.finish(start);
-        result
+        let owner = &mut *self.owner;
+        let mut visitor = V::Session::from((&mut owner.visitor, self.tree));
+        walk_with_visitor(
+            &owner.instruments,
+            &mut owner.visited,
+            &mut owner.skipped,
+            &mut owner.levels,
+            &mut owner.report,
+            self.tree,
+            &mut visitor,
+        )
     }
 }

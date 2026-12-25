@@ -146,7 +146,7 @@ pub(in super::super) fn project_cached_pattern(
             SyntaxValue::Absent
         }
     } else if property == SyntaxProperty::PatternFlags {
-        SyntaxValue::Text(cached.flags.clone())
+        SyntaxValue::Text(cached.flags.as_str().into())
     } else if property == SyntaxProperty::PatternCharacter {
         SyntaxValue::Items(cached.characters.clone())
     } else if property == SyntaxProperty::PatternClass {

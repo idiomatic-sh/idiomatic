@@ -1,3 +1,3 @@
-pattern negative = "unary-expression" { operator: m: token punctuator where m.text = "-", argument: z: literal, not exists has p: token punctuator where p.text = "(" };
-match n: "binary-expression" { operator: op: token punctuator where op.matches = "^(?:[!=]==?|[<>]=?)$", has @negative } where z.numeric_value = 0;
+pattern negative = u: "unary-expression" { argument: z: literal, not exists has p: token punctuator where p.text = "(" } where u.op = "-";
+match n: "binary-expression" { has @negative } where n.op in ["==", "===", "!=", "!==", "<", "<=", ">", ">="] and z.numeric_value = 0;
 emit n suppress comments("no-compare-neg-zero") from "typescript/oxlint/eslint-directives";

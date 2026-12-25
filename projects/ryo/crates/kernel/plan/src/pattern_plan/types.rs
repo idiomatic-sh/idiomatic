@@ -139,6 +139,17 @@ pub struct StructuralEdge {
     pub target: StructuralMatch,
 }
 
+/// Constant value in an inline binding-local syntax-property test.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum StructuralFactValue {
+    /// Constant UTF-8 text spelling.
+    Bytes(WordText),
+    /// Exact set of UTF-8 text spellings.
+    ByteSet(Vec<WordText>),
+    /// Constant signed integer.
+    Number(Integer),
+}
+
 /// Cost-ordered tests are selected only within a single binding.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum StructuralTest {
@@ -160,10 +171,27 @@ pub enum StructuralTest {
     SourceOneOf(Vec<WordText>),
     /// Negated exact byte-set match (`n.text not in [...]`).
     ExcludeSourceOneOf(Vec<WordText>),
+    /// Exact byte prefix match (`n.text starts_with "..."`).
+    StartsWith(WordText),
+    /// Negated exact byte prefix match (`n.text not starts_with "..."`).
+    NotStartsWith(WordText),
+    /// Exact byte suffix match (`n.text ends_with "..."`).
+    EndsWith(WordText),
+    /// Negated exact byte suffix match (`n.text not ends_with "..."`).
+    NotEndsWith(WordText),
     /// One-based start line.
     Line(Count),
     /// Only indentation may precede this element on its line.
     LineHead,
+    /// Inline typed syntax-property test evaluated on this node/token.
+    Fact {
+        /// Property queried on the matched element.
+        property: SyntaxProperty,
+        /// Comparison operator.
+        comparison: Comparison,
+        /// Literal value compared against the property.
+        value: StructuralFactValue,
+    },
 }
 
 /// Input events selected by a compiled transition.
@@ -263,6 +291,8 @@ pub struct MatchClause {
 pub enum MatchExtent {
     /// Remove projected ranges present in this arm from the rule output.
     Exclude(Count),
+    /// Remove inclusive-hull projected ranges spanning through the other binding.
+    ExcludeSpan(Count),
     /// Earliest surviving range per source identity.
     First,
     /// Preserve the first binding unchanged.
@@ -342,6 +372,8 @@ pub enum MatchValue {
     StripPrefix(Box<Self>, WordText),
     /// Remove an exact suffix.
     StripSuffix(Box<Self>, WordText),
+    /// Unicode character count (or byte length for non-UTF-8) of a text expression.
+    CharLen(Box<Self>),
     /// Significant bits of an unsigned string in the supplied radix.
     BitLength(Box<Self>, Box<Self>),
     /// Largest value across witnesses for a projected binding.
@@ -408,6 +440,14 @@ pub enum Comparison {
     In,
     /// Negated exact byte-set membership.
     NotIn,
+    /// Exact byte prefix match.
+    StartsWith,
+    /// Negated exact byte prefix match.
+    NotStartsWith,
+    /// Exact byte suffix match.
+    EndsWith,
+    /// Negated exact byte suffix match.
+    NotEndsWith,
 }
 
 /// Comparison with both operands resolved before opening a file.

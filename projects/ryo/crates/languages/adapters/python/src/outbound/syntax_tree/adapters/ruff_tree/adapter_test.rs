@@ -518,7 +518,7 @@ fn qualified_name_resolves_python_imports_builtins_and_shadowing() {
     );
     assert_eq!(
         attr_collector.values,
-        vec![Ok(SyntaxValue::Text("asyncio.timeout".to_owned()))]
+        vec![Ok(SyntaxValue::Text("asyncio.timeout".into()))]
     );
 
     let mut name_collector = FactCollector {
@@ -541,13 +541,13 @@ fn qualified_name_resolves_python_imports_builtins_and_shadowing() {
     assert_eq!(
         name_collector.values,
         vec![
-            Ok(SyntaxValue::Text("asyncio".to_owned())),
-            Ok(SyntaxValue::Text("asyncio.timeout".to_owned())),
-            Ok(SyntaxValue::Text("builtins.eval".to_owned())),
-            Ok(SyntaxValue::Text("eval".to_owned())),
+            Ok(SyntaxValue::Text("asyncio".into())),
+            Ok(SyntaxValue::Text("asyncio.timeout".into())),
+            Ok(SyntaxValue::Text("builtins.eval".into())),
             Ok(SyntaxValue::Absent),
-            Ok(SyntaxValue::Text("custom".to_owned())),
-            Ok(SyntaxValue::Text("eval".to_owned())),
+            Ok(SyntaxValue::Absent),
+            Ok(SyntaxValue::Absent),
+            Ok(SyntaxValue::Absent),
         ]
     );
 }
@@ -595,6 +595,7 @@ fn qualified_name_enforces_cpython_legb_hoisting_defaults_class_skip_and_relativ
         "    global len\n",
         "    del len\n",
         "    return len\n",
+        "len([])\n",
         "g = lambda: (len, [(len := i) for i in (1,)])\n",
         "[(x := i) for i in [2]]\n",
         "x\n",
@@ -630,29 +631,266 @@ fn qualified_name_enforces_cpython_legb_hoisting_defaults_class_skip_and_relativ
     assert_eq!(
         resolved,
         vec![
-            "eval",
             "builtins.eval",
-            "eval",
-            "eval",
             "builtins.eval",
             "math",
             "math",
             "cmath",
-            "arr",
             "builtins.eval",
-            "len",
-            "open",
             "builtins.len",
             "builtins.len",
-            "len",
-            "i",
-            "i",
-            "x",
-            "repr",
         ]
     );
 
     // Ensure `Stmt::Expr` wrappers sharing a span with `Expr::Name` return `Absent` (no span leak).
+}
+
+#[test]
+fn qualified_name_shadowed_attr_windows_error_match_value_nfkc_and_expr_key() {
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+
+    // Shadowed import + unresolved attr must return Absent; late module import + WindowsError + MatchValue must resolve.
+    let src = concat!(
+        "from . import typing\n",
+        "x = typing.Optional\n",
+        "y = unresolved_mod.Attr\n",
+        "def f():\n",
+        "    return (late_mod.fn(), WindowsError)\n",
+        "import os as late_mod\n",
+        "match v:\n",
+        "    case late_mod.sep:\n",
+        "        pass\n",
+    );
+    let mut attrs = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::Attribute)).0,
+        property: SyntaxProperty::QualifiedName,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut attrs,
+            &mut storage,
+            "shadow.py",
+            src.as_bytes(),
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        attrs.values,
+        vec![
+            Ok(SyntaxValue::Absent),
+            Ok(SyntaxValue::Absent),
+            Ok(SyntaxValue::Text("os.fn".into())),
+            Ok(SyntaxValue::Text("os.sep".into())),
+        ]
+    );
+
+    let mut names = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::Name)).0,
+        property: SyntaxProperty::QualifiedName,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut names,
+            &mut storage,
+            "win.py",
+            b"raise WindowsError\n",
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        names.values,
+        vec![Ok(SyntaxValue::Text("builtins.WindowsError".into()))]
+    );
+
+    // Py3.11 except* and PEP 695 syntax must be Accepted even under Py310 target settings.
+    let py310_adapter = {
+        let cells = ryo_provider_fixtures::cells(QuietKit);
+        let nodes = crate::domain::node::factory::new(cells, QuietKit);
+        let exprs = crate::domain::expression_fields::factory::new(QuietKit);
+        let fields = crate::domain::node_fields::factory::new(QuietKit, exprs);
+        factory::new(
+            Settings::new(crate::settings::PythonTargetVersion::Py310),
+            QuietKit,
+            fields,
+            nodes,
+        )
+    };
+    let mut py310_storage = py310_adapter.storage();
+    let mut consumer = DormancyConsumer;
+    assert_eq!(
+        open(
+            &py310_adapter,
+            &mut consumer,
+            &mut py310_storage,
+            "py312.py",
+            b"def f[T](x: T) -> T:\n    try:\n        return x\n    except* ValueError:\n        raise\n",
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+
+    // PEP 3131 NFKC normalization on StaticName + canonical ExpressionKey.
+    let mut fns = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::FunctionDef)).0,
+        property: SyntaxProperty::StaticName,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut fns,
+            &mut storage,
+            "nfkc.py",
+            "def __\u{1D422}\u{1D427}\u{1D422}\u{1D42D}__(self):\n    pass\n".as_bytes(),
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(fns.values, vec![Ok(SyntaxValue::Text("__init__".into()))]);
+
+    let mut keys = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::BinOp)).0,
+        property: SyntaxProperty::ExpressionKey,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut keys,
+            &mut storage,
+            "ekey.py",
+            b"a = (0x10 + 'hi')\nb = 16 + \"hi\"\n",
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(keys.values.len(), 2);
+    assert_eq!(keys.values[0], keys.values[1]);
+}
+
+#[test]
+fn python_bindings_scope_id_and_lambda_purity_work_lazily() {
+    use ryo_language::walk::concepts::syntax_stream::schema::BindingState;
+
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+
+    // Unused import, read variable, builtin, unbound name, and unused parameter.
+    let src = b"import unused_mod\nimport used_mod\ndef f(unused_p, used_p):\n    x = used_mod\n    return len(used_p) + missing_var\n";
+    let mut alias_reads = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::Alias)).0,
+        property: SyntaxProperty::BindingReads,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut alias_reads,
+            &mut storage,
+            "bind.py",
+            src,
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        alias_reads.values,
+        vec![
+            Ok(SyntaxValue::Number(0_i64.into())),
+            Ok(SyntaxValue::Number(1_i64.into())),
+        ]
+    );
+
+    let mut param_reads = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::Arg)).0,
+        property: SyntaxProperty::BindingReads,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut param_reads,
+            &mut storage,
+            "bind.py",
+            src,
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        param_reads.values,
+        vec![
+            Ok(SyntaxValue::Number(0_i64.into())),
+            Ok(SyntaxValue::Number(1_i64.into())),
+        ]
+    );
+
+    let mut name_states = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::Name)).0,
+        property: SyntaxProperty::BindingState,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut name_states,
+            &mut storage,
+            "bind.py",
+            src,
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        name_states.values,
+        vec![
+            Ok(SyntaxValue::BindingState(BindingState::UniqueDeclaration)), // x
+            Ok(SyntaxValue::BindingState(BindingState::UniqueDeclaration)), // used_mod
+            Ok(SyntaxValue::BindingState(BindingState::Builtin)),           // len
+            Ok(SyntaxValue::BindingState(BindingState::UniqueDeclaration)), // used_p
+            Ok(SyntaxValue::BindingState(BindingState::Unbound)),           // missing_var
+        ]
+    );
+
+    // Lambda creation is pure even when body calls a function, unless default argument is impure.
+    let mut lam_pure = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::Lambda)).0,
+        property: SyntaxProperty::ExpressionPure,
+        values: Vec::new(),
+        tags: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut lam_pure,
+            &mut storage,
+            "lam.py",
+            b"a = lambda x: side_effect(x)\nb = lambda x=side_effect(): x\n",
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        lam_pure.values,
+        vec![
+            Ok(SyntaxValue::Number(1_i64.into())),
+            Ok(SyntaxValue::Number(0_i64.into())),
+        ]
+    );
 }
 
 #[test]
@@ -677,4 +915,43 @@ fn qualified_name_returns_absent_for_expr_stmt_wrappers() {
         Ok(SyntaxAcceptance::Accepted)
     );
     assert_eq!(expr_stmts.values, vec![Ok(SyntaxValue::Absent)]);
+}
+
+#[test]
+fn operator_returns_present_span_for_python_expressions() {
+    struct OpCollector {
+        ops: Vec<String>,
+        src: &'static str,
+    }
+    struct OpWalk<'a, T>(&'a mut OpCollector, &'a T);
+    impl<'a, T> From<(&'a mut OpCollector, &'a T)> for OpWalk<'a, T> {
+        fn from((c, t): (&'a mut OpCollector, &'a T)) -> Self { Self(c, t) }
+    }
+    impl TreeConsumerServicePort for OpCollector {
+        fn finish_unreported(&mut self) {}
+        type Walk<'a, T: SyntaxTreeServicePort + 'a> = OpWalk<'a, T> where Self: 'a;
+    }
+    impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OpWalk<'_, T> {
+        fn run(&mut self) -> Result<(), WalkError> {
+            let mut stack = vec![self.1.root()];
+            let mut kids = Vec::new();
+            while let Some(node) = stack.pop() {
+                if let ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Present { span, .. } = self.1.operator(node) {
+                    let lo = usize::try_from(u32::from(span.start)).unwrap_or(0);
+                    let hi = usize::try_from(u32::from(span.end)).unwrap_or(0);
+                    self.0.ops.push(self.0.src[lo..hi].to_owned());
+                }
+                kids.clear();
+                self.1.children(node, &mut kids);
+                for &k in kids.iter().rev() { stack.push(k); }
+            }
+            Ok(())
+        }
+    }
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+    let src = "a = 1 + 2\nb += 3\nc = not x\nd = y == z\n";
+    let mut col = OpCollector { ops: Vec::new(), src };
+    assert_eq!(open(&adapter, &mut col, &mut storage, "ops.py", src.as_bytes(), TokenDemand::NodesOnly), Ok(SyntaxAcceptance::Accepted));
+    assert_eq!(col.ops, vec!["+", "+=", "not", "=="]);
 }

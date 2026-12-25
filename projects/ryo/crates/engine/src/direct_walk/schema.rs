@@ -7,13 +7,20 @@ use ryo_language::walk::concepts::syntax_tree::schema::{FlowDemand, NodeFacts};
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct PreorderId(pub u64);
 
+/// Whether the walker should preload a production's direct children into its slab before `visit`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum ChildPreload {
+    /// Preload direct children into the walker's slab and borrow them zero-copy in `VisitStep::children`.
+    Load,
+    /// Defer loading direct children until `visit` returns `WalkAction::Descend`.
+    Skip,
+}
+
 /// Whether the walker should descend into a production's direct children.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum WalkAction {
-    /// Request and visit direct children in grammar order.
+    /// Descend into direct children in grammar order (reusing preloaded children when loaded).
     Descend,
-    /// Descend into the direct children already loaded into `children_out` by the visitor.
-    DescendLoaded,
     /// Do not request or visit any descendants of this production.
     SkipSubtree,
 }

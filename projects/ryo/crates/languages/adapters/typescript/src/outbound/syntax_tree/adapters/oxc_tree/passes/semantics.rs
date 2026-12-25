@@ -63,6 +63,9 @@ pub(in super::super) fn resolve_target<'ast>(
         else {
             break;
         };
+        if !scopes.symbol_flags(sym).is_variable() {
+            return Err(OxcFactMiss::Binding);
+        }
         let duplicate = inline_seen
             .get(..inline_len)
             .is_some_and(|slice| slice.contains(&sym))
@@ -107,7 +110,7 @@ pub(in super::super) fn target_value(
         return Err(OxcFactMiss::Binding);
     }
     if let AstKind::IdentifierReference(ident) = resolved.target {
-        return Ok(SyntaxValue::Text(ident.name.to_string()));
+        return Ok(SyntaxValue::Text(ident.name.as_str().into()));
     }
     if let AstKind::NewExpression(call) = resolved.target {
         let Expression::Identifier(name) = &call.callee else {
@@ -116,7 +119,7 @@ pub(in super::super) fn target_value(
         let mut text = String::with_capacity(NEW_PREFIX.len() + name.name.len());
         text.push_str(NEW_PREFIX);
         text.push_str(name.name.as_str());
-        return Ok(SyntaxValue::Text(text));
+        return Ok(SyntaxValue::Text(text.into()));
     }
     let key = if matches!(resolved.target, AstKind::StringLiteral(_)) {
         STRING_TARGET
@@ -219,7 +222,7 @@ pub(in super::super) fn binding_fact(
     }
     if property == SyntaxProperty::BindingKind {
         return Ok(SyntaxValue::Text(
-            binding_kind_label(semantic, sym).to_owned(),
+            binding_kind_label(semantic, sym).into(),
         ));
     }
     if property == SyntaxProperty::BindingState {
@@ -232,26 +235,46 @@ pub(in super::super) fn binding_fact(
         ));
     }
     if property == SyntaxProperty::BindingReads {
-        return Ok(SyntaxValue::Number(
-            (*counts.reads.entry(sym).or_insert_with(|| {
-                scopes
+        let idx = sym.index();
+        if counts.reads.is_empty() {
+            counts.reads.resize(scopes.symbols_len(), -1);
+        }
+        let val = if let Some(slot) = counts.reads.get_mut(idx) {
+            if *slot < 0 {
+                *slot = scopes
                     .get_resolved_references(sym)
                     .map(|ref_item| i64::from(ref_item.is_read() || ref_item.is_type()))
-                    .sum()
-            }))
-            .into(),
-        ));
+                    .sum();
+            }
+            *slot
+        } else {
+            scopes
+                .get_resolved_references(sym)
+                .map(|ref_item| i64::from(ref_item.is_read() || ref_item.is_type()))
+                .sum()
+        };
+        return Ok(SyntaxValue::Number(val.into()));
     }
     if property == SyntaxProperty::BindingWrites {
-        return Ok(SyntaxValue::Number(
-            (*counts.writes.entry(sym).or_insert_with(|| {
-                scopes
+        let idx = sym.index();
+        if counts.writes.is_empty() {
+            counts.writes.resize(scopes.symbols_len(), -1);
+        }
+        let val = if let Some(slot) = counts.writes.get_mut(idx) {
+            if *slot < 0 {
+                *slot = scopes
                     .get_resolved_references(sym)
                     .map(|ref_item| i64::from(ref_item.is_write()))
-                    .sum()
-            }))
-            .into(),
-        ));
+                    .sum();
+            }
+            *slot
+        } else {
+            scopes
+                .get_resolved_references(sym)
+                .map(|ref_item| i64::from(ref_item.is_write()))
+                .sum()
+        };
+        return Ok(SyntaxValue::Number(val.into()));
     }
     Err(OxcFactMiss::Binding)
 }

@@ -1,2 +1,2 @@
-match "array-expression" { first has n: token punctuator { prior p: token punctuator where p.matches = "^[,\[]$" } where n.text = "," };
+match "array-expression" { first has n: token punctuator { prior p: token punctuator where p.text in [",", "["] } where n.text = "," };
 emit until(n,n) suppress comments("no-sparse-arrays") from "typescript/oxlint/eslint-directives";

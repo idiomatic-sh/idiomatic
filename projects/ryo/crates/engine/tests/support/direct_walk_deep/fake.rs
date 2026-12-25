@@ -3,7 +3,7 @@
 use ryo_engine::direct_walk::concepts::walk_visitor::interface::{
     NodeVisitorServicePort, VisitStep, WalkVisitorServicePort,
 };
-use ryo_engine::direct_walk::schema::{FileSelection, WalkAction};
+use ryo_engine::direct_walk::schema::{ChildPreload, FileSelection, WalkAction};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
@@ -57,6 +57,12 @@ impl SyntaxTreeServicePort for DeepChainTree {
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
         if node + 1_usize < self.depth {
+            out.push(node + 1_usize);
+        }
+    }
+
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+        if node + 1_usize < self.depth && self.node(node + 1_usize).field == field {
             out.push(node + 1_usize);
         }
     }
@@ -190,12 +196,16 @@ impl WalkVisitorServicePort for CountOnlyVisitor {
 }
 
 impl<N: Copy + Eq> NodeVisitorServicePort<N> for CountOnlySession<'_> {
-    fn visit(
-        &mut self,
-        _step: VisitStep<'_, N>,
-        _children_out: &mut Vec<N>,
-    ) -> Result<WalkAction, WalkError> {
+    fn preload_children(&self, _kind: KindBits) -> ChildPreload {
+        ChildPreload::Skip
+    }
+
+    fn visit(&mut self, _step: VisitStep<'_, N>) -> Result<WalkAction, WalkError> {
         self.0.0.set(self.0.0.get() + 1_usize);
         Ok(WalkAction::Descend)
+    }
+
+    fn finish(&mut self) -> Result<(), WalkError> {
+        Ok(())
     }
 }

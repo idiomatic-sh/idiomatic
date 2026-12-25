@@ -1,13 +1,10 @@
-//! Factory for the `direct_match` pack compiler.
+//! Factory for the measured direct-match pack compiler.
 
 use super::interface::CompilerServicePort;
 use super::service::CompilerService;
 use instrumentation::Instruments;
 
 /// Construct a measured `CompilerServicePort`.
-pub(crate) fn new<I>(instruments: I) -> impl CompilerServicePort
-where
-    I: Instruments,
-{
+pub fn new<I: Instruments>(instruments: I) -> impl CompilerServicePort {
     CompilerService::new(instruments)
 }

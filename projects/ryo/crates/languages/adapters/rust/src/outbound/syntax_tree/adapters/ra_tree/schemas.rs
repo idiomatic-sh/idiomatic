@@ -29,8 +29,10 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     ExpressionKey, FloatPrecision, LiteralKey, RawComment, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
+use ryo_language::walk::concepts::syntax_tree::interface::PreorderVisitor;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    NodeOperator, OperatorTag, SyntaxToken, TokenSignificance,
+    NodeFacts, NodeInterest, NodeOperator, OperatorTag, SyntaxToken, TokenSignificance,
+    WalkDecision,
 };
 use ryo_language::{ByteSpan, NameText, Offset, SyntaxProperty};
 use std::borrow::Cow;
@@ -433,6 +435,124 @@ pub(super) fn push_children<'ast>(
     bom: u32,
     out: &mut Vec<RaNode<'ast>>,
 ) {
+    push_children_filtered::<false>(fields, parent, bom, ryo_language::FieldCode::NO_FIELD, out);
+}
+
+/// Zero-alloc lookup for the unique child matching `wanted` field (`Absent`, `Single`, or `Multiple`).
+pub(super) fn single_field_child<'ast>(
+    fields: &impl FieldsServicePort,
+    parent: RaNode<'ast>,
+    bom: u32,
+    wanted: ryo_language::FieldCode,
+) -> ryo_language::walk::concepts::syntax_tree::schema::FieldChild<RaNode<'ast>> {
+    use ryo_language::walk::concepts::syntax_tree::schema::FieldChild;
+    let raw_parent = raw_kind(parent.green.kind().0);
+    let parent_kind = kind_of(raw_parent);
+    let (total_nodes, separator_at) = if CONTEXTUAL_CHILDREN.contains(&raw_parent) {
+        let mut nodes = 0_u32;
+        let mut sep = None;
+        for child in parent.green.children() {
+            match child {
+                NodeOrToken::Node(_) => nodes += 1,
+                NodeOrToken::Token(tok) => {
+                    let tok_kind = raw_kind(tok.kind().0);
+                    if sep.is_none()
+                        && matches!(
+                            (raw_parent, tok_kind),
+                            (SyntaxKind::IF_EXPR, SyntaxKind::ELSE_KW)
+                                | (SyntaxKind::IMPL, SyntaxKind::FOR_KW)
+                                | (
+                                    SyntaxKind::RANGE_EXPR | SyntaxKind::RANGE_PAT,
+                                    SyntaxKind::DOT2 | SyntaxKind::DOT2EQ
+                                )
+                        )
+                    {
+                        sep = Some(nodes);
+                    }
+                }
+            }
+        }
+        (nodes, sep)
+    } else {
+        (0, None)
+    };
+    let mut cursor = match parent.position {
+        NodePosition::Root => bom,
+        NodePosition::Child => u32::from(parent.start),
+    };
+    let mut node_index = 0_u32;
+    let mut prior = Precedence::Alone;
+    let mut trees = Precedence::Alone;
+    let mut found: Option<RaNode<'ast>> = None;
+    for child in parent.green.children() {
+        let child_len = u32::from(child.text_len());
+        if let NodeOrToken::Node(green) = child {
+            let child_kind = kind_of(raw_kind(green.kind().0));
+            let closing = if total_nodes > 0 && node_index + 1 == total_nodes {
+                Closing::Last
+            } else {
+                Closing::NotLast
+            };
+            let separator = match separator_at {
+                None => Following::Unseparated,
+                Some(at) if node_index < at => Following::Before,
+                Some(_) => Following::After,
+            };
+            let field = fields.role(
+                parent_kind,
+                child_kind,
+                SiblingContext {
+                    prior,
+                    trees,
+                    closing,
+                    separator,
+                },
+            );
+            if field == wanted {
+                if found.is_some() {
+                    return FieldChild::Multiple;
+                }
+                found = Some(RaNode {
+                    green,
+                    start: Offset::from(cursor),
+                    field,
+                    ordinal: node_index,
+                    position: NodePosition::Child,
+                });
+            }
+            node_index += 1;
+            if child_kind != Kind::Node(Node::Attr) {
+                prior = Precedence::Preceded;
+            }
+            if child_kind == Kind::Node(Node::TokenTree) {
+                trees = Precedence::Preceded;
+            }
+        }
+        cursor = cursor.saturating_add(child_len);
+    }
+    match found {
+        Some(node) => FieldChild::Single(node),
+        None => FieldChild::Absent,
+    }
+}
+
+pub(super) fn push_field_children<'ast>(
+    fields: &impl FieldsServicePort,
+    parent: RaNode<'ast>,
+    bom: u32,
+    wanted: ryo_language::FieldCode,
+    out: &mut Vec<RaNode<'ast>>,
+) {
+    push_children_filtered::<true>(fields, parent, bom, wanted, out);
+}
+
+fn push_children_filtered<'ast, const FILTERED: bool>(
+    fields: &impl FieldsServicePort,
+    parent: RaNode<'ast>,
+    bom: u32,
+    wanted: ryo_language::FieldCode,
+    out: &mut Vec<RaNode<'ast>>,
+) {
     let raw_parent = raw_kind(parent.green.kind().0);
     let parent_kind = kind_of(raw_parent);
     let (total_nodes, separator_at) = if CONTEXTUAL_CHILDREN.contains(&raw_parent) {
@@ -496,13 +616,15 @@ pub(super) fn push_children<'ast>(
                     separator,
                 },
             );
-            out.push(RaNode {
-                green,
-                start: Offset::from(cursor),
-                field,
-                ordinal: node_index,
-                position: NodePosition::Child,
-            });
+            if !FILTERED || field == wanted {
+                out.push(RaNode {
+                    green,
+                    start: Offset::from(cursor),
+                    field,
+                    ordinal: node_index,
+                    position: NodePosition::Child,
+                });
+            }
             node_index += 1;
             if child_kind != Kind::Node(Node::Attr) {
                 prior = Precedence::Preceded;
@@ -512,6 +634,157 @@ pub(super) fn push_children<'ast>(
             }
         }
         cursor = cursor.saturating_add(child_len);
+    }
+}
+
+/// Zero-copy preorder walk directly over Rowan's `GreenData` children without allocating child buffers.
+pub(super) fn walk_green_preorder<'ast, V: PreorderVisitor<RaNode<'ast>>>(
+    fields: &impl FieldsServicePort,
+    root: RaNode<'ast>,
+    bom: u32,
+    visitor: &mut V,
+) -> Result<(), WalkError> {
+    fn visit_node<'ast, V: PreorderVisitor<RaNode<'ast>>>(
+        fields: &impl FieldsServicePort,
+        node: RaNode<'ast>,
+        bom: u32,
+        visitor: &mut V,
+    ) -> Result<(), WalkError> {
+        let raw_parent = raw_kind(node.green.kind().0);
+        let parent_kind = kind_of(raw_parent);
+        let (total_nodes, separator_at) = if CONTEXTUAL_CHILDREN.contains(&raw_parent) {
+            let mut nodes = 0_u32;
+            let mut sep = None;
+            for child in node.green.children() {
+                match child {
+                    NodeOrToken::Node(_) => nodes += 1,
+                    NodeOrToken::Token(tok) => {
+                        let tok_kind = raw_kind(tok.kind().0);
+                        if sep.is_none()
+                            && matches!(
+                                (raw_parent, tok_kind),
+                                (SyntaxKind::IF_EXPR, SyntaxKind::ELSE_KW)
+                                    | (SyntaxKind::IMPL, SyntaxKind::FOR_KW)
+                                    | (
+                                        SyntaxKind::RANGE_EXPR | SyntaxKind::RANGE_PAT,
+                                        SyntaxKind::DOT2 | SyntaxKind::DOT2EQ
+                                    )
+                            )
+                        {
+                            sep = Some(nodes);
+                        }
+                    }
+                }
+            }
+            (nodes, sep)
+        } else {
+            (0, None)
+        };
+
+        let mut cursor = match node.position {
+            NodePosition::Root => bom,
+            NodePosition::Child => u32::from(node.start),
+        };
+        let mut node_index = 0_u32;
+        let mut prior = Precedence::Alone;
+        let mut trees = Precedence::Alone;
+
+        for child in node.green.children() {
+            let child_len = u32::from(child.text_len());
+            if let NodeOrToken::Node(green) = child {
+                let raw_child = raw_kind(green.kind().0);
+                let child_kind = kind_of(raw_child);
+                let kind_bits = syntax_types::kind_bits(child_kind);
+                match visitor.interest(kind_bits) {
+                    NodeInterest::SkipSubtree => {}
+                    NodeInterest::DescendOnly => {
+                        let ra = RaNode {
+                            green,
+                            start: Offset::from(cursor),
+                            field: ryo_language::FieldCode::NO_FIELD,
+                            ordinal: node_index,
+                            position: NodePosition::Child,
+                        };
+                        visit_node(fields, ra, bom, visitor)?;
+                    }
+                    NodeInterest::Visit => {
+                        let closing = if total_nodes > 0 && node_index + 1 == total_nodes {
+                            Closing::Last
+                        } else {
+                            Closing::NotLast
+                        };
+                        let separator = match separator_at {
+                            None => Following::Unseparated,
+                            Some(at) if node_index < at => Following::Before,
+                            Some(_) => Following::After,
+                        };
+                        let field = fields.role(
+                            parent_kind,
+                            child_kind,
+                            SiblingContext {
+                                prior,
+                                trees,
+                                closing,
+                                separator,
+                            },
+                        );
+                        let ra = RaNode {
+                            green,
+                            start: Offset::from(cursor),
+                            field,
+                            ordinal: node_index,
+                            position: NodePosition::Child,
+                        };
+                        let facts = NodeFacts {
+                            kind: kind_bits,
+                            field,
+                            tag: node_tag(fields, green, raw_child, child_kind),
+                            span: ByteSpan {
+                                start: Offset::from(cursor),
+                                end: Offset::from(cursor.saturating_add(child_len)),
+                            },
+                        };
+                        if visitor.enter(ra, facts)? == WalkDecision::Descend {
+                            visit_node(fields, ra, bom, visitor)?;
+                            visitor.leave(ra);
+                        }
+                    }
+                }
+                node_index += 1;
+                if child_kind != Kind::Node(Node::Attr) {
+                    prior = Precedence::Preceded;
+                }
+                if child_kind == Kind::Node(Node::TokenTree) {
+                    trees = Precedence::Preceded;
+                }
+            }
+            cursor = cursor.saturating_add(child_len);
+        }
+        Ok(())
+    }
+
+    let raw_root = raw_kind(root.green.kind().0);
+    let root_kind = kind_of(raw_root);
+    let kind_bits = syntax_types::kind_bits(root_kind);
+    match visitor.interest(kind_bits) {
+        NodeInterest::SkipSubtree => Ok(()),
+        NodeInterest::DescendOnly => visit_node(fields, root, bom, visitor),
+        NodeInterest::Visit => {
+            let facts = NodeFacts {
+                kind: kind_bits,
+                field: root.field,
+                tag: node_tag(fields, root.green, raw_root, root_kind),
+                span: ByteSpan {
+                    start: root.start,
+                    end: Offset::from(bom.saturating_add(u32::from(root.green.text_len()))),
+                },
+            };
+            if visitor.enter(root, facts)? == WalkDecision::Descend {
+                visit_node(fields, root, bom, visitor)?;
+                visitor.leave(root);
+            }
+            Ok(())
+        }
     }
 }
 
@@ -1128,11 +1401,11 @@ fn decoration_fact(green: &GreenData, property: SyntaxProperty) -> Result<Syntax
     let attr = Attr::cast(root).ok_or(FactMiss::Syntax)?;
     if property == SyntaxProperty::DecorationTarget {
         attr.path()
-            .map(|path| SyntaxValue::Text(path.to_string()))
+            .map(|path| SyntaxValue::Text(path.to_string().into()))
             .ok_or(FactMiss::Inapplicable)
     } else if property == SyntaxProperty::DecorationArguments {
         attr.as_simple_call()
-            .map(|(_, args)| SyntaxValue::Text(args.to_string()))
+            .map(|(_, args)| SyntaxValue::Text(args.to_string().into()))
             .ok_or(FactMiss::Inapplicable)
     } else if property == SyntaxProperty::DecorationItem {
         let items = decoration_items(&attr)?;
@@ -1481,7 +1754,7 @@ fn literal_fact(
                 return Err(FactMiss::Inapplicable);
             }
             let decoded = string.value().map_err(|_error| FactMiss::Inapplicable)?;
-            return Ok(SyntaxValue::Text(decoded.into_owned()));
+            return Ok(SyntaxValue::Text(decoded.as_ref().into()));
         }
         LiteralKind::IntNumber(number) => {
             let (prefix, digits, suffix) = number.split_into_parts();
@@ -1553,9 +1826,9 @@ fn number_parts(
     } else if property == SyntaxProperty::NumericFractionLength {
         digit_len(fraction)?
     } else if property == SyntaxProperty::NumericDigits {
-        SyntaxValue::Text(digits.to_owned())
+        SyntaxValue::Text(digits.into())
     } else if property == SyntaxProperty::NumericSuffix {
-        SyntaxValue::Text(suffix.to_owned())
+        SyntaxValue::Text(suffix.into())
     } else if property == SyntaxProperty::NumericRadix {
         SyntaxValue::Number(radix.into())
     } else if property == SyntaxProperty::NumericFloat {
@@ -1641,7 +1914,7 @@ fn numeric_order(mut expr: Expr) -> Result<SyntaxValue, FactMiss> {
                 LiteralKind::FloatNumber(n) => float(&n.value_string(), n.suffix()),
                 LiteralKind::IntNumber(n) => {
                     let value = n.value().map_err(|_error| FactMiss::Inapplicable)?;
-                    Ok(SyntaxValue::Text(key('i', value)))
+                    Ok(SyntaxValue::Text(key('i', value).into()))
                 }
                 LiteralKind::Bool(_)
                 | LiteralKind::Byte(_)
@@ -2044,15 +2317,22 @@ fn walk_ra_node(
         return;
     }
     if kind == SyntaxKind::PATH_EXPR {
-        if let Some(resolved) = resolve_ra_path_expr(node, scopes) {
+        if let Some(resolved) = resolve_ra_path_expr(node, scopes, RaNamespace::Value) {
+            let _prev = out.insert((start, end), resolved);
+        }
+        walk_ra_children(node, start, scopes, out);
+        return;
+    }
+    if kind == SyntaxKind::PATH_TYPE {
+        if let Some(resolved) = resolve_ra_path_expr(node, scopes, RaNamespace::Type) {
             let _prev = out.insert((start, end), resolved);
         }
         walk_ra_children(node, start, scopes, out);
         return;
     }
     if kind == SyntaxKind::PATH {
-        if let Some(resolved) = resolve_ra_path(node, scopes) {
-            let _prev = out.insert((start, end), resolved);
+        if let Some(resolved) = resolve_ra_path(node, scopes, RaNamespace::Value) {
+            let _val = out.entry((start, end)).or_insert(resolved);
         }
         walk_ra_children(node, start, scopes, out);
         return;
@@ -2234,22 +2514,31 @@ fn collect_path_segments<'a>(path: &'a GreenData, out: &mut Vec<&'a str>) {
     }
 }
 
-/// Resolve a Rust `PATH_EXPR` node through active lexical scopes.
-fn resolve_ra_path_expr(green: &GreenData, scopes: &[RaScope]) -> Option<Box<str>> {
+/// Rust path lookup namespace (`PATH_EXPR` resolves single segments in values, `PATH_TYPE` in types).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RaNamespace {
+    /// Expression / value namespace.
+    Value,
+    /// Type / module namespace.
+    Type,
+}
+
+/// Resolve a Rust `PATH_EXPR` or `PATH_TYPE` node through active lexical scopes.
+fn resolve_ra_path_expr(green: &GreenData, scopes: &[RaScope], ns: RaNamespace) -> Option<Box<str>> {
     let inner = green.children().find_map(|child| match child {
         NodeOrToken::Node(node) => (raw_kind(node.kind().0) == SyntaxKind::PATH).then_some(node),
         NodeOrToken::Token(_) => None,
     })?;
-    resolve_ra_path(inner, scopes)
+    resolve_ra_path(inner, scopes, ns)
 }
 
 /// Resolve a Rust `PATH` node through active lexical scopes, separating module/type prefixes from value locals.
-fn resolve_ra_path(path_node: &GreenData, scopes: &[RaScope]) -> Option<Box<str>> {
+fn resolve_ra_path(path_node: &GreenData, scopes: &[RaScope], ns: RaNamespace) -> Option<Box<str>> {
     let mut segs = Vec::new();
     collect_path_segments(path_node, &mut segs);
     let (&head, rest) = segs.split_first()?;
     let mut resolved_head = head;
-    if rest.is_empty() {
+    if rest.is_empty() && ns == RaNamespace::Value {
         let mut crossed_fn = ryo_language::Flag::Lowered;
         for scope in scopes.iter().rev() {
             if let Some(binding) = scope.values.get(head) {

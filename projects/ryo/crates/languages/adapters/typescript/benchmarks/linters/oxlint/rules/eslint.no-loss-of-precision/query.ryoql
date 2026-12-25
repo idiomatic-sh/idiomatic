@@ -1,2 +1,2 @@
-match literal { has n: token numeric where n.excludes = "n$" and n.matches = "(?:[0-9a-fA-F_\.]{14}|[eE][+0-9_]{3})" } where n.numeric_exact = 0;
+match n: literal where n.numeric_exact = 0;
 emit n suppress comments("no-loss-of-precision") from "typescript/oxlint/eslint-directives";

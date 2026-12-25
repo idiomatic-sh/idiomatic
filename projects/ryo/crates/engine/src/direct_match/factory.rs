@@ -1,39 +1,75 @@
-//! Factories for `direct_match` pack compilation and stateless direct-pull execution.
+//! Factory for the canonical direct-pull executor.
 
-use super::concepts::flow_reachability::interface::FlowReachabilityServicePort;
-use super::concepts::{compiler, evaluator, matcher};
-use super::interface::{DirectCompileServicePort, DirectExecuteServicePort};
-use super::service::{DirectCompileFacade, DirectExecuteService};
+use super::concepts::evaluator::interface::EvaluatorServicePort;
+use super::concepts::matcher::interface::MatcherServicePort;
+use super::interface::DirectMatchServicePort;
+use super::service::DirectMatchService;
+use crate::direct_walk::concepts::file_walker;
+use crate::direct_walk::concepts::walk_visitor::interface::{
+    NodeVisitorServicePort, VisitStep, WalkVisitorServicePort,
+};
+use crate::direct_walk::schema::{ChildPreload, FileSelection, WalkAction};
 use instrumentation::Instruments;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
+use ryo_language::{KindBits, NameText};
 
-/// Construct a measured `DirectCompileServicePort`.
-pub fn compiler<I>(instruments: I) -> impl DirectCompileServicePort
-where
-    I: Instruments,
-{
-    DirectCompileFacade::new(compiler::factory::new(instruments))
+struct NullWalkVisitor;
+
+struct NullNodeVisitor;
+
+impl<'a, T: SyntaxTreeServicePort + 'a> From<(&'a mut NullWalkVisitor, &'a T)> for NullNodeVisitor {
+    fn from(_: (&'a mut NullWalkVisitor, &'a T)) -> Self {
+        Self
+    }
 }
 
-/// Construct a measured `DirectExecuteServicePort` bound to a zero-copy native tree provider.
-pub fn executor<'a, P, Pol, I, G>(
+impl<Node: Copy + Eq> NodeVisitorServicePort<Node> for NullNodeVisitor {
+    fn preload_children(&self, _kind: KindBits) -> ChildPreload {
+        ChildPreload::Skip
+    }
+
+    fn visit(&mut self, _step: VisitStep<'_, Node>) -> Result<WalkAction, WalkError> {
+        Ok(WalkAction::SkipSubtree)
+    }
+
+    fn finish(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+impl WalkVisitorServicePort for NullWalkVisitor {
+    fn enter_directory(&mut self, _directory: NameText<'_>) -> Result<WalkAction, WalkError> {
+        Ok(WalkAction::Descend)
+    }
+
+    fn enter_file(&mut self, _file: NameText<'_>) -> Result<FileSelection, WalkError> {
+        Ok(FileSelection::Skip)
+    }
+
+    type Session<'a, T: SyntaxTreeServicePort + 'a>
+        = NullNodeVisitor
+    where
+        Self: 'a;
+}
+
+/// Construct a measured `DirectMatchServicePort` with all collaborators injected at the edge.
+pub fn new<'a, P, Pol, M, E, I>(
     provider: &'a P,
     policy: &'a Pol,
-    reachability: G,
+    matcher: M,
+    evaluator: E,
     instruments: I,
-) -> impl DirectExecuteServicePort + 'a
+) -> impl DirectMatchServicePort + 'a
 where
     P: SyntaxTreeProviderServicePort,
     Pol: PolicyServicePort,
-    I: Instruments + 'a,
-    G: FlowReachabilityServicePort + Send + Sync + 'a,
+    M: MatcherServicePort + 'a,
+    E: EvaluatorServicePort + 'a,
+    I: Instruments + Clone + 'a,
 {
-    DirectExecuteService::new(
-        provider,
-        policy,
-        matcher::factory::new(),
-        evaluator::factory::new(instruments.clone(), reachability),
-        instruments,
-    )
+    let walker = file_walker::factory::new(NullWalkVisitor, instruments.clone());
+    DirectMatchService::new(provider, policy, walker, matcher, evaluator, instruments)
 }

@@ -1,32 +1,7 @@
-pattern literalPattern = token "regular-expression";
 pattern constructor = "call-expression" | "new-expression" { callee: id: identifier where id.text = "RegExp" };
 
-match n: @literalPattern where n.pattern_sequence = "surrogate-pair";
+match l: literal { has n: token "regular-expression" where n.matches = "\[" } where l.text starts_with "/" and n.pattern_sequence in ["surrogate-pair", "combining-mark", "emoji-modifier", "regional-indicator", "joined-cluster"];
 emit n suppress comments("no-misleading-character-class") from "typescript/oxlint/eslint-directives";
 
-match n: @constructor where id.binding_state = "builtin" and n.pattern_sequence = "surrogate-pair";
-emit n suppress comments("no-misleading-character-class") from "typescript/oxlint/eslint-directives";
-
-match n: @literalPattern where n.pattern_sequence = "combining-mark";
-emit n suppress comments("no-misleading-character-class") from "typescript/oxlint/eslint-directives";
-
-match n: @constructor where id.binding_state = "builtin" and n.pattern_sequence = "combining-mark";
-emit n suppress comments("no-misleading-character-class") from "typescript/oxlint/eslint-directives";
-
-match n: @literalPattern where n.pattern_sequence = "emoji-modifier";
-emit n suppress comments("no-misleading-character-class") from "typescript/oxlint/eslint-directives";
-
-match n: @constructor where id.binding_state = "builtin" and n.pattern_sequence = "emoji-modifier";
-emit n suppress comments("no-misleading-character-class") from "typescript/oxlint/eslint-directives";
-
-match n: @literalPattern where n.pattern_sequence = "regional-indicator";
-emit n suppress comments("no-misleading-character-class") from "typescript/oxlint/eslint-directives";
-
-match n: @constructor where id.binding_state = "builtin" and n.pattern_sequence = "regional-indicator";
-emit n suppress comments("no-misleading-character-class") from "typescript/oxlint/eslint-directives";
-
-match n: @literalPattern where n.pattern_sequence = "joined-cluster";
-emit n suppress comments("no-misleading-character-class") from "typescript/oxlint/eslint-directives";
-
-match n: @constructor where id.binding_state = "builtin" and n.pattern_sequence = "joined-cluster";
+match n: @constructor where id.binding_state = "builtin" and n.pattern_sequence in ["surrogate-pair", "combining-mark", "emoji-modifier", "regional-indicator", "joined-cluster"];
 emit n suppress comments("no-misleading-character-class") from "typescript/oxlint/eslint-directives";

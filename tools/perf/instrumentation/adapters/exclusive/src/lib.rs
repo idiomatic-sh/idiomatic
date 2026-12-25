@@ -356,6 +356,7 @@ impl std::error::Error for ExclusiveError {}
 
 struct Registry {
     owner_id: u64,
+    epoch: Instant,
     open_roots: AtomicUsize,
     abandoned_roots: AtomicUsize,
     locals: ThreadLocal<RefCell<Local>>,
@@ -367,6 +368,7 @@ impl Default for Registry {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         Self {
             owner_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            epoch: Instant::now(),
             open_roots: AtomicUsize::new(0),
             abandoned_roots: AtomicUsize::new(0),
             locals: ThreadLocal::new(),
@@ -584,6 +586,11 @@ impl Instruments for ExclusiveProfiler {
     }
 
     fn outcome(&self, _: PointName, _: OutcomeName) {}
+
+    #[inline]
+    fn now_ns(&self) -> u64 {
+        u64::try_from(self.0.epoch.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    }
 }
 
 #[cfg(test)]

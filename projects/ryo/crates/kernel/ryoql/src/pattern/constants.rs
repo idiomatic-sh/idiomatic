@@ -48,6 +48,10 @@ pub(super) const OR: Terminal = Terminal("or");
 pub(super) const SPACE: &str = " ";
 /// The `in` terminal.
 pub(super) const IN: Terminal = Terminal("in");
+/// The `starts_with` terminal.
+pub(super) const STARTS_WITH: Terminal = Terminal("starts_with");
+/// The `ends_with` terminal.
+pub(super) const ENDS_WITH: Terminal = Terminal("ends_with");
 /// The `op` terminal.
 pub(super) const OP: Terminal = Terminal("op");
 /// The `text` terminal.

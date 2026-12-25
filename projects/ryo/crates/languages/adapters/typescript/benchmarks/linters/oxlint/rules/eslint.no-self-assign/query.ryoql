@@ -1,4 +1,4 @@
-match "assignment-expression" { left: a: identifier | "member-expression" { not exists has b: token punctuator where b.text = "[" }, operator: op: token punctuator where op.matches = "^(?:[|][|]|&&|[?][?])?=$", right: n: _ } where a.expression_key = n.expression_key;
+match e: "assignment-expression" { left: a: identifier | "member-expression" { not exists has b: token punctuator where b.text = "[" }, right: n: identifier | "member-expression" } where e.op in ["=", "||=", "&&=", "??="] and a.expression_key = n.expression_key;
 emit n suppress comments("no-self-assign") from "typescript/oxlint/eslint-directives";
 
 match "assignment-expression" { left: "array-pattern" { first elements: a: identifier }, right: "array-expression" { first elements: n: identifier } } where a.text = n.text;

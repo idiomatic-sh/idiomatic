@@ -4,7 +4,7 @@ use crate::direct_walk_fixture::TraceEntry;
 use ryo_engine::direct_walk::concepts::walk_visitor::interface::{
     NodeVisitorServicePort, VisitStep, WalkVisitorServicePort,
 };
-use ryo_engine::direct_walk::schema::{FileSelection, WalkAction};
+use ryo_engine::direct_walk::schema::{ChildPreload, FileSelection, WalkAction};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
@@ -59,6 +59,16 @@ impl SyntaxTreeServicePort for CompactByteTree {
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
         if node == 0_u8 {
             out.extend_from_slice(&[1_u8, 2_u8]);
+        }
+    }
+
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+        if node == 0_u8 {
+            for child in [1_u8, 2_u8] {
+                if self.node(child).field == field {
+                    out.push(child);
+                }
+            }
         }
     }
 
@@ -224,11 +234,11 @@ impl WalkVisitorServicePort for CountingVisitor {
 }
 
 impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for CountingSession<'_, T> {
-    fn visit(
-        &mut self,
-        step: VisitStep<'_, T::Node>,
-        _children_out: &mut Vec<T::Node>,
-    ) -> Result<WalkAction, WalkError> {
+    fn preload_children(&self, _kind: KindBits) -> ChildPreload {
+        ChildPreload::Skip
+    }
+
+    fn visit(&mut self, step: VisitStep<'_, T::Node>) -> Result<WalkAction, WalkError> {
         let VisitStep {
             facts,
             ancestors,
@@ -250,6 +260,10 @@ impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for CountingSessi
             sibling_index.0,
         ));
         Ok(WalkAction::Descend)
+    }
+
+    fn finish(&mut self) -> Result<(), WalkError> {
+        Ok(())
     }
 }
 
@@ -303,11 +317,11 @@ impl WalkVisitorServicePort for RecoverableVisitor {
 }
 
 impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for RecoverableSession<'_, T> {
-    fn visit(
-        &mut self,
-        step: VisitStep<'_, T::Node>,
-        _children_out: &mut Vec<T::Node>,
-    ) -> Result<WalkAction, WalkError> {
+    fn preload_children(&self, _kind: KindBits) -> ChildPreload {
+        ChildPreload::Skip
+    }
+
+    fn visit(&mut self, step: VisitStep<'_, T::Node>) -> Result<WalkAction, WalkError> {
         let VisitStep {
             facts, preorder_id, ..
         } = step;
@@ -323,5 +337,9 @@ impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for RecoverableSe
         } else {
             Ok(WalkAction::Descend)
         }
+    }
+
+    fn finish(&mut self) -> Result<(), WalkError> {
+        Ok(())
     }
 }

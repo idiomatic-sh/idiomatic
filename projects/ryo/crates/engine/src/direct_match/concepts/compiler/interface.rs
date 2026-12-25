@@ -1,15 +1,16 @@
-//! Contract for compiling `MatchPlan` packs into a stateless `DirectProgram`.
+//! Pack compiler contract lowering `&[MatchPlan]` into a `DirectProgram`.
 
-use crate::direct_match::schema::{DirectCompileError, DirectProgram};
+use crate::direct_match::errors::DirectCompileError;
+use crate::direct_match::schema::DirectProgram;
 use ryo_language::GrammarClosure;
 use ryo_plan::pattern_plan::types::MatchPlan;
 
-/// Compile structural plans into flat O(1) kind dispatch, path gates, and literal screens.
-pub(crate) trait CompilerServicePort: Send + Sync {
-    /// Lower `plans` and `grammar` once before traversing files.
+/// Compile a declarative rule pack once into a stateless direct-pull program.
+pub trait CompilerServicePort: Send + Sync {
+    /// Lower every `MatchPlan` against `grammar` into a pre-screened `DirectProgram`.
     ///
     /// # Errors
-    /// Rejects invalid regexes or conflicting comment directive grammars.
+    /// Rejects malformed regexes, conflicting comment grammars, or invalid keyed edges.
     fn compile(
         &self,
         grammar: &[GrammarClosure],

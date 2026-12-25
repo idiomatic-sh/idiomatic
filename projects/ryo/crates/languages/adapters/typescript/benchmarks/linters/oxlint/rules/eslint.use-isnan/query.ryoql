@@ -1,4 +1,4 @@
-match "binary-expression" { operator: op: token punctuator where op.matches = "^(?:[!=]==?|[<>]=?)$", has n: identifier where n.text = "NaN" };
+match b: "binary-expression" { has n: identifier where n.text = "NaN" } where b.op in ["==", "===", "!=", "!==", "<", "<=", ">", ">="];
 emit n suppress comments("use-isnan") from "typescript/oxlint/eslint-directives";
 
 match "binary-expression" { has n: "member-expression" { object: o: identifier where o.text = "Number", property: p: identifier where p.text = "NaN" } };

@@ -1,2 +1,2 @@
-match n: token string where n.capture = "(?:\x5c\x5c)*(\x5c[89])" and n.excludes = "\x5c\x5c[89]";
+match literal { has n: token string where n.capture = "(?:\x5c\x5c)*(\x5c[89])" and n.excludes = "\x5c\x5c[89]" };
 emit n suppress comments("no-nonoctal-decimal-escape") from "typescript/oxlint/eslint-directives";

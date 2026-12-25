@@ -1,2 +1,2 @@
-match n: "spread-element" { argument: "logical-expression" { operator: op: token punctuator where op.matches = "^(?:[|][|]|[?][?])$", right: "object-expression" { not exists properties: _ } }, parent "object-expression" };
+match n: "spread-element" { argument: logi: "logical-expression" { right: "object-expression" { not exists properties: _ } } where logi.op in ["||", "??"], parent "object-expression" };
 emit n suppress comments("no-useless-fallback-in-spread") from "typescript/oxlint/eslint-directives";

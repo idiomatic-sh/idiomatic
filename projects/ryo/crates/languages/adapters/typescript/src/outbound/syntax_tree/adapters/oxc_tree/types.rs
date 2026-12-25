@@ -4,7 +4,8 @@ use crate::domain::nodes::types::Node;
 use core::cell::OnceCell;
 use oxc_allocator::{Address, Allocator, GetAddress as _};
 use oxc_ast::ast::{
-    AssignmentTargetPropertyIdentifier, Decorator, FormalParameter, TSTypeAnnotation,
+    AssignmentTargetPropertyIdentifier, CatchParameter, FormalParameter, FormalParameterRest,
+    VariableDeclarator,
 };
 use oxc_ast::{AstKind, AstType};
 use oxc_cfg::BlockNodeId;
@@ -17,25 +18,15 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, PatternStatus, SyntaxItem,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
+use ryo_language::walk::concepts::syntax_tree::schema::{FlowDemand, SiblingEdges};
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, Offset, TokenDemand};
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 /// Reusable per-worker Oxc parser arena capped across files.
 #[derive(Default)]
 pub(crate) struct OxcTreeStorage {
     /// Arena reset and capped after every file parse.
     pub(crate) allocator: Allocator,
-}
-
-/// Optional type annotation attached to a binding in `ESTree`.
-#[derive(Clone, Copy)]
-pub(super) enum BindingAnnotation<'ast> {
-    /// No type annotation is attached.
-    Absent,
-    /// Type annotation attached directly to the binding.
-    Present(&'ast TSTypeAnnotation<'ast>),
 }
 
 /// Zero-copy borrowed handle kind into an Oxc AST arena.
@@ -49,15 +40,16 @@ pub(super) enum OxcKind<'ast> {
     ParameterDefault(&'ast FormalParameter<'ast>),
     /// Synthetic `ESTree` `AssignmentPattern` for destructured shorthand `({ x = init } = obj)`.
     AssignTargetDefault(&'ast AssignmentTargetPropertyIdentifier<'ast>),
-    /// `ESTree` binding carrying decorators and/or a type annotation from its enclosing node.
-    AnnotatedBinding {
-        /// Underlying native binding pattern or rest element.
-        inner: AstKind<'ast>,
-        /// Decorators carried by the binding in `ESTree`.
-        decorators: &'ast [Decorator<'ast>],
-        /// Type annotation carried by the binding in `ESTree`.
-        annotation: BindingAnnotation<'ast>,
-    },
+    /// `ESTree` formal parameter binding carrying decorators and/or a type annotation.
+    AnnotatedParam(&'ast FormalParameter<'ast>),
+    /// `ESTree` formal parameter binding carrying a type annotation (decorators on wrapper).
+    AnnotatedParamBare(&'ast FormalParameter<'ast>),
+    /// `ESTree` rest parameter binding carrying decorators and/or a type annotation.
+    AnnotatedRest(&'ast FormalParameterRest<'ast>),
+    /// `ESTree` catch parameter binding carrying a type annotation.
+    AnnotatedCatch(&'ast CatchParameter<'ast>),
+    /// `ESTree` variable declarator binding carrying a type annotation.
+    AnnotatedVarDecl(&'ast VariableDeclarator<'ast>),
     /// Synthetic `ESTree` `Identifier` (`import`/`meta`, `new`/`target`, or `global`).
     SyntheticIdentifier(Span),
 }
@@ -75,10 +67,17 @@ impl PartialEq for OxcKind<'_> {
             (Self::AssignTargetDefault(left), Self::AssignTargetDefault(right)) => {
                 left.span == right.span
             }
-            (
-                Self::AnnotatedBinding { inner: left, .. },
-                Self::AnnotatedBinding { inner: right, .. },
-            ) => left.ty() == right.ty() && left.address() == right.address(),
+            (Self::AnnotatedParam(left), Self::AnnotatedParam(right))
+            | (Self::AnnotatedParamBare(left), Self::AnnotatedParamBare(right)) => {
+                core::ptr::eq(left, right)
+            }
+            (Self::AnnotatedRest(left), Self::AnnotatedRest(right)) => core::ptr::eq(left, right),
+            (Self::AnnotatedCatch(left), Self::AnnotatedCatch(right)) => {
+                core::ptr::eq(left, right)
+            }
+            (Self::AnnotatedVarDecl(left), Self::AnnotatedVarDecl(right)) => {
+                core::ptr::eq(left, right)
+            }
             (Self::SyntheticIdentifier(left), Self::SyntheticIdentifier(right)) => left == right,
             _ => false,
         }
@@ -88,19 +87,40 @@ impl PartialEq for OxcKind<'_> {
 impl Eq for OxcKind<'_> {}
 
 /// Copyable zero-shadow-tree node handle handed to `DirectWalkService`.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(crate) struct OxcNode<'ast> {
     /// Borrowed native or synthetic `ESTree` payload.
     pub(super) kind: OxcKind<'ast>,
+    /// `ESTree` byte span in the source file.
+    pub(crate) span: ByteSpan,
     /// `ESTree` node kind emitted for this handle.
     pub(crate) node: Node,
     /// `ESTree` field role assigned by the parent.
     pub(crate) field: FieldCode,
-    /// `ESTree` byte span in the source file.
-    pub(crate) span: ByteSpan,
+    /// Precomputed `OperatorTag` (`u16::MAX` = `Absent`, else `KindBits(tag_raw)`).
+    pub(super) tag_raw: u16,
     /// Parent-inherited lexical context override (`JsxName`, `JsxString`, `ImportOptions`).
     pub(super) context: LexicalContext,
+    /// `Flag::Raised` when this handle is guaranteed to have zero direct child productions.
+    pub(super) leaf: Flag,
+    /// Sibling boundary edges within its parent's direct child list (hint, excluded from equality).
+    pub(super) sib_edges: SiblingEdges,
 }
+
+impl PartialEq for OxcNode<'_> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.span == other.span
+            && self.node == other.node
+            && self.field == other.field
+            && self.tag_raw == other.tag_raw
+            && self.context == other.context
+            && self.leaf == other.leaf
+            && self.kind == other.kind
+    }
+}
+
+impl Eq for OxcNode<'_> {}
 
 /// Borrowed inputs used to construct a live read-only `OxcTreeReader`.
 pub(super) struct OxcTreeInput<'ast, 'a, I, D> {
@@ -167,13 +187,13 @@ pub(super) struct SymbolAccess {
     pub(super) access: BindingAccess,
 }
 
-/// Per-symbol read/write access totals.
+/// Per-symbol read/write access totals indexed densely by `SymbolId::index()`.
 #[derive(Default)]
 pub(super) struct AccessCounts {
-    /// Read + type reference counts per symbol.
-    pub(super) reads: HashMap<SymbolId, i64>,
-    /// Write reference counts per symbol.
-    pub(super) writes: HashMap<SymbolId, i64>,
+    /// Read + type reference counts per symbol (`-1` = uncomputed).
+    pub(super) reads: Vec<i64>,
+    /// Write reference counts per symbol (`-1` = uncomputed).
+    pub(super) writes: Vec<i64>,
 }
 
 /// Lazily constructed Oxc semantic model with cached lookup tables.
@@ -233,20 +253,71 @@ impl Default for PurityState {
     }
 }
 
-/// Live-AST canonical shape state for `ExpressionKey`.
+/// Zero-alloc 128-bit Merkle structural hash state for `ExpressionKey`.
 pub(super) struct ExprShapeState<'a> {
     /// Source file text.
     pub(super) source: &'a str,
-    /// Canonical parenthesized expression key.
-    pub(super) shape: String,
+    /// First 64-bit independent Merkle hash lane.
+    pub(super) h0: u64,
+    /// Second 64-bit independent Merkle hash lane.
+    pub(super) h1: u64,
 }
 
 impl<'a> From<&'a str> for ExprShapeState<'a> {
     fn from(source: &'a str) -> Self {
         Self {
             source,
-            shape: String::new(),
+            h0: 0xcbf2_9ce4_8422_2325,
+            h1: 0x9e37_79b9_7f4a_7c15,
         }
+    }
+}
+
+impl ExprShapeState<'_> {
+    /// Mix a single byte into both 64-bit Merkle hash lanes.
+    #[inline]
+    pub(super) fn push_byte(&mut self, byte: u8) {
+        self.h0 ^= u64::from(byte);
+        self.h0 = self.h0.wrapping_mul(0x0000_0100_0000_01b3);
+        self.h1 = self
+            .h1
+            .rotate_left(13)
+            .wrapping_add(u64::from(byte))
+            .wrapping_mul(0xff51_afd7_ed55_8ccd);
+    }
+
+    /// Mix a byte slice into both 64-bit Merkle hash lanes.
+    #[inline]
+    pub(super) fn push_bytes(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.push_byte(b);
+        }
+    }
+
+    /// Mix a 64-bit word into both 64-bit Merkle hash lanes.
+    #[inline]
+    pub(super) fn push_u64(&mut self, word: u64) {
+        self.push_bytes(&word.to_le_bytes());
+    }
+
+    /// Finalize both 64-bit lanes into a 22-byte inline UTF-8 base64url digest (zero heap alloc!).
+    pub(super) fn finish_inline(&self) -> [u8; 22] {
+        const ALPHABET: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut x0 = self.h0 ^ (self.h0 >> 33);
+        x0 = x0.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        x0 ^= x0 >> 33;
+        let mut x1 = self.h1 ^ (self.h1 >> 30);
+        x1 = x1.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x1 ^= x1 >> 27;
+        let bits: u128 = (u128::from(x0) << 64) | u128::from(x1);
+        let mut out = [b'A'; 22];
+        for (i, slot) in out.iter_mut().enumerate() {
+            let shift = i * 6;
+            let idx = usize::try_from((bits >> shift) & 63).unwrap_or(0);
+            *slot = ALPHABET[idx];
+        }
+        out
     }
 }
 

@@ -3,7 +3,7 @@ import pattern unaryConstant from "typescript/oxlint/constness";
 pattern logicalOperand = literal | "object-expression" | "array-expression" | "function-expression" | "arrow-function-expression" | "class-expression" | "unary-expression" { not exists argument: except literal | "object-expression" | "array-expression" | "function-expression" | "arrow-function-expression" | "class-expression" };
 pattern eq = eqbin: "binary-expression" where eqbin.op in ["==", "!=", "===", "!=="];
 pattern strict = sbin: "binary-expression" where sbin.op in ["===", "!=="];
-pattern bool = literal { has token boolean };
+pattern bool = l: literal where l.text in ["true", "false"];
 pattern coalesce = nullish: "logical-expression" where nullish.op = "??";
 match n: "logical-expression" { left: @constant };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
@@ -41,7 +41,7 @@ emit n suppress comments("no-constant-binary-expression") from "typescript/oxlin
 match n: @strict { has "object-expression" | "array-expression" | "class-expression" | "function-expression" | "arrow-function-expression" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @strict { has literal { has token "regular-expression" } };
+match n: @strict { has l: literal where l.text starts_with "/" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
 match n: @strict { has "new-expression" { callee: c: identifier } } where c.binding_state = "builtin";
@@ -50,10 +50,10 @@ emit n suppress comments("no-constant-binary-expression") from "typescript/oxlin
 match n: @strict { has "conditional-expression" { consequent: "object-expression" | "array-expression", alternate: "object-expression" | "array-expression" } };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @eq { has literal { has token null | boolean }, has "object-expression", not exists has p: token punctuator where p.text = "(" };
+match n: @eq { has l: literal where l.text in ["null", "true", "false"], has "object-expression", not exists has p: token punctuator where p.text = "(" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @eq { has literal { has token null | boolean }, has "array-expression" { not exists elements: _ } };
+match n: @eq { has l: literal where l.text in ["null", "true", "false"], has "array-expression" { not exists elements: _ } };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
 match n: @eq { has @bool, has "array-expression" { count(elements: _) > 1 } };

@@ -1,4 +1,6 @@
 pattern transfer = "return-statement" | "throw-statement" | "break-statement" | "continue-statement" | "switch-statement" | "try-statement";
+pattern terminator = "return-statement" | "throw-statement" | "break-statement" | "continue-statement" | "switch-statement" | "try-statement" | "while-statement" | "do-while-statement" | "for-statement";
+pattern branch = "if-statement" { alternate: _, parent @container, contains @terminator };
 pattern stmt = "block-statement" | "break-statement" | "continue-statement" | "debugger-statement" | "expression-statement" | "labeled-statement" | "return-statement" | "switch-statement" | "throw-statement" | "try-statement" | "with-statement" | "if-statement" | "export-default-declaration" | "for-statement" | "for-in-statement" | "for-of-statement" | "while-statement" | "do-while-statement";
 pattern container = program | "block-statement" | "switch-case" | "static-block";
 
@@ -11,17 +13,23 @@ emit n suppress comments("no-unreachable") from "typescript/oxlint/eslint-direct
 match @transfer { parent @container, before n: "variable-declaration" { declarations: "variable-declarator" { init: _ } } } where n.flow_reachable = 0;
 emit n suppress comments("no-unreachable") from "typescript/oxlint/eslint-directives";
 
-match branch: "if-statement" { alternate: _, parent @container, before n: @stmt } where branch.flow_reachable = 1 and n.flow_reachable = 0;
+match branch: @branch { before n: @stmt } where branch.flow_reachable = 1 and n.flow_reachable = 0;
 emit n suppress comments("no-unreachable") from "typescript/oxlint/eslint-directives";
 
-match branch: "if-statement" { alternate: _, parent @container, before n: "variable-declaration" { not exists has v: token keyword where v.text = "var" } } where branch.flow_reachable = 1 and n.flow_reachable = 0;
+match branch: @branch { before n: "variable-declaration" { not exists has v: token keyword where v.text = "var" } } where branch.flow_reachable = 1 and n.flow_reachable = 0;
 emit n suppress comments("no-unreachable") from "typescript/oxlint/eslint-directives";
 
-match branch: "if-statement" { alternate: _, parent @container, before n: "variable-declaration" { declarations: "variable-declarator" { init: _ } } } where branch.flow_reachable = 1 and n.flow_reachable = 0;
+match branch: @branch { before n: "variable-declaration" { declarations: "variable-declarator" { init: _ } } } where branch.flow_reachable = 1 and n.flow_reachable = 0;
 emit n suppress comments("no-unreachable") from "typescript/oxlint/eslint-directives";
 
 match "block-statement" { parent @container, body: @transfer, before n: @stmt } where n.flow_reachable = 0;
 emit n suppress comments("no-unreachable") from "typescript/oxlint/eslint-directives";
 
-match loop_stmt: "while-statement" | "do-while-statement" | "for-statement" | "for-of-statement" | "for-in-statement" { parent @container, before n: @stmt { not exists prior "if-statement" { alternate: _ } } } where loop_stmt.flow_reachable = 1 and n.flow_reachable = 0;
+match loop_stmt: "do-while-statement" { parent @container, before n: @stmt { not exists prior "if-statement" { alternate: _ } } } where loop_stmt.flow_reachable = 1 and n.flow_reachable = 0;
+emit n suppress comments("no-unreachable") from "typescript/oxlint/eslint-directives";
+
+match loop_stmt: "while-statement" | "for-statement" { not exists test: _, parent @container, before n: @stmt { not exists prior "if-statement" { alternate: _ } } } where loop_stmt.flow_reachable = 1 and n.flow_reachable = 0;
+emit n suppress comments("no-unreachable") from "typescript/oxlint/eslint-directives";
+
+match loop_stmt: "while-statement" | "for-statement" { test: literal, parent @container, before n: @stmt { not exists prior "if-statement" { alternate: _ } } } where loop_stmt.flow_reachable = 1 and n.flow_reachable = 0;
 emit n suppress comments("no-unreachable") from "typescript/oxlint/eslint-directives";

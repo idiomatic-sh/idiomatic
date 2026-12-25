@@ -9,17 +9,17 @@ use super::schema::{
 use super::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, MatchClause, MatchCondition, MatchElement,
     MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, OrBranches, PatternFault,
-    PlanProfile, PolicyScope, Seal, Series, StructuralEdge, StructuralMatch, StructuralTest,
-    Wrapper,
+    PlanProfile, PolicyScope, Seal, Series, StructuralEdge, StructuralFactValue, StructuralMatch,
+    StructuralTest, Wrapper,
 };
 use instrumentation::Instruments;
 use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::{KindVocabulary, SyntaxProperty};
 use ryo_ryoql::pattern::interface::PatternServicePort;
 use ryo_ryoql::pattern::types::{
-    CaptureName, ElementClass, MatchRule, NodeProperty, PatternAxis, PatternEdge, PatternHead,
-    PatternPath, Quantifier, WrittenClause, WrittenComparison, WrittenExtent, WrittenOrBranches,
-    WrittenPattern, WrittenSuppression, WrittenValue,
+    CaptureName, ElementClass, InlineFactValue, MatchRule, NodeProperty, PatternAxis, PatternEdge,
+    PatternHead, PatternPath, Quantifier, WrittenClause, WrittenComparison, WrittenExtent,
+    WrittenOrBranches, WrittenPattern, WrittenSuppression, WrittenValue,
 };
 use ryo_ryoql::query_tokens::types::{QueryView, WordText};
 use ryo_table::table::types::Count;
@@ -151,6 +151,7 @@ fn bind_clause(
         WrittenExtent::Exclude(CaptureName::Named(key)) => {
             MatchExtent::Exclude(slot(&mut names, key))
         }
+        WrittenExtent::ExcludeSpan(other) => MatchExtent::ExcludeSpan(slot(&mut names, other)),
         WrittenExtent::Single => MatchExtent::Single,
         WrittenExtent::Span(other) => MatchExtent::Span(slot(&mut names, other)),
         WrittenExtent::Gap(other) => MatchExtent::Gap(slot(&mut names, other)),
@@ -436,7 +437,9 @@ fn resolve_shape(
             {
                 return true;
             }
-            refine_tag(&mut shape.tests, &edge.target.kinds);
+            if !edge.target.kinds.is_empty() {
+                refine_tag(&mut shape.tests, &edge.target.kinds);
+            }
             edge.target.capture != CaptureMode::Local
                 || !edge.target.tests.is_empty()
                 || !edge.target.edges.is_empty()
@@ -474,7 +477,11 @@ fn expand(
         }
         PatternHead::Kinds(words) | PatternHead::Except(words) => {
             let mut kinds = resolve_kinds(scope, tree.class, words)?;
-            if matches!(tree.head, PatternHead::Except(_)) {
+            if matches!(tree.head, PatternHead::Kinds(_))
+                && words.iter().any(|word| word.as_ref() == words::WILDCARD)
+            {
+                kinds.clear();
+            } else if matches!(tree.head, PatternHead::Except(_)) {
                 let excluded = kinds;
                 kinds = resolve_kinds(
                     scope,
@@ -512,10 +519,12 @@ fn expand(
         }
     }
     lower_properties(scope, &tree.properties, &mut shape)?;
-    let token = shape
-        .kinds
-        .iter()
-        .all(|kind| usize::from(u16::from(*kind)) >= usize::from(scope.node_count));
+    let token = shape.element == MatchElement::Token
+        || (!shape.kinds.is_empty()
+            && shape
+                .kinds
+                .iter()
+                .all(|kind| usize::from(u16::from(*kind)) >= usize::from(scope.node_count)));
     for edge in &tree.edges {
         if token
             && matches!(
@@ -536,10 +545,12 @@ fn lower_properties(
     properties: &[NodeProperty],
     shape: &mut StructuralMatch,
 ) -> Result<(), PatternFault> {
-    let token = shape
-        .kinds
-        .iter()
-        .all(|kind| usize::from(u16::from(*kind)) >= usize::from(scope.node_count));
+    let token = shape.element == MatchElement::Token
+        || (!shape.kinds.is_empty()
+            && shape
+                .kinds
+                .iter()
+                .all(|kind| usize::from(u16::from(*kind)) >= usize::from(scope.node_count)));
     for test in properties {
         if shape.element != MatchElement::Token
             && matches!(
@@ -564,6 +575,10 @@ fn lower_properties(
             NodeProperty::SourceNotIn(words) if !words.is_empty() => {
                 StructuralTest::ExcludeSourceOneOf(words.clone())
             }
+            NodeProperty::StartsWith(word) => StructuralTest::StartsWith(word.clone()),
+            NodeProperty::NotStartsWith(word) => StructuralTest::NotStartsWith(word.clone()),
+            NodeProperty::EndsWith(word) => StructuralTest::EndsWith(word.clone()),
+            NodeProperty::NotEndsWith(word) => StructuralTest::NotEndsWith(word.clone()),
             NodeProperty::Op(word) if !token => {
                 if let Ok(kind) = resolve_kind(scope, word) {
                     refine_tag(&mut shape.tests, &[kind]);
@@ -576,7 +591,7 @@ fn lower_properties(
                 }
                 continue;
             }
-            NodeProperty::OpIn(words) if !token => {
+            NodeProperty::OpIn(words) if !token && !words.is_empty() => {
                 let resolved_kinds: Result<Vec<_>, _> = words
                     .iter()
                     .map(|word| resolve_kind(scope, word))
@@ -596,6 +611,82 @@ fn lower_properties(
             }
             NodeProperty::LineHead => StructuralTest::LineHead,
             NodeProperty::StartLine(value) => StructuralTest::Line(count(*value)?),
+            NodeProperty::Fact {
+                property,
+                operator,
+                value,
+            } => {
+                let BoundProperty(MatchProperty::Fact(prop)) = BoundProperty::try_from(property)?
+                else {
+                    return Err(PatternFault::Element);
+                };
+                if matches!(
+                    prop,
+                    SyntaxProperty::FlowPath
+                        | SyntaxProperty::ExpressionKey
+                        | SyntaxProperty::NumericOrder
+                        | SyntaxProperty::PatternCharacter
+                        | SyntaxProperty::PatternClass
+                        | SyntaxProperty::PatternReference
+                        | SyntaxProperty::PatternSequence
+                        | SyntaxProperty::PatternIssue
+                        | SyntaxProperty::DecorationItem
+                        | SyntaxProperty::BindingDeclaration
+                ) {
+                    return Err(PatternFault::Element);
+                }
+                let lhs_domain = ScalarDomain::from(&MatchValue::Read(
+                    0_usize.into(),
+                    MatchProperty::Fact(prop),
+                ));
+                let (comparison, fact_val) = match value {
+                    InlineFactValue::Number(n) if lhs_domain == ScalarDomain::Number => {
+                        let cmp = match operator.as_ref() {
+                            words::EQUAL => Comparison::Equal,
+                            words::UNEQUAL => Comparison::Unequal,
+                            words::LESS => Comparison::Less,
+                            words::AT_MOST => Comparison::AtMost,
+                            words::GREATER => Comparison::Greater,
+                            words::AT_LEAST => Comparison::AtLeast,
+                            _ => return Err(PatternFault::Element),
+                        };
+                        (cmp, StructuralFactValue::Number(*n))
+                    }
+                    InlineFactValue::Bytes(w) if lhs_domain == ScalarDomain::Text => {
+                        let cmp = match operator.as_ref() {
+                            words::EQUAL => Comparison::Equal,
+                            words::UNEQUAL => Comparison::Unequal,
+                            words::LESS => Comparison::Less,
+                            words::AT_MOST => Comparison::AtMost,
+                            words::GREATER => Comparison::Greater,
+                            words::AT_LEAST => Comparison::AtLeast,
+                            _ => return Err(PatternFault::Element),
+                        };
+                        (cmp, StructuralFactValue::Bytes(w.clone()))
+                    }
+                    InlineFactValue::ByteSet(ws)
+                        if lhs_domain == ScalarDomain::Text && !ws.is_empty() =>
+                    {
+                        let cmp = match operator.as_ref() {
+                            words::IN => Comparison::In,
+                            op if op
+                                .strip_prefix(words::NOT)
+                                .is_some_and(|rest| rest.trim() == words::IN) =>
+                            {
+                                Comparison::NotIn
+                            }
+                            _ => return Err(PatternFault::Element),
+                        };
+                        (cmp, StructuralFactValue::ByteSet(ws.clone()))
+                    }
+                    _ => return Err(PatternFault::Element),
+                };
+                StructuralTest::Fact {
+                    property: prop,
+                    comparison,
+                    value: fact_val,
+                }
+            }
             NodeProperty::Capture(_)
             | NodeProperty::Op(_)
             | NodeProperty::OpIn(_)
@@ -681,6 +772,13 @@ fn scalar(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<MatchValue,
                     MatchValue::StripSuffix(Box::new(input), prefix.clone())
                 }
             }
+            (words::LEN, [source]) => {
+                let input = scalar(source, names)?;
+                if ScalarDomain::from(&input) != ScalarDomain::Text {
+                    return Err(PatternFault::Element);
+                }
+                MatchValue::CharLen(Box::new(input))
+            }
             _ => return Err(PatternFault::Element),
         },
     })
@@ -748,6 +846,22 @@ fn condition(
                 .is_some_and(|rest| rest.trim() == words::IN) =>
         {
             Comparison::NotIn
+        }
+        words::STARTS_WITH if matches!(right, MatchValue::Bytes(_)) => Comparison::StartsWith,
+        op if matches!(right, MatchValue::Bytes(_))
+            && op
+                .strip_prefix(words::NOT)
+                .is_some_and(|rest| rest.trim() == words::STARTS_WITH) =>
+        {
+            Comparison::NotStartsWith
+        }
+        words::ENDS_WITH if matches!(right, MatchValue::Bytes(_)) => Comparison::EndsWith,
+        op if matches!(right, MatchValue::Bytes(_))
+            && op
+                .strip_prefix(words::NOT)
+                .is_some_and(|rest| rest.trim() == words::ENDS_WITH) =>
+        {
+            Comparison::NotEndsWith
         }
         _ => return Err(PatternFault::Element),
     };

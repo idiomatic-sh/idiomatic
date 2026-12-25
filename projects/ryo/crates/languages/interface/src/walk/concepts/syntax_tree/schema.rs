@@ -43,16 +43,22 @@ impl KindMask {
     /// Whether `self` and `other` share at least one set kind bit.
     #[must_use]
     pub fn intersects(&self, other: &Self) -> Flag {
-        if self
-            .words
-            .iter()
-            .zip(&other.words)
-            .any(|(&lhs, &rhs)| (lhs & rhs) != 0)
-        {
-            Flag::Raised
-        } else {
-            Flag::Lowered
+        self.intersects_words(other, self.words.len())
+    }
+
+    /// Whether `self` and `other` share at least one set kind bit within the first `word_count` words.
+    #[must_use]
+    #[inline]
+    pub fn intersects_words(&self, other: &Self, word_count: usize) -> Flag {
+        let n = word_count.min(self.words.len());
+        let mut i = 0;
+        while i < n {
+            if (self.words[i] & other.words[i]) != 0 {
+                return Flag::Raised;
+            }
+            i += 1;
         }
+        Flag::Lowered
     }
 
     /// Whether `self` contains zero bits outside `allowed`.
@@ -69,6 +75,53 @@ impl KindMask {
             Flag::Lowered
         }
     }
+}
+
+/// Whether a production has direct sibling productions before and/or after it in its parent.
+///
+/// Pure language-neutral tree boundary fact (`Both` is the sound conservative default).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub enum SiblingEdges {
+    /// May have both preceding and following sibling productions (or unknown).
+    #[default]
+    Both,
+    /// First child in its parent's direct child list (cannot have a preceding sibling).
+    NoPrev,
+    /// Last child in its parent's direct child list (cannot have a following sibling).
+    NoNext,
+    /// Sole child in its parent's direct child list (neither preceding nor following sibling).
+    Neither,
+}
+
+/// Direct cardinality-1 lookup result for a named child role.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum FieldChild<Node> {
+    /// No direct child occupies this field.
+    Absent,
+    /// Exactly one direct child occupies this field.
+    Single(Node),
+    /// Multiple children (or a multi-child role) occupy this field; caller should read via `field_children`.
+    Multiple,
+}
+
+/// Engine-owned traversal decision returned after visiting one AST production.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum WalkDecision {
+    /// Descend into direct child productions in grammar order.
+    Descend,
+    /// Skip all descendants of this production.
+    SkipSubtree,
+}
+
+/// Engine-owned pre-materialization interest for one AST production kind.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum NodeInterest {
+    /// Neither this kind nor any of its descendants can match; skip the entire subtree immediately.
+    SkipSubtree,
+    /// This kind itself needs no callback, but descendants may; recurse directly into children.
+    DescendOnly,
+    /// Materialize `NodeFacts` and invoke `PreorderVisitor::enter` (and `leave` when descending).
+    Visit,
 }
 
 /// Pure language-fact filter specifying which direct token kinds the caller requests.

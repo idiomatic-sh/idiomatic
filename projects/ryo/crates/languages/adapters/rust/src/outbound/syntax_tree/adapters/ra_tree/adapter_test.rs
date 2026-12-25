@@ -460,8 +460,8 @@ fn ranges_numbers_and_strings_resolve_without_reparsing() {
     assert_eq!(
         decoded.values,
         vec![
-            Ok(SyntaxValue::Text("a\nb".to_owned())),
-            Ok(SyntaxValue::Text("raw".to_owned())),
+            Ok(SyntaxValue::Text("a\nb".into())),
+            Ok(SyntaxValue::Text("raw".into())),
         ]
     );
 }
@@ -592,7 +592,7 @@ fn qualified_name_resolves_rust_use_aliases_scoping_discard_and_shadowing() {
         "use std::mem::{self, drop as d};\n",
         "use std::fmt::Debug as _;\n",
         "fn f() { d(1); mem::forget(2); std::mem::swap(); Debug; }\n",
-        "fn g(d: i32) { d; fn inner() { d; } }\n",
+        "fn g(d: i32) { d; fn inner() { d(0); } }\n",
         "fn same_frame_ns() { use std::mem as m; let m = String::new(); m::drop(m); }\n",
         "fn h() { let d = d; d; }\n",
         "fn cond(v: Option<i32>) { if let Some(d) = v { d; } else { d; } while let Some(mem) = v { mem::drop(mem); } }\n",
@@ -620,26 +620,26 @@ fn qualified_name_resolves_rust_use_aliases_scoping_discard_and_shadowing() {
     assert_eq!(
         collector.values,
         vec![
-            Ok(SyntaxValue::Text("std::mem::drop".to_owned())),
-            Ok(SyntaxValue::Text("std::mem::forget".to_owned())),
-            Ok(SyntaxValue::Text("std::mem::swap".to_owned())),
-            Ok(SyntaxValue::Text("Debug".to_owned())),
-            Ok(SyntaxValue::Text("d".to_owned())),
-            Ok(SyntaxValue::Text("std::mem::drop".to_owned())),
-            Ok(SyntaxValue::Text("String::new".to_owned())),
-            Ok(SyntaxValue::Text("std::mem::drop".to_owned())),
-            Ok(SyntaxValue::Text("m".to_owned())),
-            Ok(SyntaxValue::Text("std::mem::drop".to_owned())),
-            Ok(SyntaxValue::Text("d".to_owned())),
-            Ok(SyntaxValue::Text("v".to_owned())),
-            Ok(SyntaxValue::Text("d".to_owned())),
-            Ok(SyntaxValue::Text("std::mem::drop".to_owned())),
-            Ok(SyntaxValue::Text("v".to_owned())),
-            Ok(SyntaxValue::Text("std::mem::drop".to_owned())),
-            Ok(SyntaxValue::Text("mem".to_owned())),
-            Ok(SyntaxValue::Text("std::io::Read".to_owned())),
-            Ok(SyntaxValue::Text("std::fs::File".to_owned())),
-            Ok(SyntaxValue::Text("std::mem::drop".to_owned())),
+            Ok(SyntaxValue::Text("std::mem::drop".into())),
+            Ok(SyntaxValue::Text("std::mem::forget".into())),
+            Ok(SyntaxValue::Text("std::mem::swap".into())),
+            Ok(SyntaxValue::Text("Debug".into())),
+            Ok(SyntaxValue::Text("d".into())),
+            Ok(SyntaxValue::Text("std::mem::drop".into())),
+            Ok(SyntaxValue::Text("String::new".into())),
+            Ok(SyntaxValue::Text("std::mem::drop".into())),
+            Ok(SyntaxValue::Text("m".into())),
+            Ok(SyntaxValue::Text("std::mem::drop".into())),
+            Ok(SyntaxValue::Text("d".into())),
+            Ok(SyntaxValue::Text("v".into())),
+            Ok(SyntaxValue::Text("d".into())),
+            Ok(SyntaxValue::Text("std::mem::drop".into())),
+            Ok(SyntaxValue::Text("v".into())),
+            Ok(SyntaxValue::Text("std::mem::drop".into())),
+            Ok(SyntaxValue::Text("mem".into())),
+            Ok(SyntaxValue::Text("std::io::Read".into())),
+            Ok(SyntaxValue::Text("std::fs::File".into())),
+            Ok(SyntaxValue::Text("std::mem::drop".into())),
         ]
     );
 
@@ -663,4 +663,28 @@ fn qualified_name_resolves_rust_use_aliases_scoping_discard_and_shadowing() {
         Ok(SyntaxAcceptance::Accepted)
     );
     assert_eq!(stmt_collector.values, vec![Ok(SyntaxValue::Absent)]);
+
+    // Ensure `PATH_TYPE` resolves in the type namespace even when a local value shadows the same identifier.
+    let mut type_collector = FactCollector {
+        target_kind: syntax_types::kind_bits(Kind::Node(Node::PathType)).0,
+        property: SyntaxProperty::QualifiedName,
+        values: Vec::new(),
+        tags: Vec::new(),
+        fields: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut type_collector,
+            &mut storage,
+            "type_ns.rs",
+            b"use std::string::String as S;\nfn f() { let S = 1; let _: S = String::new(); let _ = S; }\n",
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(
+        type_collector.values,
+        vec![Ok(SyntaxValue::Text("std::string::String".into()))]
+    );
 }

@@ -32,6 +32,17 @@ pub enum Quantifier {
     Last,
 }
 
+/// Literal value compared against a node-local syntax property inside an inline `where`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InlineFactValue {
+    /// Constant UTF-8 text spelling.
+    Bytes(WordText),
+    /// Exact set of UTF-8 text spellings (`["a", "b"]`).
+    ByteSet(Vec<WordText>),
+    /// Constant signed integer.
+    Number(Integer),
+}
+
 /// A property of the current capture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeProperty {
@@ -53,12 +64,29 @@ pub enum NodeProperty {
     SourceIn(Vec<WordText>),
     /// Exact source bytes exclude all of these literals.
     SourceNotIn(Vec<WordText>),
+    /// Source bytes start with this exact prefix.
+    StartsWith(WordText),
+    /// Source bytes do not start with this exact prefix.
+    NotStartsWith(WordText),
+    /// Source bytes end with this exact suffix.
+    EndsWith(WordText),
+    /// Source bytes do not end with this exact suffix.
+    NotEndsWith(WordText),
     /// Exact token bytes.
     Text(WordText),
     /// One-based line number.
     StartLine(Integer),
     /// Only indentation may precede this element on its line.
     LineHead,
+    /// Inline typed syntax-property predicate (`x.qualified_name = "..."`, `x.binding_reads = 0`).
+    Fact {
+        /// Property name resolved by the planner.
+        property: WordText,
+        /// Comparison spelling (`=`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`).
+        operator: WordText,
+        /// Literal value compared against the property.
+        value: InlineFactValue,
+    },
 }
 
 /// Named step through a wrapper.
@@ -257,6 +285,8 @@ pub enum PatternError {
 pub enum WrittenExtent {
     /// Remove projected ranges present in this arm from the rule output.
     Exclude(CaptureName),
+    /// Remove inclusive-hull projected ranges spanning through the other binding.
+    ExcludeSpan(WordText),
     /// Earliest surviving range per source identity.
     First,
     /// One original range.

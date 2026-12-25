@@ -448,12 +448,30 @@ fn keyed_after_inference_and_sibling_cartesian_rails_enforce_at_compile_time()
         Err(PatternFault::Element)
     ));
     // Bounded `first after` + `first before` with regex captures can emit multiple capture rows per witness -> rejected.
+    // Use `tok` (index 3, >= node_count 3) as a real token kind and verify single-capture control succeeds.
+    let mut tok_vocab = vocabulary.clone();
+    tok_vocab.kinds.push(KindWord::from("tok".to_owned()));
+    tok_vocab.fixed = ["==", "!="]
+        .map(|word| FixedName::from(word.to_owned()))
+        .to_vec();
+    let lower_tok = |query: &str| planner.lower(query.into(), &tok_vocab, 3_usize.into());
+    let _single_capture = lower_tok(
+        "match item { first after a: token tok where a.capture = \"(x)\" }; emit a;",
+    )?;
     assert!(matches!(
-        lower(
-            "match item { first after a: token leaf where a.capture = \"(x)\", first before b: token leaf where b.capture = \"(y)\" } where a.start < b.start; emit a;"
+        lower_tok(
+            "match item { first after a: token tok where a.capture = \"(x)\", first before b: token tok where b.capture = \"(y)\" } where a.start < b.start; emit a;"
         ),
         Err(PatternFault::Element)
     ));
+    // Verify `op`, `op in [...]` (both Rust kind tags and spelling filters), and empty `op in []` rejection.
+    let op_tag = lower_tok(r#"match n: item where n.op in ["tok"]; emit n;"#)?;
+    assert!(matches!(op_tag.first.root.tests.first(), Some(super::types::StructuralTest::Tag(_))));
+    let op_spell = lower_tok(r#"match n: item where n.op in ["==", "!="]; emit n;"#)?;
+    assert!(matches!(op_spell.first.root.tests.first(), Some(super::types::StructuralTest::OpSpelling(_))));
+    let op_eq = lower_tok(r#"match n: item { has a: box, has b: box } where a.op = b.op; emit n;"#)?;
+    assert_eq!(op_eq.first.conditions.len(), 1);
+    assert!(lower_tok(r#"match n: item where n.op in []; emit n;"#).is_err());
     assert!(matches!(
         lower("match n: item { ancestor box { after item } }; emit n;"),
         Err(PatternFault::Element)

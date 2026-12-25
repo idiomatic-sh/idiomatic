@@ -3,7 +3,7 @@
 use ryo_engine::direct_walk::concepts::walk_visitor::interface::{
     NodeVisitorServicePort, VisitStep, WalkVisitorServicePort,
 };
-use ryo_engine::direct_walk::schema::{FileSelection, WalkAction};
+use ryo_engine::direct_walk::schema::{ChildPreload, FileSelection, WalkAction};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
@@ -79,6 +79,17 @@ impl<'a> SyntaxTreeServicePort for StaticTree<'a> {
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
         self.children_calls.set(self.children_calls.get() + 1_usize);
         out.extend(node.0.children.iter().map(StaticNodeRef));
+    }
+
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+        self.children_calls.set(self.children_calls.get() + 1_usize);
+        out.extend(
+            node.0
+                .children
+                .iter()
+                .filter(|child| child.facts.field == field)
+                .map(StaticNodeRef),
+        );
     }
 
     fn tokens(
@@ -307,11 +318,11 @@ impl WalkVisitorServicePort for TraceVisitor {
 }
 
 impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for TraceSession<'_, T> {
-    fn visit(
-        &mut self,
-        step: VisitStep<'_, T::Node>,
-        _children_out: &mut Vec<T::Node>,
-    ) -> Result<WalkAction, WalkError> {
+    fn preload_children(&self, _kind: KindBits) -> ChildPreload {
+        ChildPreload::Skip
+    }
+
+    fn visit(&mut self, step: VisitStep<'_, T::Node>) -> Result<WalkAction, WalkError> {
         let VisitStep {
             facts,
             ancestors,
@@ -339,5 +350,9 @@ impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for TraceSession<
         } else {
             Ok(WalkAction::Descend)
         }
+    }
+
+    fn finish(&mut self) -> Result<(), WalkError> {
+        Ok(())
     }
 }

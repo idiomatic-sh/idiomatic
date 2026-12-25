@@ -6,7 +6,7 @@ use super::concepts::walk_visitor::interface::{
 };
 use super::factory;
 use super::interface::DirectWalkServicePort;
-use super::schema::{FileSelection, WalkAction};
+use super::schema::{ChildPreload, FileSelection, WalkAction};
 use instrumentation::Off;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -52,6 +52,11 @@ impl SyntaxTreeServicePort for UnitTree {
     }
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
         if node == 0 {
+            out.push(1);
+        }
+    }
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+        if node == 0 && field == FieldCode(0) {
             out.push(1);
         }
     }
@@ -160,14 +165,16 @@ impl WalkVisitorServicePort for UnitVisitor {
 }
 
 impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for UnitVisit<'_, T> {
-    fn visit(
-        &mut self,
-        _step: VisitStep<'_, T::Node>,
-        _children_out: &mut Vec<T::Node>,
-    ) -> Result<WalkAction, WalkError> {
+    fn preload_children(&self, _kind: KindBits) -> ChildPreload {
+        ChildPreload::Skip
+    }
+    fn visit(&mut self, _step: VisitStep<'_, T::Node>) -> Result<WalkAction, WalkError> {
         let _root = self.1.root();
         self.0.visited.set(self.0.visited.get() + 1);
         Ok(WalkAction::Descend)
+    }
+    fn finish(&mut self) -> Result<(), WalkError> {
+        Ok(())
     }
 }
 

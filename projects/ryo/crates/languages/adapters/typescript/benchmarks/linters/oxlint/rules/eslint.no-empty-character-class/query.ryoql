@@ -1,2 +1,2 @@
-match n: token "regular-expression" where n.pattern_class = "empty";
+match l: literal { has n: token "regular-expression" where n.matches = "\[" } where l.text starts_with "/" and n.pattern_class = "empty";
 emit n suppress comments("no-empty-character-class") from "typescript/oxlint/eslint-directives";

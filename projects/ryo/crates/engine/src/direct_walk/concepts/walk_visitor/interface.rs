@@ -1,10 +1,12 @@
 //! Pre-parse file selection and per-production visitor callbacks.
 
-use crate::direct_walk::schema::{AncestorFrame, FileSelection, PreorderId, WalkAction};
+use crate::direct_walk::schema::{
+    AncestorFrame, ChildPreload, FileSelection, PreorderId, WalkAction,
+};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeFacts};
-use ryo_language::{ByteSpan, Count, NameText};
+use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
+use ryo_language::{ByteSpan, Count, KindBits, NameText};
 
 /// Engine-side visitor bound to one native tree per parsed file.
 pub trait WalkVisitorServicePort: Sized {
@@ -43,24 +45,26 @@ pub struct VisitStep<'a, Node: Copy + Eq> {
     pub siblings: &'a [Node],
     /// Zero-based index of `node` inside `siblings`.
     pub sibling_index: Count,
-    /// Union `KindMask` of preceding siblings under the immediate parent.
-    pub prior_sibling_kinds: &'a KindMask,
+    /// Direct children of `node`, preloaded zero-copy from the walker's slab when requested.
+    pub children: &'a [Node],
     /// Zero-based preorder visit ordinal within the file.
     pub preorder_id: PreorderId,
 }
 
 /// Pure-value node callback invoked once per visited grammar production.
 pub trait NodeVisitorServicePort<Node: Copy + Eq> {
+    /// Decide whether direct children of `kind` should be preloaded zero-copy before `visit`.
+    fn preload_children(&self, kind: KindBits) -> ChildPreload;
+
     /// Inspect one production before deciding whether to descend into its children.
-    ///
-    /// If the visitor loads direct children into `children_out` and returns
-    /// `WalkAction::DescendLoaded`, the walker reuses them without re-enumerating `tree.children`.
     ///
     /// # Errors
     /// Returns a failure to abort traversal immediately.
-    fn visit(
-        &mut self,
-        step: VisitStep<'_, Node>,
-        children_out: &mut Vec<Node>,
-    ) -> Result<WalkAction, WalkError>;
+    fn visit(&mut self, step: VisitStep<'_, Node>) -> Result<WalkAction, WalkError>;
+
+    /// Finalize per-file visitor state after the preorder walk finishes.
+    ///
+    /// # Errors
+    /// Propagates post-walk evaluation or publication failures.
+    fn finish(&mut self) -> Result<(), WalkError>;
 }

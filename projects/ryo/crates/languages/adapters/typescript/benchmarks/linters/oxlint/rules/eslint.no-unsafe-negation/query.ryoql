@@ -1,2 +1,2 @@
-match "binary-expression" { left: n: "unary-expression" { operator: op: token punctuator where op.text = "!" }, operator: token keyword };
+match b: "binary-expression" { left: n: "unary-expression" where n.op = "!" } where b.op in ["in", "instanceof"];
 emit n suppress comments("no-unsafe-negation") from "typescript/oxlint/eslint-directives";

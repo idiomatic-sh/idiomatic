@@ -231,4 +231,10 @@ pub trait Instruments: Clone + Send + Sync + 'static {
 
     /// Record one occurrence of the named outcome at a point.
     fn outcome(&self, point: PointName, outcome: OutcomeName);
+
+    /// Monotonic timestamp in nanoseconds for granular breakdown timing (returns `0` when unmeasured).
+    #[inline]
+    fn now_ns(&self) -> u64 {
+        0
+    }
 }

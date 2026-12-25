@@ -2,11 +2,11 @@
 use super::constants::{self as words, Terminal};
 use super::interface::PatternServicePort;
 use super::types::{
-    CaptureName, ElementClass, InstructionSelector, MatchRule, NodeProperty, OccurrenceTest,
-    PathQuery, PatternAxis, PatternDefinition, PatternEdge, PatternError, PatternHead,
-    PatternLibrary, PatternPath, Quantifier, StepDefinition, SuppressionCall, WitnessSelection,
-    WrapperStep, WrittenClause, WrittenComparison, WrittenExtent, WrittenOrBranches,
-    WrittenPattern, WrittenSuppression, WrittenValue,
+    CaptureName, ElementClass, InlineFactValue, InstructionSelector, MatchRule, NodeProperty,
+    OccurrenceTest, PathQuery, PatternAxis, PatternDefinition, PatternEdge, PatternError,
+    PatternHead, PatternLibrary, PatternPath, Quantifier, StepDefinition, SuppressionCall,
+    WitnessSelection, WrapperStep, WrittenClause, WrittenComparison, WrittenExtent,
+    WrittenOrBranches, WrittenPattern, WrittenSuppression, WrittenValue,
 };
 use crate::query_tokens::interface::QueryTokensServicePort;
 use crate::query_tokens::schema::QueryCursor;
@@ -24,6 +24,16 @@ pub(super) struct PatternService<T, I> {
     /// Parser measurements.
     instruments: I,
 }
+/// Whether inline `where` accepts arbitrary `SyntaxProperty` fact predicates (nested shapes only;
+/// root `where` lowers those into clause-level `conditions` so collection facts and span tests work).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InlineFactMode {
+    /// Inside a nested shape where clause-level `conditions` are unavailable.
+    Allowed,
+    /// At the root shape where clause-level `conditions` own general predicates.
+    ClauseOnly,
+}
+
 impl<T, I> PatternService<T, I>
 where
     I: Instruments,
@@ -115,7 +125,12 @@ where
     fn read_tree(&self, cursor: &mut QueryCursor<'_>) -> Result<WrittenPattern, ByteOffset> {
         let mut conditions = Vec::new();
         let mut or_groups = Vec::new();
-        let tree = self.read_shape(cursor, &mut conditions, &mut or_groups)?;
+        let tree = self.read_shape(
+            cursor,
+            &mut conditions,
+            &mut or_groups,
+            InlineFactMode::Allowed,
+        )?;
         if conditions.is_empty() && or_groups.is_empty() {
             Ok(tree)
         } else {
@@ -129,6 +144,7 @@ where
         cursor: &mut QueryCursor<'_>,
         conditions: &mut Vec<WrittenComparison>,
         or_groups: &mut Vec<WrittenOrBranches>,
+        inline_facts: InlineFactMode,
     ) -> Result<WrittenPattern, ByteOffset> {
         let saved = *cursor;
         let bind = if let Ok(name) = self.read_name(cursor)
@@ -196,7 +212,7 @@ where
                 if let Ok(name) = self.read_name(&mut local)
                     && CaptureName::Named(name) == tree.bind
                     && read_mark(&mut local, Punctuation('.')).is_ok()
-                    && let Ok(property) = self.read_property(&mut local)
+                    && let Ok(property) = self.read_property(&mut local, inline_facts)
                     && !<&str>::from(read_space(&mut local)).starts_with(['.', '+', '-', '('])
                 {
                     *cursor = local;
@@ -273,7 +289,11 @@ where
     }
 
     /// Restrictions evaluated on one captured element.
-    fn read_property(&self, cursor: &mut QueryCursor<'_>) -> Result<NodeProperty, ByteOffset> {
+    fn read_property(
+        &self,
+        cursor: &mut QueryCursor<'_>,
+        inline_facts: InlineFactMode,
+    ) -> Result<NodeProperty, ByteOffset> {
         let name = self.read_name(cursor)?;
         let mut probe = *cursor;
         let negated_in = self.consume_keyword(&mut probe, words::NOT).is_ok()
@@ -292,26 +312,125 @@ where
                 (n, false) if n == words::TEXT.0 || n == words::SOURCE.0 => {
                     Ok(NodeProperty::SourceIn(values))
                 }
+                _ if inline_facts == InlineFactMode::Allowed => Ok(NodeProperty::Fact {
+                    property: name,
+                    operator: if negated_in {
+                        [words::NOT.0, words::IN.0].join(words::SPACE).into()
+                    } else {
+                        words::IN.0.to_owned().into()
+                    },
+                    value: InlineFactValue::ByteSet(values),
+                }),
                 _ => Err(cursor.position),
             };
         }
-        read_mark(cursor, Punctuation('='))?;
+        let mut affix_probe = *cursor;
+        let neg_affix = self.consume_keyword(&mut affix_probe, words::NOT).is_ok();
+        if self
+            .consume_keyword(&mut affix_probe, words::STARTS_WITH)
+            .is_ok()
+        {
+            *cursor = affix_probe;
+            if name.as_ref() != words::TEXT.0 && name.as_ref() != words::SOURCE.0 {
+                return Err(cursor.position);
+            }
+            let value = self.read_name(cursor)?;
+            return Ok(if neg_affix {
+                NodeProperty::NotStartsWith(value)
+            } else {
+                NodeProperty::StartsWith(value)
+            });
+        }
+        let mut suffix_probe = *cursor;
+        let neg_suffix = self.consume_keyword(&mut suffix_probe, words::NOT).is_ok();
+        if self
+            .consume_keyword(&mut suffix_probe, words::ENDS_WITH)
+            .is_ok()
+        {
+            *cursor = suffix_probe;
+            if name.as_ref() != words::TEXT.0 && name.as_ref() != words::SOURCE.0 {
+                return Err(cursor.position);
+            }
+            let value = self.read_name(cursor)?;
+            return Ok(if neg_suffix {
+                NodeProperty::NotEndsWith(value)
+            } else {
+                NodeProperty::EndsWith(value)
+            });
+        }
+        let rest = <&str>::from(read_space(cursor));
+        let op = ["!=", "<=", ">=", "=", "<", ">"]
+            .into_iter()
+            .find(|tok| rest.starts_with(tok))
+            .ok_or(cursor.position)?;
+        cursor.position = (usize::from(cursor.position) + op.len()).into();
         if name.as_ref() == words::LINE_HEAD.0 {
+            if op != "=" {
+                return Err(cursor.position);
+            }
             self.consume_keyword(cursor, words::YES)?;
             return Ok(NodeProperty::LineHead);
         }
         if name.as_ref() == words::LINE.0 {
+            if op != "=" {
+                return Err(cursor.position);
+            }
             return Ok(NodeProperty::StartLine(self.read_number(cursor)?));
         }
+        let after = <&str>::from(read_space(cursor));
+        if after
+            .as_bytes()
+            .first()
+            .is_some_and(|&b| b.is_ascii_digit() || b == b'-')
+        {
+            if inline_facts != InlineFactMode::Allowed
+                || matches!(
+                    name.as_ref(),
+                    n if n == words::TEXT.0
+                        || n == words::SOURCE.0
+                        || n == words::OP.0
+                        || n == words::MATCHES.0
+                        || n == words::EXCLUDES.0
+                        || n == words::CAPTURE.0
+                )
+            {
+                return Err(cursor.position);
+            }
+            let number = self.read_number(cursor)?;
+            return Ok(NodeProperty::Fact {
+                property: name,
+                operator: op.to_owned().into(),
+                value: InlineFactValue::Number(number),
+            });
+        }
         let value = self.read_name(cursor)?;
-        match name.as_ref() {
-            n if n == words::MATCHES.0 => Ok(NodeProperty::Matches(value)),
-            n if n == words::EXCLUDES.0 => Ok(NodeProperty::Excludes(value)),
-            n if n == words::CAPTURE.0 => Ok(NodeProperty::Capture(value)),
-            n if n == words::SOURCE.0 => Ok(NodeProperty::Source(value)),
-            n if n == words::TEXT.0 => Ok(NodeProperty::Text(value)),
-            n if n == words::OP.0 => Ok(NodeProperty::Op(value)),
-            _ => Err(cursor.position),
+        match (name.as_ref(), op) {
+            (n, "=") if n == words::MATCHES.0 => Ok(NodeProperty::Matches(value)),
+            (n, "=") if n == words::EXCLUDES.0 => Ok(NodeProperty::Excludes(value)),
+            (n, "=") if n == words::CAPTURE.0 => Ok(NodeProperty::Capture(value)),
+            (n, "=") if n == words::SOURCE.0 => Ok(NodeProperty::Source(value)),
+            (n, "=") if n == words::TEXT.0 => Ok(NodeProperty::Text(value)),
+            (n, "!=") if n == words::TEXT.0 || n == words::SOURCE.0 => {
+                Ok(NodeProperty::SourceNotIn(vec![value]))
+            }
+            (n, "=") if n == words::OP.0 => Ok(NodeProperty::Op(value)),
+            (n, "!=") if n == words::OP.0 => Ok(NodeProperty::OpNotIn(vec![value])),
+            (n, _)
+                if inline_facts != InlineFactMode::Allowed
+                    || n == words::MATCHES.0
+                    || n == words::EXCLUDES.0
+                    || n == words::CAPTURE.0
+                    || n == words::SOURCE.0
+                    || n == words::TEXT.0
+                    || n == words::OP.0 =>
+            {
+                Err(cursor.position)
+            }
+            _ => Ok(NodeProperty::Fact {
+                property: name,
+                operator: op.to_owned().into(),
+                value: InlineFactValue::Bytes(value),
+            }),
         }
     }
 
@@ -535,6 +654,22 @@ where
                 right: WrittenValue::ByteSet(self.read_word_set(cursor)?),
             });
         }
+        for kw in [words::STARTS_WITH, words::ENDS_WITH] {
+            let mut kw_probe = *cursor;
+            let negated = self.consume_keyword(&mut kw_probe, words::NOT).is_ok();
+            if self.consume_keyword(&mut kw_probe, kw).is_ok() {
+                *cursor = kw_probe;
+                return Ok(WrittenComparison {
+                    left,
+                    operator: if negated {
+                        [words::NOT.0, kw.0].join(words::SPACE).into()
+                    } else {
+                        kw.0.to_owned().into()
+                    },
+                    right: self.read_value(cursor)?,
+                });
+            }
+        }
         let rest = <&str>::from(read_space(cursor));
         let operator = words::COMPARISONS
             .iter()
@@ -735,7 +870,12 @@ where
         self.consume_keyword(cursor, words::MATCH)?;
         let mut conditions = Vec::new();
         let mut or_groups = Vec::new();
-        let root = self.read_shape(cursor, &mut conditions, &mut or_groups)?;
+        let root = self.read_shape(
+            cursor,
+            &mut conditions,
+            &mut or_groups,
+            InlineFactMode::ClauseOnly,
+        )?;
         read_mark(cursor, Punctuation(';'))?;
         let exclude = self.consume_keyword(cursor, words::EXCLUDE).is_ok();
         if !exclude {
@@ -746,6 +886,7 @@ where
         let extent = match (exclude, projection) {
             (true, WrittenExtent::Single) => WrittenExtent::Exclude(CaptureName::Anonymous),
             (true, WrittenExtent::Keyed(key)) => WrittenExtent::Exclude(CaptureName::Named(key)),
+            (true, WrittenExtent::Span(end)) => WrittenExtent::ExcludeSpan(end),
             (true, _) => return Err(cursor.position.into()),
             (false, extent) => extent,
         };

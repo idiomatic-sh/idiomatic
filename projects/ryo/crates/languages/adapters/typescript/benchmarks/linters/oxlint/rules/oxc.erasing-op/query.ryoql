@@ -1,5 +1,5 @@
-match n: "binary-expression" { operator: op: token punctuator where op.matches = "^[*&]$", has z: literal { has num: token numeric where num.excludes = "n$" } } where z.numeric_value = 0;
+match n: "binary-expression" { has z: literal { has num: token numeric where num.excludes = "n$" } } where n.op in ["*", "&"] and z.numeric_value = 0;
 emit keyed(n,z) suppress comments("erasing-op") from "typescript/oxlint/eslint-directives";
 
-match n: "binary-expression" { operator: op: token punctuator where op.text = "/", left: z: literal { has num: token numeric where num.excludes = "n$" } } where z.numeric_value = 0;
+match n: "binary-expression" { left: z: literal { has num: token numeric where num.excludes = "n$" } } where n.op = "/" and z.numeric_value = 0;
 emit keyed(n,z) suppress comments("erasing-op") from "typescript/oxlint/eslint-directives";

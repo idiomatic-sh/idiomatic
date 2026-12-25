@@ -1,6 +1,6 @@
-//! Internal concepts of `direct_match`: compiler, stateless matcher, flow reachability, and candidate evaluator.
+//! Internal and edge-composable sub-concepts of `direct_match`.
 
-pub(crate) mod compiler;
-pub(crate) mod evaluator;
+pub mod compiler;
+pub mod evaluator;
 pub mod flow_reachability;
-pub(crate) mod matcher;
+pub mod matcher;

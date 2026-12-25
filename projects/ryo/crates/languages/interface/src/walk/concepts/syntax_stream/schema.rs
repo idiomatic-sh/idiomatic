@@ -2,6 +2,7 @@
 use crate::MeasurementCount;
 use crate::{ByteSpan, Integer, NameText, SuppressionKind};
 use crate::{Count, Flag};
+use compact_str::CompactString;
 
 /// Byte ranges of a grammar annotation and the production it governs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,8 +20,8 @@ pub enum SyntaxValue {
     Absent,
     /// Integer or truth value.
     Number(Integer),
-    /// Textual or structural key.
-    Text(String),
+    /// Textual or structural key (inline up to 24 UTF-8 bytes with zero heap allocation).
+    Text(CompactString),
     /// Parse outcome of a pattern.
     PatternStatus(PatternStatus),
     /// Resolution of a lexical name.

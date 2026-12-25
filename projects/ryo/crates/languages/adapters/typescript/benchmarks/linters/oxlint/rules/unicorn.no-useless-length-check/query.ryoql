@@ -1,28 +1,28 @@
 pattern size = "member-expression" { object: a: identifier, property: l: identifier | literal | "template-literal" };
-pattern empty = "binary-expression" { left: @size, operator: cmp: token punctuator where cmp.text = "===", right: z: literal where z.text = "0" };
-pattern positive = "binary-expression" { left: @size, operator: cmp: token punctuator where cmp.matches = "^(?:!==|>)$", right: z: literal where z.text = "0" };
+pattern empty = n: "binary-expression" { left: @size, right: z: literal where z.text = "0" } where n.op = "===";
+pattern positive = n: "binary-expression" { left: @size, right: z: literal where z.text = "0" } where n.op in ["!==", ">"];
 pattern every = "call-expression" { callee: "member-expression" { object: b: identifier, property: name: identifier where name.text = "every" } };
 pattern some = "call-expression" { callee: "member-expression" { object: b: identifier, property: name: identifier where name.text = "some" } };
-match owner: "logical-expression" { operator: op: token punctuator where op.text = "||", has n: @empty, has @every } where a.text = b.text and l.static_name = "length";
+match owner: "logical-expression" { has @empty, has @every } where owner.op = "||" and a.text = b.text and l.static_name = "length";
 emit keyed(n,owner) suppress comments("no-useless-length-check") from "typescript/oxlint/eslint-directives";
 
-match owner: "logical-expression" { operator: op: token punctuator where op.text = "||", left: "logical-expression" { operator: i: token punctuator where i.text = "||", right: n: @empty }, right: @every } where a.text = b.text and l.static_name = "length";
+match owner: "logical-expression" { left: i: "logical-expression" { right: @empty } where i.op = "||", right: @every } where owner.op = "||" and a.text = b.text and l.static_name = "length";
 emit keyed(n,owner) suppress comments("no-useless-length-check") from "typescript/oxlint/eslint-directives";
 
-match owner: "logical-expression" { operator: op: token punctuator where op.text = "||", left: n: @empty, right: "logical-expression" { operator: i: token punctuator where i.text = "||", left: @every } } where a.text = b.text and l.static_name = "length";
+match owner: "logical-expression" { left: @empty, right: i: "logical-expression" { left: @every } where i.op = "||" } where owner.op = "||" and a.text = b.text and l.static_name = "length";
 emit keyed(n,owner) suppress comments("no-useless-length-check") from "typescript/oxlint/eslint-directives";
 
-match owner: "logical-expression" { operator: op: token punctuator where op.text = "||", left: "logical-expression" { operator: i: token punctuator where i.text = "||", left: n: @empty, right: @every } } where a.text = b.text and l.static_name = "length";
+match owner: "logical-expression" { left: i: "logical-expression" { left: @empty, right: @every } where i.op = "||" } where owner.op = "||" and a.text = b.text and l.static_name = "length";
 emit keyed(n,owner) suppress comments("no-useless-length-check") from "typescript/oxlint/eslint-directives";
 
-match owner: "logical-expression" { operator: op: token punctuator where op.text = "&&", has n: @positive, has @some } where a.text = b.text and l.static_name = "length";
+match owner: "logical-expression" { has @positive, has @some } where owner.op = "&&" and a.text = b.text and l.static_name = "length";
 emit keyed(n,owner) suppress comments("no-useless-length-check") from "typescript/oxlint/eslint-directives";
 
-match owner: "logical-expression" { operator: op: token punctuator where op.text = "&&", left: "logical-expression" { operator: i: token punctuator where i.text = "&&", right: n: @positive }, right: @some } where a.text = b.text and l.static_name = "length";
+match owner: "logical-expression" { left: i: "logical-expression" { right: @positive } where i.op = "&&", right: @some } where owner.op = "&&" and a.text = b.text and l.static_name = "length";
 emit keyed(n,owner) suppress comments("no-useless-length-check") from "typescript/oxlint/eslint-directives";
 
-match owner: "logical-expression" { operator: op: token punctuator where op.text = "&&", left: n: @positive, right: "logical-expression" { operator: i: token punctuator where i.text = "&&", left: @some } } where a.text = b.text and l.static_name = "length";
+match owner: "logical-expression" { left: @positive, right: i: "logical-expression" { left: @some } where i.op = "&&" } where owner.op = "&&" and a.text = b.text and l.static_name = "length";
 emit keyed(n,owner) suppress comments("no-useless-length-check") from "typescript/oxlint/eslint-directives";
 
-match owner: "logical-expression" { operator: op: token punctuator where op.text = "&&", left: "logical-expression" { operator: i: token punctuator where i.text = "&&", left: n: @positive, right: @some } } where a.text = b.text and l.static_name = "length";
+match owner: "logical-expression" { left: i: "logical-expression" { left: @positive, right: @some } where i.op = "&&" } where owner.op = "&&" and a.text = b.text and l.static_name = "length";
 emit keyed(n,owner) suppress comments("no-useless-length-check") from "typescript/oxlint/eslint-directives";

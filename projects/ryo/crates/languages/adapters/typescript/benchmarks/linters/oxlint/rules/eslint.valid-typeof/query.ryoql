@@ -1,5 +1,5 @@
-match "binary-expression" { operator: op: token punctuator where op.matches = "^[!=]==?$", has "unary-expression" { operator: t: token keyword where t.text = "typeof" }, has n: literal | "template-literal" } where n.string_decoded excludes "^(undefined|object|boolean|number|string|function|symbol|bigint)$";
+match b: "binary-expression" { has u: "unary-expression" where u.op = "typeof", has n: literal | "template-literal" } where b.op in ["==", "===", "!=", "!=="] and n.string_decoded excludes "^(undefined|object|boolean|number|string|function|symbol|bigint)$";
 emit n suppress comments("valid-typeof") from "typescript/oxlint/eslint-directives";
 
-match "binary-expression" { operator: op: token punctuator where op.matches = "^[!=]==?$", has "unary-expression" { operator: t: token keyword where t.text = "typeof" }, has n: identifier where n.text = "undefined" };
+match b: "binary-expression" { has u: "unary-expression" where u.op = "typeof", has n: identifier where n.text = "undefined" } where b.op in ["==", "===", "!=", "!=="];
 emit n suppress comments("valid-typeof") from "typescript/oxlint/eslint-directives";

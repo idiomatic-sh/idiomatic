@@ -371,6 +371,7 @@ impl<'a> Workload<'a> {
 
 struct Cli {
     profile_stages: bool,
+    profile_ryoql: bool,
     profile_self_time: Option<PathBuf>,
     print_workload: bool,
     mode: String,
@@ -402,6 +403,7 @@ const DEFAULT_PY_TARGET: &str = "3.10";
 
 fn parse_cli(args: &[String]) -> Result<Cli, String> {
     let mut profile_stages = false;
+    let mut profile_ryoql = false;
     let mut profile_self_time = None;
     let mut print_workload = false;
     let mut mode = String::new();
@@ -440,6 +442,7 @@ fn parse_cli(args: &[String]) -> Result<Cli, String> {
         };
         match arg {
             "--profile-stages" => profile_stages = true,
+            "--profile-ryoql" => profile_ryoql = true,
             "--profile-self-time" => profile_self_time = Some(PathBuf::from(next(&mut i)?)),
             "--print-workload" => print_workload = true,
             "--mode" => mode = next(&mut i)?,
@@ -524,6 +527,7 @@ fn parse_cli(args: &[String]) -> Result<Cli, String> {
     }
     Ok(Cli {
         profile_stages,
+        profile_ryoql,
         profile_self_time,
         print_workload,
         mode,
@@ -2387,7 +2391,8 @@ fn run_cli_pass(
     let native = if matches!(
         cli.mode.as_str(),
         "rust" | "typescript" | "mixed-single" | "mixed-batch"
-    ) {
+    ) || (cli.mode == "python" && cli.subset == "structural")
+    {
         let request = requests.pop().ok_or("missing native request")?;
         if let Some(observer) = &kit.profiler {
             structural::run(cli, &request, observer.clone())?
@@ -3307,7 +3312,8 @@ mod structural {
     use super::*;
     use ryo_engine::direct_match::{
         self,
-        interface::{DirectCompileServicePort as _, DirectExecuteServicePort},
+        concepts::compiler::interface::CompilerServicePort as _,
+        interface::DirectMatchServicePort,
     };
     use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
     use ryo_language::walk::concepts::{
@@ -3405,7 +3411,6 @@ mod structural {
         )
     );
 
-    #[allow(dead_code)]
     fn register_python<K: Instruments>(
         kit: K,
         target: PythonTargetVersion,
@@ -3511,6 +3516,16 @@ mod structural {
                     .ok_or("missing --typescript-pack")?,
                 "typescript/oxlint",
             ),
+            "python" => run_pack(
+                cli,
+                request,
+                kit.clone(),
+                register_python(kit, python_target(&cli.py_target)?.0)?,
+                cli.python_pack
+                    .as_deref()
+                    .ok_or("missing --python-pack")?,
+                "python/ruff",
+            ),
             "rust" | "mixed-single" | "mixed-batch" => run_pack(
                 cli,
                 request,
@@ -3595,28 +3610,34 @@ mod structural {
             );
             owners.push(rule.to_string());
         }
-        let program = direct_match::factory::compiler(kit.clone())
+        let program = direct_match::concepts::compiler::factory::new(kit.clone())
             .compile(&vocab.grammar, &plans)
             .map_err(|err| format!("compile {err:?}"))?;
-        let profile_ryoql = std::env::var_os("RYO_PROFILE_RYOQL").is_some();
+        let profile_ryoql = cli.profile_ryoql;
         let execute = |next: &AtomicUsize|
          -> Result<
             (
                 Vec<(usize, Vec<CanonicalFinding>)>,
                 usize,
                 Option<ryo_engine::direct_match::schema::ExecutionProfile>,
+                Vec<(String, f64, usize, usize, usize)>,
             ),
             String,
         > {
             let worker = walk.try_worker().map_err(|e| format!("{e:?}"))?;
-            let mut executor = direct_match::factory::executor(
+            let mut executor = direct_match::factory::new(
                 &worker,
                 &worker,
-                direct_match::concepts::flow_reachability::factory::new(kit.clone()),
+                direct_match::concepts::matcher::factory::new(kit.clone()),
+                direct_match::concepts::evaluator::factory::new(
+                    kit.clone(),
+                    direct_match::concepts::flow_reachability::factory::new(kit.clone()),
+                ),
                 kit.clone(),
             );
             let mut run_prof = profile_ryoql
-                .then(|| ryo_engine::direct_match::schema::ExecutionProfile::for_program(&program));
+                .then(|| ryo_engine::direct_match::schema::ExecutionProfile::from(&program));
+            let mut file_stats: Vec<(String, f64, usize, usize, usize)> = Vec::new();
             let mut chunks = Vec::new();
             let mut refused = 0;
             const CHUNK: usize = 8;
@@ -3641,7 +3662,21 @@ mod structural {
                         &disk
                     };
                     let raw = if let Some(prof) = run_prof.as_mut() {
-                        executor.execute_profiled(&program, file.into(), bytes.into(), prof)
+                        let t0 = Instant::now();
+                        let n0 = prof.nodes_visited.0;
+                        let d0 = prof.anchor_dispatches.0;
+                        let h0 = prof.structural_hits.0;
+                        let res =
+                            executor.execute_profiled(&program, file.into(), bytes.into(), prof);
+                        let dt_ms = t0.elapsed().as_secs_f64() * 1_000.0;
+                        file_stats.push((
+                            file.to_owned(),
+                            dt_ms,
+                            prof.nodes_visited.0 - n0,
+                            prof.anchor_dispatches.0 - d0,
+                            prof.structural_hits.0 - h0,
+                        ));
+                        res
                     } else {
                         executor.execute(&program, file.into(), bytes.into())
                     };
@@ -3655,10 +3690,10 @@ mod structural {
                     };
                     for hit in hits {
                         chunk_findings.push(CanonicalFinding {
-                            rule: owners[hit.rule].clone(),
+                            rule: owners[hit.rule.0].clone(),
                             file: file.to_owned(),
-                            start: hit.start,
-                            end: hit.end,
+                            start: hit.start.0,
+                            end: hit.end.0,
                         });
                     }
                 }
@@ -3666,16 +3701,18 @@ mod structural {
                     chunks.push((lo, chunk_findings));
                 }
             }
-            Ok((chunks, refused, run_prof))
+            Ok((chunks, refused, run_prof, file_stats))
         };
         let next = AtomicUsize::new(0);
         let mut total_prof = profile_ryoql
-            .then(|| ryo_engine::direct_match::schema::ExecutionProfile::for_program(&program));
+            .then(|| ryo_engine::direct_match::schema::ExecutionProfile::from(&program));
+        let mut all_file_stats: Vec<(String, f64, usize, usize, usize)> = Vec::new();
         let (findings, refused) = if workers == 1 {
-            let (chunks, refused, prof) = execute(&next)?;
+            let (chunks, refused, prof, stats) = execute(&next)?;
             if let (Some(total), Some(part)) = (total_prof.as_mut(), prof.as_ref()) {
-                total.merge(part);
+                *total += part;
             }
+            all_file_stats = stats;
             let mut rows = Vec::new();
             for (_lo, hits) in chunks {
                 rows.extend(hits);
@@ -3693,12 +3730,13 @@ mod structural {
                 let mut all_chunks = Vec::new();
                 let mut refused = 0;
                 for job in jobs {
-                    let (chunks, count, prof) = job.join().map_err(|_| "worker panic")??;
+                    let (chunks, count, prof, stats) = job.join().map_err(|_| "worker panic")??;
                     all_chunks.extend(chunks);
                     refused += count;
                     if let (Some(total), Some(part)) = (total_prof.as_mut(), prof.as_ref()) {
-                        total.merge(part);
+                        *total += part;
                     }
+                    all_file_stats.extend(stats);
                 }
                 all_chunks.sort_by_key(|(lo, _)| *lo);
                 let mut rows = Vec::new();
@@ -3709,9 +3747,9 @@ mod structural {
             })?
         };
         if let Some(total_prof) = total_prof.as_ref() {
-            let sp = program.profile();
+            let sp = &program.profile;
             eprintln!(
-                "[RYOQL EXPLAIN] rules={} clauses={} screened={} unscreened={} token_roots={} keyed_sibs={} unkeyed_sibs={} descendants={} ancestors={} cfg={} max_anchor_fanout={}",
+                "[RYOQL EXPLAIN] rules={} clauses={} screened={} unscreened={} token_roots={} keyed_sibs={} unkeyed_sibs={} descendants={} ancestors={} cfg={} max_anchor_fanout={} pushed_facts={} unpushed_facts={}",
                 sp.rules.0,
                 sp.clauses.0,
                 sp.screened_clauses.0,
@@ -3722,10 +3760,24 @@ mod structural {
                 sp.descendant_edges.0,
                 sp.ancestor_edges.0,
                 sp.cfg_needing_clauses.0,
-                sp.max_anchor_fanout.0
+                sp.max_anchor_fanout.0,
+                sp.pushed_fact_predicates.0,
+                sp.unpushed_fact_predicates.0
             );
-            let names = |idxs: &[usize]| -> Vec<&str> {
-                idxs.iter().map(|&i| owners[i].as_str()).collect()
+            let fanout_summary: Vec<String> = sp
+                .high_fanout_kinds
+                .iter()
+                .map(|f| {
+                    let name = vocab
+                        .kinds
+                        .get(usize::from(u16::from(f.kind)))
+                        .map_or("?", |k| k.as_ref());
+                    format!("{name}:{}", f.clauses.0)
+                })
+                .collect();
+            eprintln!("[RYOQL EXPLAIN] high_fanout_kinds: {:?}", fanout_summary);
+            let names = |idxs: &[ryo_engine::direct_match::schema::RuleOrdinal]| -> Vec<&str> {
+                idxs.iter().map(|i| owners[i.0].as_str()).collect()
             };
             eprintln!(
                 "[RYOQL EXPLAIN] unscreened_rules({}): {:?}",
@@ -3774,7 +3826,7 @@ mod structural {
                 .collect();
             ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
             eprintln!("[RYOQL TOP RULES BY DISPATCHES]");
-            for (i, d, h, e) in ranked.into_iter().take(20) {
+            for (i, d, h, e) in ranked.into_iter().take(15) {
                 let rp = sp.rule_profiles[i];
                 eprintln!(
                     "  {:52} dispatches={:8} hits={:7} emitted={:5} clauses={:2} unkeyed_sib={} desc={} anc={} sem={} cfg={}",
@@ -3788,6 +3840,107 @@ mod structural {
                     rp.ancestor_edges.0,
                     rp.semantic_conditions.0,
                     rp.flow_conditions.0
+                );
+            }
+            let w = total_prof.walk;
+            let dfs_ns = w.total_walk_ns.saturating_sub(w.visitor_ns);
+            eprintln!(
+                "[RYOQL WALK DECOMPOSITION] total={:.1}ms  dfs={:.1}ms  preload={:.1}ms  hot_gate={:.1}ms  match_root={:.1}ms  token_roots={:.1}ms",
+                w.total_walk_ns as f64 / 1e6,
+                dfs_ns as f64 / 1e6,
+                w.preload_ns as f64 / 1e6,
+                w.hot_gate_ns as f64 / 1e6,
+                w.match_root_ns as f64 / 1e6,
+                w.token_root_ns as f64 / 1e6,
+            );
+            eprintln!(
+                "[RYOQL MATCHER DECOMPOSITION] local={:.1}ms  child={:.1}ms  desc={:.1}ms  anc={:.1}ms  sib={:.1}ms  keyed_sib={:.1}ms",
+                w.matcher.local_ns as f64 / 1e6,
+                w.matcher.child_ns as f64 / 1e6,
+                w.matcher.desc_ns as f64 / 1e6,
+                w.matcher.anc_ns as f64 / 1e6,
+                w.matcher.sib_ns as f64 / 1e6,
+                w.matcher.keyed_sib_ns as f64 / 1e6,
+            );
+            let mut rule_time_ranked: Vec<(usize, u64, usize, usize)> = (0..owners.len())
+                .map(|i| {
+                    (
+                        i,
+                        total_prof.per_rule_ns.get(i).copied().unwrap_or(0),
+                        total_prof.per_rule_dispatches.get(i).map_or(0, |c| c.0),
+                        total_prof.per_rule_hits.get(i).map_or(0, |c| c.0),
+                    )
+                })
+                .filter(|(_, ns, _, _)| *ns > 0)
+                .collect();
+            rule_time_ranked.sort_by(|a, b| b.1.cmp(&a.1));
+            eprintln!("[RYOQL TOP RULES BY TIME]");
+            for (i, ns, d, h) in rule_time_ranked.into_iter().take(15) {
+                eprintln!(
+                    "  {:52} time={:7.1}ms  dispatches={:8} hits={:7}",
+                    owners[i],
+                    ns as f64 / 1e6,
+                    d,
+                    h
+                );
+            }
+            let mut clause_time_ranked: Vec<(usize, u64, usize, usize)> = (0..sp.clause_owners.len())
+                .map(|ci| {
+                    (
+                        ci,
+                        total_prof.per_clause_ns.get(ci).copied().unwrap_or(0),
+                        total_prof.per_clause_dispatches.get(ci).map_or(0, |c| c.0),
+                        total_prof.per_clause_hits.get(ci).map_or(0, |c| c.0),
+                    )
+                })
+                .filter(|(_, ns, _, _)| *ns > 0)
+                .collect();
+            clause_time_ranked.sort_by(|a, b| b.1.cmp(&a.1));
+            eprintln!("[RYOQL TOP CLAUSES BY TIME]");
+            for (ci, ns, d, h) in clause_time_ranked.into_iter().take(15) {
+                let co = sp.clause_owners[ci];
+                eprintln!(
+                    "  {:46} clause#{:<2} time={:7.1}ms  dispatches={:8} hits={:7}",
+                    owners[co.rule.0],
+                    co.clause_in_rule.0,
+                    ns as f64 / 1e6,
+                    d,
+                    h
+                );
+            }
+            let mut clause_ranked: Vec<(usize, usize, usize)> = (0..sp.clause_owners.len())
+                .map(|ci| {
+                    (
+                        ci,
+                        total_prof.per_clause_hits.get(ci).map_or(0, |c| c.0),
+                        total_prof.per_clause_dispatches.get(ci).map_or(0, |c| c.0),
+                    )
+                })
+                .filter(|(_, h, d)| *h > 0 || *d > 0)
+                .collect();
+            clause_ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
+            eprintln!("[RYOQL TOP CLAUSES BY HITS]");
+            for (ci, h, d) in clause_ranked.into_iter().take(15) {
+                let co = sp.clause_owners[ci];
+                eprintln!(
+                    "  {:46} clause#{:<2} hits={:8} dispatches={:8}",
+                    owners[co.rule.0], co.clause_in_rule.0, h, d
+                );
+            }
+            all_file_stats.sort_by(|a, b| b.1.total_cmp(&a.1));
+            eprintln!("[RYOQL TOP FILES BY WALL_MS]");
+            for (path, ms, nodes, d, h) in all_file_stats.iter().take(10) {
+                eprintln!(
+                    "  {:8.2}ms  nodes={:7} dispatches={:8} hits={:7}  {}",
+                    ms, nodes, d, h, path
+                );
+            }
+            all_file_stats.sort_by(|a, b| b.4.cmp(&a.4).then_with(|| b.1.total_cmp(&a.1)));
+            eprintln!("[RYOQL TOP FILES BY HITS]");
+            for (path, ms, nodes, d, h) in all_file_stats.iter().take(10) {
+                eprintln!(
+                    "  hits={:8} {:8.2}ms  nodes={:7} dispatches={:8}  {}",
+                    h, ms, nodes, d, path
                 );
             }
         }
@@ -3976,11 +4129,15 @@ mod structural {
                 ),
                 kit.clone(),
             );
-            let compiler = direct_match::factory::compiler(kit.clone());
-            let mut executor = direct_match::factory::executor(
+            let compiler = direct_match::concepts::compiler::factory::new(kit.clone());
+            let mut executor = direct_match::factory::new(
                 &worker,
                 &worker,
-                direct_match::concepts::flow_reachability::factory::new(kit.clone()),
+                direct_match::concepts::matcher::factory::new(kit.clone()),
+                direct_match::concepts::evaluator::factory::new(
+                    kit.clone(),
+                    direct_match::concepts::flow_reachability::factory::new(kit.clone()),
+                ),
                 kit.clone(),
             );
             let mut run = |rule: &str, path: &str, source: &str| {
@@ -3992,7 +4149,7 @@ mod structural {
                     .execute(&pack, path.into(), source.as_bytes().into())
                     .map(|hits| {
                         hits.into_iter()
-                            .map(|hit| source[hit.start as usize..hit.end as usize].to_owned())
+                            .map(|hit| source[hit.start.0 as usize..hit.end.0 as usize].to_owned())
                             .collect::<Vec<_>>()
                     })
             };
@@ -4253,15 +4410,19 @@ mod structural {
             r#"match n: token "ident" where n.text = "add"; emit n;"#,
             r#"match n: "bin-expr" where n.op = "plus"; emit n suppress attributes(omit);"#,
         ].map(|source|planner.lower(source.into(),&vocab,grammar.node_kinds).expect(source));
-            let pack = direct_match::factory::compiler(kit)
+            let pack = direct_match::concepts::compiler::factory::new(kit)
                 .compile(&vocab.grammar, &plans)
                 .expect("valid pack");
             let calls = Cell::new(0);
             let filter = Filter(&calls);
-            let mut executor = direct_match::factory::executor(
+            let mut executor = direct_match::factory::new(
                 &worker,
                 &filter,
-                direct_match::concepts::flow_reachability::factory::new(kit),
+                direct_match::concepts::matcher::factory::new(kit),
+                direct_match::concepts::evaluator::factory::new(
+                    kit,
+                    direct_match::concepts::flow_reachability::factory::new(kit),
+                ),
                 kit,
             );
             assert!(
@@ -4277,7 +4438,7 @@ mod structural {
                 .expect("valid source");
             let spans: Vec<_> = output
                 .iter()
-                .map(|hit| (hit.rule, &text[hit.start as usize..hit.end as usize]))
+                .map(|hit| (hit.rule.0, &text[hit.start.0 as usize..hit.end.0 as usize]))
                 .collect();
             assert_eq!(spans, [(0, text), (1, "a+b"), (2, "add")]);
             assert_eq!(calls.get(), 1);
@@ -4293,10 +4454,14 @@ mod structural {
             ));
             assert_eq!(calls.get(), 1);
 
-            let mut native = direct_match::factory::executor(
+            let mut native = direct_match::factory::new(
                 &worker,
                 &worker,
-                direct_match::concepts::flow_reachability::factory::new(kit),
+                direct_match::concepts::matcher::factory::new(kit),
+                direct_match::concepts::evaluator::factory::new(
+                    kit,
+                    direct_match::concepts::flow_reachability::factory::new(kit),
+                ),
                 kit,
             );
             let lower = |source: &str| {
@@ -4304,7 +4469,7 @@ mod structural {
                     .lower(source.into(), &vocab, grammar.node_kinds)
                     .expect(source)
             };
-            let compiler = direct_match::factory::compiler(kit);
+            let compiler = direct_match::concepts::compiler::factory::new(kit);
             for rule in [
                 r#"match x: "fn" {next "fn"}; emit x;"#,
                 r#"match x: "fn" {prev "fn"}; emit x;"#,
@@ -4324,12 +4489,12 @@ mod structural {
                 let packed = native
                     .execute(&mixed, "src/lib.rs".into(), source.into())
                     .unwrap();
-                assert!(packed.iter().any(|hit| hit.rule == 1));
+                assert!(packed.iter().any(|hit| hit.rule.0 == 1));
                 assert_eq!(
                     single,
                     packed
                         .into_iter()
-                        .filter(|hit| hit.rule == 0)
+                        .filter(|hit| hit.rule.0 == 0)
                         .collect::<Vec<_>>()
                 );
             }
@@ -4350,11 +4515,11 @@ mod structural {
                 .unwrap();
             assert_eq!(
                 hits.iter()
-                    .map(|hit| &source[hit.start as usize..hit.end as usize])
+                    .map(|hit| &source[hit.start.0 as usize..hit.end.0 as usize])
                     .collect::<Vec<_>>(),
                 ["0xf_u8", r#"r"hello""#, "#![allow(tool::sample)]", "x=(x)"]
             );
-            assert_eq!(hits[0].start as usize, source.rfind("0xf_u8").unwrap());
+            assert_eq!(hits[0].start.0 as usize, source.rfind("0xf_u8").unwrap());
         }
 
         #[derive(Deserialize)]
@@ -4404,7 +4569,7 @@ mod structural {
             kit: ExclusiveProfiler,
             language: &str,
             linter: &str,
-        ) -> TestPack<impl DirectExecuteServicePort + 'a> {
+        ) -> TestPack<impl DirectMatchServicePort + 'a> {
             let pack = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../../projects/ryo/crates/languages/adapters")
                 .join(language)
@@ -4445,13 +4610,17 @@ mod structural {
                     Err(error) => failures.push(format!("{name}: {error:?}")),
                 }
             }
-            let program = direct_match::factory::compiler(kit.clone())
+            let program = direct_match::concepts::compiler::factory::new(kit.clone())
                 .compile(&vocab.grammar, &plans)
                 .expect("valid pack");
-            let executor = direct_match::factory::executor(
+            let executor = direct_match::factory::new(
                 worker,
                 worker,
-                direct_match::concepts::flow_reachability::factory::new(kit.clone()),
+                direct_match::concepts::matcher::factory::new(kit.clone()),
+                direct_match::concepts::evaluator::factory::new(
+                    kit.clone(),
+                    direct_match::concepts::flow_reachability::factory::new(kit.clone()),
+                ),
                 kit.clone(),
             );
             TestPack {
@@ -4543,6 +4712,26 @@ mod structural {
                 (
                     "eslint.no-dupe-keys",
                     "const o = { get a() {}, get a() {}, get a() {} };",
+                    2,
+                ),
+                (
+                    "eslint.no-dupe-keys",
+                    "const o = { a: 1, b: 2, a: 3 };",
+                    1,
+                ),
+                (
+                    "eslint.no-dupe-keys",
+                    "const o = { get a() {}, b: 1, get a() {}, c: 2, set a(v) {} };",
+                    1,
+                ),
+                (
+                    "eslint.no-dupe-keys",
+                    "const o = { get a() {}, b: 1, set a(v) {}, c: 2, get a() {} };",
+                    0,
+                ),
+                (
+                    "eslint.no-dupe-keys",
+                    "const o = { get a() {}, b: 1, a: 1, c: 2, set a(v) {} };",
                     2,
                 ),
                 (
@@ -4776,7 +4965,7 @@ mod structural {
                     .execute(&program, file.into(), source.as_bytes().into())
                     .unwrap_or_else(|error| panic!("{rule} {source}: {error:?}"));
                 assert_eq!(
-                    hits.iter().filter(|hit| owners[hit.rule] == rule).count(),
+                    hits.iter().filter(|hit| owners[hit.rule.0] == rule).count(),
                     expected,
                     "{rule} {source}"
                 );
@@ -4853,12 +5042,12 @@ mod structural {
                         match result {
                             Ok(hits) => {
                                 for hit in hits {
-                                    if owners[hit.rule] == *name {
+                                    if owners[hit.rule.0] == *name {
                                         actual.push(Expected {
                                             rule: String::new(),
                                             file: file.clone(),
-                                            start: hit.start,
-                                            end: hit.end,
+                                            start: hit.start.0,
+                                            end: hit.end.0,
                                         });
                                     }
                                 }
@@ -5058,8 +5247,8 @@ mod structural {
                         .unwrap();
                     let actual = hits
                         .iter()
-                        .filter(|hit| owners[hit.rule] == rule)
-                        .map(|hit| &text[hit.start as usize..hit.end as usize])
+                        .filter(|hit| owners[hit.rule.0] == rule)
+                        .map(|hit| &text[hit.start.0 as usize..hit.end.0 as usize])
                         .collect::<Vec<_>>();
                     assert_eq!(actual, expected, "{rule} {text}");
                 }

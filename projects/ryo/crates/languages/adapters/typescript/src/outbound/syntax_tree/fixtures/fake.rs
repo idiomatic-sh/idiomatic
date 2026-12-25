@@ -64,6 +64,12 @@ impl SyntaxTreeServicePort for FakeTree {
         }
     }
 
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+        if node == 0_u8 && self.node(1_u8).field == field {
+            out.push(1_u8);
+        }
+    }
+
     fn tokens(
         &self,
         _node: Self::Node,

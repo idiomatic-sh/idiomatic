@@ -1,5 +1,6 @@
 //! Zero-copy `SyntaxTreeServicePort` implementation over `ruff_python_parser::Parsed<Mod>`.
 
+use super::passes::bindings::PyBindings;
 use super::schemas;
 use super::types::{ParentNode, PyNode, RuffTreeStorage, StringContext};
 use crate::domain::labels::types::Field;
@@ -136,6 +137,8 @@ pub(super) struct RuffSyntaxTree<'ast, I, F, G> {
     comments: OnceCell<Box<[RawComment]>>,
     /// Lazily resolved scope-aware qualified names keyed by `(start, end)` byte span.
     qualified: OnceCell<HashMap<(u32, u32), Box<str>>>,
+    /// Lazily built Python LEGB scope and binding table.
+    bindings: OnceCell<PyBindings>,
 }
 
 impl<'ast, I, F, G> RuffSyntaxTree<'ast, I, F, G> {
@@ -186,12 +189,16 @@ where
         }
     }
 
-    fn operator(&self, _node: Self::Node) -> NodeOperator {
-        NodeOperator::Absent
+    fn operator(&self, node: Self::Node) -> NodeOperator {
+        schemas::node_operator(node.ast, self.parsed.tokens())
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
         schemas::push_children(self.fields, self.nodes, node, out);
+    }
+
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+        schemas::push_field_children(self.fields, self.nodes, node, field, out);
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
@@ -240,8 +247,26 @@ where
                 return Ok(table
                     .get(&(u32::from(span.start), u32::from(span.end)))
                     .map_or(SyntaxValue::Absent, |name| {
-                        SyntaxValue::Text(name.as_ref().to_owned())
+                        SyntaxValue::Text(name.as_ref().into())
                     }));
+            }
+            if matches!(
+                property,
+                SyntaxProperty::BindingId
+                    | SyntaxProperty::BindingKind
+                    | SyntaxProperty::BindingState
+                    | SyntaxProperty::BindingAccess
+                    | SyntaxProperty::BindingReads
+                    | SyntaxProperty::BindingValueReads
+                    | SyntaxProperty::BindingDepth
+                    | SyntaxProperty::BindingWrites
+                    | SyntaxProperty::BindingDeclaration
+                    | SyntaxProperty::ScopeId
+            ) {
+                let table = self
+                    .bindings
+                    .get_or_init(|| PyBindings::build(self.parsed.syntax()));
+                return Ok(table.query(node.ast, self.node_span(node), property));
             }
             schemas::node_fact(node.ast, self.source, property)
         })
@@ -326,10 +351,7 @@ where
         let parsed = kit.measure(TreePoint::Parse.into(), || {
             ruff_python_parser::parse_unchecked(&text, options)
         });
-        let accepted = if utf8_valid
-            && parsed.errors().is_empty()
-            && parsed.unsupported_syntax_errors().is_empty()
-        {
+        let accepted = if utf8_valid && parsed.errors().is_empty() {
             SyntaxAcceptance::Accepted
         } else {
             SyntaxAcceptance::Rejected
@@ -345,6 +367,7 @@ where
             token_kinds: OnceCell::new(),
             comments: OnceCell::new(),
             qualified: OnceCell::new(),
+            bindings: OnceCell::new(),
         };
         C::Walk::from((&mut *self.consumer, &tree)).run()?;
         Ok(accepted)

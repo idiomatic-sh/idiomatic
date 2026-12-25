@@ -1,11 +1,11 @@
-match "object-pattern" { properties: n: property { key: a: identifier, value: b: identifier } } where a.text = b.text and a.start != b.start;
+match "object-pattern" { properties: n: property { has col: token punctuator where col.text = ":", key: a: identifier, value: b: identifier } } where a.text = b.text and a.start != b.start;
 emit n suppress comments("no-useless-rename") from "typescript/oxlint/eslint-directives";
 
-match "import-specifier" { imported: a: identifier, local: n: identifier } where a.text = n.text and a.start != n.start;
+match "import-specifier" { has kw: token "identifier-token" where kw.text = "as", imported: a: identifier, local: n: identifier } where a.text = n.text and a.start != n.start;
 emit n suppress comments("no-useless-rename") from "typescript/oxlint/eslint-directives";
 
-match "export-specifier" { local: n: identifier, exported: a: identifier } where a.text = n.text and a.start != n.start;
+match "export-specifier" { has kw: token "identifier-token" where kw.text = "as", local: n: identifier, exported: a: identifier } where a.text = n.text and a.start != n.start;
 emit n suppress comments("no-useless-rename") from "typescript/oxlint/eslint-directives";
 
-match "object-pattern" { properties: n: property { key: a: identifier, value: "assignment-pattern" { left: b: identifier } } } where a.text = b.text and a.start != b.start;
+match "object-pattern" { properties: n: property { has col: token punctuator where col.text = ":", key: a: identifier, value: "assignment-pattern" { left: b: identifier } } } where a.text = b.text and a.start != b.start;
 emit n suppress comments("no-useless-rename") from "typescript/oxlint/eslint-directives";

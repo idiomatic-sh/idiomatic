@@ -47,6 +47,12 @@ pub(super) const EXCLUDES: &str = "excludes";
 pub(super) const IN: &str = "in";
 /// The `not` terminal.
 pub(super) const NOT: &str = "not";
+/// The `starts_with` terminal.
+pub(super) const STARTS_WITH: &str = "starts_with";
+/// The `ends_with` terminal.
+pub(super) const ENDS_WITH: &str = "ends_with";
+/// The `len` scalar string-length function.
+pub(super) const LEN: &str = "len";
 /// The `attributes` terminal.
 pub(super) const ATTRIBUTES: &str = "attributes";
 /// The `expression_key` terminal.

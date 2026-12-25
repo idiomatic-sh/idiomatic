@@ -1,9 +1,8 @@
 //! Direct O(k) `ESTree` child enumeration for TypeScript type and declaration nodes.
 
-use super::super::types::OxcNode;
 use super::children::{
-    push_body_stmts, push_expr, push_native, push_opt_expr, push_opt_native, push_params,
-    push_prop_key, push_synth,
+    ChildOut, ChildSink, push_body_stmts, push_expr, push_native, push_opt_expr, push_opt_native,
+    push_params, push_prop_key, push_synth,
 };
 use crate::domain::fields::types::Field;
 use oxc_ast::ast::{
@@ -19,8 +18,8 @@ use ryo_language::Offset;
 
 /// Push an optional TypeScript type child if present.
 #[inline]
-fn push_opt_ts_type<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_opt_ts_type<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     ty: Option<&'ast TSType<'ast>>,
     field: Field,
     len: Offset,
@@ -31,8 +30,8 @@ fn push_opt_ts_type<'ast>(
 }
 
 /// Push a `TSType` child (unwrapping transparent parenthesized / `JSDoc` wrappers).
-pub(super) fn push_ts_type<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+pub(super) fn push_ts_type<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     ty: &'ast TSType<'ast>,
     field: Field,
     len: Offset,
@@ -124,8 +123,8 @@ fn ts_type_kind<'ast>(ty: &'ast TSType<'ast>) -> AstKind<'ast> {
 }
 
 /// Push a `TSTypeName` child.
-pub(super) fn push_ts_name<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+pub(super) fn push_ts_name<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     name: &'ast TSTypeName<'ast>,
     field: Field,
     len: Offset,
@@ -139,8 +138,8 @@ pub(super) fn push_ts_name<'ast>(
 }
 
 /// Push a `TSSignature` child.
-pub(super) fn push_ts_sig<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+pub(super) fn push_ts_sig<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     sig: &'ast TSSignature<'ast>,
     field: Field,
     len: Offset,
@@ -158,8 +157,8 @@ pub(super) fn push_ts_sig<'ast>(
 }
 
 /// Push a `TSTupleElement` child.
-fn push_tuple_el<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_tuple_el<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     elem: &'ast TSTupleElement<'ast>,
     field: Field,
     len: Offset,
@@ -176,8 +175,8 @@ fn push_tuple_el<'ast>(
 }
 
 /// Push a `TSImportTypeQualifier` child.
-fn push_import_qual<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_import_qual<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     qual: &'ast TSImportTypeQualifier<'ast>,
     field: Field,
     len: Offset,
@@ -193,8 +192,8 @@ fn push_import_qual<'ast>(
 }
 
 /// Push children of a `TSLiteralType`.
-fn push_ts_literal<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_ts_literal<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     lit: &'ast TSLiteralType<'ast>,
     len: Offset,
 ) {
@@ -210,8 +209,8 @@ fn push_ts_literal<'ast>(
 }
 
 /// Push children of a `TSModuleDeclaration`.
-fn push_ts_module<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_ts_module<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     decl: &'ast TSModuleDeclaration<'ast>,
     len: Offset,
 ) {
@@ -236,8 +235,8 @@ fn push_ts_module<'ast>(
 }
 
 /// Push children of a `TSImportEqualsDeclaration`.
-fn push_ts_import_equals<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_ts_import_equals<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     decl: &'ast TSImportEqualsDeclaration<'ast>,
     len: Offset,
 ) {
@@ -251,8 +250,8 @@ fn push_ts_import_equals<'ast>(
 }
 
 /// Push children of a `TSEnumMember`.
-fn push_ts_enum_member<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_ts_enum_member<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     member: &'ast TSEnumMember<'ast>,
     len: Offset,
 ) {
@@ -268,8 +267,8 @@ fn push_ts_enum_member<'ast>(
 }
 
 /// Push children of a `TSTypeQuery`.
-fn push_ts_type_query<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_ts_type_query<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     query: &'ast TSTypeQuery<'ast>,
     len: Offset,
 ) {
@@ -292,8 +291,8 @@ fn push_ts_type_query<'ast>(
 }
 
 /// Push children of a `TSTemplateLiteralType`.
-fn push_ts_template_type<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_ts_template_type<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     tpl: &'ast TSTemplateLiteralType<'ast>,
     len: Offset,
 ) {
@@ -305,8 +304,8 @@ fn push_ts_template_type<'ast>(
 }
 
 /// Push children of a `TSInterfaceDeclaration`.
-fn push_ts_interface<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_ts_interface<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     decl: &'ast TSInterfaceDeclaration<'ast>,
     len: Offset,
 ) {
@@ -326,8 +325,8 @@ fn push_ts_interface<'ast>(
 }
 
 /// Push children of a `TSImportType`.
-fn push_ts_import_type<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_ts_import_type<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     imp: &'ast TSImportType<'ast>,
     len: Offset,
 ) {
@@ -352,8 +351,8 @@ fn push_ts_import_type<'ast>(
 }
 
 /// Push children of a `TSTypePredicate`.
-fn push_ts_predicate<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_ts_predicate<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     pred: &'ast TSTypePredicate<'ast>,
     len: Offset,
 ) {
@@ -373,8 +372,8 @@ fn push_ts_predicate<'ast>(
 }
 
 /// Push children of a `TSIndexSignature`.
-pub(super) fn push_ts_index_sig<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+pub(super) fn push_ts_index_sig<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     sig: &'ast TSIndexSignature<'ast>,
     len: Offset,
 ) {
@@ -395,8 +394,8 @@ pub(super) fn push_ts_index_sig<'ast>(
 }
 
 /// Push a slice of `TSType`s in one field.
-fn push_ts_types<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_ts_types<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     types: &'ast [TSType<'ast>],
     field: Field,
     len: Offset,
@@ -407,8 +406,8 @@ fn push_ts_types<'ast>(
 }
 
 /// Push a slice of `TSSignature`s in one field.
-fn push_ts_sigs<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_ts_sigs<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     sigs: &'ast [TSSignature<'ast>],
     field: Field,
     len: Offset,
@@ -419,8 +418,8 @@ fn push_ts_sigs<'ast>(
 }
 
 /// Push children of a `TSEnumBody`.
-fn push_ts_enum_body<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_ts_enum_body<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     body: &'ast TSEnumBody<'ast>,
     len: Offset,
 ) {
@@ -430,15 +429,15 @@ fn push_ts_enum_body<'ast>(
 }
 
 /// Push children of a `TSTupleType`.
-fn push_ts_tuple<'ast>(out: &mut Vec<OxcNode<'ast>>, tuple: &'ast TSTupleType<'ast>, len: Offset) {
+fn push_ts_tuple<'ast, S: ChildSink<'ast>, const FILTERED: bool>(out: &mut ChildOut<'_, 'ast, S, FILTERED>, tuple: &'ast TSTupleType<'ast>, len: Offset) {
     for elem in &tuple.element_types {
         push_tuple_el(out, elem, Field::ElementTypes, len);
     }
 }
 
 /// Push children of a `TSTypeParameterDeclaration`.
-fn push_ts_type_params<'ast>(
-    out: &mut Vec<OxcNode<'ast>>,
+fn push_ts_type_params<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
     decl: &'ast TSTypeParameterDeclaration<'ast>,
     len: Offset,
 ) {
@@ -882,10 +881,10 @@ macro_rules! push_ts_ast_children {
 }
 
 /// Push children of any TypeScript AST node.
-pub(super) fn push_ts_decl_children<'ast>(
+pub(super) fn push_ts_decl_children<'ast, S: ChildSink<'ast>, const FILTERED: bool>(
     kind: AstKind<'ast>,
     len: Offset,
-    out: &mut Vec<OxcNode<'ast>>,
+    out: &mut ChildOut<'_, 'ast, S, FILTERED>,
 ) {
     push_ts_ast_children!(kind, len, out);
 }

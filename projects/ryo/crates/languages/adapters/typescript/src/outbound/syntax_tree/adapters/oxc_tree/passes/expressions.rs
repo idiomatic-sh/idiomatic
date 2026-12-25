@@ -21,7 +21,7 @@ use oxc_syntax::number::{BigintBase, NumberBase};
 use oxc_syntax::scope::ScopeFlags;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
 use ryo_language::author::concepts::decoded::types::FloatBits;
-use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::{Flag, NameText, SyntaxProperty};
 use std::collections::HashMap;
 
@@ -109,22 +109,22 @@ impl<'ast> Visit<'ast> for ExprShapeState<'_> {
             NodeFormSchema::Emit(node) => <&'static str>::from(node),
             NodeFormSchema::Transparent => KEY_WRAPPER,
         };
-        self.shape.push('(');
-        self.shape.push_str(name);
+        self.push_byte(b'(');
+        self.push_bytes(name.as_bytes());
         if let AstKind::NumericLiteral(lit) = kind {
-            self.shape.push_str(KEY_NUMBER);
-            self.shape.push_str(&lit.value.to_bits().to_string());
+            self.push_bytes(KEY_NUMBER.as_bytes());
+            self.push_u64(lit.value.to_bits());
             return;
         }
-        let detail = expr_key_detail(kind, self.source, &mut self.shape);
-        self.shape.push(':');
-        self.shape.push_str(&detail.len().to_string());
-        self.shape.push(':');
-        self.shape.push_str(detail);
+        let detail = expr_key_detail(kind, self.source, self);
+        self.push_byte(b':');
+        self.push_u64(u64::try_from(detail.len()).unwrap_or(u64::MAX));
+        self.push_byte(b':');
+        self.push_bytes(detail.as_bytes());
     }
 
     fn leave_node(&mut self, _: AstKind<'ast>) {
-        self.shape.push(')');
+        self.push_byte(b')');
     }
 
     fn visit_parenthesized_expression(&mut self, it: &ParenthesizedExpression<'ast>) {
@@ -132,14 +132,13 @@ impl<'ast> Visit<'ast> for ExprShapeState<'_> {
     }
 }
 
-/// Compute `ExpressionKey` directly on a live Oxc AST node (zero reparsing).
-pub(in super::super) fn expression_key(kind: AstKind<'_>, source: &str) -> ExpressionKey {
+/// Compute a zero-heap-alloc 128-bit Merkle `ExpressionKey` digest directly on a live Oxc AST node.
+pub(in super::super) fn expression_key(kind: AstKind<'_>, source: &str) -> SyntaxValue {
     let mut state = ExprShapeState::from(source);
     visit_ast_kind(&mut state, kind);
-    ExpressionKey {
-        shape: state.shape.into_boxed_str(),
-        literals: Box::new([]),
-    }
+    let buf = state.finish_inline();
+    let text = std::str::from_utf8(&buf).unwrap_or("");
+    SyntaxValue::Text(text.into())
 }
 
 /// Compute `OxcExpressionEffect` directly on a live Oxc AST node (zero reparsing).
@@ -161,10 +160,13 @@ where
 {
     let raw = kind.span().source_text(source);
     if property == SyntaxProperty::StaticName {
-        return static_name_fact(kind, raw);
+        return static_name_fact(kind, source, raw);
     }
     if let AstKind::NumericLiteral(lit) = kind {
         return if property == SyntaxProperty::NumericExact {
+            if raw.len() <= 15 && raw.bytes().all(|b| b.is_ascii_digit()) {
+                return SyntaxValue::Number(1_i64.into());
+            }
             let digits = WrittenDigits::from(NameText::from(raw));
             let exact = Option::<NameText<'_>>::from(&digits).is_some_and(|text| {
                 decoder.exact_digits(text, FloatBits::from(lit.value.to_bits())) == Flag::Raised
@@ -282,7 +284,7 @@ pub(in super::super) fn qualified_name_fact(
         .and_then(|sym| imports.get(&sym))
         .map_or(root.name.as_str(), Box::as_ref);
     if parts.is_empty() {
-        return SyntaxValue::Text(head.to_owned());
+        return SyntaxValue::Text(head.into());
     }
     parts.reverse();
     let mut out =
@@ -292,37 +294,70 @@ pub(in super::super) fn qualified_name_fact(
         out.push('.');
         out.push_str(part);
     }
-    SyntaxValue::Text(out)
+    SyntaxValue::Text(out.into())
 }
 
 /// Answer `StaticName` directly from a live `AstKind`.
-fn static_name_fact(kind: AstKind<'_>, raw: &str) -> SyntaxValue {
+fn static_name_fact(kind: AstKind<'_>, source: &str, raw: &str) -> SyntaxValue {
+    if let AstKind::ObjectProperty(prop) = kind {
+        if prop.computed && matches!(prop.key, oxc_ast::ast::PropertyKey::Identifier(_)) {
+            return SyntaxValue::Absent;
+        }
+        return match &prop.key {
+            oxc_ast::ast::PropertyKey::StaticIdentifier(id) => {
+                SyntaxValue::Text(id.name.as_str().into())
+            }
+            oxc_ast::ast::PropertyKey::StringLiteral(lit) => {
+                SyntaxValue::Text(lit.value.as_str().into())
+            }
+            oxc_ast::ast::PropertyKey::NumericLiteral(lit) => {
+                SyntaxValue::Text(lit.value.to_string().into())
+            }
+            oxc_ast::ast::PropertyKey::BigIntLiteral(lit) => {
+                SyntaxValue::Text(lit.value.as_str().into())
+            }
+            oxc_ast::ast::PropertyKey::BooleanLiteral(lit) => {
+                SyntaxValue::Text(if lit.value { "true" } else { "false" }.into())
+            }
+            oxc_ast::ast::PropertyKey::NullLiteral(_) => SyntaxValue::Text("null".into()),
+            oxc_ast::ast::PropertyKey::RegExpLiteral(re) => {
+                SyntaxValue::Text(re.span.source_text(source).into())
+            }
+            oxc_ast::ast::PropertyKey::TemplateLiteral(tpl) if tpl.is_no_substitution_template() => {
+                tpl.quasis
+                    .first()
+                    .and_then(|q| q.value.cooked)
+                    .map_or(SyntaxValue::Absent, |v| SyntaxValue::Text(v.as_str().into()))
+            }
+            _ => SyntaxValue::Absent,
+        };
+    }
     if let AstKind::IdentifierName(ident) = kind {
-        return SyntaxValue::Text(ident.name.to_string());
+        return SyntaxValue::Text(ident.name.as_str().into());
     }
     if let AstKind::IdentifierReference(ident) = kind {
-        return SyntaxValue::Text(ident.name.to_string());
+        return SyntaxValue::Text(ident.name.as_str().into());
     }
     if let AstKind::BindingIdentifier(ident) = kind {
-        return SyntaxValue::Text(ident.name.to_string());
+        return SyntaxValue::Text(ident.name.as_str().into());
     }
     if let AstKind::LabelIdentifier(ident) = kind {
-        return SyntaxValue::Text(ident.name.to_string());
+        return SyntaxValue::Text(ident.name.as_str().into());
     }
     if let AstKind::NumericLiteral(lit) = kind {
-        return SyntaxValue::Text(lit.value.to_string());
+        return SyntaxValue::Text(lit.value.to_string().into());
     }
     if let AstKind::BigIntLiteral(lit) = kind {
-        return SyntaxValue::Text(lit.value.to_string());
+        return SyntaxValue::Text(lit.value.as_str().into());
     }
     if matches!(
         kind,
         AstKind::BooleanLiteral(_) | AstKind::NullLiteral(_) | AstKind::RegExpLiteral(_)
     ) {
-        return SyntaxValue::Text(raw.to_owned());
+        return SyntaxValue::Text(raw.into());
     }
     if let AstKind::StringLiteral(lit) = kind {
-        return SyntaxValue::Text(lit.value.to_string());
+        return SyntaxValue::Text(lit.value.as_str().into());
     }
     if let AstKind::TemplateLiteral(tpl) = kind
         && tpl.is_no_substitution_template()
@@ -332,7 +367,7 @@ fn static_name_fact(kind: AstKind<'_>, raw: &str) -> SyntaxValue {
             .first()
             .and_then(|quasi| quasi.value.cooked)
             .map_or(SyntaxValue::Absent, |val| {
-                SyntaxValue::Text(val.to_string())
+                SyntaxValue::Text(val.as_str().into())
             });
     }
     SyntaxValue::Absent
@@ -457,7 +492,11 @@ where
 }
 
 /// Extract canonical detail suffix for `ExpressionKey`.
-fn expr_key_detail<'a>(kind: AstKind<'a>, source: &'a str, shape: &mut String) -> &'a str {
+fn expr_key_detail<'a>(
+    kind: AstKind<'a>,
+    source: &'a str,
+    state: &mut ExprShapeState<'_>,
+) -> &'a str {
     if let AstKind::BinaryExpression(expr) = kind {
         return expr.operator.as_str();
     }
@@ -471,15 +510,15 @@ fn expr_key_detail<'a>(kind: AstKind<'a>, source: &'a str, shape: &mut String) -
         return expr.operator.as_str();
     }
     if let AstKind::UpdateExpression(expr) = kind {
-        shape.push(if expr.prefix { 'p' } else { 's' });
+        state.push_byte(if expr.prefix { b'p' } else { b's' });
         return expr.operator.as_str();
     }
     if let AstKind::BigIntLiteral(lit) = kind {
-        shape.push_str(KEY_BIGINT);
+        state.push_bytes(KEY_BIGINT.as_bytes());
         return lit.value.as_str();
     }
     if let AstKind::StringLiteral(lit) = kind {
-        shape.push_str(KEY_STRING);
+        state.push_bytes(KEY_STRING.as_bytes());
         return lit.value.as_str();
     }
     if let AstKind::StaticMemberExpression(member) = kind
@@ -499,13 +538,17 @@ fn expr_key_detail<'a>(kind: AstKind<'a>, source: &'a str, shape: &mut String) -
     {
         return KEY_OPT_PRIVATE;
     }
-    expr_key_member_detail(kind, source, shape)
+    expr_key_member_detail(kind, source, state)
 }
 
 /// Extract canonical detail suffix for member, function, and literal `ExpressionKey` nodes.
-fn expr_key_member_detail<'a>(kind: AstKind<'a>, source: &'a str, shape: &mut String) -> &'a str {
+fn expr_key_member_detail<'a>(
+    kind: AstKind<'a>,
+    source: &'a str,
+    state: &mut ExprShapeState<'_>,
+) -> &'a str {
     if let AstKind::ObjectProperty(prop) = kind {
-        shape.push(if prop.computed { '[' } else { '.' });
+        state.push_byte(if prop.computed { b'[' } else { b'.' });
         return match prop.kind {
             PropertyKind::Init if prop.method => KEY_METHOD,
             PropertyKind::Init => KEY_INIT,
@@ -514,8 +557,8 @@ fn expr_key_member_detail<'a>(kind: AstKind<'a>, source: &'a str, shape: &mut St
         };
     }
     if let AstKind::MethodDefinition(method) = kind {
-        shape.push(if method.r#static { 's' } else { 'i' });
-        shape.push(if method.computed { '[' } else { '.' });
+        state.push_byte(if method.r#static { b's' } else { b'i' });
+        state.push_byte(if method.computed { b'[' } else { b'.' });
         return match method.kind {
             MethodDefinitionKind::Constructor => KEY_CONSTRUCTOR,
             MethodDefinitionKind::Method => KEY_METHOD,
@@ -524,15 +567,15 @@ fn expr_key_member_detail<'a>(kind: AstKind<'a>, source: &'a str, shape: &mut St
         };
     }
     if let AstKind::PropertyDefinition(prop) = kind {
-        shape.push(if prop.r#static { 's' } else { 'i' });
+        state.push_byte(if prop.r#static { b's' } else { b'i' });
         return if prop.computed { KEY_INDEX } else { KEY_DOT };
     }
     if let AstKind::AccessorProperty(prop) = kind {
-        shape.push(if prop.r#static { 's' } else { 'i' });
+        state.push_byte(if prop.r#static { b's' } else { b'i' });
         return if prop.computed { KEY_INDEX } else { KEY_DOT };
     }
     if let AstKind::ArrowFunctionExpression(func) = kind {
-        shape.push(if func.r#async { 'a' } else { 's' });
+        state.push_byte(if func.r#async { b'a' } else { b's' });
         return if func.expression {
             KEY_EXPRESSION
         } else {

@@ -168,7 +168,8 @@ impl From<MatchProperty> for KeyIndexability {
                 | SyntaxProperty::BindingId
                 | SyntaxProperty::ScopeId
                 | SyntaxProperty::StringDecoded
-                | SyntaxProperty::DecorationTarget,
+                | SyntaxProperty::DecorationTarget
+                | SyntaxProperty::ExpressionKey,
             ) => Self::Indexable,
             MatchProperty::File
             | MatchProperty::Line
@@ -224,6 +225,9 @@ impl TryFrom<(&StructuralMatch, &KindVocabulary)> for DescendantScans {
             let nested_sibs = usize::from(child.range_siblings);
             if edge.navigation == Navigation::Ancestor && (nested > 0 || nested_sibs > 0) {
                 if nested > 1 || nested_sibs > 0 {
+                    return Err(PatternFault::Element);
+                }
+                if edge.target.kinds.is_empty() && !vocabulary.roots.is_empty() {
                     return Err(PatternFault::Element);
                 }
                 for kind in &edge.target.kinds {
@@ -324,6 +328,7 @@ impl From<&MatchValue> for ScalarDomain {
             | MatchValue::StripSuffix(_, _)
             | MatchValue::StripPrefix(_, _) => ScalarDomain::Text,
             MatchValue::BitLength(..)
+            | MatchValue::CharLen(..)
             | MatchValue::SameSet(..)
             | MatchValue::Path(_)
             | MatchValue::Maximum(_)
@@ -565,7 +570,9 @@ impl TryFrom<&OrBranches> for CheckedOrGroup {
                     stack.push(src);
                     stack.push(base);
                 }
-                MatchValue::StripPrefix(src, _) | MatchValue::StripSuffix(src, _) => {
+                MatchValue::StripPrefix(src, _)
+                | MatchValue::StripSuffix(src, _)
+                | MatchValue::CharLen(src) => {
                     stack.push(src);
                 }
                 MatchValue::Read(_, _)
@@ -739,7 +746,9 @@ impl From<&MatchCondition> for ConditionProfile {
                     stack.push(src);
                     stack.push(base);
                 }
-                MatchValue::StripPrefix(src, _) | MatchValue::StripSuffix(src, _) => {
+                MatchValue::StripPrefix(src, _)
+                | MatchValue::StripSuffix(src, _)
+                | MatchValue::CharLen(src) => {
                     stack.push(src);
                 }
                 MatchValue::Read(_, _)

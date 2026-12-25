@@ -1,7 +1,7 @@
 pattern dots = "spread-element" { has n: token punctuator where n.text = "..." };
 pattern copy = "array-expression" { count(elements: _) = 1, not exists has comma: token punctuator where comma.text = ",", elements: @dots };
-pattern produces = "call-expression" { callee: "member-expression" { property: identifier { has method: token "identifier-token" where method.matches = "^(?:map|filter|flat|flatMap|slice|concat|split|copyWithin|splice|with|toSorted|toReversed|toSpliced)$" } } };
-pattern promise = "await-expression" { argument: "call-expression" { callee: "member-expression" { object: a: identifier where a.text = "Promise", property: identifier { has m: token "identifier-token" where m.matches = "^(?:all|allSettled)$" } } } };
+pattern produces = "call-expression" { callee: "member-expression" { property: method: identifier where method.text in ["map", "filter", "flat", "flatMap", "slice", "concat", "split", "copyWithin", "splice", "with", "toSorted", "toReversed", "toSpliced"] } };
+pattern promise = "await-expression" { argument: "call-expression" { callee: "member-expression" { object: a: identifier where a.text = "Promise", property: m: identifier where m.text in ["all", "allSettled"] } } };
 pattern single = "array-expression" { count(elements: _) = 1 };
 match "array-expression" { elements: "spread-element" { has n: token punctuator where n.text = "...", argument: "array-expression" } };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
@@ -12,13 +12,13 @@ emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-dir
 match "call-expression" | "new-expression" { arguments: "spread-element" { has n: token punctuator where n.text = "...", argument: "array-expression" } };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
-match "new-expression" { count(arguments: _) = 1, callee: identifier { has kind: token "identifier-token" where kind.matches = "^(Weak)?(Map|Set)$" }, arguments: @copy };
+match "new-expression" { count(arguments: _) = 1, callee: kind: identifier where kind.text in ["Map", "Set", "WeakMap", "WeakSet"], arguments: @copy };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
 match "new-expression" { callee: identifier { has id: token "identifier-token" where id.matches = "^(?:(?:U?Int|Uint|Float|BigUint|BigInt)[0-9]+(?:Clamped)?Array)$" }, first arguments: @copy };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
-match "call-expression" { callee: "member-expression" { object: identifier { has a: token "identifier-token" where a.matches = "^(?:Promise|Array|Object|(?:Uint|Int|Float|BigInt|BigUint)[0-9]+Array)$" }, property: identifier { has p: token "identifier-token" where p.matches = "^(?:fromEntries|from|all|allSettled|race|any)$" } }, first arguments: @copy };
+match "call-expression" { callee: "member-expression" { object: identifier { has a: token "identifier-token" where a.matches = "^(?:Promise|Array|Object|(?:Uint|Int|Float|BigInt|BigUint)[0-9]+Array)$" }, property: p: identifier where p.text in ["fromEntries", "from", "all", "allSettled", "race", "any"] }, first arguments: @copy };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
 match "for-of-statement" { right: @copy };
@@ -39,7 +39,7 @@ emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-dir
 match @single { elements: @dots { argument: @promise } };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
-match @single { elements: @dots { argument: "conditional-expression" { consequent: @produces, alternate: "call-expression" { callee: "member-expression" { property: identifier { has m: token "identifier-token" where m.matches = "^(?:map|filter|slice|concat)$" } } } } } };
+match @single { elements: @dots { argument: "conditional-expression" { consequent: @produces, alternate: "call-expression" { callee: "member-expression" { property: m: identifier where m.text in ["map", "filter", "slice", "concat"] } } } } };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
 match @single { elements: @dots { argument: "conditional-expression" { consequent: @promise, alternate: @produces } } };
@@ -54,7 +54,7 @@ emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-dir
 match @single { elements: @dots { argument: "call-expression" { callee: "member-expression" { property: id: identifier where id.text = "reduce" }, last arguments: "array-expression" } } };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
-match "object-expression" { count(properties: _) = 1, properties: @dots { argument: "call-expression" { callee: "member-expression" { object: o: identifier where o.text = "Object", property: identifier { has id: token "identifier-token" where id.matches = "^(?:fromEntries|create)$" } } } } };
+match "object-expression" { count(properties: _) = 1, properties: @dots { argument: "call-expression" { callee: "member-expression" { object: o: identifier where o.text = "Object", property: id: identifier where id.text in ["fromEntries", "create"] } } } };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
 match "object-expression" { count(properties: _) = 1, properties: @dots { argument: "new-expression" { callee: o: identifier where o.text = "Object" } } };
@@ -63,10 +63,10 @@ emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-dir
 match "object-expression" { count(properties: _) = 1, properties: @dots { argument: "conditional-expression" { consequent: "object-expression", alternate: "object-expression" } } };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
-match @single { elements: @dots { argument: "call-expression" { callee: "member-expression" { object: receiver: identifier where receiver.text = "Object", property: identifier { has m: token "identifier-token" where m.matches = "^(keys|values|entries)$" } } } } };
+match @single { elements: @dots { argument: "call-expression" { callee: "member-expression" { object: receiver: identifier where receiver.text = "Object", property: m: identifier where m.text in ["keys", "values", "entries"] } } } };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
-match @single { elements: @dots { argument: "call-expression" { callee: "member-expression" { object: receiver: identifier where receiver.text = "Array", property: identifier { has m: token "identifier-token" where m.matches = "^(of|from)$" } } } } };
+match @single { elements: @dots { argument: "call-expression" { callee: "member-expression" { object: receiver: identifier where receiver.text = "Array", property: m: identifier where m.text in ["of", "from"] } } } };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
 match "object-expression" { count(properties: _) = 1, properties: @dots { argument: "call-expression" { callee: "member-expression" { property: method: identifier where method.text = "reduce" }, count(arguments: _) = 2, last arguments: "object-expression" } } };

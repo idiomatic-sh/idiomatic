@@ -1,12 +1,12 @@
 pattern metadata = attr { not exists has "cfg-meta" | "cfg-attr-meta" };
 import pattern item from "rust/clippy/item";
-match @item { has b: @metadata { after a: @metadata } }
+match b: @metadata { parent @item, after a: @metadata }
 where a.decoration_item = b.decoration_item
     and a.decoration_item excludes "(?:^|/)(?:reason|doc|rustc_on_unimplemented)(?:/|=|$)"
     and a.start < b.start;
 emit b suppress attributes("clippy::duplicated_attributes,clippy::suspicious,clippy::all");
 
-match "source-file" | "item-list" | "stmt-list" | "assoc-item-list" | "extern-item-list" | "match-arm-list" | "record-field" | "tuple-field" | variant | "let-stmt" | param | "match-arm" | "expr-stmt" { has b: @metadata { after a: @metadata } }
+match b: @metadata { parent "source-file" | "item-list" | "stmt-list" | "assoc-item-list" | "extern-item-list" | "match-arm-list" | "record-field" | "tuple-field" | variant | "let-stmt" | param | "match-arm" | "expr-stmt", after a: @metadata }
 where a.decoration_item = b.decoration_item
     and a.decoration_item excludes "(?:^|/)(?:reason|doc|rustc_on_unimplemented)(?:/|=|$)"
     and a.start < b.start;

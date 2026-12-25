@@ -1,4 +1,4 @@
-match n: token "regular-expression" where n.pattern_reference != "preceding";
+match l: literal { has n: token "regular-expression" where n.matches = "\\" } where l.text starts_with "/" and n.pattern_reference != "preceding";
 emit n suppress comments("no-useless-backreference") from "typescript/oxlint/eslint-directives";
 
 match n: "call-expression" | "new-expression" { callee: id: identifier where id.text = "RegExp" } where id.binding_state = "builtin" and n.pattern_reference != "preceding";

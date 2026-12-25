@@ -1,5 +1,7 @@
-//! Compiler concept translating `MatchPlan` packs into a `DirectProgram`.
+//! Pack compiler lowering `MatchPlan` packs into `DirectProgram`.
 
-pub(crate) mod factory;
-pub(crate) mod interface;
+pub mod factory;
+pub mod interface;
 mod service;
+#[cfg(test)]
+mod service_test;

@@ -5,20 +5,21 @@ use super::constants::{
     SCRIPT_COMMONJS_EXTENSION, SCRIPT_EXTENSION, SCRIPT_JSX_EXTENSION, SCRIPT_MODULE_EXTENSION,
 };
 use super::types::{LexicalContext, OxcKind, OxcNode};
-use crate::domain::extras::types::Extra;
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Dialect, Kind, ScriptPath};
 use crate::domain::tokens::types::Token;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{ClassType, Comment, FunctionType, Program, TSAccessibility};
-use oxc_parser::{Kind as Lexeme, ParseOptions};
+use oxc_parser::ParseOptions;
 use oxc_span::{GetSpan as _, SourceType, Span};
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, OperatorTag};
-use ryo_language::{ByteSpan, FieldCode, NameText, Offset};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    NodeOperator, OperatorTag, SiblingEdges,
+};
+use ryo_language::{ByteSpan, FieldCode, Flag, NameText, Offset};
 
 /// Whether an `AstKind` emits an `ESTree` node or is a transparent Oxc wrapper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,7 +93,10 @@ pub(super) fn root_node<'ast>(program: &'ast Program<'ast>, length: Offset) -> O
             start: 0_u32.into(),
             end: length,
         },
+        tag_raw: u16::MAX,
         context: LexicalContext::Normal,
+        leaf: Flag::Lowered,
+        sib_edges: SiblingEdges::Neither,
     }
 }
 
@@ -106,206 +110,6 @@ pub(super) fn raw_comment(comment: &Comment, source: &str) -> RawComment {
         span: byte_span(comment.span),
         body: byte_span(body),
     }
-}
-
-/// Split unlexed bytes at transitions between ECMAScript whitespace and error text.
-pub(super) fn gap(source: &str, range: Span) -> (Span, Extra) {
-    let bytes = range.source_text(source);
-    let is_space = |ch: char| char::is_whitespace(ch) || matches!(ch, '\u{feff}' | '\u{200b}');
-    let whitespace = bytes.starts_with(is_space);
-    let len = bytes
-        .find(|ch| is_space(ch) != whitespace)
-        .unwrap_or(bytes.len());
-    let end = range.start + u32::try_from(len).unwrap_or(u32::MAX);
-    (
-        Span::new(range.start, end),
-        if whitespace {
-            Extra::Whitespace
-        } else {
-            Extra::Error
-        },
-    )
-}
-
-/// Exhaustively map every `oxc_parser::Kind` variant into `Kind` (zero wildcards, zero fallback).
-macro_rules! map_lexeme_kind {
-    ($kind:expr) => {
-        match $kind {
-            Lexeme::Eof | Lexeme::Undetermined => Ok(Kind::Extra(Extra::Error)),
-            Lexeme::Skip => Ok(Kind::Extra(Extra::Whitespace)),
-            Lexeme::HashbangComment => Ok(Kind::Extra(Extra::Hashbang)),
-            Lexeme::True | Lexeme::False => Ok(Kind::Token(Token::Boolean)),
-            Lexeme::Null => Ok(Kind::Token(Token::Null)),
-            Lexeme::Str => Ok(Kind::Token(Token::String)),
-            Lexeme::RegExp => Ok(Kind::Token(Token::RegularExpression)),
-            Lexeme::NoSubstitutionTemplate
-            | Lexeme::TemplateHead
-            | Lexeme::TemplateMiddle
-            | Lexeme::TemplateTail => Ok(Kind::Token(Token::Template)),
-            Lexeme::PrivateIdentifier => Ok(Kind::Token(Token::PrivateIdentifier)),
-            Lexeme::JSXText => Ok(Kind::Token(Token::JsxText)),
-            Lexeme::Decimal
-            | Lexeme::Float
-            | Lexeme::Binary
-            | Lexeme::Octal
-            | Lexeme::Hex
-            | Lexeme::PositiveExponential
-            | Lexeme::NegativeExponential
-            | Lexeme::DecimalBigInt
-            | Lexeme::BinaryBigInt
-            | Lexeme::OctalBigInt
-            | Lexeme::HexBigInt => Ok(Kind::Token(Token::Numeric)),
-            Lexeme::Break
-            | Lexeme::Case
-            | Lexeme::Catch
-            | Lexeme::Class
-            | Lexeme::Const
-            | Lexeme::Continue
-            | Lexeme::Debugger
-            | Lexeme::Default
-            | Lexeme::Delete
-            | Lexeme::Do
-            | Lexeme::Else
-            | Lexeme::Enum
-            | Lexeme::Export
-            | Lexeme::Extends
-            | Lexeme::Finally
-            | Lexeme::For
-            | Lexeme::Function
-            | Lexeme::If
-            | Lexeme::Import
-            | Lexeme::In
-            | Lexeme::Instanceof
-            | Lexeme::New
-            | Lexeme::Return
-            | Lexeme::Super
-            | Lexeme::Switch
-            | Lexeme::This
-            | Lexeme::Throw
-            | Lexeme::Try
-            | Lexeme::Typeof
-            | Lexeme::Var
-            | Lexeme::Void
-            | Lexeme::While
-            | Lexeme::With
-            | Lexeme::Implements
-            | Lexeme::Interface
-            | Lexeme::Let
-            | Lexeme::Package
-            | Lexeme::Private
-            | Lexeme::Protected
-            | Lexeme::Public
-            | Lexeme::Static
-            | Lexeme::Yield => Ok(Kind::Token(Token::Keyword)),
-            Lexeme::Ident
-            | Lexeme::Await
-            | Lexeme::Async
-            | Lexeme::From
-            | Lexeme::Get
-            | Lexeme::Meta
-            | Lexeme::Of
-            | Lexeme::Set
-            | Lexeme::Target
-            | Lexeme::Accessor
-            | Lexeme::Source
-            | Lexeme::Defer
-            | Lexeme::Abstract
-            | Lexeme::As
-            | Lexeme::Asserts
-            | Lexeme::Assert
-            | Lexeme::Any
-            | Lexeme::Boolean
-            | Lexeme::Constructor
-            | Lexeme::Declare
-            | Lexeme::Infer
-            | Lexeme::Intrinsic
-            | Lexeme::Is
-            | Lexeme::KeyOf
-            | Lexeme::Module
-            | Lexeme::Namespace
-            | Lexeme::Never
-            | Lexeme::Out
-            | Lexeme::Readonly
-            | Lexeme::Require
-            | Lexeme::Number
-            | Lexeme::Object
-            | Lexeme::Satisfies
-            | Lexeme::String
-            | Lexeme::Symbol
-            | Lexeme::Type
-            | Lexeme::Undefined
-            | Lexeme::Unique
-            | Lexeme::Using
-            | Lexeme::Unknown
-            | Lexeme::Global
-            | Lexeme::BigInt
-            | Lexeme::Override => Ok(Kind::Token(Token::Identifier)),
-            Lexeme::Amp
-            | Lexeme::Amp2
-            | Lexeme::Amp2Eq
-            | Lexeme::AmpEq
-            | Lexeme::Bang
-            | Lexeme::Caret
-            | Lexeme::CaretEq
-            | Lexeme::Colon
-            | Lexeme::Comma
-            | Lexeme::Dot
-            | Lexeme::Dot3
-            | Lexeme::Eq
-            | Lexeme::Eq2
-            | Lexeme::Eq3
-            | Lexeme::GtEq
-            | Lexeme::LAngle
-            | Lexeme::LBrack
-            | Lexeme::LCurly
-            | Lexeme::LParen
-            | Lexeme::LtEq
-            | Lexeme::Minus
-            | Lexeme::Minus2
-            | Lexeme::MinusEq
-            | Lexeme::Neq
-            | Lexeme::Neq2
-            | Lexeme::Percent
-            | Lexeme::PercentEq
-            | Lexeme::Pipe
-            | Lexeme::Pipe2
-            | Lexeme::Pipe2Eq
-            | Lexeme::PipeEq
-            | Lexeme::Plus
-            | Lexeme::Plus2
-            | Lexeme::PlusEq
-            | Lexeme::Question
-            | Lexeme::Question2
-            | Lexeme::Question2Eq
-            | Lexeme::QuestionDot
-            | Lexeme::RAngle
-            | Lexeme::RBrack
-            | Lexeme::RCurly
-            | Lexeme::RParen
-            | Lexeme::Semicolon
-            | Lexeme::ShiftLeft
-            | Lexeme::ShiftLeftEq
-            | Lexeme::ShiftRight
-            | Lexeme::ShiftRight3
-            | Lexeme::ShiftRight3Eq
-            | Lexeme::ShiftRightEq
-            | Lexeme::Slash
-            | Lexeme::SlashEq
-            | Lexeme::Star
-            | Lexeme::Star2
-            | Lexeme::Star2Eq
-            | Lexeme::StarEq
-            | Lexeme::Tilde
-            | Lexeme::Arrow
-            | Lexeme::At => Ok(Kind::Token(Token::Punctuator)),
-            unknown => Err(unknown),
-        }
-    };
-}
-
-/// Exhaustively classify every known Oxc parser lexeme, failing loudly with `Err(unknown)` on future variants.
-pub(super) const fn token_kind(kind: Lexeme) -> Result<Kind, Lexeme> {
-    map_lexeme_kind!(kind)
 }
 
 /// Refine tokens whose `ESTree` lexical kind depends on their syntactic context.
@@ -361,8 +165,9 @@ fn find_operator_span(source: &str, lo: u32, hi: u32, needle: &str) -> Option<By
         let rest = source.get(pos..end_idx)?;
         if let Some(after_line) = rest.strip_prefix("//") {
             let advance = after_line
-                .find(['\n', '\r', '\u{2028}', '\u{2029}'])
-                .map_or(rest.len(), |idx| 2 + idx + 1);
+                .char_indices()
+                .find(|&(_, ch)| matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+                .map_or(rest.len(), |(idx, ch)| 2 + idx + ch.len_utf8());
             pos += advance;
         } else if let Some(after_block) = rest.strip_prefix("/*") {
             let advance = after_block.find("*/").map_or(rest.len(), |idx| 2 + idx + 2);
@@ -457,7 +262,29 @@ pub(super) fn node_operator(kind: OxcKind<'_>, source: &str) -> NodeOperator {
 }
 
 /// Closed operator/modifier tag for a node handle (zero raw `u16` sentinel).
-pub(super) fn operator_tag(kind: OxcKind<'_>) -> OperatorTag {
+#[inline]
+pub(super) fn operator_tag(node: Node, kind: OxcKind<'_>) -> OperatorTag {
+    if !matches!(
+        node,
+        Node::BinaryExpression
+            | Node::UnaryExpression
+            | Node::VariableDeclaration
+            | Node::LogicalExpression
+            | Node::UpdateExpression
+            | Node::AssignmentExpression
+            | Node::FunctionDeclaration
+            | Node::FunctionExpression
+            | Node::ArrowFunctionExpression
+            | Node::ClassDeclaration
+            | Node::ClassExpression
+            | Node::MethodDefinition
+            | Node::PropertyDefinition
+            | Node::ExportNamedDeclaration
+            | Node::ExportAllDeclaration
+            | Node::ExportDefaultDeclaration
+    ) {
+        return OperatorTag::Absent;
+    }
     let vis = |access| match access {
         TSAccessibility::Private => Node::TSPrivateKeyword,
         TSAccessibility::Protected => Node::TSProtectedKeyword,
@@ -807,6 +634,7 @@ macro_rules! map_ast_kind {
 }
 
 /// Map a native `AstKind` to its `ESTree` `Node` kind or `Transparent`.
+#[inline]
 pub(super) fn map_node_kind(kind: AstKind<'_>) -> NodeFormSchema {
     map_ast_kind!(kind)
 }

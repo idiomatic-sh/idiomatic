@@ -5,7 +5,7 @@ use super::interface::FileWalkerServicePort;
 use crate::direct_walk::concepts::walk_visitor::interface::{
     NodeVisitorServicePort, VisitStep, WalkVisitorServicePort,
 };
-use crate::direct_walk::schema::{FileSelection, WalkAction};
+use crate::direct_walk::schema::{ChildPreload, FileSelection, WalkAction};
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
@@ -51,6 +51,19 @@ impl SyntaxTreeServicePort for MiniTree {
             1 => out.extend_from_slice(&[3, 4]),
             _ => {}
         }
+    }
+
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+        let base = out.len();
+        self.children(node, out);
+        let mut w = base;
+        for r in base..out.len() {
+            if self.node(out[r]).field == field {
+                out[w] = out[r];
+                w += 1;
+            }
+        }
+        out.truncate(w);
     }
     fn tokens(
         &self,
@@ -120,11 +133,10 @@ impl WalkVisitorServicePort for SkipOneVisitor {
 }
 
 impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for SkipOneSession<'_, T> {
-    fn visit(
-        &mut self,
-        step: VisitStep<'_, T::Node>,
-        _children_out: &mut Vec<T::Node>,
-    ) -> Result<WalkAction, WalkError> {
+    fn preload_children(&self, _kind: KindBits) -> ChildPreload {
+        ChildPreload::Skip
+    }
+    fn visit(&mut self, step: VisitStep<'_, T::Node>) -> Result<WalkAction, WalkError> {
         let VisitStep {
             facts,
             ancestors,
@@ -149,6 +161,9 @@ impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for SkipOneSessio
         } else {
             Ok(WalkAction::Descend)
         }
+    }
+    fn finish(&mut self) -> Result<(), WalkError> {
+        Ok(())
     }
 }
 

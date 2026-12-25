@@ -1,8 +1,9 @@
 //! End-to-end tests for stateless direct-pull matching (`direct_match`).
 
-use super::concepts::flow_reachability;
+use super::concepts::compiler::interface::CompilerServicePort as _;
+use super::concepts::{compiler, evaluator, flow_reachability, matcher};
 use super::factory;
-use super::interface::{DirectCompileServicePort as _, DirectExecuteServicePort as _};
+use super::interface::DirectMatchServicePort as _;
 use crate::direct_walk::schema::WalkAction;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_language::author::types::ByteSlice;
@@ -26,15 +27,16 @@ use ryo_language::{
     SyntaxAcceptance, SyntaxProperty, TokenDemand,
 };
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, Comparison, EdgePath, EmissionPolicy, MatchClause, MatchCondition, MatchElement,
-    MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, PolicyRequest, PolicyScope,
-    Seal, Series, StructuralEdge, StructuralMatch, StructuralTest, Wrapper,
+    CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, MatchClause, MatchCondition,
+    MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, PolicyRequest,
+    PolicyScope, Seal, Series, StructuralEdge, StructuralMatch, StructuralTest, Wrapper,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use std::cell::Cell;
 
-use super::schema::{DirectCompileError, DirectHit};
+use super::errors::DirectCompileError;
+use super::schema::DirectHit;
 
 /// Typed test execution error (zero `dyn`, zero `.expect()`).
 #[derive(Debug)]
@@ -74,15 +76,10 @@ fn run_fixture_plans(
     file: &str,
     source: &[u8],
 ) -> Result<Vec<DirectHit>, DirectTestError> {
-    let compiler = factory::compiler(QuietKit);
+    let compiler = compiler::factory::new(QuietKit);
     let program = compiler.compile(grammar, plans)?;
     let policy = RecordingPolicy::default();
-    let mut exec = factory::executor(
-        provider,
-        &policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
+    let mut exec = factory::new(provider, &policy, matcher::factory::new(QuietKit), evaluator::factory::new(QuietKit, flow_reachability::factory::new(QuietKit)), QuietKit);
     Ok(exec.execute(&program, NameText::from(file), ByteSlice::from(source))?)
 }
 
@@ -180,6 +177,14 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
         out.extend_from_slice(&self.0.nodes[node].children);
     }
 
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+        for &child in &self.0.nodes[node].children {
+            if self.0.nodes[child].facts.field == field {
+                out.push(child);
+            }
+        }
+    }
+
     fn tokens(
         &self,
         node: Self::Node,
@@ -207,7 +212,9 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
             return Ok(self.0.nodes[node]
                 .fact_name
                 .as_ref()
-                .map_or(SyntaxValue::Absent, |name| SyntaxValue::Text(name.clone())));
+                .map_or(SyntaxValue::Absent, |name| {
+                    SyntaxValue::Text(name.as_str().into())
+                }));
         }
         if property == SyntaxProperty::NumericValue {
             return Ok(self.0.nodes[node]
@@ -405,7 +412,7 @@ fn eval_call_plan(file_regex: &str, suppression: EmissionPolicy) -> MatchPlan {
                 navigation: Navigation::Field(FieldCode(1)),
                 through: EdgePath::Direct,
                 seal: Seal::Exists,
-                key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                key: EdgeKey::Unkeyed,
                 target: callee,
             },
             StructuralEdge {
@@ -415,7 +422,7 @@ fn eval_call_plan(file_regex: &str, suppression: EmissionPolicy) -> MatchPlan {
                     field: FieldCode(3),
                 }),
                 seal: Seal::Exists,
-                key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                key: EdgeKey::Unkeyed,
                 target: unwrapped_arg,
             },
         ],
@@ -449,18 +456,13 @@ fn eval_call_plan(file_regex: &str, suppression: EmissionPolicy) -> MatchPlan {
 
 #[test]
 fn directory_and_file_gating_and_literal_screen_skip_parsing_completely() {
-    let compiler = factory::compiler(QuietKit);
+    let compiler = compiler::factory::new(QuietKit);
     let plan = eval_call_plan("^src/app/", EmissionPolicy::Unconditional);
     let program = compiler.compile(&[], &[plan]).expect("compile");
 
     let provider = sample_provider(SyntaxAcceptance::Accepted);
     let policy = RecordingPolicy::default();
-    let mut exec = factory::executor(
-        &provider,
-        &policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
+    let mut exec = factory::new(&provider, &policy, matcher::factory::new(QuietKit), evaluator::factory::new(QuietKit, flow_reachability::factory::new(QuietKit)), QuietKit);
 
     assert_eq!(
         exec.enter_directory(&program, NameText::from("tests/unit")),
@@ -509,7 +511,7 @@ fn directory_and_file_gating_and_literal_screen_skip_parsing_completely() {
     assert_eq!(policy.prepare_calls.get(), 0);
     assert_eq!(matched.len(), 1);
     assert_eq!(
-        (matched[0].rule, matched[0].start, matched[0].end),
+        (matched[0].rule.0, matched[0].start.0, matched[0].end.0),
         (0, 23, 32)
     );
 
@@ -524,7 +526,7 @@ fn directory_and_file_gating_and_literal_screen_skip_parsing_completely() {
 
 #[test]
 fn comment_directive_and_policy_suppression_and_rejected_files() {
-    let compiler = factory::compiler(QuietKit);
+    let compiler = compiler::factory::new(QuietKit);
     let plan = eval_call_plan(
         "^src/",
         EmissionPolicy::Comments {
@@ -541,12 +543,7 @@ fn comment_directive_and_policy_suppression_and_rejected_files() {
 
     let provider = sample_provider(SyntaxAcceptance::Accepted);
     let policy = RecordingPolicy::default();
-    let mut exec = factory::executor(
-        &provider,
-        &policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
+    let mut exec = factory::new(&provider, &policy, matcher::factory::new(QuietKit), evaluator::factory::new(QuietKit, flow_reachability::factory::new(QuietKit)), QuietKit);
     let comment_hits = exec
         .execute(
             &program,
@@ -582,12 +579,7 @@ fn comment_directive_and_policy_suppression_and_rejected_files() {
     );
     let suppress_prog = compiler.compile(&[], &[suppress_plan]).expect("compile");
     let suppress_policy = RecordingPolicy::default();
-    let mut exec_sup = factory::executor(
-        &annotated_provider,
-        &suppress_policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
+    let mut exec_sup = factory::new(&annotated_provider, &suppress_policy, matcher::factory::new(QuietKit), evaluator::factory::new(QuietKit, flow_reachability::factory::new(QuietKit)), QuietKit);
     let sup_hits = exec_sup
         .execute(
             &suppress_prog,
@@ -599,12 +591,7 @@ fn comment_directive_and_policy_suppression_and_rejected_files() {
     assert_eq!(suppress_policy.prepare_calls.get(), 1);
 
     let rejected = sample_provider(SyntaxAcceptance::Rejected);
-    let mut exec_rej = factory::executor(
-        &rejected,
-        &policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
+    let mut exec_rej = factory::new(&rejected, &policy, matcher::factory::new(QuietKit), evaluator::factory::new(QuietKit, flow_reachability::factory::new(QuietKit)), QuietKit);
     let plan_unc = eval_call_plan("^src/", EmissionPolicy::Unconditional);
     let prog_unc = compiler.compile(&[], &[plan_unc]).expect("compile");
     let rej_result = exec_rej.execute(
@@ -671,21 +658,21 @@ fn axes_seals_and_extents() {
                         navigation: Navigation::Prev,
                         through: EdgePath::Direct,
                         seal: Seal::Exists,
-                        key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                        key: EdgeKey::Unkeyed,
                         target: item_shape(CaptureMode::Operand(Count(1))),
                     },
                     StructuralEdge {
                         navigation: Navigation::Next,
                         through: EdgePath::Direct,
                         seal: Seal::Exists,
-                        key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                        key: EdgeKey::Unkeyed,
                         target: item_shape(CaptureMode::Local),
                     },
                     StructuralEdge {
                         navigation: Navigation::Parent,
                         through: EdgePath::Direct,
                         seal: Seal::Exists,
-                        key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                        key: EdgeKey::Unkeyed,
                         target: StructuralMatch {
                             element: MatchElement::Node,
                             kinds: vec![KindBits(1)],
@@ -698,7 +685,7 @@ fn axes_seals_and_extents() {
                         navigation: Navigation::Descendant,
                         through: EdgePath::Outside(vec![KindBits(7)]),
                         seal: Seal::Count(Count(1)),
-                        key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                        key: EdgeKey::Unkeyed,
                         target: StructuralMatch {
                             element: MatchElement::Node,
                             kinds: vec![KindBits(8)],
@@ -718,15 +705,10 @@ fn axes_seals_and_extents() {
         alternatives: vec![],
     };
 
-    let compiler = factory::compiler(QuietKit);
+    let compiler = compiler::factory::new(QuietKit);
     let program = compiler.compile(&[], &[plan_axes]).expect("compile");
     let policy = RecordingPolicy::default();
-    let mut exec = factory::executor(
-        &provider,
-        &policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
+    let mut exec = factory::new(&provider, &policy, matcher::factory::new(QuietKit), evaluator::factory::new(QuietKit, flow_reachability::factory::new(QuietKit)), QuietKit);
     let hits = exec
         .execute(
             &program,
@@ -735,7 +717,7 @@ fn axes_seals_and_extents() {
         )
         .expect("execute");
     assert_eq!(hits.len(), 1);
-    assert_eq!((hits[0].rule, hits[0].start, hits[0].end), (0, 0, 5));
+    assert_eq!((hits[0].rule.0, hits[0].start.0, hits[0].end.0), (0, 0, 5));
 }
 
 #[test]
@@ -752,7 +734,7 @@ fn windows_and_dedup() {
                     navigation: Navigation::Child,
                     through: EdgePath::Direct,
                     seal: Seal::MoreThan(Count(2)),
-                    key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                    key: EdgeKey::Unkeyed,
                     target: item_shape(CaptureMode::Operand(Count(1))),
                 }],
                 capture: CaptureMode::Project,
@@ -769,15 +751,10 @@ fn windows_and_dedup() {
         alternatives: vec![],
     };
 
-    let compiler = factory::compiler(QuietKit);
+    let compiler = compiler::factory::new(QuietKit);
     let program = compiler.compile(&[], &[plan_window]).expect("compile");
     let policy = RecordingPolicy::default();
-    let mut exec = factory::executor(
-        &provider,
-        &policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
+    let mut exec = factory::new(&provider, &policy, matcher::factory::new(QuietKit), evaluator::factory::new(QuietKit, flow_reachability::factory::new(QuietKit)), QuietKit);
     let hits = exec
         .execute(
             &program,
@@ -786,12 +763,12 @@ fn windows_and_dedup() {
         )
         .expect("execute");
     assert_eq!(hits.len(), 1);
-    assert_eq!((hits[0].rule, hits[0].start, hits[0].end), (0, 0, 10));
+    assert_eq!((hits[0].rule.0, hits[0].start.0, hits[0].end.0), (0, 0, 10));
 }
 
 #[test]
 fn grammar_closure_prunes_unreachable_subtrees() {
-    let compiler = factory::compiler(QuietKit);
+    let compiler = compiler::factory::new(QuietKit);
     // Kind 1 (Root) cannot reach Kind 99 -> descend[1] == SkipSubtree.
     let grammar = vec![
         GrammarClosure {
@@ -822,7 +799,7 @@ fn grammar_closure_prunes_unreachable_subtrees() {
         alternatives: vec![],
     };
     let program = compiler.compile(&grammar, &[plan]).expect("compile");
-    assert_eq!(program.descend[1], WalkAction::SkipSubtree);
+    assert_eq!(program.clauses[0].descend_bits.0[0] & (1_u64 << 1), 0);
 }
 
 #[test]
@@ -878,15 +855,10 @@ fn regex_screen_preserves_word_boundary_and_nested_class_token_matches() {
         },
         alternatives: vec![],
     };
-    let compiler = factory::compiler(QuietKit);
+    let compiler = compiler::factory::new(QuietKit);
     let program = compiler.compile(&[], &[plan]).expect("compile");
     let policy = RecordingPolicy::default();
-    let mut exec = factory::executor(
-        &provider,
-        &policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
+    let mut exec = factory::new(&provider, &policy, matcher::factory::new(QuietKit), evaluator::factory::new(QuietKit, flow_reachability::factory::new(QuietKit)), QuietKit);
     let hits = exec
         .execute(
             &program,
@@ -895,7 +867,7 @@ fn regex_screen_preserves_word_boundary_and_nested_class_token_matches() {
         )
         .expect("execute");
     assert_eq!(hits.len(), 1);
-    assert_eq!((hits[0].start, hits[0].end), (8, 9));
+    assert_eq!((hits[0].start.0, hits[0].end.0), (8, 9));
 }
 
 #[test]
@@ -940,15 +912,10 @@ fn token_root_prunes_when_has_token_kind_is_lowered() {
         },
         alternatives: vec![],
     };
-    let compiler = factory::compiler(QuietKit);
+    let compiler = compiler::factory::new(QuietKit);
     let program = compiler.compile(&[], &[plan]).expect("compile");
     let policy = RecordingPolicy::default();
-    let mut exec = factory::executor(
-        &provider,
-        &policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
+    let mut exec = factory::new(&provider, &policy, matcher::factory::new(QuietKit), evaluator::factory::new(QuietKit, flow_reachability::factory::new(QuietKit)), QuietKit);
     let hits = exec
         .execute(
             &program,
@@ -1066,7 +1033,7 @@ fn child_parent_child_reentrancy_preserved() -> Result<(), DirectTestError> {
                     navigation: Navigation::Field(FieldCode(1)),
                     through: EdgePath::Direct,
                     seal: Seal::Exists,
-                    key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                    key: EdgeKey::Unkeyed,
                     target: StructuralMatch {
                         element: MatchElement::Node,
                         kinds: vec![KindBits(2)],
@@ -1075,7 +1042,7 @@ fn child_parent_child_reentrancy_preserved() -> Result<(), DirectTestError> {
                             navigation: Navigation::Parent,
                             through: EdgePath::Direct,
                             seal: Seal::Exists,
-                            key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                            key: EdgeKey::Unkeyed,
                             target: StructuralMatch {
                                 element: MatchElement::Node,
                                 kinds: vec![KindBits(1)],
@@ -1084,7 +1051,7 @@ fn child_parent_child_reentrancy_preserved() -> Result<(), DirectTestError> {
                                     navigation: Navigation::Field(FieldCode(2)),
                                     through: EdgePath::Direct,
                                     seal: Seal::Exists,
-                                    key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                                    key: EdgeKey::Unkeyed,
                                     target: StructuralMatch {
                                         element: MatchElement::Node,
                                         kinds: vec![KindBits(3)],
@@ -1110,7 +1077,7 @@ fn child_parent_child_reentrancy_preserved() -> Result<(), DirectTestError> {
     };
     let hits = run_fixture_plans(&provider, &[], &[reentrant_plan], "src/c.ts", source)?;
     assert_eq!(hits.len(), 1);
-    assert_eq!((hits[0].rule, hits[0].start, hits[0].end), (0, 0, 5));
+    assert_eq!((hits[0].rule.0, hits[0].start.0, hits[0].end.0), (0, 0, 5));
     Ok(())
 }
 
@@ -1128,7 +1095,7 @@ fn child_token_field_index_preserves_unfiltered_ordinal() -> Result<(), DirectTe
                     navigation: Navigation::Child,
                     through: EdgePath::Direct,
                     seal: Seal::Exists,
-                    key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                    key: EdgeKey::Unkeyed,
                     target: StructuralMatch {
                         element: MatchElement::Token,
                         kinds: vec![KindBits(61)],
@@ -1152,7 +1119,7 @@ fn child_token_field_index_preserves_unfiltered_ordinal() -> Result<(), DirectTe
     };
     let hits = run_fixture_plans(&provider, &[], &[index_plan], "src/c.ts", source)?;
     assert_eq!(hits.len(), 1);
-    assert_eq!((hits[0].rule, hits[0].start, hits[0].end), (0, 2, 3));
+    assert_eq!((hits[0].rule.0, hits[0].start.0, hits[0].end.0), (0, 2, 3));
     Ok(())
 }
 
@@ -1188,7 +1155,7 @@ fn token_root_field_index_preserves_unfiltered_ordinal() -> Result<(), DirectTes
         source,
     )?;
     assert_eq!(hits.len(), 1);
-    assert_eq!((hits[0].start, hits[0].end), (2, 3));
+    assert_eq!((hits[0].start.0, hits[0].end.0), (2, 3));
     Ok(())
 }
 
@@ -1268,7 +1235,7 @@ fn sparse_grammar_descendant_never_skips_undeclared_intermediate_kind()
                     navigation: Navigation::Descendant,
                     through: EdgePath::Direct,
                     seal: Seal::Exists,
-                    key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                    key: EdgeKey::Unkeyed,
                     target: StructuralMatch {
                         element: MatchElement::Node,
                         kinds: vec![KindBits(3)],
@@ -1288,7 +1255,7 @@ fn sparse_grammar_descendant_never_skips_undeclared_intermediate_kind()
     };
     let hits = run_fixture_plans(&provider, &sparse_grammar, &[plan], "src/sparse.ts", source)?;
     assert_eq!(hits.len(), 1);
-    assert_eq!((hits[0].start, hits[0].end), (1, 2));
+    assert_eq!((hits[0].start.0, hits[0].end.0), (1, 2));
     Ok(())
 }
 
@@ -1386,7 +1353,7 @@ fn equi_join_preserves_first_seal_structural_witness_selection() -> Result<(), D
                     navigation: Navigation::Field(FieldCode(1)),
                     through: EdgePath::Direct,
                     seal: Seal::First,
-                    key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                    key: EdgeKey::Unkeyed,
                     target: StructuralMatch {
                         element: MatchElement::Node,
                         kinds: vec![KindBits(2)],
@@ -1395,7 +1362,7 @@ fn equi_join_preserves_first_seal_structural_witness_selection() -> Result<(), D
                             navigation: Navigation::Field(FieldCode(2)),
                             through: EdgePath::Direct,
                             seal: Seal::Exists,
-                            key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                            key: EdgeKey::Unkeyed,
                             target: StructuralMatch {
                                 element: MatchElement::Node,
                                 kinds: vec![KindBits(3)],
@@ -1465,7 +1432,7 @@ fn two_field_join_edges() -> Vec<StructuralEdge> {
             navigation: Navigation::Field(FieldCode(1)),
             through: EdgePath::Direct,
             seal: Seal::Exists,
-            key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+            key: EdgeKey::Unkeyed,
             target: StructuralMatch {
                 element: MatchElement::Node,
                 kinds: vec![KindBits(2)],
@@ -1478,7 +1445,7 @@ fn two_field_join_edges() -> Vec<StructuralEdge> {
             navigation: Navigation::Field(FieldCode(2)),
             through: EdgePath::Direct,
             seal: Seal::Exists,
-            key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+            key: EdgeKey::Unkeyed,
             target: StructuralMatch {
                 element: MatchElement::Node,
                 kinds: vec![KindBits(3)],
@@ -1535,7 +1502,7 @@ fn equi_join_preserves_prefix_major_window_order() -> Result<(), DirectTestError
     };
     let hits = run_fixture_plans(&provider, &[], &[window_plan], "src/win.ts", source)?;
     assert_eq!(hits.len(), 1);
-    assert_eq!((hits[0].start, hits[0].end), (0, 10));
+    assert_eq!((hits[0].start.0, hits[0].end.0), (0, 10));
     Ok(())
 }
 
@@ -1548,7 +1515,7 @@ fn equi_join_keeps_facts_dormant_when_structural_edge_rejects() -> Result<(), Di
         navigation: Navigation::Child,
         through: EdgePath::Direct,
         seal: Seal::Absent,
-        key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+        key: EdgeKey::Unkeyed,
         target: StructuralMatch {
             element: MatchElement::Node,
             kinds: vec![KindBits(2)],
@@ -1638,7 +1605,7 @@ fn identical_zero_width_sibling_tokens_keep_distinct_prev_and_next() -> Result<(
                     navigation: Navigation::Child,
                     through: EdgePath::Direct,
                     seal: Seal::Exists,
-                    key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                    key: EdgeKey::Unkeyed,
                     target: StructuralMatch {
                         element: MatchElement::Token,
                         kinds: vec![KindBits(62)],
@@ -1648,7 +1615,7 @@ fn identical_zero_width_sibling_tokens_keep_distinct_prev_and_next() -> Result<(
                                 navigation: Navigation::Prev,
                                 through: EdgePath::Direct,
                                 seal: Seal::Exists,
-                                key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                                key: EdgeKey::Unkeyed,
                                 target: StructuralMatch {
                                     element: MatchElement::Token,
                                     kinds: vec![KindBits(62)],
@@ -1661,7 +1628,7 @@ fn identical_zero_width_sibling_tokens_keep_distinct_prev_and_next() -> Result<(
                                 navigation: Navigation::Next,
                                 through: EdgePath::Direct,
                                 seal: Seal::Exists,
-                                key: ryo_plan::pattern_plan::types::EdgeKey::Unkeyed,
+                                key: EdgeKey::Unkeyed,
                                 target: StructuralMatch {
                                     element: MatchElement::Token,
                                     kinds: vec![KindBits(61)],
@@ -1685,7 +1652,7 @@ fn identical_zero_width_sibling_tokens_keep_distinct_prev_and_next() -> Result<(
     };
     let hits = run_fixture_plans(&provider, &[], &[plan], "src/zw.py", source)?;
     assert_eq!(hits.len(), 1);
-    assert_eq!((hits[0].start, hits[0].end), (1, 1));
+    assert_eq!((hits[0].start.0, hits[0].end.0), (1, 1));
     Ok(())
 }
 
@@ -1893,7 +1860,7 @@ fn op_spelling_and_source_one_of_execute_without_token_scans() -> Result<(), Dir
     };
     let hits = run_fixture_plans(&provider, &[], &[set_plan], "x.ts", b"foobar")?;
     assert_eq!(hits.len(), 1);
-    assert_eq!((hits[0].start, hits[0].end), (0, 3));
+    assert_eq!((hits[0].start.0, hits[0].end.0), (0, 3));
     assert_eq!(provider.fact_calls.get(), 0);
     Ok(())
 }
@@ -1924,6 +1891,14 @@ impl SyntaxTreeServicePort for OpTree<'_> {
     fn children(&self, node: usize, out: &mut Vec<usize>) {
         out.extend_from_slice(&self.0.nodes[node].children);
     }
+
+    fn field_children(&self, node: usize, field: FieldCode, out: &mut Vec<usize>) {
+        for &child in &self.0.nodes[node].children {
+            if self.0.nodes[child].facts.field == field {
+                out.push(child);
+            }
+        }
+    }
     fn tokens(
         &self,
         _node: usize,
@@ -1937,7 +1912,9 @@ impl SyntaxTreeServicePort for OpTree<'_> {
             Ok(self.0.nodes[node]
                 .fact_name
                 .as_ref()
-                .map_or(SyntaxValue::Absent, |name| SyntaxValue::Text(name.clone())))
+                .map_or(SyntaxValue::Absent, |name| {
+                    SyntaxValue::Text(name.as_str().into())
+                }))
         } else if property == SyntaxProperty::NumericValue {
             Ok(self.0.nodes[node]
                 .fact_number
@@ -2071,15 +2048,10 @@ fn run_op_plans(
     provider: &OpProvider,
     plans: &[MatchPlan],
 ) -> Result<Vec<DirectHit>, DirectTestError> {
-    let compiler = factory::compiler(QuietKit);
+    let compiler = compiler::factory::new(QuietKit);
     let program = compiler.compile(&[], plans)?;
     let policy = RecordingPolicy::default();
-    let mut exec = factory::executor(
-        provider,
-        &policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
+    let mut exec = factory::new(provider, &policy, matcher::factory::new(QuietKit), evaluator::factory::new(QuietKit, flow_reachability::factory::new(QuietKit)), QuietKit);
     Ok(exec.execute(
         &program,
         NameText::from("op.ts"),
@@ -2120,7 +2092,7 @@ fn op_spelling_and_not_in_execute_soundly() -> Result<(), DirectTestError> {
     };
     let op_hits = run_op_plans(&provider, &[op_plan])?;
     assert_eq!(op_hits.len(), 1);
-    assert_eq!((op_hits[0].start, op_hits[0].end), (0, 4));
+    assert_eq!((op_hits[0].start.0, op_hits[0].end.0), (0, 4));
     assert_eq!(provider.token_calls.get(), 0);
 
     // Contradictory OpSpelling intersection ("&&" AND "||") becomes Impossible -> 0 hits.
@@ -2167,7 +2139,7 @@ fn public_compile_guards_reject_node_regex_and_unsafe_or_groups() {
         alternatives: vec![],
     };
     assert!(matches!(
-        factory::compiler(QuietKit).compile(&[], &[bad_node_regex]),
+        compiler::factory::new(QuietKit).compile(&[], &[bad_node_regex]),
         Err(DirectCompileError::InvalidRegex)
     ));
 
@@ -2192,7 +2164,7 @@ fn public_compile_guards_reject_node_regex_and_unsafe_or_groups() {
         alternatives: vec![],
     };
     assert!(matches!(
-        factory::compiler(QuietKit).compile(&[], &[bad_cond_regex]),
+        compiler::factory::new(QuietKit).compile(&[], &[bad_cond_regex]),
         Err(DirectCompileError::InvalidRegex)
     ));
 
@@ -2221,7 +2193,7 @@ fn public_compile_guards_reject_node_regex_and_unsafe_or_groups() {
         alternatives: vec![],
     };
     assert!(matches!(
-        factory::compiler(QuietKit).compile(&[], &[bad_wrapped_regex]),
+        compiler::factory::new(QuietKit).compile(&[], &[bad_wrapped_regex]),
         Err(DirectCompileError::InvalidRegex)
     ));
 }
@@ -2246,7 +2218,7 @@ fn public_compile_guards_reject_unsafe_or_groups() {
         alternatives: vec![],
     };
     assert!(matches!(
-        factory::compiler(QuietKit).compile(
+        compiler::factory::new(QuietKit).compile(
             &[],
             &[make_or_plan(MatchCondition {
                 left: MatchValue::Read(
@@ -2260,7 +2232,7 @@ fn public_compile_guards_reject_unsafe_or_groups() {
         Err(DirectCompileError::InvalidRegex)
     ));
     assert!(matches!(
-        factory::compiler(QuietKit).compile(
+        compiler::factory::new(QuietKit).compile(
             &[],
             &[make_or_plan(MatchCondition {
                 left: MatchValue::SameSet(Count(0), Count(0)),
@@ -2271,7 +2243,7 @@ fn public_compile_guards_reject_unsafe_or_groups() {
         Err(DirectCompileError::InvalidRegex)
     ));
     assert!(matches!(
-        factory::compiler(QuietKit).compile(
+        compiler::factory::new(QuietKit).compile(
             &[],
             &[make_or_plan(MatchCondition {
                 left: MatchValue::Read(Count(0), MatchProperty::Fact(SyntaxProperty::FlowPath)),
@@ -2323,7 +2295,7 @@ fn edge_key_and_or_groups_execute_soundly() -> Result<(), DirectTestError> {
     };
     let keyed_hits = run_op_plans(&provider, &[keyed_plan])?;
     assert_eq!(keyed_hits.len(), 1);
-    assert_eq!((keyed_hits[0].start, keyed_hits[0].end), (10, 14));
+    assert_eq!((keyed_hits[0].start.0, keyed_hits[0].end.0), (10, 14));
 
     // `where (... or ...)` evaluates true on branch 1 (num=1) or branch 2 (num=3), rejects num=2.
     let disj_plan = MatchPlan {
@@ -2361,8 +2333,8 @@ fn edge_key_and_or_groups_execute_soundly() -> Result<(), DirectTestError> {
     };
     let disj_hits = run_op_plans(&provider, &[disj_plan])?;
     assert_eq!(disj_hits.len(), 2);
-    assert_eq!((disj_hits[0].start, disj_hits[0].end), (0, 4));
-    assert_eq!((disj_hits[1].start, disj_hits[1].end), (10, 14));
+    assert_eq!((disj_hits[0].start.0, disj_hits[0].end.0), (0, 4));
+    assert_eq!((disj_hits[1].start.0, disj_hits[1].end.0), (10, 14));
     Ok(())
 }
 
@@ -2414,22 +2386,17 @@ fn file_only_or_groups_reject_pre_parse_with_zero_facts() -> Result<(), DirectTe
     assert_eq!(dormant_provider.fact_calls.get(), 0);
 
     // Verify required ProgramProfile + ExecutionProfile contract records exact counts.
-    let compiler = factory::compiler(QuietKit);
+    let compiler = compiler::factory::new(QuietKit);
     let program = compiler.compile(&[], &[file_or_plan])?;
-    let static_profile = program.profile();
+    let static_profile = &program.profile;
     assert_eq!(static_profile.rules, Count(1));
     assert_eq!(static_profile.clauses, Count(1));
     assert_eq!(static_profile.screened_clauses, Count(1));
     assert_eq!(static_profile.unscreened_clauses, Count(0));
 
     let policy = RecordingPolicy::default();
-    let mut exec = factory::executor(
-        &dormant_provider,
-        &policy,
-        flow_reachability::factory::new(QuietKit),
-        QuietKit,
-    );
-    let mut run_profile = super::schema::ExecutionProfile::for_program(&program);
+    let mut exec = factory::new(&dormant_provider, &policy, matcher::factory::new(QuietKit), evaluator::factory::new(QuietKit, flow_reachability::factory::new(QuietKit)), QuietKit);
+    let mut run_profile = super::schema::ExecutionProfile::from(&program);
     let hits = exec.execute_profiled(
         &program,
         NameText::from("src/other.ts"),
@@ -2500,7 +2467,7 @@ fn public_compiler_rejects_cyclic_edge_keys_and_slot_aliasing() {
         alternatives: vec![],
     };
     assert!(matches!(
-        factory::compiler(QuietKit).compile(&[], &[cyclic_plan]),
+        compiler::factory::new(QuietKit).compile(&[], &[cyclic_plan]),
         Err(DirectCompileError::CyclicEdgeKey)
     ));
 
@@ -2534,7 +2501,7 @@ fn public_compiler_rejects_cyclic_edge_keys_and_slot_aliasing() {
         alternatives: vec![],
     };
     assert!(matches!(
-        factory::compiler(QuietKit).compile(&[], &[aliased_plan]),
+        compiler::factory::new(QuietKit).compile(&[], &[aliased_plan]),
         Err(DirectCompileError::InvalidCapture)
     ));
 }
@@ -2577,7 +2544,7 @@ fn self_dependent_edge_key_is_rejected_and_profile_merge_preserves_counts() {
         alternatives: vec![],
     };
     assert!(matches!(
-        factory::compiler(QuietKit).compile(&[], &[self_dep_plan]),
+        compiler::factory::new(QuietKit).compile(&[], &[self_dep_plan]),
         Err(DirectCompileError::CyclicEdgeKey)
     ));
 
@@ -2589,7 +2556,7 @@ fn self_dependent_edge_key_is_rejected_and_profile_merge_preserves_counts() {
         per_rule_emitted: vec![Count(0), Count(1)],
         ..crate::direct_match::schema::ExecutionProfile::default()
     };
-    dst.merge(&src);
+    dst += &src;
     assert_eq!(dst.per_rule_dispatches, vec![Count(3), Count(7)]);
     assert_eq!(dst.per_rule_hits, vec![Count(1), Count(2)]);
     assert_eq!(dst.per_rule_emitted, vec![Count(0), Count(1)]);
@@ -2635,5 +2602,111 @@ fn ordered_file_or_groups_reject_pre_parse_with_zero_facts() -> Result<(), Direc
     assert_eq!(hits.len(), 0);
     assert_eq!(provider.parses.get(), 0);
     assert_eq!(provider.fact_calls.get(), 0);
+    Ok(())
+}
+
+#[test]
+fn edge_key_provenance_rejects_invalid_and_allows_nested_keyed() -> Result<(), DirectTestError> {
+    let make_edge = |seal: Seal, key: EdgeKey, target_cap: CaptureMode| StructuralEdge {
+        navigation: Navigation::After,
+        through: EdgePath::Direct,
+        seal,
+        key,
+        target: StructuralMatch {
+            element: MatchElement::Node,
+            kinds: vec![KindBits(2)],
+            tests: vec![],
+            edges: vec![],
+            capture: target_cap,
+        },
+    };
+    let make_plan = |edges: Vec<StructuralEdge>| MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![],
+                edges,
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            or_groups: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    // 1. Seal::Count(0) cannot provide owner capture for a later keyed edge.
+    let zero_owner = make_plan(vec![
+        make_edge(Seal::Count(Count(0)), EdgeKey::Unkeyed, CaptureMode::Operand(Count(1))),
+        make_edge(
+            Seal::Exists,
+            EdgeKey::Equal {
+                sibling: Count(2),
+                owner: Count(1),
+                property: MatchProperty::Text,
+            },
+            CaptureMode::Operand(Count(2)),
+        ),
+    ]);
+    assert!(matches!(
+        compiler::factory::new(QuietKit).compile(&[], &[zero_owner]),
+        Err(DirectCompileError::CyclicEdgeKey)
+    ));
+    // 2. Non-indexable MatchProperty::Line rejected at compile time.
+    let bad_prop = make_plan(vec![make_edge(
+        Seal::Exists,
+        EdgeKey::Equal {
+            sibling: Count(1),
+            owner: Count(0),
+            property: MatchProperty::Line,
+        },
+        CaptureMode::Operand(Count(1)),
+    )]);
+    assert!(matches!(
+        compiler::factory::new(QuietKit).compile(&[], &[bad_prop]),
+        Err(DirectCompileError::CyclicEdgeKey)
+    ));
+    // 3. Missing sibling slot rejected at compile time.
+    let missing_sib = make_plan(vec![make_edge(
+        Seal::Exists,
+        EdgeKey::Equal {
+            sibling: Count(9),
+            owner: Count(0),
+            property: MatchProperty::Text,
+        },
+        CaptureMode::Operand(Count(1)),
+    )]);
+    assert!(matches!(
+        compiler::factory::new(QuietKit).compile(&[], &[missing_sib]),
+        Err(DirectCompileError::CyclicEdgeKey)
+    ));
+    // 4. Nested keyed-inside-keyed compiles cleanly (sibling_index disables caching).
+    let nested = make_plan(vec![StructuralEdge {
+        navigation: Navigation::After,
+        through: EdgePath::Direct,
+        seal: Seal::Exists,
+        key: EdgeKey::Equal {
+            sibling: Count(1),
+            owner: Count(0),
+            property: MatchProperty::Text,
+        },
+        target: StructuralMatch {
+            element: MatchElement::Node,
+            kinds: vec![KindBits(2)],
+            tests: vec![],
+            edges: vec![make_edge(
+                Seal::Exists,
+                EdgeKey::Equal {
+                    sibling: Count(2),
+                    owner: Count(1),
+                    property: MatchProperty::Text,
+                },
+                CaptureMode::Operand(Count(2)),
+            )],
+            capture: CaptureMode::Operand(Count(1)),
+        },
+    }]);
+    let _compiled = compiler::factory::new(QuietKit).compile(&[], &[nested])?;
     Ok(())
 }

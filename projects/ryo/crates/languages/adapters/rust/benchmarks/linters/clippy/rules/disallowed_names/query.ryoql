@@ -1,5 +1,5 @@
 match "ident-pat" {
-    name: name { has n: token ident where n.matches = "^(foo|baz|quux)$" },
+    name: n: name where n.text in ["foo", "baz", "quux"],
     not exists ancestor "fn" | module { has attr { has "path-meta" { has path { not exists has path, has "path-segment" { has ref: "name-ref" where ref.text = test } } } } },
     not exists ancestor "fn" | module { has attr { has "cfg-meta" { has testKey: "cfg-atom" where testKey.text = test } } },
     not exists ancestor "fn-ptr-type",
