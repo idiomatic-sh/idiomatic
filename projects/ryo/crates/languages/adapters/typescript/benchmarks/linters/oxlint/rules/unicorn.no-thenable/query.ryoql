@@ -1,4 +1,4 @@
-pattern definition = "call-expression" { not exists has oc: token punctuator where oc.text = "?.", callee: "member-expression" { not exists has opt: token punctuator where opt.text = "?.", object: o: identifier { has t: token "identifier-token" where t.matches = "^(Object|Reflect)$" }, property: k: identifier | literal | "template-literal" }, count(arguments: _) = 3 };
+pattern definition = "call-expression" { not exists has oc: token punctuator where oc.text = "?.", callee: "member-expression" { not exists has opt: token punctuator where opt.text = "?.", object: o: identifier where o.text in ["Object", "Reflect"], property: k: identifier | literal | "template-literal" }, count(arguments: _) = 3 };
 match property | "method-definition" | "property-definition" { not exists parent "object-pattern", key: n: identifier where n.text = "then" };
 emit n suppress comments("no-thenable") from "typescript/oxlint/eslint-directives";
 

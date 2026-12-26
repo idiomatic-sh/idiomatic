@@ -1,0 +1,19 @@
+[[cases]]
+name = "charset-after-rule"
+files = { "a.css" = "a { color: red; }\n@charset \"utf-8\";\n" }
+expected = [{ file = "a.css", start = 18, end = 35 }]
+
+[[cases]]
+name = "charset-single-quotes"
+files = { "a.css" = "@charset 'utf-8';\n" }
+expected = [{ file = "a.css", start = 0, end = 8 }]
+
+[[cases]]
+name = "valid-charset-ok"
+files = { "a.css" = "@charset \"utf-8\";\na { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "a { color: red; }\n/* stylelint-disable-next-line at-charset-rule-no-invalid */\n@charset \"utf-8\";\n" }
+expected = []

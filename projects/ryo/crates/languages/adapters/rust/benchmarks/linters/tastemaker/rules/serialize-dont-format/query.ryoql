@@ -1,0 +1,9 @@
+match s: token string | "byte-string"
+where s.excludes = "\n"
+    and s.excludes = "`"
+    and s.matches = "(?:\\n\[[^\]]+\]\\n|(?:^b?r?#*\x22|\\n|, |\{ |\})[a-z][a-zA-Z0-9_-]* = (?:\\\x22|\[)?\{|\{\{ (?:[a-z][a-zA-Z0-9_-]* = |\{.*\} \}\})|(?:\{|,)\\\x22[a-z][a-zA-Z0-9_-]*\\\x22:)";
+emit s;
+
+match s: token string | "byte-string"
+where s.matches = "\n(?:\[[^\]\n]+\]\n|[a-z][a-zA-Z0-9_-]* = (?:\{|\[\{))";
+emit s;

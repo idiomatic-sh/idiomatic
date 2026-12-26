@@ -1,0 +1,19 @@
+match c: "call-expression" {
+    function: fn: "selector-expression",
+    arguments: "argument-list" {
+        count(has _) = 1,
+        has s: "interpreted-string-literal" | "raw-string-literal"
+    }
+} where fn.qualified_name in ["fmt.Sprintf", "fmt.Printf", "fmt.Errorf"]
+    and s.string_decoded excludes "%";
+emit fn suppress comments("unnecessary-format") from "go/revive/revive-directives";
+
+match c: "call-expression" {
+    function: fn: "selector-expression",
+    arguments: "argument-list" {
+        count(has _) = 2,
+        last has s: "interpreted-string-literal" | "raw-string-literal"
+    }
+} where fn.qualified_name = "fmt.Fprintf"
+    and s.string_decoded excludes "%";
+emit fn suppress comments("unnecessary-format") from "go/revive/revive-directives";

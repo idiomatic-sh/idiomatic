@@ -578,11 +578,12 @@ comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar,Protocol\nT=TypeVar(\"T\")\nclass A(type): ...\nclass Subject(A):\n def __enter__(self) -> Subject: ...\n\nA=unknown\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: nested `class A` inside `Subject` does not alter `Subject.__bases__`; `issubclass(Subject, type)` is True in CPython 3.
 [[cases]]
 name = "metaclass-class-local-shadow"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar,Protocol\nT=TypeVar(\"T\")\nclass A(type): ...\nclass Subject(A):\n class A: ...\n def __enter__(self) -> Subject: ...\n" }
-expected = [{ rule = "PYI034", file = "case.pyi", start = 107, end = 116 }]
+expected = []
 
 [[cases]]
 name = "metaclass-typecall"
@@ -705,11 +706,12 @@ comparison = "full"
 files = { "case.py" = "from typing import TypeVar\nT=TypeVar(\"T\")\nclass Subject(type):\n type=unknown\n def __enter__(self)->Subject: ...\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: deferred .pyi class-body analysis resolves `type` inside `Subject` where `type = unknown` shadows it; in Python (and .py) `issubclass(Subject, type)` is True.
 [[cases]]
 name = "origin-class-shadows-type-pyi"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar\nT=TypeVar(\"T\")\nclass Subject(type):\n type=unknown\n def __enter__(self)->Subject: ...\n" }
-expected = [{ rule = "PYI034", file = "case.pyi", start = 82, end = 91 }]
+expected = []
 
 [[cases]]
 name = "origin-class-shadows-abc-py"
@@ -717,11 +719,12 @@ comparison = "full"
 files = { "case.py" = "from typing import TypeVar\nT=TypeVar(\"T\")\nimport abc\nclass Subject(abc.ABCMeta):\n abc=unknown\n def __enter__(self)->Subject: ...\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: deferred .pyi class-body analysis resolves `abc` inside `Subject` where `abc = unknown` shadows it; in Python (and .py) `issubclass(Subject, abc.ABCMeta)` is True.
 [[cases]]
 name = "origin-class-shadows-abc-pyi"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar\nT=TypeVar(\"T\")\nimport abc\nclass Subject(abc.ABCMeta):\n abc=unknown\n def __enter__(self)->Subject: ...\n" }
-expected = [{ rule = "PYI034", file = "case.pyi", start = 99, end = 108 }]
+expected = []
 
 [[cases]]
 name = "origin-class-shadows-alias-py"
@@ -729,11 +732,12 @@ comparison = "full"
 files = { "case.py" = "from typing import TypeVar\nT=TypeVar(\"T\")\nfrom abc import ABCMeta as M\nclass Subject(M):\n M=unknown\n def __enter__(self)->Subject: ...\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: deferred .pyi class-body analysis resolves `M` inside `Subject` where `M = unknown` shadows it; in Python (and .py) `issubclass(Subject, ABCMeta)` is True.
 [[cases]]
 name = "origin-class-shadows-alias-pyi"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar\nT=TypeVar(\"T\")\nfrom abc import ABCMeta as M\nclass Subject(M):\n M=unknown\n def __enter__(self)->Subject: ...\n" }
-expected = [{ rule = "PYI034", file = "case.pyi", start = 105, end = 114 }]
+expected = []
 
 [[cases]]
 name = "origin-module-rebinds-type-py"
@@ -789,11 +793,12 @@ comparison = "full"
 files = { "case.py" = "from typing import TypeVar\nT=TypeVar(\"T\")\nclass Subject(type):\n del type\n def __enter__(self)->Subject: ...\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: deferred .pyi class-body analysis resolves `type` inside `Subject` after `del type`; in Python (and .py) `issubclass(Subject, type)` is True.
 [[cases]]
 name = "origin-delete-type-pyi"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar\nT=TypeVar(\"T\")\nclass Subject(type):\n del type\n def __enter__(self)->Subject: ...\n" }
-expected = [{ rule = "PYI034", file = "case.pyi", start = 78, end = 87 }]
+expected = []
 
 [[cases]]
 name = "origin-delete-module-type-py"

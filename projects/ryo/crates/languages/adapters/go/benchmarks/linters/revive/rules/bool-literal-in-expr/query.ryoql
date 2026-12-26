@@ -1,0 +1,9 @@
+match e: "binary-expression" {
+    left: "true" | "false"
+} where e.op in ["eql", "neq", "land", "lor"];
+emit e suppress comments("bool-literal-in-expr") from "go/revive/revive-directives";
+
+match e: "binary-expression" {
+    right: "true" | "false"
+} where e.op in ["eql", "neq", "land", "lor"];
+emit e suppress comments("bool-literal-in-expr") from "go/revive/revive-directives";

@@ -1,0 +1,38 @@
+[[cases]]
+name = "unused-return-value-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs, kw, m, s, t) do
+    Regex.run(~r/a/, "a")
+    :ok
+  end
+end
+""" }
+expected = [
+  { rule = "warning-unused-regex-operation", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "assigned-or-returned-value-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs, kw, m, s, t) do
+    _res = Regex.run(~r/a/, "a")
+    Regex.run(~r/a/, "a")
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-with-credo-directive"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs, kw, m, s, t) do
+    # credo:disable-for-next-line Credo.Check.Warning.UnusedRegexOperation
+    Regex.run(~r/a/, "a")
+    :ok
+  end
+end
+""" }
+expected = []

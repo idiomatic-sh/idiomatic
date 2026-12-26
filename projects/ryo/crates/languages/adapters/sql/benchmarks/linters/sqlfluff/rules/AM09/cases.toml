@@ -1,0 +1,19 @@
+[[cases]]
+name = "limit-without-order-by"
+files = { "a.sql" = "SELECT a FROM t LIMIT 10;\n" }
+expected = [{ file = "a.sql", start = 16, end = 24 }]
+
+[[cases]]
+name = "limit-offset-without-order-by"
+files = { "a.sql" = "SELECT a FROM t LIMIT 10 OFFSET 5;\n" }
+expected = [{ file = "a.sql", start = 16, end = 33 }]
+
+[[cases]]
+name = "limit-with-order-by-ok"
+files = { "a.sql" = "SELECT a FROM t ORDER BY a LIMIT 10;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a FROM t LIMIT 10; -- noqa: AM09\n" }
+expected = []

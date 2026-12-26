@@ -1,0 +1,19 @@
+[[cases]]
+name = "svg_missing_focusable_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><svg viewBox=\"0 0 10 10\"></svg></body></html>"
+
+[[cases.expected]]
+rule = "svg-focusable"
+file = "index.html"
+start = 66
+end = 97
+
+[[cases]]
+name = "svg_with_focusable_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><svg focusable=\"false\" viewBox=\"0 0 10 10\"></svg></body></html>"
+

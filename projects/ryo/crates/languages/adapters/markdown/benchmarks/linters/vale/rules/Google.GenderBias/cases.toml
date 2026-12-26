@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_gendered_terms"
+files = { "doc.md" = "The manpower and firemen joined the chairman? No, mankind.\n" }
+expected = [
+    { rule = "Google.GenderBias", file = "doc.md", line = 1 },
+    { rule = "Google.GenderBias", file = "doc.md", line = 1 },
+    { rule = "Google.GenderBias", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_inclusive_terms"
+files = { "doc.md" = "The personnel and firefighters joined humanity.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Identifier `manpower` and:\n\n```\nwaitress\n```\n" }
+expected = []

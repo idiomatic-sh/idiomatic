@@ -1,0 +1,24 @@
+[[cases]]
+name = "independent-slots"
+files = { "src/lib.rs" = "mod nested {\n    compile_error!(\"TM: provide the registration\");\n    type Input = core::compile_error!(\"TM: choose the input type\");\n    fn run() {\n        compile_error! /* required */ (\n            \"TM: supply the handler\",\n        );\n    }\n}\n" }
+expected = [{ file = "src/lib.rs", start = 32, end = 62 }, { file = "src/lib.rs", start = 103, end = 130 }, { file = "src/lib.rs", start = 200, end = 224 }]
+
+[[cases]]
+name = "nested-macro"
+files = { "src/lib.rs" = "fn run() {\n    outer!(\n        compile_error!(\"ordinary error\"),\n        other!(\"TM: unrelated\"),\n        inner!(core::compile_error! /* fill */ {r#\"TM: supply the value\"#}),\n        compile_error![\"TM: supply the fallback\"],\n    );\n}\n" }
+expected = [{ file = "src/lib.rs", start = 146, end = 171 }, { file = "src/lib.rs", start = 198, end = 223 }]
+
+[[cases]]
+name = "no-slots"
+files = { "src/lib.rs" = "// compile_error!(\"TM: an example\");\nconst EXAMPLE: &str = r#\"compile_error!(\"TM: an example\")\"#;\n#[cfg(any())]\ncompile_error!(\"unsupported TM: feature\");\nfn run() {\n    println!(\"TM: ordinary output\");\n    compile_error::other!(\"TM: another macro\");\n    other!(compile_error!(\"ordinary\"), log!(\"TM: ordinary\"));\n}\n" }
+expected = []
+
+[[cases]]
+name = "same-line"
+files = { "src/lib.rs" = "fn run() {\n    pair!(compile_error!(\"TM: first\"), compile_error!(\"TM: second\"));\n}\n" }
+expected = [{ file = "src/lib.rs", start = 36, end = 47 }, { file = "src/lib.rs", start = 65, end = 77 }]
+
+[[cases]]
+name = "legacy-instruction"
+files = { "src/service.rs" = "// TM: remove before review. Supply the production dependency.\n" }
+expected = [{ file = "src/service.rs", start = 0, end = 62 }]

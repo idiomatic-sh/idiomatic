@@ -2,5 +2,5 @@ pattern blank = program { not exists contains except "empty-statement" | "block-
 match n: @blank where n.end <= 100;
 emit n suppress comments("no-empty-file") from "typescript/oxlint/eslint-directives";
 
-match @blank { first has n: token line | block where n.capture = "^(?s-u)(.{100})" } where n.end = 100;
+match n: file { not exists contains except "empty-statement" | "block-statement" | "expression-statement" | literal, not exists has t: token line where t.matches = "^///", not exists contains "expression-statement" { has p: token punctuator where p.text = "(" }, not exists body: "expression-statement" { after _ }, not exists body: "block-statement" { contains "expression-statement" } } where n.capture = "^(?s-u)(.{100})";
 emit n suppress comments("no-empty-file") from "typescript/oxlint/eslint-directives";

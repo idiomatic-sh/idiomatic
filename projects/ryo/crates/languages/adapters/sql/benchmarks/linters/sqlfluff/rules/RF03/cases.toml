@@ -1,0 +1,34 @@
+[[cases]]
+name = "qualified-then-unqualified"
+files = { "a.sql" = "SELECT foo.a, b FROM foo;\n" }
+expected = [{ file = "a.sql", start = 14, end = 15 }]
+
+[[cases]]
+name = "unqualified-then-qualified"
+files = { "a.sql" = "SELECT a, foo.b FROM foo;\n" }
+expected = [{ file = "a.sql", start = 10, end = 15 }]
+
+[[cases]]
+name = "all-qualified-ok"
+files = { "a.sql" = "SELECT foo.a, foo.b FROM foo;\n" }
+expected = []
+
+[[cases]]
+name = "all-unqualified-ok"
+files = { "a.sql" = "SELECT a, b FROM foo;\n" }
+expected = []
+
+[[cases]]
+name = "multi-table-ignored"
+files = { "a.sql" = "SELECT a, foo.b FROM foo INNER JOIN bar ON foo.id = bar.id;\n" }
+expected = []
+
+[[cases]]
+name = "distinct-statements-independent"
+files = { "a.sql" = "SELECT foo.a FROM foo;\nSELECT b FROM bar;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT foo.a, b FROM foo; -- noqa: RF03\n" }
+expected = []

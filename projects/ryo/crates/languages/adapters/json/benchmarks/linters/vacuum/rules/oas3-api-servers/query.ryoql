@@ -1,0 +1,23 @@
+match root_obj: object {
+    has oa: member where oa.static_name = "openapi",
+    not exists has sm: member {
+        value: array {
+            has object
+        }
+    } where sm.static_name = "servers"
+} where root_obj.qualified_name = "";
+emit root_obj;
+
+match srv: object {
+    not exists has um: member where um.static_name = "url"
+} where srv.qualified_name matches "^/servers/[0-9]+$";
+emit srv;
+
+match um: member {
+    name: k: string,
+    value: v: string
+} where um.qualified_name matches "^/servers/[0-9]+/url$"
+  and v.string_decoded != "/"
+  and v.string_decoded ends_with "/"
+  and v.string_decoded excludes "\{.*\}";
+emit k;

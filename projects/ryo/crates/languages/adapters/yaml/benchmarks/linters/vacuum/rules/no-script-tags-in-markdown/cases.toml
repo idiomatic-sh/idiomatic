@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_script_tag_in_description"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: 'Hello <script>alert(1)</script>'\npaths: {}\n" }
+expected = [
+    { rule = "no-script-tags-in-markdown", file = "api.yaml", start = 64, end = 97 },
+]
+
+[[cases]]
+name = "accepts_clean_description"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: Hello **world**\npaths: {}\n" }
+expected = []

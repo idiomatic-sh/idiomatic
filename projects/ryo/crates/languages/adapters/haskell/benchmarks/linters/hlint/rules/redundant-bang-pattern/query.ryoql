@@ -1,0 +1,13 @@
+match s: strict {
+    "pattern": parens {
+        "pattern": apply {
+            function: constructor
+        }
+    }
+};
+emit s suppress comments("Redundant bang pattern") from "haskell/hlint/hlint-directives";
+
+match s: strict {
+    "pattern": constructor
+};
+emit s suppress comments("Redundant bang pattern") from "haskell/hlint/hlint-directives";

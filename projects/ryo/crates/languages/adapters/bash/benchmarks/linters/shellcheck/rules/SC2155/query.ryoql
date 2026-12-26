@@ -1,0 +1,6 @@
+match "declaration-command" {
+    has a: "variable-assignment" {
+        contains "command-substitution"
+    }
+};
+emit a suppress comments("SC2155") from "bash/shellcheck/shellcheck-directives";

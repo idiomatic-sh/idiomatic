@@ -1,0 +1,17 @@
+[[cases]]
+name = "subshell-around-if-cond"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nif ( [ -f a ] && [ -f b ] ); then echo ok; fi\n" }
+expected = [{ rule = "SC2233", file = "case.sh", start = 15, end = 39 }]
+
+[[cases]]
+name = "direct-if-cond-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nif [ -f a ] && [ -f b ]; then echo ok; fi\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2233\nif ( [ -f a ] && [ -f b ] ); then echo ok; fi\n" }
+expected = []

@@ -1,0 +1,34 @@
+[[cases]]
+name = "unknown-at-rule-with-block"
+files = { "a.css" = "@unknown { color: red; }\n" }
+expected = [{ file = "a.css", start = 0, end = 24 }]
+
+[[cases]]
+name = "unknown-at-rule-with-prelude"
+files = { "a.css" = "@unknown foo;\n" }
+expected = [{ file = "a.css", start = 0, end = 13 }]
+
+[[cases]]
+name = "known-media-ok"
+files = { "a.css" = "@media screen { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "known-layer-ok"
+files = { "a.css" = "@layer base { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "vendor-prefixed-ok"
+files = { "a.css" = "@-webkit-keyframes fade { from { opacity: 0; } }\n" }
+expected = []
+
+[[cases]]
+name = "charset-ok"
+files = { "a.css" = "@charset \"UTF-8\";\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line at-rule-no-unknown */\n@unknown { color: red; }\n" }
+expected = []

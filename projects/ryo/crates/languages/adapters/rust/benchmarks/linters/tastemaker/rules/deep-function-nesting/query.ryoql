@@ -1,0 +1,4 @@
+match f: "fn" {
+    ancestor "fn" { ancestor "fn" }
+};
+emit f;

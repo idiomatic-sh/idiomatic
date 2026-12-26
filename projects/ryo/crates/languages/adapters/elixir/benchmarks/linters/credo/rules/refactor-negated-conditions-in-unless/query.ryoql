@@ -1,0 +1,8 @@
+match c: call {
+    target: t: identifier where t.static_name = "unless",
+    not exists parent u: "unary-operator" where u.op = "@",
+    has arguments {
+        has neg: "unary-operator" { not exists prior _ } where neg.op in ["!", "not"]
+    }
+};
+emit neg suppress comments("Credo.Check.Refactor.NegatedConditionsInUnless") from "elixir/credo/credo-directives";

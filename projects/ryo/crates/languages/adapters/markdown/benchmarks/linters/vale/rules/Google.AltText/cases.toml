@@ -1,0 +1,22 @@
+[[cases]]
+name = "flags_redundant_image_of_alt"
+files = { "doc.md" = "![image of a cluster](cluster.png)\n\n![An photo of logs](logs.png)\n" }
+expected = [
+    { rule = "Google.AltText", file = "doc.md", line = 1 },
+    { rule = "Google.AltText", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "accepts_descriptive_alt_text"
+files = { "doc.md" = "![Cluster topology diagram](cluster.png)\n\n![image offline mode](mode.png)\n" }
+expected = []
+
+[[cases]]
+name = "skips_fenced_code_images"
+files = { "doc.md" = "```markdown\n![screenshot of dashboard](dash.png)\n```\n" }
+expected = []
+
+[[cases]]
+name = "respects_rule_disable_comment"
+files = { "doc.md" = "<!-- vale Google.AltText = NO -->\n![picture of a node](node.png)\n<!-- vale Google.AltText = YES -->\n" }
+expected = []

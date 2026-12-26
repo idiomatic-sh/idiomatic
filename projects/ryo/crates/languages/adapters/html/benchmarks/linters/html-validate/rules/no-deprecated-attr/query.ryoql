@@ -1,0 +1,10 @@
+import const DEPRECATED_HTML_ATTRS from "html/html-validate/deprecated-attrs";
+
+match e: "element" {
+    attribute: a: attribute
+} where e.qualified_name starts_with "html:"
+    and (
+        a.static_name in ["contextmenu", "dropzone", "onshow"]
+        or (e.static_name, a.static_name) in @DEPRECATED_HTML_ATTRS
+    );
+emit a suppress comments("no-deprecated-attr") from "html/html-validate/html-validate-directives";

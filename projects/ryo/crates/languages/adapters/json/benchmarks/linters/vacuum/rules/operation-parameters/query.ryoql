@@ -1,0 +1,50 @@
+match p2: object {
+    has nm2: member { value: n2: string } where nm2.static_name = "name",
+    has im2: member { value: i2: string } where im2.static_name = "in",
+    parent array {
+        parent pm: member where pm.static_name = "parameters"
+    },
+    after p1: object {
+        has nm1: member { value: n1: string } where nm1.static_name = "name",
+        has im1: member { value: i1: string } where im1.static_name = "in"
+    }
+} where pm.qualified_name matches "^/paths/[^/]+/parameters$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/parameters$"
+  and n2.string_decoded = n1.string_decoded
+  and i2.string_decoded = i1.string_decoded;
+emit p2;
+
+match p2: object {
+    has rm2: member { value: r2: string } where rm2.static_name = "$ref",
+    parent array {
+        parent pm: member where pm.static_name = "parameters"
+    },
+    after p1: object {
+        has rm1: member { value: r1: string } where rm1.static_name = "$ref"
+    }
+} where pm.qualified_name matches "^/paths/[^/]+/parameters$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/parameters$"
+  and r2.string_decoded = r1.string_decoded;
+emit p2;
+
+match p2: object {
+    has im2: member { value: i2: string where i2.string_decoded = "body" } where im2.static_name = "in",
+    parent array {
+        parent pm: member where pm.static_name = "parameters"
+    },
+    after p1: object {
+        has im1: member { value: i1: string where i1.string_decoded = "body" } where im1.static_name = "in"
+    }
+} where pm.qualified_name matches "^/paths/[^/]+/parameters$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/parameters$";
+emit p2;
+
+match pm: member {
+    name: k: string,
+    value: array {
+        has object {
+            has b: member { value: bv: string where bv.string_decoded = "body" } where b.static_name = "in"
+        },
+        has object {
+            has f: member { value: fv: string where fv.string_decoded = "formData" } where f.static_name = "in"
+        }
+    }
+} where pm.qualified_name matches "^/paths/[^/]+/parameters$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/parameters$";
+emit k;

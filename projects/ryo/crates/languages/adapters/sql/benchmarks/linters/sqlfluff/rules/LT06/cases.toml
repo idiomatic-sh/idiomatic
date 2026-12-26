@@ -1,0 +1,19 @@
+[[cases]]
+name = "space-before-func-paren"
+files = { "a.sql" = "SELECT COUNT (*) AS c FROM t;\n" }
+expected = [{ file = "a.sql", start = 7, end = 16 }]
+
+[[cases]]
+name = "space-before-scalar-func-paren"
+files = { "a.sql" = "SELECT LOWER (a) AS x FROM t;\n" }
+expected = [{ file = "a.sql", start = 7, end = 16 }]
+
+[[cases]]
+name = "no-space-func-paren-ok"
+files = { "a.sql" = "SELECT COUNT(*) AS c FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT COUNT (*) AS c FROM t; -- noqa: LT06\n" }
+expected = []

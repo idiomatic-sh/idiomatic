@@ -1,0 +1,24 @@
+[[cases]]
+name = "unknown-tag"
+files = { "a.css" = "unknown { color: red; }\n" }
+expected = [{ file = "a.css", start = 0, end = 7 }]
+
+[[cases]]
+name = "unknown-tag-in-is"
+files = { "a.css" = ":is(div, bogus) { color: red; }\n" }
+expected = [{ file = "a.css", start = 9, end = 14 }]
+
+[[cases]]
+name = "known-html-svg-and-custom-elements-ok"
+files = { "a.css" = "div > span, svg linearGradient, my-widget { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "keyframes-from-to-ok"
+files = { "a.css" = "@keyframes spin { from { opacity: 0; } to { opacity: 1; } }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line selector-type-no-unknown */\nunknown { color: red; }\n" }
+expected = []

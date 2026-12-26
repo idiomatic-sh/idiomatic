@@ -1,0 +1,9 @@
+[[cases]]
+name = "sample-passed-over-when-its-tool-is-missing"
+files = { "tests/samples.rs" = "use std::io::Write as _;\nfn fixed_programs_build_and_pass(samples: &[Sample]) -> Vec<String> {\n    let mut failures = Vec::new();\n    for sample in samples {\n        let case = format!(\"{}: every row fixed\", sample.name);\n        if let Some(missing) = sample.commands.first() {\n            drop(writeln!(\n                std::io::stderr(),\n                \"{case}: `{missing}` is not installed\"\n            ));\n            continue;\n        }\n        failures.extend(run(sample));\n    }\n    failures\n}\nfn other(path: &std::path::Path) -> Result<(), String> {\n    let Ok(text) = std::fs::read_to_string(path) else {\n        eprintln!(\"no {}, nothing to compare\", path.display());\n        return Ok(());\n    };\n    compare(&text)\n}\n" }
+expected = [{ file = "tests/samples.rs", start = 424, end = 432 }, { file = "tests/samples.rs", start = 688, end = 701 }]
+
+[[cases]]
+name = "failures-said-and-progress-printed"
+files = { "tests/samples.rs" = "fn fixed(samples: &[Sample]) -> Result<(), String> {\n    for sample in samples {\n        eprintln!(\"checking {}\", sample.name);\n        let Some(first) = sample.commands.first() else {\n            continue;\n        };\n        if !installed(first) {\n            eprintln!(\"{} is not installed\", first);\n            return Err(format!(\"`{first}` is not installed\"));\n        }\n        if sample.rows.is_empty() {\n            println!(\"{} has no row\", sample.name);\n            panic!(\"{} has no row to fix\", sample.name);\n        }\n    }\n    Ok(())\n}\n" }
+expected = []

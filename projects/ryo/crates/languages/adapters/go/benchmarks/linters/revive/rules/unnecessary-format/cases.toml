@@ -1,0 +1,19 @@
+[[cases]]
+name = "sprintf-without-verbs"
+files = { "a.go" = "package p\n\nimport \"fmt\"\n\nfunc f() string {\n\treturn fmt.Sprintf(\"hello\")\n}\n" }
+expected = [{ file = "a.go", start = 51, end = 62 }]
+
+[[cases]]
+name = "printf-without-verbs"
+files = { "a.go" = "package p\n\nimport \"fmt\"\n\nfunc f() {\n\tfmt.Printf(\"world\")\n}\n" }
+expected = [{ file = "a.go", start = 37, end = 47 }]
+
+[[cases]]
+name = "sprintf-with-verbs-ok"
+files = { "a.go" = "package p\n\nimport \"fmt\"\n\nfunc f(n int) string {\n\treturn fmt.Sprintf(\"%d\", n)\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nimport \"fmt\"\n\nfunc f() string {\n\t//revive:disable-next-line:unnecessary-format\n\treturn fmt.Sprintf(\"hello\")\n}\n" }
+expected = []

@@ -1,0 +1,19 @@
+[[cases]]
+name = "video_autoplay_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><video autoplay src=\"/v.mp4\"></video></body></html>"
+
+[[cases.expected]]
+rule = "no-autoplay"
+file = "index.html"
+start = 73
+end = 81
+
+[[cases]]
+name = "video_without_autoplay_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><video controls src=\"/v.mp4\"></video></body></html>"
+

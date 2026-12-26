@@ -1,0 +1,24 @@
+[[cases]]
+name = "lock-written-by-hand"
+files = { "src/lib.rs" = "const VERSION: u32 = 1;\npub struct Record { pub tool: String, pub rule: String, pub count: u32 }\npub fn render(parents: &str, records: &[Record]) -> String {\n    let mut out = format!(\"version = {VERSION}\\nparents = [{parents}]\\n\\naccepted = [\\n\");\n    for record in records {\n        let fields = vec![\n            format!(\"tool = \\\"{}\\\"\", record.tool),\n            format!(\"rule = \\\"{}\\\"\", record.rule),\n            format!(\"count = {}\", record.count),\n        ];\n        out.push_str(&fields.join(\", \"));\n    }\n    out\n}\n" }
+expected = [{ file = "src/lib.rs", start = 184, end = 246 }, { file = "src/lib.rs", start = 324, end = 339 }, { file = "src/lib.rs", start = 375, end = 390 }, { file = "src/lib.rs", start = 426, end = 438 }]
+
+[[cases]]
+name = "json-bytes-by-hand"
+files = { "src/lib.rs" = "pub const COLUMNS_OPEN: &[u8] = b\"{\\\"columns\\\":\";\npub const ROWS_OPEN: &[u8] = b\",\\\"rows\\\":[\";\npub const COMMA: &[u8] = b\",\";\n" }
+expected = [{ file = "src/lib.rs", start = 32, end = 48 }, { file = "src/lib.rs", start = 79, end = 93 }]
+
+[[cases]]
+name = "lock-head-by-hand"
+files = { "src/lib.rs" = "const LOCK_HEAD: &str = \"# Written by tm.\\n\";\npub fn lock(version: i64, names: &str, packages: &str) -> String {\n    format!(\"{LOCK_HEAD}version = {}\\ndependencies = [{}]\\n{packages}\", version, names)\n}\n" }
+expected = [{ file = "src/lib.rs", start = 125, end = 183 }]
+
+[[cases]]
+name = "serialized-and-messages"
+files = { "src/lib.rs" = "pub fn render(lock: &Lock) -> Result<String, toml::ser::Error> {\n    toml::to_string(lock)\n}\npub fn refused(key: &str, value: &str) -> String {\n    format!(\"`{key} = {value}` is not a level\")\n}\npub fn feature(name: &str) -> String {\n    format!(\"#[cfg(feature = \\\"{name}\\\")]\\n\")\n}\n" }
+expected = []
+
+[[cases]]
+name = "raw-document-with-backticks"
+files = { "src/lib.rs" = "pub const INIT_WORKSPACE: &str = concat!(\n    \"tastemaker = \\\"\",\n    env!(\"CARGO_PKG_VERSION\"),\n    r#\"\"\nworkspace = { name = \"local\" }\ntemplates = [\n  { template = \"local/unchecked\", description = \"The lock `tm check` writes.\" },\n]\n\"#\n);\npub const HELP: &str = \"Usage:\n  run `tm check`\n  then read the answer\";\n" }
+expected = [{ file = "src/lib.rs", start = 100, end = 235 }]

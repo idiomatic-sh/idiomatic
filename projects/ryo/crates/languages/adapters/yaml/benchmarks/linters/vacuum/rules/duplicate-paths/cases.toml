@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_duplicate_path_key"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      responses:\n        '200':\n          description: ok\n  /pets:\n    post:\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "duplicate-paths", file = "api.yaml", start = 151, end = 156 },
+]
+
+[[cases]]
+name = "accepts_distinct_paths"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      responses:\n        '200':\n          description: ok\n  /dogs:\n    get:\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

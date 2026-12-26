@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_string_assigned_to_array_variable"
+files = { "a.sh" = "#!/bin/bash\narr=(a b)\narr=foo\necho \"${arr[@]}\"\n" }
+expected = [
+    { rule = "SC2178", file = "a.sh", start = 22, end = 29 },
+]
+
+[[cases]]
+name = "accepts_array_reassigned_as_array"
+files = { "a.sh" = "#!/bin/bash\narr=(a b)\narr=(c d)\necho \"${arr[@]}\"\n" }
+expected = []

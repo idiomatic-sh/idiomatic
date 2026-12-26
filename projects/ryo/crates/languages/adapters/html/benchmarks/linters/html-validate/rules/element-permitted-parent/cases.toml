@@ -1,0 +1,19 @@
+[[cases]]
+name = "li_inside_div_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div><li>Item</li></div></body></html>"
+
+[[cases.expected]]
+rule = "element-permitted-parent"
+file = "index.html"
+start = 71
+end = 84
+
+[[cases]]
+name = "li_inside_ul_and_svg_title_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><ul><li>Item</li></ul><svg><title>Icon</title></svg></body></html>"
+

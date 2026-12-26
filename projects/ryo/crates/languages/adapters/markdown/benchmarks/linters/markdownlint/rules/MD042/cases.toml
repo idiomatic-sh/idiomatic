@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_empty_and_hash_only_links"
+files = { "doc.md" = "See [empty]() and [fragment](#).\n" }
+expected = [
+    { rule = "MD042", file = "doc.md", line = 1 },
+    { rule = "MD042", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_non_empty_link"
+files = { "doc.md" = "See [site](https://example.com) and [sec](#section).\n" }
+expected = []

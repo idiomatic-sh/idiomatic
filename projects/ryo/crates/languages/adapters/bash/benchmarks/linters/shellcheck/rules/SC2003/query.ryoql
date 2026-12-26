@@ -1,0 +1,2 @@
+match c: command where c.static_name = "expr";
+emit c suppress comments("SC2003") from "bash/shellcheck/shellcheck-directives";

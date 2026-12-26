@@ -1,0 +1,19 @@
+[[cases]]
+name = "unreferenced-table-qualifier"
+files = { "a.sql" = "SELECT b.id FROM t AS a;\n" }
+expected = [{ file = "a.sql", start = 7, end = 11 }]
+
+[[cases]]
+name = "valid-table-qualifier-ok"
+files = { "a.sql" = "SELECT a.id FROM t AS a;\n" }
+expected = []
+
+[[cases]]
+name = "valid-unaliased-table-ok"
+files = { "a.sql" = "SELECT t.id FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT b.id FROM t AS a; -- noqa: RF01\n" }
+expected = []

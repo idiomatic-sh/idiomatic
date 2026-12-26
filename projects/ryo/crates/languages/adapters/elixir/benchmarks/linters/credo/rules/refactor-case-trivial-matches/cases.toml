@@ -1,0 +1,44 @@
+[[cases]]
+name = "case-true-false-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def check(x) do
+    case x do
+      true -> 1
+      false -> 2
+    end
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-case-trivial-matches", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "case-with-other-clauses-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def check(x) do
+    case x do
+      :ok -> 1
+      :error -> 2
+    end
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def check(x) do
+    # credo:disable-for-next-line Credo.Check.Refactor.CaseTrivialMatches
+    case x do
+      true -> 1
+      false -> 2
+    end
+  end
+end
+""" }
+expected = []

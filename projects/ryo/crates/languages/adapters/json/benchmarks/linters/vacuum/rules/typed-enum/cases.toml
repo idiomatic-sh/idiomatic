@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_integer_in_string_enum"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Code\":{\"type\":\"string\",\"enum\":[\"ok\",42]}}}}" }
+expected = [
+    { rule = "typed-enum", file = "api.json", start = 147, end = 149 },
+]
+
+[[cases]]
+name = "flags_float_in_integer_enum"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Level\":{\"type\":\"integer\",\"enum\":[1,2.5]}}}}" }
+expected = [
+    { rule = "typed-enum", file = "api.json", start = 146, end = 149 },
+]
+
+[[cases]]
+name = "accepts_properly_typed_enum"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Code\":{\"type\":\"string\",\"enum\":[\"ok\",\"err\"]}}}}" }
+expected = []

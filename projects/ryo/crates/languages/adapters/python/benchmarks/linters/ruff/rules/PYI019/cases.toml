@@ -491,11 +491,12 @@ comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar\nT=TypeVar(\"T\")\nimport abc,enum\nclass C(unknown):\n def m(self:T): ...\n" }
 expected = [{ rule = "PYI019", file = "case.pyi", start = 82, end = 90 }]
 
+# Upstream ruff 0.17.8 bug: early-return on `unknown()` base misses `type` base; `issubclass(C, type)` is True in CPython 3.
 [[cases]]
 name = "metaclass-predicate-10"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar\nT=TypeVar(\"T\")\nimport abc,enum\nclass C(unknown(), type):\n def m(self:T): ...\n" }
-expected = [{ rule = "PYI019", file = "case.pyi", start = 90, end = 98 }]
+expected = []
 
 [[cases]]
 name = "metaclass-predicate-11"
@@ -575,11 +576,12 @@ comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar,Protocol\nT=TypeVar(\"T\")\nclass Subject(A):\n def m(self:T): ...\n\nclass A(type): ...\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: `A = unknown` after `class Subject(A)` does not alter `Subject.__bases__`; `issubclass(Subject, type)` is True in CPython 3.
 [[cases]]
 name = "metaclass-later-rebound"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar,Protocol\nT=TypeVar(\"T\")\nclass A(type): ...\nclass Subject(A):\n def m(self:T): ...\n\nA=unknown\n" }
-expected = [{ rule = "PYI019", file = "case.pyi", start = 94, end = 102 }]
+expected = []
 
 [[cases]]
 name = "metaclass-class-local-shadow"
@@ -593,17 +595,19 @@ comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar,Protocol\nT=TypeVar(\"T\")\nclass Subject(type(Protocol)):\n def m(self:T): ...\n" }
 expected = [{ rule = "PYI019", file = "case.pyi", start = 88, end = 96 }]
 
+# Upstream ruff 0.17.8 bug: early-return on `type()` base misses `type` base; `issubclass(Subject, type)` is True in CPython 3.
 [[cases]]
 name = "metaclass-typecall-zero-before"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar,Protocol\nT=TypeVar(\"T\")\nclass Subject(type(), type):\n def m(self:T): ...\n" }
-expected = [{ rule = "PYI019", file = "case.pyi", start = 86, end = 94 }]
+expected = []
 
+# Upstream ruff 0.17.8 bug: early-return on `type(1, 2)` base misses `type` base; `issubclass(Subject, type)` is True in CPython 3.
 [[cases]]
 name = "metaclass-typecall-two-before"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar,Protocol\nT=TypeVar(\"T\")\nclass Subject(type(1,2), type):\n def m(self:T): ...\n" }
-expected = [{ rule = "PYI019", file = "case.pyi", start = 89, end = 97 }]
+expected = []
 
 [[cases]]
 name = "metaclass-subscript-type"
@@ -635,11 +639,12 @@ comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar,Protocol\nT=TypeVar(\"T\")\nclass Subject(unknown):\n if flag:\n  def __new__(cls, name:str, bases:tuple, attrs:dict, **kw): ...\n def m(self:T): ...\n" }
 expected = [{ rule = "PYI019", file = "case.pyi", start = 156, end = 164 }]
 
+# Upstream ruff 0.17.8 bug: early-return on `unknown()` base in `A(unknown(), type)` misses `type` base; `issubclass(Subject, type)` is True in CPython 3.
 [[cases]]
 name = "metaclass-inherited-call-before"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar,Protocol\nT=TypeVar(\"T\")\nclass A(unknown(),type): ...\nclass Subject(A):\n def m(self:T): ...\n" }
-expected = [{ rule = "PYI019", file = "case.pyi", start = 104, end = 112 }]
+expected = []
 
 [[cases]]
 name = "metaclass-inherited-call-after"
@@ -647,11 +652,12 @@ comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar,Protocol\nT=TypeVar(\"T\")\nclass A(type,unknown()): ...\nclass Subject(A):\n def m(self:T): ...\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: early-return on `unknown()` base in `A(B, unknown(), type)` misses `type` base; `issubclass(Subject, type)` is True in CPython 3.
 [[cases]]
 name = "metaclass-cyclic-order"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar,Protocol\nT=TypeVar(\"T\")\nclass A(B,unknown(),type): ...\nclass B(A,unknown()): ...\nclass Subject(A):\n def m(self:T): ...\n" }
-expected = [{ rule = "PYI019", file = "case.pyi", start = 132, end = 140 }]
+expected = []
 
 [[cases]]
 name = "metaclass-cyclic-no-call"
@@ -690,17 +696,19 @@ comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar\nT=TypeVar(\"T\")\nclass A(type): ...\ndef outer(x=(A:=unknown)):\n class Subject(A):\n  def m(self:T): ...\n" }
 expected = [{ rule = "PYI019", file = "case.pyi", start = 114, end = 122 }]
 
+# Upstream ruff 0.17.8 bug: PYI019 evaluates `Subject(A)` in module scope instead of `outer()`, missing local `class A` shadow (contradicts CPython 3 and Ruff PYI034).
 [[cases]]
 name = "metaclass-function-local-shadow"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar\nT=TypeVar(\"T\")\nclass A(type): ...\ndef outer():\n class A: ...\n class Subject(A):\n  def m(self:T): ...\n" }
-expected = []
+expected = [{ rule = "PYI019", file = "case.pyi", start = 114, end = 122 }]
 
+# Upstream ruff 0.17.8 bug: PYI019 evaluates `Subject(A)` in module scope instead of `outer()`, missing local `class A(type)` metaclass (contradicts CPython 3 and Ruff PYI034).
 [[cases]]
 name = "metaclass-function-local-meta"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar\nT=TypeVar(\"T\")\nclass A: ...\ndef outer():\n class A(type): ...\n class Subject(A):\n  def m(self:T): ...\n" }
-expected = [{ rule = "PYI019", file = "case.pyi", start = 114, end = 122 }]
+expected = []
 
 [[cases]]
 name = "origin-class-shadows-type-py"
@@ -744,11 +752,12 @@ comparison = "full"
 files = { "case.py" = "from typing import TypeVar\nT=TypeVar(\"T\")\nclass Subject(type):\n def m(self:T): ...\ntype=unknown\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: `type = unknown` after `class Subject(type)` does not alter `Subject.__bases__` (contradicts CPython 3 and Ruff PYI034).
 [[cases]]
 name = "origin-module-rebinds-type-pyi"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar\nT=TypeVar(\"T\")\nclass Subject(type):\n def m(self:T): ...\ntype=unknown\n" }
-expected = [{ rule = "PYI019", file = "case.pyi", start = 69, end = 77 }]
+expected = []
 
 [[cases]]
 name = "origin-module-rebinds-abc-py"
@@ -756,11 +765,12 @@ comparison = "full"
 files = { "case.py" = "from typing import TypeVar\nT=TypeVar(\"T\")\nimport abc\nclass Subject(abc.ABCMeta):\n def m(self:T): ...\nabc=unknown\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: `abc = unknown` after `class Subject(abc.ABCMeta)` does not alter `Subject.__bases__` (contradicts CPython 3 and Ruff PYI034).
 [[cases]]
 name = "origin-module-rebinds-abc-pyi"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar\nT=TypeVar(\"T\")\nimport abc\nclass Subject(abc.ABCMeta):\n def m(self:T): ...\nabc=unknown\n" }
-expected = [{ rule = "PYI019", file = "case.pyi", start = 87, end = 95 }]
+expected = []
 
 [[cases]]
 name = "origin-local-import-py"
@@ -780,11 +790,12 @@ comparison = "full"
 files = { "case.py" = "from typing import TypeVar\nT=TypeVar(\"T\")\ndef outer():\n import abc as a\n class Subject(a.ABCMeta):\n  def m(self:T): ...\n a=unknown\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: `a = unknown` after `class Subject(a.ABCMeta)` does not alter `Subject.__bases__` (contradicts CPython 3 and Ruff PYI034).
 [[cases]]
 name = "origin-local-import-rebound-pyi"
 comparison = "full"
 files = { "case.pyi" = "from typing import TypeVar\nT=TypeVar(\"T\")\ndef outer():\n import abc as a\n class Subject(a.ABCMeta):\n  def m(self:T): ...\n a=unknown\n" }
-expected = [{ rule = "PYI019", file = "case.pyi", start = 106, end = 114 }]
+expected = []
 
 [[cases]]
 name = "origin-delete-type-py"

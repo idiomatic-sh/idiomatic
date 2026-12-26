@@ -1,0 +1,5 @@
+match s: block-sequence-item {
+    has d: token dash,
+    has item: block-node | flow-node
+} where len(trailing_gap(d)) > 1 and d.end_line = item.line;
+emit d suppress comments("hyphens") from "yaml/yamllint/yamllint-directives";

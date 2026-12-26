@@ -1,0 +1,17 @@
+[[cases]]
+name = "asks-flipped-fmap"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Control.Monad.Reader (asks)\nimport Data.Functor ((<&>))\nfoo f g = asks f <&> g\n" }
+expected = [{ rule = "redundant-flipped-fmap-op", file = "Case.hs", start = 91, end = 103 }]
+
+[[cases]]
+name = "asks-composed-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Control.Monad.Reader (asks)\nfoo f g = asks (g . f)\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Redundant <&>\" #-}\nmodule Case where\nimport Control.Monad.Reader (asks)\nimport Data.Functor ((<&>))\nfoo f g = asks f <&> g\n" }
+expected = []

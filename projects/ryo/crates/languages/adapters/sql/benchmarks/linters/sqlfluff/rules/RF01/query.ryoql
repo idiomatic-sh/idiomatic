@@ -1,0 +1,3 @@
+match c: "column-ref" where c.qualified_name != ""
+  and c.binding_state = "unbound";
+emit c suppress comments("RF01") from "sql/sqlfluff/sqlfluff-directives";

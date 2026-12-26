@@ -1,0 +1,4 @@
+match j: join {
+    has k: token keyword where k.matches = "(?i)^right$"
+};
+emit j suppress comments("CV08") from "sql/sqlfluff/sqlfluff-directives";

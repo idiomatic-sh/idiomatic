@@ -1,0 +1,17 @@
+[[cases]]
+name = "all-not-dot"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo p = all (not . p)\n" }
+expected = [{ rule = "hoist-not", file = "Case.hs", start = 26, end = 39 }]
+
+[[cases]]
+name = "hoisted-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo p = not . any p\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Hoist not\" #-}\nmodule Case where\nfoo p = all (not . p)\n" }
+expected = []

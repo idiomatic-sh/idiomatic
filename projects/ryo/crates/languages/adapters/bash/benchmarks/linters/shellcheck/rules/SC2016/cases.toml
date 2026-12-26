@@ -1,0 +1,23 @@
+[[cases]]
+name = "single-quoted-expansion"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho '$HOME'\n" }
+expected = [{ rule = "SC2016", file = "case.sh", start = 17, end = 24 }]
+
+[[cases]]
+name = "double-quoted-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho \"$HOME\"\n" }
+expected = []
+
+[[cases]]
+name = "awk-program-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nawk '{print $1}' file.txt\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2016\necho '$HOME'\n" }
+expected = []

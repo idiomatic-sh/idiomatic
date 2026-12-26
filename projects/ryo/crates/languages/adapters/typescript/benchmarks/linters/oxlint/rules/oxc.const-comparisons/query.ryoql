@@ -32,8 +32,14 @@ emit n suppress comments("const-comparisons") from "typescript/oxlint/eslint-dir
 match @logicalBare { left: n: _, right: m: _ } where n.expression_key = m.expression_key and n.expression_pure = 1;
 emit n suppress comments("const-comparisons") from "typescript/oxlint/eslint-directives";
 
+match @logicalBare { left: n: _, right: "ts-as-expression" | "ts-type-assertion" | "ts-satisfies-expression" | "ts-non-null-expression" { expression: m: _ } } where n.expression_key = m.expression_key and n.expression_pure = 1;
+emit n suppress comments("const-comparisons") from "typescript/oxlint/eslint-directives";
+
+match @logicalBare { left: n: "ts-as-expression" | "ts-type-assertion" | "ts-satisfies-expression" | "ts-non-null-expression" { expression: linner: _ }, right: m: _ } where linner.expression_key = m.expression_key and linner.expression_pure = 1;
+emit n suppress comments("const-comparisons") from "typescript/oxlint/eslint-directives";
+
 match @equalityBare
-where n.expression_pure = 1
+where n.op != m.op and n.expression_pure = 1
     and ((n.op = "==" and m.op = "!=") or (n.op = "!=" and m.op = "==") or (n.op = "===" and m.op = "!==") or (n.op = "!==" and m.op = "==="))
     and ((a.expression_key = c.expression_key and b.expression_key = d.expression_key) or (a.expression_key = d.expression_key and b.expression_key = c.expression_key));
 emit n suppress comments("const-comparisons") from "typescript/oxlint/eslint-directives";
@@ -42,7 +48,7 @@ match @logicalParen { left: n: _, right: m: _, first has lp: token punctuator { 
 emit span(lp,rp) suppress comments("const-comparisons") from "typescript/oxlint/eslint-directives";
 
 match @equalityParen { first has lp: token punctuator { not exists after _ } where lp.text = "(", first has rp: token punctuator where rp.text = ")" }
-where n.expression_pure = 1
+where n.op != m.op and n.expression_pure = 1
     and ((n.op = "==" and m.op = "!=") or (n.op = "!=" and m.op = "==") or (n.op = "===" and m.op = "!==") or (n.op = "!==" and m.op = "==="))
     and ((a.expression_key = c.expression_key and b.expression_key = d.expression_key) or (a.expression_key = d.expression_key and b.expression_key = c.expression_key));
 emit span(lp,rp) suppress comments("const-comparisons") from "typescript/oxlint/eslint-directives";

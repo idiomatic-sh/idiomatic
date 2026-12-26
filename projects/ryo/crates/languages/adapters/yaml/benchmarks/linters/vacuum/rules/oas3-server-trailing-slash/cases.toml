@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_server_url_with_trailing_slash"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\nservers:\n  - url: https://api.acme.dev/\npaths: {}\n" }
+expected = [
+    { rule = "oas3-server-trailing-slash", file = "api.yaml", start = 67, end = 88 },
+]
+
+[[cases]]
+name = "accepts_server_url_without_trailing_slash"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\nservers:\n  - url: https://api.acme.dev\npaths: {}\n" }
+expected = []

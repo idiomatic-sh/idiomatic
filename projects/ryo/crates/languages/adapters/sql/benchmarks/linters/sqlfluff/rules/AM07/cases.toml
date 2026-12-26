@@ -1,0 +1,24 @@
+[[cases]]
+name = "union-mismatched-cols"
+files = { "a.sql" = "SELECT a, b FROM t1 UNION ALL SELECT c FROM t2;\n" }
+expected = [{ file = "a.sql", start = 0, end = 46 }]
+
+[[cases]]
+name = "chained-union-mismatched"
+files = { "a.sql" = "SELECT a, b FROM t1 UNION ALL SELECT c, d FROM t2 UNION ALL SELECT e FROM t3;\n" }
+expected = [{ file = "a.sql", start = 0, end = 76 }]
+
+[[cases]]
+name = "union-matching-cols-ok"
+files = { "a.sql" = "SELECT a, b FROM t1 UNION ALL SELECT c, d FROM t2;\n" }
+expected = []
+
+[[cases]]
+name = "wildcard-unresolved-ok"
+files = { "a.sql" = "SELECT * FROM t1 UNION ALL SELECT a, b FROM t2;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a, b FROM t1 UNION ALL SELECT c FROM t2; -- noqa: AM07\n" }
+expected = []

@@ -1,0 +1,14 @@
+[[cases]]
+name = "float-literals-below-limit"
+files = { "src/lib.rs" = "pub fn f() -> f64 {\n    1.5 + 1e14 + 999999999999999.0\n}\n" }
+expected = []
+
+[[cases]]
+name = "float-literal-written-exponent"
+files = { "src/code.rs" = "pub fn f() -> f64 {\n    1e16\n}\n" }
+expected = [{ file = "src/code.rs", start = 24, end = 28 }]
+
+[[cases]]
+name = "float-literal-written-digits"
+files = { "src/code.rs" = "pub fn f() -> f64 {\n    10000000000000000.0\n}\n" }
+expected = [{ file = "src/code.rs", start = 24, end = 43 }]

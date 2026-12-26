@@ -1,0 +1,24 @@
+[[cases]]
+name = "naked-return-named-result"
+files = { "a.go" = "package p\n\nfunc f() (x int) {\n\tx = 1\n\treturn\n}\n" }
+expected = [{ file = "a.go", start = 38, end = 44 }]
+
+[[cases]]
+name = "explicit-return-named-result-ok"
+files = { "a.go" = "package p\n\nfunc f() (x int) {\n\treturn 1\n}\n" }
+expected = []
+
+[[cases]]
+name = "naked-return-void-func-ok"
+files = { "a.go" = "package p\n\nfunc f() {\n\treturn\n}\n" }
+expected = []
+
+[[cases]]
+name = "closure-void-inside-named-return-ok"
+files = { "a.go" = "package p\n\nfunc f() (x int) {\n\tg := func() {\n\t\treturn\n\t}\n\tg()\n\treturn 1\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f() (x int) {\n\tx = 1\n\t//revive:disable-next-line:bare-return\n\treturn\n}\n" }
+expected = []

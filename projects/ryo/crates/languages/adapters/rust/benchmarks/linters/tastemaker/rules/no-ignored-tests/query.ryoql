@@ -1,0 +1,18 @@
+match p: path {
+    parent "path-meta" | "key-value-meta" | "token-tree-meta" | "cfg-meta" | "cfg-attr-meta" | "unsafe-meta",
+    not exists has path,
+    has "path-segment" {
+        has "name-ref" { has id: token ident where id.text = "ignore" }
+    }
+};
+emit p;
+
+match "macro-rules" {
+    contains tt: "token-tree" {
+        prev token pound,
+        has id: token ident {
+            prev token "l-brack"
+        } where id.text = "ignore"
+    }
+};
+emit id;

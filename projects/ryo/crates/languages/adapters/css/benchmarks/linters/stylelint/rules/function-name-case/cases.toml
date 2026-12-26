@@ -1,0 +1,24 @@
+[[cases]]
+name = "uppercase-calc"
+files = { "a.css" = "a { width: CALC(10px + 2px); }\n" }
+expected = [{ file = "a.css", start = 11, end = 27 }]
+
+[[cases]]
+name = "uppercase-rgb"
+files = { "a.css" = "a { color: RGB(0 0 0); }\n" }
+expected = [{ file = "a.css", start = 11, end = 21 }]
+
+[[cases]]
+name = "camel-case-transform-ok"
+files = { "a.css" = "a { transform: translateX(10px); }\n" }
+expected = []
+
+[[cases]]
+name = "lowercase-function-ok"
+files = { "a.css" = "a { width: calc(10px + 2px); }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a { width: CALC(10px + 2px); } /* stylelint-disable-line function-name-case */\n" }
+expected = []

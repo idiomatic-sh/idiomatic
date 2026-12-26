@@ -1,0 +1,14 @@
+[[cases]]
+name = "method-cites-standard-s-document-section"
+files = { "contract.rs" = "impl Parse for ParseContract {\n    fn function(&self) -> Support<Reader<languages::Function, ()>> {\n        // standard: the CSS Syntax Module Level 3, section 5, has no function declaration.\n        languages::absent(AbsenceCause::NoSuchConstruct)\n    }\n\n    fn mapping(&self) -> Support<Reader<languages::Mapping, ()>> {\n        languages::absent(AbsenceCause::NotAKeyedDocument)\n    }\n}\n" }
+expected = []
+
+[[cases]]
+name = "other-reasons-need-none"
+files = { "contract.rs" = "impl Parse for ParseContract {\n    fn assigns(&self) -> Support<Reader<languages::Assigns, ()>> {\n        languages::absent(AbsenceCause::NotYetRead)\n    }\n}\n" }
+expected = []
+
+[[cases]]
+name = "method-no-comment"
+files = { "contract.rs" = "impl Parse for ParseContract {\n    fn function(&self) -> Support<Reader<languages::Function, ()>> {\n        languages::absent(AbsenceCause::NoSuchConstruct)\n    }\n}\n" }
+expected = [{ file = "contract.rs", start = 35, end = 162 }]

@@ -1,0 +1,9 @@
+match v: variable {
+    not exists ancestor "import-list" | exports | signature
+} where v.static_name = "liftM";
+emit v suppress comments("Use fmap") from "haskell/hlint/hlint-directives";
+
+match q: qualified {
+    not exists ancestor "import-list" | exports | signature
+} where q.qualified_name = "Control.Monad.liftM";
+emit q suppress comments("Use fmap") from "haskell/hlint/hlint-directives";

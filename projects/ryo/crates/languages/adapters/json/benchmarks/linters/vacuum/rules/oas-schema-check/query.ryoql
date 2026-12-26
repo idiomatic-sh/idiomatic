@@ -1,0 +1,23 @@
+const VALID_TYPES = ["string", "number", "integer", "boolean", "array", "object", "null"];
+
+match tm: member {
+    value: v: string,
+    ancestor root_obj: object {
+        has oa: member where oa.static_name = "openapi"
+    } where root_obj.qualified_name = ""
+} where tm.static_name = "type"
+  and tm.qualified_name matches "^(/components/schemas/[^/]+|.*/(schema|items|additionalProperties|not)|.*/(properties|patternProperties)/[^/]+|.*/(allOf|anyOf|oneOf)/[0-9]+)/type$"
+  and v.string_decoded not in @VALID_TYPES;
+emit v;
+
+match item: string {
+    parent array {
+        parent tm: member {
+            ancestor root_obj: object {
+                has oa: member where oa.static_name = "openapi"
+            } where root_obj.qualified_name = ""
+        } where tm.static_name = "type"
+    }
+} where tm.qualified_name matches "^(/components/schemas/[^/]+|.*/(schema|items|additionalProperties|not)|.*/(properties|patternProperties)/[^/]+|.*/(allOf|anyOf|oneOf)/[0-9]+)/type$"
+  and item.string_decoded not in @VALID_TYPES;
+emit item;

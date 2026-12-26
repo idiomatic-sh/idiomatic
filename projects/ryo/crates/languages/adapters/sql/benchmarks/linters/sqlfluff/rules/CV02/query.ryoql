@@ -1,0 +1,2 @@
+match f: "function-call" where f.static_name matches "(?i)^(ifnull|nvl)$";
+emit f suppress comments("CV02") from "sql/sqlfluff/sqlfluff-directives";

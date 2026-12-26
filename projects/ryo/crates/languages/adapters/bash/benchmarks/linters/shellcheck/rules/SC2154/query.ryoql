@@ -1,0 +1,6 @@
+match e: "simple-expansion" {
+    has v: "variable-name" {
+        has tok: token "variable-name-lex" where tok.matches = "^[a-z_]"
+    } where v.binding_state = "unbound"
+};
+emit v suppress comments("SC2154") from "bash/shellcheck/shellcheck-directives";

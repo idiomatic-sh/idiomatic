@@ -1,0 +1,17 @@
+[[cases]]
+name = "echo-pipe-sed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nvar=\"$1\"\necho \"$(echo \"$var\" | sed 's/h/H/')\"\n" }
+expected = [{ rule = "SC2001", file = "case.sh", start = 27, end = 56 }]
+
+[[cases]]
+name = "param-expansion-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nvar=\"$1\"\necho \"${var/h/H}\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nvar=\"$1\"\n# shellcheck disable=SC2001\necho \"$(echo \"$var\" | sed 's/h/H/')\"\n" }
+expected = []

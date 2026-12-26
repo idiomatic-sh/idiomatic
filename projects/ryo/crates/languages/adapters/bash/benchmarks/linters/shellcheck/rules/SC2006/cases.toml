@@ -1,0 +1,17 @@
+[[cases]]
+name = "legacy-backticks"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=`date`\necho \"$x\"\n" }
+expected = [{ rule = "SC2006", file = "case.sh", start = 14, end = 20 }]
+
+[[cases]]
+name = "modern-dollar-paren-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=$(date)\necho \"$x\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2006\nx=`date`\necho \"$x\"\n" }
+expected = []

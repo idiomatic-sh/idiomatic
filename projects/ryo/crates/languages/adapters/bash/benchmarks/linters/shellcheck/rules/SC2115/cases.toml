@@ -1,0 +1,17 @@
+[[cases]]
+name = "rm-rf-unprotected-var"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ndir=\"$1\"\nrm -rf \"$dir/\"\n" }
+expected = [{ rule = "SC2115", file = "case.sh", start = 28, end = 35 }]
+
+[[cases]]
+name = "rm-rf-protected-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ndir=\"$1\"\nrm -rf \"${dir:?}/\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ndir=\"$1\"\n# shellcheck disable=SC2115\nrm -rf \"$dir/\"\n" }
+expected = []

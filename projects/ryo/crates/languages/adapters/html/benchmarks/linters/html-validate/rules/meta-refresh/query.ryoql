@@ -1,0 +1,8 @@
+match c: attribute {
+    parent e: "element" {
+        attribute: h: attribute where h.static_name = "http-equiv"
+            and h.string_decoded = "refresh"
+    } where e.qualified_name = "html:meta"
+} where c.static_name = "content"
+    and c.string_decoded excludes "^0\s*;\s*(?i)url=\S";
+emit c suppress comments("meta-refresh") from "html/html-validate/html-validate-directives";

@@ -1,0 +1,17 @@
+[[cases]]
+name = "var-in-printf-format"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nmsg=\"$1\"\nprintf \"$msg\\n\"\n" }
+expected = [{ rule = "SC2059", file = "case.sh", start = 28, end = 36 }]
+
+[[cases]]
+name = "percent-s-format-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nmsg=\"$1\"\nprintf \"%s\\n\" \"$msg\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nmsg=\"$1\"\n# shellcheck disable=SC2059\nprintf \"$msg\\n\"\n" }
+expected = []

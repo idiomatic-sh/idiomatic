@@ -1,0 +1,35 @@
+pattern fatal-call = "expression-statement" {
+    has "call-expression" {
+        function: f: "selector-expression" where f.qualified_name in [
+            "os.Exit", "log.Fatal", "log.Fatalf", "log.Fatalln"
+        ]
+    }
+};
+
+pattern panic-call = "expression-statement" {
+    has "call-expression" {
+        function: p: "identifier" where p.text = "panic" and p.binding_state = "builtin"
+    }
+};
+
+match "if-statement" {
+    consequence: "block" {
+        has "statement-list" {
+            last has "break-statement" | "continue-statement" | "goto-statement"
+        }
+    },
+    alternative: alt: "block"
+};
+emit alt suppress comments("superfluous-else") from "go/revive/revive-directives";
+
+match "if-statement" {
+    consequence: "block" { has "statement-list" { last has @panic-call } },
+    alternative: alt: "block"
+};
+emit alt suppress comments("superfluous-else") from "go/revive/revive-directives";
+
+match "if-statement" {
+    consequence: "block" { has "statement-list" { last has @fatal-call } },
+    alternative: alt: "block"
+};
+emit alt suppress comments("superfluous-else") from "go/revive/revive-directives";

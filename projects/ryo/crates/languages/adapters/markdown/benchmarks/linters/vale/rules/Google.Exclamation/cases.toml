@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_exclamation_points"
+files = { "doc.md" = "Deploy the cluster now! It works!\n" }
+expected = [
+    { rule = "Google.Exclamation", file = "doc.md", line = 1 },
+    { rule = "Google.Exclamation", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_periods_and_bang_prefix"
+files = { "doc.md" = "Deploy the cluster now. Use !important carefully.\n" }
+expected = []
+
+[[cases]]
+name = "skips_inline_and_fenced_code"
+files = { "doc.md" = "Run `deploy!` or:\n\n```\necho hello!\n```\n" }
+expected = []

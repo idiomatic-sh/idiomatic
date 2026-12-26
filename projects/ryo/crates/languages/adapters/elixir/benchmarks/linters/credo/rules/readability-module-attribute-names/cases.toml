@@ -1,0 +1,32 @@
+[[cases]]
+name = "camel-case-module-attribute-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  @myAttr 1
+  def val, do: @myAttr
+end
+""" }
+expected = [
+  { rule = "readability-module-attribute-names", file = "lib/demo.ex", line = 2 },
+  { rule = "readability-module-attribute-names", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "snake-case-module-attribute-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  @my_attr 1
+  def val, do: @my_attr
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # credo:disable-for-next-line Credo.Check.Readability.ModuleAttributeNames
+  @myAttr 1
+end
+""" }
+expected = []

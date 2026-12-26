@@ -1,0 +1,36 @@
+[[cases]]
+name = "utc-now-followed-by-truncate-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def now do
+    a = DateTime.utc_now() |> DateTime.truncate(:second)
+    b = NaiveDateTime.truncate(NaiveDateTime.utc_now(), :millisecond)
+    {a, b}
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-utc-now-truncate", file = "lib/demo.ex", line = 3 },
+  { rule = "refactor-utc-now-truncate", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "plain-utc-now-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def now, do: DateTime.utc_now()
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def now do
+    # credo:disable-for-next-line Credo.Check.Refactor.UtcNowTruncate
+    DateTime.utc_now() |> DateTime.truncate(:second)
+  end
+end
+""" }
+expected = []

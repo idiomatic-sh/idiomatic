@@ -1,0 +1,15 @@
+const ELEMENT_ENUM_ATTRS = [
+    ("a", "referrerpolicy"), ("area", "referrerpolicy"), ("area", "shape"),
+    ("audio", "crossorigin"), ("audio", "preload"), ("button", "formenctype"),
+    ("button", "formmethod"), ("button", "popovertargetaction"), ("button", "type"),
+    ("dialog", "closedby"), ("form", "autocomplete"), ("form", "enctype"), ("form", "method"),
+    ("iframe", "referrerpolicy"), ("img", "crossorigin"), ("img", "decoding"),
+    ("img", "fetchpriority"), ("img", "loading"), ("img", "referrerpolicy"), ("input", "capture"),
+    ("input", "colorspace"), ("input", "formmethod"), ("input", "popovertargetaction"),
+    ("input", "type"), ("link", "as"), ("link", "blocking"), ("link", "crossorigin"),
+    ("link", "fetchpriority"), ("link", "referrerpolicy"), ("meta", "charset"),
+    ("object", "blocking"), ("ol", "type"), ("script", "blocking"), ("script", "crossorigin"),
+    ("script", "fetchpriority"), ("script", "referrerpolicy"), ("template", "shadowrootmode"),
+    ("template", "shadowrootslotassignment"), ("textarea", "wrap"), ("th", "scope"),
+    ("track", "kind"), ("video", "crossorigin"), ("video", "preload")
+];

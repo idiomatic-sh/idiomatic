@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_missing_servers_in_oas3"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\n" }
+expected = [
+    { rule = "oas3-api-servers", file = "api.yaml", start = 0, end = 76 },
+]
+
+[[cases]]
+name = "flags_server_url_trailing_slash"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\nservers:\n  - url: https://api.acme.org/v1/\npaths: {}\n" }
+expected = [
+    { rule = "oas3-api-servers", file = "api.yaml", start = 79, end = 82 },
+]
+
+[[cases]]
+name = "accepts_valid_oas3_servers"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\nservers:\n  - url: https://api.acme.org/v1\npaths: {}\n" }
+expected = []

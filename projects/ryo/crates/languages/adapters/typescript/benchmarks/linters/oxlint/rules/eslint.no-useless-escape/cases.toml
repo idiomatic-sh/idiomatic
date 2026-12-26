@@ -224,6 +224,11 @@ files = { "case.ts" = "const a = `\\$\\{`;\n" }
 expected = [{ file = "case.ts", start = 11, end = 13 }]
 
 [[cases]]
+name = "ts-template-literal-type"
+files = { "case.ts" = "type T<S extends string> = S extends `${infer A}\\?${infer B}` ? A : never;\n" }
+expected = []
+
+[[cases]]
 name = "directive"
 files = { "case.ts" = "// eslint-disable-next-line no-useless-escape\nconst a = /\\a/;\n" }
 expected = []

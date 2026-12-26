@@ -1,0 +1,17 @@
+[[cases]]
+name = "just-fmap-alt-pure-nothing"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Control.Applicative ((<|>))\nfoo x = (Just <$> x) <|> pure Nothing\n" }
+expected = [{ rule = "use-optional", file = "Case.hs", start = 61, end = 90 }]
+
+[[cases]]
+name = "optional-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Control.Applicative (optional)\nfoo x = optional x\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use optional\" #-}\nmodule Case where\nimport Control.Applicative ((<|>))\nfoo x = (Just <$> x) <|> pure Nothing\n" }
+expected = []

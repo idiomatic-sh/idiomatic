@@ -1,0 +1,43 @@
+match n: number {}
+where n.numeric_float = 0
+  and n.numeric_value > 9007199254740991;
+emit n suppress comments("no-unsafe-values") from "json/eslint-json/eslint-directives";
+
+match n: number {}
+where n.numeric_float = 0
+  and n.numeric_value < 0 - 9007199254740991;
+emit n suppress comments("no-unsafe-values") from "json/eslint-json/eslint-directives";
+
+match n: number {}
+where n.numeric_float = 0
+  and n.numeric_digits matches "^-?[0-9]{17,}$";
+emit n suppress comments("no-unsafe-values") from "json/eslint-json/eslint-directives";
+
+match n: number {}
+where n.numeric_float = 1
+  and n.numeric_order in ["ffff0000000000000", "f000fffffffffffff"];
+emit n suppress comments("no-unsafe-values") from "json/eslint-json/eslint-directives";
+
+match n: number {}
+where n.numeric_float = 1
+  and n.numeric_order in ["f8000000000000000", "f7fffffffffffffff"]
+  and n.numeric_digits matches "^-?[0-9.]*[1-9][0-9.]*[eE][+-]?[0-9]+$";
+emit n suppress comments("no-unsafe-values") from "json/eslint-json/eslint-directives";
+
+match n: number {}
+where n.numeric_float = 1
+  and n.numeric_order >= "f8000000000000001"
+  and n.numeric_order <= "f800fffffffffffff";
+emit n suppress comments("no-unsafe-values") from "json/eslint-json/eslint-directives";
+
+match n: number {}
+where n.numeric_float = 1
+  and n.numeric_order >= "f7ff0000000000000"
+  and n.numeric_order <= "f7ffffffffffffffe";
+emit n suppress comments("no-unsafe-values") from "json/eslint-json/eslint-directives";
+
+match s: string {
+    has t: token "string-lit" where t.matches = "(?i)\x5cuD[89A-F]"
+      and t.excludes = "^\x22(?:[^\x22\x5c]|\x5c[^u]|\x5cu(?:[0-9a-cA-Ce-fE-F][0-9a-fA-F]{3}|[dD][0-7][0-9a-fA-F]{2}|[dD][89aAbB][0-9a-fA-F]{2}\x5cu[dD][cCdDeEfF][0-9a-fA-F]{2}))*\x22$"
+};
+emit s suppress comments("no-unsafe-values") from "json/eslint-json/eslint-directives";

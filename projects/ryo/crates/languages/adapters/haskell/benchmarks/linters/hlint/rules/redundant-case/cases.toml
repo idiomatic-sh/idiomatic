@@ -1,0 +1,17 @@
+[[cases]]
+name = "single-wildcard-case"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo x = case x of _ -> 1\n" }
+expected = [{ rule = "redundant-case", file = "Case.hs", start = 26, end = 42 }]
+
+[[cases]]
+name = "two-alt-case-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo x = case x of Just y -> y; Nothing -> 0\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Redundant case\" #-}\nmodule Case where\nfoo x = case x of _ -> 1\n" }
+expected = []

@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_integer_in_string_enum"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Code:\n      type: string\n      enum:\n        - ok\n        - 42\n" }
+expected = [
+    { rule = "typed-enum", file = "api.yaml", start = 163, end = 165 },
+]
+
+[[cases]]
+name = "flags_float_in_integer_enum"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Level:\n      type: integer\n      enum:\n        - 1\n        - 2.5\n" }
+expected = [
+    { rule = "typed-enum", file = "api.yaml", start = 164, end = 167 },
+]
+
+[[cases]]
+name = "accepts_properly_typed_enum"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Code:\n      type: string\n      enum:\n        - ok\n        - err\n" }
+expected = []

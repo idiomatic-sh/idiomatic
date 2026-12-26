@@ -1,0 +1,5 @@
+match t: token "start-tag" {
+    parent e: "element"
+} where e.qualified_name starts_with "html:"
+    and t.text matches "^<[a-z0-9:-]*[A-Z]";
+emit t suppress comments("element-case") from "html/html-validate/html-validate-directives";

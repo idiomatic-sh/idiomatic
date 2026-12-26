@@ -1,0 +1,10 @@
+match a: apply {
+    function: apply {
+        function: f: variable where f.qualified_name = "Prelude.maybe",
+        argument: list { count(element: _) = 0 }
+    },
+    argument: rs: "right-section" {
+        "right-operand": list { count(element: _) = 0 }
+    } where rs.op = ":"
+};
+emit a suppress comments("Use maybeToList") from "haskell/hlint/hlint-directives";

@@ -1,0 +1,14 @@
+[[cases]]
+name = "runtime-gc-call"
+files = { "a.go" = "package p\n\nimport \"runtime\"\n\nfunc f() {\n\truntime.GC()\n}\n" }
+expected = [{ file = "a.go", start = 41, end = 53 }]
+
+[[cases]]
+name = "other-runtime-call-ok"
+files = { "a.go" = "package p\n\nimport \"runtime\"\n\nfunc f() int {\n\treturn runtime.NumCPU()\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nimport \"runtime\"\n\nfunc f() {\n\t//revive:disable-next-line:call-to-gc\n\truntime.GC()\n}\n" }
+expected = []

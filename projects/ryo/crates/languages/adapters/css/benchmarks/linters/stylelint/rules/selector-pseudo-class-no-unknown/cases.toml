@@ -1,0 +1,39 @@
+[[cases]]
+name = "unknown-pseudo-class"
+files = { "a.css" = "a:unknown { color: red; }\n" }
+expected = [{ file = "a.css", start = 1, end = 9 }]
+
+[[cases]]
+name = "unknown-functional-pseudo-class"
+files = { "a.css" = "a:unknown(foo) { color: red; }\n" }
+expected = [{ file = "a.css", start = 1, end = 14 }]
+
+[[cases]]
+name = "unknown-page-pseudo-class"
+files = { "a.css" = "@page :unknown { margin: 1cm; }\n" }
+expected = [{ file = "a.css", start = 6, end = 14 }]
+
+[[cases]]
+name = "known-hover-ok"
+files = { "a.css" = "a:hover { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "known-page-first-ok"
+files = { "a.css" = "@page :first { margin: 1cm; }\n" }
+expected = []
+
+[[cases]]
+name = "vendor-prefixed-ok"
+files = { "a.css" = "a:-webkit-autofill { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "pseudo-element-ignored"
+files = { "a.css" = "a::unknown { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a:unknown { color: red; } /* stylelint-disable-line selector-pseudo-class-no-unknown */\n" }
+expected = []

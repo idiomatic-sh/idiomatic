@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_snake_case_schema_property"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Pet\":{\"type\":\"object\",\"description\":\"A pet\",\"properties\":{\"pet_name\":{\"type\":\"string\"}}}}}}" }
+expected = [
+    { rule = "camel-case-properties", file = "api.json", start = 169, end = 179 },
+]
+
+[[cases]]
+name = "accepts_camel_case_schema_property"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Pet\":{\"type\":\"object\",\"description\":\"A pet\",\"properties\":{\"petName\":{\"type\":\"string\"}}}}}}" }
+expected = []

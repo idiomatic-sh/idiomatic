@@ -1,0 +1,39 @@
+[[cases]]
+name = "opacity-percentage-rejected"
+files = { "a.css" = "a { opacity: 50%; }\n" }
+expected = [{ file = "a.css", start = 13, end = 16 }]
+
+[[cases]]
+name = "opacity-number-ok"
+files = { "a.css" = "a { opacity: 0.5; }\n" }
+expected = []
+
+[[cases]]
+name = "shape-image-threshold-number-rejected"
+files = { "a.css" = "a { shape-image-threshold: 0.5; }\n" }
+expected = [{ file = "a.css", start = 27, end = 30 }]
+
+[[cases]]
+name = "rgb-slash-number-rejected"
+files = { "a.css" = "a { color: rgb(0 0 0 / 0.5); }\n" }
+expected = [{ file = "a.css", start = 23, end = 26 }]
+
+[[cases]]
+name = "rgb-slash-percentage-ok"
+files = { "a.css" = "a { color: rgb(0 0 0 / 50%); }\n" }
+expected = []
+
+[[cases]]
+name = "rgba-comma-number-rejected"
+files = { "a.css" = "a { color: rgba(0, 0, 0, 0.5); }\n" }
+expected = [{ file = "a.css", start = 25, end = 28 }]
+
+[[cases]]
+name = "oklch-slash-number-rejected"
+files = { "a.css" = "a { color: oklch(50% 0.2 120deg / 0.5); }\n" }
+expected = [{ file = "a.css", start = 34, end = 37 }]
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a { color: rgb(0 0 0 / 0.5); } /* stylelint-disable-line alpha-value-notation */\n" }
+expected = []

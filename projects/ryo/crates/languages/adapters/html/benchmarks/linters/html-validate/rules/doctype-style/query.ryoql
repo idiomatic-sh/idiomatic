@@ -1,0 +1,2 @@
+match t: token "doctype-token" where t.text excludes "^<!DOCTYPE\s";
+emit t suppress comments("doctype-style") from "html/html-validate/html-validate-directives";

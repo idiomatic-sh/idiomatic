@@ -1,0 +1,4 @@
+match c: command {
+    not exists ancestor list | "if-statement" | "while-statement" | "negated-command" | pipeline
+} where c.static_name in ["cd", "pushd", "popd"];
+emit c suppress comments("SC2164") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,4 @@
+match p: "binary-operator" {
+    right: c: call { has "do-block" }
+} where p.op = "|>";
+emit p suppress comments("Credo.Check.Readability.BlockPipe") from "elixir/credo/credo-directives";

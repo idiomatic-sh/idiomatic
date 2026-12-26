@@ -1,0 +1,17 @@
+match e: "element" {
+    parent p: "element",
+    after prev_e: "element"
+} where (
+    (p.qualified_name = "html:html" and e.qualified_name = "html:head" and prev_e.qualified_name = "html:body")
+    or (p.qualified_name = "html:details" and e.qualified_name = "html:summary" and prev_e.qualified_name != "html:summary")
+    or (p.qualified_name = "html:fieldset" and e.qualified_name = "html:legend" and prev_e.qualified_name != "html:legend")
+    or (p.qualified_name = "html:picture" and e.qualified_name = "html:source" and prev_e.qualified_name = "html:img")
+    or (p.qualified_name = "html:object" and e.qualified_name = "html:param" and prev_e.qualified_name != "html:param")
+    or (p.qualified_name in ["html:audio", "html:video"] and e.qualified_name = "html:source" and prev_e.qualified_name != "html:source")
+    or (p.qualified_name in ["html:audio", "html:video"] and e.qualified_name = "html:track" and prev_e.qualified_name not in ["html:source", "html:track"])
+    or (p.qualified_name = "html:table" and e.qualified_name = "html:caption" and prev_e.qualified_name in ["html:colgroup", "html:thead", "html:tbody", "html:tr", "html:tfoot"])
+    or (p.qualified_name = "html:table" and e.qualified_name = "html:colgroup" and prev_e.qualified_name in ["html:thead", "html:tbody", "html:tr", "html:tfoot"])
+    or (p.qualified_name = "html:table" and e.qualified_name = "html:thead" and prev_e.qualified_name in ["html:tbody", "html:tr", "html:tfoot"])
+    or (p.qualified_name = "html:table" and e.qualified_name in ["html:tbody", "html:tr"] and prev_e.qualified_name = "html:tfoot")
+);
+emit e suppress comments("element-permitted-order") from "html/html-validate/html-validate-directives";

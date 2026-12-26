@@ -1,0 +1,17 @@
+[[cases]]
+name = "while-bracket-one"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nwhile [ 1 ]; do break; done\n" }
+expected = [{ rule = "SC2161", file = "case.sh", start = 18, end = 23 }]
+
+[[cases]]
+name = "while-true-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nwhile true; do break; done\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2161\nwhile [ 1 ]; do break; done\n" }
+expected = []

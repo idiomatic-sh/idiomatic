@@ -1,0 +1,2 @@
+match r: "at-rule" where r.static_name matches "(?i)^(?:document|nest|viewport)$";
+emit r suppress comments("at-rule-no-deprecated") from "css/stylelint/stylelint-directives";

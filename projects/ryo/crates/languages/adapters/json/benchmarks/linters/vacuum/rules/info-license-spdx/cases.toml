@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_license_with_both_url_and_identifier"
+files = { "api.json" = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\",\"license\":{\"name\":\"MIT\",\"url\":\"https://opensource.org/licenses/MIT\",\"identifier\":\"MIT\"}},\"paths\":{}}" }
+expected = [
+    { rule = "info-license-spdx", file = "api.json", start = 73, end = 82 },
+]
+
+[[cases]]
+name = "accepts_license_with_only_identifier"
+files = { "api.json" = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\",\"license\":{\"name\":\"MIT\",\"identifier\":\"MIT\"}},\"paths\":{}}" }
+expected = []

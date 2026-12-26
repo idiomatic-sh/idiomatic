@@ -1,0 +1,12 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            not exists has ref_p: "block-mapping-pair" | "flow-pair" where ref_p.static_name = "$ref",
+            not exists has desc_p: "block-mapping-pair" | "flow-pair" {
+                value: d: "flow-node" | "block-node" where d.string_decoded != ""
+            } where desc_p.static_name = "description"
+        }
+    }
+} where pair.qualified_name matches "^/components/(schemas|parameters|requestBodies|responses|examples|headers|links|callbacks)/[^/]+$";
+emit k;

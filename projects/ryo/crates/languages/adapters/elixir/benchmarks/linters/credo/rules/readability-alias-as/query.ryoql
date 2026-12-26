@@ -1,0 +1,9 @@
+match c: call {
+    target: t: identifier where t.static_name = "alias",
+    has arguments {
+        has keywords {
+            has p: pair where p.static_name = "as"
+        }
+    }
+};
+emit p suppress comments("Credo.Check.Readability.AliasAs") from "elixir/credo/credo-directives";

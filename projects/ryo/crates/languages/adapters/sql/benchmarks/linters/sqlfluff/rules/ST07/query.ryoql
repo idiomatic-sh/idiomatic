@@ -1,0 +1,2 @@
+match u: "join-using";
+emit u suppress comments("ST07") from "sql/sqlfluff/sqlfluff-directives";

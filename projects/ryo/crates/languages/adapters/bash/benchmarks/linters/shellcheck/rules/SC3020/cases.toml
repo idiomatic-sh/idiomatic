@@ -1,0 +1,17 @@
+[[cases]]
+name = "redirect-both-posix-sh"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\necho hi &>/dev/null\n" }
+expected = [{ rule = "SC3020", file = "case.sh", start = 18, end = 29 }]
+
+[[cases]]
+name = "redirect-both-bash-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho hi &>/dev/null\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\n# shellcheck disable=SC3020\necho hi &>/dev/null\n" }
+expected = []

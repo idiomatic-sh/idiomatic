@@ -1,8 +1,8 @@
 step cast = "ts-as-expression".expression;
 pattern array = "new-expression" | "call-expression" { callee: through(cast)* a: identifier where a.text = "Array", count(arguments: _) = 1, arguments: literal { has num: token numeric where num.excludes = "n$" } };
 pattern invoke = "call-expression" { count(has lp: token punctuator where lp.text = "(") = 1, arguments: "arrow-function-expression" | "function-expression" { count(after _) = 1 } };
-match @invoke { callee: "member-expression" { not exists has paren: token punctuator where paren.text = "(", object: @array, property: n: identifier { has t: token "identifier-token" where t.matches = "^(map|forEach|some|every|reduce|reduceRight|filter|flatMap)$" } } };
+match @invoke { callee: "member-expression" { not exists has paren: token punctuator where paren.text = "(", object: @array, property: n: identifier where n.text in ["map", "forEach", "some", "every", "reduce", "reduceRight", "filter", "flatMap"] } };
 emit n suppress comments("uninvoked-array-callback") from "typescript/oxlint/eslint-directives";
 
-match @invoke { callee: "member-expression" { object: @array, property: n: literal | "template-literal" } } where n.string_decoded matches "^(map|forEach|some|every|reduce|reduceRight|filter|flatMap)$";
+match @invoke { callee: "member-expression" { object: @array, property: n: literal | "template-literal" } } where n.string_decoded in ["map", "forEach", "some", "every", "reduce", "reduceRight", "filter", "flatMap"];
 emit n suppress comments("uninvoked-array-callback") from "typescript/oxlint/eslint-directives";

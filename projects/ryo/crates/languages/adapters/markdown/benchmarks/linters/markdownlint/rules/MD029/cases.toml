@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_out_of_order_numbered_list"
+files = { "doc.md" = "1. First\n2. Second\n4. Fourth\n" }
+expected = [
+    { rule = "MD029", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "flags_mixed_ones_and_ordered"
+files = { "doc.md" = "1. First\n1. Second\n3. Third\n" }
+expected = [
+    { rule = "MD029", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "accepts_all_ones_and_sequential"
+files = { "doc.md" = "1. First\n1. Second\n1. Third\n\nText\n\n1. One\n2. Two\n3. Three\n" }
+expected = []

@@ -1,0 +1,5 @@
+const ELEMENT_OMIT_ATTRS = [
+    "a@download", "audio@crossorigin", "audio@preload", "dialog@closedby", "img@crossorigin",
+    "img@fetchpriority", "img@loading", "input@capture", "link@crossorigin", "script@crossorigin",
+    "track@kind", "video@crossorigin", "video@preload"
+];

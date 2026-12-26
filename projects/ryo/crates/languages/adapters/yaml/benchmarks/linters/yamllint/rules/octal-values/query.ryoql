@@ -1,0 +1,8 @@
+match s: "integer-scalar" | "string-scalar" {
+    parent "plain-scalar" {
+        parent "flow-node" | "block-node" {
+            not exists has tag
+        }
+    }
+} where s.static_name matches "^0o?[0-7]+$";
+emit s suppress comments("octal-values") from "yaml/yamllint/yamllint-directives";

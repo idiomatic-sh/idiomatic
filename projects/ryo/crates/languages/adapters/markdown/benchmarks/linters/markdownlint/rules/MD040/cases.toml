@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_fenced_code_without_language"
+files = { "doc.md" = "```\nlet x = 1;\n```\n" }
+expected = [
+    { rule = "MD040", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_fenced_code_with_language"
+files = { "doc.md" = "```rust\nlet x = 1;\n```\n" }
+expected = []

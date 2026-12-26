@@ -84,6 +84,11 @@ files = { "case.ts" = "function s(a) {\n  const inner = (a) => a;\n  return s(a)
 expected = [{ file = "case.ts", start = 11, end = 12 }]
 
 [[cases]]
+name = "typed-default-param"
+files = { "case.ts" = "function f(x: number, path: string[] = []): number {\n  return x ? f(x - 1, path) : 0;\n}\n" }
+expected = [{ file = "case.ts", start = 22, end = 26 }]
+
+[[cases]]
 name = "disabled"
 files = { "case.ts" = "// eslint-disable-next-line only-used-in-recursion\nfunction f(a, b) {\n  return b ? f(a, b - 1) : 0;\n}\nfunction g(a, b) { // oxlint-disable-line oxc/only-used-in-recursion\n  return b ? g(a, b - 1) : 0;\n}\nfunction h(a, b) {\n  return b ? h(a, b - 1) : 0;\n}\n" }
 expected = [{ file = "case.ts", start = 214, end = 215 }]

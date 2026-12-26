@@ -3,6 +3,7 @@ match "let-stmt" {
     has n: token "let-kw",
     has end: token semicolon,
     initializer: through(peel)* "match-expr" {
+        has mk: token "match-kw" where mk.text = "match",
         has "match-arm-list" {
             count(has "match-arm") = 1,
             has "match-arm" {
@@ -21,6 +22,7 @@ match "let-stmt" {
     has n: token "let-kw",
     has end: token semicolon,
     initializer: through(peel)* "match-expr" {
+        has mk: token "match-kw" where mk.text = "match",
         has "match-arm-list" {
             count(has "match-arm") = 1,
             has "match-arm" {

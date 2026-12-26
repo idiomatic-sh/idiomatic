@@ -1,0 +1,19 @@
+[[cases]]
+name = "os-exit-m-run"
+files = { "a_test.go" = "package p\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(m *testing.M) {\n\tos.Exit(m.Run())\n}\n" }
+expected = [{ file = "a_test.go", start = 71, end = 87 }]
+
+[[cases]]
+name = "direct-m-run-ok"
+files = { "a_test.go" = "package p\n\nimport \"testing\"\n\nfunc TestMain(m *testing.M) {\n\tm.Run()\n}\n" }
+expected = []
+
+[[cases]]
+name = "non-testmain-ok"
+files = { "a_test.go" = "package p\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc helper(m *testing.M) {\n\tos.Exit(m.Run())\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a_test.go" = "package p\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(m *testing.M) {\n\t//revive:disable-next-line:redundant-test-main-exit\n\tos.Exit(m.Run())\n}\n" }
+expected = []

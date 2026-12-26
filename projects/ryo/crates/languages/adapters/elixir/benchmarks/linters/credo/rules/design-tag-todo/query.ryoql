@@ -1,0 +1,2 @@
+match c: token comment where c.text matches "(?i)#\s*TODO\b";
+emit c suppress comments("Credo.Check.Design.TagTODO") from "elixir/credo/credo-directives";

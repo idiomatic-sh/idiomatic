@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_atx_heading_missing_space"
+files = { "doc.md" = "#Heading 1\n\n##Heading 2\n" }
+expected = [
+    { rule = "MD018", file = "doc.md", line = 1 },
+    { rule = "MD018", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "ignores_hash_inside_code_block"
+files = { "doc.md" = "```bash\n#comment\n```\n" }
+expected = []

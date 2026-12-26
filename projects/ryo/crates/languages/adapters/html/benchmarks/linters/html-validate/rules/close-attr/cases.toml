@@ -1,0 +1,19 @@
+[[cases]]
+name = "close_tag_with_attr_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><p>Hi</p class=\"x\"></body></html>"
+
+[[cases.expected]]
+rule = "close-attr"
+file = "index.html"
+start = 71
+end = 85
+
+[[cases]]
+name = "clean_close_tag_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><p>Hi</p></body></html>"
+

@@ -1,0 +1,20 @@
+const TIME_UNITS = [
+    "time.Nanosecond", "time.Microsecond", "time.Millisecond",
+    "time.Second", "time.Minute", "time.Hour", "time.Duration"
+];
+
+match spec: "var-spec" | "const-spec" {
+    name: id: "identifier",
+    type: qt: "qualified-type"
+} where qt.qualified_name = "time.Duration"
+    and id.static_name matches "(?:Secs|Seconds|Sec|Msecs|Msec|Millis|Ms|Minutes|Mins|Min|Hours)$";
+emit spec suppress comments("time-naming") from "go/revive/revive-directives";
+
+match spec: "var-spec" | "const-spec" {
+    name: id: "identifier",
+    value: "expression-list" {
+        contains sel: "selector-expression"
+    }
+} where sel.qualified_name in @TIME_UNITS
+    and id.static_name matches "(?:Secs|Seconds|Sec|Msecs|Msec|Millis|Ms|Minutes|Mins|Min|Hours)$";
+emit spec suppress comments("time-naming") from "go/revive/revive-directives";

@@ -1,0 +1,186 @@
+tool = "credo"
+version = "1.7.19"
+defaults = [
+  "design-alias-usage",
+  "design-skip-test-without-comment",
+  "design-tag-fixme",
+  "design-tag-todo",
+  "readability-alias-as",
+  "readability-alias-order",
+  "readability-block-pipe",
+  "readability-function-names",
+  "readability-impl-true",
+  "readability-large-numbers",
+  "readability-max-line-length",
+  "readability-module-attribute-names",
+  "readability-module-doc",
+  "readability-module-names",
+  "readability-multi-alias",
+  "readability-one-arity-function-in-pipe",
+  "readability-one-pipe-per-line",
+  "readability-parentheses-in-condition",
+  "readability-parentheses-on-zero-arity-defs",
+  "readability-pipe-into-anonymous-functions",
+  "readability-predicate-function-names",
+  "readability-prefer-implicit-try",
+  "readability-prefer-unquoted-atoms",
+  "readability-redundant-blank-lines",
+  "readability-semicolons",
+  "readability-separate-alias-require",
+  "readability-single-pipe",
+  "readability-space-after-commas",
+  "readability-string-sigils",
+  "readability-trailing-blank-line",
+  "readability-trailing-white-space",
+  "readability-unnecessary-alias-expansion",
+  "readability-variable-names",
+  "readability-with-custom-tagged-tuple",
+  "readability-with-single-clause",
+  "refactor-append-single-item",
+  "refactor-apply",
+  "refactor-case-trivial-matches",
+  "refactor-cond-instead-of-if-else",
+  "refactor-cond-statements",
+  "refactor-double-boolean-negation",
+  "refactor-filter-count",
+  "refactor-filter-filter",
+  "refactor-filter-reject",
+  "refactor-function-arity",
+  "refactor-io-puts",
+  "refactor-long-quote-blocks",
+  "refactor-map-join",
+  "refactor-map-map",
+  "refactor-match-in-condition",
+  "refactor-negated-conditions-in-unless",
+  "refactor-negated-conditions-with-else",
+  "refactor-negated-is-nil",
+  "refactor-nesting",
+  "refactor-pass-async-in-test-cases",
+  "refactor-pipe-chain-start",
+  "refactor-redundant-with-clause-result",
+  "refactor-reject-filter",
+  "refactor-reject-reject",
+  "refactor-unless-with-else",
+  "refactor-utc-now-truncate",
+  "refactor-variable-rebinding",
+  "refactor-with-clauses",
+  "warning-application-config-in-module-attribute",
+  "warning-bool-operation-on-same-values",
+  "warning-dbg",
+  "warning-expensive-empty-enum-check",
+  "warning-iex-pry",
+  "warning-io-inspect",
+  "warning-leaky-environment",
+  "warning-map-get-unsafe-pass",
+  "warning-mix-env",
+  "warning-operation-on-same-values",
+  "warning-operation-with-constant-result",
+  "warning-raise-inside-rescue",
+  "warning-spec-with-struct",
+  "warning-struct-field-amount",
+  "warning-unsafe-exec",
+  "warning-unsafe-to-atom",
+  "warning-unused-enum-operation",
+  "warning-unused-file-operation",
+  "warning-unused-keyword-operation",
+  "warning-unused-list-operation",
+  "warning-unused-map-operation",
+  "warning-unused-path-operation",
+  "warning-unused-regex-operation",
+  "warning-unused-string-operation",
+  "warning-unused-tuple-operation",
+  "warning-wrong-test-file-extension",
+  "warning-wrong-test-filename",
+]
+
+[rule-applicability]
+design-alias-usage = "accepted-syntax"
+design-skip-test-without-comment = "accepted-syntax"
+design-tag-fixme = "accepted-syntax"
+design-tag-todo = "accepted-syntax"
+readability-alias-as = "accepted-syntax"
+readability-alias-order = "accepted-syntax"
+readability-block-pipe = "accepted-syntax"
+readability-function-names = "accepted-syntax"
+readability-impl-true = "accepted-syntax"
+readability-large-numbers = "accepted-syntax"
+readability-max-line-length = "accepted-syntax"
+readability-module-attribute-names = "accepted-syntax"
+readability-module-doc = "accepted-syntax"
+readability-module-names = "accepted-syntax"
+readability-multi-alias = "accepted-syntax"
+readability-one-arity-function-in-pipe = "accepted-syntax"
+readability-one-pipe-per-line = "accepted-syntax"
+readability-parentheses-in-condition = "accepted-syntax"
+readability-parentheses-on-zero-arity-defs = "accepted-syntax"
+readability-pipe-into-anonymous-functions = "accepted-syntax"
+readability-predicate-function-names = "accepted-syntax"
+readability-prefer-implicit-try = "accepted-syntax"
+readability-prefer-unquoted-atoms = "accepted-syntax"
+readability-redundant-blank-lines = "accepted-syntax"
+readability-semicolons = "accepted-syntax"
+readability-separate-alias-require = "accepted-syntax"
+readability-single-pipe = "accepted-syntax"
+readability-space-after-commas = "accepted-syntax"
+readability-string-sigils = "accepted-syntax"
+readability-trailing-blank-line = "accepted-syntax"
+readability-trailing-white-space = "accepted-syntax"
+readability-unnecessary-alias-expansion = "accepted-syntax"
+readability-variable-names = "accepted-syntax"
+readability-with-custom-tagged-tuple = "accepted-syntax"
+readability-with-single-clause = "accepted-syntax"
+refactor-append-single-item = "accepted-syntax"
+refactor-apply = "accepted-syntax"
+refactor-case-trivial-matches = "accepted-syntax"
+refactor-cond-instead-of-if-else = "accepted-syntax"
+refactor-cond-statements = "accepted-syntax"
+refactor-double-boolean-negation = "accepted-syntax"
+refactor-filter-count = "accepted-syntax"
+refactor-filter-filter = "accepted-syntax"
+refactor-filter-reject = "accepted-syntax"
+refactor-function-arity = "accepted-syntax"
+refactor-io-puts = "accepted-syntax"
+refactor-long-quote-blocks = "accepted-syntax"
+refactor-map-join = "accepted-syntax"
+refactor-map-map = "accepted-syntax"
+refactor-match-in-condition = "accepted-syntax"
+refactor-negated-conditions-in-unless = "accepted-syntax"
+refactor-negated-conditions-with-else = "accepted-syntax"
+refactor-negated-is-nil = "accepted-syntax"
+refactor-nesting = "accepted-syntax"
+refactor-pass-async-in-test-cases = "accepted-syntax"
+refactor-pipe-chain-start = "accepted-syntax"
+refactor-redundant-with-clause-result = "accepted-syntax"
+refactor-reject-filter = "accepted-syntax"
+refactor-reject-reject = "accepted-syntax"
+refactor-unless-with-else = "accepted-syntax"
+refactor-utc-now-truncate = "accepted-syntax"
+refactor-variable-rebinding = "accepted-syntax"
+refactor-with-clauses = "accepted-syntax"
+warning-application-config-in-module-attribute = "accepted-syntax"
+warning-bool-operation-on-same-values = "accepted-syntax"
+warning-dbg = "accepted-syntax"
+warning-expensive-empty-enum-check = "accepted-syntax"
+warning-iex-pry = "accepted-syntax"
+warning-io-inspect = "accepted-syntax"
+warning-leaky-environment = "accepted-syntax"
+warning-map-get-unsafe-pass = "accepted-syntax"
+warning-mix-env = "accepted-syntax"
+warning-operation-on-same-values = "accepted-syntax"
+warning-operation-with-constant-result = "accepted-syntax"
+warning-raise-inside-rescue = "accepted-syntax"
+warning-spec-with-struct = "accepted-syntax"
+warning-struct-field-amount = "accepted-syntax"
+warning-unsafe-exec = "accepted-syntax"
+warning-unsafe-to-atom = "accepted-syntax"
+warning-unused-enum-operation = "accepted-syntax"
+warning-unused-file-operation = "accepted-syntax"
+warning-unused-keyword-operation = "accepted-syntax"
+warning-unused-list-operation = "accepted-syntax"
+warning-unused-map-operation = "accepted-syntax"
+warning-unused-path-operation = "accepted-syntax"
+warning-unused-regex-operation = "accepted-syntax"
+warning-unused-string-operation = "accepted-syntax"
+warning-unused-tuple-operation = "accepted-syntax"
+warning-wrong-test-file-extension = "accepted-syntax"
+warning-wrong-test-filename = "accepted-syntax"

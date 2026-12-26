@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_reverse_tail_reverse"
+files = { "M.hs" = "module M where\nf xs = reverse (tail (reverse xs))\n" }
+expected = [
+    { rule = "use-init", file = "M.hs", start = 22, end = 49 },
+]
+
+[[cases]]
+name = "accepts_init"
+files = { "M.hs" = "module M where\nf xs = init xs\n" }
+expected = []

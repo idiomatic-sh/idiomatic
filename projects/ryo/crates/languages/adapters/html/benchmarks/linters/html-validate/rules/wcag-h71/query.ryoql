@@ -1,0 +1,4 @@
+match e: "element" {
+    not exists has l: "element" where l.qualified_name = "html:legend"
+} where e.qualified_name = "html:fieldset";
+emit e suppress comments("wcag/h71") from "html/html-validate/html-validate-directives";

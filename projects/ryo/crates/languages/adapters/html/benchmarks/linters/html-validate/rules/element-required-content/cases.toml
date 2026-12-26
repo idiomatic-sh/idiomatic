@@ -1,0 +1,25 @@
+[[cases]]
+name = "head_without_title_and_details_without_summary_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head></head><body><details><p>More</p></details></body></html>"
+
+[[cases.expected]]
+rule = "element-required-content"
+file = "index.html"
+start = 31
+end = 44
+
+[[cases.expected]]
+rule = "element-required-content"
+file = "index.html"
+start = 50
+end = 80
+
+[[cases]]
+name = "head_with_title_and_details_with_summary_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><details><summary>Info</summary><p>More</p></details></body></html>"
+

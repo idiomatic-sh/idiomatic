@@ -1,0 +1,14 @@
+[[cases]]
+name = "additive-features"
+files = { "src/lib.rs" = "#[cfg(feature = \"fused\")]\npub fn fused() {}\n#[cfg(any(test, feature = \"fixtures\"))]\npub mod fixtures {}\n#[cfg(not(test))]\npub fn production() {}\npub fn fused_on() -> bool {\n    cfg!(feature = \"fused\") || cfg!(any(test, feature = \"fixtures\")) || cfg!(not(test))\n}\n" }
+expected = []
+
+[[cases]]
+name = "negated-feature-attributes"
+files = { "src/lib.rs" = "#[cfg(not(feature = \"fused\"))]\npub fn interpreted() {}\n#[cfg(all(test, not(feature = \"fused\")))]\nmod interpreted_test {}\n#[cfg(not(any(test, feature = \"fixtures\")))]\npub fn sealed() {}\n#[cfg_attr(not(feature = \"fused\"), derive(Debug))]\npub struct Rows;\n" }
+expected = [{ file = "src/lib.rs", start = 6, end = 28 }, { file = "src/lib.rs", start = 71, end = 93 }, { file = "src/lib.rs", start = 127, end = 163 }, { file = "src/lib.rs", start = 196, end = 218 }]
+
+[[cases]]
+name = "negated-feature-macro"
+files = { "src/lib.rs" = "pub fn interpreted() -> bool {\n    cfg!(not(feature = \"fused\"))\n}\npub fn sealed() -> bool {\n    std::cfg!(all(test, not(any(feature = \"fixtures\", feature = \"fused\"))))\n}\n" }
+expected = [{ file = "src/lib.rs", start = 40, end = 43 }, { file = "src/lib.rs", start = 116, end = 119 }]

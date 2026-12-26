@@ -1,0 +1,3 @@
+pattern posix_sh = program {
+    has shebang_tok: token comment where shebang_tok.matches = "^(?:#!\s*/(?:usr/bin/env\s+|(?:usr/)?bin/)sh(?:\s|$)|#\s*shellcheck\s+(?:[^\s#]+\s+)*shell=sh(?:\s|$))"
+};

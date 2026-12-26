@@ -1,0 +1,5 @@
+match item: "select-item" {
+    operand: c: "column-ref",
+    alias: a: "column-alias"
+} where c.static_name = a.static_name;
+emit a suppress comments("AL09") from "sql/sqlfluff/sqlfluff-directives";

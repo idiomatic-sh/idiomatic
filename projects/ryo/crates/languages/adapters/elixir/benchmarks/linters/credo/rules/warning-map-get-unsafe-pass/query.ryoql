@@ -1,0 +1,21 @@
+match p: "binary-operator" {
+    left: mg: call {
+        has arguments { count(has _) = 2 }
+    } where mg.static_name = "get" and mg.qualified_name = "Map.get",
+    right: call {
+        target: dot { left: m: alias where m.qualified_name = "Enum" }
+    }
+} where p.op = "|>";
+emit mg suppress comments("Credo.Check.Warning.MapGetUnsafePass") from "elixir/credo/credo-directives";
+
+match p: "binary-operator" {
+    left: inner: "binary-operator" {
+        right: mg: call {
+            has arguments { count(has _) = 1 }
+        } where mg.static_name = "get" and mg.qualified_name = "Map.get"
+    } where inner.op = "|>",
+    right: call {
+        target: dot { left: m: alias where m.qualified_name = "Enum" }
+    }
+} where p.op = "|>";
+emit mg suppress comments("Credo.Check.Warning.MapGetUnsafePass") from "elixir/credo/credo-directives";

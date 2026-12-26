@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_multiline_inline_table"
+files = { "config.toml" = "dep = {\n  version = \"1.0\"\n}\n" }
+expected = [
+    { rule = "no-inline-table-newline", file = "config.toml", start = 7, end = 8 },
+    { rule = "no-inline-table-newline", file = "config.toml", start = 25, end = 26 },
+]
+
+[[cases]]
+name = "accepts_single_line_inline_table"
+files = { "config.toml" = "dep = { version = \"1.0\", features = [\"derive\"] }\n" }
+expected = []

@@ -1,0 +1,50 @@
+import const BORDER_LONGHANDS from "css/stylelint/border-longhands";
+import const FONT_LONGHANDS from "css/stylelint/font-longhands";
+const INSET_SUB = ["bottom", "inset-block", "inset-block-end", "inset-block-start", "inset-inline", "inset-inline-end", "inset-inline-start", "left", "right", "top"];
+
+match d: "declaration" {
+    name: n: token "ident-token",
+    after prev: "declaration"
+} where n.static_name not starts_with "-" and prev.static_name not starts_with "-"
+    and (
+        (lower(d.static_name) = "border" and lower(prev.static_name) in @BORDER_LONGHANDS)
+        or (lower(d.static_name) = "font" and lower(prev.static_name) in @FONT_LONGHANDS)
+        or (lower(d.static_name) = "inset" and lower(prev.static_name) in @INSET_SUB)
+        or (lower(d.static_name) = "margin" and lower(prev.static_name) starts_with "margin-") or (lower(d.static_name) = "padding" and lower(prev.static_name) starts_with "padding-")
+        or (lower(d.static_name) = "scroll-margin" and lower(prev.static_name) starts_with "scroll-margin-") or (lower(d.static_name) = "scroll-padding" and lower(prev.static_name) starts_with "scroll-padding-")
+        or (lower(d.static_name) = "background" and lower(prev.static_name) in ["background-attachment", "background-clip", "background-color", "background-image", "background-origin", "background-position", "background-repeat", "background-size"])
+        or (lower(d.static_name) = "animation" and lower(prev.static_name) in ["animation-delay", "animation-direction", "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name", "animation-play-state", "animation-timing-function"])
+        or (lower(d.static_name) = "transition" and lower(prev.static_name) in ["transition-delay", "transition-duration", "transition-property", "transition-timing-function"])
+        or (lower(d.static_name) = "mask" and lower(prev.static_name) in ["mask-clip", "mask-composite", "mask-image", "mask-mode", "mask-origin", "mask-position", "mask-repeat", "mask-size"])
+        or (lower(d.static_name) = "outline" and lower(prev.static_name) in ["outline-color", "outline-style", "outline-width"])
+        or (lower(d.static_name) = "flex" and lower(prev.static_name) in ["flex-basis", "flex-grow", "flex-shrink"]) or (lower(d.static_name) = "flex-flow" and lower(prev.static_name) in ["flex-direction", "flex-wrap"])
+        or (lower(d.static_name) = "list-style" and lower(prev.static_name) in ["list-style-image", "list-style-position", "list-style-type"])
+        or (lower(d.static_name) = "gap" and lower(prev.static_name) in ["column-gap", "row-gap"]) or (lower(d.static_name) = "grid-gap" and lower(prev.static_name) in ["grid-column-gap", "grid-row-gap"])
+        or (lower(d.static_name) = "grid-column" and lower(prev.static_name) in ["grid-column-start", "grid-column-end"]) or (lower(d.static_name) = "grid-row" and lower(prev.static_name) in ["grid-row-start", "grid-row-end"])
+        or (lower(d.static_name) = "grid-area" and lower(prev.static_name) in ["grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end"])
+        or (lower(d.static_name) = "grid-template" and lower(prev.static_name) in ["grid-template-areas", "grid-template-columns", "grid-template-rows"])
+        or (lower(d.static_name) = "grid" and lower(prev.static_name) in ["grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-column-gap", "grid-row-gap", "grid-template-areas", "grid-template-columns", "grid-template-rows"])
+        or (lower(d.static_name) = "overflow" and lower(prev.static_name) in ["overflow-block", "overflow-inline", "overflow-x", "overflow-y"])
+        or (lower(d.static_name) = "overscroll-behavior" and lower(prev.static_name) in ["overscroll-behavior-block", "overscroll-behavior-inline", "overscroll-behavior-x", "overscroll-behavior-y"])
+        or (lower(d.static_name) = "place-content" and lower(prev.static_name) in ["align-content", "justify-content"]) or (lower(d.static_name) = "place-items" and lower(prev.static_name) in ["align-items", "justify-items"]) or (lower(d.static_name) = "place-self" and lower(prev.static_name) in ["align-self", "justify-self"])
+        or (lower(d.static_name) = "columns" and lower(prev.static_name) in ["column-count", "column-width"]) or (lower(d.static_name) = "column-rule" and lower(prev.static_name) in ["column-rule-color", "column-rule-style", "column-rule-width"])
+        or (lower(d.static_name) = "text-decoration" and lower(prev.static_name) in ["text-decoration-color", "text-decoration-line", "text-decoration-style", "text-decoration-thickness"])
+        or (lower(d.static_name) = "text-emphasis" and lower(prev.static_name) in ["text-emphasis-color", "text-emphasis-style"])
+        or (lower(d.static_name) = "border-radius" and lower(prev.static_name) ends_with "-radius" and lower(prev.static_name) starts_with "border-")
+        or (lower(d.static_name) = "border-color" and lower(prev.static_name) ends_with "-color" and lower(prev.static_name) starts_with "border-")
+        or (lower(d.static_name) = "border-style" and lower(prev.static_name) ends_with "-style" and lower(prev.static_name) starts_with "border-")
+        or (lower(d.static_name) = "border-width" and lower(prev.static_name) ends_with "-width" and lower(prev.static_name) starts_with "border-")
+        or (lower(d.static_name) = "border-image" and lower(prev.static_name) starts_with "border-image-")
+        or (lower(d.static_name) = "border-top" and lower(prev.static_name) starts_with "border-top-") or (lower(d.static_name) = "border-right" and lower(prev.static_name) starts_with "border-right-")
+        or (lower(d.static_name) = "border-bottom" and lower(prev.static_name) starts_with "border-bottom-") or (lower(d.static_name) = "border-left" and lower(prev.static_name) starts_with "border-left-")
+        or (lower(d.static_name) = "border-block" and lower(prev.static_name) in ["border-block-color", "border-block-style", "border-block-width"])
+        or (lower(d.static_name) = "border-inline" and lower(prev.static_name) in ["border-inline-color", "border-inline-style", "border-inline-width"])
+        or (lower(d.static_name) = "contain-intrinsic-size" and lower(prev.static_name) starts_with "contain-intrinsic-")
+        or (lower(d.static_name) = "font-synthesis" and lower(prev.static_name) starts_with "font-synthesis-") or (lower(d.static_name) = "font-variant" and lower(prev.static_name) starts_with "font-variant-")
+        or (lower(d.static_name) = "margin-block" and lower(prev.static_name) starts_with "margin-block-") or (lower(d.static_name) = "margin-inline" and lower(prev.static_name) starts_with "margin-inline-")
+        or (lower(d.static_name) = "padding-block" and lower(prev.static_name) starts_with "padding-block-") or (lower(d.static_name) = "padding-inline" and lower(prev.static_name) starts_with "padding-inline-")
+        or (lower(d.static_name) = "inset-block" and lower(prev.static_name) starts_with "inset-block-") or (lower(d.static_name) = "inset-inline" and lower(prev.static_name) starts_with "inset-inline-")
+        or (lower(d.static_name) = "scroll-margin-block" and lower(prev.static_name) starts_with "scroll-margin-block-") or (lower(d.static_name) = "scroll-margin-inline" and lower(prev.static_name) starts_with "scroll-margin-inline-")
+        or (lower(d.static_name) = "scroll-padding-block" and lower(prev.static_name) starts_with "scroll-padding-block-") or (lower(d.static_name) = "scroll-padding-inline" and lower(prev.static_name) starts_with "scroll-padding-inline-")
+    );
+emit n suppress comments("declaration-block-no-shorthand-property-overrides") from "css/stylelint/stylelint-directives";

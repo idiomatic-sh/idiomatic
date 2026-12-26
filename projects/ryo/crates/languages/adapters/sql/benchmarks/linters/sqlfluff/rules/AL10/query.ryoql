@@ -1,0 +1,4 @@
+match d: "derived-table" {
+    not exists alias: "table-alias"
+};
+emit d suppress comments("AL10") from "sql/sqlfluff/sqlfluff-directives";

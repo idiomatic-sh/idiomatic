@@ -1,0 +1,29 @@
+match a: attribute {
+    parent e: "element"
+} where a.static_name = "role"
+    and (
+        (e.static_name = "nav" and a.string_decoded = "navigation")
+        or (e.static_name = "main" and a.string_decoded = "main")
+        or (e.static_name = "button" and a.string_decoded = "button")
+        or (e.static_name = "article" and a.string_decoded = "article")
+        or (e.static_name = "aside" and a.string_decoded = "complementary")
+        or (e.static_name = "dialog" and a.string_decoded = "dialog")
+        or (e.static_name in ["ul", "ol"] and a.string_decoded = "list")
+        or (e.static_name = "li" and a.string_decoded = "listitem")
+        or (e.static_name = "table" and a.string_decoded = "table")
+        or (e.static_name = "figure" and a.string_decoded = "figure")
+        or (e.static_name = "hr" and a.string_decoded = "separator")
+        or (e.static_name = "meter" and a.string_decoded = "meter")
+        or (e.static_name = "progress" and a.string_decoded = "progressbar")
+        or (e.static_name = "output" and a.string_decoded = "status")
+        or (e.static_name = "textarea" and a.string_decoded = "textbox")
+        or (e.static_name in ["h1", "h2", "h3", "h4", "h5", "h6"] and a.string_decoded = "heading")
+    );
+emit a suppress comments("no-redundant-role") from "html/html-validate/html-validate-directives";
+
+match a: attribute {
+    parent e: "element" {
+        attribute: href: attribute where href.static_name = "href"
+    } where e.static_name = "a"
+} where a.static_name = "role" and a.string_decoded = "link";
+emit a suppress comments("no-redundant-role") from "html/html-validate/html-validate-directives";

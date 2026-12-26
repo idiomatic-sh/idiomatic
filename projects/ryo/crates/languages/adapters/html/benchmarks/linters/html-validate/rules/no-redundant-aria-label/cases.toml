@@ -1,0 +1,19 @@
+[[cases]]
+name = "matching_label_and_aria_label_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><label for=\"email\">Email</label><input id=\"email\" type=\"email\" aria-label=\"Email\"></body></html>"
+
+[[cases.expected]]
+rule = "no-redundant-aria-label"
+file = "index.html"
+start = 129
+end = 147
+
+[[cases]]
+name = "different_aria_label_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><label for=\"email\">Email</label><input id=\"email\" type=\"email\" aria-label=\"Work email address\"></body></html>"
+

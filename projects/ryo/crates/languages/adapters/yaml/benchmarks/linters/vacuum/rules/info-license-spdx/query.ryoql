@@ -1,0 +1,15 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            has u: "block-mapping-pair" | "flow-pair" {
+                value: uv: "flow-node" | "block-node" where uv.string_decoded != ""
+            } where u.static_name = "url",
+            has i: "block-mapping-pair" | "flow-pair" {
+                value: iv: "flow-node" | "block-node" where iv.string_decoded != ""
+            } where i.static_name = "identifier"
+        }
+    }
+} where pair.static_name = "license"
+  and pair.qualified_name matches "^/info/license$";
+emit k;

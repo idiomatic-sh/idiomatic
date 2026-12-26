@@ -1,0 +1,7 @@
+match l: list {
+    has rhs: _ {
+        after c: command where c.static_name in ["echo", "printf"],
+        contains e: "simple-expansion" where e.static_name = "?"
+    }
+};
+emit e suppress comments("SC2320") from "bash/shellcheck/shellcheck-directives";

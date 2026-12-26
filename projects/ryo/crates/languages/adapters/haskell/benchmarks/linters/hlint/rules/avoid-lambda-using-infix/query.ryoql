@@ -1,0 +1,13 @@
+match l: lambda {
+    patterns: patterns {
+        count(has _) = 1,
+        has p: variable where p.binding_reads = 1
+    },
+    expression: apply {
+        function: apply {
+            function: variable | constructor | qualified,
+            argument: a: variable
+        }
+    }
+} where a.binding_id = p.binding_id;
+emit l suppress comments("Avoid lambda using `infix`") from "haskell/hlint/hlint-directives";

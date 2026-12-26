@@ -1,0 +1,2 @@
+match u: token "url-token";
+emit u suppress comments("function-url-quotes") from "css/stylelint/stylelint-directives";

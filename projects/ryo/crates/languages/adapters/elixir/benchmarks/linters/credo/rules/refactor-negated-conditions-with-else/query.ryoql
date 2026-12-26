@@ -1,0 +1,17 @@
+match c: call {
+    target: t: identifier where t.static_name = "if",
+    has arguments {
+        has neg: "unary-operator" { not exists prior _ } where neg.op in ["!", "not"]
+    },
+    has "do-block" { has "else-block" }
+};
+emit c suppress comments("Credo.Check.Refactor.NegatedConditionsWithElse") from "elixir/credo/credo-directives";
+
+match c: call {
+    target: t: identifier where t.static_name = "if",
+    has arguments {
+        has neg: "unary-operator" { not exists prior _ } where neg.op in ["!", "not"],
+        has keywords { has ep: pair where ep.static_name = "else" }
+    }
+};
+emit c suppress comments("Credo.Check.Refactor.NegatedConditionsWithElse") from "elixir/credo/credo-directives";

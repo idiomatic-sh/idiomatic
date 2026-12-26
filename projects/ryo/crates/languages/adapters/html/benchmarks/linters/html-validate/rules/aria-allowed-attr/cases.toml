@@ -1,0 +1,36 @@
+[[cases]]
+name = "disallowed_aria_attrs_on_explicit_and_implicit_roles_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div aria-checked=\"true\"></div><button aria-selected=\"true\">Go</button><span role=\"button\" aria-selected=\"true\">Ok</span><a href=\"#\" aria-checked=\"true\">Link</a></body></html>"
+
+[[cases.expected]]
+rule = "aria-allowed-attr"
+file = "index.html"
+start = 71
+end = 90
+
+[[cases.expected]]
+rule = "aria-allowed-attr"
+file = "index.html"
+start = 105
+end = 125
+
+[[cases.expected]]
+rule = "aria-allowed-attr"
+file = "index.html"
+start = 157
+end = 177
+
+[[cases.expected]]
+rule = "aria-allowed-attr"
+file = "index.html"
+start = 199
+end = 218
+
+[[cases]]
+name = "supported_global_and_role_aria_attrs_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div aria-label=\"Box\" aria-hidden=\"true\"></div><div role=\"checkbox\" aria-checked=\"true\"></div><button aria-pressed=\"true\" aria-expanded=\"false\">Go</button></body></html>"

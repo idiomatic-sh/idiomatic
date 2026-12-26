@@ -1,0 +1,23 @@
+[[cases]]
+name = "or-map"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf p x = or (map p x)\n" }
+expected = [{ rule = "use-any", file = "Case.hs", start = 26, end = 38 }]
+
+[[cases]]
+name = "or-fmap-op"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf p x = or (p <$> x)\n" }
+expected = [{ rule = "use-any", file = "Case.hs", start = 26, end = 38 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = or x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use any\" #-}\nmodule Case where\nf p x = or (map p x)\n" }
+expected = []

@@ -1,0 +1,23 @@
+match "macro-call" {
+    has path {
+        has "path-segment" {
+            has "name-ref" { has id: token ident where id.text = "compile_error" }
+        }
+    },
+    has "token-tree" {
+        has s: token string where s.matches = "^(?:r#*)?\x22TM:"
+    }
+};
+emit s;
+
+match tt: "token-tree" {
+    prior token bang {
+        prior id: token ident where id.text = "compile_error"
+    },
+    has s: token string where s.matches = "^(?:r#*)?\x22TM:"
+};
+emit s;
+
+match c: token comment
+where c.matches = "^//[ \t]*TM: remove before review\.";
+emit c;

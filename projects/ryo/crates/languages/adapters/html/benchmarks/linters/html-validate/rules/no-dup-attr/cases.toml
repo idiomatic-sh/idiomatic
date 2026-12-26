@@ -1,0 +1,19 @@
+[[cases]]
+name = "duplicate_class_attr_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div class=\"a\" class=\"b\">Hi</div></body></html>"
+
+[[cases.expected]]
+rule = "no-dup-attr"
+file = "index.html"
+start = 81
+end = 90
+
+[[cases]]
+name = "distinct_attrs_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div id=\"x\" class=\"a\">Hi</div></body></html>"
+

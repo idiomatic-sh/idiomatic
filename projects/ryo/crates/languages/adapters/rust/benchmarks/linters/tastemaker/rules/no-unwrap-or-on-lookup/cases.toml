@@ -1,0 +1,9 @@
+[[cases]]
+name = "positions-and-ids-defaulted"
+files = { "src/walk.rs" = "pub(crate) fn nearest(ancestors: &[Position], domain_id: Position) -> Position {\n    ancestors\n        .get(usize::try_from(domain_id.0).unwrap_or(usize::MAX))\n        .copied()\n        .unwrap_or(domain_id)\n}\npub(crate) fn id_at(ids: &[RuleId], place: RuleIndex) -> RuleId {\n    ids.get(place.0).cloned().unwrap_or_default()\n}\n" }
+expected = [{ file = "src/walk.rs", start = 85, end = 207 }, { file = "src/walk.rs", start = 280, end = 325 }]
+
+[[cases]]
+name = "keys-ranges-and-loud-lookups"
+files = { "src/walk.rs" = "pub(crate) fn counts(seen: &BTreeMap<&str, u32>, name: &str, text: &str, at: Span, ids: &[RuleId], place: RuleIndex) -> u32 {\n    let line = text.get(at.0..at.1).unwrap_or_default();\n    let id = ids.get(place.0).cloned().expect(\"ids are made with the rules\");\n    let wide = usize::try_from(place.0).unwrap_or(usize::MAX);\n    let parsed = seen.get(&Content(name.0)).copied().unwrap_or_default();\n    seen.get(name).copied().unwrap_or(0) + parsed + line.len() as u32 + wide as u32 + id.0\n}\n" }
+expected = []

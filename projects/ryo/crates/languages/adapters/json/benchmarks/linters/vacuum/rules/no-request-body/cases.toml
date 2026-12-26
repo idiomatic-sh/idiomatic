@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_get_with_request_body"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets\":{\"get\":{\"requestBody\":{\"content\":{\"application/json\":{\"schema\":{\"type\":\"string\"}}}},\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = [
+    { rule = "no-request-body", file = "api.json", start = 92, end = 97 },
+]
+
+[[cases]]
+name = "accepts_post_with_request_body"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets\":{\"post\":{\"requestBody\":{\"content\":{\"application/json\":{\"schema\":{\"type\":\"string\"}}}},\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = []

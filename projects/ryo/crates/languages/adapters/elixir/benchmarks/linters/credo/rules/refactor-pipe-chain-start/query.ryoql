@@ -1,0 +1,6 @@
+match p: "binary-operator" {
+    left: c: call {
+        has arguments { has _ }
+    } where c.static_name not in ["from", "quote", "sigil_r", "sigil_w", "sigil_s"]
+} where p.op = "|>";
+emit c suppress comments("Credo.Check.Refactor.PipeChainStart") from "elixir/credo/credo-directives";

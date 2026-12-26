@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_positional_param_in_alias"
+files = { "a.sh" = "#!/bin/bash\nalias foo='echo $1'\n" }
+expected = [
+    { rule = "SC2142", file = "a.sh", start = 22, end = 31 },
+]
+
+[[cases]]
+name = "accepts_alias_without_positional_params"
+files = { "a.sh" = "#!/bin/bash\nalias ll='ls -la'\n" }
+expected = []

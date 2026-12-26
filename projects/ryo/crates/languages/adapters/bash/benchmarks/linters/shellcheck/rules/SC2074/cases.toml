@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_regex_match_in_single_bracket_test"
+files = { "a.sh" = "#!/bin/bash\na=foo\n[ \"$a\" =~ foo ]\n" }
+expected = [
+    { rule = "SC2074", file = "a.sh", start = 20, end = 31 },
+]
+
+[[cases]]
+name = "accepts_regex_match_in_double_bracket_test"
+files = { "a.sh" = "#!/bin/bash\na=foo\n[[ \"$a\" =~ foo ]]\n" }
+expected = []

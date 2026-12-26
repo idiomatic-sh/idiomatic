@@ -1,0 +1,36 @@
+[[cases]]
+name = "zero-arity-def-with-parens-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def foo() do
+    :ok
+  end
+  defp bar(), do: :ok
+end
+""" }
+expected = [
+  { rule = "readability-parentheses-on-zero-arity-defs", file = "lib/demo.ex", line = 2 },
+  { rule = "readability-parentheses-on-zero-arity-defs", file = "lib/demo.ex", line = 5 },
+]
+
+[[cases]]
+name = "zero-arity-def-without-parens-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def foo do
+    :ok
+  end
+  defp bar(x), do: x
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # credo:disable-for-next-line Credo.Check.Readability.ParenthesesOnZeroArityDefs
+  def foo(), do: :ok
+end
+""" }
+expected = []

@@ -1,6 +1,6 @@
 step branch = "if-statement".alternate;
 pattern plain = "if-statement" { count(has lp: token punctuator where lp.text = "(") = 1 };
-match @plain { test: n: _, alternate: through(branch)* "if-statement" { test: b: _ } } where n.expression_key = b.expression_key;
+match @plain { exists alternate: "if-statement", test: n: _, alternate: through(branch)* "if-statement" { test: b: _ } } where n.expression_key = b.expression_key;
 emit n suppress comments("no-dupe-else-if") from "typescript/oxlint/eslint-directives";
 
 match @plain { test: n: _, alternate: "if-statement" { alternate: "if-statement" { test: b: _ } } } where n.expression_key = b.expression_key;

@@ -1,0 +1,5 @@
+match a: apply {
+    function: f: variable where f.static_name = "first",
+    argument: g: variable where g.qualified_name = "Prelude.id"
+};
+emit a suppress comments("Redundant first") from "haskell/hlint/hlint-directives";

@@ -1,0 +1,22 @@
+match c: call {
+    target: t: identifier where t.static_name in ["if", "unless"],
+    has arguments {
+        has cond_expr: "binary-operator" {
+            not exists prior _,
+            not exists left: identifier
+        } where cond_expr.op = "="
+    }
+};
+emit cond_expr suppress comments("Credo.Check.Refactor.MatchInCondition") from "elixir/credo/credo-directives";
+
+match eq: "binary-operator" {
+    ancestor cond_arg: "binary-operator" | block {
+        not exists prior _,
+        parent arguments {
+            parent c: call {
+                target: t: identifier where t.static_name in ["if", "unless"]
+            }
+        }
+    }
+} where eq.op = "=";
+emit eq suppress comments("Credo.Check.Refactor.MatchInCondition") from "elixir/credo/credo-directives";

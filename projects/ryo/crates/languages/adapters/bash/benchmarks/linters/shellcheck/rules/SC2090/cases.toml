@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_expansion_of_variable_with_embedded_quotes"
+files = { "a.sh" = "#!/bin/bash\nopts=\"-a 'b c'\"\nls $opts\n" }
+expected = [
+    { rule = "SC2090", file = "a.sh", start = 31, end = 36 },
+]
+
+[[cases]]
+name = "accepts_expansion_of_plain_variable"
+files = { "a.sh" = "#!/bin/bash\nopts=\"-la\"\nls \"$opts\"\n" }
+expected = []

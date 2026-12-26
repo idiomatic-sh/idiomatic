@@ -1,0 +1,22 @@
+match t: string {
+    ancestor root_obj: object {
+        has oa: member where oa.static_name = "openapi"
+    } where root_obj.qualified_name = ""
+} where t.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/tags/[0-9]+$";
+emit t;
+
+match t: string {
+    ancestor root_obj: object {
+        has gt: member {
+            value: array {
+                has object {
+                    has nm: member {
+                        value: g: string
+                    } where nm.static_name = "name"
+                }
+            }
+        } where gt.static_name = "tags"
+    } where root_obj.qualified_name = ""
+} where t.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/tags/[0-9]+$"
+  and t.string_decoded = g.string_decoded;
+exclude t;

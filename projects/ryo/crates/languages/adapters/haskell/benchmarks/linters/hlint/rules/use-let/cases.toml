@@ -1,0 +1,17 @@
+[[cases]]
+name = "bind-return-in-do"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo = do\n  x <- return 1\n  return x\n" }
+expected = [{ rule = "use-let", file = "Case.hs", start = 29, end = 42 }]
+
+[[cases]]
+name = "let-in-do-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo = do\n  let x = 1\n  return x\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use let\" #-}\nmodule Case where\nfoo = do\n  x <- return 1\n  return x\n" }
+expected = []

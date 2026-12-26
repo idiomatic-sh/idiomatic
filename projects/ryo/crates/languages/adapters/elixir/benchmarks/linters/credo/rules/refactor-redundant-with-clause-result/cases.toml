@@ -1,0 +1,47 @@
+[[cases]]
+name = "redundant-with-last-clause-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    with {:ok, a} <- step1(x),
+         {:ok, b} <- step2(a) do
+      {:ok, b}
+    end
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-redundant-with-clause-result", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "with-transforming-result-or-having-else-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    with {:ok, a} <- step1(x) do
+      {:ok, a + 1}
+    end
+    with {:ok, a} <- step1(x) do
+      {:ok, a}
+    else
+      err -> err
+    end
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    # credo:disable-for-next-line Credo.Check.Refactor.RedundantWithClauseResult
+    with {:ok, a} <- step1(x) do
+      {:ok, a}
+    end
+  end
+end
+""" }
+expected = []

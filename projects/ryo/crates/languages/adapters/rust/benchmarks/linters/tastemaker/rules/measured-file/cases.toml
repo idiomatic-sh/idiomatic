@@ -1,0 +1,24 @@
+[[cases]]
+name = "reject"
+files = { "src/service.rs" = "fn run() { self.instruments.leave(start, &[]); }\nfn visit_leaf() { kit.span(point); }\nfn process() { for x in xs { kit.span(x); } }\nfn finish() { kit.leave(start, &[count]); }\nfn run_file() { for item in items { let s = kit.enter(p); kit.leave(s, &[count]); } }\nfn enter_node() { kit.measure(p, || work()); }\n" }
+expected = [{ file = "src/service.rs", start = 11, end = 45 }, { file = "src/service.rs", start = 67, end = 82 }, { file = "src/service.rs", start = 115, end = 126 }, { file = "src/service.rs", start = 220, end = 232 }, { file = "src/service.rs", start = 280, end = 305 }]
+
+[[cases]]
+name = "candidate-helpers"
+files = { "src/concepts/flow/service.rs" = "fn paths() { self.instruments.span(module_path!().into()); }\nfn other() { kit.span(point); }\nfn enter() { kit.span(point); }\nfn resolve() { true.then(|| kit.span(point)); }\nfn project() { let s = kit.enter(point); kit.leave(s, &[count]); }\nfn accept() { kit.measure_result(point, || check()); }\n" }
+expected = [{ file = "src/concepts/flow/service.rs", start = 13, end = 57 }, { file = "src/concepts/flow/service.rs", start = 74, end = 89 }, { file = "src/concepts/flow/service.rs", start = 106, end = 121 }, { file = "src/concepts/flow/service.rs", start = 153, end = 168 }, { file = "src/concepts/flow/service.rs", start = 196, end = 212 }, { file = "src/concepts/flow/service.rs", start = 254, end = 291 }]
+
+[[cases]]
+name = "concept-leaves"
+files = { "src/concepts/nested/concepts/flow/service.rs" = "fn paths() { kit.measure_leaf(point, || node.span()); }\nfn enter() { kit.measure_leaf(point, || enter_node(entry)); }\n" }
+expected = []
+
+[[cases]]
+name = "reject-missing-counts"
+files = { "src/missing.rs" = "fn run() {}\n" }
+expected = [{ file = "src/missing.rs", start = 0, end = 12 }]
+
+[[cases]]
+name = "accept"
+files = { "src/service.rs" = "fn visit_leaf() { kit.measure_leaf(point, || node.span()); }\nfn run() { kit.leave(start, &[count]); }\n" }
+expected = []

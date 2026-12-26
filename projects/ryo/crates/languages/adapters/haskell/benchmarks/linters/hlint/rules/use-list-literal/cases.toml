@@ -1,0 +1,17 @@
+[[cases]]
+name = "cons-empty"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = x : []\n" }
+expected = [{ rule = "use-list-literal", file = "Case.hs", start = 24, end = 30 }]
+
+[[cases]]
+name = "cons-nonempty-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x xs = x : xs\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use list literal\" #-}\nmodule Case where\nf x = x : []\n" }
+expected = []

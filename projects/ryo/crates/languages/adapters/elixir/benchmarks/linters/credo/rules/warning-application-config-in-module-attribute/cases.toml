@@ -1,0 +1,33 @@
+[[cases]]
+name = "application-get-env-in-module-attribute-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  @timeout Application.get_env(:app, :timeout, 5000)
+  def timeout, do: @timeout
+end
+""" }
+expected = [
+  { rule = "warning-application-config-in-module-attribute", file = "lib/demo.ex", line = 2 },
+]
+
+[[cases]]
+name = "application-compile-env-and-runtime-call-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  @timeout Application.compile_env(:app, :timeout, 5000)
+  def runtime, do: Application.get_env(:app, :timeout)
+  def timeout, do: @timeout
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # credo:disable-for-next-line Credo.Check.Warning.ApplicationConfigInModuleAttribute
+  @timeout Application.fetch_env!(:app, :timeout)
+  def timeout, do: @timeout
+end
+""" }
+expected = []

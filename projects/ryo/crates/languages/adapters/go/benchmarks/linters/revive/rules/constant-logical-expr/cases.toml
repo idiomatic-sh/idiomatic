@@ -1,0 +1,29 @@
+[[cases]]
+name = "self-equal"
+files = { "a.go" = "package p\n\nfunc f(a int) bool { return a == a }\n" }
+expected = [{ file = "a.go", start = 39, end = 45 }]
+
+[[cases]]
+name = "self-less"
+files = { "a.go" = "package p\n\nfunc f(a int) bool { return a < a }\n" }
+expected = [{ file = "a.go", start = 39, end = 44 }]
+
+[[cases]]
+name = "self-and"
+files = { "a.go" = "package p\n\nfunc f(a bool) bool { return a && a }\n" }
+expected = [{ file = "a.go", start = 40, end = 46 }]
+
+[[cases]]
+name = "self-or"
+files = { "a.go" = "package p\n\nfunc f(a bool) bool { return a || a }\n" }
+expected = [{ file = "a.go", start = 40, end = 46 }]
+
+[[cases]]
+name = "different-operands-ok"
+files = { "a.go" = "package p\n\nfunc f(a, b int) bool { return a == b }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(a int) bool {\n\t//revive:disable-next-line:constant-logical-expr\n\treturn a == a\n}\n" }
+expected = []

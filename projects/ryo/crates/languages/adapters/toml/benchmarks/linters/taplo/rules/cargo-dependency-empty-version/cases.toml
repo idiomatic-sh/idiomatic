@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_empty_dependency_version"
+files = { "Cargo.toml" = "[dependencies]\nserde = \"\"\n" }
+expected = [
+    { rule = "cargo-dependency-empty-version", file = "Cargo.toml", start = 23, end = 25 },
+]
+
+[[cases]]
+name = "flags_empty_inline_dependency_version"
+files = { "Cargo.toml" = "[dependencies]\nserde = { version = \"\" }\n" }
+expected = [
+    { rule = "cargo-dependency-empty-version", file = "Cargo.toml", start = 35, end = 37 },
+]
+
+[[cases]]
+name = "accepts_non_empty_dependency_version"
+files = { "Cargo.toml" = "[dependencies]\nserde = \"1.0\"\n" }
+expected = []

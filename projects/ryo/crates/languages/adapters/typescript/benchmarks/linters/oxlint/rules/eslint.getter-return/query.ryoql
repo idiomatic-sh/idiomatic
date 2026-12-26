@@ -1,5 +1,5 @@
 step chain = "chain-expression".expression;
-pattern descriptor = "call-expression" { callee: through(chain)* "member-expression" { object: o: identifier { has t: token "identifier-token" where t.matches = "^(Object|Reflect)$" }, property: m: identifier | literal | "template-literal" } };
+pattern descriptor = "call-expression" { callee: through(chain)* "member-expression" { object: o: identifier where o.text in ["Object", "Reflect"], property: m: identifier | literal | "template-literal" } };
 import pattern accessor from "typescript/oxlint/javascript-files";
 pattern missing = "function-expression" | "arrow-function-expression" { body: "block-statement" };
 match @accessor { value: n: @missing } where n.flow_path = void() and n.file matches "\.[cm]?jsx?$";

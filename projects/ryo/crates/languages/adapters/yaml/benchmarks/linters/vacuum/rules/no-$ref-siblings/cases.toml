@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_ref_sibling_in_oas30"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    A:\n      type: string\n      description: A\n    B:\n      $ref: '#/components/schemas/A'\n      description: extra\n" }
+expected = [
+    { rule = "no-$ref-siblings", file = "api.yaml", start = 159, end = 163 },
+]
+
+[[cases]]
+name = "allows_ref_sibling_in_oas31"
+files = { "api.yaml" = "openapi: 3.1.0\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    A:\n      type: string\n      description: A\n    B:\n      $ref: '#/components/schemas/A'\n      description: extra\n" }
+expected = []

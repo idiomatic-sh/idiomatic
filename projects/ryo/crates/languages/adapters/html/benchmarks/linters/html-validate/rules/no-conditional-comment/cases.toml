@@ -1,0 +1,25 @@
+[[cases]]
+name = "ie_conditional_comment_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><!--[if IE 8]><p>Old</p><![endif]--></body></html>"
+
+[[cases.expected]]
+rule = "no-conditional-comment"
+file = "index.html"
+start = 66
+end = 80
+
+[[cases.expected]]
+rule = "no-conditional-comment"
+file = "index.html"
+start = 90
+end = 102
+
+[[cases]]
+name = "normal_comment_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><!-- normal note --></body></html>"
+

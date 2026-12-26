@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_missing_document_end"
+files = { "a.yaml" = "---\na: 1\n" }
+expected = [
+    { rule = "document-end", file = "a.yaml", start = 0, end = 9 },
+]
+
+[[cases]]
+name = "flags_first_document_missing_end_in_multi_doc"
+files = { "a.yaml" = "---\na: 1\n---\nb: 2\n...\n" }
+expected = [
+    { rule = "document-end", file = "a.yaml", start = 0, end = 8 },
+]
+
+[[cases]]
+name = "accepts_document_with_end_marker"
+files = { "a.yaml" = "---\na: 1\n...\n" }
+expected = []

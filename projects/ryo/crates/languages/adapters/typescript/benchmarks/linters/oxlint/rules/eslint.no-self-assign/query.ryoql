@@ -1,11 +1,8 @@
 match e: "assignment-expression" { left: a: identifier | "member-expression" { not exists has b: token punctuator where b.text = "[" }, right: n: identifier | "member-expression" } where e.op in ["=", "||=", "&&=", "??="] and a.expression_key = n.expression_key;
 emit n suppress comments("no-self-assign") from "typescript/oxlint/eslint-directives";
 
-match "assignment-expression" { left: "array-pattern" { first elements: a: identifier }, right: "array-expression" { first elements: n: identifier } } where a.text = n.text;
+match "assignment-expression" { left: "array-pattern" { elements: a: identifier | "member-expression" }, right: "array-expression" { elements: n: identifier | "member-expression" } } where a.field_index = n.field_index and a.expression_key = n.expression_key and a.expression_pure = 1;
 emit n suppress comments("no-self-assign") from "typescript/oxlint/eslint-directives";
 
 match "assignment-expression" { left: "object-pattern" { properties: property { key: a: identifier } }, right: "object-expression" { properties: property { key: n: identifier } } } where a.text = n.text;
-emit n suppress comments("no-self-assign") from "typescript/oxlint/eslint-directives";
-
-match "assignment-expression" { left: "array-pattern" { last elements: a: identifier }, right: "array-expression" { last elements: n: identifier } } where a.text = n.text;
 emit n suppress comments("no-self-assign") from "typescript/oxlint/eslint-directives";

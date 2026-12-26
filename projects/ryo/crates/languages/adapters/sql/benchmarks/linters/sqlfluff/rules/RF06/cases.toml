@@ -1,0 +1,24 @@
+[[cases]]
+name = "unnecessary-uppercase-quotes"
+files = { "a.sql" = "SELECT \"FOO\" FROM t;\n" }
+expected = [{ file = "a.sql", start = 7, end = 12 }]
+
+[[cases]]
+name = "lowercase-quotes-preserve-case-ok"
+files = { "a.sql" = "SELECT \"foo\" FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "special-char-quotes-ok"
+files = { "a.sql" = "SELECT \"FOO-BAR\" FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "keyword-quotes-ok"
+files = { "a.sql" = "SELECT \"SELECT\" FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT \"FOO\" FROM t; -- noqa: RF06\n" }
+expected = []

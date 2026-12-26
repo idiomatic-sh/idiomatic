@@ -1,0 +1,4 @@
+match t: token "text-span"
+    where t.capture = "((?i)\b(?:best(?: practices?)?|simplest|fastest|guarantees?)\b)"
+    and t.text excludes "(?i)^best practices?$";
+emit t suppress comments("Google.ExcessiveClaims") from "markdown/vale/directives";

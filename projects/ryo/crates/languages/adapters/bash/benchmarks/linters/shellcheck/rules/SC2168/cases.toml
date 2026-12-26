@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_local_at_top_level"
+files = { "a.sh" = "#!/bin/bash\nlocal x=1\n" }
+expected = [
+    { rule = "SC2168", file = "a.sh", start = 12, end = 17 },
+]
+
+[[cases]]
+name = "accepts_local_inside_function"
+files = { "a.sh" = "#!/bin/bash\nf() {\n  local x=1\n  echo \"$x\"\n}\nf\n" }
+expected = []

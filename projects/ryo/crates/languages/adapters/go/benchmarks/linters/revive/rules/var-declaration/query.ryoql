@@ -1,0 +1,48 @@
+pattern single-val = "expression-list" { count(has _) = 1 };
+
+match "var-spec" {
+    type: _,
+    value: @single-val { has z: "int-literal" | "float-literal" | "false" | "nil" }
+} where z.text in ["0", "0.0", "false", "nil"];
+emit z suppress comments("var-declaration") from "go/revive/revive-directives";
+
+match "var-spec" {
+    type: _,
+    value: @single-val { has z: "interpreted-string-literal" | "raw-string-literal" }
+} where z.string_decoded = "";
+emit z suppress comments("var-declaration") from "go/revive/revive-directives";
+
+match "var-spec" {
+    type: t: "type-identifier",
+    value: @single-val { has v: "int-literal" | "float-literal" | "rune-literal" | "true" }
+} where (
+    (t.static_name = "int" and v.numeric_float = 0 and v.text != "0")
+    or (t.static_name = "float64" and v.numeric_float = 1 and v.text != "0.0")
+    or (t.static_name = "rune" and v.text starts_with "'")
+    or (t.static_name = "bool" and v.text = "true")
+);
+emit t suppress comments("var-declaration") from "go/revive/revive-directives";
+
+match "var-spec" {
+    type: t: "type-identifier",
+    value: @single-val { has v: "interpreted-string-literal" | "raw-string-literal" }
+} where t.static_name = "string" and v.string_decoded != "";
+emit t suppress comments("var-declaration") from "go/revive/revive-directives";
+
+match "var-spec" {
+    type: t: "type-identifier",
+    value: @single-val {
+        has "call-expression" {
+            function: "identifier" {
+                declaration "function-declaration" { result: r: "type-identifier" }
+            }
+        }
+    }
+} where t.static_name = r.static_name;
+emit t suppress comments("var-declaration") from "go/revive/revive-directives";
+
+match "var-spec" {
+    type: t: "type-identifier",
+    value: @single-val { has "composite-literal" { type: ct: "type-identifier" } }
+} where t.static_name = ct.static_name;
+emit t suppress comments("var-declaration") from "go/revive/revive-directives";

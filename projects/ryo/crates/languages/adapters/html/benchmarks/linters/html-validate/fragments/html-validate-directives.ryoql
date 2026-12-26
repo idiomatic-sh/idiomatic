@@ -1,0 +1,4 @@
+comments(
+    "^\s*\[\s*(?:(?P<next>html-validate-disable-next)|(?P<disable>html-validate-disable(?:-block)?)|(?P<enable>html-validate-enable))(?:\s+(?P<list>[a-zA-Z0-9_/-]+(?:\s*(?:,|\s)\s*[a-zA-Z0-9_/-]+)*))?(?:\s*(?:--|:).*)?\s*\]\s*$",
+    "(?:^|[\s,])\s*(?P<name>[a-zA-Z0-9_/-]+)\s*"
+);

@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_list_to_maybe_of_filter"
+files = { "M.hs" = "module M where\nimport Data.Maybe\nf p xs = listToMaybe (filter p xs)\n" }
+expected = [
+    { rule = "use-find", file = "M.hs", start = 42, end = 67 },
+]
+
+[[cases]]
+name = "flags_list_to_maybe_dollar_filter"
+files = { "M.hs" = "module M where\nimport Data.Maybe\nf p xs = listToMaybe $ filter p xs\n" }
+expected = [
+    { rule = "use-find", file = "M.hs", start = 42, end = 67 },
+]
+
+[[cases]]
+name = "accepts_direct_find"
+files = { "M.hs" = "module M where\nimport Data.List\nf p xs = find p xs\n" }
+expected = []

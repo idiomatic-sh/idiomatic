@@ -1,0 +1,4 @@
+match r: table-row {
+    parent t: table
+} where r.numeric_value != t.numeric_value;
+emit r suppress comments("MD056", "table-column-count") from "markdown/markdownlint/directives";

@@ -1,0 +1,23 @@
+[[cases]]
+name = "flags_improper_am_pm_formats"
+files = { "doc.md" = "Meet at 9am, 10AM, and 2 p.m. today.\n" }
+expected = [
+    { rule = "Google.AMPM", file = "doc.md", line = 1 },
+    { rule = "Google.AMPM", file = "doc.md", line = 1 },
+    { rule = "Google.AMPM", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_uppercase_spaced_am_pm"
+files = { "doc.md" = "Meet at 9 AM or 10 PM.\n" }
+expected = []
+
+[[cases]]
+name = "skips_inline_and_fenced_code"
+files = { "doc.md" = "Use `9am` or:\n\n```\n10AM and 2 p.m.\n```\n" }
+expected = []
+
+[[cases]]
+name = "respects_vale_off_comment"
+files = { "doc.md" = "<!-- vale off -->\nMeet at 9am.\n<!-- vale on -->\n" }
+expected = []

@@ -1,0 +1,9 @@
+match i: infix {
+    "right-operand": r: constructor where r.static_name in ["True", "False"]
+} where i.op = "==";
+emit i suppress comments("Redundant ==") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": l: constructor where l.static_name in ["True", "False"]
+} where i.op = "==";
+emit i suppress comments("Redundant ==") from "haskell/hlint/hlint-directives";

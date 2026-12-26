@@ -1,0 +1,9 @@
+match t: token "start-tag" {
+    parent e: "element" where e.qualified_name in [
+        "html:area", "html:base", "html:basefont", "html:bgsound", "html:br",
+        "html:col", "html:embed", "html:frame", "html:hr", "html:img",
+        "html:input", "html:keygen", "html:link", "html:meta", "html:param",
+        "html:source", "html:track", "html:wbr"
+    ]
+} where t.text ends_with "/>";
+emit t suppress comments("void-style") from "html/html-validate/html-validate-directives";

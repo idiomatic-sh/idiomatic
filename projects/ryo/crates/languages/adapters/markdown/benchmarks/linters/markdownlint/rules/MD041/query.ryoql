@@ -1,0 +1,24 @@
+match h: heading {
+    parent document,
+    not exists prior _
+} where h.numeric_value != 1;
+emit h suppress comments("MD041", "first-line-heading", "first-line-h1") from "markdown/markdownlint/directives";
+
+match b: paragraph | blockquote | list | fenced-code-block | indented-code-block | thematic-break | table {
+    parent document,
+    not exists prior _
+};
+emit b suppress comments("MD041", "first-line-heading", "first-line-h1") from "markdown/markdownlint/directives";
+
+match h: heading {
+    parent document,
+    prior fm: front-matter
+} where h.numeric_value != 1
+    and fm.static_name excludes "(?im)^\s*title\s*:";
+emit h suppress comments("MD041", "first-line-heading", "first-line-h1") from "markdown/markdownlint/directives";
+
+match b: paragraph | blockquote | list | fenced-code-block | indented-code-block | thematic-break | table {
+    parent document,
+    prior fm: front-matter
+} where fm.static_name excludes "(?im)^\s*title\s*:";
+emit b suppress comments("MD041", "first-line-heading", "first-line-h1") from "markdown/markdownlint/directives";

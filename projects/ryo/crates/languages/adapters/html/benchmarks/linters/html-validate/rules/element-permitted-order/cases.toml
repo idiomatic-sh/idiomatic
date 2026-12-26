@@ -1,0 +1,30 @@
+[[cases]]
+name = "misordered_summary_legend_and_caption_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><details><p>A</p><summary>S</summary></details><fieldset><p>B</p><legend>L</legend></fieldset><table><thead><tr><th>H</th></tr></thead><caption>C</caption></table></body></html>"
+
+[[cases.expected]]
+rule = "element-permitted-order"
+file = "index.html"
+start = 83
+end = 103
+
+[[cases.expected]]
+rule = "element-permitted-order"
+file = "index.html"
+start = 131
+end = 149
+
+[[cases.expected]]
+rule = "element-permitted-order"
+file = "index.html"
+start = 201
+end = 221
+
+[[cases]]
+name = "properly_ordered_children_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><details><summary>S</summary><p>A</p></details><fieldset><legend>L</legend><p>B</p></fieldset><table><caption>C</caption><thead><tr><th>H</th></tr></thead><tbody><tr><td>D</td></tr></tbody></table></body></html>"

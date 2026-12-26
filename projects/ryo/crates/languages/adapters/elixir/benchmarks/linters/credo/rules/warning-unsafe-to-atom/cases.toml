@@ -1,0 +1,40 @@
+[[cases]]
+name = "unsafe-atom-conversions-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s, l) do
+    a = String.to_atom(s)
+    b = List.to_atom(l)
+    c = :erlang.binary_to_atom(s, :utf8)
+    d = s |> String.to_atom()
+    {a, b, c, d}
+  end
+end
+""" }
+expected = [
+  { rule = "warning-unsafe-to-atom", file = "lib/demo.ex", line = 3 },
+  { rule = "warning-unsafe-to-atom", file = "lib/demo.ex", line = 4 },
+  { rule = "warning-unsafe-to-atom", file = "lib/demo.ex", line = 5 },
+  { rule = "warning-unsafe-to-atom", file = "lib/demo.ex", line = 6 },
+]
+
+[[cases]]
+name = "to-existing-atom-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s), do: String.to_existing_atom(s)
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s) do
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+    String.to_atom(s)
+  end
+end
+""" }
+expected = []

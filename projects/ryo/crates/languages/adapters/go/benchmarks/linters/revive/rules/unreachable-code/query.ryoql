@@ -1,0 +1,16 @@
+match t: "return-statement" | "break-statement" | "continue-statement" | "goto-statement" {
+    parent "statement-list" { parent "block" },
+    first before except "labeled-statement"
+};
+emit t suppress comments("unreachable-code") from "go/revive/revive-directives";
+
+match t: "expression-statement" {
+    has "call-expression" {
+        function: fn: "selector-expression" where fn.qualified_name in [
+            "os.Exit", "log.Fatal", "log.Fatalf", "log.Fatalln"
+        ]
+    },
+    parent "statement-list" { parent "block" },
+    first before except "labeled-statement"
+};
+emit t suppress comments("unreachable-code") from "go/revive/revive-directives";

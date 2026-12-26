@@ -61,6 +61,9 @@ emit n suppress comments("no-unsafe-optional-chaining") from "typescript/oxlint/
 match "variable-declarator" { id: "object-pattern" | "array-pattern", init: n: "chain-expression" };
 emit n suppress comments("no-unsafe-optional-chaining") from "typescript/oxlint/eslint-directives";
 
+match "variable-declarator" { id: "object-pattern" | "array-pattern", init: "ts-as-expression" | "ts-type-assertion" | "ts-non-null-expression" { expression: n: "chain-expression" } };
+emit n suppress comments("no-unsafe-optional-chaining") from "typescript/oxlint/eslint-directives";
+
 match "for-of-statement" { right: n: "chain-expression" };
 emit n suppress comments("no-unsafe-optional-chaining") from "typescript/oxlint/eslint-directives";
 

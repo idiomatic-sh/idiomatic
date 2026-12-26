@@ -1,0 +1,9 @@
+name = "vale"
+tool = "vale"
+version = "3.28.1 (Google style)"
+language = "markdown"
+ruleset = "Google"
+description = "Vale v3.28.1 Google developer documentation style pack for Markdown prose"
+
+[query-modules]
+"markdown/vale/directives" = "fragments/directives.ryoql"

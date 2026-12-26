@@ -1,0 +1,19 @@
+[[cases]]
+name = "right-join"
+files = { "a.sql" = "SELECT a.id FROM t AS a RIGHT JOIN u AS b ON a.id = b.id;\n" }
+expected = [{ file = "a.sql", start = 24, end = 56 }]
+
+[[cases]]
+name = "right-outer-join"
+files = { "a.sql" = "SELECT a.id FROM t AS a RIGHT OUTER JOIN u AS b ON a.id = b.id;\n" }
+expected = [{ file = "a.sql", start = 24, end = 62 }]
+
+[[cases]]
+name = "left-join-ok"
+files = { "a.sql" = "SELECT a.id FROM t AS a LEFT JOIN u AS b ON a.id = b.id;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a.id FROM t AS a RIGHT JOIN u AS b ON a.id = b.id; -- noqa: CV08\n" }
+expected = []

@@ -1,0 +1,44 @@
+[[cases]]
+name = "clean-engine"
+files = { "crates/engine/src/lib.rs" = "// Walk for each file, in order, and match what is left.\npub const NAME: &str = \"a def in a longer text\";\n" }
+expected = []
+
+[[cases]]
+name = "comment-names-a-language"
+files = { "crates/engine/src/lib.rs" = "// Reads Python files.\npub const NAME: &str = \"relation\";\n" }
+expected = [{ file = "crates/engine/src/lib.rs", start = 0, end = 22 }]
+
+[[cases]]
+name = "language-names-itself"
+files = { "crates/languages/python/src/lib.rs" = "// Python reads def.\npub const NAME: &str = \"def python\";\n" }
+expected = []
+
+[[cases]]
+name = "core-names-an-extension"
+files = { "crates/core/src/domain/x/constants.rs" = "pub const EXTENSIONS: [&str; 1] = [\".rs\"];\npub const NAME: &str = \"a.rs\";\n" }
+expected = [{ file = "crates/core/src/domain/x/constants.rs", start = 35, end = 40 }, { file = "crates/core/src/domain/x/constants.rs", start = 66, end = 72 }]
+
+[[cases]]
+name = "string-names-a-source-file"
+files = { "cli/src/help.rs" = "pub const EXAMPLE: &str = \"tm explain src/orders/service.py\";\npub const GLOB: &str = \"src/**/*.ts\";\n" }
+expected = [{ file = "cli/src/help.rs", start = 26, end = 60 }, { file = "cli/src/help.rs", start = 85, end = 98 }]
+
+[[cases]]
+name = "strings-of-the-tool-itself"
+files = { "cli/src/help.rs" = "pub const EXAMPLE: &str = \"tm explain docs/notes.md\";\npub const FILE: &str = \"tastemaker.toml\";\npub const WORD: &str = \"the results of a json report\";\npub const TESTS: &str = \"help_test.rs\";\n" }
+expected = []
+
+[[cases]]
+name = "go-written-and-given-as-default"
+files = { "crates/core/src/domain/modules/types.rs" = "/// The modules a project declares, as a Go module lists them.\npub struct Modules;\npub const DEFAULT_LANGUAGE: &str = \"go\";\npub const MANIFEST: &str = \"go.mod\";\n" }
+expected = [{ file = "crates/core/src/domain/modules/types.rs", start = 0, end = 62 }, { file = "crates/core/src/domain/modules/types.rs", start = 118, end = 122 }, { file = "crates/core/src/domain/modules/types.rs", start = 151, end = 159 }]
+
+[[cases]]
+name = "english-go-passes"
+files = { "crates/core/src/domain/violations/service.rs" = "/// `raw` in normalized form: `.` segments go.\npub fn normalized(raw: &str) -> String { raw.to_owned() }\n" }
+expected = []
+
+[[cases]]
+name = "whole-test-module"
+files = { "crates/engine/src/lookup/service_test/names/test.rs" = "#![cfg(test)]\npub const INPUT: &str = \"path/real.rs\";\n" }
+expected = []

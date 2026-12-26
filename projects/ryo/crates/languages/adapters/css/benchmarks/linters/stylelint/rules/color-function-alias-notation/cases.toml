@@ -1,0 +1,19 @@
+[[cases]]
+name = "rgba-alias-flagged"
+files = { "a.css" = "a { color: rgba(0 0 0 / 50%); }\n" }
+expected = [{ file = "a.css", start = 11, end = 28 }]
+
+[[cases]]
+name = "hsla-alias-flagged"
+files = { "a.css" = "a { color: hsla(120deg 100% 50% / 50%); }\n" }
+expected = [{ file = "a.css", start = 11, end = 38 }]
+
+[[cases]]
+name = "rgb-modern-ok"
+files = { "a.css" = "a { color: rgb(0 0 0 / 50%); }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a { color: rgba(0 0 0 / 50%); } /* stylelint-disable-line color-function-alias-notation */\n" }
+expected = []

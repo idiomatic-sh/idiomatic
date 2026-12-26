@@ -1,0 +1,10 @@
+match t: token "text-span"
+    where t.capture = "(\b(?:and/or|c/o|w/o?)\w?)"
+    and t.text in ["and/or", "c/o", "w/o", "w/"];
+emit t suppress comments("Google.Slashes") from "markdown/vale/directives";
+
+match t: token "text-span"
+    where t.capture = "([\w./:@~-]*(?:\d+/\d+|[a-z]{3,}/[a-z]{3,})[\w/.:-]*)"
+    and t.text matches "^(?:\d+/\d+|[a-z]{3,}/[a-z]{3,})$"
+    and t.text not in ["client/server", "input/output", "read/write"];
+emit t suppress comments("Google.Slashes") from "markdown/vale/directives";

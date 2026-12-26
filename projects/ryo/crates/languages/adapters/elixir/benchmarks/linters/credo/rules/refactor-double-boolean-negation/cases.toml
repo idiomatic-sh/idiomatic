@@ -1,0 +1,36 @@
+[[cases]]
+name = "double-negation-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def check(x) do
+    a = !!x
+    b = not not x
+    {a, b}
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-double-boolean-negation", file = "lib/demo.ex", line = 3 },
+  { rule = "refactor-double-boolean-negation", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "single-negation-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def check(x), do: !x or not x
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def check(x) do
+    # credo:disable-for-next-line Credo.Check.Refactor.DoubleBooleanNegation
+    !!x
+  end
+end
+""" }
+expected = []

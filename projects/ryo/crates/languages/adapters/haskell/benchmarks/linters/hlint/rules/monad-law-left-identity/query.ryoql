@@ -1,0 +1,13 @@
+match i: infix {
+    "left-operand": apply {
+        function: f: variable where f.qualified_name in ["Prelude.return", "Prelude.pure"]
+    }
+} where i.op = ">>=";
+emit i suppress comments("Monad law, left identity") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "right-operand": apply {
+        function: f: variable where f.qualified_name in ["Prelude.return", "Prelude.pure"]
+    }
+} where i.op = "=<<";
+emit i suppress comments("Monad law, left identity") from "haskell/hlint/hlint-directives";

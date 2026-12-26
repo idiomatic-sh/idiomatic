@@ -1,0 +1,37 @@
+[[cases]]
+name = "two-blank-lines-inside-statement"
+files = { "a.sql" = "SELECT\n    a\n\n\nFROM t;\n" }
+expected = [{ file = "a.sql", start = 14, end = 14 }]
+
+[[cases]]
+name = "three-blank-lines-inside-statement"
+files = { "a.sql" = "SELECT\n    a\n\n\n\nFROM t;\n" }
+expected = [
+    { file = "a.sql", start = 14, end = 14 },
+    { file = "a.sql", start = 15, end = 15 },
+]
+
+[[cases]]
+name = "three-blank-lines-between-statements"
+files = { "a.sql" = "SELECT 1;\n\n\n\nSELECT 2;\n" }
+expected = [{ file = "a.sql", start = 12, end = 12 }]
+
+[[cases]]
+name = "two-blank-lines-between-statements-ok"
+files = { "a.sql" = "SELECT 1;\n\n\nSELECT 2;\n" }
+expected = []
+
+[[cases]]
+name = "single-blank-line-inside-statement-ok"
+files = { "a.sql" = "SELECT\n    a\n\nFROM t;\n" }
+expected = []
+
+[[cases]]
+name = "blank-lines-inside-string-literal-ok"
+files = { "a.sql" = "SELECT 'line1\n\n\nline2' FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "-- noqa: disable=LT15\nSELECT\n    a\n\n\nFROM t;\n" }
+expected = []

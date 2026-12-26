@@ -1,36 +1,258 @@
-import observation_matches from "python/ruff/suppress-matches";
-import io_base_initializer from "python/ruff/io-base-initializer";
-import io_base_binding from "python/ruff/io-base-binding";
-import call_syntax from "python/ruff/calls";
-let nodes = select id, kind, file from "semantic-syntax";
-let loops = select id, file from nodes where kind = "for" or kind = "async-for" or kind = "comprehension";
-let iter_fields = select parent, child, file from "semantic-child" where field = "iter";
-let iterators = select r.child as id, l.file as file from loops as l join iter_fields as r on l.id = r.parent and l.file = r.file;
-let call_syntax_rows = call_syntax();
-let calls = select id, file from call_syntax_rows;
-let iterator_calls = select l.id as call, l.file as file from iterators as l join calls as r on l.id = r.id and l.file = r.file;
-let calls_with_arguments = select call, file from "call-argument";
-let empty_calls = antijoin(left=iterator_calls, right=calls_with_arguments, left-on=["call","file"], right-on=["call","file"]);
-let functions = select parent, child, file from "semantic-child" where field = "func";
-let callees = select l.call as call, r.child as function, l.file as file from empty_calls as l join functions as r on l.call = r.parent and l.file = r.file;
-let attributes = select id, file from nodes where kind = "attribute";
-let attr_callees = select l.call as call, l.function as attribute, l.file as file from callees as l join attributes as r on l.function = r.id and l.file = r.file;
-let attr_fields = select parent, child, file from "semantic-child" where field = "attr";
-let attr_labels = select l.call as call, l.attribute as attribute, r.child as label, l.file as file from attr_callees as l join attr_fields as r on l.attribute = r.parent and l.file = r.file;
-let readlines_calls = select l.call as call, l.attribute as attribute, l.file as file from attr_labels as l join "identifier" as r on l.label = r.id and l.file = r.file where r.name = "readlines";
-let value_fields = select parent, child, file from "semantic-child" where field = "value";
-let receivers = select l.call as call, r.child as receiver, l.file as file from readlines_calls as l join value_fields as r on l.attribute = r.parent and l.file = r.file;
-let names = select id, file from nodes where kind = "name";
-let named_receivers = select l.receiver as reference, l.file as file from receivers as l join names as r on l.receiver = r.id and l.file = r.file;
-let bound_receivers = io_base_binding(references=named_receivers, factories="{builtins.open,io.open,io.open_code,os.fdopen,io.IOBase,io.RawIOBase,io.BufferedIOBase,io.TextIOBase,io.BytesIO,io.StringIO,io.BufferedReader,io.BufferedWriter,io.BufferedRandom,io.BufferedRWPair,io.TextIOWrapper,io.FileIO}", paths="{pathlib.Path,pathlib.PosixPath,pathlib.WindowsPath}", results="typed", classes="{typing.IO,typing.BinaryIO,typing.TextIO,typing_extensions.IO,typing_extensions.BinaryIO,typing_extensions.TextIO,io.IOBase,io.RawIOBase,io.BufferedIOBase,io.TextIOBase,io.BytesIO,io.StringIO,io.BufferedReader,io.BufferedWriter,io.BufferedRandom,io.BufferedRWPair,io.TextIOWrapper,io.FileIO,_typeshed.IO,_typeshed.BinaryIO,_typeshed.TextIO}", forms="nested");
-let receiver_expressions = select receiver as id, file from receivers;
-let direct_receivers = io_base_initializer(expressions=receiver_expressions, factories="{builtins.open,io.open,io.open_code,os.fdopen,io.IOBase,io.RawIOBase,io.BufferedIOBase,io.TextIOBase,io.BytesIO,io.StringIO,io.BufferedReader,io.BufferedWriter,io.BufferedRandom,io.BufferedRWPair,io.TextIOWrapper,io.FileIO}", paths="{pathlib.Path,pathlib.PosixPath,pathlib.WindowsPath}", results="typed", classes="{typing.IO,typing.BinaryIO,typing.TextIO,typing_extensions.IO,typing_extensions.BinaryIO,typing_extensions.TextIO,io.IOBase,io.RawIOBase,io.BufferedIOBase,io.TextIOBase,io.BytesIO,io.StringIO,io.BufferedReader,io.BufferedWriter,io.BufferedRandom,io.BufferedRWPair,io.TextIOWrapper,io.FileIO,_typeshed.IO,_typeshed.BinaryIO,_typeshed.TextIO}", forms="nested");
-let named_io = select reference as id, file from bound_receivers;
-let io_receivers = union(left=named_io, right=direct_receivers);
-let matched = select l.call as id, l.file as file from receivers as l join io_receivers as r on l.receiver = r.id and l.file = r.file;
-let candidates = select l.id as id, l.file as file, r.span as span, r."start-line" as line from matched as l join "source-location" as r on l.id = r.id and l.file = r.file;
-let violations_matches = observation_matches(candidates=candidates, code="FURB129");
-let violations = antijoin(left=candidates, right=violations_matches, left-on=[id, span], right-on=[id, span]);
-let ruf100_used = select directive,file,concat("","FURB129") as code from violations_matches where scope<2;
-observe ruf100_used as noqa_matches;
-emit violations subject file key(id);
+pattern io_open_fn = ff: name | attribute where ff.qualified_name in [
+    "builtins.open", "io.open", "io.open_code", "os.fdopen",
+    "io.IOBase", "io.RawIOBase", "io.BufferedIOBase", "io.TextIOBase",
+    "io.BytesIO", "io.StringIO", "io.BufferedReader", "io.BufferedWriter",
+    "io.BufferedRandom", "io.BufferedRWPair", "io.TextIOWrapper", "io.FileIO"
+];
+
+pattern path_open_call = call {
+    func: attribute {
+        value: call { func: pf: name | attribute where pf.qualified_name in ["pathlib.Path", "pathlib.PosixPath", "pathlib.WindowsPath"] },
+        attr: oa: element identifier where oa.text = "open"
+    }
+};
+
+pattern io_ann_type = ann: name | attribute where ann.qualified_name in [
+    "typing.IO", "typing.BinaryIO", "typing.TextIO",
+    "typing_extensions.IO", "typing_extensions.BinaryIO", "typing_extensions.TextIO",
+    "io.IOBase", "io.RawIOBase", "io.BufferedIOBase", "io.TextIOBase",
+    "io.BytesIO", "io.StringIO", "io.BufferedReader", "io.BufferedWriter",
+    "io.BufferedRandom", "io.BufferedRWPair", "io.TextIOWrapper", "io.FileIO",
+    "_typeshed.IO", "_typeshed.BinaryIO", "_typeshed.TextIO"
+];
+
+pattern io_sub_type = subscript {
+    value: ann: name | attribute where ann.qualified_name in [
+        "typing.IO", "typing.BinaryIO", "typing.TextIO",
+        "typing_extensions.IO", "typing_extensions.BinaryIO", "typing_extensions.TextIO",
+        "_typeshed.IO", "_typeshed.BinaryIO", "_typeshed.TextIO"
+    ]
+};
+
+pattern readlines_call = c: call {
+    func: attribute {
+        attr: a: element identifier where a.text = "readlines"
+    },
+    not exists contains outside(call) _ { parent element "call-arguments" }
+};
+
+pattern io_return_fn = fn: "function-def" { returns: @io_ann_type }
+                     | fn: "function-def" { returns: @io_sub_type };
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call { func: attribute { value: call { func: @io_open_fn } } }
+};
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call { func: attribute { value: @path_open_call } }
+};
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: recv: name {
+                declaration lhs: name {
+                    parent withitem { parent with, "context-expr": call { func: @io_open_fn } }
+                }
+            }
+        }
+    }
+} where lhs.start < recv.start;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: recv: name {
+                declaration lhs: name {
+                    parent withitem { parent with, "context-expr": @path_open_call }
+                }
+            }
+        }
+    }
+} where lhs.start < recv.start;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: recv: name {
+                declaration lhs: name { parent assign { value: call { func: @io_open_fn } } }
+            }
+        }
+    }
+} where lhs.start < recv.start;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: recv: name {
+                declaration lhs: name {
+                    parent assign {
+                        ancestor if_st: if {
+                            contains assign {
+                                targets: alt_lhs: name where alt_lhs.static_name = lhs.static_name,
+                                not exists value: call { func: @io_open_fn },
+                                not exists value: @path_open_call
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+} where if_st.end < recv.start;
+exclude c;
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: recv: name {
+                declaration lhs: name { parent assign { value: @path_open_call } }
+            }
+        }
+    }
+} where lhs.binding_writes = 0 and lhs.binding_state = "unique-declaration" and lhs.start < recv.start;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: recv: name {
+                declaration lhs: name {
+                    parent tuple | list {
+                        parent assign { value: tuple | list { elts: call { func: @io_open_fn } } }
+                    }
+                }
+            }
+        }
+    }
+} where lhs.start < recv.start;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: recv: name {
+                declaration lhs: name {
+                    parent inner_t: tuple | list {
+                        parent tuple | list {
+                            parent assign {
+                                value: tuple | list { elts: inner_v: tuple | list { elts: call { func: @io_open_fn } } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+} where inner_t.field_index = inner_v.field_index and lhs.start < recv.start;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: recv: name { declaration p: arg { annotation: @io_ann_type } }
+        }
+    }
+} where p.binding_writes = 0;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: recv: name { declaration p: arg { annotation: constant { has @io_ann_type } } }
+        }
+    }
+} where p.binding_writes = 0;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: recv: name { declaration p: arg { annotation: @io_sub_type } }
+        }
+    }
+} where p.binding_writes = 0;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: recv: name { declaration lhs: name { parent "ann-assign" { annotation: @io_ann_type } } }
+        }
+    }
+} where lhs.binding_writes = 0 and lhs.start < recv.start;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: recv: name { declaration lhs: name { parent "ann-assign" { annotation: @io_sub_type } } }
+        }
+    }
+} where lhs.binding_writes = 0 and lhs.start < recv.start;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: call { func: f: name { declaration @io_return_fn } }
+        }
+    }
+} where f.binding_writes = 0 and fn.start < f.start;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: recv: name {
+                declaration lhs: name {
+                    parent assign { value: call { func: f: name { declaration @io_return_fn } } }
+                }
+            }
+        }
+    }
+} where lhs.binding_writes = 0 and lhs.binding_state = "unique-declaration" and lhs.start < recv.start and fn.start < f.start;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: call {
+                func: a1: name {
+                    declaration lhs1: name {
+                        parent assign { value: f: name { declaration @io_return_fn } }
+                    }
+                }
+            }
+        }
+    }
+} where lhs1.binding_writes = 0 and lhs1.binding_state = "unique-declaration" and fn.start < f.start and lhs1.start < a1.start;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    iter: @readlines_call {
+        func: attribute {
+            value: call {
+                func: a2: name {
+                    declaration lhs2: name {
+                        parent assign {
+                            value: a1: name {
+                                declaration lhs1: name {
+                                    parent assign { value: f: name { declaration @io_return_fn } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+} where lhs2.binding_writes = 0 and lhs2.binding_state = "unique-declaration"
+  and lhs1.binding_writes = 0 and lhs1.binding_state = "unique-declaration"
+  and fn.start < f.start and lhs1.start < a1.start and lhs2.start < a2.start;
+emit c suppress comments("FURB129") from "python/ruff/noqa-directives";

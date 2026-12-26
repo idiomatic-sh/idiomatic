@@ -1,0 +1,4 @@
+match w: token whitespace
+    where w.text matches "\r?\n[ \t]*\r?\n[ \t]*\r?\n"
+      and w.capture = "\r?\n[ \t]*\r?\n([ \t]*\r?\n)";
+emit w suppress comments("Credo.Check.Readability.RedundantBlankLines") from "elixir/credo/credo-directives";

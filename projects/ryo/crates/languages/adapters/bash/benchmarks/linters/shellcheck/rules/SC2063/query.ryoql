@@ -1,0 +1,15 @@
+match c: command {
+    first argument: pat: string {
+        has sc: "string-content" {
+            has tok: token "string-content-lex" where tok.matches = "^\*"
+        }
+    }
+} where c.static_name in ["grep", "egrep"];
+emit pat suppress comments("SC2063") from "bash/shellcheck/shellcheck-directives";
+
+match c: command {
+    first argument: pat: "raw-string" {
+        has tok: token "raw-string-lex" where tok.matches = "^'\*"
+    }
+} where c.static_name in ["grep", "egrep"];
+emit pat suppress comments("SC2063") from "bash/shellcheck/shellcheck-directives";

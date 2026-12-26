@@ -1,0 +1,14 @@
+[[cases]]
+name = "switch-missing-default"
+files = { "a.go" = "package p\n\nfunc f(x int) {\n\tswitch x {\n\tcase 1:\n\t\tprintln(1)\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 28, end = 63 }]
+
+[[cases]]
+name = "switch-with-default-ok"
+files = { "a.go" = "package p\n\nfunc f(x int) {\n\tswitch x {\n\tcase 1:\n\t\tprintln(1)\n\tdefault:\n\t\tprintln(0)\n\t}\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(x int) {\n\t//revive:disable-next-line:enforce-switch-style\n\tswitch x {\n\tcase 1:\n\t\tprintln(1)\n\t}\n}\n" }
+expected = []

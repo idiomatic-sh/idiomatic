@@ -1,0 +1,20 @@
+[[cases]]
+name = "flags_slash_abbreviations_word_pairs_and_fractions"
+files = { "doc.md" = "Choose and/or pick w/o delay c/o support.\nUse foo/bar or 1/2 here.\n" }
+expected = [
+    { rule = "Google.Slashes", file = "doc.md", line = 1 },
+    { rule = "Google.Slashes", file = "doc.md", line = 1 },
+    { rule = "Google.Slashes", file = "doc.md", line = 1 },
+    { rule = "Google.Slashes", file = "doc.md", line = 2 },
+    { rule = "Google.Slashes", file = "doc.md", line = 2 },
+]
+
+[[cases]]
+name = "accepts_exempt_pairs_urls_and_paths"
+files = { "doc.md" = "Use client/server with input/output and read/write.\nVisit https://example.com/foo/bar or path /usr/bin/env.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Use `foo/bar` and:\n\n```\nconst ratio = 1/2;\n```\n" }
+expected = []

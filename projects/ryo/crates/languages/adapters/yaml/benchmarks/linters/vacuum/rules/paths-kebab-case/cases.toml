@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_camel_and_snake_case_paths"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /petStore/my_pets:\n    get:\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "paths-kebab-case", file = "api.yaml", start = 75, end = 92 },
+]
+
+[[cases]]
+name = "accepts_kebab_case_path_with_camel_param"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pet-store/{petId}:\n    get:\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

@@ -1,0 +1,5 @@
+match a: attribute {
+    parent e: "element" where e.static_name = "body"
+} where a.static_name = "aria-hidden"
+    and a.string_decoded = "true";
+emit a suppress comments("aria-hidden-body") from "html/html-validate/html-validate-directives";

@@ -1,0 +1,23 @@
+[[cases]]
+name = "flags_default_not_in_block_enum"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\nservers:\n  - url: https://{env}.acme.dev\n    variables:\n      env:\n        default: staging\n        enum:\n          - prod\n          - dev\npaths: {}\n" }
+expected = [
+    { rule = "oas3-server-variable-default", file = "api.yaml", start = 133, end = 140 },
+]
+
+[[cases]]
+name = "flags_default_not_in_path_server_flow_enum"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    servers:\n      - url: https://{env}.acme.dev\n        variables:\n          env:\n            default: qa\n            enum: [prod, dev]\n    get:\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = [
+    { rule = "oas3-server-variable-default", file = "api.yaml", start = 169, end = 171 },
+]
+
+[[cases]]
+name = "accepts_default_in_enum"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\nservers:\n  - url: https://{env}.acme.dev\n    variables:\n      env:\n        default: prod\n        enum:\n          - prod\n          - dev\npaths: {}\n" }
+expected = []
+
+[[cases]]
+name = "accepts_oas31_spec_out_of_scope"
+files = { "api.yaml" = "openapi: 3.1.0\ninfo:\n  title: T\n  version: \"1.0\"\nservers:\n  - url: https://{env}.acme.dev\n    variables:\n      env:\n        default: staging\n        enum: [prod, dev]\npaths: {}\n" }
+expected = []

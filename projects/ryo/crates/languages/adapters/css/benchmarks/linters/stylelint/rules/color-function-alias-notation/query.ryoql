@@ -1,0 +1,2 @@
+match f: "function" where f.static_name matches "(?i)^(?:rgba|hsla)$";
+emit f suppress comments("color-function-alias-notation") from "css/stylelint/stylelint-directives";

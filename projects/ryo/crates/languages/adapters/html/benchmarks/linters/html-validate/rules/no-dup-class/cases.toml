@@ -1,0 +1,24 @@
+[[cases]]
+name = "duplicate_class_tokens_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div class=\"foo bar foo\"></div><span class=\"a b b c\"></span></body></html>"
+
+[[cases.expected]]
+rule = "no-dup-class"
+file = "index.html"
+start = 71
+end = 90
+
+[[cases.expected]]
+rule = "no-dup-class"
+file = "index.html"
+start = 103
+end = 118
+
+[[cases]]
+name = "unique_and_case_distinct_classes_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div class=\"foo bar baz\"></div><span class=\"foo Foo\"></span><p class=\"\"></p></body></html>"

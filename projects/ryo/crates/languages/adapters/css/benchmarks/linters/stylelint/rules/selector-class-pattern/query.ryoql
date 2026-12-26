@@ -1,0 +1,17 @@
+match cls: token "ident-token" {
+    prev dot: token "delim-token" where dot.text = ".",
+    parent "prelude" {
+        parent "qualified-rule"
+    }
+} where cls.static_name excludes "^([a-z][a-z0-9]*)(-[a-z0-9]+)*$";
+emit cls suppress comments("selector-class-pattern") from "css/stylelint/stylelint-directives";
+
+match cls: token "ident-token" {
+    prev dot: token "delim-token" where dot.text = ".",
+    parent "function" {
+        ancestor "prelude" {
+            parent "qualified-rule"
+        }
+    }
+} where cls.static_name excludes "^([a-z][a-z0-9]*)(-[a-z0-9]+)*$";
+emit cls suppress comments("selector-class-pattern") from "css/stylelint/stylelint-directives";

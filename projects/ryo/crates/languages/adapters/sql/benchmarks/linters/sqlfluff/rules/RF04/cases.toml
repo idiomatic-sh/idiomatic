@@ -1,0 +1,19 @@
+[[cases]]
+name = "keyword-as-column-alias"
+files = { "a.sql" = "SELECT a AS sum FROM t;\n" }
+expected = [{ file = "a.sql", start = 12, end = 15 }]
+
+[[cases]]
+name = "keyword-as-table-alias"
+files = { "a.sql" = "SELECT count.a FROM t AS count;\n" }
+expected = [{ file = "a.sql", start = 25, end = 30 }]
+
+[[cases]]
+name = "non-keyword-alias-ok"
+files = { "a.sql" = "SELECT a AS total FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a AS sum FROM t; -- noqa: RF04\n" }
+expected = []

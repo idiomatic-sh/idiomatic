@@ -1,0 +1,13 @@
+match "function-declaration" | "method-declaration" {
+    result: "parameter-list" {
+        has "parameter-declaration" {
+            not exists name: _,
+            type: t1: _,
+            first before p2: "parameter-declaration" {
+                not exists name: _,
+                type: t2: _
+            }
+        }
+    }
+} where t1.expression_key = t2.expression_key;
+emit p2 suppress comments("confusing-results") from "go/revive/revive-directives";

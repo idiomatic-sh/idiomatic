@@ -1,0 +1,4 @@
+match call: "call-expression" {
+    function: fn: "identifier"
+} where fn.text in ["print", "println"] and fn.binding_state = "builtin";
+emit call suppress comments("use-fmt-print") from "go/revive/revive-directives";

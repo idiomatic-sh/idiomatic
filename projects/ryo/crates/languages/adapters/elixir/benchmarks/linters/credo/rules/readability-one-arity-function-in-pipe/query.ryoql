@@ -1,0 +1,4 @@
+match p: "binary-operator" {
+    right: id: identifier
+} where p.op = "|>";
+emit id suppress comments("Credo.Check.Readability.OneArityFunctionInPipe") from "elixir/credo/credo-directives";

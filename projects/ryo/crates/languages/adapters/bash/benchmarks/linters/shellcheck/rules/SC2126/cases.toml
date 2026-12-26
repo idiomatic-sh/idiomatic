@@ -1,0 +1,17 @@
+[[cases]]
+name = "grep-pipe-wc-l"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ngrep foo file.txt | wc -l\n" }
+expected = [{ rule = "SC2126", file = "case.sh", start = 12, end = 37 }]
+
+[[cases]]
+name = "grep-dash-c-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ngrep -c foo file.txt\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2126\ngrep foo file.txt | wc -l\n" }
+expected = []

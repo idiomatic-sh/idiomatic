@@ -1,0 +1,32 @@
+match s2: object {
+    has p2: member {
+        value: object {
+            has prop2: member {
+                value: object {
+                    has t2m: member { value: t2: string } where t2m.static_name = "type"
+                }
+            }
+        }
+    } where p2.static_name = "properties",
+    after s1: object {
+        has p1: member {
+            value: object {
+                has prop1: member {
+                    value: object {
+                        has t1m: member { value: t1: string } where t1m.static_name = "type"
+                    }
+                }
+            }
+        } where p1.static_name = "properties"
+    },
+    parent array {
+        parent ao: member {
+            ancestor root_obj: object {
+                has oa: member where oa.static_name in ["openapi", "swagger"]
+            } where root_obj.qualified_name = ""
+        } where ao.static_name = "allOf"
+    }
+} where prop2.static_name = prop1.static_name
+  and t2.string_decoded != t1.string_decoded
+  and (t1.string_decoded not in ["integer", "number"] or t2.string_decoded not in ["integer", "number"]);
+emit keyed(prop2, ao);

@@ -1,0 +1,29 @@
+match r: "return-statement" {
+    not exists has _,
+    not exists before _,
+    parent "statement-list" {
+        parent "block" {
+            parent "function-declaration" | "method-declaration" {
+                not exists result: _
+            }
+        }
+    }
+};
+emit r suppress comments("unnecessary-stmt") from "go/revive/revive-directives";
+
+match b: "break-statement" {
+    not exists has _,
+    not exists before _,
+    parent "statement-list" {
+        parent "expression-case" | "type-case" | "default-case" | "communication-case"
+    }
+};
+emit b suppress comments("unnecessary-stmt") from "go/revive/revive-directives";
+
+match "expression-switch-statement" | "type-switch-statement" {
+    count(has "expression-case" | "type-case") = 1,
+    not exists has "default-case",
+    has lb: token lbrace,
+    has rb: token rbrace
+};
+emit span(lb, rb) suppress comments("unnecessary-stmt") from "go/revive/revive-directives";

@@ -1,0 +1,50 @@
+[[cases]]
+name = "with-starting-or-ending-without-arrow-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    with y = x + 1,
+         {:ok, z} <- step(y) do
+      z
+    end
+    with {:ok, a} <- step(x),
+         b = a + 1 do
+      b
+    end
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-with-clauses", file = "lib/demo.ex", line = 3 },
+  { rule = "refactor-with-clauses", file = "lib/demo.ex", line = 7 },
+]
+
+[[cases]]
+name = "with-proper-arrow-clauses-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    with {:ok, a} <- step1(x),
+         b = a + 1,
+         {:ok, c} <- step2(b) do
+      c
+    end
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    # credo:disable-for-next-line Credo.Check.Refactor.WithClauses
+    with y = x + 1,
+         {:ok, z} <- step(y) do
+      z
+    end
+  end
+end
+""" }
+expected = []

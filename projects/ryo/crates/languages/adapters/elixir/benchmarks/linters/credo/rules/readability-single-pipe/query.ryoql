@@ -1,0 +1,5 @@
+match p: "binary-operator" {
+    not exists left: l: "binary-operator" where l.op = "|>",
+    not exists parent outer: "binary-operator" where outer.op = "|>"
+} where p.op = "|>";
+emit p suppress comments("Credo.Check.Readability.SinglePipe") from "elixir/credo/credo-directives";

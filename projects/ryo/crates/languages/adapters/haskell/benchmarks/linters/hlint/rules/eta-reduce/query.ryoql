@@ -1,0 +1,14 @@
+match f: function {
+    not exists before function by static_name,
+    not exists after function by static_name,
+    patterns: patterns {
+        last has p: variable where p.binding_reads = 1
+    },
+    "match": "match" {
+        not exists guards: _,
+        expression: apply {
+            argument: a: variable
+        }
+    }
+} where a.binding_id = p.binding_id;
+emit f suppress comments("Eta reduce") from "haskell/hlint/hlint-directives";

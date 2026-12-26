@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_possessive_placeholders"
+files = { "doc.md" = "Set `YOUR_API_KEY` and MY_PROJECT_ID first.\n" }
+expected = [
+    { rule = "Google.Placeholders", file = "doc.md", line = 1 },
+    { rule = "Google.Placeholders", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_neutral_placeholders"
+files = { "doc.md" = "Set `API_KEY` and PROJECT_ID first.\n" }
+expected = []
+
+[[cases]]
+name = "respects_vale_off_comment"
+files = { "doc.md" = "<!-- vale off -->\nSet YOUR_API_KEY.\n<!-- vale on -->\n" }
+expected = []

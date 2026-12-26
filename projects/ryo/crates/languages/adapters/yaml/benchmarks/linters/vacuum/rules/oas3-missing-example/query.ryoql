@@ -1,0 +1,24 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+step val = "block-node"._ | "flow-node"._;
+
+match sp: @pair {
+    key: k: _,
+    value: through(val)* m: @mapping {
+        has tp: @pair where tp.static_name = "type",
+        not exists has ex: @pair where ex.static_name in ["example", "examples", "$ref", "allOf", "oneOf", "anyOf", "const", "default"],
+        not exists has pp: @pair {
+            value: through(val)* pm: @mapping {
+                has prop: @pair {
+                    value: through(val)* ps: @mapping {
+                        has pex: @pair where pex.static_name in ["example", "examples"]
+                    }
+                }
+            }
+        } where pp.static_name = "properties"
+    },
+    ancestor root_map: @mapping {
+        has oa: @pair where oa.static_name = "openapi"
+    } where root_map.qualified_name = ""
+} where sp.qualified_name matches "^(/components/schemas/[^/]+|.*/properties/[^/]+)$";
+emit k;

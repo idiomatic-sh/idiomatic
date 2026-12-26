@@ -1,0 +1,5 @@
+match m: member {
+    value: v: string
+} where m.static_name = "description"
+  and v.string_decoded matches "<script";
+emit v;

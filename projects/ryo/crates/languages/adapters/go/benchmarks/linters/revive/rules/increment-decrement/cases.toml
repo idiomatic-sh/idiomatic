@@ -1,0 +1,29 @@
+[[cases]]
+name = "add-assign-one"
+files = { "case.go" = "package p\n\nfunc f(i int) int {\n\ti += 1\n\treturn i\n}\n" }
+expected = [{ file = "case.go", start = 32, end = 38 }]
+
+[[cases]]
+name = "sub-assign-one"
+files = { "case.go" = "package p\n\nfunc f(i int) int {\n\ti -= 1\n\treturn i\n}\n" }
+expected = [{ file = "case.go", start = 32, end = 38 }]
+
+[[cases]]
+name = "add-assign-two-ok"
+files = { "case.go" = "package p\n\nfunc f(i int) int {\n\ti += 2\n\treturn i\n}\n" }
+expected = []
+
+[[cases]]
+name = "mul-assign-one-ok"
+files = { "case.go" = "package p\n\nfunc f(i int) int {\n\ti *= 1\n\treturn i\n}\n" }
+expected = []
+
+[[cases]]
+name = "inc-stmt-ok"
+files = { "case.go" = "package p\n\nfunc f(i int) int {\n\ti++\n\treturn i\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "case.go" = "package p\n\nfunc f(i int) int {\n\ti += 1 //revive:disable-line:increment-decrement\n\treturn i\n}\n" }
+expected = []

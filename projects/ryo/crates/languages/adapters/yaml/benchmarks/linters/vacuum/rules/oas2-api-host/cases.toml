@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_swagger2_missing_host"
+files = { "swagger.yaml" = "swagger: '2.0'\ninfo:\n  title: T\n  version: '1.0'\n  description: D\nschemes:\n  - https\npaths: {}\n" }
+expected = [
+    { rule = "oas2-api-host", file = "swagger.yaml", start = 0, end = 95 },
+]
+
+[[cases]]
+name = "accepts_swagger2_with_host"
+files = { "swagger.yaml" = "swagger: '2.0'\ninfo:\n  title: T\n  version: '1.0'\n  description: D\nhost: api.acme.org\nschemes:\n  - https\npaths: {}\n" }
+expected = []

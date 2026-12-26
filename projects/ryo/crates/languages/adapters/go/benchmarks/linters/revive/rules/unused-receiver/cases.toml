@@ -1,0 +1,24 @@
+[[cases]]
+name = "unused-value-receiver"
+files = { "a.go" = "package p\n\ntype S struct{}\n\nfunc (s S) M() {}\n" }
+expected = [{ file = "a.go", start = 34, end = 35 }]
+
+[[cases]]
+name = "used-receiver-ok"
+files = { "a.go" = "package p\n\ntype S struct{ x int }\n\nfunc (s S) M() int { return s.x }\n" }
+expected = []
+
+[[cases]]
+name = "blank-receiver-ok"
+files = { "a.go" = "package p\n\ntype S struct{}\n\nfunc (_ S) M() {}\n" }
+expected = []
+
+[[cases]]
+name = "unnamed-receiver-ok"
+files = { "a.go" = "package p\n\ntype S struct{}\n\nfunc (S) M() {}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\ntype S struct{}\n\n//revive:disable-next-line:unused-receiver\nfunc (s S) M() {}\n" }
+expected = []

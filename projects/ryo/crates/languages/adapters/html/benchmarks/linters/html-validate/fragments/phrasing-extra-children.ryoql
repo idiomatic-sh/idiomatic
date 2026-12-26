@@ -1,0 +1,7 @@
+const PHRASING_EXTRA_CHILDREN = [
+    ("datalist", "option"), ("legend", "h1"), ("legend", "h2"), ("legend", "h3"), ("legend", "h4"),
+    ("legend", "h5"), ("legend", "h6"), ("legend", "hgroup"), ("rtc", "rt"), ("ruby", "rb"),
+    ("ruby", "rp"), ("ruby", "rt"), ("ruby", "rtc"), ("summary", "h1"), ("summary", "h2"),
+    ("summary", "h3"), ("summary", "h4"), ("summary", "h5"), ("summary", "h6"),
+    ("summary", "hgroup")
+];

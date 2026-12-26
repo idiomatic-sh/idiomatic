@@ -1,0 +1,23 @@
+[[cases]]
+name = "self-assignment-quoted"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$x\"\necho \"$x\"\n" }
+expected = [{ rule = "SC2269", file = "case.sh", start = 12, end = 18 }]
+
+[[cases]]
+name = "self-assignment-unquoted"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=$x\necho \"$x\"\n" }
+expected = [{ rule = "SC2269", file = "case.sh", start = 12, end = 16 }]
+
+[[cases]]
+name = "distinct-var-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ny=\"$1\"\nx=\"$y\"\necho \"$x\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2269\nx=\"$x\"\necho \"$x\"\n" }
+expected = []

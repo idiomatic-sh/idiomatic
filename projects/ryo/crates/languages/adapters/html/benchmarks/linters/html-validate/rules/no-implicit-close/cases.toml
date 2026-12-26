@@ -1,0 +1,19 @@
+[[cases]]
+name = "implicitly_closed_p_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><p>One<p>Two</p></body></html>"
+
+[[cases.expected]]
+rule = "no-implicit-close"
+file = "index.html"
+start = 66
+end = 72
+
+[[cases]]
+name = "explicitly_closed_p_and_void_br_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><p>One<br>Two</p></body></html>"
+

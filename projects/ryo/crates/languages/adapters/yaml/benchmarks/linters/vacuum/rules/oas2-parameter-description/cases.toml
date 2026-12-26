@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_swagger2_parameter_without_description"
+files = { "swagger.yaml" = "swagger: '2.0'\ninfo:\n  title: T\n  version: '1.0'\n  description: D\nhost: api.acme.org\nschemes:\n  - https\npaths:\n  /pets:\n    get:\n      parameters:\n        - name: limit\n          in: query\n          type: integer\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "oas2-parameter-description", file = "swagger.yaml", start = 157, end = 212 },
+]
+
+[[cases]]
+name = "accepts_swagger2_parameter_with_description"
+files = { "swagger.yaml" = "swagger: '2.0'\ninfo:\n  title: T\n  version: '1.0'\n  description: D\nhost: api.acme.org\nschemes:\n  - https\npaths:\n  /pets:\n    get:\n      parameters:\n        - name: limit\n          in: query\n          type: integer\n          description: Max items\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

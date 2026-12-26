@@ -1,0 +1,17 @@
+[[cases]]
+name = "zip-repeat"
+comparison = "full"
+files = { "Case.hs" = "{-# LANGUAGE TupleSections #-}\nmodule Case where\nfoo xs y = zip xs (repeat y)\n" }
+expected = [{ rule = "use-map-with-tuple-section", file = "Case.hs", start = 60, end = 77 }]
+
+[[cases]]
+name = "map-tuple-section-negative"
+comparison = "full"
+files = { "Case.hs" = "{-# LANGUAGE TupleSections #-}\nmodule Case where\nfoo xs y = map (, y) xs\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# LANGUAGE TupleSections #-}\n{-# HLINT ignore \"Use map with tuple-section\" #-}\nmodule Case where\nfoo xs y = zip xs (repeat y)\n" }
+expected = []

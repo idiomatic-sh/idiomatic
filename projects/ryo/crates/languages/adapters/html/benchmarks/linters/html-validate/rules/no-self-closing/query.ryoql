@@ -1,0 +1,9 @@
+match t: token "start-tag" {
+    parent e: "element" where e.static_name not in [
+        "area", "base", "basefont", "bgsound", "br", "col", "embed", "frame",
+        "hr", "img", "input", "keygen", "link", "meta", "param", "source",
+        "track", "wbr"
+    ]
+} where e.qualified_name starts_with "html:"
+    and t.text ends_with "/>";
+emit t suppress comments("no-self-closing") from "html/html-validate/html-validate-directives";

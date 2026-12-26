@@ -1,0 +1,10 @@
+match t: table {
+    prior prev: _
+} where t.line - prev.end_line < 2;
+emit t suppress comments("MD058", "blanks-around-tables") from "markdown/markdownlint/directives";
+
+match t: table {
+    last has last_row: table-row,
+    first before nxt: _
+} where nxt.line - t.end_line < 2;
+emit last_row suppress comments("MD058", "blanks-around-tables") from "markdown/markdownlint/directives";

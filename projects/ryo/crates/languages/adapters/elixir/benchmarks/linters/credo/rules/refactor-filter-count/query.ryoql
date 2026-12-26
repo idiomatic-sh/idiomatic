@@ -1,0 +1,21 @@
+match p: "binary-operator" {
+    left: c1: call where c1.static_name = "filter" and c1.qualified_name = "Enum.filter",
+    right: c2: call { not exists has arguments { has _ } } where c2.static_name = "count" and c2.qualified_name = "Enum.count"
+} where p.op = "|>";
+emit p suppress comments("Credo.Check.Refactor.FilterCount") from "elixir/credo/credo-directives";
+
+match p: "binary-operator" {
+    left: inner: "binary-operator" {
+        right: c1: call where c1.static_name = "filter" and c1.qualified_name = "Enum.filter"
+    } where inner.op = "|>",
+    right: c2: call { not exists has arguments { has _ } } where c2.static_name = "count" and c2.qualified_name = "Enum.count"
+} where p.op = "|>";
+emit p suppress comments("Credo.Check.Refactor.FilterCount") from "elixir/credo/credo-directives";
+
+match c2: call {
+    has arguments {
+        count(has _) = 1,
+        has c1: call { not exists prior _ } where c1.static_name = "filter" and c1.qualified_name = "Enum.filter"
+    }
+} where c2.static_name = "count" and c2.qualified_name = "Enum.count";
+emit c2 suppress comments("Credo.Check.Refactor.FilterCount") from "elixir/credo/credo-directives";

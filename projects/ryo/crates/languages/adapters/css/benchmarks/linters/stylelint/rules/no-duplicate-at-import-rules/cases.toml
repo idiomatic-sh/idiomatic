@@ -1,0 +1,19 @@
+[[cases]]
+name = "duplicate-string-import"
+files = { "a.css" = "@import \"a.css\";\n@import \"a.css\";\n" }
+expected = [{ file = "a.css", start = 17, end = 33 }]
+
+[[cases]]
+name = "duplicate-url-import"
+files = { "a.css" = "@import url(\"a.css\");\n@import url(\"a.css\");\n" }
+expected = [{ file = "a.css", start = 22, end = 43 }]
+
+[[cases]]
+name = "distinct-imports-ok"
+files = { "a.css" = "@import \"a.css\";\n@import \"b.css\";\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "@import \"a.css\";\n/* stylelint-disable-next-line no-duplicate-at-import-rules */\n@import \"a.css\";\n" }
+expected = []

@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_unsorted_block_tags"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\ntags:\n  - name: zebra\n  - name: alpha\npaths: {}\n" }
+expected = [
+    { rule = "openapi-tags-alphabetical", file = "api.yaml", start = 81, end = 86 },
+]
+
+[[cases]]
+name = "flags_unsorted_flow_tags"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\ntags: [{name: zebra}, {name: alpha}]\npaths: {}\n" }
+expected = [
+    { rule = "openapi-tags-alphabetical", file = "api.yaml", start = 78, end = 83 },
+]
+
+[[cases]]
+name = "accepts_sorted_tags"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\ntags:\n  - name: alpha\n  - name: zebra\npaths: {}\n" }
+expected = []

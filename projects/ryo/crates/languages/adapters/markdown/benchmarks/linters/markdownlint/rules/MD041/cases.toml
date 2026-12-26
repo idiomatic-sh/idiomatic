@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_paragraph_before_heading"
+files = { "doc.md" = "Some intro text.\n\n# Heading\n" }
+expected = [
+    { rule = "MD041", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "flags_h2_as_first_line"
+files = { "doc.md" = "## Not Top Level\n" }
+expected = [
+    { rule = "MD041", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_h1_first_or_front_matter_title"
+files = { "a.md" = "# Title\n\nBody.\n", "b.md" = "---\ntitle: Doc\n---\n\nBody.\n" }
+expected = []

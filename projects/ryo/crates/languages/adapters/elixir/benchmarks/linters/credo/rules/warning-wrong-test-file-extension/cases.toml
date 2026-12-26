@@ -1,0 +1,29 @@
+[[cases]]
+name = "test-file-with-ex-extension-flagged"
+files = { "test/demo_test.ex" = """
+defmodule DemoTest do
+  use ExUnit.Case
+end
+""" }
+expected = [
+  { rule = "warning-wrong-test-file-extension", file = "test/demo_test.ex", line = 1 },
+]
+
+[[cases]]
+name = "test-file-with-exs-extension-allowed"
+files = { "test/demo_test.exs" = """
+defmodule DemoTest do
+  use ExUnit.Case
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-for-file"
+files = { "test/demo_test.ex" = """
+# credo:disable-for-this-file Credo.Check.Warning.WrongTestFileExtension
+defmodule DemoTest do
+  use ExUnit.Case
+end
+""" }
+expected = []

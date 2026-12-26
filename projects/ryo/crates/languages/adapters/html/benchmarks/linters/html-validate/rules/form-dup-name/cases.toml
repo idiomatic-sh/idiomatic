@@ -1,0 +1,24 @@
+[[cases]]
+name = "duplicate_control_names_within_same_form_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><form><input name=\"user\"><input name=\"user\"><select name=\"user\"></select></form></body></html>"
+
+[[cases.expected]]
+rule = "form-dup-name"
+file = "index.html"
+start = 98
+end = 109
+
+[[cases.expected]]
+rule = "form-dup-name"
+file = "index.html"
+start = 118
+end = 129
+
+[[cases]]
+name = "radio_groups_array_names_and_separate_forms_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><form><input type=\"radio\" name=\"opt\"><input type=\"radio\" name=\"opt\"><input name=\"tag[]\"><input name=\"tag[]\"></form><form><input name=\"user\"></form><form><input name=\"user\"></form></body></html>"

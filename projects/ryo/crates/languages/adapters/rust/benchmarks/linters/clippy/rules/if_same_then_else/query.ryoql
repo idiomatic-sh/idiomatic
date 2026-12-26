@@ -1,5 +1,8 @@
 pattern value = "block-expr" { has "stmt-list" { "tail-expr": _ { not exists after token comment } } };
 pattern statements = "block-expr" { has "stmt-list" { not exists "tail-expr": _, not exists has token comment } };
+pattern value_commented = "block-expr" { has "stmt-list" { "tail-expr": _ { exists after token comment } } };
+pattern statements_commented = "block-expr" { has "stmt-list" { not exists "tail-expr": _, exists has token comment } };
+
 match "if-expr" {
     not exists condition: "let-expr",
     not exists condition: _ { contains "let-expr" },
@@ -35,31 +38,95 @@ emit t suppress attributes("clippy::if_same_then_else,clippy::style,clippy::all"
 match "if-expr" {
     not exists condition: "let-expr",
     not exists condition: _ { contains "let-expr" },
-    "then-branch": t: "block-expr" { has "stmt-list" { "tail-expr": _ { after a: token comment } } },
-    "else-branch": e: "block-expr" { has "stmt-list" { "tail-expr": _ { after b: token comment } } }
-} where t.expression_key = e.expression_key and same_set(a.text,b.text) = 1;
+    "then-branch": t: @value_commented,
+    "else-branch": e: @value_commented
+} where t.expression_key = e.expression_key;
 emit t suppress attributes("clippy::if_same_then_else,clippy::style,clippy::all");
 
 match "if-expr" {
     not exists condition: "let-expr",
     not exists condition: _ { contains "let-expr" },
     "then-branch": t: "block-expr" { has "stmt-list" { "tail-expr": _ { after a: token comment } } },
-    "else-branch": "if-expr" { not exists condition: "let-expr", not exists condition: _ { contains "let-expr" }, "then-branch": e: "block-expr" { has "stmt-list" { "tail-expr": _ { after b: token comment } } } }
-} where t.expression_key = e.expression_key and same_set(a.text,b.text) = 1;
+    "else-branch": e: "block-expr" { has "stmt-list" { "tail-expr": _ { not exists after b: token comment where b.text = a.text } } }
+} where t.expression_key = e.expression_key;
+exclude t;
+
+match "if-expr" {
+    not exists condition: "let-expr",
+    not exists condition: _ { contains "let-expr" },
+    "else-branch": e: "block-expr" { has "stmt-list" { "tail-expr": _ { after b: token comment } } },
+    "then-branch": t: "block-expr" { has "stmt-list" { "tail-expr": _ { not exists after a: token comment where a.text = b.text } } }
+} where t.expression_key = e.expression_key;
+exclude t;
+
+match "if-expr" {
+    not exists condition: "let-expr",
+    not exists condition: _ { contains "let-expr" },
+    "then-branch": t: @value_commented,
+    "else-branch": "if-expr" { not exists condition: "let-expr", not exists condition: _ { contains "let-expr" }, "then-branch": e: @value_commented }
+} where t.expression_key = e.expression_key;
+emit t suppress attributes("clippy::if_same_then_else,clippy::style,clippy::all");
+
+match "if-expr" {
+    not exists condition: "let-expr",
+    not exists condition: _ { contains "let-expr" },
+    "then-branch": t: "block-expr" { has "stmt-list" { "tail-expr": _ { after a: token comment } } },
+    "else-branch": "if-expr" { not exists condition: "let-expr", not exists condition: _ { contains "let-expr" }, "then-branch": e: "block-expr" { has "stmt-list" { "tail-expr": _ { not exists after b: token comment where b.text = a.text } } } }
+} where t.expression_key = e.expression_key;
+exclude t;
+
+match "if-expr" {
+    not exists condition: "let-expr",
+    not exists condition: _ { contains "let-expr" },
+    "else-branch": "if-expr" { not exists condition: "let-expr", not exists condition: _ { contains "let-expr" }, "then-branch": e: "block-expr" { has "stmt-list" { "tail-expr": _ { after b: token comment } } } },
+    "then-branch": t: "block-expr" { has "stmt-list" { "tail-expr": _ { not exists after a: token comment where a.text = b.text } } }
+} where t.expression_key = e.expression_key;
+exclude t;
+
+match "if-expr" {
+    not exists condition: "let-expr",
+    not exists condition: _ { contains "let-expr" },
+    "then-branch": t: @statements_commented,
+    "else-branch": e: @statements_commented
+} where t.expression_key = e.expression_key;
 emit t suppress attributes("clippy::if_same_then_else,clippy::style,clippy::all");
 
 match "if-expr" {
     not exists condition: "let-expr",
     not exists condition: _ { contains "let-expr" },
     "then-branch": t: "block-expr" { has "stmt-list" { not exists "tail-expr": _, has a: token comment } },
-    "else-branch": e: "block-expr" { has "stmt-list" { not exists "tail-expr": _, has b: token comment } }
-} where t.expression_key = e.expression_key and same_set(a.text,b.text) = 1;
+    "else-branch": e: "block-expr" { has "stmt-list" { not exists "tail-expr": _, not exists has b: token comment where b.text = a.text } }
+} where t.expression_key = e.expression_key;
+exclude t;
+
+match "if-expr" {
+    not exists condition: "let-expr",
+    not exists condition: _ { contains "let-expr" },
+    "else-branch": e: "block-expr" { has "stmt-list" { not exists "tail-expr": _, has b: token comment } },
+    "then-branch": t: "block-expr" { has "stmt-list" { not exists "tail-expr": _, not exists has a: token comment where a.text = b.text } }
+} where t.expression_key = e.expression_key;
+exclude t;
+
+match "if-expr" {
+    not exists condition: "let-expr",
+    not exists condition: _ { contains "let-expr" },
+    "then-branch": t: @statements_commented,
+    "else-branch": "if-expr" { not exists condition: "let-expr", not exists condition: _ { contains "let-expr" }, "then-branch": e: @statements_commented }
+} where t.expression_key = e.expression_key;
 emit t suppress attributes("clippy::if_same_then_else,clippy::style,clippy::all");
 
 match "if-expr" {
     not exists condition: "let-expr",
     not exists condition: _ { contains "let-expr" },
     "then-branch": t: "block-expr" { has "stmt-list" { not exists "tail-expr": _, has a: token comment } },
-    "else-branch": "if-expr" { not exists condition: "let-expr", not exists condition: _ { contains "let-expr" }, "then-branch": e: "block-expr" { has "stmt-list" { not exists "tail-expr": _, has b: token comment } } }
-} where t.expression_key = e.expression_key and same_set(a.text,b.text) = 1;
-emit t suppress attributes("clippy::if_same_then_else,clippy::style,clippy::all");
+    "else-branch": "if-expr" { not exists condition: "let-expr", not exists condition: _ { contains "let-expr" }, "then-branch": e: "block-expr" { has "stmt-list" { not exists "tail-expr": _, not exists has b: token comment where b.text = a.text } } }
+} where t.expression_key = e.expression_key;
+exclude t;
+
+match "if-expr" {
+    not exists condition: "let-expr",
+    not exists condition: _ { contains "let-expr" },
+    "else-branch": "if-expr" { not exists condition: "let-expr", not exists condition: _ { contains "let-expr" }, "then-branch": e: "block-expr" { has "stmt-list" { not exists "tail-expr": _, has b: token comment } } },
+    "then-branch": t: "block-expr" { has "stmt-list" { not exists "tail-expr": _, not exists has a: token comment where a.text = b.text } }
+} where t.expression_key = e.expression_key;
+exclude t;

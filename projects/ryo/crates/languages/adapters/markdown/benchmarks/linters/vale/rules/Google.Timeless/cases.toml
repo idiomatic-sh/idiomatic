@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_time_bound_words"
+files = { "doc.md" = "This feature is currently in beta and launches soon.\n" }
+expected = [
+    { rule = "Google.Timeless", file = "doc.md", line = 1 },
+    { rule = "Google.Timeless", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_timeless_prose"
+files = { "doc.md" = "This feature is in beta.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Tag `latest` and:\n\n```\ncurrently soon\n```\n" }
+expected = []

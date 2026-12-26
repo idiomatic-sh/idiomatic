@@ -1,0 +1,4 @@
+match e: "element" {
+    not exists attribute: a: attribute where a.static_name = "focusable"
+} where e.qualified_name = "svg:svg";
+emit e suppress comments("svg-focusable") from "html/html-validate/html-validate-directives";

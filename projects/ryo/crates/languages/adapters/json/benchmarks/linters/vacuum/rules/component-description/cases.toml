@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_schema_component_missing_description"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Pet\":{\"type\":\"object\"}}}}" }
+expected = [
+    { rule = "component-description", file = "api.json", start = 110, end = 115 },
+]
+
+[[cases]]
+name = "accepts_schema_component_with_description"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Pet\":{\"type\":\"object\",\"description\":\"A pet model\"}}}}" }
+expected = []

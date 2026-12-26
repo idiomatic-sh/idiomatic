@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_info_without_description"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\npaths: {}\n" }
+expected = [
+    { rule = "info-description", file = "api.yaml", start = 15, end = 19 },
+]
+
+[[cases]]
+name = "accepts_info_with_block_scalar_description"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: |\n    Multi-line API description\npaths: {}\n" }
+expected = []

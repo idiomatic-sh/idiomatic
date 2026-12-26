@@ -1,0 +1,5 @@
+match a: "type-alias" {
+    parent "source-file" | "item-list",
+    not exists has "fn-ptr-type"
+} where a.file glob ["**/types.rs", "**/errors.rs", "types.rs", "errors.rs"];
+emit a;

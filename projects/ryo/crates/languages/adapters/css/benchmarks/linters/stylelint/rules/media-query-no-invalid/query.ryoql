@@ -1,0 +1,52 @@
+const RANGE_FEATURES = [
+    "aspect-ratio", "color", "color-index", "device-aspect-ratio", "device-height",
+    "device-width", "height", "horizontal-viewport-segments", "monochrome",
+    "resolution", "vertical-viewport-segments", "width"
+];
+
+match sb: "simple-block" {
+    ancestor "prelude" { parent a: "at-rule" }
+} where sb.text = "()" and lower(a.static_name) = "media";
+emit sb suppress comments("media-query-no-invalid") from "css/stylelint/stylelint-directives";
+
+match feat: token "ident-token" {
+    parent sb: "simple-block" { ancestor "prelude" { parent a: "at-rule" } },
+    next token "colon-token"
+} where sb.op = "(" and lower(a.static_name) = "media"
+    and feat.static_name starts_with "--";
+emit sb suppress comments("media-query-no-invalid") from "css/stylelint/stylelint-directives";
+
+match feat: token "ident-token" {
+    parent sb: "simple-block" { ancestor "prelude" { parent a: "at-rule" } },
+    before op: token "delim-token" where op.text in ["<", ">", "="]
+} where sb.op = "(" and lower(a.static_name) = "media"
+    and (
+        feat.static_name starts_with "--"
+        or lower(feat.static_name) starts_with "min-"
+        or lower(feat.static_name) starts_with "max-"
+        or lower(feat.static_name) not in @RANGE_FEATURES
+    );
+emit sb suppress comments("media-query-no-invalid") from "css/stylelint/stylelint-directives";
+
+match feat: token "ident-token" {
+    parent sb: "simple-block" { ancestor "prelude" { parent a: "at-rule" } },
+    after op: token "delim-token" where op.text in ["<", ">", "="]
+} where sb.op = "(" and lower(a.static_name) = "media"
+    and (
+        feat.static_name starts_with "--"
+        or lower(feat.static_name) starts_with "min-"
+        or lower(feat.static_name) starts_with "max-"
+        or lower(feat.static_name) not in @RANGE_FEATURES
+    );
+emit sb suppress comments("media-query-no-invalid") from "css/stylelint/stylelint-directives";
+
+match feat: token "ident-token" {
+    parent sb: "simple-block" {
+        ancestor "prelude" { parent a: "at-rule" },
+        not exists has token "colon-token",
+        not exists has op: token "delim-token" where op.text in ["<", ">", "="],
+        not exists has "simple-block"
+    }
+} where sb.op = "(" and lower(a.static_name) = "media"
+    and (lower(feat.static_name) starts_with "min-" or lower(feat.static_name) starts_with "max-");
+emit sb suppress comments("media-query-no-invalid") from "css/stylelint/stylelint-directives";

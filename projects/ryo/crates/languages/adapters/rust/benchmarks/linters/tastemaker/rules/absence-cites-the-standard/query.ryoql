@@ -1,0 +1,5 @@
+match f: "fn" {
+    contains id: token ident where id.text in ["NoSuchConstruct", "NoManifests"],
+    not exists contains c: token comment where c.matches = "standard:"
+} where f.file glob ["**/contract.rs", "contract.rs"];
+emit f;

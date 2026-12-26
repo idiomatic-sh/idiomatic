@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_duplicate_category"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\ncategories = [\"cli\", \"cli\"]\n" }
+expected = [
+    { rule = "cargo-package-categories-unique", file = "Cargo.toml", start = 63, end = 68 },
+]
+
+[[cases]]
+name = "accepts_unique_categories"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\ncategories = [\"cli\", \"parser\"]\n" }
+expected = []

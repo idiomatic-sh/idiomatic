@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_sequence_of_replicate"
+files = { "M.hs" = "module M where\nimport Control.Monad\nf n x = sequence (replicate n x)\n" }
+expected = [
+    { rule = "use-replicate-m", file = "M.hs", start = 44, end = 68 },
+]
+
+[[cases]]
+name = "accepts_replicate_m"
+files = { "M.hs" = "module M where\nimport Control.Monad\nf n x = replicateM n x\n" }
+expected = []

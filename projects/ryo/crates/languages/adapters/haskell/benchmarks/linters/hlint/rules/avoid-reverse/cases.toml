@@ -1,0 +1,17 @@
+[[cases]]
+name = "reverse-dot-sortOn"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo = reverse . sortOn snd\n" }
+expected = [{ rule = "avoid-reverse", file = "Case.hs", start = 24, end = 44 }]
+
+[[cases]]
+name = "sortOn-only-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo = sortOn snd\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Avoid reverse\" #-}\nmodule Case where\nfoo = reverse . sortOn snd\n" }
+expected = []

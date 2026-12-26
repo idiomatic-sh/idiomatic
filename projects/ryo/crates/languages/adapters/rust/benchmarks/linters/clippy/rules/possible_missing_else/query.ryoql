@@ -6,7 +6,9 @@ match "stmt-list" {
 emit gap(a,b) suppress attributes("clippy::possible_missing_else,clippy::suspicious,clippy::all");
 
 match "stmt-list" {
-    statements: a: "expr-stmt" { expr: "if-expr", not exists has token semicolon },
-    statements: "expr-stmt" { expr: b: @follow }
+    statements: "expr-stmt" {
+        expr: b: @follow,
+        prior a: "expr-stmt" { expr: "if-expr", not exists has token semicolon }
+    }
 } where between(a,b) matches "^[^\S\n]*$";
 emit gap(a,b) suppress attributes("clippy::possible_missing_else,clippy::suspicious,clippy::all");

@@ -1,0 +1,41 @@
+match p: path {
+    not exists parent path,
+    not exists parent "path-expr" {
+        parent "call-expr" {
+            "arg-list": "arg-list" {
+                has lit: literal where lit.string_decoded = "PAGER"
+            }
+        }
+    }
+} where p.qualified_name in [
+    "std::env::var", "std::env::var_os", "std::env::vars", "std::env::vars_os",
+    "env::var", "env::var_os", "env::vars", "env::vars_os",
+    "option_env", "std::option_env", "core::option_env"
+];
+emit p;
+
+match u: "use-tree" {
+    has p: path {
+        has "path-segment" {
+            has "name-ref" { has leaf: token ident where leaf.text in ["var", "var_os", "vars", "vars_os"] }
+        },
+        has qualifier: path {
+            has "path-segment" { has "name-ref" { has e: token ident where e.text = "env" } }
+        }
+    }
+};
+emit p;
+
+match "macro-call" {
+    has "token-tree" {
+        contains id: token ident where id.text = "option_env"
+    }
+};
+emit id;
+
+match "macro-rules" {
+    contains tt: "token-tree" {
+        has id: token ident where id.text in ["var_os", "vars_os"]
+    }
+};
+emit id;

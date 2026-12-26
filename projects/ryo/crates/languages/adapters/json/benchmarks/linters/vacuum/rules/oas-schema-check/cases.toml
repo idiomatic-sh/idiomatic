@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_invalid_schema_type_value"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"components\":{\"schemas\":{\"Bad\":{\"type\":\"str\"}}},\"paths\":{}}" }
+expected = [
+    { rule = "oas-schema-check", file = "api.json", start = 95, end = 100 },
+]
+
+[[cases]]
+name = "flags_invalid_type_in_oas31_type_array"
+files = { "api.json" = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"components\":{\"schemas\":{\"Bad\":{\"type\":[\"string\",\"bogus\"]}}},\"paths\":{}}" }
+expected = [
+    { rule = "oas-schema-check", file = "api.json", start = 105, end = 112 },
+]
+
+[[cases]]
+name = "accepts_valid_openapi_schema_types"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"components\":{\"schemas\":{\"Good\":{\"type\":\"string\"}}},\"paths\":{}}" }
+expected = []

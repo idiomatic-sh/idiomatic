@@ -1,0 +1,10 @@
+match e: "element" {
+    has st: token "start-tag",
+    not exists has token "end-tag"
+} where e.qualified_name starts_with "html:"
+    and e.static_name not in [
+        "area", "base", "basefont", "bgsound", "br", "col", "embed", "frame",
+        "hr", "img", "input", "keygen", "link", "meta", "param", "source",
+        "track", "wbr"
+    ];
+emit e suppress comments("no-implicit-close") from "html/html-validate/html-validate-directives";

@@ -1,0 +1,17 @@
+[[cases]]
+name = "redirect-to-integer"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho hi > 1\n" }
+expected = [{ rule = "SC2210", file = "case.sh", start = 22, end = 23 }]
+
+[[cases]]
+name = "redirect-fd-dup-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho hi >&1\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2210\necho hi > 1\n" }
+expected = []

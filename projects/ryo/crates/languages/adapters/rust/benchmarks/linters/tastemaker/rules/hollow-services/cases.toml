@@ -1,0 +1,24 @@
+[[cases]]
+name = "composition-builds-service-function-no-services"
+files = { "src/composition.rs" = "pub fn build() -> impl crate::greeting::interface::GreetingInterface { crate::greeting::factory::memory() }\n" }
+expected = []
+
+[[cases]]
+name = "with-services"
+files = { "src/composition.rs" = "pub struct Services<Greeting> {\n    greeting: Greeting,\n}\npub struct Pair<Greeting, Farewell>(Greeting, Farewell);\n" }
+expected = []
+
+[[cases]]
+name = "empty-services"
+files = { "src/composition.rs" = "#[derive(Debug, Default)]\npub struct Services {}\n" }
+expected = [{ file = "src/composition.rs", start = 0, end = 48 }]
+
+[[cases]]
+name = "unit-services"
+files = { "src/composition.rs" = "#[derive(Clone, Copy, Debug, Default)]\npub struct Services;\n" }
+expected = [{ file = "src/composition.rs", start = 0, end = 59 }]
+
+[[cases]]
+name = "other-struct"
+files = { "src/composition.rs" = "pub struct Greek;\npub struct Services { greeting: Greek }\n" }
+expected = []

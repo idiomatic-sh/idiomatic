@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_parenthetical_asides"
+files = { "doc.md" = "Add a note (for example) and (a) and (123).\n" }
+expected = [
+    { rule = "Google.Parens", file = "doc.md", line = 1 },
+    { rule = "Google.Parens", file = "doc.md", line = 1 },
+    { rule = "Google.Parens", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_acronym_definitions"
+files = { "doc.md" = "Use the Application Programming Interface (API) over Hypertext (HTTPS).\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Call `foo(bar)` and:\n\n```\nprint(hello)\n```\n" }
+expected = []

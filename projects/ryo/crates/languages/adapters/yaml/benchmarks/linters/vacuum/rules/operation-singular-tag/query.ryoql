@@ -1,0 +1,31 @@
+match op: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            has tm: "block-mapping-pair" | "flow-pair" {
+                value: "block-node" {
+                    has "block-sequence" {
+                        count(has "block-sequence-item") > 1
+                    }
+                }
+            } where tm.static_name = "tags"
+        }
+    }
+} where op.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)$";
+emit k;
+
+match op: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            has tm: "block-mapping-pair" | "flow-pair" {
+                value: "flow-node" {
+                    has "flow-sequence" {
+                        count(has "flow-node") > 1
+                    }
+                }
+            } where tm.static_name = "tags"
+        }
+    }
+} where op.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)$";
+emit k;

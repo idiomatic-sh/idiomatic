@@ -1,0 +1,15 @@
+match e: "element" {
+    not exists ancestor dlg: "element" where dlg.qualified_name = "html:dialog",
+    not exists ancestor rdlg: "element" {
+        attribute: r: attribute where r.static_name = "role" and r.string_decoded in ["dialog", "alertdialog"]
+    }
+} where e.qualified_name in ["html:h1", "html:h2", "html:h3", "html:h4", "html:h5", "html:h6"]
+    and (
+        (first_in_file(e.start) = e.start and e.static_name != "h1")
+        or (e.static_name = "h1" and prior_count_in_file(e.static_name) > 0)
+        or (e.static_name = "h3" and prev_in_file(e.static_name) = "h1")
+        or (e.static_name = "h4" and prev_in_file(e.static_name) in ["h1", "h2"])
+        or (e.static_name = "h5" and prev_in_file(e.static_name) in ["h1", "h2", "h3"])
+        or (e.static_name = "h6" and prev_in_file(e.static_name) in ["h1", "h2", "h3", "h4"])
+    );
+emit e suppress comments("heading-level") from "html/html-validate/html-validate-directives";

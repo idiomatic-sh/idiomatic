@@ -1,0 +1,4 @@
+match w: word {
+    parent command | "case-item"
+} where w.static_name in ["{", "}"];
+emit w suppress comments("SC1083") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,6 @@
+match t: "test-command" {
+    contains e: "simple-expansion" {
+        has sv: "special-variable-name" where sv.static_name = "?"
+    }
+};
+emit t suppress comments("SC2181") from "bash/shellcheck/shellcheck-directives";

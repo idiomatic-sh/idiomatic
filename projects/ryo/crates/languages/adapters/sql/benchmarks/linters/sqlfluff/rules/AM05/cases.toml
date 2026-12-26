@@ -1,0 +1,19 @@
+[[cases]]
+name = "unqualified-bare-join"
+files = { "a.sql" = "SELECT a.id FROM t AS a JOIN u AS b ON a.id = b.id;\n" }
+expected = [{ file = "a.sql", start = 24, end = 50 }]
+
+[[cases]]
+name = "inner-join-ok"
+files = { "a.sql" = "SELECT a.id FROM t AS a INNER JOIN u AS b ON a.id = b.id;\n" }
+expected = []
+
+[[cases]]
+name = "left-join-ok"
+files = { "a.sql" = "SELECT a.id FROM t AS a LEFT JOIN u AS b ON a.id = b.id;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a.id FROM t AS a JOIN u AS b ON a.id = b.id; -- noqa: AM05\n" }
+expected = []

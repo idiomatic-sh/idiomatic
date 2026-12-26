@@ -1,0 +1,19 @@
+[[cases]]
+name = "leading-empty-line-in-func"
+files = { "a.go" = "package p\n\nfunc f() {\n\n\tprintln(1)\n}\n" }
+expected = [{ file = "a.go", start = 20, end = 36 }]
+
+[[cases]]
+name = "trailing-empty-line-in-func"
+files = { "a.go" = "package p\n\nfunc f() {\n\tprintln(1)\n\n}\n" }
+expected = [{ file = "a.go", start = 20, end = 36 }]
+
+[[cases]]
+name = "clean-func-body-ok"
+files = { "a.go" = "package p\n\nfunc f() {\n\tprintln(1)\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\n//revive:disable-next-line:empty-lines\nfunc f() {\n\n\tprintln(1)\n}\n" }
+expected = []

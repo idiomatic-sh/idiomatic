@@ -1,0 +1,29 @@
+[[cases]]
+name = "pseudo-element-in-is"
+files = { "a.css" = ":is(::before) { color: red; }\n" }
+expected = [{ file = "a.css", start = 0, end = 13 }]
+
+[[cases]]
+name = "structural-pseudo-on-pseudo-element"
+files = { "a.css" = "a::before:first-child { color: red; }\n" }
+expected = [{ file = "a.css", start = 0, end = 21 }]
+
+[[cases]]
+name = "host-with-ancestor"
+files = { "a.css" = "div :host { color: red; }\n" }
+expected = [{ file = "a.css", start = 0, end = 9 }]
+
+[[cases]]
+name = "checked-on-div"
+files = { "a.css" = "div:checked { color: red; }\n" }
+expected = [{ file = "a.css", start = 0, end = 11 }]
+
+[[cases]]
+name = "valid-matchable-selectors-ok"
+files = { "a.css" = "input:checked, a:visited, :host { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line selector-no-unmatchable */\ndiv:checked { color: red; }\n" }
+expected = []

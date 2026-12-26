@@ -1,0 +1,29 @@
+[[cases]]
+name = "mod-2-eq-0"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = mod x 2 == 0\n" }
+expected = [{ rule = "use-even", file = "Case.hs", start = 24, end = 36 }]
+
+[[cases]]
+name = "rem-2-eq-0"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = rem x 2 == 0\n" }
+expected = [{ rule = "use-even", file = "Case.hs", start = 24, end = 36 }]
+
+[[cases]]
+name = "0-eq-mod-2"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = 0 == mod x 2\n" }
+expected = [{ rule = "use-even", file = "Case.hs", start = 24, end = 36 }]
+
+[[cases]]
+name = "mod-3-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = mod x 3 == 0\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use even\" #-}\nmodule Case where\nf x = mod x 2 == 0\n" }
+expected = []

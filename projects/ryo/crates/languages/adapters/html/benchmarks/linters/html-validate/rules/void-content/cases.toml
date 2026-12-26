@@ -1,0 +1,19 @@
+[[cases]]
+name = "end_tag_for_void_img_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><img src=\"/a.png\" alt=\"A\"></img></body></html>"
+
+[[cases.expected]]
+rule = "void-content"
+file = "index.html"
+start = 92
+end = 98
+
+[[cases]]
+name = "void_img_without_end_tag_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><img src=\"/a.png\" alt=\"A\"></body></html>"
+

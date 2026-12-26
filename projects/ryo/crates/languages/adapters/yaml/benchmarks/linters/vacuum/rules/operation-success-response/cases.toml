@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_operation_with_only_4xx_response"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      responses:\n        '404':\n          description: not found\n" }
+expected = [
+    { rule = "operation-success-response", file = "api.yaml", start = 97, end = 106 },
+]
+
+[[cases]]
+name = "flags_unquoted_integer_response_code_in_oas3"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      responses:\n        200:\n          description: ok\n" }
+expected = [
+    { rule = "operation-success-response", file = "api.yaml", start = 97, end = 106 },
+]
+
+[[cases]]
+name = "accepts_operation_with_quoted_200_response"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

@@ -1,0 +1,12 @@
+match a: "variable-assignment" {
+    value: e: "simple-expansion"
+} where a.static_name = e.static_name;
+emit a suppress comments("SC2269") from "bash/shellcheck/shellcheck-directives";
+
+match a: "variable-assignment" {
+    value: s: string {
+        first has e: "simple-expansion",
+        last has "simple-expansion"
+    }
+} where a.static_name = e.static_name;
+emit a suppress comments("SC2269") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,11 @@
+match op: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            not exists has oid: "block-mapping-pair" | "flow-pair" {
+                value: v: "flow-node" | "block-node" where v.string_decoded != ""
+            } where oid.static_name = "operationId"
+        }
+    }
+} where op.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)$";
+emit k;

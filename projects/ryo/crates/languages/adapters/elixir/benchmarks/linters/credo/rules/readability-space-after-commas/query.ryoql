@@ -1,0 +1,3 @@
+match c: token comma
+where len(trailing_gap(c)) = 0;
+emit c suppress comments("Credo.Check.Readability.SpaceAfterCommas") from "elixir/credo/credo-directives";

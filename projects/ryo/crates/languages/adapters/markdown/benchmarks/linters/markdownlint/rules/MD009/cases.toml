@@ -1,0 +1,13 @@
+[[cases]]
+name = "flags_single_and_triple_trailing_spaces"
+files = { "doc.md" = "# Title\n\nTrailing one space \nTrailing three spaces   \nTrailing tab\t\n" }
+expected = [
+    { rule = "MD009", file = "doc.md", line = 3 },
+    { rule = "MD009", file = "doc.md", line = 4 },
+    { rule = "MD009", file = "doc.md", line = 5 },
+]
+
+[[cases]]
+name = "accepts_two_space_hard_break_and_code_blocks"
+files = { "doc.md" = "# Title\n\nLine with hard break  \nnext line.\n\n```text\ncode trailing   \n```\n\n    indented code   \n\nClean line.\n" }
+expected = []

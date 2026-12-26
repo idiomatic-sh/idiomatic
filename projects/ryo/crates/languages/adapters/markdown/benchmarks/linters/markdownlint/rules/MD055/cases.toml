@@ -1,0 +1,19 @@
+[[cases]]
+name = "flags_inconsistent_table_pipe_styles"
+files = { "doc.md" = "| a | b |\n| - | - |\n| 1 | 2\n3 | 4 |\n5 | 6\n" }
+expected = [
+    { rule = "MD055", file = "doc.md", line = 3 },
+    { rule = "MD055", file = "doc.md", line = 4 },
+    { rule = "MD055", file = "doc.md", line = 5 },
+    { rule = "MD055", file = "doc.md", line = 5 },
+]
+
+[[cases]]
+name = "accepts_consistent_leading_and_trailing_pipes"
+files = { "doc.md" = "| a | b |\n| - | - |\n| 1 | 2 |\n" }
+expected = []
+
+[[cases]]
+name = "accepts_consistent_no_outer_pipes"
+files = { "doc.md" = "a | b\n- | -\n1 | 2\n" }
+expected = []

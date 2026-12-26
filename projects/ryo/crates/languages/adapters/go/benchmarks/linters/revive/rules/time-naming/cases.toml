@@ -1,0 +1,19 @@
+[[cases]]
+name = "duration-var-with-secs-suffix"
+files = { "a.go" = "package p\n\nimport \"time\"\n\nvar timeoutSecs = 5 * time.Second\n" }
+expected = [{ file = "a.go", start = 30, end = 59 }]
+
+[[cases]]
+name = "explicit-duration-type-with-ms-suffix"
+files = { "a.go" = "package p\n\nimport \"time\"\n\nvar delayMs time.Duration = 10\n" }
+expected = [{ file = "a.go", start = 30, end = 56 }]
+
+[[cases]]
+name = "good-duration-and-non-duration-ok"
+files = { "a.go" = "package p\n\nimport \"time\"\n\nvar timeout = 5 * time.Second\nvar retrySecs = 3\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nimport \"time\"\n\n//revive:disable-next-line:time-naming\nvar timeoutSecs = 5 * time.Second\n" }
+expected = []

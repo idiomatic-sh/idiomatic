@@ -1,0 +1,9 @@
+step alt = "if-statement".alternative;
+
+match "if-statement" {
+    condition: c1: _,
+    alternative: through(alt)* dup: "if-statement" {
+        condition: c2: _
+    }
+} where c1.expression_key = c2.expression_key;
+emit dup suppress comments("identical-ifelseif-conditions") from "go/revive/revive-directives";

@@ -1,0 +1,37 @@
+[[cases]]
+name = "two-blank-lines-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def a, do: 1
+
+
+  def b, do: 2
+end
+""" }
+expected = [
+  { rule = "readability-redundant-blank-lines", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "single-blank-line-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def a, do: 1
+
+  def b, do: 2
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-for-file"
+files = { "lib/demo.ex" = """
+# credo:disable-for-this-file Credo.Check.Readability.RedundantBlankLines
+defmodule Demo do
+  def a, do: 1
+
+
+  def b, do: 2
+end
+""" }
+expected = []

@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_duplicate_project_classifier"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"1.0.0\"\nclassifiers = [\"License :: MIT\", \"License :: MIT\"]\n" }
+expected = [
+    { rule = "pyproject-project-classifiers-unique", file = "pyproject.toml", start = 75, end = 91 },
+]
+
+[[cases]]
+name = "accepts_unique_project_classifiers"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"1.0.0\"\nclassifiers = [\"License :: MIT\", \"Topic :: Software Development\"]\n" }
+expected = []

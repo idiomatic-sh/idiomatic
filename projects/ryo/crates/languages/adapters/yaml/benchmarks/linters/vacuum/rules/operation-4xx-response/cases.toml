@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_operation_without_4xx_response"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    get:\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = [
+    { rule = "operation-4xx-response", file = "api.yaml", start = 80, end = 89 },
+]
+
+[[cases]]
+name = "accepts_operation_with_400_response"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    get:\n      responses:\n        \"200\":\n          description: ok\n        \"400\":\n          description: bad\n" }
+expected = []

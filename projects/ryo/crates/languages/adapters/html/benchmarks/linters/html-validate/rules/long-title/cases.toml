@@ -1,0 +1,19 @@
+[[cases]]
+name = "title_over_70_chars_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>This document title is deliberately much longer than seventy characters in total length</title></head><body></body></html>"
+
+[[cases.expected]]
+rule = "long-title"
+file = "index.html"
+start = 37
+end = 139
+
+[[cases]]
+name = "short_title_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>Short Title</title></head><body></body></html>"
+

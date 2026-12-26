@@ -1,0 +1,17 @@
+match m: "macro-call" {
+    has path {
+        has "path-segment" {
+            has "name-ref" {
+                has id: token ident where id.text in ["thread_local", "lazy_static"]
+            }
+        }
+    }
+};
+emit m;
+
+match s: static;
+emit s;
+
+match id: token ident
+where id.text in ["OnceLock", "LazyLock", "OnceCell", "global_allocator"];
+emit id;

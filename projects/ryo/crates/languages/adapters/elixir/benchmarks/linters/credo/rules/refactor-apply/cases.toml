@@ -1,0 +1,38 @@
+[[cases]]
+name = "apply-with-literal-arg-list-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(fun, mod, a, b) do
+    apply(fun, [a, b])
+    apply(mod, :foo, [a])
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-apply", file = "lib/demo.ex", line = 3 },
+  { rule = "refactor-apply", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "apply-with-dynamic-args-or-dunder-module-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(mod, args) do
+    apply(mod, :foo, args)
+    apply(__MODULE__, :bar, [1])
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(fun, a) do
+    # credo:disable-for-next-line Credo.Check.Refactor.Apply
+    apply(fun, [a])
+  end
+end
+""" }
+expected = []

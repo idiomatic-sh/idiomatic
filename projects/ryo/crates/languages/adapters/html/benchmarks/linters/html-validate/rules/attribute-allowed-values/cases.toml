@@ -1,0 +1,36 @@
+[[cases]]
+name = "invalid_global_and_element_enum_values_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div dir=\"sideways\"></div><button type=\"invalid\">Go</button><img src=\"a.png\" alt=\"A\" loading=\"fast\"><form method=\"put\"></form></body></html>"
+
+[[cases.expected]]
+rule = "attribute-allowed-values"
+file = "index.html"
+start = 71
+end = 85
+
+[[cases.expected]]
+rule = "attribute-allowed-values"
+file = "index.html"
+start = 100
+end = 114
+
+[[cases.expected]]
+rule = "attribute-allowed-values"
+file = "index.html"
+start = 151
+end = 165
+
+[[cases.expected]]
+rule = "attribute-allowed-values"
+file = "index.html"
+start = 172
+end = 184
+
+[[cases]]
+name = "valid_enum_and_omitted_values_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div dir=\"ltr\" hidden></div><button type=\"submit\">Go</button><img src=\"a.png\" alt=\"A\" loading=\"lazy\"><form method=\"post\"></form><script crossorigin=\"\"></script></body></html>"

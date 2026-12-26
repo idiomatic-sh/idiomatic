@@ -1,7 +1,7 @@
 step cast = "ts-as-expression".expression;
 pattern member = "member-expression" { object: through(cast)* a: identifier where a.text = "arguments" };
-match "call-expression" { has n: @member { has dot: token punctuator where dot.matches = "^[?]?[.]$", property: identifier { has t: token "identifier-token" where t.matches = "^(?:map|forEach|filter|some|every|find|findIndex|reduce|reduceRight|slice|indexOf|includes|sort|splice|push|pop|concat|reverse|join|flat|flatMap|at)$" } }, count(has lp: token punctuator where lp.text = "(") = 1 };
+match n: @member { parent "call-expression" { count(has lp: token punctuator where lp.text = "(") = 1 }, has dot: token punctuator where dot.text in [".", "?."], property: p: identifier where p.text in ["map", "forEach", "filter", "some", "every", "find", "findIndex", "reduce", "reduceRight", "slice", "indexOf", "includes", "sort", "splice", "push", "pop", "concat", "reverse", "join", "flat", "flatMap", "at"] };
 emit n suppress comments("bad-array-method-on-arguments") from "typescript/oxlint/eslint-directives";
 
-match "call-expression" { has n: @member { property: p: literal | "template-literal" } } where p.string_decoded matches "^(?:map|forEach|filter|some|every|find|findIndex|reduce|reduceRight|slice|indexOf|includes|sort|splice|push|pop|concat|reverse|join|flat|flatMap|at)$";
+match n: @member { parent "call-expression", property: p: literal | "template-literal" } where p.string_decoded in ["map", "forEach", "filter", "some", "every", "find", "findIndex", "reduce", "reduceRight", "slice", "indexOf", "includes", "sort", "splice", "push", "pop", "concat", "reverse", "join", "flat", "flatMap", "at"];
 emit n suppress comments("bad-array-method-on-arguments") from "typescript/oxlint/eslint-directives";

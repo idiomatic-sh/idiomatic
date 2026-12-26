@@ -1,0 +1,29 @@
+[[cases]]
+name = "after-attribute"
+files = { "src/lib.rs" = "pub fn read(pointer: *const u8) -> u8 {\n    #[expect(unsafe_code)]\n    // SAFETY: the caller passes a valid, aligned pointer.\n    unsafe {\n        *pointer\n    }\n}\n" }
+expected = []
+
+[[cases]]
+name = "inside-braces"
+files = { "src/code.rs" = "pub fn read(pointer: *const u8) -> u8 {\n    unsafe {\n        // SAFETY: the caller passes a valid, aligned pointer.\n        *pointer\n    }\n}\n" }
+expected = [{ file = "src/code.rs", start = 44, end = 138 }]
+
+[[cases]]
+name = "each-unsafe-node-comment"
+files = { "src/lib.rs" = "pub struct Raw(*const u8);\n\n// SAFETY: the pointer is never dereferenced across threads.\nunsafe impl Send for Raw {}\n\npub fn read(pointer: *const u8) -> u8 {\n    // SAFETY: the caller passes a valid, aligned pointer.\n    let value = unsafe { *pointer };\n    value\n}\n" }
+expected = []
+
+[[cases]]
+name = "unsafe-block-no-comment"
+files = { "src/code.rs" = "pub fn read(pointer: *const u8) -> u8 {\n    let value = unsafe { *pointer };\n    value\n}\n" }
+expected = [{ file = "src/code.rs", start = 56, end = 75 }]
+
+[[cases]]
+name = "comment-for-another"
+files = { "src/code.rs" = "pub fn read(pointer: *const u8) -> u8 {\n    // SAFETY: the caller passes a valid, aligned pointer.\n    let first = unsafe { *pointer };\n    let second = unsafe { *pointer };\n    first + second\n}\n" }
+expected = [{ file = "src/code.rs", start = 153, end = 172 }]
+
+[[cases]]
+name = "unsafe-impl-no-comment"
+files = { "src/code.rs" = "pub struct Raw(*const u8);\n\nunsafe impl Send for Raw {}\n" }
+expected = [{ file = "src/code.rs", start = 28, end = 55 }]

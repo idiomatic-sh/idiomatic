@@ -1,0 +1,21 @@
+match d: call {
+    target: t: identifier where t.static_name in ["def", "defp", "defmacro", "defmacrop"],
+    has arguments {
+        has head: call {
+            not exists prior _,
+            has arguments { count(has _) > 8 }
+        }
+    }
+};
+emit d suppress comments("Credo.Check.Refactor.FunctionArity") from "elixir/credo/credo-directives";
+
+match d: call {
+    target: t: identifier where t.static_name in ["def", "defp", "defmacro", "defmacrop"],
+    has arguments {
+        has g: "binary-operator" {
+            not exists prior _,
+            left: call { has arguments { count(has _) > 8 } }
+        } where g.op = "when"
+    }
+};
+emit d suppress comments("Credo.Check.Refactor.FunctionArity") from "elixir/credo/credo-directives";

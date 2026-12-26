@@ -1,0 +1,17 @@
+[[cases]]
+name = "bang-on-constructor-app"
+comparison = "full"
+files = { "Case.hs" = "{-# LANGUAGE BangPatterns #-}\nmodule Case where\nfoo !(Just x) = x\n" }
+expected = [{ rule = "redundant-bang-pattern", file = "Case.hs", start = 51, end = 61 }]
+
+[[cases]]
+name = "no-bang-negative"
+comparison = "full"
+files = { "Case.hs" = "{-# LANGUAGE BangPatterns #-}\nmodule Case where\nfoo (Just x) = x\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# LANGUAGE BangPatterns #-}\n{-# HLINT ignore \"Redundant bang pattern\" #-}\nmodule Case where\nfoo !(Just x) = x\n" }
+expected = []

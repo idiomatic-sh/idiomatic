@@ -1,0 +1,24 @@
+[[cases]]
+name = "adapter-clock"
+files = { "src/outbound/work/adapters/thread/adapter.rs" = "use std::time::Instant;\n" }
+expected = [{ file = "src/outbound/work/adapters/thread/adapter.rs", start = 4, end = 22 }]
+
+[[cases]]
+name = "ordinary-reference"
+files = { "src/composition.rs" = "use crate::Work;\n" }
+expected = []
+
+[[cases]]
+name = "collector-clocks"
+files = { "src/collector.rs" = "use std::time::Instant;\nuse cpu_time::ThreadTime;\n" }
+expected = []
+
+[[cases]]
+name = "collector-other-clock"
+files = { "src/collector.rs" = "use cpu_time::ProcessTime;\nuse std::time::SystemTime;\n" }
+expected = [{ file = "src/collector.rs", start = 4, end = 25 }, { file = "src/collector.rs", start = 31, end = 52 }]
+
+[[cases]]
+name = "runner-is-not-clock-owner"
+files = { "src/suite.rs" = "use cpu_time::ThreadTime;\n" }
+expected = [{ file = "src/suite.rs", start = 4, end = 24 }]

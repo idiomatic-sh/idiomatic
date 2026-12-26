@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_oas3_parameter_missing_description"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      parameters:\n        - name: limit\n          in: query\n          schema:\n            type: integer\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "oas3-parameter-description", file = "api.yaml", start = 119, end = 194 },
+]
+
+[[cases]]
+name = "accepts_oas3_parameter_with_description"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      parameters:\n        - name: limit\n          in: query\n          description: Max items\n          schema:\n            type: integer\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

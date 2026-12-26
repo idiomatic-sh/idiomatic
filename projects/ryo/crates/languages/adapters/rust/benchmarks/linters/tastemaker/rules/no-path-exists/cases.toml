@@ -1,0 +1,14 @@
+[[cases]]
+name = "tag-written-when-missing"
+files = { "src/code.rs" = "pub fn save(root: &std::path::Path) -> std::io::Result<()> {\n    std::fs::create_dir_all(root)?;\n    let tag = root.join(\"CACHEDIR.TAG\");\n    if !tag.exists() {\n        std::fs::write(&tag, \"sig\\n\")?;\n    }\n    Ok(())\n}\n" }
+expected = [{ file = "src/code.rs", start = 150, end = 156 }]
+
+[[cases]]
+name = "probe-answers-present"
+files = { "src/code.rs" = "use std::path::Path;\npub fn present(path: &Path) -> bool {\n    match path.try_exists() {\n        Ok(false) => false,\n        Ok(true) | Err(_) => true,\n    }\n}\npub fn first<'a>(candidates: &[&'a Path]) -> Option<&'a Path> {\n    candidates.iter().copied().find(|path| Path::exists(path))\n}\n" }
+expected = [{ file = "src/code.rs", start = 74, end = 84 }, { file = "src/code.rs", start = 273, end = 279 }]
+
+[[cases]]
+name = "operation-attempted"
+files = { "src/code.rs" = "pub trait Repository {\n    fn exists(&self, root: &str, path: &str) -> bool;\n}\npub fn locked(repository: &dyn Repository) -> bool {\n    repository.exists(\".\", \"tastemaker.lock\")\n}\n" }
+expected = []

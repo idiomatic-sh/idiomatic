@@ -1,0 +1,15 @@
+const NUM_OPS = ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"];
+
+match b: "binary-expression" {
+    operator: op: "test-operator" where op.static_name in @NUM_OPS,
+    right: rhs: string {
+        not exists has "simple-expansion" | expansion | "command-substitution" | "arithmetic-expansion"
+    } where rhs.string_decoded matches "^[A-Za-z_][A-Za-z0-9_]*$"
+};
+emit rhs suppress comments("SC2170") from "bash/shellcheck/shellcheck-directives";
+
+match b: "binary-expression" {
+    operator: op: "test-operator" where op.static_name in @NUM_OPS,
+    right: rhs: word where rhs.static_name matches "^[A-Za-z_][A-Za-z0-9_]*$"
+};
+emit rhs suppress comments("SC2170") from "bash/shellcheck/shellcheck-directives";

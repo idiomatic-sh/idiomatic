@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_constant_nonempty_string_with_dash_n"
+files = { "a.sh" = "#!/bin/bash\n[ -n \"foo\" ]\n" }
+expected = [
+    { rule = "SC2157", file = "a.sh", start = 14, end = 22 },
+]
+
+[[cases]]
+name = "accepts_variable_expansion_with_dash_n"
+files = { "a.sh" = "#!/bin/bash\nx=1\n[ -n \"$x\" ]\n" }
+expected = []

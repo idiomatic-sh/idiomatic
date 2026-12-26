@@ -1,0 +1,10 @@
+match param: "block-mapping" | "flow-mapping" {
+    not exists has ref_p: "block-mapping-pair" | "flow-pair" where ref_p.static_name = "$ref",
+    not exists has d: "block-mapping-pair" | "flow-pair" {
+        value: v: "flow-node" | "block-node" where v.string_decoded != ""
+    } where d.static_name = "description",
+    ancestor root_map: "block-mapping" | "flow-mapping" {
+        has oa: "block-mapping-pair" | "flow-pair" where oa.static_name = "openapi"
+    } where root_map.qualified_name = ""
+} where param.qualified_name matches "^/paths/[^/]+/parameters/[0-9]+$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/parameters/[0-9]+$|^/components/parameters/[^/]+$";
+emit param;

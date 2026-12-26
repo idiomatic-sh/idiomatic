@@ -1,0 +1,32 @@
+[[cases]]
+name = "is-prefixed-predicate-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def is_valid(x), do: x > 0
+  defp is_empty?(x), do: x == []
+end
+""" }
+expected = [
+  { rule = "readability-predicate-function-names", file = "lib/demo.ex", line = 2 },
+  { rule = "readability-predicate-function-names", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "question-mark-predicate-and-guard-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def valid?(x), do: x > 0
+  defguard is_pos(x) when is_integer(x) and x > 0
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # credo:disable-for-next-line Credo.Check.Readability.PredicateFunctionNames
+  def is_valid(x), do: x > 0
+end
+""" }
+expected = []

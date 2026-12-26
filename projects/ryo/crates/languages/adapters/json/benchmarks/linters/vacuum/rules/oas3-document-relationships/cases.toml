@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_oas31_server_variable_default_not_in_enum"
+files = { "api.json" = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"servers\":[{\"url\":\"https://{env}.example.com\",\"variables\":{\"env\":{\"default\":\"staging\",\"enum\":[\"prod\",\"dev\"]}}}],\"paths\":{}}" }
+expected = [
+    { rule = "oas3-document-relationships", file = "api.json", start = 132, end = 141 },
+]
+
+[[cases]]
+name = "flags_unresolved_link_operation_id"
+files = { "api.json" = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"paths\":{\"/a\":{\"get\":{\"operationId\":\"getA\",\"responses\":{\"200\":{\"description\":\"ok\",\"links\":{\"Next\":{\"operationId\":\"missingOp\"}}}}}}}}" }
+expected = [
+    { rule = "oas3-document-relationships", file = "api.json", start = 169, end = 180 },
+]
+
+[[cases]]
+name = "accepts_resolved_link_operation_id_and_valid_default"
+files = { "api.json" = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"servers\":[{\"url\":\"https://{env}.example.com\",\"variables\":{\"env\":{\"default\":\"prod\",\"enum\":[\"prod\",\"dev\"]}}}],\"paths\":{\"/a\":{\"get\":{\"operationId\":\"getA\",\"responses\":{\"200\":{\"description\":\"ok\",\"links\":{\"Self\":{\"operationId\":\"getA\"}}}}}}}}" }
+expected = []

@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_license_missing_url_and_identifier"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\n  license:\n    name: MIT\npaths: {}\n" }
+expected = [
+    { rule = "license-url", file = "api.yaml", start = 51, end = 58 },
+]
+
+[[cases]]
+name = "accepts_license_with_url"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\n  license:\n    name: MIT\n    url: https://opensource.org/licenses/MIT\npaths: {}\n" }
+expected = []
+
+[[cases]]
+name = "accepts_license_with_spdx_identifier"
+files = { "api.yaml" = "openapi: 3.1.0\ninfo:\n  title: T\n  version: \"1.0\"\n  license:\n    name: MIT\n    identifier: MIT\npaths: {}\n" }
+expected = []

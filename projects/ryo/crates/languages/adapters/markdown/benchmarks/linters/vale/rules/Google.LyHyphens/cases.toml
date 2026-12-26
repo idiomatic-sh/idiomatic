@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_ly_hyphenated_modifiers"
+files = { "doc.md" = "Use a cleanly-built and rapidly-growing system.\n" }
+expected = [
+    { rule = "Google.LyHyphens", file = "doc.md", line = 1 },
+    { rule = "Google.LyHyphens", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_unhyphenated_adverbs"
+files = { "doc.md" = "Use a cleanly built and rapidly growing system.\n" }
+expected = []
+
+[[cases]]
+name = "skips_inline_and_fenced_code"
+files = { "doc.md" = "Flag `cleanly-built` and:\n\n```\nrapidly-growing\n```\n" }
+expected = []

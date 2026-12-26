@@ -1,58 +1,117 @@
-import observation_matches from "python/ruff/suppress-matches";
-import conditional_guards from "python/ruff/conditional-guards";
-let nodes = select id, kind, file from "semantic-syntax";
-let ifs = select id, file from nodes where kind = "if";
-let clauses = select id, file from nodes where kind = "elif-else-clause";
-let owners = union(left=ifs, right=clauses);
-let tests = select l.id as owner, r.child as test, l.file as file from owners as l join "semantic-child" as r on l.id = r.parent and l.file = r.file where r.field = "test";
-let bodies = select l.id as owner, r.child as member, l.file as file from owners as l join "semantic-child" as r on l.id = r.parent and l.file = r.file where r.field = "body";
-let body_counts = group-count(from=bodies, keys=["owner", "file"], count="count", distinct="member");
-let single_bodies = select l.owner as owner, l.member as member, l.file as file from bodies as l join body_counts as r on l.owner = r.owner and l.file = r.file where r.count = 1;
-let root_clauses = select l.id as root, r.child as clause, r.ordinal as ordinal, l.file as file from ifs as l join "semantic-child" as r on l.id = r.parent and l.file = r.file where r.field = "orelse";
-let last_clauses = group-max(from=root_clauses, keys=["root", "file"], order="ordinal");
-let selected_clauses = select l.root as root, l.clause as branch, r.test as test, l.file as file from last_clauses as l join tests as r on l.clause = r.owner and l.file = r.file;
-let roots_without_clauses = antijoin(left=ifs, right=root_clauses, left-on=["id", "file"], right-on=["root", "file"]);
-let selected_roots = select l.id as root, l.id as branch, r.test as test, l.file as file from roots_without_clauses as l join tests as r on l.id = r.owner and l.file = r.file;
-let selected = union(left=selected_clauses, right=selected_roots);
-let selected_single_roots = select l.root as root, l.branch as branch, l.test as test, l.file as file from selected as l join body_counts as r on l.root = r.owner and l.file = r.file where r.count = 1;
-let boolean_literals = select id, file from "literal-properties" where kind = "boolean";
-let boolean_branches = select l.root as root, l.file as file from selected_single_roots as l join boolean_literals as r on l.test = r.id and l.file = r.file;
-let comparisons = select id, file from nodes where kind = "compare";
-let selected_comparisons = select l.root as root, l.test as test, l.file as file from selected_single_roots as l join comparisons as r on l.test = r.id and l.file = r.file;
-let compare_lefts = select l.root as root, l.test as test, r.child as left, l.file as file from selected_comparisons as l join "semantic-child" as r on l.test = r.parent and l.file = r.file where r.field = "left";
-let main_names = select id, file from "identifier" where name = "__name__";
-let main_compares = select l.root as root, l.test as test, l.file as file from compare_lefts as l join main_names as r on l.left = r.id and l.file = r.file;
-let compare_rights = select l.root as root, l.test as test, r.child as right, l.file as file from main_compares as l join "semantic-child" as r on l.test = r.parent and l.file = r.file where r.field = "comparators";
-let right_counts = group-count(from=compare_rights, keys=["root", "test", "file"], count="count", distinct="right");
-let one_right = select l.root as root, l.right as right, l.file as file from compare_rights as l join right_counts as r on l.root = r.root and l.test = r.test and l.file = r.file where r.count = 1;
-let main_strings = select occurrence as id, file from "string-literal" where value = "__main__";
-let main_branches = select l.root as root, l.file as file from one_right as l join main_strings as r on l.right = r.id and l.file = r.file;
-let exempt_branches = union(left=boolean_branches, right=main_branches);
-let allowed_branches = antijoin(left=selected_single_roots, right=exempt_branches, left-on=["root", "file"], right-on=["root", "file"]);
-let plain_ifs = antijoin(left=ifs, right=root_clauses, left-on=["id", "file"], right-on=["root", "file"]);
-let nested_body_ifs = select l.owner as owner, l.member as inner, l.file as file from single_bodies as l join plain_ifs as r on l.member = r.id and l.file = r.file;
-let candidates0 = select l.root as root, l.branch as branch, r.inner as inner, l.file as file from allowed_branches as l join nested_body_ifs as r on l.branch = r.owner and l.file = r.file;
-let top_candidates = select * from candidates0;
-let chain_edges = select l.owner as origin, l.inner as destination, l.file as file from nested_body_ifs as l join plain_ifs as r on l.owner = r.id and l.file = r.file;
-let leaves = antijoin(left=plain_ifs, right=chain_edges, left-on=[id,file], right-on=[origin,file]);
-let locations = select id, span, "start-byte", "end-byte", "start-line", file from "source-location";
-let leaf_starts = select l.id as member, l.file as file, r."start-byte" as position from leaves as l join locations as r on l.id = r.id;
-let chain_starts = select l.root as root, l.file as file, r."start-byte" as position from top_candidates as l join locations as r on l.inner = r.id;
-let terminal = as-of(left=chain_starts, right=leaf_starts, left-on=[file], right-on=[file], left-order="position", right-order="position", bound=at-or-after, output={root:[left,root], member:[right,member], file:[left,file]});
-let last_tests = select l.root as root, r.test as test, l.file as file from terminal as l join tests as r on l.member = r.owner and l.file = r.file;
-let root_conditions = select owner as context, test, file from tests;
-let guarded = conditional_guards(conditions=root_conditions);
-let reportable = antijoin(left=last_tests, right=guarded, left-on=["root", "file"], right-on=["context", "file"]);
-let test_ends = select l.root as root, r."end-byte" as test_end, l.file as file from reportable as l join locations as r on l.test = r.id and l.file = r.file;
-let colon_tokens = select id, file from "syntax-tree" where text = ":";
-let colons = select l.id as colon, r.span as colon_span, r."start-byte" as position, l.file as file from colon_tokens as l join locations as r on l.id = r.id and l.file = r.file;
-let first_colons = as-of(left=test_ends, right=colons, left-on=[file], right-on=[file], left-order="test_end", right-order="position", bound=at-or-after, output={root:[left,root], colon_span:[right,colon_span], file:[left,file]});
-let ranges = select l.root as id, r.branch as branch, l.colon_span as end_span, l.file as file from first_colons as l join top_candidates as r on l.root = r.root and l.file = r.file;
-let bounds = select l.id as id, r.span as start_span, l.end_span as end_span, r."start-line" as line, l.file as file from ranges as l join locations as r on l.branch = r.id and l.file = r.file;
-let composed = span-between(from=bounds, start="start_span", end="end_span", output="span");
-let candidates = select id, file, span, line from composed;
-let violations_matches = observation_matches(candidates=candidates, code="SIM102");
-let violations = antijoin(left=composed, right=violations_matches, left-on=[id, span], right-on=[id, span]);
-let ruf100_used = select directive,file,concat("","SIM102") as code from violations_matches where scope<2;
-observe ruf100_used as noqa_matches;
-emit violations subject file key(id);
+match outer: if {
+    has kw: token "name-token" where kw.text = "if",
+    not exists orelse: element _,
+    count(body: _) = 1,
+    not exists test: c: constant where c.text in ["True", "False"],
+    not exists test: n: name where n.text = "TYPE_CHECKING",
+    not exists test: attribute { attr: id: element identifier where id.text = "TYPE_CHECKING" },
+    not exists test: compare {
+        count(comparators: _) = 1,
+        left: ln: name where ln.text = "__name__",
+        comparators: constant { has element "string-part" }
+    },
+    body: inner: if {
+        not exists orelse: element _,
+        not exists body: if { not exists orelse: element _ },
+        test: itest: _,
+        has col: token colon,
+        body: b0: _
+    }
+} where kw.start = outer.start and b0.field_index = 0 and col.start >= itest.end and col.end <= b0.start;
+emit span(kw, col) suppress comments("SIM102") from "python/ruff/noqa-directives";
+
+match outer: if {
+    has kw: token "name-token" where kw.text = "if",
+    not exists orelse: element _,
+    count(body: _) = 1,
+    not exists test: c: constant where c.text in ["True", "False"],
+    not exists test: n: name where n.text = "TYPE_CHECKING",
+    not exists test: attribute { attr: id: element identifier where id.text = "TYPE_CHECKING" },
+    not exists test: compare {
+        count(comparators: _) = 1,
+        left: ln: name where ln.text = "__name__",
+        comparators: constant { has element "string-part" }
+    },
+    body: if {
+        not exists orelse: element _,
+        count(body: _) = 1,
+        body: inner: if {
+            not exists orelse: element _,
+            not exists body: if { not exists orelse: element _ },
+            test: itest: _,
+            has col: token colon,
+            body: b0: _
+        }
+    }
+} where kw.start = outer.start and b0.field_index = 0 and col.start >= itest.end and col.end <= b0.start;
+emit span(kw, col) suppress comments("SIM102") from "python/ruff/noqa-directives";
+
+match root: if {
+    count(body: _) = 1,
+    orelse: e: element "elif-else-clause" {
+        not exists before element "elif-else-clause",
+        has ekw: token "name-token" where ekw.text = "elif",
+        body: inner: if {
+            not exists orelse: element _,
+            not exists before _,
+            test: itest: _,
+            has col: token colon,
+            body: b0: _
+        }
+    } where e.text starts_with "elif"
+} where ekw.start = e.start
+  and inner.field_index = 0
+  and b0.field_index = 0 and col.start >= itest.end and col.end <= b0.start;
+emit span(ekw, col) suppress comments("SIM102") from "python/ruff/noqa-directives";
+
+match outer: if {
+    has kw: token "name-token" where kw.text = "if",
+    test: t: _ {
+        contains sa: attribute | name where sa.qualified_name in ["sys.version_info", "sys.platform", "typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"]
+    },
+    body: inner: if {
+        test: itest: _,
+        has col: token colon,
+        body: b0: _
+    }
+} where kw.start = outer.start and b0.field_index = 0 and col.start >= itest.end and col.end <= b0.start;
+exclude span(kw, col);
+
+match outer: if {
+    has kw: token "name-token" where kw.text = "if",
+    test: sa: attribute | name where sa.qualified_name in ["sys.version_info", "sys.platform", "typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"],
+    body: inner: if {
+        test: itest: _,
+        has col: token colon,
+        body: b0: _
+    }
+} where kw.start = outer.start and b0.field_index = 0 and col.start >= itest.end and col.end <= b0.start;
+exclude span(kw, col);
+
+match outer: if {
+    has kw: token "name-token" where kw.text = "if",
+    test: t: _ {
+        contains sa: attribute | name where sa.qualified_name in ["sys.version_info", "sys.platform", "typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"]
+    },
+    body: if {
+        body: inner: if {
+            test: itest: _,
+            has col: token colon,
+            body: b0: _
+        }
+    }
+} where kw.start = outer.start and b0.field_index = 0 and col.start >= itest.end and col.end <= b0.start;
+exclude span(kw, col);
+
+match outer: if {
+    has kw: token "name-token" where kw.text = "if",
+    test: sa: attribute | name where sa.qualified_name in ["sys.version_info", "sys.platform", "typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"],
+    body: if {
+        body: inner: if {
+            test: itest: _,
+            has col: token colon,
+            body: b0: _
+        }
+    }
+} where kw.start = outer.start and b0.field_index = 0 and col.start >= itest.end and col.end <= b0.start;
+exclude span(kw, col);

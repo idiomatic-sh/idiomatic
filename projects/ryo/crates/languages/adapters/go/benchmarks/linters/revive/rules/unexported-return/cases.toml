@@ -1,0 +1,69 @@
+[[cases]]
+name = "exported-func-returns-unexported-struct"
+files = { "a.go" = "package p\n\ntype priv struct{}\n\nfunc F() priv { return priv{} }\n" }
+expected = [{ file = "a.go", start = 40, end = 44 }]
+
+[[cases]]
+name = "exported-func-returns-pointer-to-unexported"
+files = { "a.go" = "package p\n\ntype priv struct{}\n\nfunc F() *priv { return nil }\n" }
+expected = [{ file = "a.go", start = 40, end = 45 }]
+
+[[cases]]
+name = "exported-func-returns-slice-of-unexported"
+files = { "a.go" = "package p\n\ntype priv struct{}\n\nfunc F() []priv { return nil }\n" }
+expected = [{ file = "a.go", start = 40, end = 46 }]
+
+[[cases]]
+name = "exported-func-returns-map-with-unexported"
+files = { "a.go" = "package p\n\ntype priv struct{}\n\nfunc F() map[string]priv { return nil }\n" }
+expected = [{ file = "a.go", start = 40, end = 55 }]
+
+[[cases]]
+name = "exported-func-multi-return-unexported"
+files = { "a.go" = "package p\n\ntype priv struct{}\n\nfunc F() (int, priv) { return 0, priv{} }\n" }
+expected = [{ file = "a.go", start = 46, end = 50 }]
+
+[[cases]]
+name = "exported-method-on-exported-type-returns-unexported"
+files = { "a.go" = "package p\n\ntype priv struct{}\ntype Pub struct{}\n\nfunc (Pub) M() priv { return priv{} }\n" }
+expected = [{ file = "a.go", start = 64, end = 68 }]
+
+[[cases]]
+name = "exported-method-on-unexported-type-ok"
+files = { "a.go" = "package p\n\ntype priv struct{}\n\nfunc (priv) M() priv { return priv{} }\n" }
+expected = []
+
+[[cases]]
+name = "builtin-error-return-ok"
+files = { "a.go" = "package p\n\nfunc F() (int, error) { return 0, nil }\n" }
+expected = []
+
+[[cases]]
+name = "unexported-func-ok"
+files = { "a.go" = "package p\n\ntype priv struct{}\n\nfunc f() priv { return priv{} }\n" }
+expected = []
+
+[[cases]]
+name = "type-parameter-lowercase-ok"
+files = { "a.go" = "package p\n\nfunc F[t any]() t { var z t; return z }\n" }
+expected = []
+
+[[cases]]
+name = "func-type-returning-unexported-ok"
+files = { "a.go" = "package p\n\ntype priv struct{}\n\nfunc F() func() priv { return nil }\n" }
+expected = []
+
+[[cases]]
+name = "main-package-exempt"
+files = { "main.go" = "package main\n\ntype priv struct{}\n\nfunc F() priv { return priv{} }\nfunc main() {}\n" }
+expected = []
+
+[[cases]]
+name = "test-file-exempt"
+files = { "a_test.go" = "package p\n\ntype priv struct{}\n\nfunc F() priv { return priv{} }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\ntype priv struct{}\n\n//revive:disable-next-line:unexported-return\nfunc F() priv { return priv{} }\n" }
+expected = []

@@ -279,6 +279,16 @@ files = { "case.ts" = "const [first, ...rest] = list;\n" }
 expected = []
 
 [[cases]]
+name = "clone-array-conditional-literals"
+files = { "case.ts" = "const a = [...(c ? [1] : [2])];\n" }
+expected = [{ file = "case.ts", start = 11, end = 14 }]
+
+[[cases]]
+name = "clone-array-conditional-as"
+files = { "case.ts" = "const a = [...(c ? [1] : ([] as number[]))];\n" }
+expected = [{ file = "case.ts", start = 11, end = 14 }]
+
+[[cases]]
 name = "directive"
 files = { "case.ts" = "// eslint-disable-next-line no-useless-spread\nconst array = [...[a]];\n" }
 expected = []

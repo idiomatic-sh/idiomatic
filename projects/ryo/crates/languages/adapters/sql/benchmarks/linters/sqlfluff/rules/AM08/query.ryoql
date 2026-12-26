@@ -1,0 +1,6 @@
+match j: join {
+    has k: token keyword where k.matches = "(?i)^join$",
+    not exists has m: token keyword where m.matches = "(?i)^(cross|natural)$",
+    not exists constraint: "join-on" | "join-using"
+};
+emit j suppress comments("AM08") from "sql/sqlfluff/sqlfluff-directives";

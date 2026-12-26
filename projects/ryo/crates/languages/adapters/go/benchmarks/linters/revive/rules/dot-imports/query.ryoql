@@ -1,0 +1,2 @@
+match spec: "import-spec" { name: "dot" };
+emit spec suppress comments("dot-imports") from "go/revive/revive-directives";

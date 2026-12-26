@@ -1,0 +1,31 @@
+match l: line outside("string-lit") where l.capture = "([ \t]+)$";
+emit l suppress comments("LT01") from "sql/sqlfluff/sqlfluff-directives";
+
+match t: token comma | "semi-colon" | "r-paren"
+where len(leading_gap(t)) > 0 and leading_gap(t) excludes "\n|\r";
+emit t suppress comments("LT01") from "sql/sqlfluff/sqlfluff-directives";
+
+match lp: token "l-paren"
+where len(trailing_gap(lp)) > 0 and trailing_gap(lp) excludes "\n|\r";
+emit lp suppress comments("LT01") from "sql/sqlfluff/sqlfluff-directives";
+
+match c: token comma
+where len(trailing_gap(c)) = 0;
+emit c suppress comments("LT01") from "sql/sqlfluff/sqlfluff-directives";
+
+match t: token keyword | ident | "quoted-ident" | number | "l-paren" | "single-quoted-string"
+where t.start > len(leading_gap(t))
+  and len(leading_gap(t)) > 1
+  and leading_gap(t) excludes "\n|\r";
+emit t suppress comments("LT01") from "sql/sqlfluff/sqlfluff-directives";
+
+match b: "binary-expr" {
+    left: l: _,
+    right: r: _,
+    has op: token eq | neq | lt | gt | "lt-eq" | "gt-eq" | plus | minus | mul | div | mod | "string-concat"
+} where op.start >= l.end
+  and op.end <= r.start
+  and (len(leading_gap(op)) = 0
+    or len(trailing_gap(op)) = 0
+    or (len(leading_gap(op)) > 1 and leading_gap(op) excludes "\n|\r"));
+emit op suppress comments("LT01") from "sql/sqlfluff/sqlfluff-directives";

@@ -1,0 +1,23 @@
+[[cases]]
+name = "read-n-posix-sh"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\nread -r -n 1 x\necho \"$x\"\n" }
+expected = [{ rule = "SC3045", file = "case.sh", start = 18, end = 20 }]
+
+[[cases]]
+name = "read-r-only-posix-sh-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\nread -r x\necho \"$x\"\n" }
+expected = []
+
+[[cases]]
+name = "read-n-bash-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nread -r -n 1 x\necho \"$x\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\n# shellcheck disable=SC3045\nread -r -n 1 x\necho \"$x\"\n" }
+expected = []

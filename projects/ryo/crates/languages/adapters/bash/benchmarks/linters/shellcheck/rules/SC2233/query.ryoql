@@ -1,0 +1,4 @@
+match "if-statement" | "while-statement" {
+    condition: s: subshell
+};
+emit s suppress comments("SC2233") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_discriminator_missing_required"
+files = { "api.yaml" = "swagger: \"2.0\"\ninfo:\n  title: T\n  version: \"1.0\"\npaths: {}\ndefinitions:\n  Pet:\n    type: object\n    discriminator: petType\n    properties:\n      petType:\n        type: string\n" }
+expected = [
+    { rule = "oas2-discriminator", file = "api.yaml", start = 100, end = 113 },
+]
+
+[[cases]]
+name = "flags_discriminator_not_in_required_list"
+files = { "api.yaml" = "swagger: \"2.0\"\ninfo:\n  title: T\n  version: \"1.0\"\npaths: {}\ndefinitions:\n  Pet:\n    type: object\n    discriminator: petType\n    required:\n      - name\n    properties:\n      name:\n        type: string\n      petType:\n        type: string\n" }
+expected = [
+    { rule = "oas2-discriminator", file = "api.yaml", start = 100, end = 113 },
+]
+
+[[cases]]
+name = "accepts_discriminator_in_required_block_and_flow"
+files = { "api.yaml" = "swagger: \"2.0\"\ninfo:\n  title: T\n  version: \"1.0\"\npaths: {}\ndefinitions:\n  Pet:\n    type: object\n    discriminator: petType\n    required: [petType]\n    properties:\n      petType:\n        type: string\n" }
+expected = []

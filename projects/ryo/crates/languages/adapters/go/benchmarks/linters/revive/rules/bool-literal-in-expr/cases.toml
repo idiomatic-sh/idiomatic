@@ -1,0 +1,34 @@
+[[cases]]
+name = "eq-true"
+files = { "a.go" = "package p\n\nfunc f(a bool) bool { return a == true }\n" }
+expected = [{ file = "a.go", start = 40, end = 49 }]
+
+[[cases]]
+name = "neq-false"
+files = { "a.go" = "package p\n\nfunc f(a bool) bool { return a != false }\n" }
+expected = [{ file = "a.go", start = 40, end = 50 }]
+
+[[cases]]
+name = "left-true-eq"
+files = { "a.go" = "package p\n\nfunc f(a bool) bool { return true == a }\n" }
+expected = [{ file = "a.go", start = 40, end = 49 }]
+
+[[cases]]
+name = "and-true"
+files = { "a.go" = "package p\n\nfunc f(a bool) bool { return a && true }\n" }
+expected = [{ file = "a.go", start = 40, end = 49 }]
+
+[[cases]]
+name = "or-false"
+files = { "a.go" = "package p\n\nfunc f(a bool) bool { return a || false }\n" }
+expected = [{ file = "a.go", start = 40, end = 50 }]
+
+[[cases]]
+name = "two-bool-vars-ok"
+files = { "a.go" = "package p\n\nfunc f(a, b bool) bool { return a == b }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(a bool) bool {\n\t//revive:disable-next-line:bool-literal-in-expr\n\treturn a == true\n}\n" }
+expected = []

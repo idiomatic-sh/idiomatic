@@ -1,3 +1,4 @@
+step cast = "ts-as-expression".expression;
 pattern dots = "spread-element" { has n: token punctuator where n.text = "..." };
 pattern copy = "array-expression" { count(elements: _) = 1, not exists has comma: token punctuator where comma.text = ",", elements: @dots };
 pattern produces = "call-expression" { callee: "member-expression" { property: method: identifier where method.text in ["map", "filter", "flat", "flatMap", "slice", "concat", "split", "copyWithin", "splice", "with", "toSorted", "toReversed", "toSpliced"] } };
@@ -15,10 +16,10 @@ emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-dir
 match "new-expression" { count(arguments: _) = 1, callee: kind: identifier where kind.text in ["Map", "Set", "WeakMap", "WeakSet"], arguments: @copy };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
-match "new-expression" { callee: identifier { has id: token "identifier-token" where id.matches = "^(?:(?:U?Int|Uint|Float|BigUint|BigInt)[0-9]+(?:Clamped)?Array)$" }, first arguments: @copy };
+match "new-expression" { callee: id: identifier where id.text in ["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"], first arguments: @copy };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
-match "call-expression" { callee: "member-expression" { object: identifier { has a: token "identifier-token" where a.matches = "^(?:Promise|Array|Object|(?:Uint|Int|Float|BigInt|BigUint)[0-9]+Array)$" }, property: p: identifier where p.text in ["fromEntries", "from", "all", "allSettled", "race", "any"] }, first arguments: @copy };
+match "call-expression" { callee: "member-expression" { object: a: identifier where a.text in ["Promise", "Array", "Object", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"], property: p: identifier where p.text in ["fromEntries", "from", "all", "allSettled", "race", "any"] }, first arguments: @copy };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
 match "for-of-statement" { right: @copy };
@@ -37,6 +38,9 @@ match @single { elements: @dots { argument: "new-expression" { callee: a: identi
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
 match @single { elements: @dots { argument: @promise } };
+emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
+
+match @single { elements: @dots { argument: "conditional-expression" { consequent: through(cast)* "array-expression", alternate: through(cast)* "array-expression" } } };
 emit n suppress comments("no-useless-spread") from "typescript/oxlint/eslint-directives";
 
 match @single { elements: @dots { argument: "conditional-expression" { consequent: @produces, alternate: "call-expression" { callee: "member-expression" { property: m: identifier where m.text in ["map", "filter", "slice", "concat"] } } } } };

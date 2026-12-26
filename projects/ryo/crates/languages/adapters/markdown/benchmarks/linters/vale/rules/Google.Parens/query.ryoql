@@ -1,0 +1,4 @@
+match t: token "text-span"
+    where t.capture = "(\([^)]+\))"
+    and t.text excludes "^\([A-Z]{3,5}\)$";
+emit t suppress comments("Google.Parens") from "markdown/vale/directives";

@@ -1,0 +1,19 @@
+[[cases]]
+name = "flags_numeric_ordinals"
+files = { "doc.md" = "Pick the 1st, 2nd, 3rd, and 4th entries.\n" }
+expected = [
+    { rule = "Google.Ordinal", file = "doc.md", line = 1 },
+    { rule = "Google.Ordinal", file = "doc.md", line = 1 },
+    { rule = "Google.Ordinal", file = "doc.md", line = 1 },
+    { rule = "Google.Ordinal", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_spelled_ordinals"
+files = { "doc.md" = "Pick the first, second, third, and fourth entries.\n" }
+expected = []
+
+[[cases]]
+name = "skips_inline_and_fenced_code"
+files = { "doc.md" = "Use `1st` and:\n\n```\n2nd and 3rd\n```\n" }
+expected = []

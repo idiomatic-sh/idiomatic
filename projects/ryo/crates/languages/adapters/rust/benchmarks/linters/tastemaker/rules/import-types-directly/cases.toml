@@ -1,0 +1,29 @@
+[[cases]]
+name = "signatures"
+files = { "src/lib.rs" = "fn make<T: port::Read>(input: &model::Input)\n    -> impl api::OutputPort {\n    logic::Service::new(input)\n}\n" }
+expected = [{ file = "src/lib.rs", start = 11, end = 21 }, { file = "src/lib.rs", start = 31, end = 43 }, { file = "src/lib.rs", start = 57, end = 72 }, { file = "src/lib.rs", start = 79, end = 93 }]
+
+[[cases]]
+name = "paths"
+files = { "src/lib.rs" = "impl crate::reader::ReadPort for Local {\n    type Output = Vec<super::Value>;\n    fn read(&self) { let _ = std::path::PathBuf::new(); }\n}\n" }
+expected = [{ file = "src/lib.rs", start = 5, end = 28 }, { file = "src/lib.rs", start = 63, end = 75 }, { file = "src/lib.rs", start = 107, end = 125 }]
+
+[[cases]]
+name = "ordinary"
+files = { "src/lib.rs" = "use crate::items::{Value, factory};\nuse other::Value as Foreign;\nuse std::fmt::Write as _;\nfn invoke<T: Read>(input: T) -> T::Item {\n    let _ = Option::Some(Foreign::new());\n    let _ = factory::new(Value::default());\n    let _ = config::MAX_LENGTH;\n    <T as Read>::read(input)\n}\n" }
+expected = []
+
+[[cases]]
+name = "self"
+files = { "src/lib.rs" = "impl Local {\n    fn get(&self) -> Self::Output { <Self as Port>::get(self) }\n}\n" }
+expected = []
+
+[[cases]]
+name = "initials-in-type-position"
+files = { "src/lib.rs" = "fn read(_: model::ID) -> impl graph::T { flags::MAX_COUNT }\n" }
+expected = [{ file = "src/lib.rs", start = 11, end = 20 }, { file = "src/lib.rs", start = 30, end = 38 }]
+
+[[cases]]
+name = "sealed-scope"
+files = { "src/lib.rs" = "use api::Token;\nmod sealed { pub trait Sealed { fn token(&self) -> super::Token; } }\nmod other { pub trait Visit { fn visit(&self) -> api::Token; } }\n" }
+expected = [{ file = "src/lib.rs", start = 134, end = 144 }]

@@ -1,0 +1,6 @@
+match p: pair {
+    value: s: string
+} where p.file matches "(?:^|/)Cargo\.toml$"
+  and p.qualified_name = "package.edition"
+  and s.string_decoded excludes "^(?:2015|2018|2021|2024)$";
+emit s;

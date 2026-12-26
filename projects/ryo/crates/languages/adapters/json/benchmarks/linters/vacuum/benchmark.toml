@@ -1,0 +1,6 @@
+name = "vacuum"
+tool = "vacuum"
+version = "0.44.0"
+language = "json"
+ruleset = "recommended"
+description = "vacuum OpenAPI recommended ruleset for JSON specifications"

@@ -1,0 +1,18 @@
+match p: "function-call" | "cast-expr" {
+    not exists has token period,
+    has fn: token ident | keyword
+} where fn.start = p.start
+  and fn.text matches "[A-Za-z]"
+  and (
+      (first_in_file(count_matches(fn.text, "^[^a-z]*$")) = 1 and count_matches(fn.text, "^[^a-z]*$") = 0)
+      or (first_in_file(count_matches(fn.text, "^[^A-Z]*$")) = 1 and count_matches(fn.text, "^[^A-Z]*$") = 0)
+      or (first_in_file(count_matches(fn.text, "^[^a-z]*$")) = 0
+          and first_in_file(count_matches(fn.text, "^[^A-Z]*$")) = 0
+          and first_in_file(count_matches(fn.text, "^[^A-Za-z]*[A-Z][^A-Z]*$")) = 1
+          and count_matches(fn.text, "^[^A-Za-z]*[A-Z][^A-Z]*$") = 0)
+      or (first_in_file(count_matches(fn.text, "^[^a-z]*$")) = 0
+          and first_in_file(count_matches(fn.text, "^[^A-Z]*$")) = 0
+          and first_in_file(count_matches(fn.text, "^[^A-Za-z]*[A-Z][^A-Z]*$")) = 0
+          and count_matches(fn.text, "^[^a-z]*$") = 0)
+  );
+emit fn suppress comments("CP03") from "sql/sqlfluff/sqlfluff-directives";

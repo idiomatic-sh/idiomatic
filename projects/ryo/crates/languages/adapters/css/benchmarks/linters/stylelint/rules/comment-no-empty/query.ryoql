@@ -1,0 +1,2 @@
+match c: token "comment" where c.string_decoded matches "^\s*$";
+emit c suppress comments("comment-no-empty") from "css/stylelint/stylelint-directives";

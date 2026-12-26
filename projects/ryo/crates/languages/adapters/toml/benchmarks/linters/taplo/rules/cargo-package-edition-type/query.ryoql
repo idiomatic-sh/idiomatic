@@ -1,0 +1,5 @@
+match p: pair {
+    value: v: integer | float | boolean | datetime | array
+} where p.file matches "(?:^|/)Cargo\.toml$"
+  and p.qualified_name = "package.edition";
+emit v;

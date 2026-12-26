@@ -1,0 +1,45 @@
+[[cases]]
+name = "explicit-try-as-sole-def-body-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    try do
+      work()
+    rescue
+      _ -> :error
+    end
+  end
+end
+""" }
+expected = [
+  { rule = "readability-prefer-implicit-try", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "implicit-try-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    work()
+  rescue
+    _ -> :error
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    # credo:disable-for-next-line Credo.Check.Readability.PreferImplicitTry
+    try do
+      work()
+    rescue
+      _ -> :error
+    end
+  end
+end
+""" }
+expected = []

@@ -1,0 +1,30 @@
+[[cases]]
+name = "multi-alias-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  alias MyApp.{Foo, Bar}
+end
+""" }
+expected = [
+  { rule = "readability-multi-alias", file = "lib/demo.ex", line = 2 },
+]
+
+[[cases]]
+name = "separate-aliases-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  alias MyApp.Foo
+  alias MyApp.Bar
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # credo:disable-for-next-line Credo.Check.Readability.MultiAlias
+  alias MyApp.{Foo, Bar}
+end
+""" }
+expected = []

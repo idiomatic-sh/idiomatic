@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_second_top_level_heading"
+files = { "doc.md" = "# First Title\n\n# Second Title\n" }
+expected = [
+    { rule = "MD025", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "flags_h1_when_front_matter_has_title"
+files = { "doc.md" = "---\ntitle: Doc\n---\n\n# Duplicate Title\n" }
+expected = [
+    { rule = "MD025", file = "doc.md", line = 5 },
+]
+
+[[cases]]
+name = "accepts_single_h1"
+files = { "doc.md" = "# Title\n\n## Section\n" }
+expected = []

@@ -1,0 +1,16 @@
+match u: "block-expr" | impl {
+    has token "unsafe-kw",
+    not exists leading c1: token comment where c1.matches = "SAFETY:",
+    not exists has c2: token comment {
+        not exists prev node except attr
+    } where c2.matches = "SAFETY:",
+    not exists ancestor "let-stmt" | "expr-stmt" | "fn" | impl | const | static {
+        leading c3: token comment where c3.matches = "SAFETY:"
+    },
+    not exists ancestor "let-stmt" | "expr-stmt" | "fn" | impl | const | static {
+        has c4: token comment {
+            not exists prev node except attr
+        } where c4.matches = "SAFETY:"
+    }
+};
+emit u;

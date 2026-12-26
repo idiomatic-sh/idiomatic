@@ -1,0 +1,19 @@
+[[cases]]
+name = "camel-case-id"
+files = { "a.css" = "#mainHeader { color: red; }\n" }
+expected = [{ file = "a.css", start = 0, end = 11 }]
+
+[[cases]]
+name = "kebab-case-id-ok"
+files = { "a.css" = "#main-header { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "hex-color-in-declaration-ignored"
+files = { "a.css" = "a { color: #ABCDEF; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "#mainHeader { color: red; } /* stylelint-disable-line selector-id-pattern */\n" }
+expected = []

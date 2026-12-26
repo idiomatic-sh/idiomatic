@@ -1,0 +1,52 @@
+match schema: object {
+    has tm: member { value: tv: string where tv.string_decoded = "string" } where tm.static_name = "type",
+    has em: member { value: ev: number | boolean | array | object } where em.static_name = "example",
+    ancestor root_obj: object { has oa: member where oa.static_name = "openapi" } where root_obj.qualified_name = ""
+};
+emit ev;
+
+match schema: object {
+    has tm: member { value: tv: string where tv.string_decoded in ["integer", "number"] } where tm.static_name = "type",
+    has em: member { value: ev: string | boolean | array | object } where em.static_name = "example",
+    ancestor root_obj: object { has oa: member where oa.static_name = "openapi" } where root_obj.qualified_name = ""
+};
+emit ev;
+
+match schema: object {
+    has tm: member { value: tv: string where tv.string_decoded = "integer" } where tm.static_name = "type",
+    has em: member { value: ev: number where ev.numeric_float = 1 } where em.static_name = "example",
+    ancestor root_obj: object { has oa: member where oa.static_name = "openapi" } where root_obj.qualified_name = ""
+};
+emit ev;
+
+match schema: object {
+    has tm: member { value: tv: string where tv.string_decoded = "boolean" } where tm.static_name = "type",
+    has em: member { value: ev: string | number | array | object } where em.static_name = "example",
+    ancestor root_obj: object { has oa: member where oa.static_name = "openapi" } where root_obj.qualified_name = ""
+};
+emit ev;
+
+match schema: object {
+    has tm: member { value: tv: string where tv.string_decoded = "array" } where tm.static_name = "type",
+    has em: member { value: ev: string | number | boolean | object } where em.static_name = "example",
+    ancestor root_obj: object { has oa: member where oa.static_name = "openapi" } where root_obj.qualified_name = ""
+};
+emit ev;
+
+match schema: object {
+    has tm: member { value: tv: string where tv.string_decoded = "object" } where tm.static_name = "type",
+    has em: member { value: ev: string | number | boolean | array } where em.static_name = "example",
+    ancestor root_obj: object { has oa: member where oa.static_name = "openapi" } where root_obj.qualified_name = ""
+};
+emit ev;
+
+match schema: object {
+    has em: member { value: ev: string } where em.static_name = "example",
+    has enm: member {
+        value: array {
+            not exists has item: string where item.string_decoded = ev.string_decoded
+        }
+    } where enm.static_name = "enum",
+    ancestor root_obj: object { has oa: member where oa.static_name = "openapi" } where root_obj.qualified_name = ""
+};
+emit ev;

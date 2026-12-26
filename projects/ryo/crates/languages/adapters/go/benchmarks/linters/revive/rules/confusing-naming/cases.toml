@@ -1,0 +1,19 @@
+[[cases]]
+name = "confusing-struct-fields"
+files = { "a.go" = "package p\n\ntype S struct {\n\tFoo int\n\tfoo int\n}\n" }
+expected = [{ file = "a.go", start = 37, end = 40 }]
+
+[[cases]]
+name = "confusing-methods"
+files = { "a.go" = "package p\n\ntype S struct{}\n\nfunc (S) Bar() {}\nfunc (S) bar() {}\n" }
+expected = [{ file = "a.go", start = 55, end = 58 }]
+
+[[cases]]
+name = "distinct-names-ok"
+files = { "a.go" = "package p\n\ntype S struct {\n\tFoo int\n\tBar int\n}\nfunc (S) Baz() {}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\ntype S struct {\n\tFoo int\n\t//revive:disable-next-line:confusing-naming\n\tfoo int\n}\n" }
+expected = []

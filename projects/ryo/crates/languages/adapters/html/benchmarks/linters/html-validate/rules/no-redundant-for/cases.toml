@@ -1,0 +1,19 @@
+[[cases]]
+name = "label_wrapping_target_id_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><label for=\"u\">User <input id=\"u\" type=\"text\"></label></body></html>"
+
+[[cases.expected]]
+rule = "no-redundant-for"
+file = "index.html"
+start = 73
+end = 80
+
+[[cases]]
+name = "label_referencing_sibling_id_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><label for=\"u\">User</label><input id=\"u\" type=\"text\"></body></html>"
+

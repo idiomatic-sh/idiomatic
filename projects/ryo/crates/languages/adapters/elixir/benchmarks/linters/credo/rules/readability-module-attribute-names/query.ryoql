@@ -1,0 +1,4 @@
+match u: "unary-operator"
+    where u.op = "@"
+      and u.static_name matches "[A-Z]";
+emit u suppress comments("Credo.Check.Readability.ModuleAttributeNames") from "elixir/credo/credo-directives";

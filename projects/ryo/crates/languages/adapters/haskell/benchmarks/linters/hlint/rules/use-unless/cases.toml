@@ -1,0 +1,29 @@
+[[cases]]
+name = "pure-unit"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x y = if x then pure () else y\n" }
+expected = [{ rule = "use-unless", file = "Case.hs", start = 26, end = 50 }]
+
+[[cases]]
+name = "return-unit"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x y = if x then return () else y\n" }
+expected = [{ rule = "use-unless", file = "Case.hs", start = 26, end = 52 }]
+
+[[cases]]
+name = "when-not"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x y = when (not x) y\n" }
+expected = [{ rule = "use-unless", file = "Case.hs", start = 26, end = 38 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x y = when x y\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use unless\" #-}\nmodule Case where\nf x y = if x then pure () else y\n" }
+expected = []

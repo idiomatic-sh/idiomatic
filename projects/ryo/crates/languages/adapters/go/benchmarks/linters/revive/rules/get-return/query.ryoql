@@ -1,0 +1,10 @@
+match fn: "function-declaration" | "method-declaration" {
+    name: id: "identifier" | "field-identifier",
+    not exists result: _,
+    not exists parameters: "parameter-list" {
+        has "parameter-declaration" {
+            type: qt: "qualified-type" where qt.qualified_name = "net/http.ResponseWriter"
+        }
+    }
+} where id.static_name matches "^(?:G|g)et[^a-z]";
+emit fn suppress comments("get-return") from "go/revive/revive-directives";

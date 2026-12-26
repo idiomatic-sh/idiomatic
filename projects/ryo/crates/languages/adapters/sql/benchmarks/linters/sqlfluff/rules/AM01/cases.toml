@@ -1,0 +1,19 @@
+[[cases]]
+name = "distinct-with-group-by"
+files = { "a.sql" = "SELECT DISTINCT a FROM t GROUP BY a;\n" }
+expected = [{ file = "a.sql", start = 0, end = 35 }]
+
+[[cases]]
+name = "distinct-without-group-by-ok"
+files = { "a.sql" = "SELECT DISTINCT a FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "group-by-without-distinct-ok"
+files = { "a.sql" = "SELECT a FROM t GROUP BY a;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT DISTINCT a FROM t GROUP BY a; -- noqa: AM01\n" }
+expected = []

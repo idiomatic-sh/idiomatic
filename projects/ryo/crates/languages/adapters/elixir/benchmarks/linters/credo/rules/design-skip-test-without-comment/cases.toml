@@ -1,0 +1,44 @@
+[[cases]]
+name = "uncommented-skip-tag-in-test-flagged"
+files = { "test/demo_test.exs" = """
+defmodule DemoTest do
+  @tag :skip
+  test "uncommented" do
+    :ok
+  end
+end
+""" }
+expected = [
+  { rule = "design-skip-test-without-comment", file = "test/demo_test.exs", line = 2 },
+]
+
+[[cases]]
+name = "commented-skip-tag-and-non-test-file-allowed"
+files = { "test/demo_test.exs" = """
+defmodule DemoTest do
+  # waiting on upstream fix
+  @tag :skip
+  test "documented" do
+    :ok
+  end
+end
+""", "lib/demo.ex" = """
+defmodule Demo do
+  @tag :skip
+  def run, do: :ok
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "test/demo_test.exs" = """
+defmodule DemoTest do
+  # credo:disable-for-next-line Credo.Check.Design.SkipTestWithoutComment
+  @tag :skip
+  test "suppressed" do
+    :ok
+  end
+end
+""" }
+expected = []

@@ -1,0 +1,5 @@
+match p: pair {
+    key: k: key,
+    after pair by qualified_name
+};
+emit k;

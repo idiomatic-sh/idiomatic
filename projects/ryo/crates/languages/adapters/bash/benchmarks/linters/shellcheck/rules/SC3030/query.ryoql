@@ -1,0 +1,6 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match a: array {
+    ancestor @posix_sh
+};
+emit a suppress comments("SC3030") from "bash/shellcheck/shellcheck-directives";

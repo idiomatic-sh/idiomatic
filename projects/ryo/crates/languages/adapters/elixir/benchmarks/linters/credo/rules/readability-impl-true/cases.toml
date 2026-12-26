@@ -1,0 +1,34 @@
+[[cases]]
+name = "impl-true-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  @impl true
+  def init(state), do: {:ok, state}
+end
+""" }
+expected = [
+  { rule = "readability-impl-true", file = "lib/demo.ex", line = 2 },
+]
+
+[[cases]]
+name = "impl-module-or-false-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  @impl GenServer
+  def init(state), do: {:ok, state}
+  @impl false
+  def helper, do: :ok
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # credo:disable-for-next-line Credo.Check.Readability.ImplTrue
+  @impl true
+  def init(state), do: {:ok, state}
+end
+""" }
+expected = []

@@ -1,0 +1,32 @@
+[[cases]]
+name = "flags_top_level_string"
+files = { "a.json" = "\"hello\"" }
+expected = [
+    { rule = "top-level-interop", file = "a.json", start = 0, end = 7 },
+]
+
+[[cases]]
+name = "flags_top_level_number"
+files = { "a.json" = "42" }
+expected = [
+    { rule = "top-level-interop", file = "a.json", start = 0, end = 2 },
+]
+
+[[cases]]
+name = "flags_top_level_boolean"
+files = { "a.json" = "true" }
+expected = [
+    { rule = "top-level-interop", file = "a.json", start = 0, end = 4 },
+]
+
+[[cases]]
+name = "flags_top_level_null"
+files = { "a.json" = "null" }
+expected = [
+    { rule = "top-level-interop", file = "a.json", start = 0, end = 4 },
+]
+
+[[cases]]
+name = "accepts_top_level_object_and_array"
+files = { "obj.json" = "{\"a\": 1}", "arr.json" = "[1, 2]" }
+expected = []

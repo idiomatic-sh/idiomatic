@@ -1,0 +1,15 @@
+match e: "element" {
+    not exists ancestor lbl: "element" where lbl.qualified_name = "html:label",
+    not exists attribute: hid: attribute where hid.static_name = "hidden",
+    not exists attribute: ah: attribute where ah.static_name = "aria-hidden" and ah.string_decoded = "true",
+    not exists ancestor ah_anc: "element" {
+        attribute: aha: attribute where aha.static_name = "aria-hidden" and aha.string_decoded = "true"
+    },
+    not exists ancestor hid_anc: "element" {
+        attribute: ha: attribute where ha.static_name = "hidden"
+    },
+    not exists attribute: t: attribute where t.static_name = "type" and t.string_decoded matches "(?i)^(?:hidden|submit|reset|button|image)$",
+    not exists attribute: al: attribute where al.static_name in ["aria-label", "aria-labelledby"] and al.string_decoded matches "\S",
+    not exists attribute: id_attr: attribute where id_attr.static_name = "id" and id_attr.binding_reads > 0
+} where e.qualified_name in ["html:input", "html:select", "html:textarea"];
+emit e suppress comments("input-missing-label") from "html/html-validate/html-validate-directives";

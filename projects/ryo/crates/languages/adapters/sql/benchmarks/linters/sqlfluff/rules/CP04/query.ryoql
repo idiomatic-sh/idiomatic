@@ -1,0 +1,16 @@
+match lit: token keyword {
+    not exists parent "create-table-stmt" | "alter-table-stmt" | "column-ref" | "table-ref" | "table-alias" | "column-alias"
+} where lit.text matches "(?i)^(true|false|null)$"
+  and (
+      (first_in_file(count_matches(lit.text, "^[^a-z]*$")) = 1 and count_matches(lit.text, "^[^a-z]*$") = 0)
+      or (first_in_file(count_matches(lit.text, "^[^A-Z]*$")) = 1 and count_matches(lit.text, "^[^A-Z]*$") = 0)
+      or (first_in_file(count_matches(lit.text, "^[^a-z]*$")) = 0
+          and first_in_file(count_matches(lit.text, "^[^A-Z]*$")) = 0
+          and first_in_file(count_matches(lit.text, "^[A-Z][a-z]+$")) = 1
+          and count_matches(lit.text, "^[A-Z][a-z]+$") = 0)
+      or (first_in_file(count_matches(lit.text, "^[^a-z]*$")) = 0
+          and first_in_file(count_matches(lit.text, "^[^A-Z]*$")) = 0
+          and first_in_file(count_matches(lit.text, "^[A-Z][a-z]+$")) = 0
+          and count_matches(lit.text, "^[^a-z]*$") = 0)
+  );
+emit lit suppress comments("CP04") from "sql/sqlfluff/sqlfluff-directives";

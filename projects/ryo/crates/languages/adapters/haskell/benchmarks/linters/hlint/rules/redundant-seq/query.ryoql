@@ -1,0 +1,8 @@
+match a: apply {
+    function: apply {
+        function: f: variable where f.qualified_name = "Prelude.seq",
+        argument: x: _
+    },
+    argument: y: _
+} where x.expression_key = y.expression_key;
+emit a suppress comments("Redundant seq") from "haskell/hlint/hlint-directives";

@@ -1,0 +1,46 @@
+const BASIC_TYPES = [
+    "bool", "byte", "complex64", "complex128", "float32", "float64",
+    "int", "int8", "int16", "int32", "int64", "rune", "string",
+    "uint", "uint8", "uint16", "uint32", "uint64", "uintptr"
+];
+pattern basic-lit = "interpreted-string-literal" | "raw-string-literal" | "int-literal" | "float-literal" | "rune-literal" | "imaginary-literal" | "true" | "false";
+pattern basic-decl = "var-spec" { type: t: "type-identifier" where t.static_name in @BASIC_TYPES }
+    | "var-spec" { value: "expression-list" { has @basic-lit } }
+    | "const-spec" { type: t: "type-identifier" where t.static_name in @BASIC_TYPES }
+    | "const-spec" { value: "expression-list" { has @basic-lit } }
+    | "short-var-declaration" { right: "expression-list" { has @basic-lit } }
+    | "parameter-declaration" { type: t: "type-identifier" where t.static_name in @BASIC_TYPES };
+
+match c: "call-expression" {
+    function: fn: "selector-expression",
+    arguments: "argument-list" {
+        count(has _) = 3,
+        first has a0: _,
+        last has a2: _,
+        has key: @basic-lit
+    }
+} where fn.qualified_name = "context.WithValue" and key.start > a0.start and key.start < a2.start;
+emit c suppress comments("context-keys-type") from "go/revive/revive-directives";
+
+match c: "call-expression" {
+    function: fn: "selector-expression",
+    arguments: "argument-list" {
+        count(has _) = 3,
+        first has a0: _,
+        last has a2: _,
+        has key: "type-conversion-expression" { type: t: "type-identifier" }
+    }
+} where fn.qualified_name = "context.WithValue" and t.static_name in @BASIC_TYPES
+    and key.start > a0.start and key.start < a2.start;
+emit c suppress comments("context-keys-type") from "go/revive/revive-directives";
+
+match c: "call-expression" {
+    function: fn: "selector-expression",
+    arguments: "argument-list" {
+        count(has _) = 3,
+        first has a0: _,
+        last has a2: _,
+        has key: "identifier" { declaration @basic-decl }
+    }
+} where fn.qualified_name = "context.WithValue" and key.start > a0.start and key.start < a2.start;
+emit c suppress comments("context-keys-type") from "go/revive/revive-directives";

@@ -1,0 +1,17 @@
+[[cases]]
+name = "redirect-steals-stdout"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=$(printf hi > /tmp/out)\necho \"$x\"\n" }
+expected = [{ rule = "SC2328", file = "case.sh", start = 26, end = 36 }]
+
+[[cases]]
+name = "stderr-redirect-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=$(printf hi 2> /tmp/err)\necho \"$x\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2328\nx=$(printf hi > /tmp/out)\necho \"$x\"\n" }
+expected = []

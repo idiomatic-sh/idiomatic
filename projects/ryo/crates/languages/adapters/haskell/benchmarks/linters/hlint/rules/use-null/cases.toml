@@ -1,0 +1,53 @@
+[[cases]]
+name = "len-eq-0"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = length x == 0\n" }
+expected = [{ rule = "use-null", file = "Case.hs", start = 24, end = 37 }]
+
+[[cases]]
+name = "0-eq-len"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = 0 == length x\n" }
+expected = [{ rule = "use-null", file = "Case.hs", start = 24, end = 37 }]
+
+[[cases]]
+name = "len-neq-0"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = length x /= 0\n" }
+expected = [{ rule = "use-null", file = "Case.hs", start = 24, end = 37 }]
+
+[[cases]]
+name = "len-gt-0"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = length x > 0\n" }
+expected = [{ rule = "use-null", file = "Case.hs", start = 24, end = 36 }]
+
+[[cases]]
+name = "0-lt-len"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = 0 < length x\n" }
+expected = [{ rule = "use-null", file = "Case.hs", start = 24, end = 36 }]
+
+[[cases]]
+name = "eq-empty-list"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = x == []\n" }
+expected = [{ rule = "use-null", file = "Case.hs", start = 24, end = 31 }]
+
+[[cases]]
+name = "empty-list-eq"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = [] == x\n" }
+expected = [{ rule = "use-null", file = "Case.hs", start = 24, end = 31 }]
+
+[[cases]]
+name = "len-eq-1-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = length x == 1\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use null\" #-}\nmodule Case where\nf x = length x == 0\n" }
+expected = []

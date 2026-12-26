@@ -1,0 +1,29 @@
+import const ARIA_CHECKED_ATTRS from "html/html-validate/aria-checked-attrs";
+import const ARIA_CONCRETE_ROLES from "html/html-validate/aria-concrete-roles";
+import const ARIA_ROLE_ALLOWED_ATTRS from "html/html-validate/aria-role-allowed-attrs";
+import const HTML_STATIC_ROLE_ELEMENTS from "html/html-validate/html-static-role-elements";
+import const HTML_ELEMENT_ALLOWED_ARIA_ATTRS from "html/html-validate/html-element-allowed-aria-attrs";
+
+match e: "element" {
+    attribute: r: attribute where r.static_name = "role",
+    attribute: a: attribute where a.static_name in @ARIA_CHECKED_ATTRS
+} where e.qualified_name starts_with "html:"
+    and lower(r.string_decoded) in @ARIA_CONCRETE_ROLES
+    and (lower(r.string_decoded), a.static_name) not in @ARIA_ROLE_ALLOWED_ATTRS;
+emit a suppress comments("aria-allowed-attr") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    not exists attribute: r: attribute where r.static_name = "role",
+    attribute: a: attribute where a.static_name in @ARIA_CHECKED_ATTRS
+} where e.qualified_name starts_with "html:"
+    and e.static_name in @HTML_STATIC_ROLE_ELEMENTS
+    and (e.static_name, a.static_name) not in @HTML_ELEMENT_ALLOWED_ARIA_ATTRS;
+emit a suppress comments("aria-allowed-attr") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    not exists attribute: r: attribute where r.static_name = "role",
+    attribute: h: attribute where h.static_name = "href",
+    attribute: a: attribute where a.static_name in @ARIA_CHECKED_ATTRS
+} where e.qualified_name in ["html:a", "html:area"]
+    and ("link", a.static_name) not in @ARIA_ROLE_ALLOWED_ATTRS;
+emit a suppress comments("aria-allowed-attr") from "html/html-validate/html-validate-directives";

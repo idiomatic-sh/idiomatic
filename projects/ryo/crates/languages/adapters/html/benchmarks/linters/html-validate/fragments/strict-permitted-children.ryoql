@@ -1,0 +1,18 @@
+const STRICT_PERMITTED_CHILDREN = [
+    ("colgroup", "col"), ("colgroup", "template"), ("dl", "dd"), ("dl", "div"), ("dl", "dt"),
+    ("dl", "script"), ("dl", "template"), ("head", "base"), ("head", "link"), ("head", "meta"),
+    ("head", "noscript"), ("head", "script"), ("head", "style"), ("head", "template"),
+    ("head", "title"), ("hgroup", "h1"), ("hgroup", "h2"), ("hgroup", "h3"), ("hgroup", "h4"),
+    ("hgroup", "h5"), ("hgroup", "h6"), ("hgroup", "hgroup"), ("hgroup", "p"), ("html", "body"),
+    ("html", "head"), ("menu", "li"), ("menu", "script"), ("menu", "template"), ("ol", "li"),
+    ("ol", "script"), ("ol", "template"), ("optgroup", "option"), ("optgroup", "script"),
+    ("optgroup", "template"), ("picture", "img"), ("picture", "script"), ("picture", "source"),
+    ("picture", "template"), ("select", "button"), ("select", "hr"), ("select", "optgroup"),
+    ("select", "option"), ("select", "script"), ("select", "template"), ("table", "caption"),
+    ("table", "colgroup"), ("table", "script"), ("table", "tbody"), ("table", "template"),
+    ("table", "tfoot"), ("table", "thead"), ("table", "tr"), ("tbody", "script"),
+    ("tbody", "template"), ("tbody", "tr"), ("tfoot", "script"), ("tfoot", "template"),
+    ("tfoot", "tr"), ("thead", "script"), ("thead", "template"), ("thead", "tr"), ("tr", "script"),
+    ("tr", "td"), ("tr", "template"), ("tr", "th"), ("ul", "li"), ("ul", "script"),
+    ("ul", "template")
+];

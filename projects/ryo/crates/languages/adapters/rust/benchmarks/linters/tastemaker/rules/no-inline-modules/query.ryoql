@@ -1,0 +1,22 @@
+match m: module {
+    has "item-list" {
+        not exists has trait,
+        not exists has "macro-call"
+    }
+} where m.file glob ["src/**", "**/src/**"];
+emit m;
+
+match m: module {
+    has "item-list" {
+        has node except trait | use | "macro-call" | attr
+    }
+} where m.file glob ["src/**", "**/src/**"];
+emit m;
+
+match m: module {
+    has "item-list" {
+        has trait,
+        has use | "macro-call"
+    }
+} where m.file glob ["src/**", "**/src/**"];
+emit m;

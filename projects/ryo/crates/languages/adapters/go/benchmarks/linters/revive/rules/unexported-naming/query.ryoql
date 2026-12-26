@@ -1,0 +1,19 @@
+match "var-spec" | "const-spec" | "type-spec" | "type-alias" {
+    name: id: "identifier" | "type-identifier",
+    ancestor "function-declaration" | "method-declaration" | "func-literal"
+} where id.static_name matches "^[A-Z]";
+emit id suppress comments("unexported-naming") from "go/revive/revive-directives";
+
+match "short-var-declaration" {
+    left: "expression-list" { has id: "identifier" },
+    ancestor "function-declaration" | "method-declaration" | "func-literal"
+} where id.binding_access = "declaration" and id.static_name matches "^[A-Z]";
+emit id suppress comments("unexported-naming") from "go/revive/revive-directives";
+
+match "parameter-declaration" | "variadic-parameter-declaration" {
+    name: id: "identifier",
+    parent "parameter-list" {
+        parent "function-declaration" | "method-declaration" | "func-literal"
+    }
+} where id.static_name matches "^[A-Z]";
+emit id suppress comments("unexported-naming") from "go/revive/revive-directives";

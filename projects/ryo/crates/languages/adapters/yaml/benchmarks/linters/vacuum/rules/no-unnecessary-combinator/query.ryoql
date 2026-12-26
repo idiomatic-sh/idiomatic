@@ -1,0 +1,49 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-sequence" {
+            count(has "block-sequence-item") = 1
+        }
+    }
+} where pair.static_name in ["anyOf", "oneOf"];
+emit k;
+
+match pair: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: "flow-node" {
+        has "flow-sequence" {
+            count(has "flow-node") = 1
+        }
+    }
+} where pair.static_name in ["anyOf", "oneOf"];
+emit k;
+
+match pair: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" {
+        has "block-sequence" {
+            count(has "block-sequence-item") = 1,
+            not exists has "block-sequence-item" {
+                has "block-node" | "flow-node" {
+                    has "block-mapping" | "flow-mapping" {
+                        has r: "block-mapping-pair" | "flow-pair" where r.static_name = "$ref"
+                    }
+                }
+            }
+        }
+    }
+} where pair.static_name = "allOf";
+emit k;
+
+match pair: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" {
+        has "block-sequence" {
+            count(has "block-sequence-item") = 1
+        }
+    },
+    parent "block-mapping" | "flow-mapping" {
+        count(has "block-mapping-pair" | "flow-pair") = 1
+    }
+} where pair.static_name = "allOf";
+emit k;

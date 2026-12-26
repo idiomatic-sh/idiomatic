@@ -1,0 +1,27 @@
+match s: select {
+    from: "from-clause" {
+        count(has "table-with-joins") = 1,
+        has "table-with-joins" {
+            not exists has join
+        }
+    },
+    contains outside(select) c: "column-ref" where c.qualified_name = "",
+    contains outside(select) prev_ref: "column-ref"
+        where prev_ref.qualified_name != ""
+          and prev_ref.start < c.start
+};
+emit c suppress comments("RF03") from "sql/sqlfluff/sqlfluff-directives";
+
+match s: select {
+    from: "from-clause" {
+        count(has "table-with-joins") = 1,
+        has "table-with-joins" {
+            not exists has join
+        }
+    },
+    contains outside(select) c: "column-ref" where c.qualified_name != "",
+    contains outside(select) prev_ref: "column-ref"
+        where prev_ref.qualified_name = ""
+          and prev_ref.start < c.start
+};
+emit c suppress comments("RF03") from "sql/sqlfluff/sqlfluff-directives";

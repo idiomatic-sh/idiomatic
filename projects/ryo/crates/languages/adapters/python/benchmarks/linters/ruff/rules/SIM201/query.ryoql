@@ -1,8 +1,41 @@
-import observation_matches from "python/ruff/suppress-matches";
-import negated_comparisons from "python/ruff/negated-comparisons";
-let candidate_locations = negated_comparisons(operator="==");
-let violations_matches = observation_matches(candidates=candidate_locations, code="SIM201");
-let violations = antijoin(left=candidate_locations, right=violations_matches, left-on=[id, span], right-on=[id, span]);
-let ruf100_used = select directive,file,concat("","SIM201") as code from violations_matches where scope<2;
-observe ruf100_used as noqa_matches;
-emit violations subject file key(id);
+match u: "unary-op" {
+    operand: c: compare { count(comparators: _) = 1 } where c.op = "eqequal"
+} where u.op = "name-token";
+emit u suppress comments("SIM201") from "python/ruff/noqa-directives";
+
+match if {
+    count(body: _) = 1,
+    body: raise,
+    test: u: "unary-op" { operand: c: compare { count(comparators: _) = 1 } where c.op = "eqequal" } where u.op = "name-token"
+};
+exclude u;
+
+match if {
+    count(body: _) = 1,
+    body: raise,
+    test: _ { contains u: "unary-op" { operand: c: compare { count(comparators: _) = 1 } where c.op = "eqequal" } where u.op = "name-token" }
+};
+exclude u;
+
+match u: "unary-op" {
+    operand: c: compare { count(comparators: _) = 1 } where c.op = "eqequal",
+    parent element "elif-else-clause" { parent if { count(body: _) = 1, body: raise } }
+} where u.op = "name-token";
+exclude u;
+
+match u: "unary-op" {
+    operand: c: compare { count(comparators: _) = 1 } where c.op = "eqequal",
+    ancestor outside(expr | return | assign | "aug-assign" | "ann-assign" | if | for | "async-for" | while | with | "async-with" | try | raise | assert | delete | match | "function-def" | "async-function-def" | "class-def") element "elif-else-clause" {
+        parent if { count(body: _) = 1, body: raise }
+    }
+} where u.op = "name-token";
+exclude u;
+
+match fn: "function-def" | "async-function-def" {
+    body: except "function-def" | "async-function-def" | "class-def" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") u: "unary-op" {
+            operand: c: compare { count(comparators: _) = 1 } where c.op = "eqequal"
+        } where u.op = "name-token"
+    }
+} where fn.static_name in ["__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__"];
+exclude u;

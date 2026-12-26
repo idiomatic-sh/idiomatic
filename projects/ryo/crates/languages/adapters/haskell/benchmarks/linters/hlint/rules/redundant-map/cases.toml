@@ -1,0 +1,17 @@
+[[cases]]
+name = "positive"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x = map id x\n" }
+expected = [{ rule = "redundant-map", file = "Case.hs", start = 24, end = 30 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = map f x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Redundant map\" #-}\nmodule Case where\nh x = map id x\n" }
+expected = []

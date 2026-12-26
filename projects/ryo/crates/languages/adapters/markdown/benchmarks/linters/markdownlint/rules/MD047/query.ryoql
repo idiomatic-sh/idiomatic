@@ -1,0 +1,5 @@
+match f: file
+    where f.text != ""
+    and f.text excludes "\n$"
+    and f.capture = "([^\n]+)$";
+emit f suppress comments("MD047", "single-trailing-newline") from "markdown/markdownlint/directives";

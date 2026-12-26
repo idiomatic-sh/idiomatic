@@ -1,0 +1,2 @@
+match f: file where f.file matches "(?:^|/)test/.*_test\.ex$";
+emit f suppress comments("Credo.Check.Warning.WrongTestFileExtension") from "elixir/credo/credo-directives";

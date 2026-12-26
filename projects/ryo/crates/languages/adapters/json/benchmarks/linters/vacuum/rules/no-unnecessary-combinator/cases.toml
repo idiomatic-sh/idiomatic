@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_single_item_oneof"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Pet\":{\"description\":\"P\",\"oneOf\":[{\"type\":\"string\"}]}}}}" }
+expected = [
+    { rule = "no-unnecessary-combinator", file = "api.json", start = 135, end = 142 },
+]
+
+[[cases]]
+name = "accepts_oas30_allof_single_ref_with_description"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Base\":{\"type\":\"string\",\"description\":\"B\"},\"Pet\":{\"description\":\"P\",\"allOf\":[{\"$ref\":\"#/components/schemas/Base\"}]}}}}" }
+expected = []
+
+[[cases]]
+name = "accepts_multi_item_oneof"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Pet\":{\"description\":\"P\",\"oneOf\":[{\"type\":\"string\"},{\"type\":\"integer\"}]}}}}" }
+expected = []

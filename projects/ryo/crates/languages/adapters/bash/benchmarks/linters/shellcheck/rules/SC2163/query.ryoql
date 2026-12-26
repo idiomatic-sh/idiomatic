@@ -1,0 +1,12 @@
+match d: "declaration-command" {
+    has e: "simple-expansion"
+} where d.static_name in ["export", "readonly"];
+emit d suppress comments("SC2163") from "bash/shellcheck/shellcheck-directives";
+
+match d: "declaration-command" {
+    has s: string {
+        first has "simple-expansion",
+        last has "simple-expansion"
+    }
+} where d.static_name in ["export", "readonly"];
+emit d suppress comments("SC2163") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,19 @@
+[[cases]]
+name = "trailing_spaces_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html>\n<html lang=\"en\">\n<head><title>T</title></head>\n<body><p>Hi</p>   \n</body>\n</html>"
+
+[[cases.expected]]
+rule = "no-trailing-whitespace"
+file = "index.html"
+start = 63
+end = 81
+
+[[cases]]
+name = "clean_lines_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html>\n<html lang=\"en\">\n<head><title>T</title></head>\n<body><p>Hi</p>\n</body>\n</html>"
+

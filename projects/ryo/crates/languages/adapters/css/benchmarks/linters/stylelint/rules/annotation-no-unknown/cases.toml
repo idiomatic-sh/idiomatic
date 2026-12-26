@@ -1,0 +1,19 @@
+[[cases]]
+name = "misspelled-important"
+files = { "a.css" = "a { color: red !improtant; }\n" }
+expected = [{ file = "a.css", start = 16, end = 25 }]
+
+[[cases]]
+name = "unknown-default-annotation"
+files = { "a.css" = "a { color: red !default; }\n" }
+expected = [{ file = "a.css", start = 16, end = 23 }]
+
+[[cases]]
+name = "valid-important-ok"
+files = { "a.css" = "a { color: red !important; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a { color: red !default; } /* stylelint-disable-line annotation-no-unknown */\n" }
+expected = []

@@ -1,0 +1,16 @@
+match l: lambda {
+    ancestor haskell {
+        has pr: pragma {
+            has pt: token "pragma-lex" where pt.matches = "\bTupleSections\b"
+        } where pr.static_name = "LANGUAGE"
+    },
+    patterns: patterns {
+        count(has _) = 1,
+        has p: variable where p.binding_reads = 1
+    },
+    expression: tuple {
+        count(element: _) = 2,
+        element: a: variable
+    }
+} where a.binding_id = p.binding_id;
+emit l suppress comments("Use tuple-section") from "haskell/hlint/hlint-directives";

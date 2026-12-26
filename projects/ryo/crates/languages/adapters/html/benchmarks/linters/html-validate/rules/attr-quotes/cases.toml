@@ -1,0 +1,38 @@
+[[cases]]
+name = "unquoted_attr_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div id=main>Hi</div></body></html>"
+
+[[cases.expected]]
+rule = "attr-quotes"
+file = "index.html"
+start = 71
+end = 78
+
+[[cases]]
+name = "single_quoted_without_double_quote_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div id='main'>Hi</div></body></html>"
+
+[[cases.expected]]
+rule = "attr-quotes"
+file = "index.html"
+start = 71
+end = 80
+
+[[cases]]
+name = "single_quoted_containing_double_quote_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div title='say \"hi\"'>Hi</div></body></html>"
+
+[[cases]]
+name = "double_quoted_and_boolean_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><input type=\"text\" disabled></body></html>"
+

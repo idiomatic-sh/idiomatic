@@ -844,24 +844,27 @@ expected=[]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even if c=False), so outer `v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-cdel+read-none-assign"
 comparison="full"
 files={"case.py"="def f():\n    v = 1\n    def g():\n        if c:\n            del v\n        print(v)\n    g()\n"}
-expected=[]
+expected=[{file="case.py",start=13,end=14}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even if c=False), so outer `v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-cdel+read-import-assign"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    v = 1\n    def g():\n        if c:\n            del v\n        print(v)\n    g()\n"}
-expected=[]
+expected=[{file="case.py",start=22,end=23}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even if c=False), so outer `v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-cdel+read-assign-assign"
 comparison="full"
 files={"case.py"="v = 0\ndef f():\n    v = 1\n    def g():\n        if c:\n            del v\n        print(v)\n    g()\n"}
-expected=[]
+expected=[{file="case.py",start=19,end=20}]
 
 
 [[cases]]
@@ -1642,24 +1645,27 @@ expected=[]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even if c=False), so outer `v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-class_in_func-none-cdel+read-none-assign"
 comparison="full"
 files={"case.py"="def f():\n    v = 1\n    class C:\n        if c:\n            del v\n        print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=13,end=14}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even if c=False), so outer `v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-class_in_func-none-cdel+read-import-assign"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    v = 1\n    class C:\n        if c:\n            del v\n        print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=22,end=23}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even if c=False), so outer `v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-class_in_func-none-cdel+read-assign-assign"
 comparison="full"
 files={"case.py"="v = 0\ndef f():\n    v = 1\n    class C:\n        if c:\n            del v\n        print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=19,end=20}]
 
 
 [[cases]]

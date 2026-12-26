@@ -1,0 +1,5 @@
+match p: pair {
+    value: v: integer | float | boolean | datetime | array | inline-table
+} where p.file matches "(?:^|/)pyproject\.toml$"
+  and p.qualified_name = "project.requires-python";
+emit v;

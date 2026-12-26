@@ -1,0 +1,29 @@
+[[cases]]
+name = "eq-null"
+files = { "a.sql" = "SELECT a FROM t WHERE a = NULL;\n" }
+expected = [{ file = "a.sql", start = 22, end = 30 }]
+
+[[cases]]
+name = "neq-null"
+files = { "a.sql" = "SELECT a FROM t WHERE a != NULL;\n" }
+expected = [{ file = "a.sql", start = 22, end = 31 }]
+
+[[cases]]
+name = "angle-neq-null"
+files = { "a.sql" = "SELECT a FROM t WHERE a <> NULL;\n" }
+expected = [{ file = "a.sql", start = 22, end = 31 }]
+
+[[cases]]
+name = "is-null-ok"
+files = { "a.sql" = "SELECT a FROM t WHERE a IS NULL;\n" }
+expected = []
+
+[[cases]]
+name = "is-not-null-ok"
+files = { "a.sql" = "SELECT a FROM t WHERE a IS NOT NULL;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a FROM t WHERE a = NULL; -- noqa: CV05\n" }
+expected = []

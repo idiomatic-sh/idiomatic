@@ -1,0 +1,4 @@
+match s: token string
+where s.excludes = " "
+    and s.matches = "(?:^r?#*\x22\{[^}]*PREFIX\}\{(?:|number|index|n|i)\}\x22#*$|\{(?:position|ordinal)\}|-\{(?:number|index|n|i)\}\x22#*$)";
+emit s;

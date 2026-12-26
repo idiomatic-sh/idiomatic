@@ -1,0 +1,2 @@
+match c: command where c.static_name = "let";
+emit c suppress comments("SC2219") from "bash/shellcheck/shellcheck-directives";

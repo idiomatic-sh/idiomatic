@@ -1,0 +1,22 @@
+[[cases]]
+name = "flags_nonstandard_terms_and_case_insensitive_phrases"
+files = { "doc.md" = "Check wifi, e-mail, and Email.\nTouch the screen to sign-on with OAuth 2 or Oauth2.0.\n" }
+expected = [
+    { rule = "Google.WordListCase", file = "doc.md", line = 1 },
+    { rule = "Google.WordListCase", file = "doc.md", line = 1 },
+    { rule = "Google.WordListCase", file = "doc.md", line = 1 },
+    { rule = "Google.WordListCase", file = "doc.md", line = 2 },
+    { rule = "Google.WordListCase", file = "doc.md", line = 2 },
+    { rule = "Google.WordListCase", file = "doc.md", line = 2 },
+    { rule = "Google.WordListCase", file = "doc.md", line = 2 },
+]
+
+[[cases]]
+name = "accepts_preferred_terms_and_exempt_phrases"
+files = { "doc.md" = "Send an email over Wi-Fi and say OK or okay.\nUse OAuth 2.0 with single sign-on and touch & hold or touch and hold.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Run `touch file.apk` and:\n\n```\nconst regex = /wifi/;\n```\n" }
+expected = []

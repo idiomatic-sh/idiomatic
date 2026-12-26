@@ -1,0 +1,6 @@
+const ARIA_LABEL_ALLOWED_ELEMENTS = [
+    "area", "article", "aside", "button", "details", "dialog", "embed", "fieldset", "figure",
+    "footer", "form", "header", "iframe", "img", "input", "keygen", "label", "main", "meter",
+    "nav", "ol", "output", "progress", "search", "section", "select", "summary", "table", "td",
+    "textarea", "th", "ul"
+];

@@ -1,0 +1,11 @@
+match a: apply {
+    function: h: variable where h.qualified_name = "Prelude.head",
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: sb: variable where sb.static_name = "sortBy"
+            }
+        }
+    }
+};
+emit a suppress comments("Use minimumBy") from "haskell/hlint/hlint-directives";

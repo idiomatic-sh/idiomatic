@@ -1,0 +1,19 @@
+[[cases]]
+name = "flags_first_person_pronouns"
+files = { "doc.md" = "I think my config works for me when I, too, run it.\n" }
+expected = [
+    { rule = "Google.FirstPerson", file = "doc.md", line = 1 },
+    { rule = "Google.FirstPerson", file = "doc.md", line = 1 },
+    { rule = "Google.FirstPerson", file = "doc.md", line = 1 },
+    { rule = "Google.FirstPerson", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_second_person_prose"
+files = { "doc.md" = "Configure your cluster and verify the output.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_spans_and_blocks"
+files = { "doc.md" = "Use `my_var` and `I` in:\n\n```\nI am in code\n```\n" }
+expected = []

@@ -1,0 +1,14 @@
+match b: "binary-expression" {
+    left: l: string {
+        first has sc1: "string-content" {
+            has t1: token "string-content-lex" where t1.text = "x"
+        },
+        has "simple-expansion" | expansion
+    },
+    right: r: string {
+        first has sc2: "string-content" {
+            has t2: token "string-content-lex" where t2.matches = "^x"
+        }
+    }
+} where b.static_name in ["=", "==", "!="];
+emit l suppress comments("SC2268") from "bash/shellcheck/shellcheck-directives";

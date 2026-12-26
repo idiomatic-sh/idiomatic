@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_table_without_surrounding_blank_lines"
+files = { "doc.md" = "Intro\n| A | B |\n| - | - |\n| 1 | 2 |\n# Outro\n" }
+expected = [
+    { rule = "MD058", file = "doc.md", line = 2 },
+    { rule = "MD058", file = "doc.md", line = 4 },
+]
+
+[[cases]]
+name = "accepts_table_with_blank_lines"
+files = { "doc.md" = "Intro\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n# Outro\n" }
+expected = []

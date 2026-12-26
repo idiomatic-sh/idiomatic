@@ -1,0 +1,17 @@
+[[cases]]
+name = "eval-dollar-at"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\neval \"$@\"\n" }
+expected = [{ rule = "SC2294", file = "case.sh", start = 12, end = 21 }]
+
+[[cases]]
+name = "direct-exec-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n\"$@\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2294\neval \"$@\"\n" }
+expected = []

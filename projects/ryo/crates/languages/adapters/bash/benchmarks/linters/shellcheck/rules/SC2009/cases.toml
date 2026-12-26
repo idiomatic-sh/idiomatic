@@ -1,0 +1,17 @@
+[[cases]]
+name = "ps-pipe-grep"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nps aux | grep nginx\n" }
+expected = [{ rule = "SC2009", file = "case.sh", start = 12, end = 31 }]
+
+[[cases]]
+name = "pgrep-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\npgrep nginx\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2009\nps aux | grep nginx\n" }
+expected = []

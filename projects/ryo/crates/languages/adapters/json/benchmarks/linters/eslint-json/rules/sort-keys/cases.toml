@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_adjacent_out_of_order_key"
+files = { "a.json" = "{\"b\": 1, \"c\": 2, \"a\": 3, \"b\": 4}" }
+expected = [
+    { rule = "sort-keys", file = "a.json", start = 17, end = 20 },
+]
+
+[[cases]]
+name = "flags_case_sensitive_uppercase_after_lowercase"
+files = { "a.json" = "{\"a\": 1, \"B\": 2}" }
+expected = [
+    { rule = "sort-keys", file = "a.json", start = 9, end = 12 },
+]
+
+[[cases]]
+name = "accepts_sorted_equal_single_and_nested_objects"
+files = { "a.json" = "{\"a\": {\"x\": 1, \"y\": 2}, \"a\": 2, \"b\": {\"z\": 3}}" }
+expected = []

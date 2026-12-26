@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_string_author_entry"
+files = { "pyproject.toml" = "[project]\nname = \"crab\"\nversion = \"1.0.0\"\nauthors = [\"Ferris <ferris@example.org>\"]\n" }
+expected = [
+    { rule = "pyproject-project-authors-table", file = "pyproject.toml", start = 53, end = 82 },
+]
+
+[[cases]]
+name = "accepts_inline_table_author_entry"
+files = { "pyproject.toml" = "[project]\nname = \"crab\"\nversion = \"1.0.0\"\nauthors = [{ name = \"Ferris\", email = \"ferris@example.org\" }]\n" }
+expected = []

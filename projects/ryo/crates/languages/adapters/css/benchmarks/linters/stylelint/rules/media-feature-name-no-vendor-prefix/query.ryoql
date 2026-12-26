@@ -1,0 +1,10 @@
+match id: token "ident-token" {
+    parent sb: "simple-block" {
+        ancestor "prelude" {
+            parent r: "at-rule"
+        }
+    }
+} where sb.op = "("
+    and r.static_name matches "(?i)^media$"
+    and id.static_name matches "(?i)^-(?:webkit|moz|ms|o)-";
+emit id suppress comments("media-feature-name-no-vendor-prefix") from "css/stylelint/stylelint-directives";

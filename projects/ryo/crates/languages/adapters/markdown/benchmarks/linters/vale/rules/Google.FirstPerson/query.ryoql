@@ -1,0 +1,7 @@
+match t: token "text-span"
+    where t.capture = "(?:^|\s)((?i)I)[\s,]";
+emit t suppress comments("Google.FirstPerson") from "markdown/vale/directives";
+
+match t: token "text-span"
+    where t.capture = "((?i)\b(?:I'm|me|my|mine)\b)";
+emit t suppress comments("Google.FirstPerson") from "markdown/vale/directives";

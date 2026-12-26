@@ -1,0 +1,34 @@
+[[cases]]
+name = "variant-only-error-runner"
+files = { "src/cases.rs" = "fn same(a: &Error, b: &Error) -> bool { std::mem::discriminant(a) == std::mem::discriminant(b) }\n" }
+expected = [{ file = "src/cases.rs", start = 50, end = 62 }, { file = "src/cases.rs", start = 79, end = 91 }]
+
+[[cases]]
+name = "exact-error-runner"
+files = { "src/cases.rs" = "fn same(a: &Error, b: &Error) -> bool { a == b }\n" }
+expected = []
+
+[[cases]]
+name = "todo-subject"
+files = { "src/lib_test.rs" = "#[test]\nfn runs() {\n    todo!()\n}\n" }
+expected = [{ file = "src/lib_test.rs", start = 24, end = 31 }]
+
+[[cases]]
+name = "empty-cases"
+files = { "src/lib_test.rs" = "const CASES: &[u8] = &[];\n" }
+expected = [{ file = "src/lib_test.rs", start = 0, end = 25 }]
+
+[[cases]]
+name = "default-read"
+files = { "src/lib_test.rs" = "#[test]\nfn reads() {\n    let text = std::fs::read_to_string(\"expected.txt\").unwrap_or_default();\n    assert!(text.is_empty());\n}\n" }
+expected = [{ file = "src/lib_test.rs", start = 36, end = 95 }]
+
+[[cases]]
+name = "real-test"
+files = { "src/lib_test.rs" = "const CASES: &[u8] = &[1, 2];\n#[test]\nfn reads() {\n    let text = std::fs::read_to_string(\"expected.txt\").expect(\"the fixture\");\n    assert!(CASES.len() > text.len());\n}\n" }
+expected = []
+
+[[cases]]
+name = "empty-row"
+files = { "src/lib_test.rs" = "const CASES: &[(&str, &[u8])] = &[(\"one\", &[]), (\"two\", &[1])];\n" }
+expected = []

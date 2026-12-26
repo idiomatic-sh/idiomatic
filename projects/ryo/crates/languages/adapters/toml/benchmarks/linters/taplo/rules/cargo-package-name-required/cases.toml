@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_package_missing_name"
+files = { "Cargo.toml" = "[package]\nversion = \"0.1.0\"\n" }
+expected = [
+    { rule = "cargo-package-name-required", file = "Cargo.toml", start = 1, end = 8 },
+]
+
+[[cases]]
+name = "accepts_package_with_name"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n" }
+expected = []
+
+[[cases]]
+name = "ignores_virtual_workspace"
+files = { "Cargo.toml" = "[workspace]\nmembers = [\"crates/*\"]\n" }
+expected = []

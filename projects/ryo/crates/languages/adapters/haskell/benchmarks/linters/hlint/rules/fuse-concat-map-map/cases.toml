@@ -1,0 +1,17 @@
+[[cases]]
+name = "concatMap-of-map"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo f g xs = concatMap f (map g xs)\n" }
+expected = [{ rule = "fuse-concat-map-map", file = "Case.hs", start = 31, end = 53 }]
+
+[[cases]]
+name = "fused-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo f g xs = concatMap (f . g) xs\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Fuse concatMap/map\" #-}\nmodule Case where\nfoo f g xs = concatMap f (map g xs)\n" }
+expected = []

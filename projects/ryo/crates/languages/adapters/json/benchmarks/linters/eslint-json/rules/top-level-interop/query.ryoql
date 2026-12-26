@@ -1,0 +1,4 @@
+match doc: "json-text" {
+    value: v: string | number | boolean | null
+};
+emit v suppress comments("top-level-interop") from "json/eslint-json/eslint-directives";

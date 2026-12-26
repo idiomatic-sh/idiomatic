@@ -20,11 +20,11 @@ emit n suppress comments("no-useless-escape") from "typescript/oxlint/eslint-dir
 match literal { has n: token string where n.matches = "^\x22" and n.capture = "\x5c[bfnrtv0-9ux\x5c\x22\r\n\x{2028}\x{2029}]|(\x5c[^bfnrtv0-9ux\x5c\x22\r\n\x{2028}\x{2029}])" };
 emit n suppress comments("no-useless-escape") from "typescript/oxlint/eslint-directives";
 
-match "template-element" { not exists ancestor "tagged-template-expression", has n: token template where n.capture = "\x5c[bfnrtv0ux\x5c\x60$\r\n\x{2028}\x{2029}]|(\x5c[^bfnrtv0ux\x5c\x60$\r\n\x{2028}\x{2029}])" };
+match "template-element" { not exists ancestor "tagged-template-expression" | "ts-template-literal-type", has n: token template where n.capture = "\x5c[bfnrtv0ux\x5c\x60$\r\n\x{2028}\x{2029}]|(\x5c[^bfnrtv0ux\x5c\x60$\r\n\x{2028}\x{2029}])" };
 emit n suppress comments("no-useless-escape") from "typescript/oxlint/eslint-directives";
 
-match "template-element" { not exists ancestor "tagged-template-expression", has n: token template where n.capture = "\$(\x5c\{)" };
+match "template-element" { not exists ancestor "tagged-template-expression" | "ts-template-literal-type", has n: token template where n.capture = "\$(\x5c\{)" };
 exclude n;
 
-match "template-element" { not exists ancestor "tagged-template-expression", has n: token template where n.capture = "(?:^|[^\x5c])(?:\x5c\x5c)*(\x5c\$)[^{\x60]" };
+match "template-element" { not exists ancestor "tagged-template-expression" | "ts-template-literal-type", has n: token template where n.capture = "(?:^|[^\x5c])(?:\x5c\x5c)*(\x5c\$)[^{\x60]" };
 emit n suppress comments("no-useless-escape") from "typescript/oxlint/eslint-directives";

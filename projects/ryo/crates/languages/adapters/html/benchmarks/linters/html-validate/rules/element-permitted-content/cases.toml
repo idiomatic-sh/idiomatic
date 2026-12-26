@@ -1,0 +1,36 @@
+[[cases]]
+name = "disallowed_children_and_descendants_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><span><div>bad</div></span><ul><div>bad</div></ul><button><div>bad</div></button><a href=\"#\"><button>bad</button></a></body></html>"
+
+[[cases.expected]]
+rule = "element-permitted-content"
+file = "index.html"
+start = 72
+end = 86
+
+[[cases.expected]]
+rule = "element-permitted-content"
+file = "index.html"
+start = 97
+end = 111
+
+[[cases.expected]]
+rule = "element-permitted-content"
+file = "index.html"
+start = 124
+end = 138
+
+[[cases.expected]]
+rule = "element-permitted-content"
+file = "index.html"
+start = 159
+end = 179
+
+[[cases]]
+name = "permitted_html5_content_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><span><strong>ok</strong></span><ul><li>ok</li></ul><a href=\"#\"><p>ok</p></a><select><option>ok</option></select></body></html>"

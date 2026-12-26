@@ -1,0 +1,7 @@
+match a: attribute where a.string_raw = 1;
+emit a suppress comments("attr-quotes") from "html/html-validate/html-validate-directives";
+
+match a: attribute where a.string_raw = 0
+    and a.text ends_with "'"
+    and a.string_decoded excludes "\x22";
+emit a suppress comments("attr-quotes") from "html/html-validate/html-validate-directives";

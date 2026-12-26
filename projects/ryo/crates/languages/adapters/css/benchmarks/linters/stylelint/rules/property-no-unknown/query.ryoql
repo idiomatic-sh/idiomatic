@@ -1,0 +1,10 @@
+import const KNOWN_CSS_PROPERTIES from "css/stylelint/known-css-properties";
+
+match d: "declaration" {
+    name: n: token "ident-token",
+    not exists parent "block" {
+        parent a: "at-rule" where a.static_name matches "(?i)^(?:counter-style|font-face|font-palette-values|font-feature-values|page|position-try|property|view-transition|color-profile|annotation|character-variant|historical-forms|ornaments|styleset|stylistic|swash|top-left-corner|top-left|top-center|top-right|top-right-corner|bottom-left-corner|bottom-left|bottom-center|bottom-right|bottom-right-corner|left-top|left-middle|left-bottom|right-top|right-middle|right-bottom)$"
+    }
+} where n.static_name not starts_with "-"
+    and lower(n.static_name) not in @KNOWN_CSS_PROPERTIES;
+emit n suppress comments("property-no-unknown") from "css/stylelint/stylelint-directives";

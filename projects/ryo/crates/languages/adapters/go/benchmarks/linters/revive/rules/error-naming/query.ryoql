@@ -1,0 +1,23 @@
+pattern err-call = "call-expression" {
+    function: fn: "selector-expression"
+};
+
+match spec: "var-spec" {
+    name: id: "identifier",
+    value: "expression-list" { has @err-call },
+    parent "var-declaration" { parent "source-file" }
+} where fn.qualified_name in [
+    "errors.New", "fmt.Errorf",
+    "github.com/pkg/errors.New", "github.com/pkg/errors.Errorf"
+] and id.text != "_" and id.text not starts_with "Err" and id.text not starts_with "err";
+emit spec suppress comments("error-naming") from "go/revive/revive-directives";
+
+match spec: "var-spec" {
+    name: id: "identifier",
+    value: "expression-list" { has @err-call },
+    parent "var-spec-list" { parent "var-declaration" { parent "source-file" } }
+} where fn.qualified_name in [
+    "errors.New", "fmt.Errorf",
+    "github.com/pkg/errors.New", "github.com/pkg/errors.Errorf"
+] and id.text != "_" and id.text not starts_with "Err" and id.text not starts_with "err";
+emit spec suppress comments("error-naming") from "go/revive/revive-directives";

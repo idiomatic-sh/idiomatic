@@ -1,0 +1,8 @@
+match f: "source-file" {
+    not exists has struct | enum | union,
+    not exists has module {
+        not exists has "item-list",
+        not exists has attr
+    }
+} where f.file glob ["**/types.rs", "types.rs"];
+emit f;

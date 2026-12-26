@@ -1,0 +1,21 @@
+match i: infix {
+    "left-operand": apply { function: f: variable where f.qualified_name = "Prelude.length" },
+    "right-operand": r: literal where r.numeric_value = 0
+} where i.op in ["==", "/=", ">"];
+emit i suppress comments("Use null") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": l: literal where l.numeric_value = 0,
+    "right-operand": apply { function: f: variable where f.qualified_name = "Prelude.length" }
+} where i.op in ["==", "/=", "<"];
+emit i suppress comments("Use null") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "right-operand": list { count(element: _) = 0 }
+} where i.op = "==";
+emit i suppress comments("Use null") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": list { count(element: _) = 0 }
+} where i.op = "==";
+emit i suppress comments("Use null") from "haskell/hlint/hlint-directives";

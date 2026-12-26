@@ -1,0 +1,37 @@
+[[cases]]
+name = "piping-into-do-block-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    x |> if do
+      :ok
+    end
+  end
+end
+""" }
+expected = [
+  { rule = "readability-block-pipe", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "normal-pipe-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x), do: x |> to_string()
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    # credo:disable-for-next-line Credo.Check.Readability.BlockPipe
+    x |> if do
+      :ok
+    end
+  end
+end
+""" }
+expected = []

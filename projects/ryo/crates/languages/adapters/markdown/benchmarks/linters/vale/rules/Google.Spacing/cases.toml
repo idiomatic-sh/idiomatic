@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_double_and_missing_sentence_spaces"
+files = { "doc.md" = "Done.  Next step.Final step.\n" }
+expected = [
+    { rule = "Google.Spacing", file = "doc.md", line = 1 },
+    { rule = "Google.Spacing", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_single_space_between_sentences"
+files = { "doc.md" = "Done. Next step. Final step.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Call `foo.Bar` and:\n\n```\nDone.  Next\n```\n" }
+expected = []

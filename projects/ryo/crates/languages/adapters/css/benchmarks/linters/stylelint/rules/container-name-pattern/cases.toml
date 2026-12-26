@@ -1,0 +1,19 @@
+[[cases]]
+name = "camel-case-container-name"
+files = { "a.css" = "@container myCard (min-width: 400px) { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 11, end = 17 }]
+
+[[cases]]
+name = "kebab-case-container-name-ok"
+files = { "a.css" = "@container my-card (min-width: 400px) { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "unnamed-container-ok"
+files = { "a.css" = "@container (min-width: 400px) { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line container-name-pattern */\n@container myCard (min-width: 400px) { a { color: red; } }\n" }
+expected = []

@@ -1,0 +1,6 @@
+match outer: list {
+    has inner: list {
+        has mid: command where mid.static_name != "echo" and mid.static_name != "printf" and mid.static_name != "true" and mid.static_name != "return" and mid.static_name != "exit" and mid.static_name != "cd"
+    } where inner.static_name = "&&"
+} where outer.static_name = "||";
+emit outer suppress comments("SC2015") from "bash/shellcheck/shellcheck-directives";

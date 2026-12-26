@@ -1,0 +1,19 @@
+[[cases]]
+name = "flags_long_breakable_and_all_space_lines_allowing_non_breakable_words"
+files = { "a.yaml" = "- word word word word word word word word word word word word word word word word word \n- https://example.com/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n# https://example.com/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n                                                                                     \n" }
+expected = [
+    { rule = "line-length", file = "a.yaml", start = 0, end = 87 },
+    { rule = "line-length", file = "a.yaml", start = 274, end = 359 },
+]
+
+[[cases]]
+name = "accepts_lines_up_to_80_chars"
+files = { "a.yaml" = "short: value\n" }
+expected = []
+
+[[cases]]
+name = "indented_disable_flat_suppresses_dedented_lines_until_enable"
+files = { "a.yaml" = "foo:\n  # yamllint disable rule:line-length\n  a: word word word word word word word word word word word word word word word word word\nbar: word word word word word word word word word word word word word word word word word\n# yamllint enable rule:line-length\nbaz: word word word word word word word word word word word word word word word word word\n" }
+expected = [
+    { rule = "line-length", file = "a.yaml", start = 258, end = 347 },
+]

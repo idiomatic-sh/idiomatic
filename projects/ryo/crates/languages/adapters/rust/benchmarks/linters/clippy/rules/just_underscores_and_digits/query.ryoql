@@ -1,36 +1,68 @@
 pattern digits = name { has n: token ident where n.matches = "^(?:r#)?_[0-9_]+$" };
-match "let-stmt" | "match-arm" {
-    pat: p: except "ident-pat" { not exists has token at, contains "ident-pat" { name: @digits } , not exists contains token pipe },
-    nearest owner: "fn" | const | static { has "param-list", has body: "block-expr" }, not exists ancestor trait
-};
+match "ident-pat" {
+    name: @digits,
+    not exists ancestor "or-pat",
+    ancestor p: except "ident-pat" {
+        not exists has token at,
+        parent "let-stmt" | "match-arm" {
+            pat: q: _,
+            nearest owner: "fn" | const | static { has "param-list", has body: "block-expr" },
+            not exists ancestor trait
+        }
+    }
+} where p.start = q.start;
 emit n suppress attributes("clippy::just_underscores_and_digits,clippy::style,clippy::all", body);
 
-match param {
-    pat: p: except "ident-pat" { not exists has token at, contains "ident-pat" { name: @digits } , not exists contains token pipe },
-    nearest owner: "fn" | "closure-expr" { has "block-expr", has token "fn-kw" }, not exists ancestor trait
-};
+match "ident-pat" {
+    name: @digits,
+    not exists ancestor "or-pat",
+    ancestor p: except "ident-pat" {
+        not exists has token at,
+        parent param {
+            pat: q: _,
+            nearest owner: "fn" | "closure-expr" { has "block-expr", has token "fn-kw" },
+            not exists ancestor trait
+        }
+    }
+} where p.start = q.start;
 emit n suppress attributes("clippy::just_underscores_and_digits,clippy::style,clippy::all", owner);
 
-match "let-stmt" | "match-arm" {
-    pat: "ident-pat" { name: @digits },
-    nearest owner: "fn" | const | static { has "param-list", has body: "block-expr" }, not exists ancestor trait
-};
+match me: "ident-pat" {
+    name: @digits,
+    parent "let-stmt" | "match-arm" {
+        pat: q: _,
+        nearest owner: "fn" | const | static { has "param-list", has body: "block-expr" },
+        not exists ancestor trait
+    }
+} where me.start = q.start;
 emit n suppress attributes("clippy::just_underscores_and_digits,clippy::style,clippy::all", body);
 
-match param {
-    pat: "ident-pat" { name: @digits },
-    nearest owner: "fn" | "closure-expr" { has "block-expr", has token "fn-kw" }, not exists ancestor trait
-};
+match me: "ident-pat" {
+    name: @digits,
+    parent param {
+        pat: q: _,
+        nearest owner: "fn" | "closure-expr" { has "block-expr", has token "fn-kw" },
+        not exists ancestor trait
+    }
+} where me.start = q.start;
 emit n suppress attributes("clippy::just_underscores_and_digits,clippy::style,clippy::all", owner);
 
-match "let-stmt" | "match-arm" {
-    pat: "or-pat" { first has _ { contains "ident-pat" { name: @digits } } },
-    nearest "fn" | const | static { has "param-list", has body: "block-expr" }, not exists ancestor trait
+match "or-pat" {
+    first has _ { contains "ident-pat" { name: @digits } },
+    parent "let-stmt" | "match-arm" {
+        nearest "fn" | const | static { has "param-list", has body: "block-expr" },
+        not exists ancestor trait
+    }
 };
 emit n suppress attributes("clippy::just_underscores_and_digits,clippy::style,clippy::all", body);
 
-match "let-stmt" | "match-arm" {
-    pat: "paren-pat" { has "or-pat" { first has _ { contains "ident-pat" { name: @digits } } } },
-    nearest "fn" | const | static { has "param-list", has body: "block-expr" }, not exists ancestor trait
+match "or-pat" {
+    first has _ { contains "ident-pat" { name: @digits } },
+    parent "paren-pat" {
+        parent "let-stmt" | "match-arm" {
+            nearest "fn" | const | static { has "param-list", has body: "block-expr" },
+            not exists ancestor trait
+        }
+    }
 };
 emit n suppress attributes("clippy::just_underscores_and_digits,clippy::style,clippy::all", body);

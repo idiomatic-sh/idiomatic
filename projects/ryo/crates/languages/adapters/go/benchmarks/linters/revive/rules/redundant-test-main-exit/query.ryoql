@@ -1,0 +1,27 @@
+match call: "call-expression" {
+    function: fn: "selector-expression",
+    arguments: "argument-list" {
+        count(has _) = 1,
+        has "call-expression" {
+            function: "selector-expression" {
+                operand: recv: "identifier",
+                field: meth: "field-identifier" where meth.text = "Run"
+            }
+        }
+    },
+    ancestor "function-declaration" {
+        name: owner: "identifier" where owner.text = "TestMain",
+        parameters: "parameter-list" {
+            count(has _) = 1,
+            has "parameter-declaration" {
+                name: param: "identifier",
+                type: "pointer-type" {
+                    has qt: "qualified-type" where qt.qualified_name = "testing.M"
+                }
+            }
+        }
+    }
+} where fn.qualified_name = "os.Exit"
+  and recv.static_name = param.static_name
+  and call.file glob ["*_test.go", "**/*_test.go"];
+emit call suppress comments("redundant-test-main-exit") from "go/revive/revive-directives";

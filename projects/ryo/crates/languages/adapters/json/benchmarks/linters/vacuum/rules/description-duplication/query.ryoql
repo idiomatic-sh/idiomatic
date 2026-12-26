@@ -1,0 +1,9 @@
+match dp: member {
+    value: v: string,
+    ancestor root_obj: object {
+        has oa: member where oa.static_name in ["openapi", "swagger"]
+    } where root_obj.qualified_name = ""
+} where dp.static_name in ["description", "summary"]
+  and v.string_decoded != ""
+  and prior_count_in_file(v.string_decoded) > 0;
+emit v;

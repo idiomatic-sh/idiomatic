@@ -1,0 +1,19 @@
+match w: call {
+    target: t: identifier where t.static_name = "with",
+    has arguments {
+        has _,
+        not exists has first_c: "binary-operator" { not exists after _ } where first_c.op = "<-"
+    },
+    has "do-block"
+};
+emit w suppress comments("Credo.Check.Refactor.WithClauses") from "elixir/credo/credo-directives";
+
+match w: call {
+    target: t: identifier where t.static_name = "with",
+    has arguments {
+        count(has _) > 1,
+        not exists has last_c: "binary-operator" { not exists before _ } where last_c.op = "<-"
+    },
+    has "do-block"
+};
+emit w suppress comments("Credo.Check.Refactor.WithClauses") from "elixir/credo/credo-directives";

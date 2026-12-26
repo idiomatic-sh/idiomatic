@@ -1,0 +1,39 @@
+[[cases]]
+name = "error-first-in-function"
+files = { "case.go" = "package p\n\nfunc f() (error, int) { return nil, 0 }\n" }
+expected = [{ file = "case.go", start = 11, end = 50 }]
+
+[[cases]]
+name = "named-error-first"
+files = { "case.go" = "package p\n\nfunc f() (err error, n int) { return nil, 0 }\n" }
+expected = [{ file = "case.go", start = 11, end = 56 }]
+
+[[cases]]
+name = "error-first-in-method"
+files = { "case.go" = "package p\n\ntype T struct{}\n\nfunc (T) f() (error, int) { return nil, 0 }\n" }
+expected = [{ file = "case.go", start = 28, end = 71 }]
+
+[[cases]]
+name = "error-last-ok"
+files = { "case.go" = "package p\n\nfunc f() (int, error) { return 0, nil }\n" }
+expected = []
+
+[[cases]]
+name = "only-error-ok"
+files = { "case.go" = "package p\n\nfunc f() error { return nil }\n" }
+expected = []
+
+[[cases]]
+name = "two-errors-ok"
+files = { "case.go" = "package p\n\nfunc f() (error, error) { return nil, nil }\n" }
+expected = []
+
+[[cases]]
+name = "func-literal-ignored"
+files = { "case.go" = "package p\n\nvar _ = func() (error, int) { return nil, 0 }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "case.go" = "package p\n\n//revive:disable-next-line:error-return\nfunc f() (error, int) { return nil, 0 }\n" }
+expected = []

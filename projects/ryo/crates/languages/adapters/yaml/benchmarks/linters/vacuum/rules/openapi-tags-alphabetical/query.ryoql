@@ -1,0 +1,36 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match item: "block-sequence-item" {
+    has "block-node" | "flow-node" {
+        has @mapping {
+            has np: @pair { value: cn: "flow-node" | "block-node" } where np.static_name = "name"
+        }
+    },
+    parent seq: "block-sequence",
+    prior "block-sequence-item" {
+        has "block-node" | "flow-node" {
+            has @mapping {
+                has pp: @pair { value: pn: "flow-node" | "block-node" } where pp.static_name = "name"
+            }
+        }
+    }
+} where seq.qualified_name matches "^/tags$"
+  and cn.string_decoded < pn.string_decoded;
+emit cn;
+
+match item: "flow-node" {
+    has @mapping {
+        has np: @pair { value: cn: "flow-node" | "block-node" } where np.static_name = "name"
+    },
+    parent seq: "flow-sequence",
+    prior token comma {
+        prior "flow-node" {
+            has @mapping {
+                has pp: @pair { value: pn: "flow-node" | "block-node" } where pp.static_name = "name"
+            }
+        }
+    }
+} where seq.qualified_name matches "^/tags$"
+  and cn.string_decoded < pn.string_decoded;
+emit cn;

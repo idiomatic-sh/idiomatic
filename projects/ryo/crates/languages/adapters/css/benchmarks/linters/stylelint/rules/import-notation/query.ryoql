@@ -1,0 +1,7 @@
+match s: token "string-token" {
+    parent "prelude" {
+        parent r: "at-rule"
+    },
+    not exists prior token "string-token" | "url-token" | "ident-token"
+} where r.static_name matches "(?i)^import$";
+emit s suppress comments("import-notation") from "css/stylelint/stylelint-directives";

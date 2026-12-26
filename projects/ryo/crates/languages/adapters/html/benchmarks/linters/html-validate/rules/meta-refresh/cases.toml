@@ -1,0 +1,31 @@
+[[cases]]
+name = "nonzero_delay_meta_refresh_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title><meta http-equiv=\"refresh\" content=\"5;url=https://example.com\"></head><body></body></html>"
+
+[[cases.expected]]
+rule = "meta-refresh"
+file = "index.html"
+start = 80
+end = 115
+
+[[cases]]
+name = "missing_url_meta_refresh_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title><meta http-equiv=\"refresh\" content=\"0\"></head><body></body></html>"
+
+[[cases.expected]]
+rule = "meta-refresh"
+file = "index.html"
+start = 80
+end = 91
+
+[[cases]]
+name = "zero_delay_with_url_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title><meta http-equiv=\"refresh\" content=\"0;url=https://example.com\"></head><body></body></html>"
+

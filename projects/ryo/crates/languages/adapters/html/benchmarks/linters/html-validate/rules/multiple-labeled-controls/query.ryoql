@@ -1,0 +1,7 @@
+match e: "element" {
+    count(contains ctrl: "element" where ctrl.qualified_name in [
+        "html:button", "html:input", "html:meter", "html:output",
+        "html:progress", "html:select", "html:textarea"
+    ]) > 1
+} where e.qualified_name = "html:label";
+emit e suppress comments("multiple-labeled-controls") from "html/html-validate/html-validate-directives";

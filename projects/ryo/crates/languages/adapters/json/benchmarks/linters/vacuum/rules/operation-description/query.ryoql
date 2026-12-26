@@ -1,0 +1,31 @@
+match op: member {
+    name: k: string,
+    value: object {
+        not exists has d: member {
+            value: s: string where s.string_decoded != ""
+        } where d.static_name in ["description", "summary"]
+    }
+} where op.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)$";
+emit k;
+
+match rb: member {
+    name: k: string,
+    value: object {
+        not exists has ref_m: member where ref_m.static_name = "$ref",
+        not exists has d: member {
+            value: s: string where s.string_decoded != ""
+        } where d.static_name = "description"
+    }
+} where rb.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/requestBody$";
+emit k;
+
+match resp: member {
+    name: k: string,
+    value: object {
+        not exists has ref_m: member where ref_m.static_name = "$ref",
+        not exists has d: member {
+            value: s: string where s.string_decoded != ""
+        } where d.static_name = "description"
+    }
+} where resp.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/responses/[^/]+$";
+emit k;

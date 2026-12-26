@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_package_name_starting_with_digit"
+files = { "Cargo.toml" = "[package]\nname = \"123crate\"\nversion = \"0.1.0\"\n" }
+expected = [
+    { rule = "cargo-package-name-format", file = "Cargo.toml", start = 17, end = 27 },
+]
+
+[[cases]]
+name = "flags_package_name_with_spaces"
+files = { "Cargo.toml" = "[package]\nname = \"my crate\"\nversion = \"0.1.0\"\n" }
+expected = [
+    { rule = "cargo-package-name-format", file = "Cargo.toml", start = 17, end = 27 },
+]
+
+[[cases]]
+name = "accepts_valid_crate_name"
+files = { "Cargo.toml" = "[package]\nname = \"my_crate-1\"\nversion = \"0.1.0\"\n" }
+expected = []

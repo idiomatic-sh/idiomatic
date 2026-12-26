@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_missing_document_start"
+files = { "a.yaml" = "a: 1\n" }
+expected = [
+    { rule = "document-start", file = "a.yaml", start = 0, end = 5 },
+]
+
+[[cases]]
+name = "accepts_document_with_marker"
+files = { "a.yaml" = "---\na: 1\n" }
+expected = []
+
+[[cases]]
+name = "accepts_comment_only_and_multi_doc_with_markers"
+files = { "comment.yaml" = "# comment only\n", "multi.yaml" = "---\na: 1\n...\n---\nb: 2\n" }
+expected = []

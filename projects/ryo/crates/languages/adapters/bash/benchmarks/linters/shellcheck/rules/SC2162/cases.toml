@@ -1,0 +1,23 @@
+[[cases]]
+name = "read-without-r"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nread line\necho \"$line\"\n" }
+expected = [{ rule = "SC2162", file = "case.sh", start = 12, end = 21 }]
+
+[[cases]]
+name = "read-with-r-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nread -r line\necho \"$line\"\n" }
+expected = []
+
+[[cases]]
+name = "read-with-combined-flags-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nread -rp \"prompt: \" line\necho \"$line\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2162\nread line\necho \"$line\"\n" }
+expected = []

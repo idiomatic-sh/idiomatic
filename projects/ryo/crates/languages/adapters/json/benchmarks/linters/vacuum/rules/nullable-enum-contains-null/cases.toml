@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_nullable_true_enum_without_null"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Color\":{\"type\":\"string\",\"nullable\":true,\"enum\":[\"red\",\"blue\"]}}}}" }
+expected = [
+    { rule = "nullable-enum-contains-null", file = "api.json", start = 118, end = 173 },
+]
+
+[[cases]]
+name = "accepts_nullable_enum_containing_null"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Color\":{\"type\":\"string\",\"nullable\":true,\"enum\":[\"red\",\"blue\",null]}}}}" }
+expected = []

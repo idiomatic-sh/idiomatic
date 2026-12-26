@@ -1,0 +1,54 @@
+pattern plain-decl = "declaration" { not exists important: _ };
+
+match b: "block" {
+    not exists contains f: "function" where f.static_name matches "(?i)^var$",
+    has d1: @plain-decl where d1.static_name matches "(?i)^margin-top$",
+    has d2: @plain-decl where d2.static_name matches "(?i)^margin-right$",
+    has d3: @plain-decl where d3.static_name matches "(?i)^margin-bottom$",
+    has d4: @plain-decl where d4.static_name matches "(?i)^margin-left$"
+};
+emit d4 suppress comments("declaration-block-no-redundant-longhand-properties") from "css/stylelint/stylelint-directives";
+
+match b: "block" {
+    not exists contains f: "function" where f.static_name matches "(?i)^var$",
+    has d1: @plain-decl where d1.static_name matches "(?i)^padding-top$",
+    has d2: @plain-decl where d2.static_name matches "(?i)^padding-right$",
+    has d3: @plain-decl where d3.static_name matches "(?i)^padding-bottom$",
+    has d4: @plain-decl where d4.static_name matches "(?i)^padding-left$"
+};
+emit d4 suppress comments("declaration-block-no-redundant-longhand-properties") from "css/stylelint/stylelint-directives";
+
+match b: "block" {
+    not exists contains f: "function" where f.static_name matches "(?i)^var$",
+    has d1: @plain-decl where d1.static_name matches "(?i)^top$",
+    has d2: @plain-decl where d2.static_name matches "(?i)^right$",
+    has d3: @plain-decl where d3.static_name matches "(?i)^bottom$",
+    has d4: @plain-decl where d4.static_name matches "(?i)^left$"
+};
+emit d4 suppress comments("declaration-block-no-redundant-longhand-properties") from "css/stylelint/stylelint-directives";
+
+match b: "block" {
+    not exists contains f: "function" where f.static_name matches "(?i)^var$",
+    has d1: @plain-decl where d1.static_name matches "(?i)^border-top-left-radius$",
+    has d2: @plain-decl where d2.static_name matches "(?i)^border-top-right-radius$",
+    has d3: @plain-decl where d3.static_name matches "(?i)^border-bottom-right-radius$",
+    has d4: @plain-decl where d4.static_name matches "(?i)^border-bottom-left-radius$"
+};
+emit d4 suppress comments("declaration-block-no-redundant-longhand-properties") from "css/stylelint/stylelint-directives";
+
+match d: @plain-decl {
+    not exists contains f: "function" where f.static_name matches "(?i)^var$",
+    after prev: @plain-decl
+} where (
+    (lower(d.static_name) = "overflow-y" and lower(prev.static_name) = "overflow-x") or (lower(d.static_name) = "overflow-x" and lower(prev.static_name) = "overflow-y")
+    or (lower(d.static_name) = "column-gap" and lower(prev.static_name) = "row-gap") or (lower(d.static_name) = "row-gap" and lower(prev.static_name) = "column-gap")
+    or (lower(d.static_name) = "justify-content" and lower(prev.static_name) = "align-content") or (lower(d.static_name) = "align-content" and lower(prev.static_name) = "justify-content")
+    or (lower(d.static_name) = "justify-items" and lower(prev.static_name) = "align-items") or (lower(d.static_name) = "align-items" and lower(prev.static_name) = "justify-items")
+    or (lower(d.static_name) = "justify-self" and lower(prev.static_name) = "align-self") or (lower(d.static_name) = "align-self" and lower(prev.static_name) = "justify-self")
+    or (lower(d.static_name) = "flex-wrap" and lower(prev.static_name) = "flex-direction") or (lower(d.static_name) = "flex-direction" and lower(prev.static_name) = "flex-wrap")
+    or (lower(d.static_name) = "margin-block-end" and lower(prev.static_name) = "margin-block-start") or (lower(d.static_name) = "margin-inline-end" and lower(prev.static_name) = "margin-inline-start")
+    or (lower(d.static_name) = "padding-block-end" and lower(prev.static_name) = "padding-block-start") or (lower(d.static_name) = "padding-inline-end" and lower(prev.static_name) = "padding-inline-start")
+    or (lower(d.static_name) = "inset-block-end" and lower(prev.static_name) = "inset-block-start") or (lower(d.static_name) = "inset-inline-end" and lower(prev.static_name) = "inset-inline-start")
+    or (lower(d.static_name) = "grid-column-end" and lower(prev.static_name) = "grid-column-start") or (lower(d.static_name) = "grid-row-end" and lower(prev.static_name) = "grid-row-start")
+);
+emit d suppress comments("declaration-block-no-redundant-longhand-properties") from "css/stylelint/stylelint-directives";

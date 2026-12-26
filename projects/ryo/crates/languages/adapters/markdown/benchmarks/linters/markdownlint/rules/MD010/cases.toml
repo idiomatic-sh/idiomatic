@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_hard_tabs"
+files = { "doc.md" = "# Title\n\nSome\ttext\n" }
+expected = [
+    { rule = "MD010", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "accepts_spaces_only"
+files = { "doc.md" = "# Title\n\n    indented with spaces\n" }
+expected = []

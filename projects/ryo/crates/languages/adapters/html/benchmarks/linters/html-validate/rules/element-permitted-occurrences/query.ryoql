@@ -1,0 +1,21 @@
+match e: "element" {
+    parent p: "element",
+    after prev_e: "element"
+} where prev_e.qualified_name = e.qualified_name
+    and (
+        (p.qualified_name = "html:fieldset" and e.qualified_name = "html:legend")
+        or (p.qualified_name = "html:figure" and e.qualified_name = "html:figcaption")
+        or (p.qualified_name = "html:head" and e.qualified_name in ["html:base", "html:title"])
+        or (p.qualified_name = "html:html" and e.qualified_name in ["html:head", "html:body"])
+        or (p.qualified_name = "html:select" and e.qualified_name = "html:button")
+        or (p.qualified_name = "html:table" and e.qualified_name in ["html:caption", "html:thead", "html:tfoot"])
+    );
+emit e suppress comments("element-permitted-occurrences") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element",
+    after prev_h: "element"
+} where p.qualified_name = "html:hgroup"
+    and e.qualified_name in ["html:h1", "html:h2", "html:h3", "html:h4", "html:h5", "html:h6"]
+    and prev_h.qualified_name in ["html:h1", "html:h2", "html:h3", "html:h4", "html:h5", "html:h6"];
+emit e suppress comments("element-permitted-occurrences") from "html/html-validate/html-validate-directives";

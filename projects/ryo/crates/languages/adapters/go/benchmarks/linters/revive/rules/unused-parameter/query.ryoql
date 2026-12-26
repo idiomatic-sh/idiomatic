@@ -1,0 +1,10 @@
+match "function-declaration" | "method-declaration" | "func-literal" {
+    parameters: "parameter-list" {
+        has "parameter-declaration" | "variadic-parameter-declaration" {
+            name: id: "identifier"
+        }
+    },
+    body: "block"
+}
+where id.text != "_" and id.binding_reads = 0 and id.binding_writes = 0;
+emit id suppress comments("unused-parameter") from "go/revive/revive-directives";

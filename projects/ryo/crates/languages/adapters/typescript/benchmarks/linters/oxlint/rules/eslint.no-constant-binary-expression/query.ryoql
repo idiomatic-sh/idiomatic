@@ -17,13 +17,13 @@ emit n suppress comments("no-constant-binary-expression") from "typescript/oxlin
 match n: @coalesce { left: id: identifier where id.text = "undefined" } where id.binding_state = "builtin";
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @coalesce { left: "binary-expression" | "update-expression" | "new-expression" };
+match n: @coalesce { left: "binary-expression" | "update-expression" | "new-expression" | "unary-expression" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
 match n: @coalesce { left: "call-expression" { callee: name: identifier where name.text in ["String", "Boolean", "Number", "BigInt", "Object"] } } where name.binding_state = "builtin";
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
-match n: @coalesce { left: inner: "logical-expression" { right: "array-expression" | "object-expression" } where inner.op = "??" };
+match n: @coalesce { left: inner: "logical-expression" { right: "array-expression" | "object-expression" | "binary-expression" | "update-expression" | "new-expression" | "unary-expression" } where inner.op = "??" };
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
 match n: @coalesce { left: assign: "assignment-expression" { right: @constant } where assign.op = "=" };
@@ -78,6 +78,12 @@ match n: @strict { has u: "unary-expression" { argument: @constant } where u.op 
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
 match n: "binary-expression" { left: literal | "template-literal", right: literal | "template-literal" } where n.op in ["<", "<=", ">", ">="];
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: "binary-expression" { left: "unary-expression" { argument: literal }, right: literal | "template-literal" } where n.op in ["<", "<=", ">", ">="];
+emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
+
+match n: "binary-expression" { left: literal | "template-literal", right: "unary-expression" { argument: literal } } where n.op in ["<", "<=", ">", ">="];
 emit n suppress comments("no-constant-binary-expression") from "typescript/oxlint/eslint-directives";
 
 match n: "binary-expression" { left: "unary-expression" { argument: literal }, right: "unary-expression" { argument: literal } } where n.op in ["<", "<=", ">", ">="];

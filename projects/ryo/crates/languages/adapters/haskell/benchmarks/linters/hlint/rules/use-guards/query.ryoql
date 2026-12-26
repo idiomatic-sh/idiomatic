@@ -1,0 +1,19 @@
+match f: function {
+    "match": "match" {
+        not exists guards: _,
+        expression: conditional {
+            else: conditional
+        }
+    }
+};
+emit f suppress comments("Use guards") from "haskell/hlint/hlint-directives";
+
+match b: bind {
+    "match": "match" {
+        not exists guards: _,
+        expression: conditional {
+            else: conditional
+        }
+    }
+};
+emit b suppress comments("Use guards") from "haskell/hlint/hlint-directives";

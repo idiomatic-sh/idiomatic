@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_more_than_five_categories"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\ncategories = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\"]\n" }
+expected = [
+    { rule = "cargo-package-categories-limit", file = "Cargo.toml", start = 55, end = 85 },
+]
+
+[[cases]]
+name = "accepts_three_categories"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\ncategories = [\"cli\", \"parser\", \"web\"]\n" }
+expected = []

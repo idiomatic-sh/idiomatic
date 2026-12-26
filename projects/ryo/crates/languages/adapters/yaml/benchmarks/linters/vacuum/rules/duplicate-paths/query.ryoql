@@ -1,0 +1,6 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    parent m: "block-mapping" | "flow-mapping",
+    after "block-mapping-pair" | "flow-pair" by static_name
+} where m.qualified_name matches "^/paths$";
+emit k;

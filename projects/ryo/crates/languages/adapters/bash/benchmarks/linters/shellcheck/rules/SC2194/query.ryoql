@@ -1,0 +1,11 @@
+match cs: "case-statement" {
+    value: v: word | "raw-string"
+};
+emit v suppress comments("SC2194") from "bash/shellcheck/shellcheck-directives";
+
+match cs: "case-statement" {
+    value: v: string {
+        not exists contains "simple-expansion" | expansion | "command-substitution" | "arithmetic-expansion"
+    }
+};
+emit v suppress comments("SC2194") from "bash/shellcheck/shellcheck-directives";

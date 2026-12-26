@@ -1,0 +1,19 @@
+[[cases]]
+name = "decorative_img_with_title_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><img src=\"/bg.png\" alt=\"\" title=\"Background\"></body></html>"
+
+[[cases.expected]]
+rule = "wcag-h67"
+file = "index.html"
+start = 92
+end = 110
+
+[[cases]]
+name = "img_with_alt_and_title_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><img src=\"/bg.png\" alt=\"Chart\" title=\"Sales chart\"></body></html>"
+

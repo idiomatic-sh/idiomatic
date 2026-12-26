@@ -1,0 +1,14 @@
+match f: "source-file" {
+    not exists contains trait {
+        name: tname: name where tname.text = "PatternPlanServicePort",
+        has "assoc-item-list" {
+            has "fn" {
+                name: fname: name where fname.text = "explain",
+                "ret-type": "ret-type" {
+                    contains ret: token ident where ret.text = "PlanProfile"
+                }
+            }
+        }
+    }
+} where f.file glob ["**/pattern_plan/interface.rs", "src/pattern_plan/interface.rs"];
+emit f;

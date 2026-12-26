@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_jargon_terms"
+files = { "doc.md" = "Use out-of-the-box camelCase and break-glass flows.\n" }
+expected = [
+    { rule = "Google.Jargon", file = "doc.md", line = 1 },
+    { rule = "Google.Jargon", file = "doc.md", line = 1 },
+    { rule = "Google.Jargon", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_plain_terms"
+files = { "doc.md" = "Use default lowerCamelCase and emergency flows.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_spans_and_blocks"
+files = { "doc.md" = "Flag `camelCase` and:\n\n```\nout-of-the-box\n```\n" }
+expected = []

@@ -1,0 +1,39 @@
+[[cases]]
+name = "two-identical-values"
+files = { "a.css" = "a { margin: 1px 1px; }\n" }
+expected = [{ file = "a.css", start = 12, end = 19 }]
+
+[[cases]]
+name = "three-values-first-equals-third"
+files = { "a.css" = "a { margin: 1px 2px 1px; }\n" }
+expected = [{ file = "a.css", start = 12, end = 23 }]
+
+[[cases]]
+name = "four-values-second-equals-fourth"
+files = { "a.css" = "a { margin: 1px 2px 3px 2px; }\n" }
+expected = [{ file = "a.css", start = 12, end = 27 }]
+
+[[cases]]
+name = "gap-two-identical-values"
+files = { "a.css" = "a { gap: 1rem 1rem; }\n" }
+expected = [{ file = "a.css", start = 9, end = 18 }]
+
+[[cases]]
+name = "important-still-flagged"
+files = { "a.css" = "a { margin: 1px 1px !important; }\n" }
+expected = [{ file = "a.css", start = 12, end = 19 }]
+
+[[cases]]
+name = "four-distinct-values-ok"
+files = { "a.css" = "a { margin: 1px 2px 3px 4px; }\n" }
+expected = []
+
+[[cases]]
+name = "var-function-ignored"
+files = { "a.css" = "a { margin: var(--a) var(--a); }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a { margin: 1px 1px; } /* stylelint-disable-line shorthand-property-no-redundant-values */\n" }
+expected = []

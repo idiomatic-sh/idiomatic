@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_unspaced_units"
+files = { "doc.md" = "Allocate 10MB RAM, timeout 5ms or 30s.\n" }
+expected = [
+    { rule = "Google.Units", file = "doc.md", line = 1 },
+    { rule = "Google.Units", file = "doc.md", line = 1 },
+    { rule = "Google.Units", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_spaced_units_and_decades"
+files = { "doc.md" = "Allocate 10 MB RAM, timeout 5 ms. Built in the 1990s and 2020s.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Limit `10MB` and:\n\n```\ntimeout=30s\n```\n" }
+expected = []

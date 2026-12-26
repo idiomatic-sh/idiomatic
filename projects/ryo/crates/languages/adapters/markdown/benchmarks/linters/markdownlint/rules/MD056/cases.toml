@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_row_with_wrong_column_count"
+files = { "doc.md" = "| A | B |\n| - | - |\n| 1 |\n| 1 | 2 | 3 |\n" }
+expected = [
+    { rule = "MD056", file = "doc.md", line = 3 },
+    { rule = "MD056", file = "doc.md", line = 4 },
+]
+
+[[cases]]
+name = "accepts_consistent_table_columns"
+files = { "doc.md" = "| A | B |\n| - | - |\n| 1 | 2 |\n" }
+expected = []

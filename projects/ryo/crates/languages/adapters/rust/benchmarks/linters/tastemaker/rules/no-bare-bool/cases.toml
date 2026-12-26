@@ -1,0 +1,14 @@
+[[cases]]
+name = "reject-local-trait-and-owned-declarations"
+files = { "src/service.rs" = "struct State { value: bool }\nenum Value { Choice(Vec<bool>) }\nfn decide(x: bool) {}\ntrait Read { fn read(&self) -> bool; }\nimpl State { fn get(&self) -> bool { loop {} } }\ntype Hidden = bool;\ntrait DefaultValue { const DEFAULT: bool; }\n" }
+expected = [{ file = "src/service.rs", start = 22, end = 26 }, { file = "src/service.rs", start = 53, end = 57 }, { file = "src/service.rs", start = 75, end = 79 }, { file = "src/service.rs", start = 115, end = 119 }, { file = "src/service.rs", start = 153, end = 157 }, { file = "src/service.rs", start = 186, end = 190 }, { file = "src/service.rs", start = 228, end = 232 }]
+
+[[cases]]
+name = "reject-import-alias"
+files = { "src/service.rs" = "use core::primitive::bool as Bit; struct State(Bit);\n" }
+expected = [{ file = "src/service.rs", start = 47, end = 50 }]
+
+[[cases]]
+name = "accept"
+files = { "src/service.rs" = "enum Demand { Skip, Read }\nimpl Iterator for Items { type Item = u32; fn next(&mut self) -> Option<u32> { None } }\nimpl PartialEq for Items { fn eq(&self, other: &Self) -> bool { true } }\nfn local() { let value: bool; }\n" }
+expected = []

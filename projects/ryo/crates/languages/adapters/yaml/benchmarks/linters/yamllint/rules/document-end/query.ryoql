@@ -1,0 +1,4 @@
+match d: document {
+    not exists has token "doc-end"
+};
+emit d suppress comments("document-end") from "yaml/yamllint/yamllint-directives";

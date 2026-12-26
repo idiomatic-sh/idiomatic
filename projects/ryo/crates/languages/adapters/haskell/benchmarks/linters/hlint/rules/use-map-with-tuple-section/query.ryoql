@@ -1,0 +1,16 @@
+match a: apply {
+    ancestor haskell {
+        has pr: pragma {
+            has pt: token "pragma-lex" where pt.matches = "\bTupleSections\b"
+        } where pr.static_name = "LANGUAGE"
+    },
+    function: apply {
+        function: z: variable where z.qualified_name = "Prelude.zip"
+    },
+    argument: parens {
+        expression: apply {
+            function: r: variable where r.qualified_name = "Prelude.repeat"
+        }
+    }
+};
+emit a suppress comments("Use map with tuple-section") from "haskell/hlint/hlint-directives";

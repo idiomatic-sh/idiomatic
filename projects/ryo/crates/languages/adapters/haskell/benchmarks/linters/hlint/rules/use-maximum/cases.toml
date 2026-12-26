@@ -1,0 +1,23 @@
+[[cases]]
+name = "last-sort"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = last (sort x)\n" }
+expected = [{ rule = "use-maximum", file = "Case.hs", start = 24, end = 37 }]
+
+[[cases]]
+name = "maximum-by-compare"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf = maximumBy compare\n" }
+expected = [{ rule = "use-maximum", file = "Case.hs", start = 22, end = 39 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = maximum x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use maximum\" #-}\nmodule Case where\nf x = last (sort x)\n" }
+expected = []

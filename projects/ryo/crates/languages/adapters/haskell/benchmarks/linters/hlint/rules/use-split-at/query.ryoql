@@ -1,0 +1,18 @@
+match t: tuple {
+    count(element: _) = 2,
+    first element: apply {
+        function: apply {
+            function: tk: variable where tk.qualified_name = "Prelude.take",
+            argument: n1: _
+        },
+        argument: xs1: _
+    },
+    last element: apply {
+        function: apply {
+            function: dr: variable where dr.qualified_name = "Prelude.drop",
+            argument: n2: _
+        },
+        argument: xs2: _
+    }
+} where n1.expression_key = n2.expression_key and xs1.expression_key = xs2.expression_key;
+emit t suppress comments("Use splitAt") from "haskell/hlint/hlint-directives";

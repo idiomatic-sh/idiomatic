@@ -1,0 +1,10 @@
+match m: member {
+    name: k: string,
+    value: obj: object {
+        not exists has ref_m: member where ref_m.static_name = "$ref",
+        not exists has desc_m: member {
+            value: d: string where d.string_decoded != ""
+        } where desc_m.static_name = "description"
+    }
+} where m.qualified_name matches "^/components/(schemas|parameters|requestBodies|responses|examples|headers|links|callbacks)/[^/]+$";
+emit k;

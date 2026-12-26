@@ -1,0 +1,32 @@
+match root_map: "block-mapping" | "flow-mapping" {
+    has oa: "block-mapping-pair" | "flow-pair" where oa.static_name = "openapi",
+    not exists has sm: "block-mapping-pair" | "flow-pair" {
+        value: "block-node" {
+            has "block-sequence" {
+                has "block-sequence-item"
+            }
+        }
+    } where sm.static_name = "servers",
+    not exists has sm2: "block-mapping-pair" | "flow-pair" {
+        value: "flow-node" {
+            has "flow-sequence" {
+                has "flow-node"
+            }
+        }
+    } where sm2.static_name = "servers"
+} where root_map.qualified_name = "";
+emit root_map;
+
+match srv: "block-mapping" | "flow-mapping" {
+    not exists has um: "block-mapping-pair" | "flow-pair" where um.static_name = "url"
+} where srv.qualified_name matches "^/servers/[0-9]+$";
+emit srv;
+
+match um: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: v: "flow-node" | "block-node"
+} where um.qualified_name matches "^/servers/[0-9]+/url$"
+  and v.string_decoded != "/"
+  and v.string_decoded ends_with "/"
+  and v.string_decoded excludes "\{.*\}";
+emit k;

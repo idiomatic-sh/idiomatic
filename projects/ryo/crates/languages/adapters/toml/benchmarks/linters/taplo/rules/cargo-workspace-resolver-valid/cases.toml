@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_integer_resolver"
+files = { "Cargo.toml" = "[workspace]\nresolver = 2\n" }
+expected = [
+    { rule = "cargo-workspace-resolver-valid", file = "Cargo.toml", start = 23, end = 24 },
+]
+
+[[cases]]
+name = "flags_invalid_resolver_string"
+files = { "Cargo.toml" = "[workspace]\nresolver = \"9\"\n" }
+expected = [
+    { rule = "cargo-workspace-resolver-valid", file = "Cargo.toml", start = 23, end = 26 },
+]
+
+[[cases]]
+name = "accepts_resolver_2"
+files = { "Cargo.toml" = "[workspace]\nresolver = \"2\"\n" }
+expected = []

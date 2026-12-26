@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_duplicate_descriptions"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"Shared description text\"},\"paths\":{\"/a\":{\"get\":{\"description\":\"Shared description text\",\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = [
+    { rule = "description-duplication", file = "api.json", start = 132, end = 157 },
+]
+
+[[cases]]
+name = "flags_summary_duplicating_description"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"Repeated text\"},\"paths\":{\"/a\":{\"get\":{\"summary\":\"Repeated text\",\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = [
+    { rule = "description-duplication", file = "api.json", start = 118, end = 133 },
+]
+
+[[cases]]
+name = "accepts_unique_descriptions_and_summaries"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"API info\"},\"paths\":{\"/a\":{\"get\":{\"summary\":\"Get A\",\"description\":\"Returns A\",\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = []

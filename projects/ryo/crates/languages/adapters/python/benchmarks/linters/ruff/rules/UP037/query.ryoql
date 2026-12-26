@@ -1,25 +1,232 @@
-import observation_matches from "python/ruff/suppress-matches";
-import type_context from "python/ruff/type-definition-context";
-import annotation_context from "python/ruff/annotation-evaluation-context";
-let strings = select id,file from "literal-properties" where kind="string";
-let annotations = annotation_context(expressions=strings);
-let delayed_annotations = select id, file from annotations where evaluation = "postponed" or evaluation = "deferred" or evaluation = "unevaluated";
-let stub_annotations = select id, file from annotations where matches(file, "[.]pyi$");
-let additional_stub_annotations = antijoin(left=stub_annotations, right=delayed_annotations, left-on=["id","file"], right-on=["id","file"]);
-let eligible0 = union(left=delayed_annotations, right=additional_stub_annotations);
-let parsed = select id,file from "literal-expression-parse" where dialect="python-string-annotation" and outcome="parsed";
-let valid = select l.id as id,l.file as file from eligible0 as l join parsed as r on l.id=r.id and l.file=r.file;
-let contexts = type_context(expressions=valid);
-let typed = select id, file from contexts where kind = "type";
-let literal_names = select id, file from "qualified-name" where path = "typing.Literal" or path = "typing_extensions.Literal";
-let literal_subscripts = select l.parent as id, l.file as file from "semantic-child" as l join literal_names as r on l.child = r.id and l.file = r.file where l.field = "value";
-let literal_members = axis(from=literal_subscripts, relation="semantic-child", direction=descendant, domain=strings);
-let literal_ids = select related as id, file from literal_members;
-let eligible = antijoin(left=typed, right=literal_ids, left-on=["id","file"], right-on=["id","file"]);
-let candidates = select l.id as id, l.file as file, r.span as span, r."start-line" as line from eligible as l join "source-location" as r on l.id = r.id and l.file = r.file;
-let violations_matches = observation_matches(candidates=candidates, code="UP037");
-let violations = antijoin(left=candidates, right=violations_matches, left-on=[id, span], right-on=[id, span]);
-let ruf100_directives = select directive, file from violations_matches where scope < 2;
-let ruf100_used = extend(from=ruf100_directives, values={code: "UP037"});
-observe ruf100_used as noqa_matches;
-emit violations subject file key(id);
+match m: module {
+    body: "import-from" {
+        module: fm: element identifier where fm.text = "__future__",
+        names: alias { name: fn: element identifier where fn.text = "annotations" }
+    },
+    contains f: "function-def" | "async-function-def" {
+        returns: s: constant { contains token string }
+    }
+};
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match m: module {
+    body: "import-from" {
+        module: fm: element identifier where fm.text = "__future__",
+        names: alias { name: fn: element identifier where fn.text = "annotations" }
+    },
+    contains f: "function-def" | "async-function-def" {
+        returns: except call {
+            contains outside(call) s: constant {
+                contains token string,
+                not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+            }
+        }
+    }
+};
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match m: module {
+    body: "import-from" {
+        module: fm: element identifier where fm.text = "__future__",
+        names: alias { name: fn: element identifier where fn.text = "annotations" }
+    },
+    contains p: arg {
+        annotation: s: constant { contains token string }
+    }
+};
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match m: module {
+    body: "import-from" {
+        module: fm: element identifier where fm.text = "__future__",
+        names: alias { name: fn: element identifier where fn.text = "annotations" }
+    },
+    contains p: arg {
+        annotation: except call {
+            contains outside(call) s: constant {
+                contains token string,
+                not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+            }
+        }
+    }
+};
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match m: module {
+    body: "import-from" {
+        module: fm: element identifier where fm.text = "__future__",
+        names: alias { name: fn: element identifier where fn.text = "annotations" }
+    },
+    contains a: "ann-assign" {
+        annotation: s: constant { contains token string }
+    }
+};
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match m: module {
+    body: "import-from" {
+        module: fm: element identifier where fm.text = "__future__",
+        names: alias { name: fn: element identifier where fn.text = "annotations" }
+    },
+    contains a: "ann-assign" {
+        annotation: except call {
+            contains outside(call) s: constant {
+                contains token string,
+                not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+            }
+        }
+    }
+};
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match f: "function-def" | "async-function-def" {
+    returns: s: constant { contains token string }
+} where f.file ends_with ".pyi";
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match f: "function-def" | "async-function-def" {
+    returns: except call {
+        contains outside(call) s: constant {
+            contains token string,
+            not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+        }
+    }
+} where f.file ends_with ".pyi";
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match p: arg {
+    annotation: s: constant { contains token string }
+} where p.file ends_with ".pyi";
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match p: arg {
+    annotation: except call {
+        contains outside(call) s: constant {
+            contains token string,
+            not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+        }
+    }
+} where p.file ends_with ".pyi";
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match a: "ann-assign" {
+    annotation: s: constant { contains token string }
+} where a.file ends_with ".pyi";
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match a: "ann-assign" {
+    annotation: except call {
+        contains outside(call) s: constant {
+            contains token string,
+            not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+        }
+    }
+} where a.file ends_with ".pyi";
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match a: "ann-assign" {
+    annotation: s: constant { contains token string },
+    ancestor outside("class-def") "function-def" | "async-function-def"
+};
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match a: "ann-assign" {
+    annotation: except call {
+        contains outside(call) s: constant {
+            contains token string,
+            not exists ancestor subscript { value: lf: name | attribute where lf.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+        }
+    },
+    ancestor outside("class-def") "function-def" | "async-function-def"
+};
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: tf: name | attribute where tf.qualified_name in ["typing.TypedDict", "typing_extensions.TypedDict"],
+    contains outside(call) keyword {
+        arg: ka: element identifier where ka.text not in ["total", "closed"],
+        value: s: constant { contains token string }
+    },
+    ancestor "ann-assign" | arg | "function-def" | "async-function-def"
+};
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: tf: name | attribute where tf.qualified_name in ["typing.TypedDict", "typing_extensions.TypedDict"],
+    contains outside(call) dict {
+        values: s: constant { contains token string }
+    },
+    ancestor "ann-assign" | arg | "function-def" | "async-function-def"
+};
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: tf: name | attribute where tf.qualified_name in ["typing.NamedTuple", "typing_extensions.NamedTuple"],
+    contains outside(call) list {
+        elts: tuple {
+            elts: s: constant { contains token string }
+        }
+    },
+    ancestor "ann-assign" | arg | "function-def" | "async-function-def"
+} where s.field_index = 1;
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: tf: name | attribute where tf.qualified_name in ["typing.NamedTuple", "typing_extensions.NamedTuple"],
+    contains outside(call) keyword {
+        contains s: constant { contains token string }
+    },
+    ancestor "ann-assign" | arg | "function-def" | "async-function-def"
+};
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: tf: name | attribute where tf.qualified_name in [
+        "mypy_extensions.Arg", "mypy_extensions.DefaultArg",
+        "mypy_extensions.NamedArg", "mypy_extensions.DefaultNamedArg",
+        "mypy_extensions.VarArg", "mypy_extensions.KwArg"
+    ],
+    contains outside(call) s: constant {
+        contains token string,
+        parent element "call-arguments"
+    },
+    ancestor "ann-assign" | arg | "function-def" | "async-function-def"
+} where s.field_index = 0;
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: tf: name | attribute where tf.qualified_name in [
+        "mypy_extensions.Arg", "mypy_extensions.DefaultArg",
+        "mypy_extensions.NamedArg", "mypy_extensions.DefaultNamedArg",
+        "mypy_extensions.VarArg", "mypy_extensions.KwArg"
+    ],
+    contains outside(call) keyword {
+        arg: ka: element identifier where ka.text = "type",
+        value: s: constant { contains token string }
+    },
+    ancestor "ann-assign" | arg | "function-def" | "async-function-def"
+};
+emit s suppress comments("UP037") from "python/ruff/noqa-directives";
+
+match s: constant {
+    contains token string
+} where s.string_decoded excludes "^(?:[ \t\r\n]|\x5c\r?\n)*[a-zA-Z_](?:[a-zA-Z0-9_.\[\], |()'\x22*+ \t\r\n\x2d]|#[^\n]*|\x5c\r?\n)*$";
+exclude s;
+
+match subscript {
+    value: af: name | attribute,
+    slice: tuple {
+        elts: s: constant { contains token string }
+    }
+} where af.qualified_name in ["typing.Annotated", "typing_extensions.Annotated"]
+  and s.field_index >= 1;
+exclude s;
+
+match subscript {
+    value: af: name | attribute,
+    slice: tuple {
+        elts: e: _ { contains s: constant { contains token string } }
+    }
+} where af.qualified_name in ["typing.Annotated", "typing_extensions.Annotated"]
+  and e.field_index >= 1;
+exclude s;

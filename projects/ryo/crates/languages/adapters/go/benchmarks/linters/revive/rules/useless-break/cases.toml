@@ -1,0 +1,19 @@
+[[cases]]
+name = "break-in-switch-case"
+files = { "a.go" = "package p\n\nfunc f(x int) {\n\tswitch x {\n\tcase 1:\n\t\tbreak\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 50, end = 55 }]
+
+[[cases]]
+name = "break-in-default-case"
+files = { "a.go" = "package p\n\nfunc f(x int) {\n\tswitch x {\n\tdefault:\n\t\tbreak\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 51, end = 56 }]
+
+[[cases]]
+name = "labeled-break-and-loop-break-ok"
+files = { "a.go" = "package p\n\nfunc f(x int) {\nloop:\n\tfor {\n\t\tswitch x {\n\t\tcase 1:\n\t\t\tbreak loop\n\t\t}\n\t\tbreak\n\t}\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(x int) {\n\tswitch x {\n\tcase 1:\n\t\t//revive:disable-next-line:useless-break\n\t\tbreak\n\t}\n}\n" }
+expected = []

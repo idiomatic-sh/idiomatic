@@ -1,0 +1,17 @@
+[[cases]]
+name = "redirect-to-command-name"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho hi > rm\n" }
+expected = [{ rule = "SC2238", file = "case.sh", start = 22, end = 24 }]
+
+[[cases]]
+name = "redirect-to-quoted-name-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho hi > \"rm\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2238\necho hi > rm\n" }
+expected = []

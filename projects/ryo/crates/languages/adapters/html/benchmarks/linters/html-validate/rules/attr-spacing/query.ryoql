@@ -1,0 +1,2 @@
+match t: token "start-tag" where t.text matches "^<[^\s>]+(?:\s+[a-zA-Z0-9_:-]+(?:=(?:\x22[^\x22]*\x22|'[^']*'|[^\s\x22'=<>]+))?)*\s+[a-zA-Z0-9_:-]+=(?:\x22[^\x22]*\x22|'[^']*')[a-zA-Z_:@]";
+emit t suppress comments("attr-spacing") from "html/html-validate/html-validate-directives";

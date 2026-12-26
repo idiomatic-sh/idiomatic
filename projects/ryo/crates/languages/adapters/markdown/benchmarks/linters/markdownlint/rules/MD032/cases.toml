@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_list_without_blank_line_before"
+files = { "doc.md" = "Some text\n- Item 1\n- Item 2\n" }
+expected = [
+    { rule = "MD032", file = "doc.md", line = 2 },
+]
+
+[[cases]]
+name = "accepts_list_surrounded_by_blank_lines_and_nested_list"
+files = { "doc.md" = "Some text\n\n- Item 1\n  - Nested\n- Item 2\n\nMore text\n" }
+expected = []

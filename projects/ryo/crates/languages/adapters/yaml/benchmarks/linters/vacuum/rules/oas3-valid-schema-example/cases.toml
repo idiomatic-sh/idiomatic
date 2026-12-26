@@ -1,0 +1,19 @@
+[[cases]]
+name = "flags_example_type_mismatches"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\ncomponents:\n  schemas:\n    Age:\n      type: integer\n      example: 'bad'\n    Flag:\n      type: boolean\n      example: 'yes'\npaths: {}\n" }
+expected = [
+    { rule = "oas3-valid-schema-example", file = "api.yaml", start = 116, end = 121 },
+    { rule = "oas3-valid-schema-example", file = "api.yaml", start = 167, end = 172 },
+]
+
+[[cases]]
+name = "flags_example_not_in_enum"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\ncomponents:\n  schemas:\n    Color:\n      type: string\n      enum:\n        - red\n        - blue\n      example: green\npaths: {}\n" }
+expected = [
+    { rule = "oas3-valid-schema-example", file = "api.yaml", start = 158, end = 163 },
+]
+
+[[cases]]
+name = "accepts_valid_typed_and_nullable_examples"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\ncomponents:\n  schemas:\n    Age:\n      type: integer\n      example: 42\n    Score:\n      type: number\n      example: 42\n    Opt:\n      type: string\n      nullable: true\n      example: null\n    Color:\n      type: string\n      enum:\n        - red\n        - blue\n      example: red\npaths: {}\n" }
+expected = []

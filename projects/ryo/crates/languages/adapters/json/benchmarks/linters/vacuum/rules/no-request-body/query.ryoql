@@ -1,0 +1,8 @@
+match m: member {
+    name: k: string,
+    value: object {
+        has rb: member where rb.static_name = "requestBody"
+    }
+} where m.static_name in ["get", "delete"]
+  and m.qualified_name matches "^/paths/[^/]+/(get|delete)$";
+emit k;

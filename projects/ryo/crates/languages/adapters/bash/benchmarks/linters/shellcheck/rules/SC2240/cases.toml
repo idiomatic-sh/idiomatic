@@ -1,0 +1,17 @@
+[[cases]]
+name = "dot-with-args-posix-sh"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\n# shellcheck source=/dev/null\n. ./foo.sh arg1\n" }
+expected = [{ rule = "SC2240", file = "case.sh", start = 40, end = 55 }]
+
+[[cases]]
+name = "dot-with-args-bash-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck source=/dev/null\n. ./foo.sh arg1\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\n# shellcheck source=/dev/null\n# shellcheck disable=SC2240\n. ./foo.sh arg1\n" }
+expected = []

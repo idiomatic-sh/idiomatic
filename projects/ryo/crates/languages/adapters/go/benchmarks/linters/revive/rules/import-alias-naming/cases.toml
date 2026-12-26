@@ -1,0 +1,24 @@
+[[cases]]
+name = "underscore-alias"
+files = { "a.go" = "package p\n\nimport my_fmt \"fmt\"\n\nvar _ = my_fmt.Println\n" }
+expected = [{ file = "a.go", start = 18, end = 24 }]
+
+[[cases]]
+name = "uppercase-alias"
+files = { "a.go" = "package p\n\nimport MyFmt \"fmt\"\n\nvar _ = MyFmt.Println\n" }
+expected = [{ file = "a.go", start = 18, end = 23 }]
+
+[[cases]]
+name = "lowercase-alnum-ok"
+files = { "a.go" = "package p\n\nimport fmt2 \"fmt\"\n\nvar _ = fmt2.Println\n" }
+expected = []
+
+[[cases]]
+name = "blank-and-dot-ok"
+files = { "a.go" = "package p\n\nimport (\n\t_ \"fmt\"\n\t. \"os\"\n)\n\nvar _ = Args\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\n//revive:disable-next-line:import-alias-naming\nimport my_fmt \"fmt\"\n\nvar _ = my_fmt.Println\n" }
+expected = []

@@ -1,0 +1,6 @@
+match p: pair {
+    value: s: string
+} where p.file matches "(?:^|/)pyproject\.toml$"
+  and p.qualified_name = "project.name"
+  and s.string_decoded excludes "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$";
+emit s;

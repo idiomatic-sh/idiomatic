@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_passive_voice"
+files = { "doc.md" = "The file is created and the request was sent.\n" }
+expected = [
+    { rule = "Google.Passive", file = "doc.md", line = 1 },
+    { rule = "Google.Passive", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_active_voice"
+files = { "doc.md" = "The server creates the file and sends the request.\n" }
+expected = []
+
+[[cases]]
+name = "skips_inline_and_fenced_code"
+files = { "doc.md" = "State `is created` and:\n\n```\nwas sent\n```\n" }
+expected = []

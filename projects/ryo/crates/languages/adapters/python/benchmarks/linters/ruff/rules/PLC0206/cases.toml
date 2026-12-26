@@ -155,11 +155,12 @@ comparison = "full"
 files = { "case.py" = "d={}\nfor k in d:\n def f():\n  print(d[k])\n" }
 expected = [{ "rule" = "PLC0206", "file" = "case.py", "start" = 9, "end" = 15 }]
 
+# Upstream ruff 0.17.8 bug: PLC0206 skips Expr::Subscript children under Load context, missing `d[k]` inside `unknown[d[k]]`.
 [[cases]]
 name = "nested-load-boundary"
 comparison = "full"
 files = { "case.py" = "d={}\nfor k in d:\n x=unknown[d[k]]\n" }
-expected = []
+expected = [{ "rule" = "PLC0206", "file" = "case.py", "start" = 9, "end" = 15 }]
 
 [[cases]]
 name = "nested-store-traversal"
@@ -227,17 +228,19 @@ comparison = "full"
 files = { "case.py" = "def d()->dict: pass\nfor k in d:\n print(d[k])\n" }
 expected = [{ "rule" = "PLC0206", "file" = "case.py", "start" = 24, "end" = 30 }]
 
+# Upstream ruff 0.17.8 bug: PLC0206 resolves `dict` in `d = dict()` using the later `dict = unknown` rebinding instead of `builtins.dict` active at `d = dict()`.
 [[cases]]
 name = "dict-rebound-in-body"
 comparison = "full"
 files = { "case.py" = "d=dict()\nfor k in d:\n dict=unknown\n print(d[k])\n" }
-expected = []
+expected = [{ "rule" = "PLC0206", "file" = "case.py", "start" = 13, "end" = 19 }]
 
+# Upstream ruff 0.17.8 bug: PLC0206 resolves `dict` in `d = dict()` using the later `dict = unknown` rebinding after the loop.
 [[cases]]
 name = "dict-rebound-after-loop"
 comparison = "full"
 files = { "case.py" = "d=dict()\nfor k in d:\n print(d[k])\ndict=unknown\n" }
-expected = []
+expected = [{ "rule" = "PLC0206", "file" = "case.py", "start" = 13, "end" = 19 }]
 
 [[cases]]
 name = "dict-qualified-seen"

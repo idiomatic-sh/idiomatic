@@ -1,0 +1,6 @@
+match s: struct {
+    name: n: name where n.text = "Services",
+    not exists has "record-field-list" { has "record-field" },
+    not exists has "tuple-field-list" { has "tuple-field" }
+} where s.file glob ["**/composition.rs", "composition.rs"];
+emit s;

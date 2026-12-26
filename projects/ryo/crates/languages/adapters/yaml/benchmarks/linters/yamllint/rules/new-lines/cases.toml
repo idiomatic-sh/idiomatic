@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_dos_crlf_line_endings"
+files = { "a.yaml" = "a: 1\r\nb: 2\r\n" }
+expected = [
+    { rule = "new-lines", file = "a.yaml", start = 4, end = 6 },
+]
+
+[[cases]]
+name = "accepts_unix_lf_line_endings"
+files = { "a.yaml" = "a: 1\nb: 2\n" }
+expected = []

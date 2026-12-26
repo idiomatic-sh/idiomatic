@@ -1,0 +1,19 @@
+[[cases]]
+name = "flags_example_type_mismatches"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"components\":{\"schemas\":{\"Age\":{\"type\":\"integer\",\"example\":\"bad\"},\"Flag\":{\"type\":\"boolean\",\"example\":\"yes\"}}},\"paths\":{}}" }
+expected = [
+    { rule = "oas3-valid-schema-example", file = "api.json", start = 115, end = 120 },
+    { rule = "oas3-valid-schema-example", file = "api.json", start = 157, end = 162 },
+]
+
+[[cases]]
+name = "flags_example_not_in_enum"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"components\":{\"schemas\":{\"Color\":{\"type\":\"string\",\"enum\":[\"red\",\"blue\"],\"example\":\"green\"}}},\"paths\":{}}" }
+expected = [
+    { rule = "oas3-valid-schema-example", file = "api.json", start = 138, end = 145 },
+]
+
+[[cases]]
+name = "accepts_valid_typed_and_nullable_examples"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"components\":{\"schemas\":{\"Age\":{\"type\":\"integer\",\"example\":42},\"Opt\":{\"type\":\"string\",\"nullable\":true,\"example\":null},\"Color\":{\"type\":\"string\",\"enum\":[\"red\",\"blue\"],\"example\":\"red\"}}},\"paths\":{}}" }
+expected = []

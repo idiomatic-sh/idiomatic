@@ -1,0 +1,19 @@
+[[cases]]
+name = "duplicate-top-level-selector"
+files = { "a.css" = ".foo { color: red; }\n.foo { background: blue; }\n" }
+expected = [{ file = "a.css", start = 21, end = 25 }]
+
+[[cases]]
+name = "distinct-selectors-ok"
+files = { "a.css" = ".foo { color: red; }\n.bar { background: blue; }\n" }
+expected = []
+
+[[cases]]
+name = "different-media-scopes-ok"
+files = { "a.css" = ".foo { color: red; }\n@media screen { .foo { color: blue; } }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = ".foo { color: red; }\n/* stylelint-disable-next-line no-duplicate-selectors */\n.foo { background: blue; }\n" }
+expected = []

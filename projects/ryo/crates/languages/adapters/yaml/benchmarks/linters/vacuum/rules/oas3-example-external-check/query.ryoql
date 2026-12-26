@@ -1,0 +1,7 @@
+match ex: "block-mapping" | "flow-mapping" {
+    has vm: "block-mapping-pair" | "flow-pair" where vm.static_name = "value",
+    has em: "block-mapping-pair" | "flow-pair" {
+        value: ev: "flow-node" | "block-node" where ev.string_decoded != ""
+    } where em.static_name = "externalValue"
+} where ex.qualified_name matches "^/.*/examples/[^/]+$";
+emit ex;

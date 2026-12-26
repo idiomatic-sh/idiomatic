@@ -1,0 +1,23 @@
+[[cases]]
+name = "cat-maybes-map"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = catMaybes (map f x)\n" }
+expected = [{ rule = "use-map-maybe", file = "Case.hs", start = 26, end = 45 }]
+
+[[cases]]
+name = "cat-maybes-fmap"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = catMaybes (f <$> x)\n" }
+expected = [{ rule = "use-map-maybe", file = "Case.hs", start = 26, end = 45 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x = catMaybes x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use mapMaybe\" #-}\nmodule Case where\nh f x = catMaybes (map f x)\n" }
+expected = []

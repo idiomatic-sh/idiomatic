@@ -1,0 +1,7 @@
+match t: table {
+    key: k: key,
+    not exists has p: pair where p.static_name = "version",
+    not exists has pw: pair where pw.static_name = "version.workspace"
+} where t.file matches "(?:^|/)Cargo\.toml$"
+  and t.qualified_name = "package";
+emit k;

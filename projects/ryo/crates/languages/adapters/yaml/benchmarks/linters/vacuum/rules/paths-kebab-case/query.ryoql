@@ -1,0 +1,6 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    parent m: "block-mapping" | "flow-mapping"
+} where m.qualified_name matches "^/paths$"
+  and k.string_decoded excludes "^/(?:(?:[a-z0-9.\-]+|\{[^/]+\})(?:/|$))*$";
+emit k;

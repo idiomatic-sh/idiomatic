@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_non_string_classifier"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"1.0.0\"\nclassifiers = [42]\n" }
+expected = [
+    { rule = "pyproject-project-classifiers-type", file = "pyproject.toml", start = 57, end = 59 },
+]
+
+[[cases]]
+name = "accepts_string_classifiers"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"1.0.0\"\nclassifiers = [\"Programming Language :: Python :: 3\"]\n" }
+expected = []

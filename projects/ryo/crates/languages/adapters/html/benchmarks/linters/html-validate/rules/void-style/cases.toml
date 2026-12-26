@@ -1,0 +1,25 @@
+[[cases]]
+name = "self_closed_br_and_img_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><br/><img src=\"/a.png\" alt=\"A\" /></body></html>"
+
+[[cases.expected]]
+rule = "void-style"
+file = "index.html"
+start = 66
+end = 71
+
+[[cases.expected]]
+rule = "void-style"
+file = "index.html"
+start = 71
+end = 99
+
+[[cases]]
+name = "omitted_slash_void_elements_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><br><img src=\"/a.png\" alt=\"A\"></body></html>"
+

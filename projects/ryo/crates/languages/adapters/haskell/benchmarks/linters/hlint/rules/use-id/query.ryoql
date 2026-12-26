@@ -1,0 +1,8 @@
+match l: lambda {
+    patterns: patterns {
+        count(has _) = 1,
+        has p: variable
+    },
+    expression: e: variable
+} where p.binding_id = e.binding_id;
+emit l suppress comments("Use id") from "haskell/hlint/hlint-directives";

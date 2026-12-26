@@ -1,0 +1,7 @@
+match c: command {
+    argument: w: word {
+        has tok: token "word-lex" where tok.matches = "^[*?]"
+    },
+    not exists argument: dash: word where dash.static_name = "--"
+} where c.static_name in ["rm", "mv", "cp", "chmod", "chown", "ls", "cat", "grep", "tar", "zip", "du", "wc", "head", "tail"];
+emit w suppress comments("SC2035") from "bash/shellcheck/shellcheck-directives";

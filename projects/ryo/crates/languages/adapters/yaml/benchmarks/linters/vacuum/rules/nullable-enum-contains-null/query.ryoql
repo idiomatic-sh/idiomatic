@@ -1,0 +1,37 @@
+match m: "block-mapping" | "flow-mapping" {
+    has n: "block-mapping-pair" | "flow-pair" {
+        value: bv: "flow-node" where bv.static_name = "true"
+    } where n.static_name = "nullable",
+    has e: "block-mapping-pair" | "flow-pair" {
+        value: "block-node" {
+            has "block-sequence" {
+                not exists has "block-sequence-item" {
+                    has "flow-node" {
+                        has "plain-scalar" {
+                            has "null-scalar"
+                        }
+                    }
+                }
+            }
+        }
+    } where e.static_name = "enum"
+};
+emit m;
+
+match m: "block-mapping" | "flow-mapping" {
+    has n: "block-mapping-pair" | "flow-pair" {
+        value: bv: "flow-node" where bv.static_name = "true"
+    } where n.static_name = "nullable",
+    has e: "block-mapping-pair" | "flow-pair" {
+        value: "flow-node" {
+            has "flow-sequence" {
+                not exists has "flow-node" {
+                    has "plain-scalar" {
+                        has "null-scalar"
+                    }
+                }
+            }
+        }
+    } where e.static_name = "enum"
+};
+emit m;

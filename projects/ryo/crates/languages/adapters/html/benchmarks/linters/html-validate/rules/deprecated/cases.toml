@@ -1,0 +1,25 @@
+[[cases]]
+name = "center_and_marquee_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><center>Hi</center><marquee>Go</marquee></body></html>"
+
+[[cases.expected]]
+rule = "deprecated"
+file = "index.html"
+start = 66
+end = 85
+
+[[cases.expected]]
+rule = "deprecated"
+file = "index.html"
+start = 85
+end = 106
+
+[[cases]]
+name = "modern_elements_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><main><section><p>Ok</p></section></main></body></html>"
+

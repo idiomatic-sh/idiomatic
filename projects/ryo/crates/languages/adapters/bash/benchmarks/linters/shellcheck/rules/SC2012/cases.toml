@@ -1,0 +1,17 @@
+[[cases]]
+name = "ls-in-pipeline"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nls -l | head -n 5\n" }
+expected = [{ rule = "SC2012", file = "case.sh", start = 12, end = 17 }]
+
+[[cases]]
+name = "find-in-pipeline-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfind . -maxdepth 1 | head -n 5\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2012\nls -l | head -n 5\n" }
+expected = []

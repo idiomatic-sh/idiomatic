@@ -1,0 +1,9 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    value: v: "flow-node" | "block-node",
+    ancestor root_map: "block-mapping" | "flow-mapping" {
+        has oa: "block-mapping-pair" | "flow-pair" where oa.static_name = "openapi"
+    } where root_map.qualified_name = ""
+} where pair.static_name = "url"
+  and pair.qualified_name matches "^/servers/[0-9]+/url$"
+  and v.string_decoded ends_with "/";
+emit v;

@@ -1,0 +1,13 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match op: @pair {
+    value: v: "flow-node" | "block-node",
+    ancestor root_map: @mapping {
+        has oa: @pair where oa.static_name in ["openapi", "swagger"]
+    } where root_map.qualified_name = ""
+} where op.static_name = "operationId"
+  and op.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/operationId$"
+  and v.string_decoded != ""
+  and prior_count_in_file(v.string_decoded) > 0;
+emit v;

@@ -1,0 +1,6 @@
+match c: command {
+    argument: e: "simple-expansion" {
+        has sv: "special-variable-name" where sv.static_name = "*"
+    }
+};
+emit e suppress comments("SC2048") from "bash/shellcheck/shellcheck-directives";

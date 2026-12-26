@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_multiple_consecutive_blank_lines"
+files = { "doc.md" = "# Title\n\n\nParagraph\n" }
+expected = [
+    { rule = "MD012", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "ignores_multiple_blank_lines_inside_fenced_code"
+files = { "doc.md" = "# Title\n\n```text\nline 1\n\n\nline 2\n```\n" }
+expected = []
+
+[[cases]]
+name = "accepts_single_blank_line"
+files = { "doc.md" = "# Title\n\nParagraph\n" }
+expected = []

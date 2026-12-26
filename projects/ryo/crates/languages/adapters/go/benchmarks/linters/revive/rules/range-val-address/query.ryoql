@@ -1,0 +1,11 @@
+match f: "for-statement" {
+    has rc: "range-clause",
+    body: "block" {
+        contains u: "unary-expression" {
+            operand: "identifier" {
+                declaration decl: "range-clause"
+            }
+        } where u.op = "and"
+    }
+} where decl.start = rc.start;
+emit u suppress comments("range-val-address") from "go/revive/revive-directives";

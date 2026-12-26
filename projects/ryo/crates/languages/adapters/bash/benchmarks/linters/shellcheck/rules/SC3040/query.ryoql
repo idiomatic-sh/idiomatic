@@ -1,0 +1,7 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match c: command {
+    ancestor @posix_sh,
+    argument: w: word where w.static_name = "pipefail"
+} where c.static_name = "set";
+emit w suppress comments("SC3040") from "bash/shellcheck/shellcheck-directives";

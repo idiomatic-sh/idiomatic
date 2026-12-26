@@ -1,0 +1,5 @@
+match s: string {
+    parent a: array where a.qualified_name = "package.categories",
+    after string by expression_key
+} where s.file matches "(?:^|/)Cargo\.toml$";
+emit s;

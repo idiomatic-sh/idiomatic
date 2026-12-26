@@ -1,0 +1,7 @@
+match c: call {
+    target: t: identifier where t.static_name = "alias",
+    has arguments {
+        has d: dot { right: tuple }
+    }
+};
+emit d suppress comments("Credo.Check.Readability.MultiAlias") from "elixir/credo/credo-directives";

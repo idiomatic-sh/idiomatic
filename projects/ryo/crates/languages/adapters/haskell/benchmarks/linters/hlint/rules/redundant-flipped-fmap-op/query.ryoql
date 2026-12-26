@@ -1,0 +1,7 @@
+match i: infix {
+    operator: op: operator where op.static_name = "<&>",
+    "left-operand": apply {
+        function: a: variable where a.static_name = "asks"
+    }
+};
+emit i suppress comments("Redundant <&>") from "haskell/hlint/hlint-directives";

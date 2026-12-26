@@ -1,0 +1,6 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match c: command {
+    ancestor @posix_sh
+} where c.static_name = "let";
+emit c suppress comments("SC3039") from "bash/shellcheck/shellcheck-directives";

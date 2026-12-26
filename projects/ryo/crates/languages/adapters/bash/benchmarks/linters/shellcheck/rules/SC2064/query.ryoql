@@ -1,0 +1,6 @@
+match c: command {
+    first argument: s: string {
+        has "simple-expansion" | expansion | "command-substitution"
+    }
+} where c.static_name = "trap";
+emit s suppress comments("SC2064") from "bash/shellcheck/shellcheck-directives";

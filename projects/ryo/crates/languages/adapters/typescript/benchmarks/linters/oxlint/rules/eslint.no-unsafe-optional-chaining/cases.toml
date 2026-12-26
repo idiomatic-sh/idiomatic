@@ -199,6 +199,11 @@ files = { "case.ts" = "const f = ([a] = obj?.foo) => a;\n" }
 expected = []
 
 [[cases]]
+name = "object-destructuring-as"
+files = { "case.ts" = "const { a } = obj?.foo as { a: number };\n" }
+expected = [{ file = "case.ts", start = 14, end = 22 }]
+
+[[cases]]
 name = "directive"
 files = { "case.ts" = "// eslint-disable-next-line no-unsafe-optional-chaining\n(obj?.foo)();\n" }
 expected = []

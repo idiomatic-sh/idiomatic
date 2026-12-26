@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_project_without_version_or_dynamic"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\n" }
+expected = [
+    { rule = "pyproject-project-version-or-dynamic", file = "pyproject.toml", start = 1, end = 8 },
+]
+
+[[cases]]
+name = "accepts_project_with_dynamic_version"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\ndynamic = [\"version\"]\n" }
+expected = []
+
+[[cases]]
+name = "accepts_project_with_static_version"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n" }
+expected = []

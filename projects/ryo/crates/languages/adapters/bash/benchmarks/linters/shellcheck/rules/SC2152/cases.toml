@@ -1,0 +1,23 @@
+[[cases]]
+name = "return-out-of-range"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nf() { return 300; }\nf\n" }
+expected = [{ rule = "SC2152", file = "case.sh", start = 18, end = 28 }]
+
+[[cases]]
+name = "return-negative-number"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nf() { return -1; }\nf\n" }
+expected = [{ rule = "SC2152", file = "case.sh", start = 18, end = 27 }]
+
+[[cases]]
+name = "return-valid-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nf() { return 1; }\nf\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nf() {\n  # shellcheck disable=SC2152\n  return 300\n}\nf\n" }
+expected = []

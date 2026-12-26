@@ -1,0 +1,19 @@
+[[cases]]
+name = "flags_unverifiable_superlatives_and_guarantees"
+files = { "doc.md" = "This is the best and fastest option with the simplest setup that guarantees uptime.\n" }
+expected = [
+    { rule = "Google.ExcessiveClaims", file = "doc.md", line = 1 },
+    { rule = "Google.ExcessiveClaims", file = "doc.md", line = 1 },
+    { rule = "Google.ExcessiveClaims", file = "doc.md", line = 1 },
+    { rule = "Google.ExcessiveClaims", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_best_practices_and_plain_claims"
+files = { "doc.md" = "Follow best practices and apply this best practice for reliable builds.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Call `fastest()` and:\n\n```\nconst best = guarantees();\n```\n" }
+expected = []

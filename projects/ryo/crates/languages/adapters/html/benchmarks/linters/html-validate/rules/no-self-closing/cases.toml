@@ -1,0 +1,19 @@
+[[cases]]
+name = "self_closing_div_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div/></body></html>"
+
+[[cases.expected]]
+rule = "no-self-closing"
+file = "index.html"
+start = 66
+end = 72
+
+[[cases]]
+name = "svg_self_closing_and_normal_div_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div></div><svg><path d=\"M0 0\"/></svg></body></html>"
+

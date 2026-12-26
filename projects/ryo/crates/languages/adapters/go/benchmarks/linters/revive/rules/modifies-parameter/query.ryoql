@@ -1,0 +1,3 @@
+match id: "identifier"
+where id.binding_kind = "parameter" and id.binding_access in ["write", "read-write"];
+emit id suppress comments("modifies-parameter") from "go/revive/revive-directives";

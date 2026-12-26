@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_call_to_arg_using_function_without_args"
+files = { "a.sh" = "#!/bin/bash\nfoo() { echo \"$1\"; }\nfoo\n" }
+expected = [
+    { rule = "SC2119", file = "a.sh", start = 33, end = 36 },
+]
+
+[[cases]]
+name = "accepts_call_passing_arguments"
+files = { "a.sh" = "#!/bin/bash\nfoo() { echo \"$1\"; }\nfoo \"$@\"\n" }
+expected = []
+
+[[cases]]
+name = "accepts_call_to_zero_arg_function"
+files = { "a.sh" = "#!/bin/bash\nbar() { echo hi; }\nbar\n" }
+expected = []

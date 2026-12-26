@@ -1,0 +1,11 @@
+match f: file where f.capture = "^(?:\r?\n)*(\r?\n)[^\r\n]";
+emit f suppress comments("empty-lines") from "yaml/yamllint/yamllint-directives";
+
+match f: file where f.capture = "^(?:\r?\n)+(\r?\n)$";
+emit f suppress comments("empty-lines") from "yaml/yamllint/yamllint-directives";
+
+match f: file where f.capture = "[^\r\n]\r?\n(?:\r?\n)*(\r?\n)$";
+emit f suppress comments("empty-lines") from "yaml/yamllint/yamllint-directives";
+
+match f: file where f.capture = "(?m)^[^\r\n]+\r?\n(?:\r?\n){2,}(\r?\n)";
+emit f suppress comments("empty-lines") from "yaml/yamllint/yamllint-directives";

@@ -1,0 +1,14 @@
+[[cases]]
+name = "cache-image"
+files = { "src/outbound/store/interface.rs" = "use super::types::{Build, Image};\n\n/// What a run kept.\npub trait CachePort {\n    /// What the last run of this build kept, or an empty image.\n    fn load(&self, build: &Build) -> Image;\n\n    /// Keeps what this run found.\n    fn save(&self, build: &Build, image: &Image);\n}\n" }
+expected = [{ file = "src/outbound/store/interface.rs", start = 180, end = 185 }, { file = "src/outbound/store/interface.rs", start = 265, end = 270 }]
+
+[[cases]]
+name = "rows-of-the-core"
+files = { "src/outbound/store/interface.rs" = "use super::types::{FileDigest, Finding};\n\npub trait CheckStorePort {\n    fn files(&self) -> Vec<FileDigest>;\n    fn findings(&self) -> Vec<Finding>;\n    fn keep_check(&self, files: &[FileDigest], findings: &[Finding]);\n}\n" }
+expected = []
+
+[[cases]]
+name = "nested-image-replaced"
+files = { "src/outbound/store/interface.rs" = "use super::types::StoreImage;\n\npub trait CheckStorePort {\n    fn load(&self) -> StoreImage;\n    fn replace(&self, image: StoreImage);\n}\n" }
+expected = [{ file = "src/outbound/store/interface.rs", start = 80, end = 90 }, { file = "src/outbound/store/interface.rs", start = 121, end = 131 }]

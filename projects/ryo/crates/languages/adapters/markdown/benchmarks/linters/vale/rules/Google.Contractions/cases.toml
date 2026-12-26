@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_uncontracted_phrases"
+files = { "doc.md" = "It is clear you do not need this and cannot fail.\n" }
+expected = [
+    { rule = "Google.Contractions", file = "doc.md", line = 1 },
+    { rule = "Google.Contractions", file = "doc.md", line = 1 },
+    { rule = "Google.Contractions", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_contractions"
+files = { "doc.md" = "It's clear you don't need this and can't fail.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_spans_and_blocks"
+files = { "doc.md" = "Check `do not` and:\n\n```\nit is not checked\n```\n" }
+expected = []

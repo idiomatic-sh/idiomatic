@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_mv_with_single_argument"
+files = { "a.sh" = "#!/bin/bash\nmv file1\n" }
+expected = [
+    { rule = "SC2224", file = "a.sh", start = 12, end = 20 },
+]
+
+[[cases]]
+name = "accepts_mv_with_source_and_destination"
+files = { "a.sh" = "#!/bin/bash\nmv file1 file2\n" }
+expected = []

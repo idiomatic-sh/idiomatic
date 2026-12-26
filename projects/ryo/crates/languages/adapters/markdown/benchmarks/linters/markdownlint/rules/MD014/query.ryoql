@@ -1,0 +1,6 @@
+match l: token "code-line" {
+    parent fenced-code-block | indented-code-block {
+        not exists has other: token "code-line" where other.excludes = "^\s*$|^\s*\$\s+"
+    }
+} where l.matches = "^\s*\$\s+";
+emit l suppress comments("MD014", "commands-show-output") from "markdown/markdownlint/directives";

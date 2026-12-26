@@ -1,0 +1,9 @@
+match r: "at-rule" {
+    prelude: p: "prelude",
+    after prev: "at-rule" {
+        prelude: pp: "prelude"
+    }
+} where r.static_name matches "(?i)^import$"
+    and prev.static_name matches "(?i)^import$"
+    and p.expression_key = pp.expression_key;
+emit r suppress comments("no-duplicate-at-import-rules") from "css/stylelint/stylelint-directives";

@@ -1,0 +1,11 @@
+match a: apply {
+    function: apply {
+        function: t: variable where t.qualified_name = "Prelude.take"
+    },
+    argument: parens {
+        expression: apply {
+            function: r: variable where r.qualified_name = "Prelude.repeat"
+        }
+    }
+};
+emit a suppress comments("Use replicate") from "haskell/hlint/hlint-directives";

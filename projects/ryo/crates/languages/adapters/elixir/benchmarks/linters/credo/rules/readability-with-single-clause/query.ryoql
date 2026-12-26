@@ -1,0 +1,8 @@
+match w: call {
+    target: t: identifier where t.static_name = "with",
+    has arguments {
+        count(has c: "binary-operator" where c.op = "<-") = 1
+    },
+    has "do-block" { has "else-block" }
+};
+emit w suppress comments("Credo.Check.Readability.WithSingleClause") from "elixir/credo/credo-directives";

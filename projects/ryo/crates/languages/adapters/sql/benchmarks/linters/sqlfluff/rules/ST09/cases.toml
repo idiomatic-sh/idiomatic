@@ -1,0 +1,14 @@
+[[cases]]
+name = "later-table-first-in-on"
+files = { "a.sql" = "SELECT a.id FROM t AS a INNER JOIN u AS b ON b.id = a.id;\n" }
+expected = [{ file = "a.sql", start = 45, end = 56 }]
+
+[[cases]]
+name = "earlier-table-first-in-on-ok"
+files = { "a.sql" = "SELECT a.id FROM t AS a INNER JOIN u AS b ON a.id = b.id;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a.id FROM t AS a INNER JOIN u AS b ON b.id = a.id; -- noqa: ST09\n" }
+expected = []

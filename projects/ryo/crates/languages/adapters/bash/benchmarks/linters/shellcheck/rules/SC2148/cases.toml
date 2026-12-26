@@ -1,0 +1,23 @@
+[[cases]]
+name = "missing-shebang"
+comparison = "full"
+files = { "case.sh" = "echo hi\n" }
+expected = [{ rule = "SC2148", file = "case.sh", start = 0, end = 8 }]
+
+[[cases]]
+name = "with-bash-shebang-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho hi\n" }
+expected = []
+
+[[cases]]
+name = "with-env-shebang-negative"
+comparison = "full"
+files = { "case.sh" = "#!/usr/bin/env bash\necho hi\n" }
+expected = []
+
+[[cases]]
+name = "with-shell-directive-negative"
+comparison = "full"
+files = { "case.sh" = "# shellcheck shell=bash\necho hi\n" }
+expected = []

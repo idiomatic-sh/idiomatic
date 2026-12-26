@@ -1,0 +1,56 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+pattern non_str = "integer-scalar" | "float-scalar" | "boolean-scalar";
+pattern non_int = "float-scalar" | "string-scalar" | "boolean-scalar";
+pattern quoted = "single-quote-scalar" | "double-quote-scalar";
+
+match bad: @non_str {
+    parent "plain-scalar" { parent "flow-node" { parent "block-sequence-item" {
+        parent "block-sequence" { parent "block-node" {
+            parent em: @pair { parent @mapping {
+                has tm: @pair { value: tv: "flow-node" where tv.string_decoded = "string" } where tm.static_name = "type"
+            } } where em.static_name = "enum"
+        } }
+    } } }
+};
+emit bad;
+
+match bad: @non_int {
+    parent "plain-scalar" { parent "flow-node" { parent "block-sequence-item" {
+        parent "block-sequence" { parent "block-node" {
+            parent em: @pair { parent @mapping {
+                has tm: @pair { value: tv: "flow-node" where tv.string_decoded = "integer" } where tm.static_name = "type"
+            } } where em.static_name = "enum"
+        } }
+    } } }
+};
+emit bad;
+
+match bad: @non_str {
+    parent "plain-scalar" { parent "flow-node" { parent "flow-sequence" {
+        parent "flow-node" { parent em: @pair { parent @mapping {
+            has tm: @pair { value: tv: "flow-node" where tv.string_decoded = "string" } where tm.static_name = "type"
+        } } where em.static_name = "enum" }
+    } } }
+};
+emit bad;
+
+match bad: @non_int {
+    parent "plain-scalar" { parent "flow-node" { parent "flow-sequence" {
+        parent "flow-node" { parent em: @pair { parent @mapping {
+            has tm: @pair { value: tv: "flow-node" where tv.string_decoded = "integer" } where tm.static_name = "type"
+        } } where em.static_name = "enum" }
+    } } }
+};
+emit bad;
+
+match bad: @quoted {
+    parent "flow-node" { parent "block-sequence-item" {
+        parent "block-sequence" { parent "block-node" {
+            parent em: @pair { parent @mapping {
+                has tm: @pair { value: tv: "flow-node" where tv.string_decoded in ["integer", "number", "boolean"] } where tm.static_name = "type"
+            } } where em.static_name = "enum"
+        } }
+    } }
+};
+emit bad;

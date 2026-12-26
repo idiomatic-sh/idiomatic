@@ -1,0 +1,14 @@
+[[cases]]
+name = "camel-case-custom-media"
+files = { "a.css" = "@custom-media --smallViewport (max-width: 30em);\n" }
+expected = [{ file = "a.css", start = 14, end = 29 }]
+
+[[cases]]
+name = "kebab-case-custom-media-ok"
+files = { "a.css" = "@custom-media --small-viewport (max-width: 30em);\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "@custom-media --smallViewport (max-width: 30em); /* stylelint-disable-line custom-media-pattern */\n" }
+expected = []

@@ -1,0 +1,17 @@
+[[cases]]
+name = "local-posix-sh"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\nf() {\n  local x=1\n  echo \"$x\"\n}\n" }
+expected = [{ rule = "SC3043", file = "case.sh", start = 18, end = 27 }]
+
+[[cases]]
+name = "local-bash-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nf() {\n  local x=1\n  echo \"$x\"\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\nf() {\n  # shellcheck disable=SC3043\n  local x=1\n  echo \"$x\"\n}\n" }
+expected = []

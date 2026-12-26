@@ -1,0 +1,36 @@
+[[cases]]
+name = "piped-and-nested-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs) do
+    a = Enum.filter(xs, &(&1 > 0)) |> Enum.reject(&(&1 == 5))
+    b = Enum.reject(Enum.filter(xs, &(&1 > 0)), &(&1 == 5))
+    {a, b}
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-filter-reject", file = "lib/demo.ex", line = 3 },
+  { rule = "refactor-filter-reject", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "fused-call-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs), do: Enum.filter(xs, &(&1 > 0 and &1 != 5))
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs) do
+    # credo:disable-for-next-line Credo.Check.Refactor.FilterReject
+    Enum.filter(xs, &(&1 > 0)) |> Enum.reject(&(&1 == 5))
+  end
+end
+""" }
+expected = []

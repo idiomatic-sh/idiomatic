@@ -1,0 +1,24 @@
+[[cases]]
+name = "valid-explain-contract"
+files = { "src/pattern_plan/interface.rs" = "pub trait PatternPlanServicePort: Send + Sync {\n    fn lower(&self) -> Result<MatchPlan, PatternFault>;\n    fn explain(&self, plan: &MatchPlan) -> PlanProfile;\n}\n" }
+expected = []
+
+[[cases]]
+name = "missing-explain-method"
+files = { "src/pattern_plan/interface.rs" = "pub trait PatternPlanServicePort: Send + Sync {\n    fn lower(&self) -> Result<MatchPlan, PatternFault>;\n}\n" }
+expected = [{ file = "src/pattern_plan/interface.rs", start = 0, end = 106 }]
+
+[[cases]]
+name = "missing-plan-profile-type"
+files = { "src/pattern_plan/interface.rs" = "use crate::PlanProfile;\npub trait PatternPlanServicePort: Send + Sync {\n    fn explain(&self, plan: &PlanProfile) -> usize;\n}\n" }
+expected = [{ file = "src/pattern_plan/interface.rs", start = 0, end = 126 }]
+
+[[cases]]
+name = "misleading-param-name-rejected"
+files = { "src/pattern_plan/interface.rs" = "pub trait PatternPlanServicePort: Send + Sync {\n    fn lower(&self, explain: &MatchPlan) -> PlanProfile;\n}\n" }
+expected = [{ file = "src/pattern_plan/interface.rs", start = 0, end = 107 }]
+
+[[cases]]
+name = "unrelated-free-fn-rejected"
+files = { "src/pattern_plan/interface.rs" = "pub trait PatternPlanServicePort: Send + Sync {\n    fn lower(&self) -> Result<MatchPlan, PatternFault>;\n}\nfn explain() -> PlanProfile { todo!() }\n" }
+expected = [{ file = "src/pattern_plan/interface.rs", start = 0, end = 146 }]

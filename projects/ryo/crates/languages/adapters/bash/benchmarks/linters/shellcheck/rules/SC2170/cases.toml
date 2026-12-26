@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_non_numeric_string_in_numeric_test"
+files = { "a.sh" = "#!/bin/bash\na=1\n[ \"$a\" -eq \"foo\" ]\n" }
+expected = [
+    { rule = "SC2170", file = "a.sh", start = 27, end = 32 },
+]
+
+[[cases]]
+name = "flags_unquoted_word_in_numeric_test"
+files = { "a.sh" = "#!/bin/bash\na=1\n[ \"$a\" -gt bar ]\n" }
+expected = [
+    { rule = "SC2170", file = "a.sh", start = 27, end = 30 },
+]
+
+[[cases]]
+name = "accepts_integer_literal_in_numeric_test"
+files = { "a.sh" = "#!/bin/bash\na=1\n[ \"$a\" -eq 42 ]\n" }
+expected = []

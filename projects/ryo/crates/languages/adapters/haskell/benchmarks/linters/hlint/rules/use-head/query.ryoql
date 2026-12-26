@@ -1,0 +1,4 @@
+match i: infix {
+    "right-operand": r: literal where r.numeric_value = 0
+} where i.op = "!!";
+emit i suppress comments("Use head") from "haskell/hlint/hlint-directives";

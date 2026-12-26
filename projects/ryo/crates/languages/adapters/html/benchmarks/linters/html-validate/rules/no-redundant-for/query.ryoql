@@ -1,0 +1,10 @@
+match f: attribute {
+    parent lbl: "element" {
+        contains ctrl: "element" {
+            attribute: id_attr: attribute where id_attr.static_name = "id"
+        }
+    } where lbl.qualified_name = "html:label"
+} where f.static_name = "for"
+    and f.string_decoded = id_attr.string_decoded
+    and f.string_decoded matches "\S";
+emit f suppress comments("no-redundant-for") from "html/html-validate/html-validate-directives";

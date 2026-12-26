@@ -1,0 +1,9 @@
+match c: command {
+    not exists argument: fl: word where fl.static_name in ["-e", "-ne", "-en"],
+    argument: s: string {
+        has sc: "string-content" {
+            has tok: token "string-content-lex" where tok.matches = "\\[ntr]"
+        }
+    }
+} where c.static_name = "echo";
+emit c suppress comments("SC2028") from "bash/shellcheck/shellcheck-directives";

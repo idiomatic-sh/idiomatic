@@ -1,0 +1,6 @@
+const PHRASING_CONTENT_PARENTS = [
+    "abbr", "b", "bdi", "bdo", "button", "cite", "code", "data", "datalist", "dfn", "em", "h1",
+    "h2", "h3", "h4", "h5", "h6", "i", "kbd", "label", "legend", "mark", "meter", "output", "p",
+    "pre", "progress", "q", "rb", "rp", "rt", "rtc", "ruby", "s", "samp", "small", "span",
+    "strong", "sub", "summary", "sup", "time", "u", "var"
+];

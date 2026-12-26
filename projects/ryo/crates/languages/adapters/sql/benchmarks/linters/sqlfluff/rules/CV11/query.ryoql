@@ -1,0 +1,17 @@
+match op: token keyword | "double-colon" {
+    not exists parent "column-ref" | "table-ref" | "table-alias" | "column-alias" | cte,
+    not exists next token "l-paren" {
+        next "select-item" {
+            operand: "other-expr" {
+                has u1: token keyword where u1.matches = "(?i)^using$"
+            }
+        }
+    },
+    not exists next token "l-paren" {
+        next "other-expr" {
+            has u2: token keyword where u2.matches = "(?i)^using$"
+        }
+    }
+} where (op.text matches "(?i)^(cast|convert)$" or op.text = "::")
+  and first_in_file(lower(op.text)) != lower(op.text);
+emit op suppress comments("CV11") from "sql/sqlfluff/sqlfluff-directives";

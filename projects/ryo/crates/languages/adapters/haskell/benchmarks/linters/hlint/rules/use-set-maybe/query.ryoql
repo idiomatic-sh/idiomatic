@@ -1,0 +1,7 @@
+match i: infix {
+    operator: op: operator where op.static_name = ".~",
+    "right-operand": apply {
+        function: j: constructor where j.static_name = "Just"
+    }
+};
+emit i suppress comments("Use ?~") from "haskell/hlint/hlint-directives";

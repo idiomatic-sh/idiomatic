@@ -1,0 +1,23 @@
+[[cases]]
+name = "head-reverse-parens"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo xs = head (reverse xs)\n" }
+expected = [{ rule = "use-last", file = "Case.hs", start = 27, end = 44 }]
+
+[[cases]]
+name = "head-dot-reverse"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo = head . reverse\n" }
+expected = [{ rule = "use-last", file = "Case.hs", start = 24, end = 38 }]
+
+[[cases]]
+name = "last-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo xs = last xs\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use last\" #-}\nmodule Case where\nfoo xs = head (reverse xs)\n" }
+expected = []

@@ -1,0 +1,17 @@
+import const GLOBAL_ENUM_ATTRS from "html/html-validate/global-enum-attrs";
+import const GLOBAL_ENUM_VALUES from "html/html-validate/global-enum-values";
+import const ELEMENT_ENUM_ATTRS from "html/html-validate/element-enum-attrs";
+import const ELEMENT_ENUM_VALUES from "html/html-validate/element-enum-values";
+
+match e: "element" {
+    attribute: a: attribute where a.static_name in @GLOBAL_ENUM_ATTRS
+} where e.qualified_name starts_with "html:"
+    and (a.static_name, lower(a.string_decoded)) not in @GLOBAL_ENUM_VALUES;
+emit a suppress comments("attribute-allowed-values") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    attribute: a: attribute
+} where e.qualified_name starts_with "html:"
+    and (e.static_name, a.static_name) in @ELEMENT_ENUM_ATTRS
+    and (e.static_name, a.static_name, lower(a.string_decoded)) not in @ELEMENT_ENUM_VALUES;
+emit a suppress comments("attribute-allowed-values") from "html/html-validate/html-validate-directives";

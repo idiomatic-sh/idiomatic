@@ -1,0 +1,9 @@
+match a: "variable-assignment" {
+    name: v: "variable-name" {
+        declaration prev: "variable-assignment" {
+            value: array
+        }
+    },
+    value: val: word | string | "raw-string"
+} where a.op = "=" and a.start > prev.start;
+emit a suppress comments("SC2178") from "bash/shellcheck/shellcheck-directives";

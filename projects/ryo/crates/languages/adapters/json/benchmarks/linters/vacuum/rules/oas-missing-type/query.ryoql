@@ -1,0 +1,8 @@
+match obj: object {
+    not exists has m: member where m.static_name in [
+        "type", "$ref", "enum", "const", "allOf", "anyOf", "oneOf",
+        "properties", "items", "additionalProperties", "patternProperties"
+    ],
+    parent p: member
+} where p.qualified_name matches "^/components/schemas/[^/]+$|^/.*/properties/[^/]+$";
+emit obj;

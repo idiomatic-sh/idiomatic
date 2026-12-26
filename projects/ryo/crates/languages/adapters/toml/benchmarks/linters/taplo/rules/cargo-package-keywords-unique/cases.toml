@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_duplicate_keyword"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nkeywords = [\"toml\", \"parser\", \"toml\"]\n" }
+expected = [
+    { rule = "cargo-package-keywords-unique", file = "Cargo.toml", start = 72, end = 78 },
+]
+
+[[cases]]
+name = "accepts_unique_keywords"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nkeywords = [\"toml\", \"parser\"]\n" }
+expected = []

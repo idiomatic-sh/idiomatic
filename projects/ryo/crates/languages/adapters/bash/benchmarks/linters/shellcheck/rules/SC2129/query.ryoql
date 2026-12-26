@@ -1,0 +1,17 @@
+match r2: "redirected-statement" {
+    parent program | "compound-statement" | "do-group" | "if-statement",
+    redirect: f2: "file-redirect" {
+        destination: d2: word | string | "raw-string"
+    } where f2.static_name = ">>",
+    prior r1: "redirected-statement" {
+        redirect: f1: "file-redirect" {
+            destination: d1: word | string | "raw-string"
+        } where f1.static_name = ">>"
+    },
+    first before r3: "redirected-statement" {
+        redirect: f3: "file-redirect" {
+            destination: d3: word | string | "raw-string"
+        } where f3.static_name = ">>"
+    }
+} where d1.expression_key = d2.expression_key and d2.expression_key = d3.expression_key;
+emit r1 suppress comments("SC2129") from "bash/shellcheck/shellcheck-directives";

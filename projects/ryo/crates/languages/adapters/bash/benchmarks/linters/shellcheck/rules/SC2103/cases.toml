@@ -1,0 +1,17 @@
+[[cases]]
+name = "cd-and-cd-back-in-loop"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor d in */; do\n  cd \"$d\"\n  echo ok\n  cd ..\ndone\n" }
+expected = [{ rule = "SC2103", file = "case.sh", start = 50, end = 55 }]
+
+[[cases]]
+name = "subshell-cd-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor d in */; do\n  ( cd \"$d\" && echo ok )\ndone\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor d in */; do\n  cd \"$d\"\n  echo ok\n  # shellcheck disable=SC2103\n  cd ..\ndone\n" }
+expected = []

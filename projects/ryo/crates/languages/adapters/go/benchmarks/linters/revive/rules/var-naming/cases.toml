@@ -1,0 +1,29 @@
+[[cases]]
+name = "underscore-in-var"
+files = { "a.go" = "package p\n\nvar my_var = 1\n" }
+expected = [{ file = "a.go", start = 15, end = 21 }]
+
+[[cases]]
+name = "all-caps-const"
+files = { "a.go" = "package p\n\nconst MAX_SIZE = 10\n" }
+expected = [{ file = "a.go", start = 17, end = 25 }]
+
+[[cases]]
+name = "bad-initialism-id"
+files = { "a.go" = "package p\n\nvar userId = 1\n" }
+expected = [{ file = "a.go", start = 15, end = 21 }]
+
+[[cases]]
+name = "bad-initialism-in-type"
+files = { "a.go" = "package p\n\ntype JsonParser struct{}\n" }
+expected = [{ file = "a.go", start = 16, end = 26 }]
+
+[[cases]]
+name = "idiomatic-names-ok"
+files = { "a.go" = "package p\n\nvar userID = 1\nvar id = 2\ntype JSONParser struct{}\nfunc getHTTP() {}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\n//revive:disable-next-line:var-naming\nvar userId = 1\n" }
+expected = []

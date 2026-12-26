@@ -1,0 +1,24 @@
+[[cases]]
+name = "uppercase-display-keyword"
+files = { "a.css" = "a { display: BLOCK; }\n" }
+expected = [{ file = "a.css", start = 13, end = 18 }]
+
+[[cases]]
+name = "mixed-case-color-keyword"
+files = { "a.css" = "a { color: currentColor; }\n" }
+expected = [{ file = "a.css", start = 11, end = 23 }]
+
+[[cases]]
+name = "uppercase-generic-font-family"
+files = { "a.css" = "a { font-family: Arial, Sans-Serif; }\n" }
+expected = [{ file = "a.css", start = 24, end = 34 }]
+
+[[cases]]
+name = "custom-font-animation-and-var-ok"
+files = { "a.css" = "a { font-family: Helvetica, sans-serif; animation-name: FadeIn; color: var(--PrimaryColor); background: ButtonFace; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "a {\n  /* stylelint-disable-next-line value-keyword-case */\n  display: BLOCK;\n}\n" }
+expected = []

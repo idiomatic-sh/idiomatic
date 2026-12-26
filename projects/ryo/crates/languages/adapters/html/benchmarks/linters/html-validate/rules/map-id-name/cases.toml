@@ -1,0 +1,19 @@
+[[cases]]
+name = "mismatched_map_id_and_name_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><map id=\"foo\" name=\"bar\"></map></body></html>"
+
+[[cases.expected]]
+rule = "map-id-name"
+file = "index.html"
+start = 71
+end = 79
+
+[[cases]]
+name = "matching_map_id_and_name_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><map id=\"foo\" name=\"foo\"></map></body></html>"
+

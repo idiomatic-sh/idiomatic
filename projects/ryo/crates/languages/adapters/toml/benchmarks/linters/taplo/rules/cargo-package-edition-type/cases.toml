@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_integer_edition"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = 2021\n" }
+expected = [
+    { rule = "cargo-package-edition-type", file = "Cargo.toml", start = 52, end = 56 },
+]
+
+[[cases]]
+name = "accepts_string_edition"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n" }
+expected = []

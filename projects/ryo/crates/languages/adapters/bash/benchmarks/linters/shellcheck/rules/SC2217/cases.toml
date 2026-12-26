@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_input_redirect_to_echo"
+files = { "a.sh" = "#!/bin/bash\necho hi < file\n" }
+expected = [
+    { rule = "SC2217", file = "a.sh", start = 20, end = 26 },
+]
+
+[[cases]]
+name = "accepts_output_redirect_from_echo"
+files = { "a.sh" = "#!/bin/bash\necho hi > file\n" }
+expected = []
+
+[[cases]]
+name = "accepts_input_redirect_to_cat"
+files = { "a.sh" = "#!/bin/bash\ncat < file\n" }
+expected = []

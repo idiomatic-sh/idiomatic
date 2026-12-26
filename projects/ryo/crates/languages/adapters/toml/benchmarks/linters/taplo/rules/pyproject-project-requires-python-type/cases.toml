@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_float_requires_python"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"1.0.0\"\nrequires-python = 3.12\n" }
+expected = [
+    { rule = "pyproject-project-requires-python-type", file = "pyproject.toml", start = 60, end = 64 },
+]
+
+[[cases]]
+name = "accepts_string_requires_python"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"1.0.0\"\nrequires-python = \">=3.10\"\n" }
+expected = []

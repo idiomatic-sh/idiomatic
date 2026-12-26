@@ -1,4 +1,4 @@
-pattern invoke = "call-expression" | "new-expression" { callee: identifier { has t: token "identifier-token" where t.matches = "^(fetch|Request)$" }, count(has lp: token punctuator where lp.text = "(") = 1, count(arguments: _) = 2 };
+pattern invoke = "call-expression" | "new-expression" { callee: c: identifier where c.text in ["fetch", "Request"], count(has lp: token punctuator where lp.text = "(") = 1, count(arguments: _) = 2 };
 pattern data = "object-expression" { not exists properties: "spread-element", last properties: property { key: lastBody: identifier where lastBody.text = "body" }, properties: property { key: n: identifier where n.text = "body", not exists value: v: identifier where v.text = "undefined", not exists value: l: literal where l.text = "null", not exists value: "unary-expression" { operator: neg: token keyword where neg.text = "void" } } };
 pattern method = property { key: name: identifier where name.text = "method" };
 pattern verb = identifier { has methodWord: token "identifier-token" where methodWord.text = "method" };

@@ -1,0 +1,17 @@
+[[cases]]
+name = "arith-command-posix-sh"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\n(( x = 1 ))\necho \"$x\"\n" }
+expected = [{ rule = "SC3006", file = "case.sh", start = 10, end = 21 }]
+
+[[cases]]
+name = "arith-command-bash-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n(( x = 1 ))\necho \"$x\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\n# shellcheck disable=SC3006\n(( x = 1 ))\necho \"$x\"\n" }
+expected = []

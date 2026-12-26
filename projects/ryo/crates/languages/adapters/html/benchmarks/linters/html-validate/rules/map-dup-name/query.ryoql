@@ -1,0 +1,6 @@
+match e: "element" {
+    attribute: a: attribute where a.static_name = "name"
+} where e.qualified_name = "html:map"
+    and a.string_decoded != ""
+    and prior_count_in_file(a.string_decoded) > 0;
+emit a suppress comments("map-dup-name") from "html/html-validate/html-validate-directives";

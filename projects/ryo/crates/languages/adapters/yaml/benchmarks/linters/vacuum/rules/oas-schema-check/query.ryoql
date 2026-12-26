@@ -1,0 +1,42 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match tp: @pair {
+    value: v: "flow-node" | "block-node",
+    ancestor root_map: @mapping {
+        has oa: @pair where oa.static_name = "openapi"
+    } where root_map.qualified_name = ""
+} where tp.static_name = "type"
+  and tp.qualified_name matches "^(/components/schemas/[^/]+|.*/(schema|items|additionalProperties|not)|.*/(properties|patternProperties)/[^/]+|.*/(allOf|anyOf|oneOf)/[0-9]+)/type$"
+  and v.string_decoded not in ["string", "number", "integer", "boolean", "array", "object", "null"];
+emit v;
+
+match item: "flow-node" | "block-node" {
+    parent "block-sequence-item" {
+        parent "block-sequence" {
+            parent "block-node" {
+                parent tp: @pair {
+                    ancestor root_map: @mapping {
+                        has oa: @pair where oa.static_name = "openapi"
+                    } where root_map.qualified_name = ""
+                } where tp.static_name = "type"
+            }
+        }
+    }
+} where tp.qualified_name matches "^(/components/schemas/[^/]+|.*/(schema|items|additionalProperties|not)|.*/(properties|patternProperties)/[^/]+|.*/(allOf|anyOf|oneOf)/[0-9]+)/type$"
+  and item.string_decoded not in ["string", "number", "integer", "boolean", "array", "object", "null"];
+emit item;
+
+match item: "flow-node" {
+    parent "flow-sequence" {
+        parent "flow-node" {
+            parent tp: @pair {
+                ancestor root_map: @mapping {
+                    has oa: @pair where oa.static_name = "openapi"
+                } where root_map.qualified_name = ""
+            } where tp.static_name = "type"
+        }
+    }
+} where tp.qualified_name matches "^(/components/schemas/[^/]+|.*/(schema|items|additionalProperties|not)|.*/(properties|patternProperties)/[^/]+|.*/(allOf|anyOf|oneOf)/[0-9]+)/type$"
+  and item.string_decoded not in ["string", "number", "integer", "boolean", "array", "object", "null"];
+emit item;

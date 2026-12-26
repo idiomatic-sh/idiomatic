@@ -1,0 +1,7 @@
+match p: token "ident-token" {
+    prev token "colon-token",
+    ancestor "prelude" {
+        parent "qualified-rule"
+    }
+} where p.static_name matches "(?i)^(?:-(?:webkit|moz|ms)-input-placeholder|-moz-placeholder|-ms-input-placeholder|-webkit-full-screen|-moz-full-screen|-ms-fullscreen|-webkit-any-link|-moz-any-link|-moz-selection|-webkit-autofill)$";
+emit p suppress comments("selector-no-vendor-prefix") from "css/stylelint/stylelint-directives";

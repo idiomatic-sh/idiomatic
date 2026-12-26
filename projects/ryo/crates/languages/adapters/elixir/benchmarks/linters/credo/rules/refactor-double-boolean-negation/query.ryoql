@@ -1,0 +1,4 @@
+match u: "unary-operator" {
+    operand: inner: "unary-operator" where inner.op in ["!", "not"]
+} where u.op in ["!", "not"];
+emit u suppress comments("Credo.Check.Refactor.DoubleBooleanNegation") from "elixir/credo/credo-directives";

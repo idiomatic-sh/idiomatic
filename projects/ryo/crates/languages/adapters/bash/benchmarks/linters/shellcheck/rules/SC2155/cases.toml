@@ -1,0 +1,17 @@
+[[cases]]
+name = "local-with-cmd-sub"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nf() {\n  local x=$(date)\n  echo \"$x\"\n}\nf\n" }
+expected = [{ rule = "SC2155", file = "case.sh", start = 26, end = 35 }]
+
+[[cases]]
+name = "declare-then-assign-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nf() {\n  local x\n  x=$(date)\n  echo \"$x\"\n}\nf\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nf() {\n  # shellcheck disable=SC2155\n  local x=$(date)\n  echo \"$x\"\n}\nf\n" }
+expected = []

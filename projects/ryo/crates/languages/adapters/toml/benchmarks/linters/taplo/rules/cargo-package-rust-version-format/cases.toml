@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_invalid_rust_version"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nrust-version = \"1.80.0-nightly\"\n" }
+expected = [
+    { rule = "cargo-package-rust-version-format", file = "Cargo.toml", start = 57, end = 73 },
+]
+
+[[cases]]
+name = "accepts_two_part_and_three_part_rust_version"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nrust-version = \"1.85\"\n" }
+expected = []

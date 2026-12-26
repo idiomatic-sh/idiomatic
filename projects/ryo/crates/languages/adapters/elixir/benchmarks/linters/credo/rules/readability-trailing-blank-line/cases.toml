@@ -1,0 +1,16 @@
+[[cases]]
+name = "missing-final-newline-flagged"
+files = { "lib/demo.ex" = "defmodule Demo do\n  def ok, do: :ok\nend" }
+expected = [
+  { rule = "readability-trailing-blank-line", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "trailing-newline-allowed"
+files = { "lib/demo.ex" = "defmodule Demo do\n  def ok, do: :ok\nend\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-for-file"
+files = { "lib/demo.ex" = "# credo:disable-for-this-file Credo.Check.Readability.TrailingBlankLine\ndefmodule Demo do\nend" }
+expected = []

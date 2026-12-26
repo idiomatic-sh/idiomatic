@@ -1,0 +1,26 @@
+[[cases]]
+name = "inline_style_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div style=\"color: red\">Hi</div></body></html>"
+
+[[cases.expected]]
+rule = "no-inline-style"
+file = "index.html"
+start = 71
+end = 89
+
+[[cases]]
+name = "class_attr_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div class=\"red\">Hi</div></body></html>"
+
+[[cases]]
+name = "directive_suppresses_inline_style"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html>\n<html lang=\"en\">\n<head><title>T</title></head>\n<body>\n<!-- [html-validate-disable-next no-inline-style] -->\n<div style=\"color: red\">Hi</div>\n</body>\n</html>"
+

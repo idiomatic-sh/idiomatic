@@ -1,0 +1,30 @@
+[[cases]]
+name = "flags_skipped_heading_level"
+files = { "doc.md" = "# Heading 1\n\n### Heading 3\n" }
+expected = [
+    { rule = "MD001", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "accepts_incrementing_and_decreasing_levels"
+files = { "doc.md" = "# Heading 1\n\n## Heading 2\n\n### Heading 3\n\n# Back to 1\n" }
+expected = []
+
+[[cases]]
+name = "respects_markdownlint_disable_next_line"
+files = { "doc.md" = "# Heading 1\n\n<!-- markdownlint-disable-next-line MD001 -->\n### Heading 3\n" }
+expected = []
+
+[[cases]]
+name = "flags_h3_after_front_matter_title"
+files = { "doc.md" = "---\ntitle: Doc\n---\n\n### Skipped\n" }
+expected = [
+    { rule = "MD001", file = "doc.md", line = 5 },
+]
+
+[[cases]]
+name = "flags_skipped_heading_inside_blockquote"
+files = { "doc.md" = "# Heading 1\n\n> ### Nested H3\n" }
+expected = [
+    { rule = "MD001", file = "doc.md", line = 3 },
+]

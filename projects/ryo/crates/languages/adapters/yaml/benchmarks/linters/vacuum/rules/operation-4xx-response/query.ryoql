@@ -1,0 +1,15 @@
+match resp_p: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node"
+} where resp_p.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/responses$";
+emit k;
+
+match resp_p: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            has code_p: "block-mapping-pair" | "flow-pair"
+        }
+    }
+} where resp_p.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/responses$"
+  and code_p.static_name matches "^4[0-9]{2}$";
+exclude k;

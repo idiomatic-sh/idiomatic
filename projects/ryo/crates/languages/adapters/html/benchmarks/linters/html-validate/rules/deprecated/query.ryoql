@@ -1,0 +1,10 @@
+match e: "element" where e.qualified_name in [
+    "html:acronym", "html:applet", "html:basefont", "html:bgsound", "html:big",
+    "html:blink", "html:center", "html:dir", "html:font", "html:frame",
+    "html:frameset", "html:isindex", "html:keygen", "html:listing",
+    "html:marquee", "html:menuitem", "html:multicol", "html:nextid",
+    "html:nobr", "html:noembed", "html:noframes", "html:param",
+    "html:plaintext", "html:rb", "html:rtc", "html:spacer",
+    "html:strike", "html:tt", "html:xmp"
+];
+emit e suppress comments("deprecated") from "html/html-validate/html-validate-directives";

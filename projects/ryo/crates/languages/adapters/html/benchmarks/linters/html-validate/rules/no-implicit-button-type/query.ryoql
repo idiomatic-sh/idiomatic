@@ -1,0 +1,4 @@
+match e: "element" {
+    not exists attribute: a: attribute where a.static_name = "type"
+} where e.qualified_name = "html:button";
+emit e suppress comments("no-implicit-button-type") from "html/html-validate/html-validate-directives";

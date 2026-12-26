@@ -1,0 +1,4 @@
+match call: "call-expression" {
+    function: fn: "selector-expression"
+} where fn.qualified_name = "runtime.GC";
+emit call suppress comments("call-to-gc") from "go/revive/revive-directives";

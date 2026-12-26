@@ -1,0 +1,19 @@
+[[cases]]
+name = "select-star-external-table"
+files = { "a.sql" = "SELECT * FROM users;\n" }
+expected = [{ file = "a.sql", start = 7, end = 8 }]
+
+[[cases]]
+name = "explicit-columns-ok"
+files = { "a.sql" = "SELECT id, name FROM users;\n" }
+expected = []
+
+[[cases]]
+name = "select-star-from-cte-ok"
+files = { "a.sql" = "WITH c AS (SELECT id FROM users) SELECT * FROM c;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT * FROM users; -- noqa: AM04\n" }
+expected = []

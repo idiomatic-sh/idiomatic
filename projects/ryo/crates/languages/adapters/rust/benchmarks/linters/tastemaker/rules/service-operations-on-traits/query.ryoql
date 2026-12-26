@@ -1,0 +1,78 @@
+pattern exposed_vis = visibility {
+    not exists contains token "self-kw"
+};
+
+pattern test_cfg = attr {
+    has "cfg-meta" { has t: "cfg-atom" where t.text = "test" }
+};
+
+match f: "fn" {
+    parent "source-file" | "item-list",
+    has @exposed_vis,
+    not exists has attr { has "cfg-meta" { has t1: "cfg-atom" where t1.text = "test" } },
+    not exists ancestor module { has attr { has "cfg-meta" { has t2: "cfg-atom" where t2.text = "test" } } }
+} where f.file glob ["**/service.rs", "service.rs"];
+emit f;
+
+match f: "fn" {
+    parent "assoc-item-list" {
+        parent impl {
+            not exists has token "for-kw",
+            not exists has attr { has "cfg-meta" { has t1: "cfg-atom" where t1.text = "test" } }
+        }
+    },
+    has @exposed_vis,
+    not exists has attr { has "cfg-meta" { has t2: "cfg-atom" where t2.text = "test" } },
+    not exists ancestor module { has attr { has "cfg-meta" { has t3: "cfg-atom" where t3.text = "test" } } }
+} where f.file glob ["**/service.rs", "service.rs"];
+emit f;
+
+match f: "fn" {
+    parent "assoc-item-list" {
+        parent impl {
+            not exists has token "for-kw",
+            "self-ty": "path-type" {
+                has path { has "path-segment" { has impl_ty: "name-ref" } }
+            }
+        }
+    },
+    "param-list": "param-list" { not exists has "self-param" },
+    "ret-type": "ret-type" {
+        has "path-type" {
+            has path { has "path-segment" { has ret_ty: "name-ref" } }
+        }
+    }
+} where f.file glob ["**/service.rs", "service.rs"]
+    and (ret_ty.text = "Self" or ret_ty.text = impl_ty.text);
+exclude f;
+
+match f: "fn" {
+    parent "assoc-item-list" {
+        parent impl {
+            not exists has token "for-kw",
+            "self-ty": "path-type" {
+                has path { has "path-segment" { has impl_ty: "name-ref" } }
+            }
+        }
+    },
+    "param-list": "param-list" { not exists has "self-param" },
+    "ret-type": "ret-type" {
+        has "path-type" {
+            has path {
+                has "path-segment" {
+                    has w: "name-ref" where w.text in ["Result", "Option"],
+                    has "generic-arg-list" {
+                        has "type-arg" {
+                            not exists after "type-arg",
+                            has "path-type" {
+                                has path { has "path-segment" { has ret_ty: "name-ref" } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+} where f.file glob ["**/service.rs", "service.rs"]
+    and (ret_ty.text = "Self" or ret_ty.text = impl_ty.text);
+exclude f;

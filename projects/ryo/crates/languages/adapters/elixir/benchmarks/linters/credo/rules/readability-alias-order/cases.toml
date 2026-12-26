@@ -1,0 +1,34 @@
+[[cases]]
+name = "unsorted-aliases-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  alias MyApp.Zebra
+  alias MyApp.Alpha
+end
+""" }
+expected = [
+  { rule = "readability-alias-order", file = "lib/demo.ex", line = 2 },
+]
+
+[[cases]]
+name = "sorted-aliases-and-separate-groups-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  alias MyApp.Alpha
+  alias MyApp.Zebra
+
+  alias Other.Beta
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # credo:disable-for-next-line Credo.Check.Readability.AliasOrder
+  alias MyApp.Zebra
+  alias MyApp.Alpha
+end
+""" }
+expected = []

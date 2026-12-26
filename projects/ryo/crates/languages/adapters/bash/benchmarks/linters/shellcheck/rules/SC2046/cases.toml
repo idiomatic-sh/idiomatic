@@ -1,0 +1,23 @@
+[[cases]]
+name = "unquoted-cmd-sub"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho $(date)\n" }
+expected = [{ rule = "SC2046", file = "case.sh", start = 17, end = 24 }]
+
+[[cases]]
+name = "quoted-cmd-sub-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho \"$(date)\"\n" }
+expected = []
+
+[[cases]]
+name = "assignment-rhs-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=$(date)\necho \"$x\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2046\necho $(date)\n" }
+expected = []

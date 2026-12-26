@@ -1,0 +1,6 @@
+match i: infix {
+    "right-operand": comp: infix {
+        "left-operand": r: variable where r.qualified_name in ["Prelude.return", "Prelude.pure"]
+    } where comp.op = "."
+} where i.op = ">>=";
+emit i suppress comments("Use <&>") from "haskell/hlint/hlint-directives";

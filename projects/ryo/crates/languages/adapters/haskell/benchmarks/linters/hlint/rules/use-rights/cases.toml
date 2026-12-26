@@ -1,0 +1,17 @@
+[[cases]]
+name = "rights-comprehension"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo xs = [x | Right x <- xs]\n" }
+expected = [{ rule = "use-rights", file = "Case.hs", start = 27, end = 46 }]
+
+[[cases]]
+name = "rights-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Data.Either (rights)\nfoo xs = rights xs\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use rights\" #-}\nmodule Case where\nfoo xs = [x | Right x <- xs]\n" }
+expected = []

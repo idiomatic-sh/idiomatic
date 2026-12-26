@@ -1,0 +1,17 @@
+[[cases]]
+name = "duplicate-case-pattern"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\ncase \"$x\" in\n  a) echo 1 ;;\n  a) echo 2 ;;\nesac\n" }
+expected = [{ rule = "SC2221", file = "case.sh", start = 34, end = 35 }]
+
+[[cases]]
+name = "distinct-case-patterns-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\ncase \"$x\" in\n  a) echo 1 ;;\n  b) echo 2 ;;\nesac\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\ncase \"$x\" in\n  # shellcheck disable=SC2221\n  a) echo 1 ;;\n  a) echo 2 ;;\nesac\n" }
+expected = []

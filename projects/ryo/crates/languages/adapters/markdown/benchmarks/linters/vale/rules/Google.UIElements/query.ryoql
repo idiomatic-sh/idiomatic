@@ -1,0 +1,7 @@
+match t: token "text-span"
+    where t.capture = "((?i)\btoggle) (?:the|a|an|it|this|that|on|off)\b";
+emit t suppress comments("Google.UIElements") from "markdown/vale/directives";
+
+match t: token "text-span"
+    where t.capture = "((?i)\b(?:hamburger (?:icon|menu|button)s?|zipp(?:y|ies)|navigation (?:bar|pane|panel|window)s?|menu items?)\b)";
+emit t suppress comments("Google.UIElements") from "markdown/vale/directives";

@@ -1,0 +1,51 @@
+match bad: number | boolean | array | object {
+    parent array {
+        parent em: member {
+            parent object {
+                has tm: member {
+                    value: tv: string where tv.string_decoded = "string"
+                } where tm.static_name = "type"
+            }
+        } where em.static_name = "enum"
+    }
+};
+emit bad;
+
+match bad: string | boolean | array | object {
+    parent array {
+        parent em: member {
+            parent object {
+                has tm: member {
+                    value: tv: string where tv.string_decoded in ["integer", "number"]
+                } where tm.static_name = "type"
+            }
+        } where em.static_name = "enum"
+    }
+};
+emit bad;
+
+match bad: number {
+    parent array {
+        parent em: member {
+            parent object {
+                has tm: member {
+                    value: tv: string where tv.string_decoded = "integer"
+                } where tm.static_name = "type"
+            }
+        } where em.static_name = "enum"
+    }
+} where bad.numeric_float = 1;
+emit bad;
+
+match bad: string | number | array | object {
+    parent array {
+        parent em: member {
+            parent object {
+                has tm: member {
+                    value: tv: string where tv.string_decoded = "boolean"
+                } where tm.static_name = "type"
+            }
+        } where em.static_name = "enum"
+    }
+};
+emit bad;

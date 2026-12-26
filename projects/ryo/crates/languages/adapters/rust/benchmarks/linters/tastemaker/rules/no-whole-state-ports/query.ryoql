@@ -1,0 +1,5 @@
+match n: token ident {
+    ancestor "param-list" | "ret-type"
+} where n.text ends_with "Image"
+    and n.file glob ["**/outbound/*/interface.rs", "src/outbound/*/interface.rs"];
+emit n;

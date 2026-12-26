@@ -1,0 +1,12 @@
+match "call-expression" {
+    function: fn: "selector-expression",
+    arguments: "argument-list" {
+        first has msg: "interpreted-string-literal" | "raw-string-literal"
+    }
+} where fn.qualified_name in [
+    "errors.New",
+    "fmt.Errorf",
+    "github.com/pkg/errors.New",
+    "github.com/pkg/errors.Errorf"
+] and msg.string_decoded matches "[.!:\n]$";
+emit msg suppress comments("error-strings") from "go/revive/revive-directives";

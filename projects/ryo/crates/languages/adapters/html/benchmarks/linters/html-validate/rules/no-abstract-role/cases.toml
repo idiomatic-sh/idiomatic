@@ -1,0 +1,19 @@
+[[cases]]
+name = "abstract_role_widget_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div role=\"widget\">Hi</div></body></html>"
+
+[[cases.expected]]
+rule = "no-abstract-role"
+file = "index.html"
+start = 71
+end = 84
+
+[[cases]]
+name = "concrete_role_dialog_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div role=\"dialog\" aria-label=\"Info\">Hi</div></body></html>"
+

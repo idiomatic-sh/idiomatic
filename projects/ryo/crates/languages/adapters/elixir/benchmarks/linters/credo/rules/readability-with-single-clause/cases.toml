@@ -1,0 +1,48 @@
+[[cases]]
+name = "single-clause-with-else-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    with {:ok, y} <- fetch(x) do
+      y
+    else
+      _ -> :error
+    end
+  end
+end
+""" }
+expected = [
+  { rule = "readability-with-single-clause", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "multi-clause-or-no-else-with-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    with {:ok, y} <- fetch(x),
+         {:ok, z} <- parse(y) do
+      z
+    else
+      _ -> :error
+    end
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    # credo:disable-for-next-line Credo.Check.Readability.WithSingleClause
+    with {:ok, y} <- fetch(x) do
+      y
+    else
+      _ -> :error
+    end
+  end
+end
+""" }
+expected = []

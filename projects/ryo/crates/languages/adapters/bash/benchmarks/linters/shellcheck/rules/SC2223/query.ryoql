@@ -1,0 +1,4 @@
+match c: command {
+    argument: e: expansion where e.op in [":=", "="]
+} where c.static_name = ":";
+emit e suppress comments("SC2223") from "bash/shellcheck/shellcheck-directives";

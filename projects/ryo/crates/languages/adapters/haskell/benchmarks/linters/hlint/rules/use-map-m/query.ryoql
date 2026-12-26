@@ -1,0 +1,19 @@
+match a: apply {
+    function: f: variable where f.qualified_name = "Prelude.sequence",
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: g: variable where g.qualified_name = "Prelude.map"
+            }
+        }
+    }
+};
+emit a suppress comments("Use mapM") from "haskell/hlint/hlint-directives";
+
+match a: apply {
+    function: f: variable where f.qualified_name = "Prelude.sequence",
+    argument: parens {
+        expression: op: infix where op.op = "<$>"
+    }
+};
+emit a suppress comments("Use mapM") from "haskell/hlint/hlint-directives";

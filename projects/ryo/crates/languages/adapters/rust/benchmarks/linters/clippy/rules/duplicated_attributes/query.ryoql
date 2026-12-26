@@ -25,13 +25,13 @@ where a.decoration_item = b.decoration_item
 emit b suppress attributes("clippy::duplicated_attributes,clippy::suspicious,clippy::all");
 
 
-match @item { has a: @metadata { contains token comma }, has b: @metadata { contains token comma } }
+match b: @metadata { contains token comma, parent @item { has a: @metadata { contains token comma } } }
 where a.decoration_item = b.decoration_item
     and a.decoration_item excludes "(?:^|/)(?:reason|doc|rustc_on_unimplemented)(?:/|=|$)"
     and a.start < b.start;
 emit b suppress attributes("clippy::duplicated_attributes,clippy::suspicious,clippy::all");
 
-match "source-file" | "item-list" | "stmt-list" | "assoc-item-list" | "extern-item-list" | "match-arm-list" | "record-field" | "tuple-field" | variant | "let-stmt" | param | "match-arm" | "expr-stmt" { has a: @metadata { contains token comma }, has b: @metadata { contains token comma } }
+match b: @metadata { contains token comma, parent "source-file" | "item-list" | "stmt-list" | "assoc-item-list" | "extern-item-list" | "match-arm-list" | "record-field" | "tuple-field" | variant | "let-stmt" | param | "match-arm" | "expr-stmt" { has a: @metadata { contains token comma } } }
 where a.decoration_item = b.decoration_item
     and a.decoration_item excludes "(?:^|/)(?:reason|doc|rustc_on_unimplemented)(?:/|=|$)"
     and a.start < b.start;

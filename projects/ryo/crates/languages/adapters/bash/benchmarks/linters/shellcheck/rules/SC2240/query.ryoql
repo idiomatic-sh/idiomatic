@@ -1,0 +1,9 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match c: command {
+    ancestor @posix_sh,
+    first argument: a1: _ {
+        before a2: _
+    }
+} where c.static_name = ".";
+emit c suppress comments("SC2240") from "bash/shellcheck/shellcheck-directives";

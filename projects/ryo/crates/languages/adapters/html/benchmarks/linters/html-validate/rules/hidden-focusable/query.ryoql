@@ -1,0 +1,25 @@
+match a: attribute {
+    parent e: "element" {
+        not exists attribute: dis: attribute where dis.static_name = "disabled",
+        not exists attribute: neg: attribute where neg.static_name = "tabindex" and neg.numeric_value < 0
+    } where e.qualified_name in ["html:button", "html:input", "html:select", "html:textarea", "html:summary"]
+} where a.static_name = "aria-hidden" and a.string_decoded = "true";
+emit a suppress comments("hidden-focusable") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    ancestor h: "element" {
+        attribute: ha: attribute where ha.static_name = "aria-hidden" and ha.string_decoded = "true"
+    },
+    not exists attribute: dis: attribute where dis.static_name = "disabled",
+    not exists attribute: neg: attribute where neg.static_name = "tabindex" and neg.numeric_value < 0
+} where e.qualified_name in ["html:button", "html:input", "html:select", "html:textarea", "html:summary"];
+emit e suppress comments("hidden-focusable") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    attribute: href: attribute where href.static_name = "href",
+    ancestor h: "element" {
+        attribute: ha: attribute where ha.static_name = "aria-hidden" and ha.string_decoded = "true"
+    },
+    not exists attribute: neg: attribute where neg.static_name = "tabindex" and neg.numeric_value < 0
+} where e.qualified_name = "html:a";
+emit e suppress comments("hidden-focusable") from "html/html-validate/html-validate-directives";

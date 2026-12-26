@@ -1,0 +1,24 @@
+[[cases]]
+name = "contract"
+files = { "src/a/service.rs" = "impl<T> Read<T> {\n    pub const fn new(kit: T) -> Self { Self(kit) }\n    pub(crate) fn with(kit: T) -> Read<T> { Read(kit) }\n    pub(super) fn from_parts(kit: T) -> Self { Self(kit) }\n    fn helper(&self) {}\n    pub(self) fn private(&self) {}\n}\nimpl<T> other::Lookup for Read<T> {\n    fn find(&self) { self.helper() }\n}\npub(in self) fn local() {}\nfn normalize() {}\n" }
+expected = []
+
+[[cases]]
+name = "exposed"
+files = { "src/a/service.rs" = "pub fn new() {}\npub(crate) const fn lookup() {}\npub(super) fn first() {}\npub(in crate::a) fn next() {}\nmod nested { pub fn nested() {} }\n" }
+expected = [{ file = "src/a/service.rs", start = 0, end = 15 }, { file = "src/a/service.rs", start = 16, end = 47 }, { file = "src/a/service.rs", start = 48, end = 72 }, { file = "src/a/service.rs", start = 73, end = 102 }, { file = "src/a/service.rs", start = 116, end = 134 }]
+
+[[cases]]
+name = "inherent"
+files = { "src/a/service.rs" = "impl<T> Read<T> {\n    pub fn find(&self) {}\n    pub(crate) fn collect() -> Vec<Self> { todo!() }\n    pub(super) fn with(self) -> Self { self }\n    pub(in crate::a) fn new() -> usize { 0 }\n}\nimpl<T> external::Lookup for Read<T> { fn lookup(&self) {} }\n" }
+expected = [{ file = "src/a/service.rs", start = 22, end = 43 }, { file = "src/a/service.rs", start = 48, end = 96 }, { file = "src/a/service.rs", start = 101, end = 142 }, { file = "src/a/service.rs", start = 147, end = 187 }]
+
+[[cases]]
+name = "fallible"
+files = { "src/a/service.rs" = "impl ReadService {\n    pub fn new(kit: Kit) -> core::result::Result<Self, Error> { todo!() }\n    pub fn with(kit: Kit) -> Option<ReadService> { todo!() }\n}\nimpl WriteService {\n    pub fn new() -> Result<usize, Self> { todo!() }\n    pub fn with() -> Vec<Self> { todo!() }\n}\n" }
+expected = [{ file = "src/a/service.rs", start = 180, end = 227 }, { file = "src/a/service.rs", start = 232, end = 270 }]
+
+[[cases]]
+name = "production-only"
+files = { "src/a/service.rs" = "#[cfg(test)]\npub fn for_test() {}\n#[cfg(any(test, unix))]\npub fn public_on_unix() {}\n#[cfg(not(test))]\npub fn production() {}\n" }
+expected = [{ file = "src/a/service.rs", start = 34, end = 84 }, { file = "src/a/service.rs", start = 85, end = 125 }]

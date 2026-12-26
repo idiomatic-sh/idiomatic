@@ -1,0 +1,17 @@
+[[cases]]
+name = "echo-pipe-wc-c"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=hello\necho \"$x\" | wc -c\n" }
+expected = [{ rule = "SC2000", file = "case.sh", start = 20, end = 37 }]
+
+[[cases]]
+name = "param-len-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=hello\necho \"${#x}\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=hello\n# shellcheck disable=SC2000\necho \"$x\" | wc -c\n" }
+expected = []

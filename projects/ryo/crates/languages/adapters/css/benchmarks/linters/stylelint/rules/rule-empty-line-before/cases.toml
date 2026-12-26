@@ -1,0 +1,24 @@
+[[cases]]
+name = "missing-empty-line-before-multiline-rule"
+files = { "a.css" = "a {\n  color: red;\n}\nb {\n  color: blue;\n}\n" }
+expected = [{ file = "a.css", start = 20, end = 40 }]
+
+[[cases]]
+name = "empty-line-before-multiline-rule-ok"
+files = { "a.css" = "a {\n  color: red;\n}\n\nb {\n  color: blue;\n}\n" }
+expected = []
+
+[[cases]]
+name = "single-line-rule-exempt"
+files = { "a.css" = "a { color: red; }\nb { color: blue; }\n" }
+expected = []
+
+[[cases]]
+name = "after-comment-exempt"
+files = { "a.css" = "a {\n  color: red;\n}\n/* section */\nb {\n  color: blue;\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "a {\n  color: red;\n}\n/* stylelint-disable-next-line rule-empty-line-before */\nb {\n  color: blue;\n}\n" }
+expected = []

@@ -1,0 +1,35 @@
+[[cases]]
+name = "io-inspect-1-and-2-arity-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    IO.inspect(x)
+    IO.inspect(x, label: "x")
+  end
+end
+""" }
+expected = [
+  { rule = "warning-io-inspect", file = "lib/demo.ex", line = 3 },
+  { rule = "warning-io-inspect", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "io-inspect-3-arity-device-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(dev, x) do
+    IO.inspect(dev, x, [])
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-for-file"
+files = { "lib/demo.ex" = """
+# credo:disable-for-this-file Credo.Check.Warning.IoInspect
+defmodule Demo do
+  def run(x), do: IO.inspect(x)
+end
+""" }
+expected = []

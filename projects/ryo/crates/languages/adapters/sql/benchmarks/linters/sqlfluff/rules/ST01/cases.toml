@@ -1,0 +1,19 @@
+[[cases]]
+name = "redundant-else-null"
+files = { "a.sql" = "SELECT CASE WHEN a > 0 THEN 1 ELSE NULL END AS x FROM t;\n" }
+expected = [{ file = "a.sql", start = 30, end = 39 }]
+
+[[cases]]
+name = "else-value-ok"
+files = { "a.sql" = "SELECT CASE WHEN a > 0 THEN 1 ELSE 0 END AS x FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "no-else-ok"
+files = { "a.sql" = "SELECT CASE WHEN a > 0 THEN 1 END AS x FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT CASE WHEN a > 0 THEN 1 ELSE NULL END AS x FROM t; -- noqa: ST01\n" }
+expected = []

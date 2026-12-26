@@ -1,0 +1,2 @@
+match l: line outside("string", "sigil") where l.text matches "[ \t]+$";
+emit l suppress comments("Credo.Check.Readability.TrailingWhiteSpace") from "elixir/credo/credo-directives";

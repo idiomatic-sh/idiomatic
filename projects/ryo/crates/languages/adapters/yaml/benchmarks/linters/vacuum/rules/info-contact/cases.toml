@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_info_missing_contact"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths: {}\n" }
+expected = [
+    { rule = "info-contact", file = "api.yaml", start = 15, end = 19 },
+]
+
+[[cases]]
+name = "accepts_info_with_contact"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\n  contact:\n    name: Team\npaths: {}\n" }
+expected = []

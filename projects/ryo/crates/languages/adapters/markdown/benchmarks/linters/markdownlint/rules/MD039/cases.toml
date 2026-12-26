@@ -1,0 +1,13 @@
+[[cases]]
+name = "flags_spaces_inside_link_text"
+files = { "doc.md" = "See [ a link ](https://example.com) and [trailing ](https://example.com).\n" }
+expected = [
+    { rule = "MD039", file = "doc.md", line = 1 },
+    { rule = "MD039", file = "doc.md", line = 1 },
+    { rule = "MD039", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_trimmed_link_text"
+files = { "doc.md" = "See [a link](https://example.com).\n" }
+expected = []

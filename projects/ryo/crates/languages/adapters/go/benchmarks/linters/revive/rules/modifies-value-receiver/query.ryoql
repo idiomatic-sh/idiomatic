@@ -1,0 +1,35 @@
+match "method-declaration" {
+    receiver: "parameter-list" {
+        has recv: "parameter-declaration" {
+            name: r: "identifier",
+            type: "type-identifier" | "generic-type"
+        }
+    },
+    body: "block" {
+        contains assign: "assignment-statement" {
+            left: "expression-list" {
+                has lhs: "identifier" | "selector-expression" {
+                    contains_self id: "identifier" { declaration decl: "parameter-declaration" }
+                }
+            }
+        }
+    }
+} where decl.start = recv.start and id.start = lhs.start;
+emit assign suppress comments("modifies-value-receiver") from "go/revive/revive-directives";
+
+match "method-declaration" {
+    receiver: "parameter-list" {
+        has recv: "parameter-declaration" {
+            name: r: "identifier",
+            type: "type-identifier" | "generic-type"
+        }
+    },
+    body: "block" {
+        contains stmt: "inc-statement" | "dec-statement" {
+            has lhs: "identifier" | "selector-expression" {
+                contains_self id: "identifier" { declaration decl: "parameter-declaration" }
+            }
+        }
+    }
+} where decl.start = recv.start and id.start = lhs.start;
+emit stmt suppress comments("modifies-value-receiver") from "go/revive/revive-directives";

@@ -1,0 +1,23 @@
+[[cases]]
+name = "flags_unindexed_array_expansion"
+files = { "a.sh" = "#!/bin/bash\narr=(a b)\necho \"$arr\"\n" }
+expected = [
+    { rule = "SC2128", file = "a.sh", start = 28, end = 32 },
+]
+
+[[cases]]
+name = "flags_braced_unindexed_array_expansion"
+files = { "a.sh" = "#!/bin/bash\narr=(a b)\necho \"${arr}\"\n" }
+expected = [
+    { rule = "SC2128", file = "a.sh", start = 28, end = 34 },
+]
+
+[[cases]]
+name = "accepts_indexed_array_expansion"
+files = { "a.sh" = "#!/bin/bash\narr=(a b)\necho \"${arr[@]}\"\n" }
+expected = []
+
+[[cases]]
+name = "accepts_scalar_variable_expansion"
+files = { "a.sh" = "#!/bin/bash\nval=hello\necho \"$val\"\n" }
+expected = []

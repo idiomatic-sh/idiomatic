@@ -1,0 +1,58 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match item: "block-sequence-item" {
+    has "block-node" | "flow-node" {
+        has @mapping {
+            has n1: @pair { value: nv1: "flow-node" | "block-node" } where n1.static_name = "name",
+            has i1: @pair { value: iv1: "flow-node" | "block-node" } where i1.static_name = "in"
+        }
+    },
+    parent seq: "block-sequence",
+    after "block-sequence-item" {
+        has "block-node" | "flow-node" {
+            has @mapping {
+                has n2: @pair { value: nv2: "flow-node" | "block-node" } where n2.static_name = "name",
+                has i2: @pair { value: iv2: "flow-node" | "block-node" } where i2.static_name = "in"
+            }
+        }
+    }
+} where seq.qualified_name matches "^/paths/[^/]+(/(get|put|post|delete|options|head|patch|trace))?/parameters$"
+  and nv1.string_decoded = nv2.string_decoded
+  and iv1.string_decoded = iv2.string_decoded;
+emit item;
+
+match item: "block-sequence-item" {
+    has "block-node" | "flow-node" {
+        has @mapping {
+            has i1: @pair { value: iv1: "flow-node" | "block-node" where iv1.string_decoded = "body" } where i1.static_name = "in"
+        }
+    },
+    parent seq: "block-sequence",
+    after "block-sequence-item" {
+        has "block-node" | "flow-node" {
+            has @mapping {
+                has i2: @pair { value: iv2: "flow-node" | "block-node" where iv2.string_decoded = "body" } where i2.static_name = "in"
+            }
+        }
+    }
+} where seq.qualified_name matches "^/paths/[^/]+(/(get|put|post|delete|options|head|patch|trace))?/parameters$";
+emit item;
+
+match item: "block-sequence-item" {
+    has "block-node" | "flow-node" {
+        has @mapping {
+            has i1: @pair { value: iv1: "flow-node" | "block-node" where iv1.string_decoded in ["body", "formData"] } where i1.static_name = "in"
+        }
+    },
+    parent seq: "block-sequence",
+    after "block-sequence-item" {
+        has "block-node" | "flow-node" {
+            has @mapping {
+                has i2: @pair { value: iv2: "flow-node" | "block-node" where iv2.string_decoded in ["body", "formData"] } where i2.static_name = "in"
+            }
+        }
+    }
+} where seq.qualified_name matches "^/paths/[^/]+(/(get|put|post|delete|options|head|patch|trace))?/parameters$"
+  and iv1.string_decoded != iv2.string_decoded;
+emit item;

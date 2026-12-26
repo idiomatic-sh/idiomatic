@@ -1,0 +1,7 @@
+match t: token "characters" {
+    ancestor a: "element" {
+        attribute: href: attribute where href.static_name = "href"
+    } where a.qualified_name = "html:a"
+} where t.capture = "([ -])"
+    and href.string_decoded starts_with "tel:";
+emit t suppress comments("tel-non-breaking") from "html/html-validate/html-validate-directives";

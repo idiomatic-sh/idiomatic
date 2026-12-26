@@ -1,0 +1,5 @@
+match m: map {
+    has struct,
+    ancestor u: "unary-operator" where u.op = "@" and u.static_name = "spec"
+};
+emit m suppress comments("Credo.Check.Warning.SpecWithStruct") from "elixir/credo/credo-directives";

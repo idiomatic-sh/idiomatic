@@ -1,0 +1,19 @@
+[[cases]]
+name = "completely-empty-file"
+files = { "a.css" = "" }
+expected = [{ file = "a.css", start = 0, end = 0 }]
+
+[[cases]]
+name = "whitespace-only-file"
+files = { "a.css" = "   \n\t  \n" }
+expected = [{ file = "a.css", start = 0, end = 8 }]
+
+[[cases]]
+name = "comment-only-file-ok"
+files = { "a.css" = "/* placeholder */\n" }
+expected = []
+
+[[cases]]
+name = "non-empty-file-ok"
+files = { "a.css" = "a { color: red; }\n" }
+expected = []

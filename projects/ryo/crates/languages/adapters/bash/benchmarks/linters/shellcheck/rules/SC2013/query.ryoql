@@ -1,0 +1,6 @@
+match f: "for-statement" {
+    value: cs: "command-substitution" {
+        has c: command where c.static_name = "cat"
+    }
+};
+emit cs suppress comments("SC2013") from "bash/shellcheck/shellcheck-directives";

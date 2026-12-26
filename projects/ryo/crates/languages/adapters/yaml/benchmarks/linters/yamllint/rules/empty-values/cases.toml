@@ -1,0 +1,13 @@
+[[cases]]
+name = "flags_empty_block_mapping_flow_mapping_and_sequence_values"
+files = { "a.yaml" = "a:\nb: null\nc: {x:, y: 1}\nd:\n  -\n  - 1\n" }
+expected = [
+    { rule = "empty-values", file = "a.yaml", start = 0, end = 2 },
+    { rule = "empty-values", file = "a.yaml", start = 15, end = 17 },
+    { rule = "empty-values", file = "a.yaml", start = 30, end = 31 },
+]
+
+[[cases]]
+name = "accepts_explicit_null_and_non_empty_values"
+files = { "a.yaml" = "a: null\nb: ~\nc: \"\"\nd:\n  - null\n  - 1\n" }
+expected = []

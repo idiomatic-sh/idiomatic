@@ -284,6 +284,21 @@ files = { "case.ts" = "const x = a === ({} as any);\n" }
 expected = []
 
 [[cases]]
+name = "relational-negative-right-literal"
+files = { "case.ts" = "const x = -1 >= 0;\n" }
+expected = [{ file = "case.ts", start = 10, end = 17 }]
+
+[[cases]]
+name = "coalesce-not"
+files = { "case.ts" = "const x = !a ?? false;\n" }
+expected = [{ file = "case.ts", start = 10, end = 21 }]
+
+[[cases]]
+name = "coalesce-nested-binary"
+files = { "case.ts" = "const x = (a ?? (0 + b)) ?? 0;\n" }
+expected = [{ file = "case.ts", start = 10, end = 29 }]
+
+[[cases]]
 name = "directive"
 files = { "case.ts" = "// eslint-disable-next-line no-constant-binary-expression\nconst x = {} || a;\n" }
 expected = []

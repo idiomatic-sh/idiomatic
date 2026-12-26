@@ -59,11 +59,12 @@ comparison = "full"
 files = { "case.py" = "def f():\n yield 1\n class C:\n  raise StopIteration\n" }
 expected = [{ rule = "PLR1708", file = "case.py", start = 30, end = 49 }]
 
+# Upstream ruff 0.17.8 bug: PLR1708 analyzes the function before recording local `StopIteration = unknown` shadow; CPython raises `unknown`, not `builtins.StopIteration`.
 [[cases]]
 name = "local-shadow-is-after-analysis"
 comparison = "full"
 files = { "case.py" = "def f():\n StopIteration=unknown\n yield 1\n raise StopIteration\n" }
-expected = [{ rule = "PLR1708", file = "case.py", start = 42, end = 61 }]
+expected = []
 
 [[cases]]
 name = "global-shadow-before-function"
@@ -71,11 +72,12 @@ comparison = "full"
 files = { "case.py" = "StopIteration=unknown\ndef f():\n yield 1\n raise StopIteration\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: PLR1708 ignores module-level `StopIteration = unknown` defined after `def f()`; at runtime `f()` raises `unknown`, not `builtins.StopIteration`.
 [[cases]]
 name = "global-shadow-after-function"
 comparison = "full"
 files = { "case.py" = "def f():\n yield 1\n raise StopIteration\nStopIteration=unknown\n" }
-expected = [{ rule = "PLR1708", file = "case.py", start = 19, end = 38 }]
+expected = []
 
 [[cases]]
 name = "qualified-import-before-function"

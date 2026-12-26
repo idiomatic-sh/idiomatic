@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_operation_missing_operation_id"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "operation-operationId", file = "api.yaml", start = 86, end = 89 },
+]
+
+[[cases]]
+name = "accepts_operation_with_operation_id"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      operationId: listPets\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

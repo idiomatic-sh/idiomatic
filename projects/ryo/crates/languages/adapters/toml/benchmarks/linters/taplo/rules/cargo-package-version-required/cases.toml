@@ -1,0 +1,21 @@
+[[cases]]
+name = "flags_package_missing_version"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\n" }
+expected = [
+    { rule = "cargo-package-version-required", file = "Cargo.toml", start = 1, end = 8 },
+]
+
+[[cases]]
+name = "accepts_explicit_version"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"1.0.0\"\n" }
+expected = []
+
+[[cases]]
+name = "accepts_workspace_version_dotted"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion.workspace = true\n" }
+expected = []
+
+[[cases]]
+name = "accepts_workspace_version_inline"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = { workspace = true }\n" }
+expected = []

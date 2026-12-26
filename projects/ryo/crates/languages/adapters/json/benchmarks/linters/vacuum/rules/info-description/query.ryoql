@@ -1,0 +1,10 @@
+match m: member {
+    name: k: string,
+    value: object {
+        not exists has d: member {
+            value: s: string where s.string_decoded != ""
+        } where d.static_name = "description"
+    }
+} where m.static_name = "info"
+  and m.qualified_name matches "^/info$";
+emit k;

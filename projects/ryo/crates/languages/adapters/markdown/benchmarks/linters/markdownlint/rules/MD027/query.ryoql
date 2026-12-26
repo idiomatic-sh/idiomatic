@@ -1,0 +1,7 @@
+match w: token "whitespace" {
+    parent blockquote {
+        not exists has indented-code-block
+    },
+    prev token "blockquote-marker"
+} where len(w.text) > 1;
+emit w suppress comments("MD027", "no-multiple-space-blockquote") from "markdown/markdownlint/directives";

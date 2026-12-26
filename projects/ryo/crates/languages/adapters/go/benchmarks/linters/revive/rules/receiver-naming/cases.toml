@@ -1,0 +1,44 @@
+[[cases]]
+name = "generic-this-receiver"
+files = { "a.go" = "package p\n\ntype A struct{}\n\nfunc (this A) M() {}\n" }
+expected = [{ file = "a.go", start = 28, end = 48 }]
+
+[[cases]]
+name = "generic-self-receiver"
+files = { "a.go" = "package p\n\ntype A struct{}\n\nfunc (self *A) M() {}\n" }
+expected = [{ file = "a.go", start = 28, end = 49 }]
+
+[[cases]]
+name = "underscore-receiver"
+files = { "a.go" = "package p\n\ntype A struct{}\n\nfunc (_ A) M() {}\n" }
+expected = [{ file = "a.go", start = 28, end = 45 }]
+
+[[cases]]
+name = "inconsistent-receiver-names"
+files = { "a.go" = "package p\n\ntype A struct{}\n\nfunc (a A) M1() {}\nfunc (b A) M2() {}\n" }
+expected = [{ file = "a.go", start = 47, end = 65 }]
+
+[[cases]]
+name = "inconsistent-value-and-pointer-receivers"
+files = { "a.go" = "package p\n\ntype A struct{}\n\nfunc (a A) M1() {}\nfunc (b *A) M2() {}\n" }
+expected = [{ file = "a.go", start = 47, end = 66 }]
+
+[[cases]]
+name = "consistent-value-and-pointer-receivers-ok"
+files = { "a.go" = "package p\n\ntype A struct{}\n\nfunc (a A) M1() {}\nfunc (a *A) M2() {}\n" }
+expected = []
+
+[[cases]]
+name = "unnamed-receiver-ok"
+files = { "a.go" = "package p\n\ntype A struct{}\n\nfunc (a A) M1() {}\nfunc (A) M2() {}\n" }
+expected = []
+
+[[cases]]
+name = "different-types-independent-ok"
+files = { "a.go" = "package p\n\ntype A struct{}\ntype B struct{}\n\nfunc (a A) M1() {}\nfunc (b B) M2() {}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\ntype A struct{}\n\n//revive:disable-next-line:receiver-naming\nfunc (this A) M() {}\n" }
+expected = []

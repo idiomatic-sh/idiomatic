@@ -1,0 +1,25 @@
+[[cases]]
+name = "flags_undeclared_alias"
+files = { "a.yaml" = "---\n- &a\n  x: 1\n- *a\n- *missing\n" }
+expected = [
+    { rule = "anchors", file = "a.yaml", start = 23, end = 31 },
+]
+
+[[cases]]
+name = "flags_alias_before_anchor_declaration"
+files = { "a.yaml" = "---\n- *later\n- &later\n  x: 1\n" }
+expected = [
+    { rule = "anchors", file = "a.yaml", start = 6, end = 12 },
+]
+
+[[cases]]
+name = "flags_alias_referencing_anchor_from_previous_document"
+files = { "a.yaml" = "---\n- &a 1\n---\n- *a\n" }
+expected = [
+    { rule = "anchors", file = "a.yaml", start = 17, end = 19 },
+]
+
+[[cases]]
+name = "accepts_declared_anchor_aliases"
+files = { "a.yaml" = "---\n- &a\n  x: 1\n- *a\n" }
+expected = []

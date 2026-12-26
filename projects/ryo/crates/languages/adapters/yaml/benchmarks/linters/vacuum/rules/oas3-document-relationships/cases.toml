@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_oas31_server_variable_default_not_in_enum"
+files = { "api.yaml" = "openapi: 3.1.0\ninfo:\n  title: T\n  version: 1.0.0\nservers:\n  - url: https://{env}.example.com\n    variables:\n      env:\n        default: staging\n        enum:\n          - prod\n          - dev\npaths: {}\n" }
+expected = [
+    { rule = "oas3-document-relationships", file = "api.yaml", start = 136, end = 143 },
+]
+
+[[cases]]
+name = "flags_unresolved_link_operation_id"
+files = { "api.yaml" = "openapi: 3.1.0\ninfo:\n  title: T\n  version: 1.0.0\npaths:\n  /a:\n    get:\n      operationId: getA\n      responses:\n        '200':\n          description: ok\n          links:\n            Next:\n              operationId: missingOp\n" }
+expected = [
+    { rule = "oas3-document-relationships", file = "api.yaml", start = 215, end = 224 },
+]
+
+[[cases]]
+name = "accepts_resolved_link_operation_id_and_valid_default"
+files = { "api.yaml" = "openapi: 3.1.0\ninfo:\n  title: T\n  version: 1.0.0\nservers:\n  - url: https://{env}.example.com\n    variables:\n      env:\n        default: prod\n        enum:\n          - prod\n          - dev\npaths:\n  /a:\n    get:\n      operationId: getA\n      responses:\n        '200':\n          description: ok\n          links:\n            Self:\n              operationId: getA\n" }
+expected = []

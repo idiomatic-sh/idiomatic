@@ -1,0 +1,11 @@
+match p: pair {
+    value: s: string
+} where p.file matches "(?:^|/)Cargo\.toml$"
+  and p.qualified_name matches "^profile\.[^.]+\.lto$"
+  and s.string_decoded excludes "^(?:off|thin|fat)$";
+emit s;
+match p: pair {
+    value: v: integer | float | datetime | array | inline-table
+} where p.file matches "(?:^|/)Cargo\.toml$"
+  and p.qualified_name matches "^profile\.[^.]+\.lto$";
+emit v;

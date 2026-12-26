@@ -1,0 +1,46 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+step val = "block-node"._ | "flow-node"._;
+step seq_item = "block-sequence-item"._ | "block-node"._ | "flow-node"._;
+
+match dp: @pair {
+    value: dv: "flow-node" | "block-node",
+    parent vm: @mapping {
+        has ep: @pair {
+            value: through(val)* "block-sequence" | "flow-sequence" {
+                not exists has through(seq_item)* ev: "flow-node" | "block-node" where ev.string_decoded = dv.string_decoded
+            }
+        } where ep.static_name = "enum",
+        ancestor root_map: @mapping {
+            has oa: @pair { value: ver: "flow-node" | "block-node" } where oa.static_name = "openapi"
+        } where root_map.qualified_name = ""
+    }
+} where dp.static_name = "default"
+  and vm.qualified_name matches "^(/paths/[^/]+(/(get|put|post|delete|options|head|patch|trace))?)?/servers/[0-9]+/variables/[^/]+$"
+  and ver.string_decoded matches "^3\.[1-9]";
+emit dv;
+
+match lp: @pair {
+    value: lv: "flow-node" | "block-node",
+    ancestor root_map: @mapping {
+        has oa: @pair where oa.static_name = "openapi",
+        not exists has paths_p: @pair {
+            value: through(val)* @mapping {
+                has path_item: @pair {
+                    value: through(val)* @mapping {
+                        has op_p: @pair {
+                            value: through(val)* @mapping {
+                                has oid: @pair {
+                                    value: ov: "flow-node" | "block-node" where ov.string_decoded = lv.string_decoded
+                                } where oid.static_name = "operationId"
+                            }
+                        }
+                    }
+                }
+            }
+        } where paths_p.static_name = "paths"
+    } where root_map.qualified_name = ""
+} where lp.static_name = "operationId"
+  and lp.qualified_name matches "^.*/links/[^/]+/operationId$"
+  and lv.string_decoded != "";
+emit lv;

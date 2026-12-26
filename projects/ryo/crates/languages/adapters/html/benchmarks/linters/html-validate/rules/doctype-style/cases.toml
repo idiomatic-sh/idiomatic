@@ -1,0 +1,19 @@
+[[cases]]
+name = "lowercase_doctype_flagged"
+
+[cases.files]
+"index.html" = "<!doctype html><html lang=\"en\"><head><title>T</title></head><body></body></html>"
+
+[[cases.expected]]
+rule = "doctype-style"
+file = "index.html"
+start = 0
+end = 15
+
+[[cases]]
+name = "uppercase_doctype_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body></body></html>"
+

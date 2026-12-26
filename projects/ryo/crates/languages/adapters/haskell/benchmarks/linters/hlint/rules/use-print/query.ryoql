@@ -1,0 +1,9 @@
+match a: apply {
+    function: f: variable where f.qualified_name = "Prelude.putStrLn",
+    argument: parens {
+        expression: apply {
+            function: g: variable where g.qualified_name = "Prelude.show"
+        }
+    }
+};
+emit a suppress comments("Use print") from "haskell/hlint/hlint-directives";

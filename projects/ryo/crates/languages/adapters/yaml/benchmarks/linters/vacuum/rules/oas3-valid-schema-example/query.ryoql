@@ -1,0 +1,57 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+step val = "block-node"._ | "flow-node"._ | "plain-scalar"._;
+step seq_item = "block-sequence-item"._ | "block-node"._ | "flow-node"._;
+
+match schema: @mapping {
+    has tp: @pair { value: tv: "flow-node" | "block-node" where tv.string_decoded = "string" } where tp.static_name = "type",
+    has ep: @pair { value: through(val)* ev: "integer-scalar" | "float-scalar" | "boolean-scalar" | "block-sequence" | "flow-sequence" | "block-mapping" | "flow-mapping" } where ep.static_name = "example",
+    ancestor root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } where root_map.qualified_name = ""
+};
+emit ev;
+
+match schema: @mapping {
+    has tp: @pair { value: tv: "flow-node" | "block-node" where tv.string_decoded = "integer" } where tp.static_name = "type",
+    has ep: @pair { value: through(val)* ev: "string-scalar" | "single-quote-scalar" | "double-quote-scalar" | "float-scalar" | "boolean-scalar" | "block-sequence" | "flow-sequence" | "block-mapping" | "flow-mapping" } where ep.static_name = "example",
+    ancestor root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } where root_map.qualified_name = ""
+};
+emit ev;
+
+match schema: @mapping {
+    has tp: @pair { value: tv: "flow-node" | "block-node" where tv.string_decoded = "number" } where tp.static_name = "type",
+    has ep: @pair { value: through(val)* ev: "string-scalar" | "single-quote-scalar" | "double-quote-scalar" | "boolean-scalar" | "block-sequence" | "flow-sequence" | "block-mapping" | "flow-mapping" } where ep.static_name = "example",
+    ancestor root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } where root_map.qualified_name = ""
+};
+emit ev;
+
+match schema: @mapping {
+    has tp: @pair { value: tv: "flow-node" | "block-node" where tv.string_decoded = "boolean" } where tp.static_name = "type",
+    has ep: @pair { value: through(val)* ev: "string-scalar" | "single-quote-scalar" | "double-quote-scalar" | "integer-scalar" | "float-scalar" | "block-sequence" | "flow-sequence" | "block-mapping" | "flow-mapping" } where ep.static_name = "example",
+    ancestor root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } where root_map.qualified_name = ""
+};
+emit ev;
+
+match schema: @mapping {
+    has tp: @pair { value: tv: "flow-node" | "block-node" where tv.string_decoded = "array" } where tp.static_name = "type",
+    has ep: @pair { value: through(val)* ev: "string-scalar" | "single-quote-scalar" | "double-quote-scalar" | "integer-scalar" | "float-scalar" | "boolean-scalar" | "block-mapping" | "flow-mapping" } where ep.static_name = "example",
+    ancestor root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } where root_map.qualified_name = ""
+};
+emit ev;
+
+match schema: @mapping {
+    has tp: @pair { value: tv: "flow-node" | "block-node" where tv.string_decoded = "object" } where tp.static_name = "type",
+    has ep: @pair { value: through(val)* ev: "string-scalar" | "single-quote-scalar" | "double-quote-scalar" | "integer-scalar" | "float-scalar" | "boolean-scalar" | "block-sequence" | "flow-sequence" } where ep.static_name = "example",
+    ancestor root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } where root_map.qualified_name = ""
+};
+emit ev;
+
+match schema: @mapping {
+    has ep: @pair { value: ev: "flow-node" | "block-node" } where ep.static_name = "example",
+    has en: @pair {
+        value: through(val)* "block-sequence" | "flow-sequence" {
+            not exists has through(seq_item)* item: "flow-node" | "block-node" where item.string_decoded = ev.string_decoded
+        }
+    } where en.static_name = "enum",
+    ancestor root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } where root_map.qualified_name = ""
+} where ev.string_decoded != "";
+emit ev;

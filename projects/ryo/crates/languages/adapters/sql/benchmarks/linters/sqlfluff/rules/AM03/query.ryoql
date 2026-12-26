@@ -1,0 +1,9 @@
+match item: "order-by-item" {
+    not exists has k: token keyword where k.matches = "(?i)^(asc|desc)$",
+    parent "order-by-clause" {
+        has other: "order-by-item" {
+            has ok: token keyword where ok.matches = "(?i)^(asc|desc)$"
+        }
+    }
+};
+emit item suppress comments("AM03") from "sql/sqlfluff/sqlfluff-directives";

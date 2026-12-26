@@ -1,0 +1,21 @@
+import const KNOWN_HTML_ELEMENTS from "html/html-validate/html-elements";
+import const GLOBAL_HTML_ATTRS from "html/html-validate/global-html-attrs";
+import const KNOWN_ARIA_ATTRS from "html/html-validate/known-aria-attrs";
+import const KNOWN_HTML_ATTR_PAIRS from "html/html-validate/known-html-attr-pairs";
+
+match e: "element" {
+    attribute: a: attribute
+} where e.qualified_name starts_with "html:"
+    and e.static_name in @KNOWN_HTML_ELEMENTS
+    and a.static_name starts_with "aria-"
+    and a.static_name not in @KNOWN_ARIA_ATTRS;
+emit a suppress comments("no-unknown-attributes") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    attribute: a: attribute
+} where e.qualified_name starts_with "html:"
+    and e.static_name in @KNOWN_HTML_ELEMENTS
+    and a.static_name not in @GLOBAL_HTML_ATTRS
+    and a.static_name excludes "^(?:aria-|data-|on|xml:|xmlns:|:|@|ng-|v-|x-|\[|#)"
+    and (e.static_name, a.static_name) not in @KNOWN_HTML_ATTR_PAIRS;
+emit a suppress comments("no-unknown-attributes") from "html/html-validate/html-validate-directives";

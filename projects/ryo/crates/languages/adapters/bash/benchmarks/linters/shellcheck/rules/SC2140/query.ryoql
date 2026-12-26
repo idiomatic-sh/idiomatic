@@ -1,0 +1,6 @@
+match w: word {
+    parent concatenation,
+    prev string,
+    next string
+};
+emit w suppress comments("SC2140") from "bash/shellcheck/shellcheck-directives";

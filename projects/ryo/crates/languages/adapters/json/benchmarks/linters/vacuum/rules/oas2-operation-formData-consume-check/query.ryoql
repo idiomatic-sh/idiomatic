@@ -1,0 +1,24 @@
+match in_m: member {
+    name: k: string,
+    value: in_v: string where in_v.string_decoded = "formData",
+    parent object {
+        parent array {
+            parent pm: member {
+                parent op: object {
+                    not exists has cm: member {
+                        value: array {
+                            has cv: string where cv.string_decoded in [
+                                "application/x-www-form-urlencoded",
+                                "multipart/form-data"
+                            ]
+                        }
+                    } where cm.static_name = "consumes",
+                    ancestor root_obj: object {
+                        has sw: member where sw.static_name = "swagger"
+                    } where root_obj.qualified_name = ""
+                }
+            } where pm.static_name = "parameters"
+        }
+    }
+} where in_m.static_name = "in";
+emit k;

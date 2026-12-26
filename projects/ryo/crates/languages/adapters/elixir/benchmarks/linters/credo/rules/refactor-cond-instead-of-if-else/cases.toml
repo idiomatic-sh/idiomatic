@@ -1,0 +1,51 @@
+[[cases]]
+name = "block-and-inline-if-else-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def a(x), do: if(x, do: 1, else: 2)
+
+  def b(x) do
+    if x do
+      1
+    else
+      2
+    end
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-cond-instead-of-if-else", file = "lib/demo.ex", line = 2 },
+  { rule = "refactor-cond-instead-of-if-else", file = "lib/demo.ex", line = 5 },
+]
+
+[[cases]]
+name = "if-without-else-and-module-attribute-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  @if 1
+  def a(x), do: if(x, do: 1)
+  def b(x) do
+    if x do
+      1
+    end
+  end
+  def c, do: @if
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def b(x) do
+    # credo:disable-for-next-line Credo.Check.Refactor.CondInsteadOfIfElse
+    if x do
+      1
+    else
+      2
+    end
+  end
+end
+""" }
+expected = []

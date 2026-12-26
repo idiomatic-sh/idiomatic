@@ -1,0 +1,11 @@
+match r: "file-redirect" {
+    destination: d: number
+} where r.static_name in [">", "<", ">>"];
+emit d suppress comments("SC2210") from "bash/shellcheck/shellcheck-directives";
+
+match r: "file-redirect" {
+    destination: w: word {
+        has tok: token "word-lex" where tok.matches = "^[0-9]+$"
+    }
+} where r.static_name in [">", "<", ">>"];
+emit w suppress comments("SC2210") from "bash/shellcheck/shellcheck-directives";

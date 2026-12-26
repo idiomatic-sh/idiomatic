@@ -1,0 +1,19 @@
+match a: apply {
+    function: apply {
+        function: f: variable where f.qualified_name = "Prelude.fmap"
+    },
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: g: variable where g.qualified_name = "Prelude.fmap"
+            }
+        }
+    }
+};
+emit a suppress comments("Functor law") from "haskell/hlint/hlint-directives";
+
+match a: apply {
+    function: f: variable where f.qualified_name = "Prelude.fmap",
+    argument: g: variable where g.qualified_name = "Prelude.id"
+};
+emit a suppress comments("Functor law") from "haskell/hlint/hlint-directives";

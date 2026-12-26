@@ -1,0 +1,17 @@
+[[cases]]
+name = "lambda-case-match"
+comparison = "full"
+files = { "Case.hs" = "{-# LANGUAGE LambdaCase #-}\nmodule Case where\nfoo = \\x -> case x of Just y -> y; Nothing -> 0\n" }
+expected = [{ rule = "use-lambda-case", file = "Case.hs", start = 52, end = 93 }]
+
+[[cases]]
+name = "lambda-case-negative"
+comparison = "full"
+files = { "Case.hs" = "{-# LANGUAGE LambdaCase #-}\nmodule Case where\nfoo = \\case Just y -> y; Nothing -> 0\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# LANGUAGE LambdaCase #-}\n{-# HLINT ignore \"Use lambda-case\" #-}\nmodule Case where\nfoo = \\x -> case x of Just y -> y; Nothing -> 0\n" }
+expected = []

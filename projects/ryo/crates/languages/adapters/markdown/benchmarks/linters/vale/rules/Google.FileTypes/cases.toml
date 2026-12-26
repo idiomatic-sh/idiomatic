@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_extension_used_as_file_type"
+files = { "doc.md" = "Edit a `.json` file and an .xml file.\n" }
+expected = [
+    { rule = "Google.FileTypes", file = "doc.md", line = 1 },
+    { rule = "Google.FileTypes", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_named_file_type"
+files = { "doc.md" = "Edit a JSON file and an XML file.\n" }
+expected = []
+
+[[cases]]
+name = "respects_vale_off_comment"
+files = { "doc.md" = "<!-- vale off -->\nEdit a `.json` file.\n<!-- vale on -->\n" }
+expected = []

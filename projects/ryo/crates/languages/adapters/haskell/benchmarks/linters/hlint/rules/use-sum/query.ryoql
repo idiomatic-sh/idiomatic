@@ -1,0 +1,8 @@
+match a: apply {
+    function: apply {
+        function: f: variable where f.qualified_name in ["Prelude.foldr", "Prelude.foldl", "Prelude.foldl'"],
+        argument: "prefix-id" { has op: operator where op.static_name = "+" }
+    },
+    argument: z: literal where z.numeric_value = 0
+};
+emit a suppress comments("Use sum") from "haskell/hlint/hlint-directives";

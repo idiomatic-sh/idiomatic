@@ -1,0 +1,17 @@
+match p: "column-ref" | "table-ref" | "table-alias" | "column-alias" | cte {
+    has id: token ident | keyword
+} where id.text matches "[A-Za-z]"
+  and id.text excludes "(?i)^as$"
+  and (
+      (first_in_file(count_matches(id.text, "^[^a-z]*$")) = 1 and count_matches(id.text, "^[^a-z]*$") = 0)
+      or (first_in_file(count_matches(id.text, "^[^A-Z]*$")) = 1 and count_matches(id.text, "^[^A-Z]*$") = 0)
+      or (first_in_file(count_matches(id.text, "^[^a-z]*$")) = 0
+          and first_in_file(count_matches(id.text, "^[^A-Z]*$")) = 0
+          and first_in_file(count_matches(id.text, "^[^A-Za-z]*[A-Z][^A-Z]*$")) = 1
+          and count_matches(id.text, "^[^A-Za-z]*[A-Z][^A-Z]*$") = 0)
+      or (first_in_file(count_matches(id.text, "^[^a-z]*$")) = 0
+          and first_in_file(count_matches(id.text, "^[^A-Z]*$")) = 0
+          and first_in_file(count_matches(id.text, "^[^A-Za-z]*[A-Z][^A-Z]*$")) = 0
+          and count_matches(id.text, "^[^a-z]*$") = 0)
+  );
+emit id suppress comments("CP02") from "sql/sqlfluff/sqlfluff-directives";

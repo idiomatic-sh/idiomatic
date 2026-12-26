@@ -1,0 +1,17 @@
+[[cases]]
+name = "tr-a-z"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho hi | tr a-z A-Z\n" }
+expected = [{ rule = "SC2018", file = "case.sh", start = 25, end = 28 }]
+
+[[cases]]
+name = "tr-lower-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho hi | tr '[:lower:]' '[:upper:]'\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2018\necho hi | tr a-z A-Z\n" }
+expected = []

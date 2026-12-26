@@ -1,0 +1,9 @@
+name = "markdownlint"
+tool = "markdownlint-cli2"
+version = "0.24.1 (markdownlint 0.42.1)"
+language = "markdown"
+ruleset = "default"
+description = "markdownlint v0.42.1 default ruleset for CommonMark and GFM Markdown documents"
+
+[query-modules]
+"markdown/markdownlint/directives" = "fragments/directives.ryoql"

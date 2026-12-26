@@ -1,0 +1,23 @@
+[[cases]]
+name = "true-false"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf a t e = case a of\n  True -> t\n  False -> e\n" }
+expected = [{ rule = "use-if", file = "Case.hs", start = 28, end = 62 }]
+
+[[cases]]
+name = "false-true"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf a t e = case a of\n  False -> e\n  True -> t\n" }
+expected = [{ rule = "use-if", file = "Case.hs", start = 28, end = 62 }]
+
+[[cases]]
+name = "other-adt-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = case x of\n  Just a -> a\n  Nothing -> 0\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use if\" #-}\nmodule Case where\nf a t e = case a of\n  True -> t\n  False -> e\n" }
+expected = []

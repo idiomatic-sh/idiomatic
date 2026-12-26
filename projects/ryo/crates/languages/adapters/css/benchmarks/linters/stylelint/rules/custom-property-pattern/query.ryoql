@@ -1,0 +1,20 @@
+match d: "declaration" where d.static_name starts_with "--"
+    and d.static_name excludes "^--([a-z][a-z0-9]*)(-[a-z0-9]+)*$";
+emit d suppress comments("custom-property-pattern") from "css/stylelint/stylelint-directives";
+
+match id: token "ident-token" {
+    parent f: "function",
+    prior token "function-token"
+} where f.static_name matches "(?i)^var$"
+    and id.static_name starts_with "--"
+    and id.static_name excludes "^--([a-z][a-z0-9]*)(-[a-z0-9]+)*$";
+emit id suppress comments("custom-property-pattern") from "css/stylelint/stylelint-directives";
+
+match id: token "ident-token" {
+    parent "prelude" {
+        parent a: "at-rule"
+    }
+} where a.static_name matches "(?i)^property$"
+    and id.static_name starts_with "--"
+    and id.static_name excludes "^--([a-z][a-z0-9]*)(-[a-z0-9]+)*$";
+emit id suppress comments("custom-property-pattern") from "css/stylelint/stylelint-directives";

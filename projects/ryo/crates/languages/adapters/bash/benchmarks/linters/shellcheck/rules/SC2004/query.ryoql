@@ -1,0 +1,25 @@
+match e: "simple-expansion" {
+    has v: "variable-name" {
+        has tok: token "variable-name-lex" where tok.matches = "^[A-Za-z_]"
+    },
+    ancestor "arithmetic-expansion" | "c-style-for-statement"
+};
+emit e suppress comments("SC2004") from "bash/shellcheck/shellcheck-directives";
+
+match e: "simple-expansion" {
+    has v: "variable-name" {
+        has tok: token "variable-name-lex" where tok.matches = "^[A-Za-z_]"
+    },
+    ancestor t: "test-command" where t.static_name = "(("
+};
+emit e suppress comments("SC2004") from "bash/shellcheck/shellcheck-directives";
+
+match e: expansion {
+    has v: "variable-name" {
+        has tok: token "variable-name-lex" where tok.matches = "^[A-Za-z_]"
+    },
+    not exists has subscript,
+    not exists has op_tok: token "exp-op" | hash | "double-hash" | percent | "double-percent" | slash | "double-slash" | colon | minus | plus | eq | question,
+    ancestor "arithmetic-expansion" | "c-style-for-statement"
+};
+emit e suppress comments("SC2004") from "bash/shellcheck/shellcheck-directives";

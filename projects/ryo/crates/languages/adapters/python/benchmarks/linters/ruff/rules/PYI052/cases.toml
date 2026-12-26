@@ -322,23 +322,26 @@ comparison = "full"
 files = { "case.pyi" = "import enum as e\nclass Subject(e.Enum):\n x=1\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: class-body attribute `E = object` does not alter `Subject.__bases__`; `issubclass(Subject, Enum)` is True in CPython 3.
 [[cases]]
 name = "current-enum-context-2"
 comparison = "full"
 files = { "case.pyi" = "from enum import Enum as E\nclass Subject(E):\n E=object\n x=1\n" }
-expected = [{ rule = "PYI052", file = "case.pyi", start = 58, end = 59 }]
+expected = []
 
+# Upstream ruff 0.17.8 bug: class-body attribute `e = object` does not alter `Subject.__bases__`; `issubclass(Subject, Enum)` is True in CPython 3.
 [[cases]]
 name = "current-enum-context-3"
 comparison = "full"
 files = { "case.pyi" = "import enum as e\nclass Subject(e.Enum):\n e=object\n x=1\n" }
-expected = [{ rule = "PYI052", file = "case.pyi", start = 53, end = 54 }]
+expected = []
 
+# Upstream ruff 0.17.8 bug: class-body attribute `enum = object` does not alter `Subject.__bases__`; `issubclass(Subject, Enum)` is True in CPython 3.
 [[cases]]
 name = "current-enum-context-4"
 comparison = "full"
 files = { "case.pyi" = "import enum\nclass Subject(enum.Enum):\n enum=object\n x=1\n" }
-expected = [{ rule = "PYI052", file = "case.pyi", start = 54, end = 55 }]
+expected = []
 
 [[cases]]
 name = "current-enum-context-5"
@@ -382,23 +385,26 @@ comparison = "full"
 files = { "case.pyi" = "from enum import Enum\nclass Outer:\n from enum import Enum as E\nclass Subject(Outer.E):\n x=1\n" }
 expected = [{ rule = "PYI052", file = "case.pyi", start = 90, end = 91 }]
 
+# Upstream ruff 0.17.8 bug: nested `class A` inside `Subject` does not alter `Subject.__bases__`; `issubclass(Subject, Enum)` is True in CPython 3.
 [[cases]]
 name = "current-enum-context-12"
 comparison = "full"
 files = { "case.pyi" = "from enum import Enum\nclass A(Enum): ...\nclass Subject(A):\n class A: ...\n x=1\n" }
-expected = [{ rule = "PYI052", file = "case.pyi", start = 76, end = 77 }]
+expected = []
 
+# Upstream ruff 0.17.8 bug: class-body attribute `A = unknown` does not alter `Subject.__bases__`; `issubclass(Subject, Enum)` is True in CPython 3.
 [[cases]]
 name = "current-enum-context-13"
 comparison = "full"
 files = { "case.pyi" = "from enum import Enum\nclass A(Enum): ...\nclass Subject(A):\n A=unknown\n x=1\n" }
-expected = [{ rule = "PYI052", file = "case.pyi", start = 73, end = 74 }]
+expected = []
 
+# Upstream ruff 0.17.8 bug: nested `class A` inside `Subject` does not alter `Subject.__bases__`; `issubclass(Subject, Enum)` is True in CPython 3.
 [[cases]]
 name = "current-enum-context-14"
 comparison = "full"
 files = { "case.pyi" = "from enum import Enum\nclass A(Enum): ...\nclass Subject(A):\n x=1\n class A: ...\n y=2\n" }
-expected = [{ rule = "PYI052", file = "case.pyi", start = 81, end = 82 }]
+expected = []
 
 [[cases]]
 name = "current-enum-context-15"
@@ -412,11 +418,12 @@ comparison = "full"
 files = { "case.pyi" = "from enum import Enum\nclass Outer:\n class Inner:\n  class A(Enum): ...\nclass Subject(Outer.Inner.A):\n x=1\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: `class Middle(A)` already inherited from `A(Enum)` before `A = unknown`; `issubclass(Subject, Enum)` is True in CPython 3.
 [[cases]]
 name = "current-enum-context-17"
 comparison = "full"
 files = { "case.pyi" = "from enum import Enum\nclass A(Enum): ...\nclass Middle(A): ...\nA=unknown\nclass Subject(Middle):\n x=1\n" }
-expected = [{ rule = "PYI052", file = "case.pyi", start = 98, end = 99 }]
+expected = []
 
 [[cases]]
 name = "current-enum-context-18"
@@ -436,11 +443,12 @@ comparison = "full"
 files = { "case.pyi" = "from enum import Enum\nclass A(B): ...\nclass B(A,Enum): ...\nclass Subject(A):\n x=1\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: class-body attribute `Enum = unknown` does not alter `Subject.__bases__`; `issubclass(Subject, Enum)` is True in CPython 3.
 [[cases]]
 name = "current-enum-context-21"
 comparison = "full"
 files = { "case.pyi" = "from enum import Enum\nclass Subject(Enum):\n x=1\n Enum=unknown\n y=2\n" }
-expected = [{ rule = "PYI052", file = "case.pyi", start = 65, end = 66 }]
+expected = []
 
 [[cases]]
 name = "current-enum-context-22"
@@ -448,11 +456,12 @@ comparison = "full"
 files = { "case.pyi" = "from enum import Enum\nclass Subject(Enum,(Enum:=unknown)):\n x=1\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: `global Enum; Enum = unknown` inside `Subject` executes after base `Enum` is evaluated; `issubclass(Subject, Enum)` is True in CPython 3.
 [[cases]]
 name = "current-enum-context-23"
 comparison = "full"
 files = { "case.pyi" = "from enum import Enum\nclass Subject(Enum):\n global Enum\n Enum=unknown\n x=1\n" }
-expected = [{ rule = "PYI052", file = "case.pyi", start = 73, end = 74 }]
+expected = []
 
 [[cases]]
 name = "enum-member-catalog-0"

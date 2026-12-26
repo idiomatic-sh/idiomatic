@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_duplicate_string_in_enum"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Status\":{\"type\":\"string\",\"description\":\"S\",\"enum\":[\"open\",\"closed\",\"open\"]}}}}" }
+expected = [
+    { rule = "duplicated-entry-in-enum", file = "api.json", start = 178, end = 184 },
+]
+
+[[cases]]
+name = "accepts_unique_enum_values"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Status\":{\"type\":\"string\",\"description\":\"S\",\"enum\":[\"open\",\"closed\"]}}}}" }
+expected = []

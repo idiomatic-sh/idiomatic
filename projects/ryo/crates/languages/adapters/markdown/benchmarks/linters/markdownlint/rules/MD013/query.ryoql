@@ -1,0 +1,4 @@
+match l: line outside("link-definition", "front-matter")
+    where l.text matches "^.{79,}\s"
+    and l.text excludes "^\s*(?:\[[^\]]*\]\([^)]*\)|<https?://[^>]+>)\s*$";
+emit l suppress comments("MD013", "line-length") from "markdown/markdownlint/directives";

@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_contact_missing_email"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\n  contact:\n    name: Team\n    url: https://acme.dev\npaths: {}\n" }
+expected = [
+    { rule = "contact-properties", file = "api.yaml", start = 51, end = 58 },
+]
+
+[[cases]]
+name = "accepts_complete_contact"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\n  contact:\n    name: Team\n    url: https://acme.dev\n    email: team@acme.dev\npaths: {}\n" }
+expected = []
+
+[[cases]]
+name = "accepts_absent_contact"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths: {}\n" }
+expected = []

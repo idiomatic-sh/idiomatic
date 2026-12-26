@@ -1,0 +1,21 @@
+match i: infix {
+    "left-operand": apply {
+        function: apply {
+            function: f: variable where f.qualified_name in ["Prelude.mod", "Prelude.rem"]
+        },
+        argument: two: literal where two.numeric_value = 2
+    },
+    "right-operand": zero: literal where zero.numeric_value = 0
+} where i.op = "==";
+emit i suppress comments("Use even") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": zero: literal where zero.numeric_value = 0,
+    "right-operand": apply {
+        function: apply {
+            function: f: variable where f.qualified_name in ["Prelude.mod", "Prelude.rem"]
+        },
+        argument: two: literal where two.numeric_value = 2
+    }
+} where i.op = "==";
+emit i suppress comments("Use even") from "haskell/hlint/hlint-directives";

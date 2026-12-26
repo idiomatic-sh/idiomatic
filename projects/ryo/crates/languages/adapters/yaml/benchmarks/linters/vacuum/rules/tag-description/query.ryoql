@@ -1,0 +1,6 @@
+match tag_m: "block-mapping" | "flow-mapping" {
+    not exists has d: "block-mapping-pair" | "flow-pair" {
+        value: v: "flow-node" | "block-node" where v.string_decoded != ""
+    } where d.static_name = "description"
+} where tag_m.qualified_name matches "^/tags/[0-9]+$";
+emit tag_m;

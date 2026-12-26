@@ -1,0 +1,56 @@
+[[cases]]
+name = "depth-three-nesting-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def deep_nest(a, b, c) do
+    if a do
+      case b do
+        1 ->
+          if c do
+            :deep
+          end
+        _ -> :ok
+      end
+    end
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-nesting", file = "lib/demo.ex", line = 6 },
+]
+
+[[cases]]
+name = "depth-two-nesting-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def ok_nest(a, b) do
+    if a do
+      case b do
+        1 -> :ok
+        _ -> :other
+      end
+    end
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def deep_nest(a, b, c) do
+    if a do
+      case b do
+        1 ->
+          # credo:disable-for-next-line Credo.Check.Refactor.Nesting
+          if c do
+            :deep
+          end
+        _ -> :ok
+      end
+    end
+  end
+end
+""" }
+expected = []

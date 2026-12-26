@@ -1,0 +1,19 @@
+match item: "block-sequence-item" {
+    parent "block-sequence" {
+        parent "block-node" {
+            parent p: "block-mapping-pair" where p.static_name = "enum"
+        }
+    },
+    after "block-sequence-item" by expression_key
+};
+emit item;
+
+match item: "flow-node" {
+    parent "flow-sequence" {
+        parent "flow-node" {
+            parent p: "block-mapping-pair" | "flow-pair" where p.static_name = "enum"
+        }
+    },
+    after "flow-node" by expression_key
+};
+emit item;

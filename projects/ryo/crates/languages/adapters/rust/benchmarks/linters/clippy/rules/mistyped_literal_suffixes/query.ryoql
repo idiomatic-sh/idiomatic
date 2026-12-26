@@ -1,17 +1,28 @@
 match n: token "int-number" { not exists ancestor attr | "macro-rules" | "macro-def" }
-where n.matches = "^(?:[0-9][0-9_]*|0x[0-9a-fA-F_]*|0o[0-7_]*)_8$" and bit_length(strip_suffix(n.numeric_digits, "_8"), n.numeric_radix) <= 8;
+where n.matches = "^(?:[0-9][0-9_]*|0x[0-9a-fA-F_]*)_8$"
+  and ((n.numeric_radix = 10 and n.numeric_value <= 2558)
+       or (n.numeric_radix = 16 and n.numeric_value <= 4088));
 emit n suppress attributes("clippy::mistyped_literal_suffixes,clippy::correctness,clippy::all");
 
 match n: token "int-number" { not exists ancestor attr | "macro-rules" | "macro-def" }
-where n.matches = "^(?:[0-9][0-9_]*|0x[0-9a-fA-F_]*|0o[0-7_]*)_16$" and bit_length(strip_suffix(n.numeric_digits, "_16"), n.numeric_radix) <= 16;
+where n.matches = "^(?:[0-9][0-9_]*|0x[0-9a-fA-F_]*|0o[0-7_]*)_16$"
+  and ((n.numeric_radix = 10 and n.numeric_value <= 6553516)
+       or (n.numeric_radix = 16 and n.numeric_value <= 16776982)
+       or (n.numeric_radix = 8 and n.numeric_value <= 4194254));
 emit n suppress attributes("clippy::mistyped_literal_suffixes,clippy::correctness,clippy::all");
 
 match n: token "int-number" { not exists ancestor attr | "macro-rules" | "macro-def" }
-where n.matches = "^(?:[0-9][0-9_]*|0x[0-9a-fA-F_]*|0o[0-7_]*)_32$" and bit_length(strip_suffix(n.numeric_digits, "_32"), n.numeric_radix) <= 32;
+where n.matches = "^(?:[0-9][0-9_]*|0x[0-9a-fA-F_]*|0o[0-7_]*)_32$"
+  and ((n.numeric_radix = 10 and n.numeric_value <= 429496729532)
+       or (n.numeric_radix = 16 and n.numeric_value <= 1099511627570)
+       or (n.numeric_radix = 8 and n.numeric_value <= 274877906906));
 emit n suppress attributes("clippy::mistyped_literal_suffixes,clippy::correctness,clippy::all");
 
 match n: token "int-number" { not exists ancestor attr | "macro-rules" | "macro-def" }
-where n.matches = "^(?:[0-9][0-9_]*|0x[0-9a-fA-F_]*|0o[0-7_]*)_64$" and bit_length(strip_suffix(n.numeric_digits, "_64"), n.numeric_radix) <= 64;
+where n.matches = "^(?:[0-9][0-9_]*|0x[0-9a-fA-F_]*|0o[0-7_]*)_64$"
+  and ((n.numeric_radix = 10 and n.numeric_order <= "i10000000000000063ffffffffffffff9c")
+       or (n.numeric_radix = 16 and n.numeric_digits matches "^[_0]*(?:[0-9a-fA-F]_*){1,16}_64$")
+       or (n.numeric_radix = 8 and n.numeric_digits matches "^(?:[_0]*(?:[0-7]_*){1,21}|[_0]*1_*(?:[0-7]_*){21})_64$"));
 emit n suppress attributes("clippy::mistyped_literal_suffixes,clippy::correctness,clippy::all");
 
 match n: token "float-number" { not exists ancestor attr | "macro-rules" | "macro-def" }

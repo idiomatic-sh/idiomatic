@@ -1,0 +1,25 @@
+[[cases]]
+name = "script_and_stylesheet_missing_integrity_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title><link rel=\"stylesheet\" href=\"https://cdn.example/a.css\"><script src=\"https://cdn.example/a.js\"></script></head><body></body></html>"
+
+[[cases.expected]]
+rule = "require-sri"
+file = "index.html"
+start = 53
+end = 109
+
+[[cases.expected]]
+rule = "require-sri"
+file = "index.html"
+start = 109
+end = 157
+
+[[cases]]
+name = "with_integrity_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title><link rel=\"stylesheet\" href=\"https://cdn.example/a.css\" integrity=\"sha384-abc\"><script src=\"https://cdn.example/a.js\" integrity=\"sha384-def\"></script></head><body></body></html>"
+

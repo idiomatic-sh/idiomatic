@@ -54,6 +54,16 @@ files = { "case.ts" = "[a, b] = [b, a];\n" }
 expected = []
 
 [[cases]]
+name = "array-member"
+files = { "case.ts" = "[this.a[i].x, this.a[j].x] = [this.a[i].x, this.a[j].x];\n" }
+expected = [{ file = "case.ts", start = 30, end = 41 }, { file = "case.ts", start = 43, end = 54 }]
+
+[[cases]]
+name = "array-middle"
+files = { "case.ts" = "[a, b, c] = [c, b, a];\n" }
+expected = [{ file = "case.ts", start = 16, end = 17 }]
+
+[[cases]]
 name = "directive"
 files = { "case.ts" = "// eslint-disable-next-line no-self-assign\nz = z;\n" }
 expected = []

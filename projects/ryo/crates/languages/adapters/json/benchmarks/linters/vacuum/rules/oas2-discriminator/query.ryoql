@@ -1,0 +1,34 @@
+match dm: member {
+    name: k: string,
+    value: number | boolean | null | array | object,
+    ancestor root_obj: object {
+        has sw: member where sw.static_name = "swagger"
+    } where root_obj.qualified_name = ""
+} where dm.static_name = "discriminator"
+  and dm.qualified_name matches "^/definitions/[^/]+/discriminator$";
+emit k;
+
+match dm: member {
+    name: k: string,
+    value: dv: string,
+    ancestor root_obj: object {
+        has sw: member where sw.static_name = "swagger"
+    } where root_obj.qualified_name = ""
+} where dm.static_name = "discriminator"
+  and dm.qualified_name matches "^/definitions/[^/]+/discriminator$"
+  and dv.string_decoded != "";
+emit k;
+
+match dm: member {
+    name: k: string,
+    value: dv: string,
+    parent object {
+        has rm: member {
+            value: array {
+                has req: string
+            }
+        } where rm.static_name = "required"
+    }
+} where dm.static_name = "discriminator"
+  and req.string_decoded = dv.string_decoded;
+exclude k;

@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_dollar_commands_without_output"
+files = { "doc.md" = "```sh\n$ ls\n$ cat foo\n```\n" }
+expected = [
+    { rule = "MD014", file = "doc.md", line = 2 },
+    { rule = "MD014", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "accepts_dollar_commands_with_output"
+files = { "doc.md" = "```sh\n$ ls\nfoo bar\n```\n" }
+expected = []
