@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_x_zally_ignore_key"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\nx-zally-ignore:\n  - '100'\npaths: {}\n" }
+expected = [
+    { rule = "migrate-zally-ignore", file = "api.yaml", start = 66, end = 80 },
+]
+
+[[cases]]
+name = "accepts_x_lint_ignore_key"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\nx-lint-ignore:\n  - '100'\npaths: {}\n" }
+expected = []

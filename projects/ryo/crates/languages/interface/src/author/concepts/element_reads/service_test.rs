@@ -1,5 +1,6 @@
 //! Unit tests for `ElementReadsService`, foreign-position safety, and embedded bisection.
 use super::interface::ElementReadsServicePort;
+use crate::author::concepts::element_reads::types::ExpansionBoundary;
 use crate::author::types_test::author_fixture;
 use ryo_relations::terms::types::Symbol;
 use ryo_tree::tree_read::types::Flags;
@@ -194,7 +195,10 @@ pub(crate) fn kind_names(elements: &Elements) -> &[Symbol] {
 #[cfg(test)]
 pub(crate) fn expanded_positions(elements: &Elements) -> impl Iterator<Item = Position> + use<> {
     let end = super::factory::new(Off).end_of(elements);
-    let from = elements.0.engine.expanded_from.unwrap_or(end);
+    let from = match elements.0.engine.expanded_from {
+        ExpansionBoundary::Native => end,
+        ExpansionBoundary::Adopted(at) => at,
+    };
     (u32::from(from)..u32::from(end)).map(Position::from)
 }
 

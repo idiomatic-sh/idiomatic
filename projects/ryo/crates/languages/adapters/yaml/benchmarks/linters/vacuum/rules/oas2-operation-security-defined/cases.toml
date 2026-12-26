@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_undefined_swagger2_security_scheme"
+files = { "api.yaml" = "swagger: \"2.0\"\ninfo:\n  title: T\n  version: \"1.0\"\nsecurityDefinitions:\n  ApiKey:\n    type: apiKey\n    in: header\n    name: X-Key\npaths:\n  /pets:\n    get:\n      security:\n        - UnknownAuth: []\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = [
+    { rule = "oas2-operation-security-defined", file = "api.yaml", start = 179, end = 190 },
+]
+
+[[cases]]
+name = "accepts_defined_swagger2_security_scheme"
+files = { "api.yaml" = "swagger: \"2.0\"\ninfo:\n  title: T\n  version: \"1.0\"\nsecurityDefinitions:\n  ApiKey:\n    type: apiKey\n    in: header\n    name: X-Key\npaths:\n  /pets:\n    get:\n      security:\n        - ApiKey: []\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = []

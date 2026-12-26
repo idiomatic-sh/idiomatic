@@ -1,0 +1,30 @@
+[[cases]]
+name = "deprecated_global_and_element_attributes_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div align=\"center\" dropzone=\"copy\"></div><img src=\"a.png\" alt=\"A\" border=\"0\"></body></html>"
+
+[[cases.expected]]
+rule = "no-deprecated-attr"
+file = "index.html"
+start = 71
+end = 85
+
+[[cases.expected]]
+rule = "no-deprecated-attr"
+file = "index.html"
+start = 86
+end = 101
+
+[[cases.expected]]
+rule = "no-deprecated-attr"
+file = "index.html"
+start = 133
+end = 143
+
+[[cases]]
+name = "standard_html5_attributes_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div class=\"center\"></div><img src=\"a.png\" alt=\"A\" width=\"10\"></body></html>"

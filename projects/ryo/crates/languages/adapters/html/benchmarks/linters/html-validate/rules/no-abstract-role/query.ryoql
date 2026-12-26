@@ -1,0 +1,6 @@
+match a: attribute where a.static_name = "role"
+    and a.string_decoded in [
+        "command", "composite", "input", "landmark", "range", "roletype",
+        "section", "sectionhead", "select", "structure", "widget", "window"
+    ];
+emit a suppress comments("no-abstract-role") from "html/html-validate/html-validate-directives";

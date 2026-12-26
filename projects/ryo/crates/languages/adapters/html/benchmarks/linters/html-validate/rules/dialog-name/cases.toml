@@ -1,0 +1,31 @@
+[[cases]]
+name = "unnamed_dialog_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><dialog><p>Hello</p></dialog></body></html>"
+
+[[cases.expected]]
+rule = "dialog-name"
+file = "index.html"
+start = 66
+end = 95
+
+[[cases]]
+name = "unnamed_role_alertdialog_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div role=\"alertdialog\"><p>Warn</p></div></body></html>"
+
+[[cases.expected]]
+rule = "dialog-name"
+file = "index.html"
+start = 66
+end = 107
+
+[[cases]]
+name = "labeled_dialog_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><dialog aria-label=\"Confirm\"><p>Ok</p></dialog></body></html>"
+

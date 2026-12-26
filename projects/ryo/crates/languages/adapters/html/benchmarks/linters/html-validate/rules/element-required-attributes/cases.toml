@@ -1,0 +1,25 @@
+[[cases]]
+name = "img_without_src_and_iframe_without_title_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><img alt=\"x\"><iframe src=\"/a\"></iframe></body></html>"
+
+[[cases.expected]]
+rule = "element-required-attributes"
+file = "index.html"
+start = 66
+end = 79
+
+[[cases.expected]]
+rule = "element-required-attributes"
+file = "index.html"
+start = 79
+end = 105
+
+[[cases]]
+name = "all_required_attrs_present_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><img src=\"/a.png\" alt=\"x\"><iframe src=\"/a\" title=\"Frame\"></iframe></body></html>"
+

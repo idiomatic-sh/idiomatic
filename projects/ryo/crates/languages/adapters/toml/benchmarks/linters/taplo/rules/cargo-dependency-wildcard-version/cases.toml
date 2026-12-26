@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_wildcard_string_dependency"
+files = { "Cargo.toml" = "[dependencies]\nserde = \"*\"\n" }
+expected = [
+    { rule = "cargo-dependency-wildcard-version", file = "Cargo.toml", start = 23, end = 26 },
+]
+
+[[cases]]
+name = "flags_wildcard_table_dependency"
+files = { "Cargo.toml" = "[dev-dependencies]\ntempfile = { version = \"*\" }\n" }
+expected = [
+    { rule = "cargo-dependency-wildcard-version", file = "Cargo.toml", start = 42, end = 45 },
+]
+
+[[cases]]
+name = "accepts_explicit_version_requirement"
+files = { "Cargo.toml" = "[dependencies]\nserde = \"1.0\"\ntokio = { version = \"1.40\", features = [\"rt\"] }\n" }
+expected = []

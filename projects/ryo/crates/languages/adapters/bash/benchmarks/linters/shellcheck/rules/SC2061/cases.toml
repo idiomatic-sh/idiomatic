@@ -1,0 +1,17 @@
+[[cases]]
+name = "unquoted-find-name-glob"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfind . -name *.sh\n" }
+expected = [{ rule = "SC2061", file = "case.sh", start = 25, end = 29 }]
+
+[[cases]]
+name = "quoted-find-name-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfind . -name '*.sh'\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2061\nfind . -name *.sh\n" }
+expected = []

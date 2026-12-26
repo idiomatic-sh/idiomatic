@@ -1,0 +1,18 @@
+[[cases]]
+name = "duplicate_map_name_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><map name=\"nav\"></map><map name=\"nav\"></map></body></html>"
+
+[[cases.expected]]
+rule = "map-dup-name"
+file = "index.html"
+start = 93
+end = 103
+
+[[cases]]
+name = "unique_and_distinct_case_map_names_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><map name=\"nav\"></map><map name=\"Nav\"></map><map name=\"footer\"></map></body></html>"

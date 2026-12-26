@@ -1,0 +1,30 @@
+[[cases]]
+name = "empty_string_on_omit_style_attributes_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div hidden=\"\"></div><a href=\"/\" download=\"\">DL</a><img src=\"a.png\" alt=\"A\" crossorigin=\"\"></body></html>"
+
+[[cases.expected]]
+rule = "attribute-empty-style"
+file = "index.html"
+start = 71
+end = 80
+
+[[cases.expected]]
+rule = "attribute-empty-style"
+file = "index.html"
+start = 99
+end = 110
+
+[[cases.expected]]
+rule = "attribute-empty-style"
+file = "index.html"
+start = 142
+end = 156
+
+[[cases]]
+name = "omitted_or_nonempty_attributes_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div hidden></div><a href=\"/\" download>DL</a><img src=\"a.png\" alt=\"\" crossorigin=\"anonymous\"></body></html>"

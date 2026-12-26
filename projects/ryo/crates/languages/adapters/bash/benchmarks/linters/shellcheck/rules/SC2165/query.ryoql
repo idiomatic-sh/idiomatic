@@ -1,0 +1,6 @@
+match outer: "for-statement" {
+    body: "do-group" {
+        contains inner: "for-statement"
+    }
+} where outer.static_name = inner.static_name;
+emit inner suppress comments("SC2165") from "bash/shellcheck/shellcheck-directives";

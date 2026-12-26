@@ -1,0 +1,16 @@
+match kw: token "ident-token" {
+    parent "prelude" {
+        parent r: "qualified-rule" {
+            parent b: "block" {
+                parent a: "at-rule",
+                has "qualified-rule" {
+                    prelude: "prelude" {
+                        has token "percentage-token"
+                    }
+                }
+            }
+        }
+    }
+} where a.static_name matches "(?i)^(?:-[a-z]+-)?keyframes$"
+    and kw.static_name matches "(?i)^(?:from|to)$";
+emit kw suppress comments("keyframe-selector-notation") from "css/stylelint/stylelint-directives";

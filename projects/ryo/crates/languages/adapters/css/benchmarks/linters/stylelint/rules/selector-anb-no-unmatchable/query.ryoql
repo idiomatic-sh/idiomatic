@@ -1,0 +1,40 @@
+match f: "function" {
+    prev c: token "colon-token",
+    ancestor "prelude" {
+        parent "qualified-rule"
+    },
+    has n: token "number-token" {
+        prior token "function-token"
+    }
+} where f.static_name matches "(?i)^(?:nth-child|nth-last-child|nth-of-type|nth-last-of-type|nth-column|nth-last-column)$"
+    and n.numeric_value = 0;
+emit span(c, f) suppress comments("selector-anb-no-unmatchable") from "css/stylelint/stylelint-directives";
+
+match f: "function" {
+    prev c: token "colon-token",
+    ancestor "prelude" {
+        parent "qualified-rule"
+    },
+    has d: token "dimension-token" {
+        prior token "function-token"
+    },
+    not exists has token "number-token"
+} where f.static_name matches "(?i)^(?:nth-child|nth-last-child|nth-of-type|nth-last-of-type|nth-column|nth-last-column)$"
+    and d.numeric_value = 0
+    and d.numeric_suffix matches "(?i)^n(?:-0+)?$";
+emit span(c, f) suppress comments("selector-anb-no-unmatchable") from "css/stylelint/stylelint-directives";
+
+match f: "function" {
+    prev c: token "colon-token",
+    ancestor "prelude" {
+        parent "qualified-rule"
+    },
+    has d: token "dimension-token" {
+        prior token "function-token"
+    },
+    has b: token "number-token"
+} where f.static_name matches "(?i)^(?:nth-child|nth-last-child|nth-of-type|nth-last-of-type|nth-column|nth-last-column)$"
+    and d.numeric_value = 0
+    and d.numeric_suffix matches "(?i)^n$"
+    and b.numeric_value = 0;
+emit span(c, f) suppress comments("selector-anb-no-unmatchable") from "css/stylelint/stylelint-directives";

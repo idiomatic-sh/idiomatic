@@ -1,7 +1,7 @@
 //! Relation filling through a typed catalog item.
 use crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as KeyedFillItem;
 use crate::connection::types::Fill;
-use ryo_operators::prepare::types::Demand;
+use ryo_relations::rows::types::Demand;
 use ryo_relations::catalog::types::CatalogMembership;
 use ryo_symbols::intern::types::Dictionary;
 

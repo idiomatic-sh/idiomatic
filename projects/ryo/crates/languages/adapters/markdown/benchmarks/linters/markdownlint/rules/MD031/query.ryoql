@@ -1,0 +1,10 @@
+match f: fenced-code-block {
+    prior prev: _
+} where f.line - prev.end_line < 2;
+emit f suppress comments("MD031", "blanks-around-fences") from "markdown/markdownlint/directives";
+
+match f: fenced-code-block {
+    last has close: token "code-fence",
+    first before nxt: _
+} where nxt.line - f.end_line < 2;
+emit close suppress comments("MD031", "blanks-around-fences") from "markdown/markdownlint/directives";

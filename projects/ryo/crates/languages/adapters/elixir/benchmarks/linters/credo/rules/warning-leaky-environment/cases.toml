@@ -1,0 +1,40 @@
+[[cases]]
+name = "system-cmd-without-env-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    System.cmd("ls", ["-la"])
+    System.cmd("ls", [], cd: "/tmp")
+    :erlang.open_port({:spawn_executable, "/bin/ls"}, [:binary])
+  end
+end
+""" }
+expected = [
+  { rule = "warning-leaky-environment", file = "lib/demo.ex", line = 3 },
+  { rule = "warning-leaky-environment", file = "lib/demo.ex", line = 4 },
+  { rule = "warning-leaky-environment", file = "lib/demo.ex", line = 5 },
+]
+
+[[cases]]
+name = "system-cmd-with-env-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    System.cmd("ls", [], env: [{"SECRET", nil}])
+    :erlang.open_port({:spawn_executable, "/bin/ls"}, env: [])
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    # credo:disable-for-next-line Credo.Check.Warning.LeakyEnvironment
+    System.cmd("ls", [])
+  end
+end
+""" }
+expected = []

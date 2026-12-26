@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_take_while_drop_while_tuple"
+files = { "M.hs" = "module M where\nf p xs = (takeWhile p xs, dropWhile p xs)\n" }
+expected = [
+    { rule = "use-span", file = "M.hs", start = 24, end = 56 },
+]
+
+[[cases]]
+name = "accepts_different_predicates"
+files = { "M.hs" = "module M where\nf p q xs = (takeWhile p xs, dropWhile q xs)\n" }
+expected = []
+
+[[cases]]
+name = "accepts_span"
+files = { "M.hs" = "module M where\nf p xs = span p xs\n" }
+expected = []

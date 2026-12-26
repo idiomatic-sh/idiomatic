@@ -1,3 +1,3 @@
-//! The go language's inbound surface: its walk and project use cases.
+//! Inbound entry points of the Go language provider.
 
 pub(crate) mod use_cases;

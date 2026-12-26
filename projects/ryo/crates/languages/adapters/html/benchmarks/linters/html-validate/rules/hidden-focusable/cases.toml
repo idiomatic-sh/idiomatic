@@ -1,0 +1,25 @@
+[[cases]]
+name = "aria_hidden_on_button_and_ancestor_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><button type=\"button\" aria-hidden=\"true\">X</button><div aria-hidden=\"true\"><a href=\"/\">Link</a></div></body></html>"
+
+[[cases.expected]]
+rule = "hidden-focusable"
+file = "index.html"
+start = 88
+end = 106
+
+[[cases.expected]]
+rule = "hidden-focusable"
+file = "index.html"
+start = 141
+end = 161
+
+[[cases]]
+name = "aria_hidden_with_negative_tabindex_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><button type=\"button\" aria-hidden=\"true\" tabindex=\"-1\">X</button></body></html>"
+

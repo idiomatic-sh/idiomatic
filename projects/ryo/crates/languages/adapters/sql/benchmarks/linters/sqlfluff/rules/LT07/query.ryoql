@@ -1,0 +1,7 @@
+match c: cte {
+    body: q: query,
+    has lp: token "l-paren",
+    last has rp: token "r-paren"
+} where lp.start_line != rp.start_line
+  and rp.start_line = q.end_line;
+emit rp suppress comments("LT07") from "sql/sqlfluff/sqlfluff-directives";

@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_example_with_both_value_and_external_value"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets\":{\"get\":{\"responses\":{\"200\":{\"description\":\"ok\",\"content\":{\"application/json\":{\"examples\":{\"sample\":{\"value\":{\"id\":1},\"externalValue\":\"https://acme.org/sample.json\"}}}}}}}}}}" }
+expected = [
+    { rule = "oas3-example-external-check", file = "api.json", start = 190, end = 255 },
+]
+
+[[cases]]
+name = "accepts_example_with_only_value"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets\":{\"get\":{\"responses\":{\"200\":{\"description\":\"ok\",\"content\":{\"application/json\":{\"examples\":{\"sample\":{\"value\":{\"id\":1}}}}}}}}}}}" }
+expected = []

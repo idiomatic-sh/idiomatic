@@ -301,7 +301,29 @@ where
 }
 {% endif %}
 {% else -%}
-{% if trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" -%}
+{% if trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" and not (present["fills-module"] | default(true)) -%}
+pub(super) struct WalkUseCaseImpl;
+
+impl WalkUseCaseImpl {
+    pub(super) const fn new() -> Self {}
+}
+
+impl SyntaxTreeProviderServicePort for WalkUseCaseImpl {
+    fn storage(&self) -> Self::Storage {}
+    fn grammar(&self) -> WalkVocabulary {}
+}
+
+impl PolicyServicePort for WalkUseCaseImpl {
+    fn prepare(
+        &self,
+        source: ByteSlice<'_>,
+        annotations: &[ScopedAnnotation],
+        facts: &mut Self::Facts,
+    ) {}
+
+    fn decide(&self, facts: &Self::Facts, request: SuppressionRequest<'_>) -> Disposition {}
+}
+{% elif trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" -%}
 //! The `{{ part }}` use case implementing `{{ trait }}`.
 
 use crate::domain::extras::types::Extra;

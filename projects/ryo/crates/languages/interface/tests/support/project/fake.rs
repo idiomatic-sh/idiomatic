@@ -24,7 +24,7 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::AbsenceCause;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 
 /// Manifest basename recognized by `FixtureProject`.
 pub(crate) const FIXTURE_MANIFEST: ManifestName = ManifestName::literal(b"fixture.toml");
@@ -110,7 +110,7 @@ pub(crate) struct FixtureProject {
     /// Resolution mode controlling normal, refused, unlisted, or error outcomes.
     mode: ProjectMode,
     /// Observed note slices passed to `resolve`, for asserting per-language note isolation.
-    seen_notes: Arc<Mutex<Vec<Vec<u8>>>>,
+    seen_notes: Arc<RwLock<Vec<Vec<u8>>>>,
     /// Package file id offset distinguishing multiple linked languages.
     package_base: u32,
 }
@@ -121,7 +121,7 @@ impl FixtureProject {
         Self {
             manifest_name: Some(FIXTURE_MANIFEST),
             mode,
-            seen_notes: Arc::new(Mutex::new(Vec::new())),
+            seen_notes: Arc::new(RwLock::new(Vec::new())),
             package_base: 10_u32,
         }
     }
@@ -131,13 +131,13 @@ impl FixtureProject {
         Self {
             manifest_name: Some(SECOND_MANIFEST),
             mode,
-            seen_notes: Arc::new(Mutex::new(Vec::new())),
+            seen_notes: Arc::new(RwLock::new(Vec::new())),
             package_base: 20_u32,
         }
     }
 
     /// Returns a shared handle to the notes observed during `resolve`.
-    pub(crate) fn notes_log(&self) -> Arc<Mutex<Vec<Vec<u8>>>> {
+    pub(crate) fn notes_log(&self) -> Arc<RwLock<Vec<Vec<u8>>>> {
         Arc::clone(&self.seen_notes)
     }
 }
@@ -228,7 +228,7 @@ impl ProjectUseCase for FixtureProject {
         request: &ProjectRequest<'_>,
     ) -> Result<Resolved<Self::Derived>, ProjectError> {
         {
-            let mut log = self.seen_notes.lock().expect("lock seen notes");
+            let mut log = self.seen_notes.write().expect("lock seen notes");
             log.clear();
             for note in request.notes {
                 log.push(<&[u8]>::from(*note).to_vec());

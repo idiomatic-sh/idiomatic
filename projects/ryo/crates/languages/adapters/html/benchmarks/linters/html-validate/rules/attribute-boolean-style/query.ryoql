@@ -1,0 +1,11 @@
+match a: attribute {
+    parent e: "element"
+} where e.qualified_name starts_with "html:"
+    and a.static_name in [
+        "alpha", "async", "autofocus", "autoplay", "checked", "controls",
+        "default", "defer", "disabled", "formnovalidate", "inert", "ismap",
+        "itemscope", "loop", "multiple", "muted", "nomodule", "novalidate",
+        "open", "playsinline", "readonly", "required", "reversed", "selected"
+    ]
+    and a.string_decoded matches "^";
+emit a suppress comments("attribute-boolean-style") from "html/html-validate/html-validate-directives";

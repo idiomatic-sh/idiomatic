@@ -1,0 +1,17 @@
+[[cases]]
+name = "string-mixed-with-dollar-at"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho \"prefix $@\"\n" }
+expected = [{ rule = "SC2145", file = "case.sh", start = 17, end = 28 }]
+
+[[cases]]
+name = "string-mixed-with-dollar-star-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho \"prefix $*\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2145\necho \"prefix $@\"\n" }
+expected = []

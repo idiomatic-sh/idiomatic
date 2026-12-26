@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_out_of_range_int_opt_level"
+files = { "Cargo.toml" = "[profile.release]\nopt-level = 4\n" }
+expected = [
+    { rule = "cargo-profile-opt-level-valid", file = "Cargo.toml", start = 30, end = 31 },
+]
+
+[[cases]]
+name = "flags_invalid_string_opt_level"
+files = { "Cargo.toml" = "[profile.release]\nopt-level = \"fast\"\n" }
+expected = [
+    { rule = "cargo-profile-opt-level-valid", file = "Cargo.toml", start = 30, end = 36 },
+]
+
+[[cases]]
+name = "accepts_valid_opt_levels"
+files = { "Cargo.toml" = "[profile.release]\nopt-level = 3\n[profile.size]\nopt-level = \"z\"\n" }
+expected = []

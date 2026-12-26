@@ -1,0 +1,6 @@
+match m: member {
+    name: k: string,
+    parent obj: object
+} where obj.qualified_name matches "^/paths$"
+  and k.string_decoded excludes "^/(?:(?:[a-z0-9.\-]+|\{[^/]+\})(?:/|$))*$";
+emit k;

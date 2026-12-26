@@ -1,0 +1,316 @@
+//! Shared AST lowering cursor, span-anchoring helpers, and acyclic query bridge.
+
+use super::super::constants::DOT_SEP;
+use super::super::schemas;
+use super::super::types::{
+    DecodedRange, LexemeLookup, NodeLink, ObjectNames, SpanLookup, SqlLabel, SqlNode,
+    SqlNodeRecord, SqlSlice, SqlSource, SqlStorage, TextBytePos, TokenLookback,
+};
+use crate::domain::fields::types::Role;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
+use crate::domain::tokens::types::Token as SqlToken;
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, TokenSignificance};
+use ryo_language::{ByteSpan, FieldCode, KindBits, Offset};
+use sqlparser::ast::{ObjectName, OrderByExpr, Query};
+use sqlparser::tokenizer::Span;
+
+/// Zero-cost static bridge breaking mutual recursion between expression and query lowering.
+pub(super) trait QueryBridge {
+    /// Lower a nested `Query` node inside an expression or window.
+    fn lower_query(ctx: &mut LowerCtx<'_>, query: &Query, role: Role) -> SqlNode;
+
+    /// Lower an `ORDER BY` item list inside a window specification.
+    fn lower_order_by_list(ctx: &mut LowerCtx<'_>, exprs: &[OrderByExpr]) -> SqlNode;
+}
+
+/// Mutable AST lowering cursor building `SqlStorage::nodes` in preorder.
+pub(super) struct LowerCtx<'a> {
+    /// Borrowed UTF-8 SQL source after optional BOM.
+    pub(super) source: SqlSource<'a>,
+    /// Optional leading BOM byte shift.
+    pub(super) bom: Offset,
+    /// Worker storage receiving lowered flat node records and interned decoded names.
+    pub(super) storage: &'a mut SqlStorage,
+}
+
+impl LowerCtx<'_> {
+    /// Allocate a new flat node record in `self.storage.nodes`.
+    pub(super) fn alloc_node(
+        &mut self,
+        kind: Node,
+        field: Role,
+        span: ByteSpan,
+        operator: NodeOperator,
+        name: DecodedRange,
+        qualified: DecodedRange,
+    ) -> SqlNode {
+        let id = SqlNode(u32::try_from(self.storage.nodes.len()).unwrap_or(u32::MAX));
+        self.storage.nodes.push(SqlNodeRecord {
+            kind,
+            field: FieldCode::from(field),
+            span,
+            operator,
+            name,
+            qualified,
+            parent: NodeLink::None,
+            first_child: NodeLink::None,
+            last_child: NodeLink::None,
+            prev_sibling: NodeLink::None,
+            next_sibling: NodeLink::None,
+        });
+        id
+    }
+
+    /// Link `child` as the last direct child of `parent` in O(1).
+    pub(super) fn attach_child(&mut self, parent: SqlNode, child: SqlNode) {
+        let parent_idx = usize::try_from(parent.0).unwrap_or(usize::MAX);
+        let child_idx = usize::try_from(child.0).unwrap_or(usize::MAX);
+        let Some(prev_last) = self.storage.nodes.get(parent_idx).map(|rec| rec.last_child) else {
+            return;
+        };
+        if let Some(child_rec) = self.storage.nodes.get_mut(child_idx) {
+            child_rec.parent = NodeLink::Node(parent);
+            child_rec.prev_sibling = prev_last;
+            child_rec.next_sibling = NodeLink::None;
+        }
+        match prev_last {
+            NodeLink::None => {
+                if let Some(parent_rec) = self.storage.nodes.get_mut(parent_idx) {
+                    parent_rec.first_child = NodeLink::Node(child);
+                    parent_rec.last_child = NodeLink::Node(child);
+                }
+            }
+            NodeLink::Node(prev_id) => {
+                let prev_idx = usize::try_from(prev_id.0).unwrap_or(usize::MAX);
+                if let Some(prev_rec) = self.storage.nodes.get_mut(prev_idx) {
+                    prev_rec.next_sibling = NodeLink::Node(child);
+                }
+                if let Some(parent_rec) = self.storage.nodes.get_mut(parent_idx) {
+                    parent_rec.last_child = NodeLink::Node(child);
+                }
+            }
+        }
+    }
+
+    /// Update the `field` role on an already-allocated node.
+    pub(super) fn set_field(&mut self, node: SqlNode, field: Role) {
+        let idx = usize::try_from(node.0).unwrap_or(usize::MAX);
+        if let Some(rec) = self.storage.nodes.get_mut(idx) {
+            rec.field = FieldCode::from(field);
+        }
+    }
+
+    /// Update the byte span on an already-allocated node.
+    pub(super) fn set_span(&mut self, node: SqlNode, span: ByteSpan) {
+        let idx = usize::try_from(node.0).unwrap_or(usize::MAX);
+        if let Some(rec) = self.storage.nodes.get_mut(idx) {
+            rec.span = span;
+        }
+    }
+
+    /// Read the current byte span of an allocated node.
+    pub(super) fn node_span(&self, node: SqlNode) -> ByteSpan {
+        self.storage
+            .nodes
+            .get(usize::try_from(node.0).unwrap_or(usize::MAX))
+            .map_or(
+                ByteSpan {
+                    start: self.bom,
+                    end: self.bom,
+                },
+                |rec| rec.span,
+            )
+    }
+
+    /// Intern `text` into `self.storage.decoded_text` and return its `DecodedRange`.
+    pub(super) fn intern_text(&mut self, text: SqlSlice<'_>) -> DecodedRange {
+        if text.0.is_empty() {
+            return DecodedRange::Absent;
+        }
+        let start = u32::try_from(self.storage.decoded_text.0.len()).unwrap_or(u32::MAX);
+        self.storage.decoded_text.0.push_str(text.0);
+        let end = u32::try_from(self.storage.decoded_text.0.len()).unwrap_or(u32::MAX);
+        DecodedRange::Present {
+            start: TextBytePos(start),
+            end: TextBytePos(end),
+        }
+    }
+
+    /// Intern a static SQL keyword or canonical label into `self.storage.decoded_text`.
+    pub(super) fn intern_label(&mut self, label: SqlLabel) -> DecodedRange {
+        self.intern_text(SqlSlice(label.0))
+    }
+
+    /// Convert a raw `sqlparser::tokenizer::Span` into a `ByteSpan`.
+    pub(super) fn raw_span(&self, span: Span) -> ByteSpan {
+        schemas::span_to_byte_span(span, &self.storage.line_starts, self.source, self.bom)
+    }
+
+    /// Return the raw source text slice of a `ByteSpan`.
+    pub(super) fn raw_text(&self, span: ByteSpan) -> SqlSlice<'_> {
+        let shift = usize::try_from(u32::from(self.bom)).unwrap_or(0_usize);
+        let low = usize::try_from(u32::from(span.start))
+            .unwrap_or(0_usize)
+            .saturating_sub(shift);
+        let high = usize::try_from(u32::from(span.end))
+            .unwrap_or(0_usize)
+            .saturating_sub(shift);
+        SqlSlice(self.source.0.get(low..high).unwrap_or_default())
+    }
+
+    /// Merge two byte spans, ignoring zero-length empty spans when the peer is non-empty.
+    pub(super) fn union_spans(first: ByteSpan, second: ByteSpan) -> ByteSpan {
+        if first.end <= first.start {
+            return second;
+        }
+        if second.end <= second.start {
+            return first;
+        }
+        ByteSpan {
+            start: first.start.min(second.start),
+            end: first.end.max(second.end),
+        }
+    }
+
+    /// Find the immediately preceding significant lexeme matching `keyword` (ASCII case-insensitive).
+    pub(super) fn find_prev_keyword(&self, before: Offset, keyword: SqlLabel) -> SpanLookup {
+        self.scan_prev_keyword(before, keyword, TokenLookback(1_usize))
+    }
+
+    /// Scan backward across up to `limit` significant lexemes ending at or before `before` for `keyword`.
+    pub(super) fn scan_prev_keyword(
+        &self,
+        before: Offset,
+        keyword: SqlLabel,
+        limit: TokenLookback,
+    ) -> SpanLookup {
+        let idx = self
+            .storage
+            .lexemes
+            .partition_point(|lex| lex.span.end <= before);
+        let kw_kind = syntax_types::kind_bits(Kind::Token(SqlToken::Keyword));
+        let mut seen = 0_usize;
+        for lex in self
+            .storage
+            .lexemes
+            .get(..idx)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+        {
+            if lex.significance == TokenSignificance::Trivia {
+                continue;
+            }
+            if lex.kind == kw_kind && self.raw_text(lex.span).0.eq_ignore_ascii_case(keyword.0) {
+                return SpanLookup::Found(lex.span);
+            }
+            seen = seen.saturating_add(1_usize);
+            if seen >= limit.0 {
+                break;
+            }
+        }
+        SpanLookup::Absent
+    }
+
+    /// Find the immediately preceding significant lexeme ending at or before `before` with `kind`.
+    pub(super) fn find_prev_token(&self, before: Offset, kind: KindBits) -> SpanLookup {
+        let idx = self
+            .storage
+            .lexemes
+            .partition_point(|lex| lex.span.end <= before);
+        for lex in self
+            .storage
+            .lexemes
+            .get(..idx)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+        {
+            if lex.significance == TokenSignificance::Trivia {
+                continue;
+            }
+            if lex.kind == kind {
+                return SpanLookup::Found(lex.span);
+            }
+            break;
+        }
+        SpanLookup::Absent
+    }
+
+    /// Find the immediately following significant lexeme starting at or after `after` with `kind`.
+    pub(super) fn find_next_token(&self, after: Offset, kind: KindBits) -> SpanLookup {
+        let idx = self
+            .storage
+            .lexemes
+            .partition_point(|lex| lex.span.start < after);
+        for lex in self.storage.lexemes.get(idx..).unwrap_or_default() {
+            if lex.significance == TokenSignificance::Trivia {
+                continue;
+            }
+            if lex.kind == kind {
+                return SpanLookup::Found(lex.span);
+            }
+            break;
+        }
+        SpanLookup::Absent
+    }
+
+    /// Find the first significant lexeme strictly between `after` and `before` matching `kind`.
+    pub(super) fn find_lexeme_between(
+        &self,
+        after: Offset,
+        before: Offset,
+        kind: KindBits,
+    ) -> LexemeLookup {
+        let idx = self
+            .storage
+            .lexemes
+            .partition_point(|lex| lex.span.start < after);
+        for &lex in self.storage.lexemes.get(idx..).unwrap_or_default() {
+            if lex.span.start >= before {
+                break;
+            }
+            if lex.significance == TokenSignificance::Trivia {
+                continue;
+            }
+            if lex.kind == kind {
+                return LexemeLookup::Found(lex);
+            }
+        }
+        LexemeLookup::Absent
+    }
+
+    /// Expand `span` to wrap immediately surrounding `(` and `)` tokens when present.
+    pub(super) fn wrap_parens(&self, inner: ByteSpan) -> ByteSpan {
+        let lparen = syntax_types::kind_bits(Kind::Token(SqlToken::LParen));
+        let rparen = syntax_types::kind_bits(Kind::Token(SqlToken::RParen));
+        let start = match self.find_prev_token(inner.start, lparen) {
+            SpanLookup::Found(tok) => tok.start,
+            SpanLookup::Absent => inner.start,
+        };
+        let end = match self.find_next_token(inner.end, rparen) {
+            SpanLookup::Found(tok) => tok.end,
+            SpanLookup::Absent => inner.end,
+        };
+        ByteSpan { start, end }
+    }
+
+    /// Intern the simple tail name and optional full dotted qualified name of an `ObjectName`.
+    pub(super) fn intern_object_name(&mut self, name: &ObjectName) -> ObjectNames {
+        let parts: Vec<String> = name
+            .0
+            .iter()
+            .filter_map(|part| part.as_ident().map(|ident| ident.value.clone()))
+            .collect();
+        let tail = parts.last().map(String::as_str).unwrap_or_default();
+        let simple = self.intern_text(SqlSlice(tail));
+        let qualified = if parts.len() > 1_usize {
+            let joined = parts.join(DOT_SEP);
+            self.intern_text(SqlSlice(joined.as_str()))
+        } else {
+            DecodedRange::Absent
+        };
+        ObjectNames { simple, qualified }
+    }
+}

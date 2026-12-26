@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_info_without_description"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"paths\":{}}" }
+expected = [
+    { rule = "info-description", file = "api.json", start = 19, end = 25 },
+]
+
+[[cases]]
+name = "accepts_info_with_description"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"My API\"},\"paths\":{}}" }
+expected = []

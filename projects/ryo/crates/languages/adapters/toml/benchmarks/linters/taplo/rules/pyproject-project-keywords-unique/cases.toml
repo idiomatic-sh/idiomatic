@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_duplicate_project_keyword"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"1.0.0\"\nkeywords = [\"cli\", \"cli\"]\n" }
+expected = [
+    { rule = "pyproject-project-keywords-unique", file = "pyproject.toml", start = 61, end = 66 },
+]
+
+[[cases]]
+name = "accepts_unique_project_keywords"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"1.0.0\"\nkeywords = [\"cli\", \"toml\"]\n" }
+expected = []

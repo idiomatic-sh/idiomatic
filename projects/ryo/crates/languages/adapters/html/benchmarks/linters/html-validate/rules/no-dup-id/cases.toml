@@ -1,0 +1,19 @@
+[[cases]]
+name = "duplicate_id_across_elements_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div id=\"dup\">A</div><section><p id=\"dup\">B</p></section></body></html>"
+
+[[cases.expected]]
+rule = "no-dup-id"
+file = "index.html"
+start = 99
+end = 107
+
+[[cases]]
+name = "unique_ids_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div id=\"one\">A</div><div id=\"two\">B</div></body></html>"
+

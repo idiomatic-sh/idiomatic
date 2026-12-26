@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_british_spelling"
+files = { "doc.md" = "Choose a colour at the centre and organise logs.\n" }
+expected = [
+    { rule = "Google.Spelling", file = "doc.md", line = 1 },
+    { rule = "Google.Spelling", file = "doc.md", line = 1 },
+    { rule = "Google.Spelling", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_american_spelling"
+files = { "doc.md" = "Choose a color at the center and organize logs.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "CSS `colour` and:\n\n```\ncentre organise\n```\n" }
+expected = []

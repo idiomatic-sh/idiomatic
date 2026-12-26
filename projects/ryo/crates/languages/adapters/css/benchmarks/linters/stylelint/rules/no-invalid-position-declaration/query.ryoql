@@ -1,0 +1,21 @@
+match d: "declaration" {
+    parent "block" {
+        parent a: "at-rule" {
+            not exists ancestor "qualified-rule",
+            not exists ancestor s: "at-rule" where s.static_name in ["mixin", "scope", "MIXIN", "SCOPE"]
+        }
+    }
+} where a.static_name matches "(?i)^(?:apply|container|layer|media|starting-style|supports)$";
+emit d suppress comments("no-invalid-position-declaration") from "css/stylelint/stylelint-directives";
+
+match r: "qualified-rule" {
+    parent "stylesheet",
+    not exists block: "block",
+    prelude: "prelude" {
+        has id: token "ident-token" {
+            not exists prior token except "whitespace-token" | "comment",
+            next token "colon-token"
+        }
+    }
+};
+emit r suppress comments("no-invalid-position-declaration") from "css/stylelint/stylelint-directives";

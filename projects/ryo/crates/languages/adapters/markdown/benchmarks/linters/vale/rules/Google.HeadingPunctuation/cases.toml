@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_heading_ending_with_period"
+files = { "doc.md" = "# Install the server.\n\n## Step 2.\n" }
+expected = [
+    { rule = "Google.HeadingPunctuation", file = "doc.md", line = 1 },
+    { rule = "Google.HeadingPunctuation", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "accepts_clean_headings_and_uppercase_abbrev"
+files = { "doc.md" = "# Install the server\n\n## United States U.S.\n\n## Run `cmd`.\n" }
+expected = []
+
+[[cases]]
+name = "skips_comment_in_code_block"
+files = { "doc.md" = "```bash\n# Not a heading.\n```\n" }
+expected = []

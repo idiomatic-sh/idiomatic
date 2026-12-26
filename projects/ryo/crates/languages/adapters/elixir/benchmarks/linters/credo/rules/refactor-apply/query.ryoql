@@ -1,0 +1,18 @@
+match c: call {
+    has arguments {
+        count(has _) = 2,
+        has list { not exists before _ }
+    },
+    not exists ancestor u: "unary-operator" where u.op = "@" and u.static_name = "spec"
+} where c.static_name = "apply" and c.qualified_name = "Kernel.apply";
+emit c suppress comments("Credo.Check.Refactor.Apply") from "elixir/credo/credo-directives";
+
+match c: call {
+    has arguments {
+        count(has _) = 3,
+        not exists has first_arg: identifier { not exists prior _ } where first_arg.static_name = "__MODULE__",
+        has list { not exists before _ }
+    },
+    not exists ancestor u: "unary-operator" where u.op = "@" and u.static_name = "spec"
+} where c.static_name = "apply" and c.qualified_name = "Kernel.apply";
+emit c suppress comments("Credo.Check.Refactor.Apply") from "elixir/credo/credo-directives";

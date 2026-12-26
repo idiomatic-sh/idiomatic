@@ -1,4 +1,3 @@
-//! The typescript language's use cases, one module each.
+//! Inbound use cases exposed by the TypeScript language provider.
 
-pub(crate) mod project;
 pub(crate) mod walk;

@@ -1,0 +1,2 @@
+match a: "table-alias" where a.binding_reads = 0;
+emit a suppress comments("AL05") from "sql/sqlfluff/sqlfluff-directives";

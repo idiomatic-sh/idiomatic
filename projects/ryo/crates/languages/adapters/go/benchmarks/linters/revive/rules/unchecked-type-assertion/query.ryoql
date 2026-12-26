@@ -1,0 +1,9 @@
+match ta: "type-assertion-expression" {
+    parent "expression-list" {
+        count(has _) = 1,
+        parent "short-var-declaration" | "assignment-statement" {
+            left: "expression-list" { count(has _) = 1 }
+        }
+    }
+};
+emit ta suppress comments("unchecked-type-assertion") from "go/revive/revive-directives";

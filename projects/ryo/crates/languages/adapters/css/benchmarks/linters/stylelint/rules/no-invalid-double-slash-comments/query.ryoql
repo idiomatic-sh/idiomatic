@@ -1,0 +1,27 @@
+match d1: token "delim-token" {
+    parent "prelude" {
+        parent "qualified-rule"
+    },
+    not exists prior token except "whitespace-token" | "comment",
+    next d2: token "delim-token"
+} where d1.text = "/" and d2.text = "/";
+emit span(d1, d2) suppress comments("no-invalid-double-slash-comments") from "css/stylelint/stylelint-directives";
+
+match d1: token "delim-token" {
+    parent "prelude" {
+        parent "qualified-rule"
+    },
+    prior token "comma-token",
+    next d2: token "delim-token"
+} where d1.text = "/" and d2.text = "/";
+emit span(d1, d2) suppress comments("no-invalid-double-slash-comments") from "css/stylelint/stylelint-directives";
+
+match d1: token "delim-token" {
+    parent "block",
+    next d2: token "delim-token" {
+        next token "ident-token" {
+            next token "colon-token"
+        }
+    }
+} where d1.text = "/" and d2.text = "/";
+emit span(d1, d2) suppress comments("no-invalid-double-slash-comments") from "css/stylelint/stylelint-directives";

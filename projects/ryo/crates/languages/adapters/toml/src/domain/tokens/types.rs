@@ -1,7 +1,6 @@
-//! The types of the `tokens` concept: plain data, public fields and derives, with no constructor and no inherent impl. A token is a
-//! terminal rule of `toml.abnf`, named by the rule in kebab case.
+//! Closed set of TOML lexical token kinds.
 
-/// What a token of a TOML syntax tree is. One closed list, each name once.
+/// Every lexical token emitted by the TOML scanner.
 #[derive(
     Clone,
     Copy,
@@ -17,52 +16,50 @@
 #[strum(serialize_all = "kebab-case")]
 #[repr(u16)]
 pub(crate) enum Token {
-    /// Spaces and tabs: `ws`.
-    Ws,
-    /// The end of a line: `newline`.
-    Newline,
-    /// A comment, from `#` to the end of the line: `comment`.
-    Comment,
-    /// A key written bare: `unquoted-key`.
-    UnquotedKey,
-    /// A string between `"`: `basic-string`.
-    BasicString,
-    /// A string between `'`: `literal-string`.
-    LiteralString,
-    /// A string between `"""`: `ml-basic-string`.
-    MlBasicString,
-    /// A string between `'''`: `ml-literal-string`.
-    MlLiteralString,
-    /// A whole number: `integer`.
-    Integer,
-    /// A number with a fraction or an exponent, `inf` or `nan`: `float`.
-    Float,
-    /// `true` or `false`: `boolean`.
-    Boolean,
-    /// A date, a time, or both: `date-time`.
-    DateTime,
-    /// `=`, between a key and its value: `keyval-sep`.
-    KeyvalSep,
-    /// `.`, between the parts of a dotted key: `dot-sep`.
-    DotSep,
-    /// `,`, between the values of an array: `array-sep`.
-    ArraySep,
-    /// `,`, between the entries of an inline table: `inline-table-sep`.
-    InlineTableSep,
-    /// `[`, opening a table's header: `std-table-open`.
+    /// Opening bracket of a standard table header `[`.
     StdTableOpen,
-    /// `]`, closing a table's header: `std-table-close`.
+    /// Closing bracket of a standard table header `]`.
     StdTableClose,
-    /// `[[`: `array-table-open`.
+    /// Opening brackets of an array-of-tables header `[[`.
     ArrayTableOpen,
-    /// `]]`: `array-table-close`.
+    /// Closing brackets of an array-of-tables header `]]`.
     ArrayTableClose,
-    /// `[`, opening an array: `array-open`.
-    ArrayOpen,
-    /// `]`, closing an array: `array-close`.
-    ArrayClose,
-    /// `{`: `inline-table-open`.
+    /// Opening brace of an inline table `{`.
     InlineTableOpen,
-    /// `}`: `inline-table-close`.
+    /// Closing brace of an inline table `}`.
     InlineTableClose,
+    /// Opening bracket of an array `[`.
+    ArrayOpen,
+    /// Closing bracket of an array `]`.
+    ArrayClose,
+    /// Dotted key separator `.`.
+    Dot,
+    /// Key-value separator `=`.
+    Equals,
+    /// Value separator `,` in arrays and inline tables.
+    Comma,
+    /// Unquoted bare key token.
+    BareKey,
+    /// Single-line basic double-quoted string `"..."`.
+    BasicString,
+    /// Single-line literal single-quoted string `'...'`.
+    LiteralString,
+    /// Multiline basic string `"""..."""`.
+    MlBasicString,
+    /// Multiline literal string `'''...'''`.
+    MlLiteralString,
+    /// Integer literal token.
+    IntegerLit,
+    /// Floating-point literal token.
+    FloatLit,
+    /// Boolean literal token (`true` or `false`).
+    BooleanLit,
+    /// Date-time, date, or time literal token.
+    DatetimeLit,
+    /// Line comment `# ...`.
+    Comment,
+    /// Line ending `\n` or `\r\n`.
+    Newline,
+    /// Malformed or unrecognized lexical token.
+    ErrorLex,
 }

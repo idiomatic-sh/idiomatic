@@ -1,0 +1,38 @@
+match e: "element" {
+    has st: token "start-tag",
+    not exists attribute: r: attribute where r.static_name = "role"
+} where e.qualified_name in ["html:nav", "html:aside", "html:main"]
+    and (
+        (count_matches(st.text, "(?i)\saria-label(?:ledby)?\s*=") = 0 and count_in_file(e.static_name) > 1)
+        or (count_matches(st.text, "(?i)\saria-label\s*=\s*(?:\x22\s*\x22|'\s*')") = 1 and count_in_file(e.static_name) > 1)
+    );
+emit e suppress comments("unique-landmark") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    has st: token "start-tag",
+    not exists attribute: r: attribute where r.static_name = "role",
+    not exists ancestor sec: "element" where sec.qualified_name in ["html:article", "html:aside", "html:main", "html:nav", "html:section"]
+} where e.qualified_name in ["html:header", "html:footer"]
+    and (
+        (count_matches(st.text, "(?i)\saria-label(?:ledby)?\s*=") = 0 and count_in_file(e.static_name) > 1)
+        or (count_matches(st.text, "(?i)\saria-label\s*=\s*(?:\x22\s*\x22|'\s*')") = 1 and count_in_file(e.static_name) > 1)
+    );
+emit e suppress comments("unique-landmark") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    has st: token "start-tag",
+    attribute: r: attribute where r.static_name = "role"
+        and r.string_decoded in ["navigation", "complementary", "main", "banner", "contentinfo", "form", "region"]
+} where e.qualified_name starts_with "html:"
+    and (
+        (count_matches(st.text, "(?i)\saria-label(?:ledby)?\s*=") = 0 and count_in_file(r.string_decoded) > 1)
+        or (count_matches(st.text, "(?i)\saria-label\s*=\s*(?:\x22\s*\x22|'\s*')") = 1 and count_in_file(r.string_decoded) > 1)
+    );
+emit e suppress comments("unique-landmark") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    attribute: lbl: attribute where lbl.static_name = "aria-label"
+} where e.qualified_name in ["html:nav", "html:aside", "html:main", "html:header", "html:footer", "html:form", "html:section"]
+    and lbl.string_decoded matches "\S"
+    and count_in_file(concat(concat(e.static_name, "@"), lbl.string_decoded)) > 1;
+emit lbl suppress comments("unique-landmark") from "html/html-validate/html-validate-directives";

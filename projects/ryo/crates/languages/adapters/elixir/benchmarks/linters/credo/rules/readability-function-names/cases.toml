@@ -1,0 +1,32 @@
+[[cases]]
+name = "camel-case-function-name-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def myFunc(x), do: x
+  defp anotherOne, do: :ok
+end
+""" }
+expected = [
+  { rule = "readability-function-names", file = "lib/demo.ex", line = 2 },
+  { rule = "readability-function-names", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "snake-case-and-sigil-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def my_func(x), do: x
+  def sigil_X(term, _opts), do: term
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # credo:disable-for-next-line Credo.Check.Readability.FunctionNames
+  def myFunc(x), do: x
+end
+""" }
+expected = []

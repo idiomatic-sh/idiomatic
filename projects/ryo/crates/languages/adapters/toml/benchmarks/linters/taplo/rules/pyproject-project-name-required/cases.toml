@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_project_missing_name"
+files = { "pyproject.toml" = "[project]\nversion = \"1.0.0\"\n" }
+expected = [
+    { rule = "pyproject-project-name-required", file = "pyproject.toml", start = 1, end = 8 },
+]
+
+[[cases]]
+name = "accepts_project_with_name"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"1.0.0\"\n" }
+expected = []

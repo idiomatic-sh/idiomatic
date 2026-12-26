@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_tilde_fence_after_backtick_fence"
+files = { "doc.md" = "```text\none\n```\n\n~~~text\ntwo\n~~~\n" }
+expected = [
+    { rule = "MD048", file = "doc.md", line = 5 },
+]
+
+[[cases]]
+name = "accepts_consistent_backtick_fences"
+files = { "doc.md" = "```text\none\n```\n\n````text\ntwo\n````\n" }
+expected = []
+
+[[cases]]
+name = "flags_nested_tilde_fence_after_backtick"
+files = { "doc.md" = "```js\nx\n```\n\n> ~~~js\n> y\n> ~~~\n" }
+expected = [
+    { rule = "MD048", file = "doc.md", line = 5 },
+]

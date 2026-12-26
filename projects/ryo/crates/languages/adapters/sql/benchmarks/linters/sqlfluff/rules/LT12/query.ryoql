@@ -1,0 +1,5 @@
+match f: file where f.text != "" and f.text excludes "\n$";
+emit f suppress comments("LT12") from "sql/sqlfluff/sqlfluff-directives";
+
+match f: file where f.text matches "\n\n$";
+emit f suppress comments("LT12") from "sql/sqlfluff/sqlfluff-directives";

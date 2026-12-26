@@ -1,0 +1,26 @@
+const INT_TYPES = [
+    "int", "int8", "int16", "int32", "int64",
+    "uint", "uint8", "uint16", "uint32", "uint64", "uintptr"
+];
+pattern int-decl = "var-spec" { type: t: "type-identifier" where t.static_name in @INT_TYPES }
+    | "const-spec" { type: t: "type-identifier" where t.static_name in @INT_TYPES }
+    | "parameter-declaration" { type: t: "type-identifier" where t.static_name in @INT_TYPES }
+    | "short-var-declaration" { right: "expression-list" { has "int-literal" } };
+
+match c: "call-expression" {
+    function: fn: "identifier",
+    arguments: "argument-list" {
+        count(has _) = 1,
+        has "int-literal"
+    }
+} where fn.static_name = "string" and fn.binding_state = "builtin";
+emit c suppress comments("string-of-int") from "go/revive/revive-directives";
+
+match c: "call-expression" {
+    function: fn: "identifier",
+    arguments: "argument-list" {
+        count(has _) = 1,
+        has "identifier" { declaration @int-decl }
+    }
+} where fn.static_name = "string" and fn.binding_state = "builtin";
+emit c suppress comments("string-of-int") from "go/revive/revive-directives";

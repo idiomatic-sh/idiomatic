@@ -1,0 +1,19 @@
+[[cases]]
+name = "fieldset_without_legend_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><fieldset><input type=\"text\"></fieldset></body></html>"
+
+[[cases.expected]]
+rule = "wcag-h71"
+file = "index.html"
+start = 66
+end = 106
+
+[[cases]]
+name = "fieldset_with_legend_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><fieldset><legend>Profile</legend><input type=\"text\"></fieldset></body></html>"
+

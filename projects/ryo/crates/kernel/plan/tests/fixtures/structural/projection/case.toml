@@ -1,0 +1,31 @@
+format = 1
+corpus = "Structural projection contract"
+corpus_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+engine_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+workload = "One byte-constrained root projection with a whole-source policy."
+producer = "Handwritten contract and expected projection on the base revision."
+
+[[files]]
+path = "rule.txt"
+roles = ["input"]
+sha256 = "efef58cc5f64041797a8997aa720ccbc45114068ae67b8e70d9eadfdc18e5aca"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+
+[components]
+"plan.pattern_plan" = "src/pattern_plan/service.rs"
+
+[operations]
+"plan.pattern_plan" = 1
+
+[expected_outputs]
+"plan.pattern_plan" = ["projection"]
+
+[[points]]
+operation = "plan.pattern_plan"
+point = "ryo_plan::pattern_plan::service"
+calls = 2
+counts = {}

@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_operation_with_two_block_tags"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    get:\n      tags:\n        - pets\n        - animals\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = [
+    { rule = "operation-singular-tag", file = "api.yaml", start = 69, end = 72 },
+]
+
+[[cases]]
+name = "flags_operation_with_two_flow_tags"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    get:\n      tags: [pets, animals]\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = [
+    { rule = "operation-singular-tag", file = "api.yaml", start = 69, end = 72 },
+]
+
+[[cases]]
+name = "accepts_operation_with_single_tag"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    get:\n      tags:\n        - pets\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = []

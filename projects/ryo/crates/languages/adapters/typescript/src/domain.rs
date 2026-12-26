@@ -1,35 +1,7 @@
-//! The typescript domain: its kinds, its files and the readers of its relations.
+//! Pure TypeScript grammar vocabulary and syntax-kind definitions.
 
-pub(crate) mod bindings;
-pub(crate) mod buffers;
-pub(crate) mod call_argument_reader;
-pub(crate) mod catalogs;
-pub(crate) mod decorations;
-pub(crate) mod expression_shapes;
 pub(crate) mod extras;
-pub(crate) mod fact_notes;
-pub(crate) mod field_holding;
-pub(crate) mod field_placing;
 pub(crate) mod fields;
-pub(crate) mod file_view;
-pub(crate) mod imports;
-pub(crate) mod language;
-pub(crate) mod links;
-pub(crate) mod manifests;
-pub(crate) mod model;
-pub(crate) mod name_facts;
 pub(crate) mod nodes;
-pub(crate) mod numbered_fields;
-pub(crate) mod packages;
-pub(crate) mod patterns;
-pub(crate) mod prologues;
-pub(crate) mod relations;
-pub(crate) mod requirements;
-pub(crate) mod resolutions;
-pub(crate) mod scopes;
-pub(crate) mod specifiers;
 pub(crate) mod syntax;
-pub(crate) mod syntax_reading;
 pub(crate) mod tokens;
-pub(crate) mod visibilities;
-pub(crate) mod word_assembly;

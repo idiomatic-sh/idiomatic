@@ -1,7 +1,8 @@
-//! The `syntax` domain concept: JSON tree kinds, fields, dialects, and vocabulary conversions.
+//! JSON grammar vocabulary and dialect classification.
 
 pub(crate) mod constants;
 pub(crate) mod factory;
+pub(crate) mod interface;
 mod service;
 pub(crate) mod types;
 

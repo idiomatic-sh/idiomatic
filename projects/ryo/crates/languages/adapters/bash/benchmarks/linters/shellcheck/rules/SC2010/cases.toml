@@ -1,0 +1,17 @@
+[[cases]]
+name = "ls-pipe-grep"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nls /tmp | grep foo\n" }
+expected = [{ rule = "SC2010", file = "case.sh", start = 12, end = 30 }]
+
+[[cases]]
+name = "glob-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor f in /tmp/*foo*; do echo \"$f\"; done\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2010\nls /tmp | grep foo\n" }
+expected = []

@@ -1,10 +1,6 @@
-//! The `walk` use case module of the html language.
+//! Walk use case implementing `SyntaxTreeProviderServicePort` and `PolicyServicePort`.
 
 pub(crate) mod factory;
-#[cfg(test)]
-pub(crate) mod fixtures;
-#[macro_use]
-pub(crate) mod readers;
 mod use_case;
 
 #[cfg(test)]

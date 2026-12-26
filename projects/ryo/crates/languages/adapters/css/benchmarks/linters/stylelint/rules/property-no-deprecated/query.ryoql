@@ -1,0 +1,2 @@
+match d: "declaration" where d.static_name matches "(?i)^(?:box-align|box-direction|box-flex|box-flex-group|box-lines|box-ordinal-group|box-orient|box-pack|clip|column-gap-deprecated|grid-column-gap|grid-gap|grid-row-gap|ime-mode|page-break-after|page-break-before|page-break-inside|word-wrap)$";
+emit d suppress comments("property-no-deprecated") from "css/stylelint/stylelint-directives";

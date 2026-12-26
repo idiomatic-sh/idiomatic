@@ -1,0 +1,17 @@
+[[cases]]
+name = "positive"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x = id x\n" }
+expected = [{ rule = "redundant-id", file = "Case.hs", start = 24, end = 28 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x = f x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Redundant id\" #-}\nmodule Case where\nh x = id x\n" }
+expected = []

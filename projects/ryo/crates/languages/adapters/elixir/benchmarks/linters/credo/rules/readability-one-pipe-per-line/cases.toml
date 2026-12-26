@@ -1,0 +1,37 @@
+[[cases]]
+name = "two-pipes-on-same-line-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s) do
+    s |> String.trim() |> String.upcase()
+  end
+end
+""" }
+expected = [
+  { rule = "readability-one-pipe-per-line", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "multiline-pipes-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s) do
+    s
+    |> String.trim()
+    |> String.upcase()
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s) do
+    # credo:disable-for-next-line Credo.Check.Readability.OnePipePerLine
+    s |> String.trim() |> String.upcase()
+  end
+end
+""" }
+expected = []

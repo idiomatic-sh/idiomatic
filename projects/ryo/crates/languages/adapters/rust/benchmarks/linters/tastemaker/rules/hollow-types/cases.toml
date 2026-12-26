@@ -1,0 +1,39 @@
+[[cases]]
+name = "types-rs-holding-only-comment"
+files = { "src/greeting/types.rs" = "// The domain's types, still to come.\n" }
+expected = [{ file = "src/greeting/types.rs", start = 0, end = 38 }]
+
+[[cases]]
+name = "types-rs-holding-import-function"
+files = { "src/greeting/types.rs" = "use std::fmt::Display;\npub fn show(value: &impl Display) -> String { value.to_string() }\n" }
+expected = [{ file = "src/greeting/types.rs", start = 0, end = 89 }]
+
+[[cases]]
+name = "types-rs-whose-only-type-inline-module"
+files = { "src/greeting/types.rs" = "pub mod inner { pub struct Hidden; }\n" }
+expected = [{ file = "src/greeting/types.rs", start = 0, end = 37 }]
+
+[[cases]]
+name = "types-rs-whose-only-type-local-function"
+files = { "src/greeting/types.rs" = "pub fn make() { struct Local; let _ = Local; }\n" }
+expected = [{ file = "src/greeting/types.rs", start = 0, end = 47 }]
+
+[[cases]]
+name = "struct"
+files = { "src/greeting/types.rs" = "pub struct Name(pub String);\n" }
+expected = []
+
+[[cases]]
+name = "enum"
+files = { "src/greeting/types.rs" = "pub enum Mode { Fast, Slow }\n" }
+expected = []
+
+[[cases]]
+name = "union"
+files = { "src/greeting/types.rs" = "pub union Bits { pub word: u32, pub bytes: [u8; 4] }\n" }
+expected = []
+
+[[cases]]
+name = "declared-behavior-value"
+files = { "src/greeting/types.rs" = "pub mod token;\n" }
+expected = []

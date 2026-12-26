@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_duplicate_heading_text"
+files = { "doc.md" = "# Overview\n\n## Details\n\n## Details\n" }
+expected = [
+    { rule = "MD024", file = "doc.md", line = 5 },
+]
+
+[[cases]]
+name = "accepts_unique_headings"
+files = { "doc.md" = "# Overview\n\n## Setup\n\n## Usage\n" }
+expected = []
+
+[[cases]]
+name = "flags_duplicate_heading_inside_blockquote"
+files = { "doc.md" = "# Intro\n\n> ## Intro\n" }
+expected = [
+    { rule = "MD024", file = "doc.md", line = 3 },
+]

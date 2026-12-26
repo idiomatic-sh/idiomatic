@@ -1,0 +1,19 @@
+[[cases]]
+name = "short-var-shadows-import"
+files = { "a.go" = "package p\n\nimport \"fmt\"\n\nfunc f() {\n\tfmt := 1\n\t_ = fmt\n}\n" }
+expected = [{ file = "a.go", start = 37, end = 40 }]
+
+[[cases]]
+name = "param-shadows-import"
+files = { "a.go" = "package p\n\nimport \"os\"\n\nfunc f(os int) {\n\t_ = os\n}\n" }
+expected = [{ file = "a.go", start = 31, end = 33 }]
+
+[[cases]]
+name = "no-shadowing-ok"
+files = { "a.go" = "package p\n\nimport \"fmt\"\n\nfunc f() {\n\tfmt.Println(1)\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nimport \"fmt\"\n\nfunc f() {\n\t//revive:disable-next-line:import-shadowing\n\tfmt := 1\n\t_ = fmt\n}\n" }
+expected = []

@@ -1,0 +1,6 @@
+name = "taplo"
+tool = "taplo"
+version = "0.10.0"
+language = "toml"
+ruleset = "recommended"
+description = "taplo 0.10.0 TOML 1.0 semantic/syntax and Cargo.toml / pyproject.toml schema ruleset"

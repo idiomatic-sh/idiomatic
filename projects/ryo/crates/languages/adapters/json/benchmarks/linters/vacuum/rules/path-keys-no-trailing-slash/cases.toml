@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_path_with_trailing_slash"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets/\":{\"get\":{\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = [
+    { rule = "path-keys-no-trailing-slash", file = "api.json", start = 83, end = 91 },
+]
+
+[[cases]]
+name = "accepts_root_slash_and_clean_path"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/\":{\"get\":{\"responses\":{\"200\":{\"description\":\"ok\"}}}},\"/pets\":{\"get\":{\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = []

@@ -1,0 +1,40 @@
+[[cases]]
+name = "enum-count-and-length-zero-comparisons-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def empty?(xs) do
+    a = Enum.count(xs) == 0
+    b = length(xs) > 0
+    c = 0 == Enum.count(xs)
+    d = length(xs) >= 1
+    {a, b, c, d}
+  end
+end
+""" }
+expected = [
+  { rule = "warning-expensive-empty-enum-check", file = "lib/demo.ex", line = 3 },
+  { rule = "warning-expensive-empty-enum-check", file = "lib/demo.ex", line = 4 },
+  { rule = "warning-expensive-empty-enum-check", file = "lib/demo.ex", line = 5 },
+  { rule = "warning-expensive-empty-enum-check", file = "lib/demo.ex", line = 6 },
+]
+
+[[cases]]
+name = "enum-empty-and-non-zero-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def check(xs), do: Enum.empty?(xs) or length(xs) == 2
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def empty?(xs) do
+    # credo:disable-for-next-line Credo.Check.Warning.ExpensiveEmptyEnumCheck
+    Enum.count(xs) == 0
+  end
+end
+""" }
+expected = []

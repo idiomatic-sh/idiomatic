@@ -1,0 +1,12 @@
+match f: "function" {
+    prev c: token "colon-token" {
+        prev p: "function" {
+            prev token "colon-token"
+        }
+    },
+    ancestor "prelude" {
+        parent "qualified-rule"
+    }
+} where f.static_name matches "(?i)^not$"
+    and p.static_name matches "(?i)^not$";
+emit span(c, f) suppress comments("selector-not-notation") from "css/stylelint/stylelint-directives";

@@ -1,0 +1,23 @@
+[[cases]]
+name = "space-after-equals"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfoo= bar\n" }
+expected = [{ rule = "SC1007", file = "case.sh", start = 12, end = 16 }]
+
+[[cases]]
+name = "local-space-after-equals"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nf() {\n  local a= b=1\n  echo \"$a$b\"\n}\n" }
+expected = [{ rule = "SC1007", file = "case.sh", start = 26, end = 28 }]
+
+[[cases]]
+name = "empty-quoted-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfoo=\"\" bar\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC1007\nfoo= bar\n" }
+expected = []

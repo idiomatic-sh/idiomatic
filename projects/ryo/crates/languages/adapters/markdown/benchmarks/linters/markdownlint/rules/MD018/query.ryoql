@@ -1,0 +1,8 @@
+match t: token "text-span" {
+    parent text {
+        parent paragraph
+    }
+} where t.line_head = true
+    and t.text matches "^#{1,6}[^# \t\r\n]"
+    and t.text excludes "#\s*$";
+emit t suppress comments("MD018", "no-missing-space-atx") from "markdown/markdownlint/directives";

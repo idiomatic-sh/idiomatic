@@ -1,0 +1,10 @@
+import const INPUT_RESTRICTED_ATTRS from "html/html-validate/input-restricted-attrs";
+import const INPUT_ALLOWED_ATTR_TYPES from "html/html-validate/input-allowed-attr-types";
+
+match e: "element" {
+    attribute: t: attribute where t.static_name = "type",
+    attribute: a: attribute where a.static_name in @INPUT_RESTRICTED_ATTRS
+} where e.qualified_name = "html:input"
+    and t.string_decoded != ""
+    and (a.static_name, t.string_decoded) not in @INPUT_ALLOWED_ATTR_TYPES;
+emit a suppress comments("input-attributes") from "html/html-validate/html-validate-directives";

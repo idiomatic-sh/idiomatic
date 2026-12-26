@@ -1,0 +1,4 @@
+match iface: "interface-type" {
+    not exists has _
+};
+emit iface suppress comments("use-any") from "go/revive/revive-directives";

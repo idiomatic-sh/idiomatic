@@ -1,0 +1,7 @@
+match u: "unary-expression" {
+    operator: op: "test-operator" where op.static_name in ["-e", "-f", "-d", "-r", "-w", "-x", "-s", "-L", "-h"],
+    has w: word {
+        has tok: token "word-lex" where tok.matches = "[*?]"
+    }
+};
+emit w suppress comments("SC2144") from "bash/shellcheck/shellcheck-directives";

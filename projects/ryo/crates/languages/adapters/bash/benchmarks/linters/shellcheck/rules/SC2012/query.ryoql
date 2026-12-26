@@ -1,0 +1,6 @@
+match p: pipeline {
+    has c2: command {
+        after c1: command where c1.static_name = "ls"
+    } where c2.static_name != "grep" and c2.static_name != "egrep" and c2.static_name != "fgrep"
+};
+emit c1 suppress comments("SC2012") from "bash/shellcheck/shellcheck-directives";

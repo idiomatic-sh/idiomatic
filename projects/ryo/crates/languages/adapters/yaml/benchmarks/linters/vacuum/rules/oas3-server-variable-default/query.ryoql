@@ -1,0 +1,51 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match dp: @pair {
+    value: dv: "flow-node" | "block-node",
+    parent vm: @mapping {
+        has ep: @pair where ep.static_name = "enum",
+        ancestor root_map: @mapping {
+            has oa: @pair {
+                value: ver: "flow-node" | "block-node"
+            } where oa.static_name = "openapi"
+        } where root_map.qualified_name = ""
+    }
+} where dp.static_name = "default"
+  and vm.qualified_name matches "^(/paths/[^/]+(/(get|put|post|delete|options|head|patch|trace))?)?/servers/[0-9]+/variables/[^/]+$"
+  and ver.string_decoded starts_with "3.0.";
+emit dv;
+
+match dp: @pair {
+    value: dv: "flow-node" | "block-node",
+    parent vm: @mapping {
+        has ep: @pair {
+            value: "block-node" {
+                has "block-sequence" {
+                    has "block-sequence-item" {
+                        has ev: "flow-node" | "block-node"
+                    }
+                }
+            }
+        } where ep.static_name = "enum"
+    }
+} where dp.static_name = "default"
+  and vm.qualified_name matches "^(/paths/[^/]+(/(get|put|post|delete|options|head|patch|trace))?)?/servers/[0-9]+/variables/[^/]+$"
+  and ev.string_decoded = dv.string_decoded;
+exclude dv;
+
+match dp: @pair {
+    value: dv: "flow-node" | "block-node",
+    parent vm: @mapping {
+        has ep: @pair {
+            value: "flow-node" {
+                has "flow-sequence" {
+                    has ev: "flow-node"
+                }
+            }
+        } where ep.static_name = "enum"
+    }
+} where dp.static_name = "default"
+  and vm.qualified_name matches "^(/paths/[^/]+(/(get|put|post|delete|options|head|patch|trace))?)?/servers/[0-9]+/variables/[^/]+$"
+  and ev.string_decoded = dv.string_decoded;
+exclude dv;

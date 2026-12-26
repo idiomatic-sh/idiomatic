@@ -1,0 +1,31 @@
+[[cases]]
+name = "password_missing_autocomplete_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><input type=\"password\"></body></html>"
+
+[[cases.expected]]
+rule = "autocomplete-password"
+file = "index.html"
+start = 66
+end = 89
+
+[[cases]]
+name = "password_autocomplete_off_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><input type=\"password\" autocomplete=\"off\"></body></html>"
+
+[[cases.expected]]
+rule = "autocomplete-password"
+file = "index.html"
+start = 89
+end = 107
+
+[[cases]]
+name = "password_current_password_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><input type=\"password\" autocomplete=\"current-password\"></body></html>"
+

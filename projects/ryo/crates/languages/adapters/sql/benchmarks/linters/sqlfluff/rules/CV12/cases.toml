@@ -1,0 +1,34 @@
+[[cases]]
+name = "bare-join-with-where-eq"
+files = { "a.sql" = "SELECT foo.a, bar.b FROM foo JOIN bar WHERE foo.x = bar.y;\n" }
+expected = [{ file = "a.sql", start = 29, end = 37 }]
+
+[[cases]]
+name = "inner-join-with-and-where"
+files = { "a.sql" = "SELECT foo.a, bar.b FROM foo INNER JOIN bar WHERE foo.z = 1 AND foo.x = bar.y;\n" }
+expected = [{ file = "a.sql", start = 29, end = 43 }]
+
+[[cases]]
+name = "left-join-with-where"
+files = { "a.sql" = "SELECT foo.a, bar.b FROM foo LEFT JOIN bar WHERE foo.x = bar.y;\n" }
+expected = [{ file = "a.sql", start = 29, end = 42 }]
+
+[[cases]]
+name = "join-on-ok"
+files = { "a.sql" = "SELECT foo.a, bar.b FROM foo JOIN bar ON foo.x = bar.y WHERE foo.z = 1;\n" }
+expected = []
+
+[[cases]]
+name = "cross-join-ok"
+files = { "a.sql" = "SELECT foo.a, bar.b FROM foo CROSS JOIN bar WHERE foo.x = bar.y;\n" }
+expected = []
+
+[[cases]]
+name = "join-using-ok"
+files = { "a.sql" = "SELECT foo.a, bar.b FROM foo JOIN bar USING (id) WHERE foo.z = 1;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT foo.a, bar.b FROM foo JOIN bar WHERE foo.x = bar.y; -- noqa: CV12\n" }
+expected = []

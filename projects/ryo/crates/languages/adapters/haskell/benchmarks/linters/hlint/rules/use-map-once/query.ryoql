@@ -1,0 +1,13 @@
+match a: apply {
+    function: apply {
+        function: f: variable where f.qualified_name = "Prelude.map"
+    },
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: g: variable where g.qualified_name = "Prelude.map"
+            }
+        }
+    }
+};
+emit a suppress comments("Use map once") from "haskell/hlint/hlint-directives";

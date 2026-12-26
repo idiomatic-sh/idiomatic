@@ -1,0 +1,5 @@
+match q: query {
+    limit: l: "limit-clause",
+    not exists order-by: "order-by-clause"
+};
+emit l suppress comments("AM09") from "sql/sqlfluff/sqlfluff-directives";

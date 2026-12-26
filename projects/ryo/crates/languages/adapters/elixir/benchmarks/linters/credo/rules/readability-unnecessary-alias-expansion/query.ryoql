@@ -1,0 +1,12 @@
+match c: call {
+    target: t: identifier where t.static_name = "alias",
+    has arguments {
+        has dot {
+            right: tuple {
+                count(has _) = 1,
+                has single: alias
+            }
+        }
+    }
+};
+emit single suppress comments("Credo.Check.Readability.UnnecessaryAliasExpansion") from "elixir/credo/credo-directives";

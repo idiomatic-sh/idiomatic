@@ -1,0 +1,9 @@
+match r: "file-redirect" {
+    destination: w: word
+} where w.static_name in [
+    "awk", "bash", "cat", "chmod", "chown", "cp", "curl", "cut", "dd", "diff",
+    "echo", "egrep", "fgrep", "find", "git", "grep", "gunzip", "gzip", "head",
+    "ln", "ls", "mkdir", "mv", "printf", "rm", "rmdir", "sed", "sh", "sort",
+    "tail", "tar", "tee", "tr", "uniq", "wc", "wget", "xargs"
+];
+emit w suppress comments("SC2238") from "bash/shellcheck/shellcheck-directives";

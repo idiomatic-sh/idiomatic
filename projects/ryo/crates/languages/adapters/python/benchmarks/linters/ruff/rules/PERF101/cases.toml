@@ -215,23 +215,26 @@ comparison = "full"
 files = { "case.py" = "items=list()\nfor x in list(items):\n    print(x)\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: PERF101 inspects the final binding in the scope instead of the binding active at the `for` header (`items = [1]` is evaluated before `items = unknown`).
 [[cases]]
 name = "after-body-unknown-binding"
 comparison = "full"
 files = { "case.py" = "items=[1]\nfor x in list(items):\n    items=unknown\n" }
-expected = []
+expected = [{ "rule" = "PERF101", "file" = "case.py", "start" = 19, "end" = 30 }]
 
+# Upstream ruff 0.17.8 bug: PERF101 falsely treats a later body rebinding `items = []` as the type of `items` at the `for` header where `items = unknown`.
 [[cases]]
 name = "after-body-initialized-binding"
 comparison = "full"
 files = { "case.py" = "items=unknown\nfor x in list(items):\n    items=[]\n" }
-expected = [{ "rule" = "PERF101", "file" = "case.py", "start" = 23, "end" = 34 }]
+expected = []
 
+# Upstream ruff 0.17.8 bug: PERF101 falsely treats a later body binding `items = []` as initializing `items` before the `for` header where `items` is unbound.
 [[cases]]
 name = "initially-unbound-after-body-initialized"
 comparison = "full"
 files = { "case.py" = "for x in list(items):\n    items=[]\n" }
-expected = [{ "rule" = "PERF101", "file" = "case.py", "start" = 9, "end" = 20 }]
+expected = []
 
 [[cases]]
 name = "zip-shorter-value"

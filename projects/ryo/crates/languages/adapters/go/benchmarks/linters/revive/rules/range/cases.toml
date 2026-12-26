@@ -1,0 +1,29 @@
+[[cases]]
+name = "range-trailing-blank"
+files = { "a.go" = "package p\n\nfunc f(xs []int) int {\n\tn := 0\n\tfor i, _ := range xs {\n\t\tn += i\n\t}\n\treturn n\n}\n" }
+expected = [{ file = "a.go", start = 47, end = 63 }]
+
+[[cases]]
+name = "range-both-blank"
+files = { "a.go" = "package p\n\nfunc f(xs []int) int {\n\tn := 0\n\tfor _, _ = range xs {\n\t\tn++\n\t}\n\treturn n\n}\n" }
+expected = [{ file = "a.go", start = 47, end = 62 }]
+
+[[cases]]
+name = "range-key-only"
+files = { "a.go" = "package p\n\nfunc f(xs []int) int {\n\tn := 0\n\tfor i := range xs {\n\t\tn += i\n\t}\n\treturn n\n}\n" }
+expected = []
+
+[[cases]]
+name = "range-blank-key-used-val"
+files = { "a.go" = "package p\n\nfunc f(xs []int) int {\n\tn := 0\n\tfor _, v := range xs {\n\t\tn += v\n\t}\n\treturn n\n}\n" }
+expected = []
+
+[[cases]]
+name = "range-single-blank"
+files = { "a.go" = "package p\n\nfunc f(xs []int) int {\n\tn := 0\n\tfor _ = range xs {\n\t\tn++\n\t}\n\treturn n\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(xs []int) int {\n\tn := 0\n\t//revive:disable-next-line:range\n\tfor i, _ := range xs {\n\t\tn += i\n\t}\n\treturn n\n}\n" }
+expected = []

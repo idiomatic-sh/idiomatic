@@ -1,0 +1,7 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match e: expansion {
+    ancestor @posix_sh,
+    has token colon
+};
+emit e suppress comments("SC3057") from "bash/shellcheck/shellcheck-directives";

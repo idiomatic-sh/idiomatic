@@ -1,0 +1,4 @@
+match m: member {
+    name: k: string
+} where m.static_name matches "^[\s\x{FEFF}]*$";
+emit k suppress comments("no-empty-keys") from "json/eslint-json/eslint-directives";

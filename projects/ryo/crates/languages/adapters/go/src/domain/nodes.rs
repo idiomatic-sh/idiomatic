@@ -1,7 +1,6 @@
-//! The go domain's `nodes` concept: the nodes of its trees, named as its standard names them.
+//! Go AST node vocabulary from `tree-sitter-go`.
 
 pub(crate) mod constants;
-
 pub(crate) mod types;
 
 #[cfg(test)]

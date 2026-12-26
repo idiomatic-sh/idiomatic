@@ -1,3 +1,3 @@
-//! The outbound ports of the Markdown language: the syntax port implemented by its parser library.
+//! Outbound ports and parser adapters for Markdown.
 
-pub(crate) mod syntax;
+pub(crate) mod syntax_tree;

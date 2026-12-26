@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_path_with_trailing_slash"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets/:\n    get:\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "path-keys-no-trailing-slash", file = "api.yaml", start = 75, end = 81 },
+]
+
+[[cases]]
+name = "accepts_root_slash_and_clean_path"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /:\n    get:\n      responses:\n        '200':\n          description: ok\n  /pets:\n    get:\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_duplicate_descriptions_across_spec"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\n  description: Shared description text\npaths:\n  /a:\n    get:\n      description: Shared description text\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "description-duplication", file = "api.yaml", start = 129, end = 152 },
+]
+
+[[cases]]
+name = "flags_summary_duplicating_description"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\n  description: Repeated text\npaths:\n  /a:\n    get:\n      summary: Repeated text\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "description-duplication", file = "api.yaml", start = 115, end = 128 },
+]
+
+[[cases]]
+name = "accepts_unique_descriptions_and_summaries"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\n  description: API info description\npaths:\n  /a:\n    get:\n      summary: Get resource A\n      description: Returns resource A\n      responses:\n        '200':\n          description: Success response\n" }
+expected = []

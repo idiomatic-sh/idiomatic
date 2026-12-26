@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_duplicate_operation_id_oas3"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"paths\":{\"/a\":{\"get\":{\"operationId\":\"getItem\",\"responses\":{\"200\":{\"description\":\"ok\"}}}},\"/b\":{\"post\":{\"operationId\":\"getItem\",\"responses\":{\"200\":{\"description\":\"created\"}}}}}}" }
+expected = [
+    { rule = "operation-operationId-unique", file = "api.json", start = 173, end = 182 },
+]
+
+[[cases]]
+name = "flags_duplicate_operation_id_oas2"
+files = { "api.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"paths\":{\"/a\":{\"get\":{\"operationId\":\"dup\",\"responses\":{\"200\":{\"description\":\"ok\"}}}},\"/b\":{\"get\":{\"operationId\":\"dup\",\"responses\":{\"200\":{\"description\":\"ok2\"}}}}}}" }
+expected = [
+    { rule = "operation-operationId-unique", file = "api.json", start = 166, end = 171 },
+]
+
+[[cases]]
+name = "accepts_distinct_operation_ids"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"paths\":{\"/a\":{\"get\":{\"operationId\":\"getItem\",\"responses\":{\"200\":{\"description\":\"ok\"}}}},\"/b\":{\"post\":{\"operationId\":\"GetItem\",\"responses\":{\"200\":{\"description\":\"created\"}}}}}}" }
+expected = []

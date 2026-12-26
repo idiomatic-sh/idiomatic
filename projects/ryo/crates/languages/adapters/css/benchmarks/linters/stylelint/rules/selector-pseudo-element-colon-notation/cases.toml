@@ -1,0 +1,24 @@
+[[cases]]
+name = "single-colon-before"
+files = { "a.css" = "a:before { content: \"\"; }\n" }
+expected = [{ file = "a.css", start = 2, end = 8 }]
+
+[[cases]]
+name = "single-colon-after"
+files = { "a.css" = "a:after { content: \"\"; }\n" }
+expected = [{ file = "a.css", start = 2, end = 7 }]
+
+[[cases]]
+name = "double-colon-before-ok"
+files = { "a.css" = "a::before { content: \"\"; }\n" }
+expected = []
+
+[[cases]]
+name = "pseudo-class-hover-ok"
+files = { "a.css" = "a:hover { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a:before { content: \"\"; } /* stylelint-disable-line selector-pseudo-element-colon-notation */\n" }
+expected = []

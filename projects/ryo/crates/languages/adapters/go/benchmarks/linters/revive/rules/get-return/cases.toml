@@ -1,0 +1,39 @@
+[[cases]]
+name = "exported-getter-no-return"
+files = { "a.go" = "package p\n\nfunc GetFoo() {}\n" }
+expected = [{ file = "a.go", start = 11, end = 27 }]
+
+[[cases]]
+name = "unexported-getter-no-return"
+files = { "a.go" = "package p\n\nfunc getBar() {}\n" }
+expected = [{ file = "a.go", start = 11, end = 27 }]
+
+[[cases]]
+name = "method-getter-no-return"
+files = { "a.go" = "package p\n\ntype S struct{}\n\nfunc (S) GetVal() {}\n" }
+expected = [{ file = "a.go", start = 28, end = 48 }]
+
+[[cases]]
+name = "getter-with-return-ok"
+files = { "a.go" = "package p\n\nfunc GetFoo() int { return 1 }\n" }
+expected = []
+
+[[cases]]
+name = "plain-get-ok"
+files = { "a.go" = "package p\n\nfunc Get() {}\n" }
+expected = []
+
+[[cases]]
+name = "getter-word-ok"
+files = { "a.go" = "package p\n\nfunc Getter() {}\n" }
+expected = []
+
+[[cases]]
+name = "http-handler-exempt"
+files = { "a.go" = "package p\n\nimport \"net/http\"\n\nfunc GetUser(w http.ResponseWriter, r *http.Request) {}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\n//revive:disable-next-line:get-return\nfunc GetFoo() {}\n" }
+expected = []

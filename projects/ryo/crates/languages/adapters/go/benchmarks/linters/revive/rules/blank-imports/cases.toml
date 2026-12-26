@@ -1,0 +1,29 @@
+[[cases]]
+name = "uncommented-blank-import"
+files = { "a.go" = "package p\n\nimport _ \"fmt\"\n" }
+expected = [{ file = "a.go", start = 18, end = 25 }]
+
+[[cases]]
+name = "commented-inline-blank-import"
+files = { "a.go" = "package p\n\nimport _ \"fmt\" // side effect\n" }
+expected = []
+
+[[cases]]
+name = "commented-group-blank-import"
+files = { "a.go" = "package p\n\nimport (\n\t// side effect\n\t_ \"fmt\"\n)\n" }
+expected = []
+
+[[cases]]
+name = "main-package-exempt"
+files = { "main.go" = "package main\n\nimport _ \"fmt\"\n\nfunc main() {}\n" }
+expected = []
+
+[[cases]]
+name = "test-file-exempt"
+files = { "a_test.go" = "package p\n\nimport _ \"fmt\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\n//revive:disable-next-line:blank-imports\nimport _ \"fmt\"\n" }
+expected = []

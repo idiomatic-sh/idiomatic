@@ -1,0 +1,11 @@
+match e: "element" {
+    not exists contains btn: "element" {
+        not exists attribute: bt: attribute where bt.static_name = "type"
+            and bt.string_decoded in ["button", "reset"]
+    } where btn.qualified_name = "html:button",
+    not exists contains inp: "element" {
+        attribute: it: attribute where it.static_name = "type"
+            and it.string_decoded in ["submit", "image"]
+    } where inp.qualified_name = "html:input"
+} where e.qualified_name = "html:form";
+emit e suppress comments("wcag/h32") from "html/html-validate/html-validate-directives";

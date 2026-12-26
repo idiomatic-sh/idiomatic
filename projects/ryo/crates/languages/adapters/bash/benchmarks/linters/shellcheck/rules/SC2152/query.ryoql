@@ -1,0 +1,9 @@
+match c: command {
+    argument: n: number where n.numeric_value > 255
+} where c.static_name = "return";
+emit c suppress comments("SC2152") from "bash/shellcheck/shellcheck-directives";
+
+match c: command {
+    argument: n: number where n.numeric_value < 0
+} where c.static_name = "return";
+emit c suppress comments("SC2152") from "bash/shellcheck/shellcheck-directives";

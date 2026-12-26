@@ -1,7 +1,6 @@
-//! The types of the `nodes` concept: plain data, public fields and derives, with no constructor and no inherent impl. A node is named
-//! as the standard names it, in kebab case.
+//! Concrete WHATWG HTML5 AST production kinds.
 
-/// What a node of a html syntax tree is. One closed list, each name once.
+/// Closed set of HTML5 AST production kinds, serialized in kebab-case.
 #[derive(
     Clone,
     Copy,
@@ -17,34 +16,18 @@
 #[strum(serialize_all = "kebab-case")]
 #[repr(u16)]
 pub(crate) enum Node {
-    /// The HTML `SourceFile` field or node.
-    SourceFile,
-    /// The native HTML document.
+    /// Document root (`Document`).
     Document,
-    /// The HTML `DocumentType` field or node.
+    /// Document type declaration (`<!DOCTYPE ...>`).
     DocumentType,
-    /// The HTML Element field or node.
+    /// HTML, SVG, or `MathML` element (`<tag ...>...</tag>`).
     Element,
-    /// The HTML Attribute field or node.
+    /// Element attribute (`name="value"` or boolean `name`).
     Attribute,
-    /// The HTML Text field or node.
+    /// Character data text node.
     Text,
-    /// The HTML Comment field or node.
+    /// HTML comment node (`<!-- ... -->`).
     Comment,
-    /// The HTML `DocumentFragment` field or node.
+    /// Template content document fragment.
     DocumentFragment,
-    /// The local name of an element, an attribute or a doctype, as a node of its own under it: its text is the name.
-    Name,
-    /// The namespace URI of an element or an attribute, as a node of its own under it.
-    Namespace,
-    /// The namespace prefix of a foreign attribute (`xlink` of `xlink:href`), as a node of its own under it.
-    Prefix,
-    /// The decoded value of an attribute, a text or a comment, as a node of its own under it.
-    Value,
-    /// The public identifier of a doctype, as a node of its own under it.
-    PublicId,
-    /// The system identifier of a doctype, as a node of its own under it.
-    SystemId,
-    /// The quirks mode of the document, as a node of its own under it.
-    DocumentMode,
 }

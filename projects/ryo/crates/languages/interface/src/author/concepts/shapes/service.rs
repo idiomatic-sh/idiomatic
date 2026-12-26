@@ -2,6 +2,7 @@
 use super::interface::ShapesServicePort;
 use super::types::{KeyGrowth, ShapeClass, ShapeClasses, ShapeIndex, ShapeKey};
 use crate::author::concepts::keys::interface::KeysServicePort;
+use crate::author::concepts::keys::types::KeyAssignment;
 use crate::author::concepts::keys::types::{KeyWordPush, ShapeWord};
 use instrumentation::Instruments;
 use instrumentation::PointName;
@@ -29,9 +30,10 @@ impl<I: Instruments, K: KeysServicePort> ShapesService<I, K> {
 }
 impl<I: Instruments, K: KeysServicePort> ShapesServicePort for ShapesService<I, K> {
     fn child_class(&self, key: &ShapeKey<'_>, child: Position) -> ShapeClass {
-        usize::try_from(u32::from(child))
-            .map_or(None, |at| key.index.classes.get(at).copied().flatten())
-            .map_or(ShapeClass::Unclassed, ShapeClass::Class)
+        match usize::try_from(u32::from(child)).map_or(None, |at| key.index.classes.get(at)) {
+            Some(KeyAssignment::Assigned(class)) => ShapeClass::Class(*class),
+            Some(KeyAssignment::Unassigned) | None => ShapeClass::Unclassed,
+        }
     }
 
     fn clear_shapes(&self, index: &mut ShapeIndex) {
@@ -57,8 +59,9 @@ impl<I: Instruments, K: KeysServicePort> ShapesServicePort for ShapesService<I, 
     }
 
     fn shape_class_at(&self, classes: &ShapeClasses<'_>, at: Position) -> ShapeClass {
-        usize::try_from(u32::from(at))
-            .map_or(None, |at| classes.0.classes.get(at).copied().flatten())
-            .map_or(ShapeClass::Unclassed, ShapeClass::Class)
+        match usize::try_from(u32::from(at)).map_or(None, |at| classes.0.classes.get(at)) {
+            Some(KeyAssignment::Assigned(class)) => ShapeClass::Class(*class),
+            Some(KeyAssignment::Unassigned) | None => ShapeClass::Unclassed,
+        }
     }
 }

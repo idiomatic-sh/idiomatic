@@ -1,0 +1,19 @@
+[[cases]]
+name = "mutates-value-receiver-field"
+files = { "a.go" = "package p\n\ntype S struct{ X int }\n\nfunc (s S) Mut() {\n\ts.X = 1\n}\n" }
+expected = [{ file = "a.go", start = 55, end = 62 }]
+
+[[cases]]
+name = "mutates-pointer-receiver-ok"
+files = { "a.go" = "package p\n\ntype S struct{ X int }\n\nfunc (s *S) Mut() {\n\ts.X = 1\n}\n" }
+expected = []
+
+[[cases]]
+name = "reads-value-receiver-ok"
+files = { "a.go" = "package p\n\ntype S struct{ X int }\n\nfunc (s S) Get() int {\n\treturn s.X\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\ntype S struct{ X int }\n\nfunc (s S) Mut() {\n\t//revive:disable-next-line:modifies-value-receiver\n\ts.X = 1\n}\n" }
+expected = []

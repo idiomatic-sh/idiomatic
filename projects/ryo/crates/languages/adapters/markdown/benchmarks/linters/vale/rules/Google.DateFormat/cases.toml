@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_numeric_and_day_first_dates"
+files = { "doc.md" = "Released on 07/31/2016 and 31 July 2016.\n" }
+expected = [
+    { rule = "Google.DateFormat", file = "doc.md", line = 1 },
+    { rule = "Google.DateFormat", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_us_spelled_date"
+files = { "doc.md" = "Released on July 31, 2016.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Date `07/31/2016` and:\n\n```\n31 July 2016\n```\n" }
+expected = []

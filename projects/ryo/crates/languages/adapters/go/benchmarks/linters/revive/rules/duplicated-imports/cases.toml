@@ -1,0 +1,19 @@
+[[cases]]
+name = "duplicate-in-group"
+files = { "a.go" = "package p\n\nimport (\n\t\"fmt\"\n\tf \"fmt\"\n)\n\nvar _ = fmt.Println\nvar _ = f.Println\n" }
+expected = [{ file = "a.go", start = 28, end = 35 }]
+
+[[cases]]
+name = "duplicate-across-decls"
+files = { "a.go" = "package p\n\nimport \"fmt\"\nimport f \"fmt\"\n\nvar _ = fmt.Println\nvar _ = f.Println\n" }
+expected = [{ file = "a.go", start = 31, end = 38 }]
+
+[[cases]]
+name = "distinct-imports-ok"
+files = { "a.go" = "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nvar _ = fmt.Println\nvar _ = os.Args\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nimport (\n\t\"fmt\"\n\t//revive:disable-next-line:duplicated-imports\n\tf \"fmt\"\n)\n\nvar _ = fmt.Println\nvar _ = f.Println\n" }
+expected = []

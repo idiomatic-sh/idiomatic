@@ -1,0 +1,26 @@
+corpus_revision = "local"
+engine_revision = "local"
+producer = "Component replay registry for the canonical DirectTree Markdown provider."
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "d54c794d95d8e0a2698bbd50838608fd263e3d047d2356d3bb71a50477646978"
+
+[components]
+"fields.names" = "src/domain/fields/service.rs"
+"syntax.vocabulary" = "src/domain/syntax/service.rs"
+"walk.open_tree" = "src/inbound/use_cases/walk/use_case.rs"
+"pulldown_tree.open_tree" = "src/outbound/syntax_tree/adapters/pulldown_tree/adapter.rs"
+
+[operations]
+"fields.names" = 1
+"syntax.vocabulary" = 1
+"walk.open_tree" = 1
+"pulldown_tree.open_tree" = 1
+
+[expected_outputs]
+"fields.names" = ["expected.txt"]
+"syntax.vocabulary" = ["expected.txt"]
+"walk.open_tree" = ["expected.txt"]
+"pulldown_tree.open_tree" = ["expected.txt"]

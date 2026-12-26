@@ -1,0 +1,19 @@
+match m: flow-mapping {
+    has l: token l-brace,
+    first has e: flow-pair | flow-node
+} where len(trailing_gap(l)) > 0 and l.end_line = e.line;
+emit l suppress comments("braces") from "yaml/yamllint/yamllint-directives";
+
+match m: flow-mapping {
+    has l: token l-brace,
+    has r: token r-brace,
+    not exists has flow-pair,
+    not exists has flow-node
+} where len(trailing_gap(l)) > 0 and l.end_line = r.line;
+emit l suppress comments("braces") from "yaml/yamllint/yamllint-directives";
+
+match m: flow-mapping {
+    has r: token r-brace,
+    last has e: flow-pair | flow-node
+} where len(leading_gap(r)) > 0 and leading_gap(r) excludes "\n|\r";
+emit r suppress comments("braces") from "yaml/yamllint/yamllint-directives";

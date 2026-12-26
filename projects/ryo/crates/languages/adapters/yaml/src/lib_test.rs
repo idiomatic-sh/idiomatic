@@ -1,0 +1,163 @@
+//! Crate-level smoke tests for `ryo_yaml::factory::new`.
+
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
+};
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort,
+};
+use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, TokenDemand};
+
+/// Minimal no-op tree consumer verifying open/reject paths.
+#[derive(Default)]
+struct NoopConsumer {
+    /// Count of syntax diagnostics reported by the adapter.
+    diagnostics: usize,
+}
+
+/// No-op walk binding for `NoopConsumer`.
+struct NoopWalk;
+
+impl<T: SyntaxTreeServicePort> From<(&mut NoopConsumer, &T)> for NoopWalk {
+    fn from((consumer, tree): (&mut NoopConsumer, &T)) -> Self {
+        let root = tree.root();
+        let facts = tree.node(root);
+        assert!(facts.span.end >= facts.span.start, "valid root span");
+        assert_eq!(consumer.diagnostics, 0_usize, "no diagnostics before walk");
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+impl TreeConsumerServicePort for NoopConsumer {
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = NoopWalk
+    where
+        Self: 'a;
+
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        assert!(span.end >= span.start, "valid diagnostic span");
+        self.diagnostics = self.diagnostics.saturating_add(1_usize);
+    }
+
+    fn finish_unreported(&mut self) {}
+}
+
+/// Open one file through `provider` using `NoopConsumer`.
+fn open_one<P>(provider: &P, file: &str, bytes: &[u8]) -> Result<SyntaxAcceptance, WalkError>
+where
+    P: SyntaxTreeProviderServicePort,
+{
+    let mut storage = provider.storage();
+    let mut consumer = NoopConsumer::default();
+    let mut session = P::Session::from((provider, &mut consumer, &mut storage));
+    session.open_tree(
+        NameText::from(file),
+        ByteSlice::from(bytes),
+        TokenDemand::NodesOnly,
+        FlowDemand::Dormant,
+    )
+}
+
+/// Scenarios exercised on the crate's public factory.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Constructing and cloning the canonical provider preserves grammar vocabulary.
+    CloneableCanonicalProvider,
+    /// Opening a file with an unsupported extension fails with `WalkError::Unsupported`.
+    UnsupportedExtension,
+    /// Opening malformed YAML fails with `WalkError::Rejected`.
+    MalformedYaml,
+}
+
+/// Input type for crate-level smoke tests.
+type Input = Scenario;
+/// Output value for crate-level smoke tests.
+type Value = &'static str;
+/// Error type for crate-level smoke tests.
+type Failure = WalkError;
+
+/// Crate-level test cases.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("factory_constructs_cloneable_canonical_provider"),
+        word: Word::Succeeds,
+        input: || Scenario::CloneableCanonicalProvider,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("unsupported_extension_refused"),
+        word: Word::Refuses,
+        input: || Scenario::UnsupportedExtension,
+        expect: Expect::Error(WalkError::Unsupported),
+    },
+    Case {
+        name: CaseName("malformed_yaml_rejected"),
+        word: Word::Refuses,
+        input: || Scenario::MalformedYaml,
+        expect: Expect::Error(WalkError::Rejected),
+    },
+];
+
+/// Assert that `provider` implements the full public trait bound.
+fn assert_provider<P>(provider: &P)
+where
+    P: SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync,
+{
+    let cloned = provider.clone();
+    assert_eq!(
+        provider.grammar(),
+        cloned.grammar(),
+        "cloned provider must expose identical grammar vocabulary"
+    );
+}
+
+/// Execute one factory smoke scenario.
+fn subject(scenario: Input) -> Result<Value, Failure> {
+    let provider = crate::factory::new(QuietKit);
+    assert_provider(&provider);
+    match scenario {
+        Scenario::CloneableCanonicalProvider => {
+            let accepted = open_one(&provider, "ok.yaml", b"a: 1\n")?;
+            assert_eq!(
+                accepted,
+                SyntaxAcceptance::Accepted,
+                "valid YAML must be accepted"
+            );
+            Ok("ok")
+        }
+        Scenario::UnsupportedExtension => {
+            open_one(&provider, "notes.txt", b"a: 1\n").map(|accepted| {
+                assert_eq!(accepted, SyntaxAcceptance::Accepted, "status");
+                "ok"
+            })
+        }
+        Scenario::MalformedYaml => open_one(&provider, "bad.yaml", b"a: [1, 2\n").map(|accepted| {
+            assert_eq!(accepted, SyntaxAcceptance::Accepted, "status");
+            "ok"
+        }),
+    }
+}
+
+#[test]
+fn succeeds() {
+    cases::run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    cases::run(CASES, Word::Refuses, subject);
+}

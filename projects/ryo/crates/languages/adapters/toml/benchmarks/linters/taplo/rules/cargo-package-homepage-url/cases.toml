@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_non_http_homepage"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhomepage = \"example.com\"\n" }
+expected = [
+    { rule = "cargo-package-homepage-url", file = "Cargo.toml", start = 53, end = 66 },
+]
+
+[[cases]]
+name = "accepts_https_homepage"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nhomepage = \"https://example.com\"\n" }
+expected = []

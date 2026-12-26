@@ -1,0 +1,1 @@
+pattern item = "fn" | struct | module | impl | trait | enum | union | "extern-block" | "extern-crate" | "macro-rules" | "macro-def" | use | const | static | "type-alias" | "macro-call";

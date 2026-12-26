@@ -1,0 +1,6 @@
+match c: command {
+    argument: e: "simple-expansion" {
+        has "variable-name"
+    }
+};
+emit e suppress comments("SC2086") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,9 @@
+match b: "binary-expr" {
+    right: "null-lit"
+} where b.op in ["=", "!=", "<>"];
+emit b suppress comments("CV05") from "sql/sqlfluff/sqlfluff-directives";
+
+match b: "binary-expr" {
+    left: "null-lit"
+} where b.op in ["=", "!=", "<>"];
+emit b suppress comments("CV05") from "sql/sqlfluff/sqlfluff-directives";

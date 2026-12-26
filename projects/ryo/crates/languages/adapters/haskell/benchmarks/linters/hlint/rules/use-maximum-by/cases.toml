@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_last_of_sort_by"
+files = { "M.hs" = "module M where\nimport Data.List\nf cmp xs = last (sortBy cmp xs)\n" }
+expected = [
+    { rule = "use-maximum-by", file = "M.hs", start = 43, end = 63 },
+]
+
+[[cases]]
+name = "accepts_maximum_by"
+files = { "M.hs" = "module M where\nimport Data.List\nf cmp xs = maximumBy cmp xs\n" }
+expected = []

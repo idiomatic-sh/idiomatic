@@ -1,6 +1,17 @@
 description = "The service.rs of the `syntax` concept: the kind of an element of a tree, its number and its name: the service implements its operations on an injected owner."
 why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
 content = '''
+{% if "syntax_tree" in (captures.port | default([])) and not (scaffold | default(false)) -%}
+pub(super) struct SyntaxService;
+
+impl SyntaxService {
+    pub(super) const fn new() -> Self {}
+}
+
+impl SyntaxServicePort for SyntaxService {
+    fn vocabulary(&self) -> WalkVocabulary {}
+}
+{% else -%}
 //! Bind the provider vocabulary and its node encoder.
 
 use super::types::{kind_name, kind_of, kinds};
@@ -51,6 +62,7 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
         )
     }
 }
+{% endif -%}
 '''
 
 [given]

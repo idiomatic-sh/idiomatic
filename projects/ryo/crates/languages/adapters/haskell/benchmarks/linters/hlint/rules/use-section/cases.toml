@@ -1,0 +1,23 @@
+[[cases]]
+name = "flip-fn-arg"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo y = map (flip mod y)\n" }
+expected = [{ rule = "use-section", file = "Case.hs", start = 31, end = 41 }]
+
+[[cases]]
+name = "flip-op-arg"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo y = map (flip (+) y)\n" }
+expected = [{ rule = "use-section", file = "Case.hs", start = 31, end = 41 }]
+
+[[cases]]
+name = "section-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo y = map (`mod` y)\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use section\" #-}\nmodule Case where\nfoo y = map (flip mod y)\n" }
+expected = []

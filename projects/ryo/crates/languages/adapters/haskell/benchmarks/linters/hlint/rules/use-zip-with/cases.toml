@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_map_uncurry_of_zip"
+files = { "M.hs" = "module M where\nf g xs ys = map (uncurry g) (zip xs ys)\n" }
+expected = [
+    { rule = "use-zip-with", file = "M.hs", start = 27, end = 54 },
+]
+
+[[cases]]
+name = "accepts_zip_with"
+files = { "M.hs" = "module M where\nf g xs ys = zipWith g xs ys\n" }
+expected = []

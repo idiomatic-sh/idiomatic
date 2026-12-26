@@ -1,0 +1,3 @@
+match a: attribute where a.static_name = "id"
+    and a.string_decoded excludes "^\p{L}[\p{L}\p{N}_-]*$";
+emit a suppress comments("valid-id") from "html/html-validate/html-validate-directives";

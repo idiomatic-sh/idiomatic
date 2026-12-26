@@ -1,0 +1,5 @@
+match oid: member {
+    value: v: string
+} where oid.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/operationId$"
+  and v.string_decoded excludes "^[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=]*$";
+emit v;

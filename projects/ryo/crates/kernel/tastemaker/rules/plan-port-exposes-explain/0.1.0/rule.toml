@@ -1,0 +1,84 @@
+description = "The structural planner interface must expose an `explain` contract returning `PlanProfile` on `PatternPlanServicePort` so every lowered RyoQL query can be statically cost-profiled."
+why = "RyoQL is the primary performance lever: exposing `explain(&self, plan: &MatchPlan) -> PlanProfile` directly on `PatternPlanServicePort` makes static cost visibility (`EXPLAIN`) a mandatory compiler contract instead of an optional ad-hoc script."
+
+query = '''
+let files = select path as file from "filesystem.file";
+let target = select file from files where glob_any(file, "**/pattern_plan/interface.rs");
+let traits = select id, file from "defines" where kind = "trait" and name = "PatternPlanServicePort";
+let fns = select id, file from "syntax-tree" where kind = "fn";
+let trait_fns = axis(from=traits, relation="syntax-child", direction=descendant, domain=fns);
+let fn_nodes = select related as id, file from trait_fns;
+let name_nodes = select id, file from "syntax-tree" where kind = "name";
+let fn_names = axis(from=fn_nodes, relation="syntax-child", direction=child, domain=name_nodes);
+let name_toks = select l.id as fn_id, l.file as file, r.child as tok from fn_names as l join "syntax-child" as r on l.related = r.parent;
+let explain_toks = select id, file from "syntax-tree" where kind = "ident" and text = "explain";
+let explain_fns = select l.fn_id as id, l.file as file from name_toks as l join explain_toks as r on l.tok = r.id;
+let ret_types = select id, file from "syntax-tree" where kind = "ret-type";
+let explain_rets = axis(from=explain_fns, relation="syntax-child", direction=child, domain=ret_types);
+let ret_nodes = select related as id, file from explain_rets;
+let profile_tys = select id, file from "syntax-tree" where kind = "ident" and text = "PlanProfile";
+let profile_in_ret = axis(from=ret_nodes, relation="syntax-child", direction=descendant, domain=profile_tys);
+let complete = select l.file as file from target as l join profile_in_ret as r on l.file = r.file;
+let missing = antijoin(left=target, right=complete, left-on=["file"], right-on=["file"]);
+emit missing subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "PatternPlanServicePort must declare `fn explain(&self, plan: &MatchPlan) -> PlanProfile`"
+help = "Expose `explain(&self, plan: &MatchPlan) -> PlanProfile` on `PatternPlanServicePort` so every lowered RyoQL query carries a mandatory static cost profile."
+
+[given]
+include = ["src/**"]
+
+[[scenarios]]
+id = "valid-explain-contract"
+scenario = "PatternPlanServicePort declares both `lower` and `explain` returning `PlanProfile`."
+given.files."src/pattern_plan/interface.rs" = '''
+pub trait PatternPlanServicePort: Send + Sync {
+    fn lower(&self) -> Result<MatchPlan, PatternFault>;
+    fn explain(&self, plan: &MatchPlan) -> PlanProfile;
+}
+'''
+
+[[scenarios]]
+id = "missing-explain-method"
+scenario = "Removing `explain` from PatternPlanServicePort fails the contract."
+given.files."src/pattern_plan/interface.rs" = '''
+pub trait PatternPlanServicePort: Send + Sync {
+    fn lower(&self) -> Result<MatchPlan, PatternFault>;
+}
+'''
+then.findings = [{ path = "src/pattern_plan/interface.rs" }]
+
+[[scenarios]]
+id = "missing-plan-profile-type"
+scenario = "An `explain` method without `PlanProfile` in its return type fails even if PlanProfile is imported or in params."
+given.files."src/pattern_plan/interface.rs" = '''
+use crate::PlanProfile;
+pub trait PatternPlanServicePort: Send + Sync {
+    fn explain(&self, plan: &PlanProfile) -> usize;
+}
+'''
+then.findings = [{ path = "src/pattern_plan/interface.rs" }]
+
+[[scenarios]]
+id = "misleading-param-name-rejected"
+scenario = "A differently named method with a parameter named `explain` returning `PlanProfile` does not satisfy the contract."
+given.files."src/pattern_plan/interface.rs" = '''
+pub trait PatternPlanServicePort: Send + Sync {
+    fn lower(&self, explain: &MatchPlan) -> PlanProfile;
+}
+'''
+then.findings = [{ path = "src/pattern_plan/interface.rs" }]
+
+[[scenarios]]
+id = "unrelated-free-fn-rejected"
+scenario = "A free function `explain` outside PatternPlanServicePort does not satisfy the trait contract."
+given.files."src/pattern_plan/interface.rs" = '''
+pub trait PatternPlanServicePort: Send + Sync {
+    fn lower(&self) -> Result<MatchPlan, PatternFault>;
+}
+fn explain() -> PlanProfile { todo!() }
+'''
+then.findings = [{ path = "src/pattern_plan/interface.rs" }]

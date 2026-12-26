@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_break_in_function_outside_loop"
+files = { "a.sh" = "#!/bin/bash\nf() {\n  break\n}\nf\n" }
+expected = [
+    { rule = "SC2104", file = "a.sh", start = 20, end = 25 },
+]
+
+[[cases]]
+name = "accepts_return_in_function"
+files = { "a.sh" = "#!/bin/bash\nf() {\n  return 0\n}\nf\n" }
+expected = []
+
+[[cases]]
+name = "accepts_break_in_loop_inside_function"
+files = { "a.sh" = "#!/bin/bash\nf() {\n  for x in 1 2; do\n    echo \"$x\"\n    break\n  done\n}\nf\n" }
+expected = []

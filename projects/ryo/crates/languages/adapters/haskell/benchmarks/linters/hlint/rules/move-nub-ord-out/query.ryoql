@@ -1,0 +1,17 @@
+match a: apply {
+    function: cm: variable where cm.static_name = "catMaybes",
+    argument: parens {
+        expression: apply {
+            function: n: variable where n.static_name = "nubOrd"
+        }
+    }
+};
+emit a suppress comments("Move nubOrd out") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": cm: variable where cm.static_name = "catMaybes",
+    "right-operand": apply {
+        function: n: variable where n.static_name = "nubOrd"
+    }
+} where i.op = "$";
+emit i suppress comments("Move nubOrd out") from "haskell/hlint/hlint-directives";

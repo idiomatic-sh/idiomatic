@@ -1,9 +1,0 @@
-//! Walked file data and access to typed relation readers.
-
-pub(crate) mod factory;
-pub(crate) mod interface;
-mod service;
-pub(crate) mod types;
-
-#[cfg(test)]
-mod service_test;

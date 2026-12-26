@@ -1,0 +1,4 @@
+match p: pragma {
+    before pragma by expression_key
+} where p.static_name = "LANGUAGE";
+emit p suppress comments("Use fewer LANGUAGE pragmas") from "haskell/hlint/hlint-directives";

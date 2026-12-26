@@ -1,0 +1,32 @@
+[[cases]]
+name = "fixme-comment-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # FIXME: handle edge case
+  def run, do: :ok
+end
+""" }
+expected = [
+  { rule = "design-tag-fixme", file = "lib/demo.ex", line = 2 },
+]
+
+[[cases]]
+name = "normal-comment-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # Regular comment
+  def run, do: :ok
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-for-file"
+files = { "lib/demo.ex" = """
+# credo:disable-for-this-file Credo.Check.Design.TagFIXME
+defmodule Demo do
+  # FIXME: ignored
+  def run, do: :ok
+end
+""" }
+expected = []

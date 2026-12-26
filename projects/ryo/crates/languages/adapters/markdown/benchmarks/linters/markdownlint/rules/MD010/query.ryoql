@@ -1,0 +1,2 @@
+match l: line where l.text matches "\t";
+emit l suppress comments("MD010", "no-hard-tabs") from "markdown/markdownlint/directives";

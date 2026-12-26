@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_dotted_acronyms"
+files = { "doc.md" = "Avoid writing U.S.A. or A.P.I. in docs.\n" }
+expected = [
+    { rule = "Google.Periods", file = "doc.md", line = 1 },
+    { rule = "Google.Periods", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_plain_acronyms"
+files = { "doc.md" = "Write USA or API in docs.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Use `A.P.I.` and:\n\n```\nU.S.A.\n```\n" }
+expected = []

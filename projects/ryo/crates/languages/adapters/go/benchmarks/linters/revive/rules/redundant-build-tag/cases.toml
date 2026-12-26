@@ -1,0 +1,14 @@
+[[cases]]
+name = "redundant-plus-build-with-go-build"
+files = { "a.go" = "//go:build linux\n// +build linux\n\npackage p\n" }
+expected = [{ file = "a.go", start = 17, end = 32 }]
+
+[[cases]]
+name = "go-build-only-ok"
+files = { "a.go" = "//go:build linux\n\npackage p\n" }
+expected = []
+
+[[cases]]
+name = "normal-comment-ok"
+files = { "a.go" = "// package p doc\npackage p\n" }
+expected = []

@@ -1,0 +1,32 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match sec_p: @pair {
+    key: k: "flow-node" | "block-node",
+    ancestor root_map: @mapping {
+        has oa: @pair where oa.static_name = "openapi"
+    } where root_map.qualified_name = ""
+} where sec_p.qualified_name matches "^(/paths/[^/]+/(get|put|post|delete|options|head|patch|trace))?/security/[0-9]+/[^/]+$";
+emit k;
+
+match sec_p: @pair {
+    key: k: "flow-node" | "block-node",
+    ancestor root_map: @mapping {
+        has oa: @pair where oa.static_name = "openapi",
+        has comp: @pair {
+            value: "block-node" | "flow-node" {
+                has @mapping {
+                    has ss: @pair {
+                        value: "block-node" | "flow-node" {
+                            has @mapping {
+                                has def_p: @pair
+                            }
+                        }
+                    } where ss.static_name = "securitySchemes"
+                }
+            }
+        } where comp.static_name = "components"
+    } where root_map.qualified_name = ""
+} where sec_p.qualified_name matches "^(/paths/[^/]+/(get|put|post|delete|options|head|patch|trace))?/security/[0-9]+/[^/]+$"
+  and (def_p.static_name = sec_p.static_name or sec_p.static_name = concat("#/components/securitySchemes/", def_p.static_name));
+exclude k;

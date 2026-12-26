@@ -1,0 +1,25 @@
+match obj: object {
+    has n: member {
+        value: b: boolean where b.static_name = "true"
+    } where n.static_name = "nullable",
+    has e: member {
+        value: array {
+            not exists has null
+        }
+    } where e.static_name = "enum"
+};
+emit obj;
+
+match obj: object {
+    has t: member {
+        value: array {
+            has nt: string where nt.string_decoded = "null"
+        }
+    } where t.static_name = "type",
+    has e: member {
+        value: array {
+            not exists has null
+        }
+    } where e.static_name = "enum"
+};
+emit obj;

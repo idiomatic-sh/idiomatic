@@ -1,0 +1,10 @@
+match on: "join-on" {
+    condition: eq: "binary-expr" {
+        left: l: "column-ref",
+        right: r: "column-ref"
+    }
+} where eq.op = "="
+  and l.qualified_name != ""
+  and r.qualified_name != ""
+  and l.binding_declaration > r.binding_declaration;
+emit eq suppress comments("ST09") from "sql/sqlfluff/sqlfluff-directives";

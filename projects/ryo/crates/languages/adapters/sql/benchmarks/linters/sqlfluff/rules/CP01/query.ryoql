@@ -1,0 +1,23 @@
+import const SQL_DATA_TYPES from "sql/sqlfluff/sql-types";
+const SQL_LITERAL_AND_CAST_KEYWORDS = [
+    "true", "false", "null", "cast", "try_cast", "safe_cast"
+];
+
+match k: token keyword {
+    not exists parent "column-ref" | "table-ref" | "function-call" | "boolean-lit" | "null-lit" | "data-type"
+} where k.text matches "[A-Za-z]"
+  and lower(k.text) not in @SQL_DATA_TYPES
+  and lower(k.text) not in @SQL_LITERAL_AND_CAST_KEYWORDS
+  and (
+      (first_in_file(count_matches(k.text, "^[^a-z]*$")) = 1 and count_matches(k.text, "^[^a-z]*$") = 0)
+      or (first_in_file(count_matches(k.text, "^[^A-Z]*$")) = 1 and count_matches(k.text, "^[^A-Z]*$") = 0)
+      or (first_in_file(count_matches(k.text, "^[^a-z]*$")) = 0
+          and first_in_file(count_matches(k.text, "^[^A-Z]*$")) = 0
+          and first_in_file(count_matches(k.text, "^[^A-Za-z]*[A-Z][^A-Z]*$")) = 1
+          and count_matches(k.text, "^[^A-Za-z]*[A-Z][^A-Z]*$") = 0)
+      or (first_in_file(count_matches(k.text, "^[^a-z]*$")) = 0
+          and first_in_file(count_matches(k.text, "^[^A-Z]*$")) = 0
+          and first_in_file(count_matches(k.text, "^[^A-Za-z]*[A-Z][^A-Z]*$")) = 0
+          and count_matches(k.text, "^[^a-z]*$") = 0)
+  );
+emit k suppress comments("CP01") from "sql/sqlfluff/sqlfluff-directives";

@@ -1,0 +1,17 @@
+match "function-declaration" | "method-declaration" | "func-literal" {
+    body: b: "block" {
+        has "statement-list" {
+            first has stmt: _
+        }
+    }
+} where stmt.start_line > b.start_line + 1;
+emit b suppress comments("empty-lines") from "go/revive/revive-directives";
+
+match "function-declaration" | "method-declaration" | "func-literal" {
+    body: b: "block" {
+        has "statement-list" {
+            last has stmt: _
+        }
+    }
+} where b.end_line > stmt.end_line + 1;
+emit b suppress comments("empty-lines") from "go/revive/revive-directives";

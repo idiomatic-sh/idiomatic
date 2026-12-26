@@ -18,7 +18,7 @@ use ryo_language::connection::types::{
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
 use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
-use ryo_operators::run::types::TextCarriage;
+use ryo_language::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_table::table::types::{Count, NameText};

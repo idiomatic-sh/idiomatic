@@ -1,0 +1,7 @@
+match p: parens {
+    parent apply | infix,
+    expression: i: infix {
+        "right-operand": apply | infix | conditional | case | lambda | "let-in" | do
+    } where i.op = "$"
+};
+emit p suppress comments("Move brackets to avoid $") from "haskell/hlint/hlint-directives";

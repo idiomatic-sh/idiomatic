@@ -1,0 +1,17 @@
+[[cases]]
+name = "unquoted-grep-glob"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ngrep *.txt file\n" }
+expected = [{ rule = "SC2062", file = "case.sh", start = 17, end = 22 }]
+
+[[cases]]
+name = "quoted-grep-pattern-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ngrep 'foo.*txt' file\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2062\ngrep *.txt file\n" }
+expected = []

@@ -1,0 +1,7 @@
+match m: member {
+    name: k: string,
+    ancestor root_obj: object {
+        has sw: member where sw.static_name = "swagger"
+    } where root_obj.qualified_name = ""
+} where m.static_name = "oneOf";
+emit k;

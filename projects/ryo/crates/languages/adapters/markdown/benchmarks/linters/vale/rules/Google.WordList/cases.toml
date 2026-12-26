@@ -1,0 +1,19 @@
+[[cases]]
+name = "flags_case_sensitive_word_list"
+files = { "doc.md" = "Check the url on android with k8s and CLI.\n" }
+expected = [
+    { rule = "Google.WordList", file = "doc.md", line = 1 },
+    { rule = "Google.WordList", file = "doc.md", line = 1 },
+    { rule = "Google.WordList", file = "doc.md", line = 1 },
+    { rule = "Google.WordList", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_preferred_terms"
+files = { "doc.md" = "Check the URL on Android with Kubernetes and the command-line tool.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Field `url` and `k8s` in:\n\n```\nandroid CLI\n```\n" }
+expected = []

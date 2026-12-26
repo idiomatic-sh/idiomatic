@@ -1,0 +1,19 @@
+[[cases]]
+name = "else-after-return"
+files = { "a.go" = "package p\n\nfunc f(x bool) int {\n\tif x {\n\t\treturn 1\n\t} else {\n\t\treturn 2\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 59, end = 74 }]
+
+[[cases]]
+name = "else-if-allowed"
+files = { "a.go" = "package p\n\nfunc f(x, y bool) int {\n\tif x {\n\t\treturn 1\n\t} else if y {\n\t\treturn 2\n\t}\n\treturn 3\n}\n" }
+expected = []
+
+[[cases]]
+name = "no-return-in-if"
+files = { "a.go" = "package p\n\nfunc f(x bool) int {\n\tvar v int\n\tif x {\n\t\tv = 1\n\t} else {\n\t\tv = 2\n\t}\n\treturn v\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(x bool) int {\n\tif x {\n\t\treturn 1\n\t} else { //revive:disable-line:indent-error-flow\n\t\treturn 2\n\t}\n}\n" }
+expected = []

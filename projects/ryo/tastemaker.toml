@@ -1,4 +1,11 @@
 tastemaker = "0.3.1"
+rules = [
+  { rule = "idiomatic.ryo.kernel/plan-port-exposes-explain", include = ["crates/kernel/plan/src"], description = "The structural planner interface must expose an `explain` contract returning `PlanProfile` so every lowered RyoQL query can be statically cost-profiled." },
+  { rule = "idiomatic.ryo.engine/direct-match-profiling-contract", include = ["crates/kernel/operators/src/direct_match"], description = "The direct_match contract must expose high-level and granular profiling (`ProgramProfile`, `ExecutionProfile`, `WalkBreakdown`, `MatcherBreakdown`, `execute_profiled`) and forbid dynamic dispatch (`dyn`)." },
+  { rule = "idiomatic.ryo.kernel/no-mode-flags", include = ["crates/kernel/operators/src", "crates/kernel/plan/src", "crates/kernel/ryoql/src", "crates/engine/src"], exclude = ["**/*_test.rs", "**/tests.rs"], description = "Mode flags (`Flag` trait parameters and `const ...: bool` mode generics) are forbidden; compose static trait adapters instead." },
+  { rule = "idiomatic.ryo.kernel/profiling-implementation-required", include = ["crates/kernel/operators/src", "crates/kernel/plan/src", "crates/kernel/ryoql/src", "crates/engine/src"], exclude = ["**/*_test.rs", "**/tests.rs"], description = "Every `*ServicePort` service implementation must actively record profiling via `.instruments` and never leave `_instruments` unused." },
+  { rule = "idiomatic.ryo.kernel/no-underscore-discard", include = ["crates/kernel/operators/src", "crates/kernel/plan/src", "crates/kernel/ryoql/src", "crates/engine/src"], exclude = ["**/*_test.rs", "**/tests.rs"], description = "Forbid unused `_ident` bindings/parameters and `let _ = ...` value discards in production Rust." },
+]
 
 [workspace]
 name = "ryo"

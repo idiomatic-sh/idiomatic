@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_single_item_oneof"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Pet:\n      description: P\n      oneOf:\n        - type: string\n" }
+expected = [
+    { rule = "no-unnecessary-combinator", file = "api.yaml", start = 135, end = 140 },
+]
+
+[[cases]]
+name = "accepts_oas30_allof_single_ref_with_description"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Base:\n      type: string\n      description: B\n    Pet:\n      description: P\n      allOf:\n        - $ref: '#/components/schemas/Base'\n" }
+expected = []
+
+[[cases]]
+name = "accepts_multi_item_oneof"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Pet:\n      description: P\n      oneOf:\n        - type: string\n        - type: integer\n" }
+expected = []

@@ -1,0 +1,23 @@
+pattern quiet_exit = "continue-expr" | "return-expr" {
+    not exists contains f: token ident where f.text in ["Err", "panic", "unreachable", "todo", "unimplemented"]
+};
+
+match "if-expr" | "let-else" {
+    has "block-expr" {
+        has "stmt-list" {
+            contains p: token ident where p.text in ["eprintln", "println", "eprint", "print", "stderr", "stdout"],
+            has e: @quiet_exit
+        }
+    }
+};
+emit e;
+
+match "if-expr" | "let-else" {
+    has "block-expr" {
+        has "stmt-list" {
+            contains p: token ident where p.text in ["eprintln", "println", "eprint", "print", "stderr", "stdout"],
+            has "expr-stmt" { has e: @quiet_exit }
+        }
+    }
+};
+emit e;

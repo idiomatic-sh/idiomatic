@@ -1,0 +1,25 @@
+[[cases]]
+name = "div_with_button_and_main_roles_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div role=\"main\"><span role=\"button\">Click</span></div></body></html>"
+
+[[cases.expected]]
+rule = "prefer-native-element"
+file = "index.html"
+start = 71
+end = 82
+
+[[cases.expected]]
+rule = "prefer-native-element"
+file = "index.html"
+start = 89
+end = 102
+
+[[cases]]
+name = "native_elements_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><main><button type=\"button\">Click</button></main></body></html>"
+

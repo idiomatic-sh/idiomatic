@@ -1,0 +1,7 @@
+match dim: token "dimension-token" {
+    parent d: "declaration"
+} where d.static_name not starts_with "--"
+    and d.static_name not in ["flex", "flex-basis", "line-height", "grid-template-columns", "grid-template-rows"]
+    and dim.numeric_value = 0
+    and dim.numeric_suffix matches "(?i)^(?:px|em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pc|pt)$";
+emit dim suppress comments("length-zero-no-unit") from "css/stylelint/stylelint-directives";

@@ -1,0 +1,19 @@
+[[cases]]
+name = "dangling_label_for_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><label for=\"missing\">Name</label></body></html>"
+
+[[cases.expected]]
+rule = "no-missing-references"
+file = "index.html"
+start = 73
+end = 86
+
+[[cases]]
+name = "resolved_label_for_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><label for=\"u\">Name</label><input id=\"u\" type=\"text\"></body></html>"
+

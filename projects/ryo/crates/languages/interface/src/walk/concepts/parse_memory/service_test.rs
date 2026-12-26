@@ -49,7 +49,7 @@ use crate::walk::concepts::walk_provider::interface::WalkServicePort;
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::service_test::WalkLeafLog;
 use instrumentation::{Instruments, Off, PointName};
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
@@ -123,6 +123,8 @@ impl<I: Instruments> Fillers for FakeWalk<I> {
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            grammar: Vec::new(),
+            roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![NameText::from("root")]),
             fields: FieldNames(vec![NameText::from("")]),
@@ -386,7 +388,7 @@ fn worker_checks_the_larger_probe_at_the_inclusive_ceiling() {
     );
     assert_eq!(
         *kit.0
-            .lock()
+            .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
         [
             PointName::from(
@@ -690,11 +692,11 @@ fn naming_routing_contract_checks_passing_and_failing_cases() {
         NamingContractError::NamedUnrecognizedFailed(WalkError::Library)
     );
     assert_eq!(
-        service::refusal(None),
+        service::refusal(Ok(())),
         Err(NamingContractError::DetectedUnrecognizedNotRefused),
     );
     assert_eq!(
-        service::refusal(Some(WalkError::WorkerMismatch)),
+        service::refusal(Err(WalkError::WorkerMismatch)),
         Err(NamingContractError::DetectedUnrecognizedFailed(
             WalkError::WorkerMismatch
         )),

@@ -1,0 +1,9 @@
+match a: apply {
+    function: f: variable where f.qualified_name = "Prelude.not",
+    argument: parens {
+        expression: apply {
+            function: g: variable where g.qualified_name = "Prelude.not"
+        }
+    }
+};
+emit a suppress comments("Redundant not") from "haskell/hlint/hlint-directives";

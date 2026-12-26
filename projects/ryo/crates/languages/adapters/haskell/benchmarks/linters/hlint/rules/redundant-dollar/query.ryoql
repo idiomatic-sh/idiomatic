@@ -1,0 +1,5 @@
+match i: infix {
+    operator: op: operator,
+    "right-operand": variable | constructor | literal | list | tuple | unit | qualified
+} where i.op = "$";
+emit op suppress comments("Redundant $") from "haskell/hlint/hlint-directives";

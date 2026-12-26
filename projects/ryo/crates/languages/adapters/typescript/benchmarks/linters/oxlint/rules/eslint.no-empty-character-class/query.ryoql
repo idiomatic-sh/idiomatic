@@ -1,6 +1,2 @@
-import directives from "typescript/oxlint/eslint-directives";
-let regex_tokens = select id from "semantic-syntax" where kind = "regular-expression";
-let literals = select l.parent as carrier from "semantic-child" as l join regex_tokens as r on l.child = r.id;
-let empty = select l.id as id, l.file as file, l.span as span from "pattern-syntax" as l join literals as r on l.carrier = r.carrier where l.kind = "character-class" and l.text = "[]";
-let violations = directives(candidates=empty, names="(?:^|,)(?:[^,]*/)?no-empty-character-class(?:,|$)");
-emit violations subject file key(id, span);
+match l: literal { has n: token "regular-expression" where n.matches = "\[" } where l.text starts_with "/" and n.pattern_class = "empty";
+emit n suppress comments("no-empty-character-class") from "typescript/oxlint/eslint-directives";

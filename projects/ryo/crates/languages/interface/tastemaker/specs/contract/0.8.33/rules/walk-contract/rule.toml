@@ -4,7 +4,16 @@ params = { trait = { type = "string", description = "The inbound trait assigned 
 query = '''
 param trait: string;
 param role: string;
-let required = select path as file from "filesystem.file" where $trait = "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" or ($role = "list" and matches(path, "\A(?:(?:.*/)?use_cases/[^/]+/)?readers(?:\.rs|/.*\.rs)\z"));
+let direct-imports = select file from "static-import" where target = "ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort";
+let direct-use-cases = select file from direct-imports where glob_any(file, "{use_case.rs,**/use_case.rs}");
+let direct-flag = extend(from=direct-use-cases, values={"flag": "1"});
+let direct-key = project(from=direct-flag, columns=["flag"]);
+let walk-candidates = select path as file from "filesystem.file" where $trait = "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort";
+let walk-tagged = extend(from=walk-candidates, values={"flag": "1"});
+let legacy-walk = antijoin(left=walk-tagged, right=direct-key, left-on=["flag"], right-on=["flag"]);
+let legacy-walk-files = project(from=legacy-walk, columns=["file"]);
+let reader-files = select path as file from "filesystem.file" where $role = "list" and matches(path, "\A(?:(?:.*/)?use_cases/[^/]+/)?readers(?:\.rs|/.*\.rs)\z");
+let required = union(left=legacy-walk-files, right=reader-files);
 emit required subject "file" key("file");
 '''
 [diagnostic]

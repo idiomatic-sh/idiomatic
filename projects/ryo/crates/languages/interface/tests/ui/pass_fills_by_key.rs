@@ -13,8 +13,8 @@ use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::types::{
     Coverage, FileCompleteness, Fill, FillCompleteness, FillExtent,
 };
-use ryo_operators::prepare::types::Demand;
-use ryo_operators::run::types::TextCarriage;
+use ryo_language::Demand;
+use ryo_language::TextCarriage;
 use ryo_relations::catalog::schema::{TokenLink, TokenLinkColumn, TokenLinkRow};
 use ryo_relations::catalog::types::{Column, Relation};
 use ryo_relations::cells;

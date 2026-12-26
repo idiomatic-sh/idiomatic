@@ -1,0 +1,22 @@
+match s: "boolean-scalar" | "string-scalar" {
+    parent "plain-scalar" {
+        parent "flow-node" | "block-node" {
+            not exists has tag
+        }
+    }
+} where s.static_name in ["TRUE", "True", "FALSE", "False"];
+emit s suppress comments("truthy") from "yaml/yamllint/yamllint-directives";
+
+match s: "boolean-scalar" | "string-scalar" {
+    parent "plain-scalar" {
+        parent "flow-node" | "block-node" {
+            not exists has tag
+        }
+    },
+    ancestor document {
+        not exists has "yaml-directive" {
+            has v: "yaml-version" where v.text = "1.2"
+        }
+    }
+} where s.static_name in ["YES", "Yes", "yes", "NO", "No", "no", "ON", "On", "on", "OFF", "Off", "off"];
+emit s suppress comments("truthy") from "yaml/yamllint/yamllint-directives";

@@ -1,0 +1,14 @@
+[[cases]]
+name = "nested-struct-field"
+files = { "a.go" = "package p\n\ntype Outer struct {\n\tInner struct{ X int }\n}\n" }
+expected = [{ file = "a.go", start = 38, end = 53 }]
+
+[[cases]]
+name = "flat-structs-ok"
+files = { "a.go" = "package p\n\ntype Inner struct{ X int }\ntype Outer struct{ Inner Inner }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\ntype Outer struct {\n\t//revive:disable-next-line:nested-structs\n\tInner struct{ X int }\n}\n" }
+expected = []

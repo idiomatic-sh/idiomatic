@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_swagger2_parameter_without_description"
+files = { "swagger.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.acme.org\",\"schemes\":[\"https\"],\"paths\":{\"/pets\":{\"get\":{\"parameters\":[{\"name\":\"limit\",\"in\":\"query\",\"type\":\"integer\"}],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = [
+    { rule = "oas2-parameter-description", file = "swagger.json", start = 153, end = 199 },
+]
+
+[[cases]]
+name = "accepts_swagger2_parameter_with_description"
+files = { "swagger.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.acme.org\",\"schemes\":[\"https\"],\"paths\":{\"/pets\":{\"get\":{\"parameters\":[{\"name\":\"limit\",\"in\":\"query\",\"type\":\"integer\",\"description\":\"Max items\"}],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = []

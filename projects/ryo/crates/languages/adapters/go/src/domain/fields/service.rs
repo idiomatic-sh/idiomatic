@@ -1,62 +1,38 @@
-//! Field lookup over Go declarations.
+//! Publish the ordered `tree-sitter-go` field roles.
 
 use super::interface::FieldsServicePort;
-use super::types::FieldType;
-use crate::domain::file_view::types::WalkedTree;
-use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::ChildNodes;
-use crate::domain::syntax::types::Kind;
-use ryo_language::Instruments;
-use ryo_language::PointName;
-use ryo_language::Position;
-/// Read fields from a Go syntax tree.
+use super::types::Role;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::{Instruments, NameText, PointName};
+use strum::IntoEnumIterator as _;
+
+/// Ordered Go field vocabulary service.
 #[derive(Clone, Debug)]
 pub(super) struct FieldsService<I> {
     /// Worker recorder.
     instruments: I,
 }
+
 impl<I: Instruments> FieldsService<I> {
-    /// Bind once per worker.
+    /// Bind the worker's measuring kit once.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: Instruments> FieldsServicePort for FieldsService<I> {
-    fn field_type(&self, tree: &WalkedTree<'_>, field: Position) -> FieldType {
-        self.instruments.measure_leaf(
-            PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FieldsService.field_type)
-            )),
-            || {
-                let (mut last, mut before) = (None, None);
-                for each in ChildNodes::from((tree.table, field)) {
-                    before = last;
-                    last = Some(each);
-                }
-                match last {
-                    Some(tag)
-                        if Kind::from((tree.table, tag)) == Kind::Node(Node::BasicLit)
-                            && before.is_some() =>
-                    {
-                        before
-                    }
-                    other => other,
-                }
-                .into()
-            },
-        )
-    }
 
-    fn field_names<'a>(
-        &self,
-        tree: &'a WalkedTree<'_>,
-        field: Position,
-    ) -> impl Iterator<Item = Position> + 'a {
-        let declared = Option::from(self.field_type(tree, field));
-        ChildNodes::from((tree.table, field))
-            .take_while(move |each| Some(*each) != declared)
-            .filter(|each| Kind::from((tree.table, *each)) == Kind::Node(Node::Ident))
+impl<I: Instruments> FieldsServicePort for FieldsService<I> {
+    fn names(&self) -> FieldNames {
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FieldsService.names)
+        )));
+        let names = FieldNames(
+            Role::iter()
+                .map(|field| NameText::from(<&'static str>::from(field)))
+                .collect(),
+        );
+        self.instruments.leave(start, &[]);
+        names
     }
 }

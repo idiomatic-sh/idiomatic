@@ -1,0 +1,34 @@
+[[cases]]
+name = "iex-pry-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    require IEx
+    IEx.pry()
+  end
+end
+""" }
+expected = [
+  { rule = "warning-iex-pry", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "clean-code-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run, do: :ok
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    # credo:disable-for-next-line Credo.Check.Warning.IExPry
+    IEx.pry()
+  end
+end
+""" }
+expected = []

@@ -1,0 +1,6 @@
+match b: "binary-operator" {
+    left: l: _,
+    right: r: _
+} where b.op in ["&&", "||", "and", "or"]
+  and l.expression_key = r.expression_key;
+emit b suppress comments("Credo.Check.Warning.BoolOperationOnSameValues") from "elixir/credo/credo-directives";

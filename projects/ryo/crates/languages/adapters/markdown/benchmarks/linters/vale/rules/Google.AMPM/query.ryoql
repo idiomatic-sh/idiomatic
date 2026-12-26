@@ -1,0 +1,3 @@
+match t: token "text-span"
+    where t.capture = "(\d{1,2}[AP]M\b|\d{1,2} ?[ap]m\b|\d{1,2} ?[aApP]\.[mM]\.)";
+emit t suppress comments("Google.AMPM") from "markdown/vale/directives";

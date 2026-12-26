@@ -1,0 +1,11 @@
+match a: apply {
+    function: fi: variable where fi.static_name = "findIndices",
+    argument: rs: "right-section" where rs.op = "=="
+};
+emit a suppress comments("Use elemIndices") from "haskell/hlint/hlint-directives";
+
+match a: apply {
+    function: fi: variable where fi.static_name = "findIndices",
+    argument: ls: "left-section" where ls.op = "=="
+};
+emit a suppress comments("Use elemIndices") from "haskell/hlint/hlint-directives";

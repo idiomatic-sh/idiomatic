@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_ref_inside_operation"
+files = { "api.yaml" = "openapi: 3.1.0\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      $ref: '#/components/operations/listPets'\ncomponents:\n  operations:\n    listPets:\n      description: list pets\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "path-item-refs", file = "api.yaml", start = 86, end = 89 },
+]
+
+[[cases]]
+name = "accepts_inline_operation"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

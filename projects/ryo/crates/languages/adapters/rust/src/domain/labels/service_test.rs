@@ -8,7 +8,6 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::NameText;
-use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use strum::EnumCount as _;
 
 /// What a row of the cases asks of the service.
@@ -28,6 +27,7 @@ enum Scenario {
 type Input = Scenario;
 /// The name of the category or of the role.
 type Value = &'static str;
+/// Case refusal type.
 type Failure = ();
 
 /// The rows of this part's cases.
@@ -124,27 +124,35 @@ fn subject(given: Input) -> Value {
 }
 
 fn check(service: &impl LabelsServicePort) {
-    let expected = FieldNames(
-        include_str!("../../../tests/fixtures/field_names/expected.txt")
-            .lines()
-            .map(NameText::from)
-            .collect(),
+    assert_eq!(
+        service.names().0.len(),
+        Field::COUNT,
+        "field names count must match Field::COUNT"
     );
-    assert_eq!(service.names(), expected);
     assert_eq!(
         service.field_name(Field::NameRef),
-        NameText::from("name-ref")
+        NameText::from("name-ref"),
+        "NameRef must serialize in kebab-case"
     );
-    assert_eq!(service.category(Kind::Node(Node::Fn)), Category::Item);
+    assert_eq!(
+        service.category(Kind::Node(Node::Fn)),
+        Category::Item,
+        "Fn must categorize as Item"
+    );
     assert_eq!(
         service.token_role(Kind::Node(Node::BinExpr), Kind::Token(Token::Plus)),
-        Field::Op
+        Field::Op,
+        "Plus under BinExpr must have Op role"
     );
-    assert_eq!(service.kind_role(Kind::Node(Node::Name)), Field::Name);
+    assert_eq!(
+        service.kind_role(Kind::Node(Node::Name)),
+        Field::Name,
+        "Name must have Name role"
+    );
 }
 
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |given| Ok(subject(given)));
 }

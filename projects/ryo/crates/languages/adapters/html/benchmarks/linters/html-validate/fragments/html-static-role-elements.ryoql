@@ -1,0 +1,8 @@
+const HTML_STATIC_ROLE_ELEMENTS = [
+    "address", "article", "aside", "b", "bdi", "bdo", "blockquote", "body", "button", "caption",
+    "code", "data", "datalist", "del", "details", "dfn", "dialog", "div", "em", "fieldset",
+    "figure", "form", "h1", "h2", "h3", "h4", "h5", "h6", "hgroup", "hr", "html", "i", "ins",
+    "main", "menu", "meter", "nav", "ol", "optgroup", "option", "output", "p", "pre", "progress",
+    "q", "s", "samp", "search", "selectedcontent", "small", "span", "strong", "sub", "summary",
+    "sup", "table", "tbody", "textarea", "tfoot", "thead", "time", "tr", "u", "ul"
+];

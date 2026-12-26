@@ -1,0 +1,23 @@
+[[cases]]
+name = "unbraced-array-in-quotes"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\narr=(a b)\necho \"$arr[0]\"\n" }
+expected = [{ rule = "SC1087", file = "case.sh", start = 28, end = 32 }]
+
+[[cases]]
+name = "unbraced-array-unquoted"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\narr=(a b)\necho $arr[0]\n" }
+expected = [{ rule = "SC1087", file = "case.sh", start = 27, end = 31 }]
+
+[[cases]]
+name = "braced-array-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\narr=(a b)\necho \"${arr[0]}\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\narr=(a b)\n# shellcheck disable=SC1087\necho \"$arr[0]\"\n" }
+expected = []

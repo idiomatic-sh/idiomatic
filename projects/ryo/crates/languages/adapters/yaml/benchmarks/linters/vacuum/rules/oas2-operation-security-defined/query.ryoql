@@ -1,0 +1,26 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match sec_p: @pair {
+    key: k: "flow-node" | "block-node",
+    ancestor root_map: @mapping {
+        has sw: @pair where sw.static_name = "swagger"
+    } where root_map.qualified_name = ""
+} where sec_p.qualified_name matches "^(/paths/[^/]+/(get|put|post|delete|options|head|patch))?/security/[0-9]+/[^/]+$";
+emit k;
+
+match sec_p: @pair {
+    key: k: "flow-node" | "block-node",
+    ancestor root_map: @mapping {
+        has sw: @pair where sw.static_name = "swagger",
+        has sd: @pair {
+            value: "block-node" | "flow-node" {
+                has @mapping {
+                    has def_p: @pair
+                }
+            }
+        } where sd.static_name = "securityDefinitions"
+    } where root_map.qualified_name = ""
+} where sec_p.qualified_name matches "^(/paths/[^/]+/(get|put|post|delete|options|head|patch))?/security/[0-9]+/[^/]+$"
+  and def_p.static_name = sec_p.static_name;
+exclude k;

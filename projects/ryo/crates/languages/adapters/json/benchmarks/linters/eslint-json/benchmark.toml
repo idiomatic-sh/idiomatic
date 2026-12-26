@@ -1,0 +1,9 @@
+name = "eslint-json"
+tool = "@eslint/json"
+version = "2.1.2"
+language = "json"
+ruleset = "all"
+description = "@eslint/json 2.1.2 canonical JSON/JSONC linter ruleset"
+
+[query-modules]
+"json/eslint-json/eslint-directives" = "fragments/eslint-directives.ryoql"

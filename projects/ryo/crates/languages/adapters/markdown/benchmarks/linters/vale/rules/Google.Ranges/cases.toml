@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_from_or_between_with_hyphen_range"
+files = { "doc.md" = "Select from 1-10 or between 20 - 30 items.\n" }
+expected = [
+    { rule = "Google.Ranges", file = "doc.md", line = 1 },
+    { rule = "Google.Ranges", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_from_to_and_between_and"
+files = { "doc.md" = "Select from 1 to 10 or between 20 and 30 items.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Range `from 1-10` and:\n\n```\nbetween 20 - 30\n```\n" }
+expected = []

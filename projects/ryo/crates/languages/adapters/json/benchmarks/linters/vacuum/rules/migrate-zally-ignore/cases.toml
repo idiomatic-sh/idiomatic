@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_x_zally_ignore_key"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"x-zally-ignore\":[\"100\"],\"paths\":{}}" }
+expected = [
+    { rule = "migrate-zally-ignore", file = "api.json", start = 74, end = 90 },
+]
+
+[[cases]]
+name = "accepts_x_lint_ignore_key"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"x-lint-ignore\":[\"100\"],\"paths\":{}}" }
+expected = []

@@ -1,0 +1,39 @@
+[[cases]]
+name = "unexported-bad-name"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\nvar bad = errors.New(\"x\")\n" }
+expected = [{ file = "case.go", start = 32, end = 53 }]
+
+[[cases]]
+name = "exported-bad-name"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\nvar Bad = errors.New(\"x\")\n" }
+expected = [{ file = "case.go", start = 32, end = 53 }]
+
+[[cases]]
+name = "grouped-var-fmt-errorf"
+files = { "case.go" = "package p\n\nimport \"fmt\"\n\nvar (\n\tbad = fmt.Errorf(\"x\")\n)\n" }
+expected = [{ file = "case.go", start = 32, end = 53 }]
+
+[[cases]]
+name = "unexported-good-name"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\nvar errBad = errors.New(\"x\")\n" }
+expected = []
+
+[[cases]]
+name = "exported-good-name"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\nvar ErrBad = errors.New(\"x\")\n" }
+expected = []
+
+[[cases]]
+name = "blank-identifier-ok"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\nvar _ = errors.New(\"x\")\n" }
+expected = []
+
+[[cases]]
+name = "local-var-ignored"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\nfunc f() {\n\tvar bad = errors.New(\"x\")\n\t_ = bad\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\n//revive:disable-next-line:error-naming\nvar bad = errors.New(\"x\")\n" }
+expected = []

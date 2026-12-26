@@ -1,0 +1,13 @@
+[[cases]]
+name = "flags_implicit_and_explicit_octals_ignoring_decimal_quoted_and_tagged"
+files = { "a.yaml" = "a: 010\nb: 0o10\nc: 08\nd: 0\ne: 00\nf: \"010\"\ng: !!str 010\n" }
+expected = [
+    { rule = "octal-values", file = "a.yaml", start = 3, end = 6 },
+    { rule = "octal-values", file = "a.yaml", start = 10, end = 14 },
+    { rule = "octal-values", file = "a.yaml", start = 29, end = 31 },
+]
+
+[[cases]]
+name = "accepts_standard_integers_and_quoted_octals"
+files = { "a.yaml" = "a: 0\nb: 8\nc: 08\nd: '0755'\n" }
+expected = []

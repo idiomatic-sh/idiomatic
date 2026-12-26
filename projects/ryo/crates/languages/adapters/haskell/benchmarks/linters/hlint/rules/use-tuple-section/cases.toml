@@ -1,0 +1,17 @@
+[[cases]]
+name = "tuple-section-lambda"
+comparison = "full"
+files = { "Case.hs" = "{-# LANGUAGE TupleSections #-}\nmodule Case where\nfoo y = \\x -> (x, y)\n" }
+expected = [{ rule = "use-tuple-section", file = "Case.hs", start = 57, end = 69 }]
+
+[[cases]]
+name = "tuple-section-negative"
+comparison = "full"
+files = { "Case.hs" = "{-# LANGUAGE TupleSections #-}\nmodule Case where\nfoo y = (, y)\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# LANGUAGE TupleSections #-}\n{-# HLINT ignore \"Use tuple-section\" #-}\nmodule Case where\nfoo y = \\x -> (x, y)\n" }
+expected = []

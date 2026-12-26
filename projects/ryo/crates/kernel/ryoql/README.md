@@ -1,22 +1,16 @@
 # idiomatic-sh-ryo-ryoql
 
-This crate reads RyoQL rules and links them to named fragments. It checks declarations and references before planning so errors can point back to the original source. Use the parser factory to bind a chosen grammar and recorder for a whole batch.
+Parses structural RyoQL (`pattern`, `step`, `match`, `where`, `emit`, `exclude`, `suppress`) rules into a typed AST without language- or linter-specific knowledge.
 
 ## Usage example
 
 ```rust
-use ryo_ryoql::ryo_ql_syntax::{
-    errors::QueryBundleError,
-    schema::{QueryModuleCatalog, QueryModuleSource},
-    types::QueryModuleText,
-};
+use instrumentation::Off;
+use ryo_ryoql::pattern::interface::PatternServicePort as _;
+use ryo_ryoql::pattern::types::PatternLibrary;
 
-let text =
-    r#"output relation<file:file>; let hits = select file from "function"; return hits;"#;
-let module = QueryModuleSource::try_from(QueryModuleText { id: "files".into(), text: text.into() }).unwrap();
-let result = QueryModuleCatalog::try_from(vec![module.clone(), module]);
-assert!(matches!(
-    result,
-    Err(QueryBundleError::DuplicateSourceId { .. })
-));
+let tokens = ryo_ryoql::query_tokens::factory::new(Off);
+let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::default(), Off);
+let rule = parser.parse("match n: ident; emit n;".into()).expect("valid rule");
+assert_eq!(rule.first.emit.as_ref(), "n");
 ```

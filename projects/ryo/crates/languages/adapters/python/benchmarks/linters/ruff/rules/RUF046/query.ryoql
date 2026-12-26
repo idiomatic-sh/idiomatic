@@ -1,34 +1,211 @@
-import observation_matches from "python/ruff/suppress-matches";
-import round_values from "python/ruff/round-values";
-import call_syntax from "python/ruff/calls";
-let nodes = select id, kind, file, span from "semantic-syntax";
-let call_syntax_rows = call_syntax();
-let calls = select id, file from call_syntax_rows;
-let funcs = select parent, child, file from "semantic-child" where field = "func";
-let call_origins_join_1 = select l.id as l_id, l.file as l_file, e.parent as e_parent, e.file as e_file, e.child as e_child from calls as l join funcs as e on l.id = e.parent and l.file = e.file;
-let call_origins = select l.l_id as id, r.path as path, l.l_file as file from call_origins_join_1 as l join "qualified-name" as r on l.e_child = r.id and l.e_file = r.file;
-let round_calls = select id, file from call_origins where path = "builtins.round";
-let rounded = round_values(calls=round_calls);
-let int_calls = select id, file from call_origins where path = "builtins.int";
-let arguments = select call, expression, position, file from "call-argument";
-let counts = group-count(from=arguments, keys=["call","file"], count="count", distinct="expression");
-let one_argument_calls = select l.id as id, l.file as file from int_calls as l join counts as r on l.id = r.call and l.file = r.file where r.count = 1;
-let keywords = select id, file from nodes where kind = "keyword";
-let keyword_owners = axis(from=keywords, relation="semantic-child", direction=nearest-ancestor, domain=calls);
-let keyword_calls = select related as id, file from keyword_owners;
-let positional_calls = antijoin(left=one_argument_calls, right=keyword_calls, left-on=["id","file"], right-on=["id","file"]);
-let outer_values = select l.id as call, r.expression as expression, l.file as file from positional_calls as l join arguments as r on l.id = r.call and l.file = r.file where r.position = 0;
-let integer_atoms = select id, file from "expression-type" where resolution = "atom" and type = "integer";
-let direct_integers = select l.call as id, l.file as file from outer_values as l join integer_atoms as r on l.expression = r.id and l.file = r.file;
-let integer_functions = select id, file from call_origins where path in ["builtins.len", "builtins.id", "builtins.hash", "builtins.ord", "builtins.int", "math.comb", "math.factorial", "math.gcd", "math.lcm", "math.isqrt", "math.perm", "math.ceil", "math.floor", "math.trunc"];
-let round_results = select call as id, file from rounded where ndigits = "none" or integer = "true";
-let integer_call_values = union(left=integer_functions, right=round_results);
-let called_integers = select l.call as id, l.file as file from outer_values as l join integer_call_values as r on l.expression = r.id and l.file = r.file;
-let selected = union(left=direct_integers, right=called_integers);
-let candidates_join_1 = select l.id as l_id, l.file as l_file, r.span as r_span, r.id as r_id, r.file as r_file from selected as l join nodes as r on l.id = r.id and l.file = r.file;
-let candidates = select l.l_id as id, l.l_file as file, l.r_span as span, s."start-line" as line from candidates_join_1 as l join "source-location" as s on l.l_id = s.id and l.l_file = s.file;
-let violations_matches = observation_matches(candidates=candidates, code="RUF046");
-let violations = antijoin(left=candidates, right=violations_matches, left-on=[id, span], right-on=[id, span]);
-let ruf100_used = select directive,file,concat("","RUF046") as code from violations_matches where scope<2;
-observe ruf100_used as noqa_matches;
-emit violations subject file key(id);
+match c: call {
+    func: f: name | attribute where f.qualified_name = "builtins.int",
+    not exists contains outside(call) starred,
+    not exists contains outside(call) keyword,
+    contains outside(call) v: constant {
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where v.field_index = 0 and v.numeric_float = 0 and v.text not in ["True", "False"] and v.text not ends_with "j" and v.text not ends_with "J";
+emit c suppress comments("RUF046") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "builtins.int",
+    not exists contains outside(call) starred,
+    not exists contains outside(call) keyword,
+    contains outside(call) v: "unary-op" {
+        operand: op: constant,
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where v.field_index = 0 and v.op in ["+", "-", "~"] and op.numeric_float = 0 and op.text not in ["True", "False"];
+emit c suppress comments("RUF046") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "builtins.int",
+    not exists contains outside(call) starred,
+    not exists contains outside(call) keyword,
+    contains outside(call) v: "bin-op" {
+        left: l: constant,
+        right: r: constant,
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where v.field_index = 0 and v.op in ["+", "-", "*", "**", "//", "%", "<<", ">>", "|", "&", "^"]
+  and l.numeric_float = 0 and l.text not in ["True", "False"]
+  and r.numeric_float = 0 and r.text not in ["True", "False"];
+emit c suppress comments("RUF046") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "builtins.int",
+    not exists contains outside(call) starred,
+    not exists contains outside(call) keyword,
+    contains v: call {
+        func: vf: name | attribute where vf.qualified_name in [
+            "builtins.int", "builtins.len", "builtins.id", "builtins.hash", "builtins.ord",
+            "math.ceil", "math.floor", "math.trunc", "math.comb", "math.factorial", "math.gcd", "math.isqrt", "math.lcm", "math.perm"
+        ],
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where v.field_index = 0;
+emit c suppress comments("RUF046") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "builtins.int",
+    not exists contains outside(call) starred,
+    not exists contains outside(call) keyword,
+    contains v: call {
+        func: vf: name | attribute where vf.qualified_name = "builtins.round",
+        not exists contains outside(call) starred,
+        not exists contains outside(call) keyword,
+        contains outside(call) ra: except keyword {
+            not exists before except keyword,
+            parent element "call-arguments"
+        },
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where v.field_index = 0 and ra.field_index = 0;
+emit c suppress comments("RUF046") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "builtins.int",
+    not exists contains outside(call) starred,
+    not exists contains outside(call) keyword,
+    contains v: call {
+        func: vf: name | attribute where vf.qualified_name = "builtins.round",
+        not exists contains outside(call) starred,
+        not exists contains outside(call) keyword,
+        contains outside(call) ra: except keyword { parent element "call-arguments" },
+        contains outside(call) nd: constant {
+            not exists before except keyword,
+            parent element "call-arguments"
+        },
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where v.field_index = 0 and ra.field_index = 0 and nd.field_index = 1 and nd.text = "None";
+emit c suppress comments("RUF046") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "builtins.int",
+    not exists contains outside(call) starred,
+    not exists contains outside(call) keyword,
+    contains v: call {
+        func: vf: name | attribute where vf.qualified_name = "builtins.round",
+        not exists contains outside(call) starred,
+        not exists contains outside(call) keyword,
+        contains outside(call) ra: constant { parent element "call-arguments" },
+        contains outside(call) nd: constant {
+            not exists before except keyword,
+            parent element "call-arguments"
+        },
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where v.field_index = 0 and ra.field_index = 0 and ra.numeric_float = 0 and ra.text not in ["True", "False"] and nd.field_index = 1 and nd.numeric_float = 0 and nd.text not ends_with "j" and nd.text not ends_with "J";
+emit c suppress comments("RUF046") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "builtins.int",
+    not exists contains outside(call) starred,
+    not exists contains outside(call) keyword,
+    contains v: call {
+        func: vf: name | attribute where vf.qualified_name = "builtins.round",
+        not exists contains outside(call) starred,
+        not exists contains outside(call) keyword,
+        contains outside(call) ra: constant { parent element "call-arguments" },
+        contains outside(call) nd: "unary-op" | "bin-op" {
+            not exists before except keyword,
+            parent element "call-arguments"
+        },
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where v.field_index = 0 and ra.field_index = 0 and ra.numeric_float = 0 and ra.text not in ["True", "False"] and nd.field_index = 1;
+emit c suppress comments("RUF046") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "builtins.int",
+    not exists contains outside(call) starred,
+    not exists contains outside(call) keyword,
+    contains outside(call) v: "named-expr" {
+        value: init: constant,
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where v.field_index = 0 and init.numeric_float = 0 and init.text not in ["True", "False"] and init.text not ends_with "j" and init.text not ends_with "J";
+emit c suppress comments("RUF046") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "builtins.int",
+    not exists contains outside(call) starred,
+    not exists contains outside(call) keyword,
+    contains outside(call) v: "if-exp" {
+        body: b1: constant,
+        orelse: b2: constant,
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where v.field_index = 0
+  and b1.numeric_float = 0 and b1.text not in ["True", "False"] and b1.text not ends_with "j"
+  and b2.numeric_float = 0 and b2.text not in ["True", "False"] and b2.text not ends_with "j";
+emit c suppress comments("RUF046") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "builtins.int",
+    not exists contains outside(call) starred,
+    not exists contains outside(call) keyword,
+    contains outside(call) v: "bool-op" {
+        not exists values: except constant | "unary-op",
+        not exists values: c1: constant where c1.numeric_float = 1,
+        not exists values: c2: constant where c2.text in ["True", "False", "None"],
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where v.field_index = 0;
+emit c suppress comments("RUF046") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "builtins.int",
+    not exists contains outside(call) starred,
+    not exists contains outside(call) keyword,
+    contains v: call {
+        func: vf: name | attribute where vf.qualified_name = "builtins.round",
+        not exists contains outside(call) starred,
+        not exists contains outside(call) keyword,
+        contains outside(call) ra: name {
+            parent element "call-arguments",
+            declaration t: name {
+                parent assign {
+                    value: init: constant where init.numeric_float = 0 and init.text not in ["True", "False"]
+                }
+            }
+        },
+        contains outside(call) nd: constant {
+            not exists before except keyword,
+            parent element "call-arguments"
+        },
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where v.field_index = 0 and ra.field_index = 0 and ra.binding_writes = 0
+  and nd.field_index = 1 and nd.numeric_float = 0 and nd.text not ends_with "j" and nd.text not ends_with "J";
+emit c suppress comments("RUF046") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "builtins.int",
+    not exists contains outside(call) starred,
+    not exists contains outside(call) keyword,
+    contains outside(call) v: name {
+        not exists before except keyword,
+        parent element "call-arguments",
+        declaration t: name {
+            parent assign {
+                value: init: constant where init.numeric_float = 0 and init.text not in ["True", "False"]
+            }
+        }
+    }
+} where v.field_index = 0 and v.binding_writes = 0;
+emit c suppress comments("RUF046") from "python/ruff/noqa-directives";

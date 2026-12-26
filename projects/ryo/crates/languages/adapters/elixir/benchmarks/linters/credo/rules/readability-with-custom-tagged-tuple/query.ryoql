@@ -1,0 +1,16 @@
+match w: call {
+    target: t: identifier where t.static_name = "with",
+    has arguments {
+        has b: "binary-operator" {
+            left: tuple {
+                count(has _) = 2,
+                has a1: atom { not exists prior _ }
+            },
+            right: tuple {
+                count(has _) = 2,
+                has a2: atom { not exists prior _ }
+            }
+        } where b.op = "<-"
+    }
+} where a1.static_name = a2.static_name;
+emit b suppress comments("Credo.Check.Readability.WithCustomTaggedTuple") from "elixir/credo/credo-directives";

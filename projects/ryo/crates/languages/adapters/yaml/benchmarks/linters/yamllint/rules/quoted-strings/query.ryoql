@@ -1,0 +1,29 @@
+match s: "string-scalar" {
+    parent "plain-scalar" {
+        parent "flow-node" | "block-node" {
+            not exists has tag
+        }
+    }
+} where s.static_name not in [
+    "y", "Y", "yes", "Yes", "YES", "n", "N", "no", "No", "NO",
+    "on", "On", "ON", "off", "Off", "OFF", "<<", "="
+];
+emit s suppress comments("quoted-strings") from "yaml/yamllint/yamllint-directives";
+
+match pair: "block-mapping-pair" | "flow-pair" {
+    key: "flow-node" | "block-node" {
+        has "plain-scalar" {
+            has s: "string-scalar"
+        }
+    }
+};
+exclude s;
+
+match m: "flow-mapping" {
+    has "flow-node" {
+        has "plain-scalar" {
+            has s: "string-scalar"
+        }
+    }
+};
+exclude s;

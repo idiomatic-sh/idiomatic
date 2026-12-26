@@ -1,0 +1,9 @@
+match op: member {
+    name: k: string,
+    value: object {
+        not exists has oid: member {
+            value: s: string where s.string_decoded != ""
+        } where oid.static_name = "operationId"
+    }
+} where op.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)$";
+emit k;

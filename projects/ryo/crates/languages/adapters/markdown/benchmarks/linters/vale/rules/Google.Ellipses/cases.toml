@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_three_dot_ellipsis"
+files = { "doc.md" = "Wait for the job to finish...\n" }
+expected = [
+    { rule = "Google.Ellipses", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_single_period"
+files = { "doc.md" = "Wait for the job to finish.\n" }
+expected = []
+
+[[cases]]
+name = "skips_inline_and_fenced_code"
+files = { "doc.md" = "Use `...args` and:\n\n```\nreturn ...items;\n```\n" }
+expected = []

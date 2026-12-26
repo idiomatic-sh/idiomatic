@@ -174,8 +174,10 @@ pub(crate) enum Category {
 pub(crate) enum Following {
     /// It does.
     After,
-    /// It comes before it, or the parent has no such token.
+    /// It comes before the separator.
     Before,
+    /// This parent has no separator.
+    Unseparated,
 }
 
 /// Whether a node has another node after it under its parent.

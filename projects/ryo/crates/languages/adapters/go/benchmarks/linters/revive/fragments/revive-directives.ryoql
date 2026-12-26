@@ -1,0 +1,4 @@
+comments(
+    "^\s*revive:(?:(?P<same>disable-line)|(?P<next>disable-next-line)|(?P<disable>disable)|(?P<enable>enable))(?::(?P<list>[^\s]+))?(?:\s+.*)?$",
+    "(?:^|,)\s*(?P<name>[^,\s]+)\s*"
+);

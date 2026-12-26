@@ -1,0 +1,19 @@
+[[cases]]
+name = "img_missing_alt_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><img src=\"/cat.png\"></body></html>"
+
+[[cases.expected]]
+rule = "wcag-h37"
+file = "index.html"
+start = 66
+end = 86
+
+[[cases]]
+name = "img_with_alt_or_decorative_empty_alt_or_aria_hidden_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><img src=\"/a.png\" alt=\"Cat\"><img src=\"/b.png\" alt=\"\"><img src=\"/c.png\" aria-hidden=\"true\"><img src=\"/d.png\" role=\"none\"></body></html>"
+

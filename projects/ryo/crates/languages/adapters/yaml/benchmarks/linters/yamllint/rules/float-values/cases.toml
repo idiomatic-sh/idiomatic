@@ -1,0 +1,15 @@
+[[cases]]
+name = "flags_forbidden_float_forms_and_ignores_tagged_or_quoted"
+files = { "a.yaml" = "a: .5\nb: 1e3\nc: .inf\nd: -.Inf\ne: .nan\nf: 0.5\ng: !!str .nan\nh: \".inf\"\n" }
+expected = [
+    { rule = "float-values", file = "a.yaml", start = 3, end = 5 },
+    { rule = "float-values", file = "a.yaml", start = 9, end = 12 },
+    { rule = "float-values", file = "a.yaml", start = 16, end = 20 },
+    { rule = "float-values", file = "a.yaml", start = 24, end = 29 },
+    { rule = "float-values", file = "a.yaml", start = 33, end = 37 },
+]
+
+[[cases]]
+name = "accepts_standard_decimal_floats_and_integers"
+files = { "a.yaml" = "a: 0.5\nb: -12.34\nc: 42\n" }
+expected = []

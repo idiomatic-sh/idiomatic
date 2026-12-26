@@ -1,0 +1,24 @@
+[[cases]]
+name = "missing-blank-line-after-cte"
+files = { "a.sql" = "WITH cte AS (\n    SELECT a FROM t\n)\nSELECT a FROM cte;\n" }
+expected = [{ file = "a.sql", start = 36, end = 53 }]
+
+[[cases]]
+name = "missing-blank-line-between-ctes"
+files = { "a.sql" = "WITH a AS (\n    SELECT 1\n),\nb AS (\n    SELECT 2\n)\n\nSELECT * FROM b;\n" }
+expected = [{ file = "a.sql", start = 28, end = 49 }]
+
+[[cases]]
+name = "blank-line-after-cte-ok"
+files = { "a.sql" = "WITH cte AS (\n    SELECT a FROM t\n)\n\nSELECT a FROM cte;\n" }
+expected = []
+
+[[cases]]
+name = "blank-line-between-ctes-ok"
+files = { "a.sql" = "WITH a AS (\n    SELECT 1\n),\n\nb AS (\n    SELECT 2\n)\n\nSELECT * FROM b;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "WITH cte AS (\n    SELECT a FROM t\n)\nSELECT a FROM cte; -- noqa: LT08\n" }
+expected = []

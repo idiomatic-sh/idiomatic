@@ -1,0 +1,16 @@
+match a: attribute {
+    parent lbl: "element" where lbl.qualified_name = "html:label",
+    declaration target: "element" where target.qualified_name not in [
+        "html:button", "html:input", "html:meter", "html:output",
+        "html:progress", "html:select", "html:textarea"
+    ]
+} where a.static_name = "for";
+emit a suppress comments("valid-for") from "html/html-validate/html-validate-directives";
+
+match a: attribute {
+    parent lbl: "element" where lbl.qualified_name = "html:label",
+    declaration target: "element" {
+        attribute: t: attribute where t.static_name = "type" and t.string_decoded = "hidden"
+    } where target.qualified_name = "html:input"
+} where a.static_name = "for";
+emit a suppress comments("valid-for") from "html/html-validate/html-validate-directives";

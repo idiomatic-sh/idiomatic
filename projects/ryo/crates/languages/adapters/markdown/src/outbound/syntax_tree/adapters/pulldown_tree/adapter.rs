@@ -1,0 +1,596 @@
+//! Zero-copy `SyntaxTreeServicePort` and `PreorderWalkServicePort` over `pulldown-cmark`.
+
+use super::constants::{BOM, WALK_STACK_INIT_CAP};
+use super::passes::{comments, facts, parse};
+use super::types::{
+    FrameLeave, MarkdownPoint, MdNode, MdNodeRecord, MdSlice, MdSource, MdStorage, MdTreeInput,
+    NodeLink, SingleFieldMatch, SourceLen, WalkFrame,
+};
+use crate::domain::syntax::types::{self as syntax_types, Kind, MarkdownFileRecognition};
+use crate::domain::tokens::types::Token;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use core::cell::OnceCell;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    AnnotationKind, FieldChild, FlowDemand, KindMask, NodeFacts, NodeInterest, NodeLookup,
+    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
+    TokenSignificance, WalkDecision,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort as _,
+};
+use ryo_language::{
+    ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
+    SyntaxProperty, TokenDemand,
+};
+
+/// Local read-only syntax-tree view factory bound to one Markdown session.
+trait SyntaxTreeViewServicePort<'a> {
+    /// Borrowed read-only syntax tree implementation for one parsed Markdown document.
+    type View<'tree>: SyntaxTreeServicePort
+    where
+        'a: 'tree;
+
+    /// Construct a borrowed read-only syntax-tree view over the arena.
+    fn view<'tree>(
+        &self,
+        storage: &'tree MdStorage,
+        source: MdSource<'tree>,
+        bom: Offset,
+        demand: TokenDemand,
+        token_kinds: KindMask,
+    ) -> Self::View<'tree>
+    where
+        'a: 'tree;
+}
+
+/// Markdown syntax-tree outbound adapter backed by `pulldown-cmark`.
+#[derive(Clone, Debug)]
+pub(super) struct SyntaxTreePulldownTreeAdapter<I> {
+    /// Exclusive measurement kit supplied by the composition root.
+    instruments: I,
+}
+
+impl<I: Instruments> SyntaxTreePulldownTreeAdapter<I> {
+    /// Bind worker instruments once at adapter construction.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreePulldownTreeAdapter<I> {
+    type Storage = MdStorage;
+
+    fn storage(&self) -> Self::Storage {
+        self.instruments
+            .measure(MarkdownPoint::Storage.into(), MdStorage::default)
+    }
+
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = MdSessionService<'a, I, C>
+    where
+        Self: 'a;
+}
+
+/// Per-file session borrowing the adapter, engine consumer, and reusable `MdStorage`.
+pub(super) struct MdSessionService<'a, I, C> {
+    /// Owning adapter carrying instruments.
+    adapter: &'a SyntaxTreePulldownTreeAdapter<I>,
+    /// Downstream engine consumer walking the borrowed live tree.
+    consumer: &'a mut C,
+    /// Reusable worker-local parse arena.
+    storage: &'a mut MdStorage,
+}
+
+impl<'a, I, C> SyntaxTreeViewServicePort<'a> for MdSessionService<'a, I, C>
+where
+    I: Instruments,
+{
+    type View<'tree>
+        = MdTreeService<'tree, I>
+    where
+        'a: 'tree;
+
+    #[inline]
+    fn view<'tree>(
+        &self,
+        storage: &'tree MdStorage,
+        source: MdSource<'tree>,
+        bom: Offset,
+        demand: TokenDemand,
+        token_kinds: KindMask,
+    ) -> Self::View<'tree>
+    where
+        'a: 'tree,
+    {
+        Self::View::from(MdTreeInput {
+            nodes: &storage.nodes,
+            tokens: &storage.tokens,
+            text_buf: MdSlice(storage.text_buf.0.as_str()),
+            source,
+            bom,
+            demand,
+            token_kinds,
+            instruments: &self.adapter.instruments,
+        })
+    }
+}
+
+impl<'a, I, C> From<(&'a SyntaxTreePulldownTreeAdapter<I>, &'a mut C, &'a mut MdStorage)>
+    for MdSessionService<'a, I, C>
+{
+    fn from(
+        (adapter, consumer, storage): (
+            &'a SyntaxTreePulldownTreeAdapter<I>,
+            &'a mut C,
+            &'a mut MdStorage,
+        ),
+    ) -> Self {
+        Self {
+            adapter,
+            consumer,
+            storage,
+        }
+    }
+}
+
+impl<I, C> SyntaxTreeSessionServicePort for MdSessionService<'_, I, C>
+where
+    I: Instruments,
+    C: TreeConsumerServicePort,
+{
+    fn open_tree(
+        &mut self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        demand: TokenDemand,
+        flow: FlowDemand,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        match flow {
+            FlowDemand::Dormant | FlowDemand::Active => {}
+        }
+        if MarkdownFileRecognition::from(file) == MarkdownFileRecognition::Unsupported {
+            return Err(WalkError::Unsupported);
+        }
+        let Ok(full_text) = str::from_utf8(source.into()) else {
+            return Err(WalkError::Rejected);
+        };
+        let body_text = full_text.strip_prefix(BOM).unwrap_or(full_text);
+        let Ok(bom_len) = u32::try_from(full_text.len() - body_text.len()) else {
+            return Err(WalkError::Library);
+        };
+        let bom = Offset::from(bom_len);
+
+        parse::reset_storage(self.storage);
+        let mark = self.adapter.instruments.enter(MarkdownPoint::Parse.into());
+        let token_kinds = parse::parse_document(
+            self.storage,
+            MdSource(body_text),
+            SourceLen(full_text.len()),
+            bom,
+            demand,
+        );
+        self.adapter.instruments.leave(mark, &[]);
+
+        let walk_result = {
+            let view = self.view(
+                self.storage,
+                MdSource(body_text),
+                bom,
+                demand,
+                token_kinds,
+            );
+            C::Walk::from((&mut *self.consumer, &view)).run()
+        };
+        parse::reset_storage(self.storage);
+        walk_result?;
+        Ok(SyntaxAcceptance::Accepted)
+    }
+}
+
+/// Read-only `SyntaxTreeServicePort` view over one parsed Markdown arena.
+pub(super) struct MdTreeService<'a, I> {
+    /// Borrowed flat preorder node records.
+    nodes: &'a [MdNodeRecord],
+    /// Borrowed grouped direct tokens.
+    tokens: &'a [SyntaxToken],
+    /// Borrowed interned fact text buffer.
+    text_buf: MdSlice<'a>,
+    /// Borrowed UTF-8 Markdown source text after optional BOM.
+    source: MdSource<'a>,
+    /// Optional leading BOM byte shift.
+    bom: Offset,
+    /// Caller's lexical token demand.
+    demand: TokenDemand,
+    /// Exact bitset of lexical token kinds when `demand == WithTokens`.
+    token_kinds: KindMask,
+    /// Exclusive worker instrumentation kit.
+    instruments: &'a I,
+    /// Lazily materialized HTML comments in byte order.
+    comments: OnceCell<Box<[RawComment]>>,
+}
+
+impl<'a, I> From<MdTreeInput<'a, I>> for MdTreeService<'a, I> {
+    fn from(input: MdTreeInput<'a, I>) -> Self {
+        Self {
+            nodes: input.nodes,
+            tokens: input.tokens,
+            text_buf: input.text_buf,
+            source: input.source,
+            bom: input.bom,
+            demand: input.demand,
+            token_kinds: input.token_kinds,
+            instruments: input.instruments,
+            comments: OnceCell::new(),
+        }
+    }
+}
+
+/// Lookup outcome for one `MdNode` inside `MdTreeService::nodes`.
+enum ArenaSlot<'a> {
+    /// Node index is out of bounds.
+    Missing,
+    /// Valid arena record reference.
+    Found(&'a MdNodeRecord),
+}
+
+/// Build `NodeFacts` from one arena record.
+#[inline]
+fn record_facts(record: &MdNodeRecord) -> NodeFacts {
+    let tag = match record.operator {
+        NodeOperator::Absent => OperatorTag::Absent,
+        NodeOperator::Present { kind, .. } => OperatorTag::Kind(kind),
+    };
+    NodeFacts {
+        kind: syntax_types::kind_bits(Kind::Node(record.kind)),
+        field: record.field,
+        tag,
+        span: record.span,
+    }
+}
+
+impl<I: Instruments> MdTreeService<'_, I> {
+    /// Fetch the node record for `node` by index.
+    #[inline]
+    fn record(&self, node: MdNode) -> ArenaSlot<'_> {
+        match self
+            .nodes
+            .get(usize::try_from(node.0).unwrap_or(usize::MAX))
+        {
+            Some(rec) => ArenaSlot::Found(rec),
+            None => ArenaSlot::Missing,
+        }
+    }
+}
+
+/// Bound zero-allocation preorder traversal session over `MdTreeService`.
+pub(crate) struct MdPreorderWalkService<'a, T, V> {
+    /// Borrowed Markdown syntax tree view.
+    tree: &'a T,
+    /// Engine-owned preorder callback.
+    visitor: &'a mut V,
+}
+
+impl<'a, T, V> From<(&'a T, &'a mut V)> for MdPreorderWalkService<'a, T, V> {
+    fn from((tree, visitor): (&'a T, &'a mut V)) -> Self {
+        Self { tree, visitor }
+    }
+}
+
+impl<I, V> PreorderWalkServicePort for MdPreorderWalkService<'_, MdTreeService<'_, I>, V>
+where
+    I: Instruments,
+    V: PreorderVisitorServicePort<MdNode>,
+{
+    fn run(self) -> Result<(), WalkError> {
+        let root = self.tree.root();
+        let ArenaSlot::Found(root_rec) = self.tree.record(root) else {
+            return Ok(());
+        };
+        let root_bits = syntax_types::kind_bits(Kind::Node(root_rec.kind));
+        let root_leave = match self.visitor.interest(root_bits) {
+            NodeInterest::SkipSubtree => return Ok(()),
+            NodeInterest::DescendOnly => FrameLeave::None,
+            NodeInterest::AncestorsOnly | NodeInterest::Visit => {
+                if self.visitor.enter(root, record_facts(root_rec))? != WalkDecision::Descend {
+                    return Ok(());
+                }
+                FrameLeave::Leave(root)
+            }
+        };
+
+        let mut stack = Vec::with_capacity(WALK_STACK_INIT_CAP);
+        stack.push(WalkFrame {
+            next: root_rec.first_child,
+            leave: root_leave,
+        });
+
+        while let Some(top) = stack.last_mut() {
+            let current = match top.next {
+                NodeLink::None => {
+                    if let Some(frame) = stack.pop()
+                        && let FrameLeave::Leave(leaving) = frame.leave
+                    {
+                        self.visitor.leave(leaving);
+                    }
+                    continue;
+                }
+                NodeLink::Node(node) => node,
+            };
+            let ArenaSlot::Found(rec) = self.tree.record(current) else {
+                top.next = NodeLink::None;
+                continue;
+            };
+            top.next = rec.next_sibling;
+
+            let bits = syntax_types::kind_bits(Kind::Node(rec.kind));
+            let is_leaf = if rec.first_child == NodeLink::None {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
+            let interest = self.visitor.interest(bits);
+
+            if interest == NodeInterest::SkipSubtree
+                || (is_leaf == Flag::Raised
+                    && matches!(
+                        interest,
+                        NodeInterest::DescendOnly | NodeInterest::AncestorsOnly
+                    ))
+            {
+                continue;
+            }
+            if interest == NodeInterest::DescendOnly {
+                stack.push(WalkFrame {
+                    next: rec.first_child,
+                    leave: FrameLeave::None,
+                });
+                continue;
+            }
+
+            let node_facts = record_facts(rec);
+            if is_leaf == Flag::Raised {
+                self.visitor.visit_leaf(current, node_facts)?;
+            } else if self.visitor.enter(current, node_facts)? == WalkDecision::Descend {
+                stack.push(WalkFrame {
+                    next: rec.first_child,
+                    leave: FrameLeave::Leave(current),
+                });
+            } else {
+                // Visitor requested SkipSubtree; sibling iteration continues on current parent frame.
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
+    type Node = MdNode;
+    type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
+        = MdPreorderWalkService<'a, Self, V>
+    where
+        Self: 'a;
+
+    #[inline]
+    fn root(&self) -> Self::Node {
+        MdNode(0_u32)
+    }
+
+    #[inline]
+    fn node(&self, node: Self::Node) -> NodeFacts {
+        match self.record(node) {
+            ArenaSlot::Found(rec) => record_facts(rec),
+            ArenaSlot::Missing => NodeFacts {
+                kind: syntax_types::kind_bits(Kind::Token(Token::ErrorLex)),
+                field: FieldCode::NO_FIELD,
+                tag: OperatorTag::Absent,
+                span: ByteSpan {
+                    start: Offset::from(0_u32),
+                    end: Offset::from(0_u32),
+                },
+            },
+        }
+    }
+
+    #[inline]
+    fn is_leaf(&self, node: Self::Node) -> Flag {
+        match self.record(node) {
+            ArenaSlot::Found(rec) if rec.first_child == NodeLink::None => Flag::Raised,
+            ArenaSlot::Found(_) | ArenaSlot::Missing => Flag::Lowered,
+        }
+    }
+
+    #[inline]
+    fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
+        let ArenaSlot::Found(rec) = self.record(node) else {
+            return SiblingEdges::Both;
+        };
+        match (rec.prev_sibling, rec.next_sibling) {
+            (NodeLink::Node(_), NodeLink::Node(_)) => SiblingEdges::Both,
+            (NodeLink::None, NodeLink::Node(_)) => SiblingEdges::NoPrev,
+            (NodeLink::Node(_), NodeLink::None) => SiblingEdges::NoNext,
+            (NodeLink::None, NodeLink::None) => SiblingEdges::Neither,
+        }
+    }
+
+    #[inline]
+    fn operator(&self, node: Self::Node) -> NodeOperator {
+        match self.record(node) {
+            ArenaSlot::Found(rec) => rec.operator,
+            ArenaSlot::Missing => NodeOperator::Absent,
+        }
+    }
+
+    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
+        let ArenaSlot::Found(rec) = self.record(node) else {
+            return;
+        };
+        let mut cursor = rec.first_child;
+        while let NodeLink::Node(child) = cursor {
+            out.push(child);
+            cursor = match self.record(child) {
+                ArenaSlot::Found(child_rec) => child_rec.next_sibling,
+                ArenaSlot::Missing => NodeLink::None,
+            };
+        }
+    }
+
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+        let ArenaSlot::Found(rec) = self.record(node) else {
+            return;
+        };
+        let mut cursor = rec.first_child;
+        while let NodeLink::Node(child) = cursor {
+            if let ArenaSlot::Found(child_rec) = self.record(child) {
+                if child_rec.field == field {
+                    out.push(child);
+                }
+                cursor = child_rec.next_sibling;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
+        let ArenaSlot::Found(rec) = self.record(node) else {
+            return FieldChild::Absent;
+        };
+        let mut matched = SingleFieldMatch::Absent;
+        let mut cursor = rec.first_child;
+        while let NodeLink::Node(child) = cursor {
+            let ArenaSlot::Found(child_rec) = self.record(child) else {
+                break;
+            };
+            if child_rec.field == field {
+                match matched {
+                    SingleFieldMatch::Absent => matched = SingleFieldMatch::Single(child),
+                    SingleFieldMatch::Single(_) => return FieldChild::Multiple,
+                }
+            }
+            cursor = child_rec.next_sibling;
+        }
+        match matched {
+            SingleFieldMatch::Absent => FieldChild::Absent,
+            SingleFieldMatch::Single(single) => FieldChild::Single(single),
+        }
+    }
+
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        if self.demand == TokenDemand::NodesOnly {
+            return;
+        }
+        let ArenaSlot::Found(rec) = self.record(node) else {
+            return;
+        };
+        let start = usize::try_from(rec.tokens.start.0).unwrap_or(0_usize);
+        let end = usize::try_from(rec.tokens.end.0).unwrap_or(0_usize);
+        let slice = self.tokens.get(start..end).unwrap_or_default();
+        match selection {
+            TokenSelection::All => out.extend_from_slice(slice),
+            TokenSelection::SignificantOnly => {
+                for &tok in slice {
+                    if tok.significance == TokenSignificance::Significant {
+                        out.push(tok);
+                    }
+                }
+            }
+            TokenSelection::Only(mask) => {
+                for &tok in slice {
+                    if mask[tok.kind] == Flag::Raised {
+                        out.push(tok);
+                    }
+                }
+            }
+        }
+    }
+
+    fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+        if facts::is_supported_property(property) == Flag::Lowered {
+            return Err(WalkError::Unsupported);
+        }
+        let ArenaSlot::Found(rec) = self.record(node) else {
+            return Ok(SyntaxValue::Absent);
+        };
+        Ok(facts::node_fact(rec, self.text_buf, property).unwrap_or(SyntaxValue::Absent))
+    }
+
+    fn token_fact(
+        &self,
+        owner: Self::Node,
+        token: SyntaxToken,
+        property: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        if facts::is_supported_property(property) == Flag::Lowered {
+            return Err(WalkError::Unsupported);
+        }
+        let ArenaSlot::Found(rec) = self.record(owner) else {
+            return Ok(SyntaxValue::Absent);
+        };
+        if token.span.start < rec.span.start || token.span.end > rec.span.end {
+            return Ok(SyntaxValue::Absent);
+        }
+        Ok(
+            facts::token_fact(token, self.source, self.bom, property)
+                .unwrap_or(SyntaxValue::Absent),
+        )
+    }
+
+    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
+        out.clear();
+    }
+
+    #[inline]
+    fn has_token_kind(&self, kind: KindBits) -> Flag {
+        if self.demand == TokenDemand::NodesOnly {
+            Flag::Lowered
+        } else {
+            self.token_kinds[kind]
+        }
+    }
+
+    fn comments(&self) -> &[RawComment] {
+        self.comments.get_or_init(|| {
+            self.instruments.measure(MarkdownPoint::Comments.into(), || {
+                comments::collect_comments(self.nodes, self.source, self.bom)
+            })
+        })
+    }
+
+    #[inline]
+    fn logical_line_end(&self, offset: Offset) -> Offset {
+        offset
+    }
+
+    #[inline]
+    fn annotation_kind(&self) -> AnnotationKind {
+        AnnotationKind::Absent
+    }
+
+    fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
+        let MdNode(_) = entry;
+        Err(WalkError::Unsupported)
+    }
+
+    fn semantic_edge(
+        &self,
+        node: Self::Node,
+        edge: SemanticEdge,
+        track_ancestors: Flag,
+        ancestors: &mut Vec<Self::Node>,
+    ) -> NodeLookup<Self::Node> {
+        let MdNode(_) = node;
+        if track_ancestors == Flag::Raised {
+            ancestors.clear();
+        }
+        match edge {
+            SemanticEdge::Declaration | SemanticEdge::Shadowed => NodeLookup::Absent,
+        }
+    }
+}

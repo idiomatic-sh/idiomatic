@@ -1,0 +1,50 @@
+[[cases]]
+name = "raise-inside-rescue-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    try do
+      work()
+    rescue
+      e ->
+        raise e
+    end
+  end
+end
+""" }
+expected = [
+  { rule = "warning-raise-inside-rescue", file = "lib/demo.ex", line = 7 },
+]
+
+[[cases]]
+name = "reraise-inside-rescue-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    try do
+      work()
+    rescue
+      e ->
+        reraise e, __STACKTRACE__
+    end
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    try do
+      work()
+    rescue
+      e ->
+        # credo:disable-for-next-line Credo.Check.Warning.RaiseInsideRescue
+        raise e
+    end
+  end
+end
+""" }
+expected = []

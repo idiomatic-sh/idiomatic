@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_generic_link_text"
+files = { "doc.md" = "See [click here](https://example.com) and [this page.](https://example.com).\n" }
+expected = [
+    { rule = "Google.LinkText", file = "doc.md", line = 1 },
+    { rule = "Google.LinkText", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_descriptive_link_text"
+files = { "doc.md" = "See the [installation guide](https://example.com) and [click here for logs](https://example.com).\n" }
+expected = []
+
+# Upstream Google/LinkText.yml (vale 3.28.1) uses `scope: raw` for pre-3.17 compat, falsely flagging links inside fenced code blocks; AST `link` correctly skips code blocks.
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "```markdown\n[click here](https://example.com)\n```\n" }
+expected = []

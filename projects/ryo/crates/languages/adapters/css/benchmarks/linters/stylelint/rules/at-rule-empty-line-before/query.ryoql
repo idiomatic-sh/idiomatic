@@ -1,0 +1,58 @@
+match r: "at-rule" {
+    block: "block",
+    prior prev: "qualified-rule" | "at-rule" | "declaration",
+    not exists leading token "comment"
+} where r.line - prev.end_line < 2;
+emit r suppress comments("at-rule-empty-line-before") from "css/stylelint/stylelint-directives";
+
+match r: "at-rule" {
+    block: "block",
+    prior token "semicolon-token" {
+        prior prev: "declaration"
+    },
+    not exists leading token "comment"
+} where r.line - prev.end_line < 2;
+emit r suppress comments("at-rule-empty-line-before") from "css/stylelint/stylelint-directives";
+
+match r: "at-rule" {
+    not exists block: "block",
+    prior prev: "qualified-rule" | "declaration",
+    not exists leading token "comment"
+} where r.line - prev.end_line < 2;
+emit r suppress comments("at-rule-empty-line-before") from "css/stylelint/stylelint-directives";
+
+match r: "at-rule" {
+    not exists block: "block",
+    prior prev: "at-rule" {
+        block: "block"
+    },
+    not exists leading token "comment"
+} where r.line - prev.end_line < 2;
+emit r suppress comments("at-rule-empty-line-before") from "css/stylelint/stylelint-directives";
+
+match r: "at-rule" {
+    not exists block: "block",
+    prior prev: "at-rule" {
+        not exists block: "block"
+    },
+    not exists leading token "comment"
+} where r.static_name != prev.static_name
+    and r.line - prev.end_line < 2;
+emit r suppress comments("at-rule-empty-line-before") from "css/stylelint/stylelint-directives";
+
+match r: "at-rule" {
+    not exists block: "block",
+    prior prev: "at-rule" {
+        not exists block: "block"
+    },
+    not exists leading token "comment"
+} where r.static_name = prev.static_name
+    and r.line - prev.end_line >= 2;
+emit r suppress comments("at-rule-empty-line-before") from "css/stylelint/stylelint-directives";
+
+match r: "at-rule" {
+    parent b: "block",
+    prior token "{-token",
+    not exists leading token "comment"
+} where r.line - b.line >= 2;
+emit r suppress comments("at-rule-empty-line-before") from "css/stylelint/stylelint-directives";

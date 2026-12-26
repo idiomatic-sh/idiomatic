@@ -1,15 +1,9 @@
-//! Read a single Go field.
-use super::types::FieldType;
-use crate::domain::file_view::types::WalkedTree;
-use ryo_language::Position;
-/// Split a field into its declared names and type.
-pub(crate) trait FieldsServicePort {
-    /// Returns the type node of a `Field` node (the last node, or the one before a struct tag).
-    fn field_type(&self, tree: &WalkedTree<'_>, field: Position) -> FieldType;
-    /// Iterates the identifier names declared by a `Field` node.
-    fn field_names<'a>(
-        &self,
-        tree: &'a WalkedTree<'_>,
-        field: Position,
-    ) -> impl Iterator<Item = Position> + 'a;
+//! Port publishing ordered Go grammar field names.
+
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+
+/// Supplies ordered Go grammar field names aligned with `FieldCode`.
+pub(crate) trait FieldsServicePort: Send + Sync + 'static {
+    /// Ordered field names with `none` at index `0`.
+    fn names(&self) -> FieldNames;
 }

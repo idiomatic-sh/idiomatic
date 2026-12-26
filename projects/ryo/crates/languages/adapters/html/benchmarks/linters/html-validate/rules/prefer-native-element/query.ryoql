@@ -1,0 +1,27 @@
+match a: attribute {
+    parent e: "element"
+} where a.static_name = "role"
+    and (
+        (a.string_decoded = "article" and e.static_name != "article")
+        or (a.string_decoded = "banner" and e.static_name != "header")
+        or (a.string_decoded = "button" and e.static_name not in ["button", "input"])
+        or (a.string_decoded = "cell" and e.static_name != "td")
+        or (a.string_decoded = "checkbox" and e.static_name != "input")
+        or (a.string_decoded = "complementary" and e.static_name != "aside")
+        or (a.string_decoded = "contentinfo" and e.static_name != "footer")
+        or (a.string_decoded = "figure" and e.static_name != "figure")
+        or (a.string_decoded = "form" and e.static_name != "form")
+        or (a.string_decoded = "heading" and e.static_name not in ["h1", "h2", "h3", "h4", "h5", "h6"])
+        or (a.string_decoded = "link" and e.static_name != "a")
+        or (a.string_decoded = "list" and e.static_name not in ["ul", "ol", "menu"])
+        or (a.string_decoded = "listbox" and e.static_name != "select")
+        or (a.string_decoded = "listitem" and e.static_name != "li")
+        or (a.string_decoded = "main" and e.static_name != "main")
+        or (a.string_decoded = "navigation" and e.static_name != "nav")
+        or (a.string_decoded = "progressbar" and e.static_name != "progress")
+        or (a.string_decoded = "radio" and e.static_name != "input")
+        or (a.string_decoded = "region" and e.static_name != "section")
+        or (a.string_decoded = "table" and e.static_name != "table")
+        or (a.string_decoded = "textbox" and e.static_name not in ["textarea", "input"])
+    );
+emit a suppress comments("prefer-native-element") from "html/html-validate/html-validate-directives";

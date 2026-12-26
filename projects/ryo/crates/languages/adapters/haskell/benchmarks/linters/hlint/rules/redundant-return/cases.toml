@@ -1,0 +1,23 @@
+[[cases]]
+name = "positive"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh e = do\n  x <- e\n  return x\n" }
+expected = [{ rule = "redundant-return", file = "Case.hs", start = 24, end = 46 }]
+
+[[cases]]
+name = "used-twice-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh e g = do\n  x <- e\n  g x\n  return x\n" }
+expected = []
+
+[[cases]]
+name = "different-var-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh e y = do\n  x <- e\n  return y\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Redundant return\" #-}\nmodule Case where\nh e = do\n  x <- e\n  return x\n" }
+expected = []

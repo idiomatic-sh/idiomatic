@@ -1,0 +1,10 @@
+match param: object {
+    not exists has ref_m: member where ref_m.static_name = "$ref",
+    not exists has d: member {
+        value: s: string where s.string_decoded != ""
+    } where d.static_name = "description",
+    ancestor root_obj: object {
+        has sw: member where sw.static_name = "swagger"
+    } where root_obj.qualified_name = ""
+} where param.qualified_name matches "^/paths/[^/]+/parameters/[0-9]+$|^/paths/[^/]+/(get|put|post|delete|options|head|patch)/parameters/[0-9]+$|^/parameters/[^/]+$";
+emit param;

@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_head_of_sort_by"
+files = { "M.hs" = "module M where\nimport Data.List\nf cmp xs = head (sortBy cmp xs)\n" }
+expected = [
+    { rule = "use-minimum-by", file = "M.hs", start = 43, end = 63 },
+]
+
+[[cases]]
+name = "accepts_minimum_by"
+files = { "M.hs" = "module M where\nimport Data.List\nf cmp xs = minimumBy cmp xs\n" }
+expected = []

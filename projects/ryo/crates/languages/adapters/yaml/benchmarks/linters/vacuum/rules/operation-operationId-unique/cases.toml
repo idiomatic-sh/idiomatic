@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_duplicate_operation_id_oas3"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\npaths:\n  /a:\n    get:\n      operationId: getItem\n      responses:\n        '200':\n          description: ok\n  /b:\n    post:\n      operationId: getItem\n      responses:\n        '200':\n          description: created\n" }
+expected = [
+    { rule = "operation-operationId-unique", file = "api.yaml", start = 191, end = 198 },
+]
+
+[[cases]]
+name = "flags_duplicate_operation_id_oas2"
+files = { "api.yaml" = "swagger: '2.0'\ninfo:\n  title: T\n  version: 1.0.0\npaths:\n  /a:\n    get:\n      operationId: dup\n      responses:\n        '200':\n          description: ok\n  /b:\n    get:\n      operationId: dup\n      responses:\n        '200':\n          description: ok2\n" }
+expected = [
+    { rule = "operation-operationId-unique", file = "api.yaml", start = 186, end = 189 },
+]
+
+[[cases]]
+name = "accepts_distinct_case_sensitive_operation_ids"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\npaths:\n  /a:\n    get:\n      operationId: getItem\n      responses:\n        '200':\n          description: ok\n  /b:\n    post:\n      operationId: GetItem\n      responses:\n        '200':\n          description: created\n" }
+expected = []

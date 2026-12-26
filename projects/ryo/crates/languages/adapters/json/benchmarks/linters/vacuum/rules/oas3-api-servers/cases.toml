@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_missing_servers_in_oas3"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{}}" }
+expected = [
+    { rule = "oas3-api-servers", file = "api.json", start = 0, end = 85 },
+]
+
+[[cases]]
+name = "flags_server_url_trailing_slash"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"servers\":[{\"url\":\"https://api.acme.org/v1/\"}],\"paths\":{}}" }
+expected = [
+    { rule = "oas3-api-servers", file = "api.json", start = 86, end = 91 },
+]
+
+[[cases]]
+name = "accepts_valid_oas3_servers"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"servers\":[{\"url\":\"https://api.acme.org/v1\"}],\"paths\":{}}" }
+expected = []

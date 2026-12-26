@@ -1,0 +1,5 @@
+match u: "set-operation" {
+    has k: token keyword where k.matches = "(?i)^union$",
+    not exists has q: token keyword where q.matches = "(?i)^(all|distinct)$"
+};
+emit u suppress comments("AM02") from "sql/sqlfluff/sqlfluff-directives";

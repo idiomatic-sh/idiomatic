@@ -13,20 +13,32 @@ use std::time::Instant;
 use thread_local::ThreadLocal;
 
 /// Disjoint stage names in report order.
-pub const STAGES: [&str; 7] = [
+pub const STAGES: [&str; 11] = [
     "parse_ms",
+    "walk_ms",
     "projection_ms",
     "screen_ms",
     "semantic_ms",
     "bind_ms",
     "publish_ms",
     "other_ms",
+    "compile_ms",
+    "match_ms",
+    "flow_ms",
 ];
 
-/// Assign each point to one stage, including canonical admission and legacy screening.
+/// Assign each point to one stage, including direct-walk and direct-match stages.
 #[must_use]
 pub fn classify_stage(point: &str) -> &'static str {
-    if point.contains("publish")
+    if point.contains("::direct_walk::") || point.contains("::walk_runner::") {
+        "walk_ms"
+    } else if point.contains("::direct_match::concepts::compiler::") {
+        "compile_ms"
+    } else if point.contains("::direct_match::concepts::flow_reachability::") {
+        "flow_ms"
+    } else if point.contains("::direct_match::") && !point.ends_with(".publish") {
+        "match_ms"
+    } else if point.contains("publish")
         || point.contains(".locate")
         || point.starts_with("report.")
         || point.contains("::answers::")
@@ -55,6 +67,23 @@ pub fn classify_stage(point: &str) -> &'static str {
         || matches!(point, "execute.scan.evaluation" | "execute.carry.gather")
     {
         "bind_ms"
+    } else if point.contains("::syntax_tree::")
+        && (point.ends_with(".semantic")
+            || point.ends_with(".cfg")
+            || point.ends_with(".flow")
+            || point.ends_with(".comments")
+            || point.ends_with(".fact")
+            || point.ends_with(".tokens"))
+    {
+        "semantic_ms"
+    } else if point.contains("::syntax_tree::")
+        && (point.ends_with(".parse")
+            || point.ends_with(".lex")
+            || point.ends_with(".build_green")
+            || point.ends_with(".dialect")
+            || point.ends_with(".storage"))
+    {
+        "parse_ms"
     } else if point.contains("projection")
         || point.contains("syntax_tree")
         || point.ends_with(".build_arena")
@@ -65,7 +94,12 @@ pub fn classify_stage(point: &str) -> &'static str {
         || (point.contains("::outbound::syntax::") && point.contains(".project."))
     {
         "projection_ms"
-    } else if point.ends_with(".read_flow")
+    } else if point
+        .rsplit_once('.')
+        .is_some_and(|(_, name)| name == "cfg")
+        || point.ends_with(".pattern")
+        || point.ends_with(".comments")
+        || point.ends_with(".read_flow")
         || point.ends_with(".read_patterns")
         || point.ends_with(".module_scope")
         || point.ends_with(".declarations")
@@ -134,12 +168,14 @@ impl Totals {
 /// Stable ordered views of a completed profile.
 #[derive(Debug, Default)]
 pub struct Snapshot {
-    /// All seven stages, including empty ones.
+    /// All stages, including empty ones.
     pub stages: BTreeMap<&'static str, Totals>,
     /// Binding dispatch and direct rule work by canonical ordinal.
     pub rules: BTreeMap<u64, Totals>,
     /// Operator measurements keyed by phase and operator.
     pub operators: BTreeMap<&'static str, Totals>,
+    /// Named measurements by original point and counter, including zero totals.
+    pub counts: BTreeMap<(&'static str, &'static str), u128>,
     /// Every original point.
     pub points: BTreeMap<&'static str, Totals>,
 }
@@ -149,12 +185,24 @@ fn millis(ns: u128) -> String {
 }
 
 impl Snapshot {
+    /// Identify likely inner-loop spans after merging all workers.
+    pub fn hot_points(&self) -> impl Iterator<Item = (&'static str, u64)> + '_ {
+        self.points
+            .iter()
+            .filter(|(_, t)| t.calls > 1_000_000)
+            .map(|(&name, t)| (name, t.calls))
+    }
+
     /// Write one corpus as tab-separated rows, optionally starting a new report.
     ///
     /// # Errors
     /// Returns write errors or invalid TSV fields.
     pub fn write_tsv(&self, mut out: impl Write, corpus: &str, header: bool) -> io::Result<()> {
-        if corpus.contains(['\t', '\r', '\n'])
+        if self
+            .counts
+            .keys()
+            .any(|(_, name)| name.contains(['\t', '\r', '\n']))
+            || corpus.contains(['\t', '\r', '\n'])
             || self
                 .points
                 .keys()
@@ -168,13 +216,13 @@ impl Snapshot {
         if header {
             writeln!(
                 out,
-                "corpus\tcategory\tname\tself_wall_ms\tself_cpu_ms\tcalls\trows_out"
+                "corpus\tcategory\tname\tself_wall_ms\tself_cpu_ms\tcalls\trows_out\tcount_name\tcount_total"
             )?;
         }
         let mut row = |category: &str, name: &str, t: &Totals| {
             writeln!(
                 out,
-                "{corpus}\t{category}\t{name}\t{}\t{}\t{}\t{}",
+                "{corpus}\t{category}\t{name}\t{}\t{}\t{}\t{}\t\t",
                 millis(t.self_wall_ns),
                 millis(t.self_cpu_ns),
                 t.calls,
@@ -193,6 +241,9 @@ impl Snapshot {
         for (name, t) in &self.points {
             row("point", name, t)?;
         }
+        for ((point, name), total) in &self.counts {
+            writeln!(out, "{corpus}\tcount\t{point}\t0\t0\t0\t0\t{name}\t{total}")?;
+        }
         Ok(())
     }
 }
@@ -201,12 +252,15 @@ impl Snapshot {
 struct Frame {
     child_wall_ns: u128,
     child_cpu_ns: u128,
+    child_overhead_wall_ns: u128,
+    child_overhead_cpu_ns: u128,
     // Only the binding and its rule-owned spans contribute to the rule view.
     rule: Totals,
 }
 
 #[derive(Default)]
 struct ThreadStats {
+    counts: HashMap<(&'static str, &'static str), u128>,
     points: HashMap<&'static str, Totals>,
     rules: HashMap<u64, Totals>,
 }
@@ -216,22 +270,66 @@ struct Local {
     stack: Vec<Frame>,
     pending: ThreadStats,
     published: Arc<Mutex<ThreadStats>>,
+    leaf_depth: usize,
+    leaf_counter: u64,
+    leaf_sampling: bool,
+    leaf_scale: u128,
+}
+
+struct LeafScale {
+    self_scale: u128,
+    parent_scale: u128,
+    own_overhead_wall: u128,
+    own_overhead_cpu: u128,
+    is_outer_sampled: bool,
 }
 
 impl Local {
     fn finish(&mut self, point: &'static str, wall: u128, cpu: u128, counts: &[MeasurementCount]) {
+        self.finish_scaled(
+            point,
+            wall,
+            cpu,
+            counts,
+            LeafScale {
+                self_scale: 1,
+                parent_scale: 1,
+                own_overhead_wall: 0,
+                own_overhead_cpu: 0,
+                is_outer_sampled: false,
+            },
+        );
+    }
+
+    fn finish_scaled(
+        &mut self,
+        point: &'static str,
+        wall: u128,
+        cpu: u128,
+        counts: &[MeasurementCount],
+        scale: LeafScale,
+    ) {
         let Some(mut frame) = self.stack.pop() else {
             return;
         };
+        let self_wall_net = wall
+            .saturating_sub(frame.child_wall_ns)
+            .saturating_sub(scale.own_overhead_wall);
+        let self_cpu_net = cpu
+            .saturating_sub(frame.child_cpu_ns)
+            .saturating_sub(scale.own_overhead_cpu);
         let mut span = Totals {
-            self_wall_ns: wall.saturating_sub(frame.child_wall_ns),
-            self_cpu_ns: cpu.saturating_sub(frame.child_cpu_ns),
+            self_wall_ns: self_wall_net.saturating_mul(scale.self_scale),
+            self_cpu_ns: self_cpu_net.saturating_mul(scale.self_scale),
             calls: 1,
             rows_out: 0,
         };
         let mut ordinal = None;
         for count in counts {
-            match <&str>::from(count.name) {
+            let name = <&str>::from(count.name);
+            *self.pending.counts.entry((point, name)).or_default() +=
+                u128::from(u64::from(count.value));
+            match name {
                 "rows_out" => {
                     span.rows_out += u128::from(u64::from(count.value));
                     // A program reports its final output after publication. Its
@@ -257,19 +355,66 @@ impl Local {
             parent.rule.add(span);
             parent.rule.add(frame.rule);
         }
+        let total_overhead_wall = frame
+            .child_overhead_wall_ns
+            .saturating_add(scale.own_overhead_wall);
+        let total_overhead_cpu = frame
+            .child_overhead_cpu_ns
+            .saturating_add(scale.own_overhead_cpu);
         if let Some(parent) = self.stack.last_mut() {
-            parent.child_wall_ns += wall;
-            parent.child_cpu_ns += cpu;
+            if scale.is_outer_sampled {
+                let net_wall = wall.saturating_sub(total_overhead_wall);
+                let net_cpu = cpu.saturating_sub(total_overhead_cpu);
+                parent.child_wall_ns += net_wall
+                    .saturating_mul(scale.parent_scale)
+                    .saturating_add(total_overhead_wall);
+                parent.child_cpu_ns += net_cpu
+                    .saturating_mul(scale.parent_scale)
+                    .saturating_add(total_overhead_cpu);
+            } else if scale.parent_scale > 0 {
+                parent.child_wall_ns += wall.saturating_mul(scale.parent_scale);
+                parent.child_cpu_ns += cpu.saturating_mul(scale.parent_scale);
+                parent.child_overhead_wall_ns += total_overhead_wall;
+                parent.child_overhead_cpu_ns += total_overhead_cpu;
+            }
         } else {
             let mut shared = self
                 .published
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (key, total) in self.pending.counts.drain() {
+                *shared.counts.entry(key).or_default() += total;
+            }
             for (name, total) in self.pending.points.drain() {
                 shared.points.entry(name).or_default().add(total);
             }
             for (ordinal, total) in self.pending.rules.drain() {
                 shared.rules.entry(ordinal).or_default().add(total);
+            }
+        }
+    }
+
+    fn record_unsampled_leaf(&mut self, point: &'static str, counts: &[MeasurementCount]) {
+        let entry = self.pending.points.entry(point).or_default();
+        entry.calls += 1;
+        for count in counts {
+            let name = <&str>::from(count.name);
+            *self.pending.counts.entry((point, name)).or_default() +=
+                u128::from(u64::from(count.value));
+            if name == "rows_out" {
+                entry.rows_out += u128::from(u64::from(count.value));
+            }
+        }
+        if self.stack.is_empty() {
+            let mut shared = self
+                .published
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (key, total) in self.pending.counts.drain() {
+                *shared.counts.entry(key).or_default() += total;
+            }
+            for (name, total) in self.pending.points.drain() {
+                shared.points.entry(name).or_default().add(total);
             }
         }
     }
@@ -298,17 +443,53 @@ impl std::error::Error for ExclusiveError {}
 
 struct Registry {
     owner_id: u64,
+    epoch: Instant,
+    leaf_stride: u64,
+    leaf_overhead_wall_ns: u128,
+    leaf_overhead_cpu_ns: u128,
     open_roots: AtomicUsize,
     abandoned_roots: AtomicUsize,
     locals: ThreadLocal<RefCell<Local>>,
     threads: Mutex<Vec<Arc<Mutex<ThreadStats>>>>,
 }
 
-impl Default for Registry {
-    fn default() -> Self {
+fn calibrate_clock_overhead() -> (u128, u128) {
+    let mut walls = [0_u128; 16];
+    let mut cpus = [0_u128; 16];
+    for i in 0..16 {
+        let mut w_acc = 0_u128;
+        let mut c_acc = 0_u128;
+        for _ in 0..64 {
+            let w0 = Instant::now();
+            let c0 = ThreadTime::now();
+            let c1 = c0.try_elapsed().map_or(0, |d| d.as_nanos());
+            let w1 = w0.elapsed().as_nanos();
+            w_acc += w1;
+            c_acc += c1;
+        }
+        walls[i] = w_acc / 64;
+        cpus[i] = c_acc / 64;
+    }
+    walls.sort_unstable();
+    cpus.sort_unstable();
+    (walls[4], cpus[4])
+}
+
+impl Registry {
+    fn with_leaf_stride(leaf_stride: u64) -> Self {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        let stride = leaf_stride.max(1);
+        let (leaf_overhead_wall_ns, leaf_overhead_cpu_ns) = if stride > 1 {
+            calibrate_clock_overhead()
+        } else {
+            (0, 0)
+        };
         Self {
             owner_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            epoch: Instant::now(),
+            leaf_stride: stride,
+            leaf_overhead_wall_ns,
+            leaf_overhead_cpu_ns,
             open_roots: AtomicUsize::new(0),
             abandoned_roots: AtomicUsize::new(0),
             locals: ThreadLocal::new(),
@@ -317,11 +498,23 @@ impl Default for Registry {
     }
 }
 
+impl Default for Registry {
+    fn default() -> Self {
+        Self::with_leaf_stride(1)
+    }
+}
+
 /// Clones share an invocation. Each thread owns its open stack and pending totals.
 #[derive(Clone, Default)]
 pub struct ExclusiveProfiler(Arc<Registry>);
 
 impl ExclusiveProfiler {
+    /// Construct a profiler that times one out of every `stride` outer `measure_leaf`
+    /// subtrees (scaling its wall/CPU time by `stride`) while counting every call exactly.
+    #[must_use]
+    pub fn with_leaf_stride(stride: u64) -> Self {
+        Self(Arc::new(Registry::with_leaf_stride(stride)))
+    }
     fn local(&self) -> &RefCell<Local> {
         self.0.locals.get_or(|| {
             let local = Local::default();
@@ -358,6 +551,7 @@ impl ExclusiveProfiler {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             stats.points.clear();
+            stats.counts.clear();
             stats.rules.clear();
         }
         Ok(())
@@ -390,6 +584,9 @@ impl ExclusiveProfiler {
             let stats = thread
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (&key, &amount) in &stats.counts {
+                *report.counts.entry(key).or_default() += amount;
+            }
             for (&point, &total) in &stats.points {
                 report.points.entry(point).or_default().add(total);
                 report
@@ -435,6 +632,85 @@ impl Drop for Guard<'_> {
     fn drop(&mut self) {
         if let Some(start) = self.start.take() {
             self.profiler.leave(start, self.counts);
+        }
+    }
+}
+
+struct LeafGuard<'a> {
+    profiler: &'a ExclusiveProfiler,
+    start: Option<Start>,
+    outer_wall: Option<Instant>,
+    outer_cpu: Option<ThreadTime>,
+    counts: &'a [MeasurementCount],
+    self_scale: u128,
+    parent_scale: u128,
+    is_outer_sampled: bool,
+}
+
+impl Drop for LeafGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(start) = self.start.take() {
+            let abandon = || {
+                self.profiler
+                    .0
+                    .abandoned_roots
+                    .fetch_add(1, Ordering::Release);
+            };
+            let cpu = start.cpu.try_elapsed();
+            let wall = start.wall.elapsed().as_nanos();
+            let nested = self.outer_wall.is_some();
+            if let Ok(mut local) = self.profiler.local().try_borrow_mut() {
+                local.leaf_depth = local.leaf_depth.saturating_sub(1);
+                if local.leaf_depth == 0 {
+                    local.leaf_sampling = false;
+                    local.leaf_scale = 0;
+                }
+                if local.stack.len() == start.depth
+                    && let Ok(cpu) = cpu
+                {
+                    local.finish_scaled(
+                        start.point,
+                        wall,
+                        cpu.as_nanos(),
+                        self.counts,
+                        LeafScale {
+                            self_scale: self.self_scale,
+                            parent_scale: if nested { 0 } else { self.parent_scale },
+                            own_overhead_wall: self.profiler.0.leaf_overhead_wall_ns,
+                            own_overhead_cpu: self.profiler.0.leaf_overhead_cpu_ns,
+                            is_outer_sampled: self.is_outer_sampled,
+                        },
+                    );
+                    if nested
+                        && let (Some(ow), Some(oc)) = (self.outer_wall, self.outer_cpu)
+                        && let Some(parent) = local.stack.last_mut()
+                    {
+                        let outer_cpu_ns = oc.try_elapsed().map_or(0, |d| d.as_nanos());
+                        let outer_wall_ns = ow.elapsed().as_nanos();
+                        parent.child_wall_ns += outer_wall_ns;
+                        parent.child_cpu_ns += outer_cpu_ns;
+                    }
+                } else {
+                    abandon();
+                    if local.stack.len() >= start.depth {
+                        local.stack.truncate(start.depth - 1);
+                    }
+                    if local.stack.is_empty() {
+                        local.pending = ThreadStats::default();
+                    }
+                }
+                if local.stack.is_empty() {
+                    self.profiler.0.open_roots.fetch_sub(1, Ordering::Release);
+                }
+            } else {
+                abandon();
+            }
+        } else if let Ok(mut local) = self.profiler.local().try_borrow_mut() {
+            local.leaf_depth = local.leaf_depth.saturating_sub(1);
+            if local.leaf_depth == 0 {
+                local.leaf_sampling = false;
+                local.leaf_scale = 0;
+            }
         }
     }
 }
@@ -509,7 +785,7 @@ impl Instruments for ExclusiveProfiler {
     }
 
     fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
-        self.measure(point, operation)
+        self.measure_leaf_with_counts(point, &[], operation)
     }
 
     fn measure_leaf_with_counts<T>(
@@ -518,10 +794,53 @@ impl Instruments for ExclusiveProfiler {
         counts: &[MeasurementCount],
         operation: impl FnOnce() -> T,
     ) -> T {
-        self.measure_with_counts(point, counts, operation)
+        let stride = self.0.leaf_stride;
+        if stride <= 1 {
+            return self.measure_with_counts(point, counts, operation);
+        }
+        let (sample, self_scale, parent_scale, is_outer, outer_wall, outer_cpu) = {
+            let mut local = self.local().borrow_mut();
+            let is_outer = local.leaf_depth == 0;
+            let (ow, oc) = if !is_outer && local.leaf_sampling {
+                (Some(Instant::now()), Some(ThreadTime::now()))
+            } else {
+                (None, None)
+            };
+            if is_outer {
+                let c = local.leaf_counter;
+                local.leaf_counter = c.wrapping_add(1);
+                let hit = (c % stride) == 0;
+                local.leaf_sampling = hit;
+                local.leaf_scale = if hit { u128::from(stride) } else { 0 };
+            }
+            local.leaf_depth += 1;
+            let s = local.leaf_sampling;
+            let scale = local.leaf_scale;
+            if !s {
+                local.record_unsampled_leaf(point.into(), counts);
+            }
+            (s, scale, if is_outer { scale } else { 1 }, is_outer, ow, oc)
+        };
+        let start = sample.then(|| self.enter(point));
+        let _guard = LeafGuard {
+            profiler: self,
+            start,
+            outer_wall,
+            outer_cpu,
+            counts,
+            self_scale,
+            parent_scale,
+            is_outer_sampled: sample && is_outer,
+        };
+        operation()
     }
 
     fn outcome(&self, _: PointName, _: OutcomeName) {}
+
+    #[inline]
+    fn now_ns(&self) -> u64 {
+        u64::try_from(self.0.epoch.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    }
 }
 
 #[cfg(test)]
@@ -621,6 +940,9 @@ mod tests {
             assert_eq!(classify_stage(&format!("{prefix}{point}")), "projection_ms");
         }
         for point in [
+            "passes::flow.cfg",
+            "passes::context.pattern",
+            "passes::context.comments",
             "passes::flow::FlowOxcReader.project_graph",
             "passes::patterns::PatternsOxcReader.pattern_facts",
         ] {
@@ -689,15 +1011,58 @@ mod tests {
     }
 
     #[test]
+    fn named_counts_merge_across_workers_and_warn_only_above_limit() {
+        let profiler = ExclusiveProfiler::default();
+        let point = "ryo_engine::direct_walk::service.walk";
+        std::thread::scope(|scope| {
+            for amount in [2, 3] {
+                let kit = &profiler;
+                scope.spawn(move || {
+                    kit.leave(
+                        kit.enter(point.into()),
+                        &[
+                            MeasurementCount {
+                                name: "tokens_delivered".into(),
+                                value: amount.into(),
+                            },
+                            MeasurementCount {
+                                name: "subtrees_skipped".into(),
+                                value: 0.into(),
+                            },
+                        ],
+                    );
+                });
+            }
+        });
+        let mut report = profiler.snapshot().unwrap();
+        assert_eq!(report.stages["walk_ms"].calls, 2);
+        assert_eq!(report.stages["parse_ms"].calls, 0);
+        assert_eq!(report.counts[&(point, "tokens_delivered")], 5);
+        let mut tsv = Vec::new();
+        report.write_tsv(&mut tsv, "test", true).unwrap();
+        let text = String::from_utf8(tsv).unwrap();
+        assert!(text.contains("\ttokens_delivered\t5\n"));
+        assert!(text.contains("\tsubtrees_skipped\t0\n"));
+        report.points.get_mut(point).unwrap().calls = 1_000_000;
+        assert_eq!(report.hot_points().count(), 0);
+        report.points.get_mut(point).unwrap().calls += 1;
+        assert_eq!(report.hot_points().next(), Some((point, 1_000_001)));
+    }
+
+    #[test]
     fn stages_partition_both_engine_vocabularies() {
         for (point, stage) in [
             "rust.walk.syntax",
+            "ryo_engine::direct_walk::service",
             "tree.write.present",
             "screen.checks.exact",
             "python.walk.model",
             "operators.kernel.base",
             "cross_file.evaluate.publish",
             "unknown",
+            "ryo_engine::direct_match::concepts::compiler::service",
+            "ryo_engine::direct_match::service",
+            "ryo_engine::direct_match::concepts::flow_reachability::service",
         ]
         .into_iter()
         .zip(STAGES)
@@ -706,6 +1071,10 @@ mod tests {
         }
         assert_eq!(classify_stage("engine.admission"), "screen_ms");
         assert_eq!(classify_stage("bind.run"), "bind_ms");
+        assert_eq!(
+            classify_stage("ryo_engine::shared_flow::service.publish"),
+            "publish_ms"
+        );
     }
 
     #[test]

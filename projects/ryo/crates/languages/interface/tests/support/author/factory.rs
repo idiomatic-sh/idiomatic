@@ -3,6 +3,7 @@ use crate::author_fixture;
 use crate::language_capture;
 use instrumentation::Off;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
+use ryo_language::walk::concepts::syntax_stream::schema::FlowEdge;
 
 use ryo_language::author::concepts::builders::interface::BuildersServicePort as _;
 use ryo_language::author::concepts::decoded::types::{FloatBits, FloatBuffer};
@@ -10,7 +11,7 @@ use ryo_language::author::concepts::element_reads::interface::ElementReadsServic
 use ryo_language::author::concepts::element_reads::types::{Elements, FirstToken, TableBuilder};
 use ryo_language::author::concepts::expansion_marks::interface::ExpansionMarksServicePort as _;
 use ryo_language::author::concepts::flow::interface::FlowServicePort as _;
-use ryo_language::author::concepts::flow::types::{FlowEdgeKind, FlowStepKind};
+use ryo_language::author::concepts::flow::types::FlowStepKind;
 use ryo_language::author::concepts::names::interface::NamesServicePort as _;
 use ryo_language::author::concepts::names::types::NameStart;
 use ryo_language::author::concepts::notes::interface::NotesServicePort as _;
@@ -602,8 +603,8 @@ flow_case!(
     FlowEdgeReplay,
     "language.flow.edge_word",
     "ryo_language::author::concepts::flow::service::FlowService.flow_edge_word",
-    FlowEdgeKind,
-    ErrorImplicit,
+    FlowEdge,
+    Exception,
     flow_edge_word
 );
 

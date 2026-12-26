@@ -1,0 +1,14 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            not exists has c: "block-mapping-pair" | "flow-pair" {
+                value: "block-node" | "flow-node" {
+                    has "block-mapping" | "flow-mapping"
+                }
+            } where c.static_name = "contact"
+        }
+    }
+} where pair.static_name = "info"
+  and pair.qualified_name matches "^/info$";
+emit k;

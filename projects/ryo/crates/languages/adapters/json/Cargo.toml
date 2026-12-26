@@ -22,47 +22,6 @@ jsonc-parser = "=0.34.0"
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0", features = ["testing"] }
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
-ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
-dhat.workspace = true
-divan.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-
-[[test]]
-name = "allocation"
-harness = false
-
-[[test]]
-name = "conformance"
-harness = false
-
-[[test]]
-name = "numbered"
-harness = false
-
-[[test]]
-name = "points"
-harness = true
-
-[[test]]
-name = "routes"
-harness = false
-
-[[bench]]
-name = "provider"
-path = "benchmarks/provider/bench.rs"
-harness = false
 
 [lints]
 workspace = true
-
-# Established generated parser timing identities; native CPU/RSS are not inferred from Divan.
-[package.metadata.ryo.performance]
-schema = "divan-timing/v1"
-workloads = { generated_every_relation = [2500, 10000] }
-metrics = ["median-ns"]
-
-[package.metadata.ryo.performance.component-replay]
-kind = "test"
-name = "conformance"

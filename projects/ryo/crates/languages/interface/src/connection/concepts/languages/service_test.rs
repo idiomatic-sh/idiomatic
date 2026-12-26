@@ -33,7 +33,7 @@ use crate::connection::types::{
 };
 use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use instrumentation::Off;
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
@@ -133,6 +133,8 @@ impl WalkEngine for ExtWalk {
     }
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
+            grammar: Vec::new(),
+            roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![NameText::from(self.extension)]),
             ..WalkVocabulary::default()

@@ -1,0 +1,7 @@
+match a: apply {
+    function: apply {
+        function: fl: variable where fl.qualified_name = "Prelude.flip",
+        argument: variable | qualified | "prefix-id"
+    }
+};
+emit a suppress comments("Use section") from "haskell/hlint/hlint-directives";

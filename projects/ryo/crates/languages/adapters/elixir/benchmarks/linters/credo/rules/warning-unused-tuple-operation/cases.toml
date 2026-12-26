@@ -1,0 +1,38 @@
+[[cases]]
+name = "unused-return-value-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs, kw, m, s, t) do
+    Tuple.append(t, 1)
+    :ok
+  end
+end
+""" }
+expected = [
+  { rule = "warning-unused-tuple-operation", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "assigned-or-returned-value-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs, kw, m, s, t) do
+    _res = Tuple.append(t, 1)
+    Tuple.append(t, 1)
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-with-credo-directive"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs, kw, m, s, t) do
+    # credo:disable-for-next-line Credo.Check.Warning.UnusedTupleOperation
+    Tuple.append(t, 1)
+    :ok
+  end
+end
+""" }
+expected = []

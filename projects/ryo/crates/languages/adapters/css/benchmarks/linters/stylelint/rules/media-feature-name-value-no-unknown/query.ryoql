@@ -1,0 +1,49 @@
+import const LENGTH_UNITS from "css/stylelint/length-units";
+
+const LENGTH_FEATURES = ["width", "min-width", "max-width", "height", "min-height", "max-height", "device-width", "min-device-width", "max-device-width", "device-height", "min-device-height", "max-device-height"];
+const RES_FEATURES = ["resolution", "min-resolution", "max-resolution"];
+const INT_FEATURES = ["color", "min-color", "max-color", "color-index", "min-color-index", "max-color-index", "monochrome", "min-monochrome", "max-monochrome", "horizontal-viewport-segments", "vertical-viewport-segments"];
+const RATIO_FEATURES = ["aspect-ratio", "min-aspect-ratio", "max-aspect-ratio", "device-aspect-ratio", "min-device-aspect-ratio", "max-device-aspect-ratio"];
+
+match val: token "ident-token" {
+    parent sb: "simple-block" { ancestor "prelude" { parent a: "at-rule" } },
+    after feat: token "ident-token" { next token "colon-token" }
+} where sb.op = "(" and lower(a.static_name) = "media"
+    and val.static_name not starts_with "-"
+    and (
+        (lower(feat.static_name) in ["hover", "any-hover"] and lower(val.static_name) not in ["none", "hover"])
+        or (lower(feat.static_name) in ["pointer", "any-pointer"] and lower(val.static_name) not in ["none", "coarse", "fine"])
+        or (lower(feat.static_name) in ["color-gamut", "video-color-gamut"] and lower(val.static_name) not in ["srgb", "p3", "rec2020"])
+        or (lower(feat.static_name) in ["dynamic-range", "video-dynamic-range"] and lower(val.static_name) not in ["standard", "high"])
+        or (lower(feat.static_name) = "display-mode" and lower(val.static_name) not in ["fullscreen", "standalone", "minimal-ui", "browser", "picture-in-picture"])
+        or (lower(feat.static_name) = "environment-blending" and lower(val.static_name) not in ["opaque", "additive", "subtractive"])
+        or (lower(feat.static_name) = "forced-colors" and lower(val.static_name) not in ["none", "active"])
+        or (lower(feat.static_name) = "inverted-colors" and lower(val.static_name) not in ["none", "inverted"])
+        or (lower(feat.static_name) = "nav-controls" and lower(val.static_name) not in ["none", "back"])
+        or (lower(feat.static_name) = "orientation" and lower(val.static_name) not in ["portrait", "landscape"])
+        or (lower(feat.static_name) = "overflow-block" and lower(val.static_name) not in ["none", "scroll", "paged"])
+        or (lower(feat.static_name) = "overflow-inline" and lower(val.static_name) not in ["none", "scroll"])
+        or (lower(feat.static_name) = "prefers-color-scheme" and lower(val.static_name) not in ["light", "dark"])
+        or (lower(feat.static_name) = "prefers-contrast" and lower(val.static_name) not in ["no-preference", "less", "more", "custom"])
+        or (lower(feat.static_name) in ["prefers-reduced-data", "prefers-reduced-motion", "prefers-reduced-transparency"] and lower(val.static_name) not in ["no-preference", "reduce"])
+        or (lower(feat.static_name) = "scan" and lower(val.static_name) not in ["interlace", "progressive"])
+        or (lower(feat.static_name) = "scripting" and lower(val.static_name) not in ["none", "initial-only", "enabled"])
+        or (lower(feat.static_name) = "update" and lower(val.static_name) not in ["none", "slow", "fast"])
+        or (lower(feat.static_name) in @RES_FEATURES and lower(val.static_name) != "infinite")
+        or lower(feat.static_name) in @LENGTH_FEATURES
+        or lower(feat.static_name) in @INT_FEATURES
+        or lower(feat.static_name) in @RATIO_FEATURES
+        or lower(feat.static_name) = "grid"
+    );
+emit val suppress comments("media-feature-name-value-no-unknown") from "css/stylelint/stylelint-directives";
+
+match val: token "dimension-token" {
+    parent sb: "simple-block" { ancestor "prelude" { parent a: "at-rule" } },
+    after feat: token "ident-token" { next token "colon-token" }
+} where sb.op = "(" and lower(a.static_name) = "media"
+    and (
+        (lower(feat.static_name) in @LENGTH_FEATURES and lower(val.numeric_suffix) not in @LENGTH_UNITS)
+        or (lower(feat.static_name) in @RES_FEATURES and lower(val.numeric_suffix) not in ["dpcm", "dpi", "dppx", "x"])
+        or (lower(feat.static_name) not in @LENGTH_FEATURES and lower(feat.static_name) not in @RES_FEATURES and feat.static_name not starts_with "-")
+    );
+emit val suppress comments("media-feature-name-value-no-unknown") from "css/stylelint/stylelint-directives";

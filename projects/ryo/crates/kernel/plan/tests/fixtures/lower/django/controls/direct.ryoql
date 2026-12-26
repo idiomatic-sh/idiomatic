@@ -1,2 +1,0 @@
-let hits = select d.id, d.file, d.span from "syntax-tree" as d where d.kind = "module";
-emit hits subject file key(span);

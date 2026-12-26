@@ -93,7 +93,7 @@ fn check(names: &impl NamesServicePort, kit: &LeafLog) {
         PointName::from("ryo_language::author::concepts::names::service::NamesService.end_name");
     assert_eq!(
         *kit.0
-            .lock()
+            .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
         [point, point],
         "both insert and reuse reach the requesting worker"
@@ -143,8 +143,14 @@ fn a_name_leaves_its_file_as_a_place_or_a_copy() {
         &mut arena,
         &mut places,
     );
-    assert!(in_file_name.is_some(), "source symbol leaves as a place");
-    assert!(copied.is_some(), "derived symbol leaves as a copy");
+    assert!(
+        matches!(in_file_name, Ok(Name { place, .. }) if u32::from(place) == 0),
+        "source symbol leaves as a place"
+    );
+    assert!(
+        matches!(copied, Ok(Name { place, .. }) if u32::from(place) == 1),
+        "derived symbol leaves as a copy"
+    );
     assert_eq!(places.len(), 2_usize, "two places were logged");
     assert_eq!(arena.as_ref(), b"made", "arena copies only derived bytes");
     assert_eq!(

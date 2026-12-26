@@ -1,2 +1,0 @@
-[[File("src/lib.rs"), File("src/child.rs"), Span(Point { line: 4, column: 5 }, Point { line: 4, column: 18 }), Name("child::answer")]]
-partials None

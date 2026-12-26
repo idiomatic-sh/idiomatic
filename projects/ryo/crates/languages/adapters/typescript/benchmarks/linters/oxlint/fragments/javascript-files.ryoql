@@ -1,3 +1,1 @@
-output relation<file: file>;
-let javascript = select file from "compiler-feature" where feature = "typescript.syntax" and enabled = "false";
-return javascript;
+pattern accessor = "method-definition" | property { has get: token "identifier-token" | keyword where get.text = "get" };

@@ -1,27 +1,13 @@
-//! Public query run entry contracts.
+//! Public contract for the `query run` SDK entry.
 
 use super::errors::RunError;
-use super::types::{RunReport, RunRequest, Runner};
+use super::types::{RunReport, RunRequest};
 
-/// Executes a tabular query under the caller's memory budget.
-pub trait RunEntryServicePort: Send + Sync {
-    /// Run the checked request.
+/// Execute a batch of source files through the SDK boundary.
+pub trait RunEntryServicePort {
+    /// Check `request` at the edge schema boundary and delegate to the injected query workflow.
     ///
     /// # Errors
-    /// Returns the path, query, budget or I/O failure reported during execution.
-    fn run(&self, request: RunRequest) -> Result<RunReport, RunError>;
-}
-
-impl<U: RunEntryServicePort> Runner<U> {
-    /// Runs one or more RyoQL queries over a repository held to the configured memory budget and
-    /// returns the formatted tabular [`RunReport`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RunError`] when the request has zero queries, the root path is non-UTF-8, any
-    /// query fails heading validation or execution, the memory budget is exceeded, or a
-    /// repository/memory port fails.
-    pub fn run(&self, request: RunRequest) -> Result<RunReport, RunError> {
-        self.inner.run(request)
-    }
+    /// Returns [`RunError`] when the input batch is empty, any path is blank, or the query workflow fails.
+    fn run(&mut self, request: RunRequest) -> Result<RunReport, RunError>;
 }

@@ -1,0 +1,19 @@
+[[cases]]
+name = "column-after-calculation"
+files = { "a.sql" = "SELECT a + 1 AS total, b FROM t;\n" }
+expected = [{ file = "a.sql", start = 23, end = 24 }]
+
+[[cases]]
+name = "column-after-aggregate"
+files = { "a.sql" = "SELECT SUM(a) AS total, b FROM t GROUP BY b;\n" }
+expected = [{ file = "a.sql", start = 24, end = 25 }]
+
+[[cases]]
+name = "columns-before-calculations-ok"
+files = { "a.sql" = "SELECT b, a + 1 AS total FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a + 1 AS total, b FROM t; -- noqa: ST06\n" }
+expected = []

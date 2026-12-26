@@ -7,7 +7,6 @@ pub(crate) mod inbound;
 pub(crate) mod outbound;
 
 mod domain;
-mod types;
 
 #[cfg(test)]
 pub(crate) mod cases;

@@ -1,0 +1,27 @@
+match i: infix {
+    "left-operand": x1: _,
+    "right-operand": m: infix {
+        "left-operand": ca: literal where ca.string_decoded = "a",
+        "right-operand": r: infix {
+            "left-operand": x2: _,
+            "right-operand": cz: literal where cz.string_decoded = "z"
+        } where r.op = "<="
+    } where m.op = "&&"
+} where i.op = ">=" and x1.expression_key = x2.expression_key;
+emit i suppress comments("Use isAsciiLower") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": parens {
+        expression: l: infix {
+            "left-operand": x1: _,
+            "right-operand": ca: literal where ca.string_decoded = "a"
+        } where l.op = ">="
+    },
+    "right-operand": parens {
+        expression: r: infix {
+            "left-operand": x2: _,
+            "right-operand": cz: literal where cz.string_decoded = "z"
+        } where r.op = "<="
+    }
+} where i.op = "&&" and x1.expression_key = x2.expression_key;
+emit i suppress comments("Use isAsciiLower") from "haskell/hlint/hlint-directives";

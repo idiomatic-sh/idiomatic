@@ -1,0 +1,30 @@
+[[cases]]
+name = "invalid_rect_circle_and_poly_coords_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><map name=\"m\"><area shape=\"rect\" coords=\"0,0,10\" href=\"/a\" alt=\"A\"><area shape=\"circle\" coords=\"10,10,-5\" href=\"/b\" alt=\"B\"><area shape=\"poly\" coords=\"0,0,1,1,2\" href=\"/c\" alt=\"C\"></map></body></html>"
+
+[[cases.expected]]
+rule = "area-coords"
+file = "index.html"
+start = 99
+end = 114
+
+[[cases.expected]]
+rule = "area-coords"
+file = "index.html"
+start = 154
+end = 171
+
+[[cases.expected]]
+rule = "area-coords"
+file = "index.html"
+start = 209
+end = 227
+
+[[cases]]
+name = "valid_area_coords_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><map name=\"m\"><area shape=\"rect\" coords=\"0,0,10,10\" href=\"/a\" alt=\"A\"><area shape=\"circle\" coords=\"10,10,5\" href=\"/b\" alt=\"B\"><area shape=\"poly\" coords=\"0,0,10,0,5,10\" href=\"/c\" alt=\"C\"></map></body></html>"

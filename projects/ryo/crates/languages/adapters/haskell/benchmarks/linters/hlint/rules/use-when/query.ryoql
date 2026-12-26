@@ -1,0 +1,7 @@
+match c: conditional {
+    else: apply {
+        function: f: variable where f.qualified_name in ["Prelude.pure", "Prelude.return"],
+        argument: unit
+    }
+};
+emit c suppress comments("Use when") from "haskell/hlint/hlint-directives";

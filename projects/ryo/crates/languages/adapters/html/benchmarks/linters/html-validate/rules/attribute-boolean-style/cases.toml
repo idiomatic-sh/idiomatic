@@ -1,0 +1,31 @@
+[[cases]]
+name = "boolean_attr_with_value_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><button type=\"button\" disabled=\"disabled\">X</button></body></html>"
+
+[[cases.expected]]
+rule = "attribute-boolean-style"
+file = "index.html"
+start = 88
+end = 107
+
+[[cases]]
+name = "boolean_attr_empty_string_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><input type=\"checkbox\" checked=\"\"></body></html>"
+
+[[cases.expected]]
+rule = "attribute-boolean-style"
+file = "index.html"
+start = 89
+end = 99
+
+[[cases]]
+name = "bare_boolean_attr_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><button type=\"button\" disabled>X</button></body></html>"
+

@@ -1,0 +1,6 @@
+match t: token "text-span" {
+    not exists ancestor link,
+    not exists ancestor image
+} where t.text matches "(?:https?|ftp)://[^\s<>\x22'`)]+"
+    and t.capture = "((?:https?|ftp)://[^\s<>\x22'`)]+)";
+emit t suppress comments("MD034", "no-bare-urls") from "markdown/markdownlint/directives";

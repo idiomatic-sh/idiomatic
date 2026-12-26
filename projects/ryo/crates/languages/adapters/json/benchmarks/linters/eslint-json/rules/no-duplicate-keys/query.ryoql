@@ -1,0 +1,5 @@
+match m: member {
+    name: k: string,
+    after member by static_name
+};
+emit k suppress comments("no-duplicate-keys") from "json/eslint-json/eslint-directives";

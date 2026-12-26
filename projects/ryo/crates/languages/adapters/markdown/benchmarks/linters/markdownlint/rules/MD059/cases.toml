@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_generic_link_text"
+files = { "doc.md" = "Read [click here](https://example.com) or [more](https://example.com).\n" }
+expected = [
+    { rule = "MD059", file = "doc.md", line = 1 },
+    { rule = "MD059", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_descriptive_link_text"
+files = { "doc.md" = "Read [the installation guide](https://example.com).\n" }
+expected = []

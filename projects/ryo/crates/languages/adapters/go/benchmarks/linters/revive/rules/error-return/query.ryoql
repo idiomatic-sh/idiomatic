@@ -1,0 +1,11 @@
+match fn: "function-declaration" | "method-declaration" {
+    result: "parameter-list" {
+        has "parameter-declaration" {
+            type: t1: "type-identifier" where t1.text = "error",
+            before "parameter-declaration" {
+                not exists type: t2: "type-identifier" where t2.text = "error"
+            }
+        }
+    }
+};
+emit fn suppress comments("error-return") from "go/revive/revive-directives";

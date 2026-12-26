@@ -1,0 +1,14 @@
+[[cases]]
+name = "duplicate-column-alias"
+files = { "a.sql" = "SELECT a AS x, b AS x FROM t;\n" }
+expected = [{ file = "a.sql", start = 17, end = 21 }]
+
+[[cases]]
+name = "distinct-column-aliases-ok"
+files = { "a.sql" = "SELECT a AS x, b AS y FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a AS x, b AS x FROM t; -- noqa: AL08\n" }
+expected = []

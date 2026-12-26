@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_string_keywords"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"1.0.0\"\nkeywords = \"toml,lint\"\n" }
+expected = [
+    { rule = "pyproject-project-keywords-type", file = "pyproject.toml", start = 53, end = 64 },
+]
+
+[[cases]]
+name = "accepts_array_of_string_keywords"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"1.0.0\"\nkeywords = [\"toml\", \"lint\"]\n" }
+expected = []

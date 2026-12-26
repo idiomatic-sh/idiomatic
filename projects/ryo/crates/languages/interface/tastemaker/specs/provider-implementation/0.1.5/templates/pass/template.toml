@@ -1,0 +1,20 @@
+description = "One private traversal or lowering pass owned by an outbound adapter."
+why = "Keep each complex adapter pass in a focused private module under passes/ behind the owning adapter boundary."
+content = '''
+{% if scaffold | default(false) -%}
+compile_error!("TM: implement this private adapter pass");
+{% endif -%}
+'''
+
+[given]
+file = "passes/{pass}.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "A private adapter pass module is placed under passes/."
+given.files.'passes/traversal.rs' = 'pub(super) fn run() {}'
+
+[[scenarios]]
+id = "absent"
+scenario = "Missing pass reports count."
+then.findings = [{ rule = "pass#count", path = "." }]

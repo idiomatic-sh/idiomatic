@@ -1,0 +1,19 @@
+[[cases]]
+name = "implicit-column-alias"
+files = { "a.sql" = "SELECT a b FROM t;\n" }
+expected = [{ file = "a.sql", start = 9, end = 10 }]
+
+[[cases]]
+name = "implicit-expr-alias"
+files = { "a.sql" = "SELECT a + 1 total FROM t;\n" }
+expected = [{ file = "a.sql", start = 13, end = 18 }]
+
+[[cases]]
+name = "explicit-column-alias-ok"
+files = { "a.sql" = "SELECT a AS b FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a b FROM t; -- noqa: AL02\n" }
+expected = []

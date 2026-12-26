@@ -18,6 +18,7 @@ use crate::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort as Fillers, NamedFills, SyntaxWriter,
 };
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
+use crate::connection::concepts::fillers::types::SyntaxRendering;
 use crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort as KeyedFillDispatch;
 use crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as KeyedFillItem;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
@@ -29,10 +30,9 @@ use crate::connection::types::{
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_operators::operator_catalog::errors::RenderReason;
-use ryo_operators::prepare::types::Demand;
-use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::{
+    Demand, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
+};
 use ryo_relations::catalog::types::{CatalogMembership, Relation};
 use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::terms::types::AbsenceCause;
@@ -45,7 +45,7 @@ use ryo_tree::tree_read::types::TokenText;
 
 impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
     type Callback = SyntaxWriter<W>;
-    const RENDER: Option<SyntaxWriter<W>> = None;
+    const RENDER: SyntaxRendering<SyntaxWriter<W>> = SyntaxRendering::Unsupported;
 }
 
 /// Encoding and measurement policy shared by the worker sessions.
@@ -298,8 +298,8 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments> Fi
         words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         match W::Renderer::RENDER {
-            Some(render) => render(self.worker, self.file, request, words),
-            None => Ok(RenderOutcome::Unsupported(RenderReason::from(
+            SyntaxRendering::Supported(render) => render(self.worker, self.file, request, words),
+            SyntaxRendering::Unsupported => Ok(RenderOutcome::Unsupported(RenderReason::from(
                 NoSyntaxRenderer,
             ))),
         }

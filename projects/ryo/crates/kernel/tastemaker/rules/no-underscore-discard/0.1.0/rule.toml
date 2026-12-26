@@ -1,0 +1,60 @@
+description = "Forbid unused `_ident` bindings/parameters and `let _ = ...` value discards in production Rust."
+why = "Prefixing unused variables with `_` or discarding values via `let _ = ...` silently hides unused collaborators, dropped errors, and dead parameters instead of handling or removing them explicitly."
+
+query = '''
+let idents = select id, file, span, text from "syntax-tree" where kind = "ident";
+let names = select id, file from "syntax-tree" where kind = "name";
+let name_idents = axis(from=names, relation="syntax-child", direction=child, domain=idents);
+let bound_idents = select r.id as id, r.file as file, r.span as span, r.text as text from name_idents as l join idents as r on l.related = r.id;
+let prefixed_all = select id, file, span from bound_idents where starts_with(text, "_");
+let double_under = select id from bound_idents where starts_with(text, "__");
+let single_under = select id from bound_idents where text = "_";
+let excluded_under = union(left=double_under, right=single_under);
+let bad_prefixed_ids = antijoin(left=prefixed_all, right=excluded_under, left-on=["id"], right-on=["id"]);
+let bad_prefixed = select file, span from bad_prefixed_ids;
+let let_stmts = select id, file from "syntax-tree" where kind = "let-stmt";
+let wild_pats = select id, file, span from "syntax-tree" where kind = "wildcard-pat";
+let let_wilds = axis(from=let_stmts, relation="syntax-child", direction=child, domain=wild_pats);
+let bad_discards = select r.file as file, r.span as span from let_wilds as l join wild_pats as r on l.related = r.id;
+let all_bad = union(left=bad_prefixed, right=bad_discards);
+emit all_bad subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Unused `_ident` bindings and `let _ = ...` discards are forbidden in production Rust"
+help = "Use or remove unused bindings/parameters, handle return values explicitly, or pass `drop(value)` when intentionally releasing a value."
+
+[given]
+include = ["src/**"]
+
+[[scenarios]]
+id = "explicit-bindings-pass"
+scenario = "Explicit named bindings and explicit `drop(guard)` pass."
+given.files."src/service.rs" = '''
+pub fn run(value: usize) -> usize {
+    let kept = value + 1;
+    drop(kept);
+    value
+}
+'''
+
+[[scenarios]]
+id = "prefixed-unused-param-rejected"
+scenario = "Prefixing an unused parameter or binding with `_` fails."
+given.files."src/service.rs" = '''
+pub fn run(_unused: usize) -> usize {
+    0
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "let-wildcard-discard-rejected"
+scenario = "Discarding a return value via `let _ = ...` fails."
+given.files."src/service.rs" = '''
+pub fn run(mut v: Vec<usize>) {
+    let _ = v.pop();
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 2 }]

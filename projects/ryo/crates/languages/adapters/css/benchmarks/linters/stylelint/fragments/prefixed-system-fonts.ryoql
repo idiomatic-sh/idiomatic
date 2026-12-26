@@ -1,0 +1,11 @@
+const PREFIXED_SYSTEM_FONTS = [
+    "-apple-system", "-apple-system-body", "-apple-system-caption1", "-apple-system-caption2",
+    "-apple-system-footnote", "-apple-system-headline", "-apple-system-short-body",
+    "-apple-system-short-caption1", "-apple-system-short-footnote", "-apple-system-short-headline",
+    "-apple-system-short-subheadline", "-apple-system-subheadline", "-apple-system-tall-body",
+    "-apple-system-title0", "-apple-system-title1", "-apple-system-title2", "-apple-system-title3",
+    "-apple-system-title4", "-moz-button", "-moz-desktop", "-moz-dialog", "-moz-document",
+    "-moz-field", "-moz-fixed", "-moz-info", "-moz-list", "-moz-pull-down-menu", "-moz-window",
+    "-moz-workspace", "-webkit-body", "-webkit-control", "-webkit-mini-control",
+    "-webkit-pictograph", "-webkit-small-control", "-webkit-standard"
+];

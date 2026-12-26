@@ -1,0 +1,25 @@
+[[cases]]
+name = "redundant_nav_and_button_roles_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><nav role=\"navigation\"></nav><button type=\"button\" role=\"button\">Go</button></body></html>"
+
+[[cases.expected]]
+rule = "no-redundant-role"
+file = "index.html"
+start = 71
+end = 88
+
+[[cases.expected]]
+rule = "no-redundant-role"
+file = "index.html"
+start = 117
+end = 130
+
+[[cases]]
+name = "non_redundant_role_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><ul role=\"menu\"><li role=\"menuitem\">One</li></ul></body></html>"
+

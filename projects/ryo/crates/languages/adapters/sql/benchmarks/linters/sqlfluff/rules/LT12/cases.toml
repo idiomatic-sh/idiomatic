@@ -1,0 +1,14 @@
+[[cases]]
+name = "missing-trailing-newline"
+files = { "a.sql" = "SELECT a FROM t;" }
+expected = [{ file = "a.sql", start = 0, end = 16 }]
+
+[[cases]]
+name = "double-trailing-newline"
+files = { "a.sql" = "SELECT a FROM t;\n\n" }
+expected = [{ file = "a.sql", start = 0, end = 18 }]
+
+[[cases]]
+name = "single-trailing-newline-ok"
+files = { "a.sql" = "SELECT a FROM t;\n" }
+expected = []

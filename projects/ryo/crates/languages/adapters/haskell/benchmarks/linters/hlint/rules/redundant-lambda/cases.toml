@@ -1,0 +1,17 @@
+[[cases]]
+name = "positive"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh = \\x -> x + 1\n" }
+expected = [{ rule = "redundant-lambda", file = "Case.hs", start = 18, end = 33 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x = x + 1\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Redundant lambda\" #-}\nmodule Case where\nh = \\x -> x + 1\n" }
+expected = []

@@ -1,0 +1,8 @@
+match a: apply {
+    function: apply {
+        function: m: variable where m.qualified_name = "Prelude.maybe",
+        argument: n: constructor where n.static_name = "Nothing"
+    },
+    argument: j: constructor where j.static_name = "Just"
+};
+emit a suppress comments("Redundant maybe") from "haskell/hlint/hlint-directives";

@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_operation_id_with_spaces"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets\":{\"get\":{\"operationId\":\"list all pets\",\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = [
+    { rule = "operation-operationId-valid-in-url", file = "api.json", start = 113, end = 128 },
+]
+
+[[cases]]
+name = "accepts_url_friendly_operation_id"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets\":{\"get\":{\"operationId\":\"list-pets_v1\",\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = []

@@ -1,0 +1,39 @@
+match i: infix {
+    "left-operand": x1: _,
+    "right-operand": m: infix {
+        "left-operand": c0: literal where c0.string_decoded = "0",
+        "right-operand": r: infix {
+            "left-operand": x2: _,
+            "right-operand": c9: literal where c9.string_decoded = "9"
+        } where r.op = "<="
+    } where m.op = "&&"
+} where i.op = ">=" and x1.expression_key = x2.expression_key;
+emit i suppress comments("Use isDigit") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": c0: literal where c0.string_decoded = "0",
+    "right-operand": m: infix {
+        "left-operand": x1: _,
+        "right-operand": r: infix {
+            "left-operand": x2: _,
+            "right-operand": c9: literal where c9.string_decoded = "9"
+        } where r.op = "<="
+    } where m.op = "&&"
+} where i.op = "<=" and x1.expression_key = x2.expression_key;
+emit i suppress comments("Use isDigit") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": parens {
+        expression: l: infix {
+            "left-operand": x1: _,
+            "right-operand": c0: literal where c0.string_decoded = "0"
+        } where l.op = ">="
+    },
+    "right-operand": parens {
+        expression: r: infix {
+            "left-operand": x2: _,
+            "right-operand": c9: literal where c9.string_decoded = "9"
+        } where r.op = "<="
+    }
+} where i.op = "&&" and x1.expression_key = x2.expression_key;
+emit i suppress comments("Use isDigit") from "haskell/hlint/hlint-directives";

@@ -3,7 +3,9 @@ why = "The provider declares `walk` and `project` so the composition root can bu
 content = '''
 //! The {{ lang }} language's contracts, one module each.
 
+{% if "syntax_tree" not in (captures.port | default([])) -%}
 pub(crate) mod project;
+{% endif -%}
 pub(crate) mod walk;
 '''
 match = "declarations"

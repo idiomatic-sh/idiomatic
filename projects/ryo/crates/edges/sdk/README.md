@@ -1,31 +1,68 @@
 # idiomatic-sh-ryo-sdk
 
-The Ryo Rust SDK lets applications validate queries, collect findings and retrieve rows. It connects the registered language providers to the query engine so callers can work directly with Rust values. For a custom validation workflow and recorder, add `idiomatic-sh-ryo-validate` and `idiomatic-instrumentation` at versions compatible with the SDK. Pass implementations of `ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase` and `instrumentation::Instruments` to `ryo::factory::new`, then import `ryo::query::ValidateEntryServicePort` to call `validate`. Custom report sinks implement `ryo::query::report::ReportEntryServicePort` and are wrapped via `ryo::query::ReportAdapter::custom`. For persistent storage, pass `LinterCache::At(directory.into())` with a `PathBuf`.
+Public Rust SDK composing caller-selected language provider registrations and zero-copy batch structural query execution over `ryo_query` and `ryo_engine`.
 
 ## Usage example
 
 ```rust
 use ryo::query::{
-    LanguageBundle as _, LanguageRegistrations, LinterCache, LinterPool, MemoryBudget,
-    QueryTextSchema, RyoQlQuery, ValidateRequest,
+    BatchBytes, BatchPath, ProfileRecording, ProviderDescriptor, ProviderName, ProviderRegistry,
+    RunEntryServicePort as _, RunRequest, SourceFile,
+};
+use ryo_engine::execute::interface::ExecuteServicePort;
+use ryo_engine::execute::types::{FileHits, FileInput};
+use ryo_language::connection::errors::WalkError;
+use ryo_language::{KindBits, Offset};
+use ryo_operators::direct_match::schema::{
+    DirectHit, ExecutionProfile, NodeIdentity, RuleOrdinal,
 };
 
-let languages = LanguageRegistrations::new().into_bundle();
-let validator = languages.build_validator();
-let linter = languages.build_linter(
-    LinterPool::CurrentThread, MemoryBudget::Machine, LinterCache::Off,
-);
-assert!(linter.lint(Vec::new()).is_empty());
-let source = r#"let files = select path from "filesystem.file";
-emit files subject "path" key("path");"#;
-let request = ValidateRequest {
-    text: RyoQlQuery::try_from(QueryTextSchema::from(source.to_owned())).unwrap(),
-    hosted: vec![],
-    observations: vec![],
-    named: vec![],
-};
+struct DemoEngine;
 
-let report = validator.validate(request).unwrap();
-assert_eq!(report.relations.len(), 1);
-assert_eq!(report.relations[0].as_ref(), "filesystem.file");
+impl ExecuteServicePort for DemoEngine {
+    fn new_profile(&self) -> ExecutionProfile {
+        ExecutionProfile::default()
+    }
+
+    fn execute(&mut self, _file: FileInput<'_>) -> Result<FileHits, WalkError> {
+        Ok(FileHits {
+            hits: vec![DirectHit {
+                rule: RuleOrdinal(0),
+                id: NodeIdentity {
+                    start: Offset::from(0_u32),
+                    end: Offset::from(4_u32),
+                    kind: KindBits::from(1_u16),
+                },
+                start: Offset::from(0_u32),
+                end: Offset::from(4_u32),
+            }],
+        })
+    }
+
+    fn execute_profiled(
+        &mut self,
+        file: FileInput<'_>,
+        profile: &mut ExecutionProfile,
+    ) -> Result<FileHits, WalkError> {
+        profile.files_seen.0 += 1;
+        self.execute(file)
+    }
+}
+
+let registry = ProviderRegistry::new().with_provider(ProviderDescriptor {
+    name: ProviderName(String::from("sample")),
+});
+assert_eq!(registry.providers.len(), 1);
+
+let mut runner = registry.build_runner(DemoEngine);
+let report = runner
+    .run(RunRequest {
+        files: vec![SourceFile {
+            path: BatchPath(String::from("sample.txt")),
+            source: BatchBytes(b"body".to_vec()),
+        }],
+        recording: ProfileRecording::Off,
+    })
+    .expect("valid batch executes through SDK query runner");
+assert_eq!(report.files.len(), 1);
 ```

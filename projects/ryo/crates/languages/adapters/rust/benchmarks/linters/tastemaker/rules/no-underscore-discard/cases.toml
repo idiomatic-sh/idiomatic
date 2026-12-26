@@ -1,0 +1,14 @@
+[[cases]]
+name = "explicit-bindings-pass"
+files = { "src/service.rs" = "pub fn run(value: usize) -> usize {\n    let kept = value + 1;\n    drop(kept);\n    value\n}\n" }
+expected = []
+
+[[cases]]
+name = "prefixed-unused-param-rejected"
+files = { "src/service.rs" = "pub fn run(_unused: usize) -> usize {\n    0\n}\n" }
+expected = [{ file = "src/service.rs", start = 11, end = 18 }]
+
+[[cases]]
+name = "let-wildcard-discard-rejected"
+files = { "src/service.rs" = "pub fn run(mut v: Vec<usize>) {\n    let _ = v.pop();\n}\n" }
+expected = [{ file = "src/service.rs", start = 40, end = 41 }]

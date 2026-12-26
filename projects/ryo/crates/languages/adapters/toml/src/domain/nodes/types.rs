@@ -1,7 +1,6 @@
-//! The types of the `nodes` concept: plain data, public fields and derives, with no constructor and no inherent impl. A node is a rule
-//! of `toml.abnf` that opens a construct of a document, named by the rule in kebab case.
+//! Concrete TOML 1.0 AST production kinds.
 
-/// What a node of a TOML syntax tree is. One closed list, each name once.
+/// Closed set of TOML AST production kinds, serialized in kebab-case.
 #[derive(
     Clone,
     Copy,
@@ -17,18 +16,30 @@
 #[strum(serialize_all = "kebab-case")]
 #[repr(u16)]
 pub(crate) enum Node {
-    /// The whole file: `toml`.
-    Toml,
-    /// A table opened by its header, `[a.b]`, with the entries below it: `std-table`.
-    StdTable,
-    /// One member of an array of tables, `[[a.b]]`, with the entries below it: `array-table`.
+    /// Whole TOML document root (`document`).
+    Document,
+    /// Standard table section `[a.b]` with its entries (`table`).
+    Table,
+    /// Array-of-tables section `[[a.b]]` with its entries (`array-table`).
     ArrayTable,
-    /// A key, an equals sign and a value: `keyval`.
-    Keyval,
-    /// A key, simple or dotted: `key`.
+    /// Key-value assignment `key = value` (`pair`).
+    Pair,
+    /// Simple or dotted key `a.b.c` (`key`).
     Key,
-    /// An array value, `[1, 2]`: `array`.
+    /// Single segment of a key: bare, basic-quoted, or literal-quoted (`key-segment`).
+    KeySegment,
+    /// Array literal `[ ... ]` (`array`).
     Array,
-    /// An inline table value, `{ a = 1 }`: `inline-table`.
+    /// Inline table literal `{ ... }` (`inline-table`).
     InlineTable,
+    /// String value literal: basic, literal, multiline basic, or multiline literal (`string`).
+    String,
+    /// Integer value literal (`integer`).
+    Integer,
+    /// Floating-point value literal (`float`).
+    Float,
+    /// Boolean value literal `true` or `false` (`boolean`).
+    Boolean,
+    /// Offset date-time, local date-time, local date, or local time literal (`datetime`).
+    Datetime,
 }

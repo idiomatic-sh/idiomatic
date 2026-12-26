@@ -1,0 +1,20 @@
+match c: call {
+    has arguments { count(has _) = 1 }
+} where c.static_name = "cmd" and c.qualified_name = ":os.cmd";
+emit c suppress comments("Credo.Check.Warning.UnsafeExec") from "elixir/credo/credo-directives";
+
+match c: call {
+    has arguments { count(has _) = 2 }
+} where c.static_name = "cmd" and c.qualified_name = ":os.cmd";
+emit c suppress comments("Credo.Check.Warning.UnsafeExec") from "elixir/credo/credo-directives";
+
+match c: call {
+    has arguments {
+        count(has _) = 2,
+        has t: tuple {
+            not exists prior _,
+            has a: atom { not exists prior _ } where a.static_name = "spawn"
+        }
+    }
+} where c.static_name = "open_port" and c.qualified_name = ":erlang.open_port";
+emit c suppress comments("Credo.Check.Warning.UnsafeExec") from "elixir/credo/credo-directives";

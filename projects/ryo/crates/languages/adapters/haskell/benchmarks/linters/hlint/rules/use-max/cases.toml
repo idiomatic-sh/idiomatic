@@ -1,0 +1,29 @@
+[[cases]]
+name = "ge"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf a b = if a >= b then a else b\n" }
+expected = [{ rule = "use-max", file = "Case.hs", start = 26, end = 49 }]
+
+[[cases]]
+name = "gt"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf a b = if a > b then a else b\n" }
+expected = [{ rule = "use-max", file = "Case.hs", start = 26, end = 48 }]
+
+[[cases]]
+name = "le-swapped"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf a b = if a <= b then b else a\n" }
+expected = [{ rule = "use-max", file = "Case.hs", start = 26, end = 49 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf a b c = if a >= b then a else c\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use max\" #-}\nmodule Case where\nf a b = if a >= b then a else b\n" }
+expected = []

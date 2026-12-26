@@ -1,0 +1,25 @@
+[[cases]]
+name = "flags_indented_after_fenced"
+files = { "doc.md" = "```text\nfenced\n```\n\n    indented\n" }
+expected = [
+    { rule = "MD046", file = "doc.md", line = 5 },
+]
+
+[[cases]]
+name = "flags_fenced_after_indented"
+files = { "doc.md" = "    indented\n\n```text\nfenced\n```\n" }
+expected = [
+    { rule = "MD046", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "accepts_consistent_fenced_blocks"
+files = { "doc.md" = "```text\none\n```\n\n```text\ntwo\n```\n" }
+expected = []
+
+[[cases]]
+name = "flags_nested_indented_code_block_after_fenced"
+files = { "doc.md" = "```js\nx\n```\n\n>     indented\n" }
+expected = [
+    { rule = "MD046", file = "doc.md", line = 5 },
+]

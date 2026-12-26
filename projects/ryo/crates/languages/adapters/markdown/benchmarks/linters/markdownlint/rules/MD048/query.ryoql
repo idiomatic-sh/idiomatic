@@ -1,0 +1,3 @@
+match c: fenced-code-block
+    where c.op != first_in_file(c.op);
+emit c suppress comments("MD048", "code-fence-style") from "markdown/markdownlint/directives";

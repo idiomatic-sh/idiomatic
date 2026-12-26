@@ -1,0 +1,23 @@
+[[cases]]
+name = "unchecked-cd"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ncd /tmp\n" }
+expected = [{ rule = "SC2164", file = "case.sh", start = 12, end = 19 }]
+
+[[cases]]
+name = "checked-cd-or-exit-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ncd /tmp || exit 1\n" }
+expected = []
+
+[[cases]]
+name = "checked-cd-in-if-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nif cd /tmp; then pwd; fi\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2164\ncd /tmp\n" }
+expected = []

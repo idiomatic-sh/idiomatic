@@ -1,0 +1,18 @@
+const TIME_CTORS = ["time.Now", "time.Date", "time.Unix", "time.UnixMilli", "time.UnixMicro"];
+pattern time-decl = "parameter-declaration" { type: qt: "qualified-type" where qt.qualified_name = "time.Time" }
+    | "var-spec" { type: qt: "qualified-type" where qt.qualified_name = "time.Time" }
+    | "short-var-declaration" { right: "expression-list" { has "call-expression" { function: f: "selector-expression" where f.qualified_name in @TIME_CTORS } } };
+pattern time-expr = "identifier" { declaration @time-decl }
+    | "call-expression" { function: f: "selector-expression" where f.qualified_name in @TIME_CTORS };
+
+match b: "binary-expression" {
+    left: @time-expr,
+    right: _
+} where b.op in ["eql", "neq"];
+emit b suppress comments("time-equal") from "go/revive/revive-directives";
+
+match b: "binary-expression" {
+    left: _,
+    right: @time-expr
+} where b.op in ["eql", "neq"];
+emit b suppress comments("time-equal") from "go/revive/revive-directives";

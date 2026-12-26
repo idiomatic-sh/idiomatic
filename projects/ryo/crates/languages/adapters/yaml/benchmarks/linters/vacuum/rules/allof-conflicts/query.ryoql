@@ -1,0 +1,42 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+step val = "block-node"._ | "flow-node"._;
+
+match b: "block-sequence-item" | "flow-node" {
+    has through(val)* m2: @mapping {
+        has p2: @pair {
+            value: through(val)* pm2: @mapping {
+                has prop2: @pair {
+                    value: through(val)* s2: @mapping {
+                        has t2p: @pair { value: t2: "flow-node" | "block-node" } where t2p.static_name = "type"
+                    }
+                }
+            }
+        } where p2.static_name = "properties"
+    },
+    after a: "block-sequence-item" | "flow-node" {
+        has through(val)* m1: @mapping {
+            has p1: @pair {
+                value: through(val)* pm1: @mapping {
+                    has prop1: @pair {
+                        value: through(val)* s1: @mapping {
+                            has t1p: @pair { value: t1: "flow-node" | "block-node" } where t1p.static_name = "type"
+                        }
+                    }
+                }
+            } where p1.static_name = "properties"
+        }
+    },
+    parent "block-sequence" | "flow-sequence" {
+        parent "block-node" | "flow-node" {
+            parent ao: @pair {
+                ancestor root_map: @mapping {
+                    has oa: @pair where oa.static_name in ["openapi", "swagger"]
+                } where root_map.qualified_name = ""
+            } where ao.static_name = "allOf"
+        }
+    }
+} where prop2.static_name = prop1.static_name
+  and t2.string_decoded != t1.string_decoded
+  and (t1.string_decoded not in ["integer", "number"] or t2.string_decoded not in ["integer", "number"]);
+emit keyed(prop2, ao);

@@ -1,0 +1,16 @@
+match resp_p: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            not exists has code_p: "block-mapping-pair" | "flow-pair" where code_p.static_name in [
+                "2XX", "3XX",
+                "200", "201", "202", "204", "205", "206", "207", "208", "226",
+                "300", "301", "302", "303", "304", "305", "306", "307", "308"
+            ]
+        }
+    },
+    ancestor root_map: "block-mapping" | "flow-mapping" {
+        has oa: "block-mapping-pair" | "flow-pair" where oa.static_name = "openapi"
+    } where root_map.qualified_name = ""
+} where resp_p.qualified_name matches "^/paths/[^/]+/post/responses$";
+emit k;

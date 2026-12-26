@@ -1,0 +1,23 @@
+[[cases]]
+name = "head-sort"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = head (sort x)\n" }
+expected = [{ rule = "use-minimum", file = "Case.hs", start = 24, end = 37 }]
+
+[[cases]]
+name = "minimum-by-compare"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf = minimumBy compare\n" }
+expected = [{ rule = "use-minimum", file = "Case.hs", start = 22, end = 39 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = minimum x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use minimum\" #-}\nmodule Case where\nf x = head (sort x)\n" }
+expected = []

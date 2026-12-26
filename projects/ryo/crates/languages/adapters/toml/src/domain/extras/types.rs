@@ -1,7 +1,6 @@
-//! The types of the `extras` concept: plain data, public fields and derives, with no constructor and no inherent impl. An extra is a kind
-//! of the language's trees that `toml.abnf` has no name for.
+//! Trivia extras in TOML syntax trees.
 
-/// What a kind of a TOML syntax tree is that the standard lacks. One closed list, each name once.
+/// Whitespace trivia separating TOML tokens.
 #[derive(
     Clone,
     Copy,
@@ -17,6 +16,6 @@
 #[strum(serialize_all = "kebab-case")]
 #[repr(u16)]
 pub(crate) enum Extra {
-    /// Text the parser could not read as any token: a document that is not TOML has it, and the standard describes only documents that are.
-    Error,
+    /// Horizontal whitespace (` ` and `\t`).
+    Ws,
 }

@@ -1,0 +1,46 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+step val = "block-node"._ | "flow-node"._ | "plain-scalar"._;
+
+match param: @mapping {
+    has inp: @pair { value: inv: "flow-node" | "block-node" where inv.string_decoded = "path" } where inp.static_name = "in",
+    not exists has rp: @pair { value: through(val)* rv: "boolean-scalar" where rv.text = "true" } where rp.static_name = "required",
+    ancestor root_map: @mapping { has oa: @pair where oa.static_name in ["openapi", "swagger"] } where root_map.qualified_name = ""
+};
+emit param;
+
+match b: "block-sequence-item" | "flow-node" {
+    has through(val)* p2: @mapping {
+        has in2: @pair { value: v2: "flow-node" | "block-node" where v2.string_decoded = "path" } where in2.static_name = "in",
+        has n2: @pair { value: nv2: "flow-node" | "block-node" } where n2.static_name = "name"
+    },
+    after a: "block-sequence-item" | "flow-node" {
+        has through(val)* p1: @mapping {
+            has in1: @pair { value: v1: "flow-node" | "block-node" where v1.string_decoded = "path" } where in1.static_name = "in",
+            has n1: @pair { value: nv1: "flow-node" | "block-node" } where n1.static_name = "name"
+        }
+    },
+    parent "block-sequence" | "flow-sequence" {
+        parent "block-node" | "flow-node" {
+            parent pp: @pair {
+                ancestor root_map: @mapping { has oa: @pair where oa.static_name in ["openapi", "swagger"] } where root_map.qualified_name = ""
+            } where pp.static_name = "parameters"
+        }
+    }
+} where nv2.string_decoded = nv1.string_decoded;
+emit keyed(nv2, p2);
+
+match path_p: @pair {
+    key: k: _,
+    value: through(val)* item_m: @mapping {
+        has op_p: @pair {
+            value: through(val)* op_m: @mapping {
+                not exists has op_params: @pair where op_params.static_name = "parameters"
+            }
+        } where op_p.static_name in ["get", "put", "post", "delete", "options", "head", "patch", "trace"],
+        not exists has item_params: @pair where item_params.static_name = "parameters"
+    },
+    ancestor root_map: @mapping { has oa: @pair where oa.static_name in ["openapi", "swagger"] } where root_map.qualified_name = ""
+} where path_p.qualified_name matches "^/paths/[^/]+$"
+  and path_p.static_name matches "\{[^}]+\}";
+emit keyed(k, path_p);

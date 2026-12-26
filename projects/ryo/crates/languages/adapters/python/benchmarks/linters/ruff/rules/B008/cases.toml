@@ -444,11 +444,12 @@ comparison = "full"
 files = { "case.py" = "from typing import List\n\nimport fastapi\nimport custom\nfrom fastapi import Query\n\n\ndef okay(db=fastapi.Depends(get_db)):\n    ...\n\n\ndef okay(data: List[str] = fastapi.Query(None)):\n    ...\n\n\ndef okay(data: List[str] = Query(None)):\n    ...\n\n\ndef okay(data: custom.ImmutableTypeA = foo()):\n    ...\n\n\ndef error_due_to_missing_import(data: List[str] = Depends(None)):\n    ...\n\n\nclass Class:\n    pass\n\n\ndef okay(obj=Class()):\n    ...\n\n\ndef error(obj=OtherClass()):\n    ...\n\n\n# https://github.com/astral-sh/ruff/issues/12717\n\nfrom typing import NewType\n\nN = NewType(\"N\", int)\nL = NewType(\"L\", list[str])\n\ndef okay(obj = N()): ...\ndef error(obj = L()): ...\n\n\ndef okay(obj: frozenset[str] = foo()): ...\n" }
 expected = [{ "rule" = "B008", "file" = "case.py", "start" = 94, "end" = 117 }, { "rule" = "B008", "file" = "case.py", "start" = 157, "end" = 176 }, { "rule" = "B008", "file" = "case.py", "start" = 216, "end" = 227 }, { "rule" = "B008", "file" = "case.py", "start" = 279, "end" = 284 }, { "rule" = "B008", "file" = "case.py", "start" = 347, "end" = 360 }, { "rule" = "B008", "file" = "case.py", "start" = 410, "end" = 417 }, { "rule" = "B008", "file" = "case.py", "start" = 444, "end" = 456 }, { "rule" = "B008", "file" = "case.py", "start" = 639, "end" = 642 }]
 
+# Upstream ruff 0.17.8 bug: parameter `tuple` does not shadow function annotation `tuple` in CPython 3 (`typing.get_type_hints(f)['tuple'] is tuple` even with `from __future__ import annotations`).
 [[cases]]
 name = "policy-future-parameter-shadow"
 comparison = "full"
 files = { "case.py" = "from __future__ import annotations\ndef f(tuple:tuple=make()): ...\n" }
-expected = [{ "rule" = "B008", "file" = "case.py", "start" = 53, "end" = 59 }]
+expected = []
 
 [[cases]]
 name = "policy-future-later-import"
@@ -486,11 +487,12 @@ comparison = "full"
 files = { "case.py" = "from typing import Sequence\ndef f(x:Sequence[int]=make()): ...\nSequence=other\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: parameter `Sequence` does not shadow function annotation `Sequence[int]` in CPython 3 (`typing.get_type_hints(f)['x'] == typing.Sequence[int]` even with `from __future__ import annotations`).
 [[cases]]
 name = "policy-future-later-parameter"
 comparison = "full"
 files = { "case.py" = "from __future__ import annotations\nfrom typing import Sequence\ndef f(x:Sequence[int]=make(),Sequence=None): ...\n" }
-expected = [{ "rule" = "B008", "file" = "case.py", "start" = 85, "end" = 91 }]
+expected = []
 
 [[cases]]
 name = "policy-future-deep-module"
@@ -648,17 +650,19 @@ comparison = "full"
 files = { "case.py" = "from __future__ import annotations\nfrom typing import Sequence\ndef outer():\n def f(x:Sequence[int]=make()): ...\n Sequence=custom\n" }
 expected = [{ "rule" = "B008", "file" = "case.py", "start" = 99, "end" = 105 }]
 
+# Upstream ruff 0.17.8 bug: B008 re-resolves NewType's supertype `int` in the caller scope of `f` instead of `T`'s definition scope; `T.__supertype__` is `builtins.int` in CPython 3.
 [[cases]]
 name = "policy-stub-newtype-builtin-parameter"
 comparison = "full"
 files = { "case.pyi" = "from typing import NewType\nT=NewType(\"T\",int)\ndef f(x=T(1),int=other): ...\n" }
-expected = [{ "rule" = "B008", "file" = "case.pyi", "start" = 54, "end" = 58 }]
+expected = []
 
+# Upstream ruff 0.17.8 bug: B008 re-resolves NewType's supertype `Sequence[int]` in the caller scope of `f` instead of `T`'s definition scope; `T.__supertype__` is `typing.Sequence[int]` in CPython 3.
 [[cases]]
 name = "policy-stub-newtype-import-parameter"
 comparison = "full"
 files = { "case.pyi" = "from typing import NewType,Sequence\nT=NewType(\"T\",Sequence[int])\ndef f(x=T(1),Sequence=other): ...\n" }
-expected = [{ "rule" = "B008", "file" = "case.pyi", "start" = 73, "end" = 77 }]
+expected = []
 
 [[cases]]
 name = "policy-stub-newtype-forward-import"
@@ -666,17 +670,19 @@ comparison = "full"
 files = { "case.pyi" = "from typing import NewType\nT=NewType(\"T\",Sequence[int])\nfrom typing import Sequence\ndef f(x=T(1)): ...\n" }
 expected = []
 
+# Upstream ruff 0.17.8 bug: B008 re-resolves NewType's supertype `int` in `g`'s parameter scope instead of `T`'s definition scope; `T.__supertype__` is `builtins.int` in CPython 3.
 [[cases]]
 name = "policy-stub-newtype-two-contexts"
 comparison = "full"
 files = { "case.pyi" = "from typing import NewType\nT=NewType(\"T\",int)\ndef f(x=T(1)): ...\ndef g(x=T(1),int=other): ...\n" }
-expected = [{ "rule" = "B008", "file" = "case.pyi", "start" = 73, "end" = 77 }]
+expected = []
 
+# Upstream ruff 0.17.8 bug: B008 re-resolves module-level NewType `T`'s supertype `int` inside `outer()`'s local scope; `T.__supertype__` is `builtins.int` in CPython 3.
 [[cases]]
 name = "policy-stub-newtype-outer-assignment"
 comparison = "full"
 files = { "case.pyi" = "from typing import NewType\nT=NewType(\"T\",int)\ndef outer():\n int=other\n def f(x=T(1)): ...\n" }
-expected = [{ "rule" = "B008", "file" = "case.pyi", "start" = 79, "end" = 83 }]
+expected = []
 
 [[cases]]
 name = "policy-future-type-parameter"
@@ -702,23 +708,26 @@ comparison = "full"
 files = { "case.py" = "from __future__ import annotations\ndef outer[int]():\n from builtins import tuple as int\n def f(x:int=make()): ...\n" }
 expected = [{ "rule" = "invalid-syntax", "file" = "case.py", "start" = 44, "end" = 49 }]
 
+# Upstream ruff 0.17.8 bug: `del Sequence` after `T = NewType("T", Sequence[int])` does not alter `T.__supertype__` captured at definition time in CPython 3.
 [[cases]]
 name = "policy-stub-newtype-late-deleted-origin"
 comparison = "full"
 files = { "case.pyi" = "from typing import NewType,Sequence\nT=NewType(\"T\",Sequence[int])\ndef f(x=T(1)): ...\ndel Sequence\n" }
-expected = [{ "rule" = "B008", "file" = "case.pyi", "start" = 73, "end" = 77 }]
+expected = []
 
+# Upstream ruff 0.17.8 bug: `int := object` in `class C` header after `T = NewType("T", int)` does not alter `T.__supertype__` captured at definition time in CPython 3.
 [[cases]]
 name = "policy-stub-newtype-class-header-shadow"
 comparison = "full"
 files = { "case.pyi" = "from typing import NewType\nT=NewType(\"T\",int)\nclass C(base:=(int:=object)):\n def f(x=T(1)): ...\n" }
-expected = [{ "rule" = "B008", "file" = "case.pyi", "start" = 85, "end" = 89 }]
+expected = []
 
+# Upstream ruff 0.17.8 bug: PEP 695 type parameter `int` on `def f[int]` does not alter module-level `T.__supertype__` (`builtins.int`) in CPython 3.
 [[cases]]
 name = "policy-stub-newtype-type-parameter"
 comparison = "full"
 files = { "case.pyi" = "from typing import NewType\nT=NewType(\"T\",int)\ndef f[int](x=T(1)): ...\n" }
-expected = [{ "rule" = "B008", "file" = "case.pyi", "start" = 59, "end" = 63 }, { "rule" = "invalid-syntax", "file" = "case.pyi", "start" = 51, "end" = 56 }]
+expected = [{ "rule" = "invalid-syntax", "file" = "case.pyi", "start" = 51, "end" = 56 }]
 
 [[cases]]
 name = "policy-newtype-global-no-earlier-binding"

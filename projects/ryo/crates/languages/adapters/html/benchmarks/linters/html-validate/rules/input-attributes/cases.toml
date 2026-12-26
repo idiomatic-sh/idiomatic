@@ -1,0 +1,24 @@
+[[cases]]
+name = "disallowed_input_attributes_for_type_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><input type=\"text\" checked><input type=\"text\" src=\"a.png\"></body></html>"
+
+[[cases.expected]]
+rule = "input-attributes"
+file = "index.html"
+start = 85
+end = 92
+
+[[cases.expected]]
+rule = "input-attributes"
+file = "index.html"
+start = 112
+end = 123
+
+[[cases]]
+name = "allowed_input_attributes_for_type_accepted"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><input type=\"checkbox\" checked><input type=\"image\" src=\"a.png\" alt=\"Go\"><input type=\"text\" maxlength=\"10\"></body></html>"

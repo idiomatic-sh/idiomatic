@@ -1,0 +1,24 @@
+[[cases]]
+name = "plain-structs-derives"
+files = { "src/greeting/types.rs" = "//! The greeting domain's types.\n\n/// Someone to greet.\n#[derive(Clone, Debug, PartialEq, Eq)]\npub struct Name {\n    pub text: String,\n}\n" }
+expected = []
+
+[[cases]]
+name = "trait-impls"
+files = { "src/greeting/types.rs" = "//! The greeting domain's types.\n\n/// Someone to greet.\n#[derive(Clone, Debug, PartialEq, Eq)]\npub struct Name {\n    pub text: String,\n}\n\nimpl std::fmt::Display for Name {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        f.write_str(&self.text)\n    }\n}\n\nimpl From<Name> for String {\n    fn from(name: Name) -> Self {\n        name.text\n    }\n}\n" }
+expected = []
+
+[[cases]]
+name = "constructor-inherent-impl"
+files = { "src/greeting/types.rs" = "//! The greeting domain's types.\n\n/// Someone to greet.\n#[derive(Clone, Debug, PartialEq, Eq)]\npub struct Name {\n    pub text: String,\n}\n\nimpl Name {\n    pub fn new(text: String) -> Self {\n        Self { text }\n    }\n}\n" }
+expected = [{ file = "src/greeting/types.rs", start = 138, end = 218 }]
+
+[[cases]]
+name = "empty-impl"
+files = { "src/greeting/types.rs" = "//! The greeting domain's types.\n\n/// Someone to greet.\n#[derive(Clone, Debug, PartialEq, Eq)]\npub struct Name {\n    pub text: String,\n}\n\nimpl Name {}\n" }
+expected = [{ file = "src/greeting/types.rs", start = 138, end = 150 }]
+
+[[cases]]
+name = "two-impls"
+files = { "src/greeting/types.rs" = "//! The greeting domain's types.\n\n/// Someone to greet.\n#[derive(Clone, Debug, PartialEq, Eq)]\npub struct Name {\n    pub text: String,\n}\n\nimpl Name {\n    pub fn new(text: String) -> Self {\n        Self { text }\n    }\n}\n\nimpl Name {\n    pub fn text(&self) -> &str {\n        &self.text\n    }\n}\n" }
+expected = [{ file = "src/greeting/types.rs", start = 138, end = 218 }, { file = "src/greeting/types.rs", start = 220, end = 291 }]

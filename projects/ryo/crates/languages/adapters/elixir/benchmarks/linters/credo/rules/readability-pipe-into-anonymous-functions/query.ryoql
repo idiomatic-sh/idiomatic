@@ -1,0 +1,8 @@
+match p: "binary-operator" {
+    right: c: call {
+        target: dot {
+            left: block { has "anonymous-function" }
+        }
+    }
+} where p.op = "|>";
+emit p suppress comments("Credo.Check.Readability.PipeIntoAnonymousFunctions") from "elixir/credo/credo-directives";

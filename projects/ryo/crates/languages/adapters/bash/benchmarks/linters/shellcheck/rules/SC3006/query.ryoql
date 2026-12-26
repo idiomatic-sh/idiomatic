@@ -1,0 +1,7 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match c: "compound-statement" {
+    ancestor @posix_sh,
+    has token "double-l-paren"
+};
+emit c suppress comments("SC3006") from "bash/shellcheck/shellcheck-directives";

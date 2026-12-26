@@ -1,11 +1,79 @@
-import observation_matches from "python/ruff/suppress-matches";
-import pep604 from "python/ruff/pep604-candidates";
-let inputs = select id, file from "semantic-syntax" where kind = "subscript";
-let selected = pep604(source_nodes=inputs);
-let candidates0 = select id, file from selected where operator = "optional";
-let candidates = select l.id as id, l.file as file, r.span as span, r."start-line" as line from candidates0 as l join "source-location" as r on l.id = r.id and l.file = r.file;
-let violations_matches = observation_matches(candidates=candidates, code="UP045");
-let violations = antijoin(left=candidates, right=violations_matches, left-on=[id, span], right-on=[id, span]);
-let ruf100_used = select directive,file,concat("","UP045") as code from violations_matches where scope<2;
-observe ruf100_used as noqa_matches;
-emit violations subject file key(id);
+match s: subscript {
+    value: v: name | attribute
+} where v.qualified_name in ["typing.Optional", "typing_extensions.Optional"];
+emit s suppress comments("UP045") from "python/ruff/noqa-directives";
+
+match s: subscript {
+    value: v: name | attribute,
+    slice: starred
+} where v.qualified_name in ["typing.Optional", "typing_extensions.Optional"];
+exclude s;
+
+match s: subscript {
+    value: v: name | attribute,
+    slice: tuple { contains starred }
+} where v.qualified_name in ["typing.Optional", "typing_extensions.Optional"];
+exclude s;
+
+match s: subscript {
+    value: v: name | attribute,
+    slice: m: name | attribute
+} where v.qualified_name in ["typing.Optional", "typing_extensions.Optional"]
+  and m.qualified_name in ["typing.NamedTuple", "typing_extensions.NamedTuple"];
+exclude s;
+
+match s: subscript {
+    value: v: name | attribute,
+    slice: c: constant,
+    not exists ancestor if { test: tc: name | attribute where tc.text = "TYPE_CHECKING" },
+    not exists ancestor if { test: tc2: attribute where tc2.text ends_with ".TYPE_CHECKING" },
+    not exists ancestor module {
+        body: "import-from" {
+            module: m: element identifier where m.text = "__future__",
+            names: alias { name: n: element identifier where n.text = "annotations" }
+        }
+    }
+} where s.file excludes "\.pyi$"
+  and v.qualified_name in ["typing.Optional", "typing_extensions.Optional"]
+  and c.string_decoded = c.string_decoded;
+exclude s;
+
+match s: subscript {
+    value: v: name | attribute,
+    slice: tuple { elts: c: constant },
+    not exists ancestor if { test: tc: name | attribute where tc.text = "TYPE_CHECKING" },
+    not exists ancestor if { test: tc2: attribute where tc2.text ends_with ".TYPE_CHECKING" },
+    not exists ancestor module {
+        body: "import-from" {
+            module: m: element identifier where m.text = "__future__",
+            names: alias { name: n: element identifier where n.text = "annotations" }
+        }
+    }
+} where s.file excludes "\.pyi$"
+  and v.qualified_name in ["typing.Optional", "typing_extensions.Optional"]
+  and c.string_decoded = c.string_decoded;
+exclude s;
+
+match s: subscript {
+    value: v: name | attribute,
+    slice: c: constant,
+    ancestor element "elif-else-clause" {
+        parent if { test: tc: name | attribute }
+    }
+} where s.file excludes "\.pyi$"
+  and tc.static_name = "TYPE_CHECKING"
+  and v.qualified_name in ["typing.Optional", "typing_extensions.Optional"]
+  and c.string_decoded = c.string_decoded;
+exclude s;
+
+match s: subscript {
+    value: v: name | attribute,
+    slice: tuple { elts: c: constant },
+    ancestor element "elif-else-clause" {
+        parent if { test: tc: name | attribute }
+    }
+} where s.file excludes "\.pyi$"
+  and tc.static_name = "TYPE_CHECKING"
+  and v.qualified_name in ["typing.Optional", "typing_extensions.Optional"]
+  and c.string_decoded = c.string_decoded;
+exclude s;

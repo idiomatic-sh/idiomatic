@@ -1,0 +1,24 @@
+match m: member {
+    name: k: string,
+    ancestor root_obj: object {
+        has oa: member where oa.static_name = "openapi"
+    } where root_obj.qualified_name = ""
+} where m.qualified_name matches "^/security/[0-9]+/[^/]+$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/security/[0-9]+/[^/]+$";
+emit k;
+
+match m: member {
+    name: k: string,
+    ancestor root_obj: object {
+        has c: member {
+            value: object {
+                has ss: member {
+                    value: object {
+                        has def: member
+                    }
+                } where ss.static_name = "securitySchemes"
+            }
+        } where c.static_name = "components"
+    } where root_obj.qualified_name = ""
+} where m.qualified_name matches "^/security/[0-9]+/[^/]+$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/security/[0-9]+/[^/]+$"
+  and m.static_name = def.static_name;
+exclude k;

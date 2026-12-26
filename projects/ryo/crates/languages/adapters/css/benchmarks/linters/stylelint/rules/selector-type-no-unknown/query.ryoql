@@ -1,0 +1,35 @@
+import const KNOWN_HTML_MATHML_TAGS from "css/stylelint/known-html-mathml-tags";
+import const KNOWN_SVG_TAGS from "css/stylelint/known-svg-tags";
+
+match tag: token "ident-token" {
+    parent "prelude" {
+        parent "qualified-rule" {
+            not exists parent "block" {
+                parent a: "at-rule" where a.static_name matches "(?i)^(?:-[a-z]+-)?keyframes$"
+            }
+        }
+    },
+    not exists prev d: token "delim-token" where d.text in [".", "|"],
+    not exists prev token "colon-token"
+} where lower(tag.static_name) not in @KNOWN_HTML_MATHML_TAGS
+    and tag.static_name not in @KNOWN_SVG_TAGS
+    and tag.static_name excludes "^[a-z][a-z0-9._-]*-[a-z0-9._-]*$";
+emit tag suppress comments("selector-type-no-unknown") from "css/stylelint/stylelint-directives";
+
+match tag: token "ident-token" {
+    parent f: "function" {
+        ancestor "prelude" {
+            parent "qualified-rule" {
+                not exists parent "block" {
+                    parent a: "at-rule" where a.static_name matches "(?i)^(?:-[a-z]+-)?keyframes$"
+                }
+            }
+        }
+    },
+    not exists prev d: token "delim-token" where d.text in [".", "|"],
+    not exists prev token "colon-token"
+} where lower(f.static_name) in ["is", "where", "not", "has", "matches", "any", "host", "host-context", "slotted"]
+    and lower(tag.static_name) not in @KNOWN_HTML_MATHML_TAGS
+    and tag.static_name not in @KNOWN_SVG_TAGS
+    and tag.static_name excludes "^[a-z][a-z0-9._-]*-[a-z0-9._-]*$";
+emit tag suppress comments("selector-type-no-unknown") from "css/stylelint/stylelint-directives";

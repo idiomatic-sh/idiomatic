@@ -1,0 +1,17 @@
+[[cases]]
+name = "useless-echo-in-cmd-sub"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\ny=$(echo \"$x\")\necho \"$y\"\n" }
+expected = [{ rule = "SC2116", file = "case.sh", start = 23, end = 32 }]
+
+[[cases]]
+name = "direct-assignment-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\ny=\"$x\"\necho \"$y\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\n# shellcheck disable=SC2116\ny=$(echo \"$x\")\necho \"$y\"\n" }
+expected = []

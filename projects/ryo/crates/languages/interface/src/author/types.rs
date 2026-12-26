@@ -15,10 +15,7 @@ type SourceIndex = usize;
 
 /// A borrowed slice of source or note bytes.
 #[derive(Clone, Copy, Debug, Default, Eq)]
-pub struct ByteSlice<'a>(
-    pub(super) SourceBytes<'a>,
-    pub(super) Option<&'a ValidatedSource<'a>>,
-);
+pub struct ByteSlice<'a>(pub(super) SourceBytes<'a>, pub(super) ValidationState<'a>);
 
 /// Nonempty valid text following one or more malformed UTF-8 sequences.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,4 +380,14 @@ impl AsRef<[EntryObservation]> for ObservedEntries {
     fn as_ref(&self) -> &[EntryObservation] {
         &self.0
     }
+}
+
+/// Status of UTF-8 validation on a borrowed input.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ValidationState<'a> {
+    /// Original bytes supplied directly by the caller.
+    #[default]
+    Raw,
+    /// Borrow the previously computed recovery information.
+    Validated(&'a ValidatedSource<'a>),
 }

@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_fold_map_id"
+files = { "M.hs" = "module M where\nimport Data.Foldable\nf xs = foldMap id xs\n" }
+expected = [
+    { rule = "use-fold", file = "M.hs", start = 43, end = 53 },
+]
+
+[[cases]]
+name = "flags_foldr_mappend_mempty"
+files = { "M.hs" = "module M where\nf xs = foldr mappend mempty xs\n" }
+expected = [
+    { rule = "use-fold", file = "M.hs", start = 22, end = 42 },
+]
+
+[[cases]]
+name = "accepts_fold"
+files = { "M.hs" = "module M where\nimport Data.Foldable\nf xs = fold xs\n" }
+expected = []

@@ -1,0 +1,12 @@
+match h: heading
+    where h.numeric_value > prev_in_file(h.numeric_value) + 1;
+emit h suppress comments("MD001", "heading-increment") from "markdown/markdownlint/directives";
+
+match h: heading {
+    ancestor d: document {
+        has fm: front-matter
+    }
+} where first_in_file(h.start) = h.start
+    and h.numeric_value > 2
+    and fm.static_name matches "(?im)^\s*title\s*:";
+emit h suppress comments("MD001", "heading-increment") from "markdown/markdownlint/directives";

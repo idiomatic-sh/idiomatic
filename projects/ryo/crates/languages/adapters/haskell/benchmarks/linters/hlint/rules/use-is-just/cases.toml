@@ -1,0 +1,17 @@
+[[cases]]
+name = "neq-nothing"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo x = x /= Nothing\n" }
+expected = [{ rule = "use-is-just", file = "Case.hs", start = 26, end = 38 }]
+
+[[cases]]
+name = "is-just-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Data.Maybe (isJust)\nfoo x = isJust x\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use isJust\" #-}\nmodule Case where\nfoo x = x /= Nothing\n" }
+expected = []

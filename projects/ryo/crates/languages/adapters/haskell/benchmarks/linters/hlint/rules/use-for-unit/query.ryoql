@@ -1,0 +1,5 @@
+match a: apply {
+    function: f: variable where f.qualified_name = "Prelude.flip",
+    argument: g: variable where g.static_name = "traverse_"
+};
+emit a suppress comments("Use for_") from "haskell/hlint/hlint-directives";

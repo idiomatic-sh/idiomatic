@@ -4,6 +4,8 @@ content = '''
 {% if scaffold | default(false) -%}
 # Match the provider's declared library imports.
 imports-allow = [{% for library in captures.library | default([]) %}"{{ library }}::*"{% if not loop.last %}, {% endif %}{% endfor %}]
+{% elif "syntax_tree" in (captures.port | default([])) -%}
+imports-allow = []
 {% else -%}
 imports-allow = [{% for library in captures.library | default(["library"]) %}"{{ library }}::*"{% if not loop.last %}, {% endif %}{% endfor %}]
 {% endif -%}

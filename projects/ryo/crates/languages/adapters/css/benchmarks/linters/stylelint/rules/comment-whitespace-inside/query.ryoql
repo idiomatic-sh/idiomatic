@@ -1,0 +1,12 @@
+match c: token "comment" {
+    parent "stylesheet" | "block",
+    not exists next token "semicolon-token"
+} where c.string_decoded matches "^\**$";
+emit c suppress comments("comment-whitespace-inside") from "css/stylelint/stylelint-directives";
+
+match c: token "comment" {
+    parent "stylesheet" | "block",
+    not exists next token "semicolon-token"
+} where c.string_decoded excludes "^[#!]\s"
+    and c.string_decoded matches "^\*+[^\s*]|^[^\s*]|[^\s*]\*+$|[^\s*]$";
+emit c suppress comments("comment-whitespace-inside") from "css/stylelint/stylelint-directives";

@@ -44,7 +44,7 @@ use crate::connection::types::{
 use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::catalog::schema::WorkspaceMemberRow;
 use ryo_relations::{
     catalog::types::{Expansions, Relation},
@@ -57,7 +57,7 @@ use ryo_relations::{
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::KindBits;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 
 macro_rules! compact_methods {
     ($(fn $name:ident $(<$($gen:ident),+>)? ($($params:tt)*) $(-> $ret:ty)? { $($body:tt)* })*) => {
@@ -117,6 +117,8 @@ impl WalkEngine for StubWalk {
         fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
         fn vocabulary(&self) -> WalkVocabulary {
             WalkVocabulary {
+                grammar: Vec::new(),
+                roots: Vec::new(),
                 node_kinds: 0_usize.into(),
                 kinds: WalkKinds(vec![NameText::from("root")]),
                 fields: FieldNames(vec![NameText::from("")]),
@@ -126,7 +128,7 @@ impl WalkEngine for StubWalk {
     }
 }
 
-type NoteLog = Arc<Mutex<Vec<Vec<Vec<u8>>>>>;
+type NoteLog = Arc<RwLock<Vec<Vec<Vec<u8>>>>>;
 
 struct OkReply {
     refused: Vec<Refused>,
@@ -172,7 +174,7 @@ impl ProjectEngine for MockProject {
             self.candidate_buffer.store(entries.0.as_ptr().addr(), Ordering::Relaxed);
         }
         fn project(&self, request: &ProjectRequest<'_>, _: &mut Symbols, out: &mut ProjectFileRows) -> Result<Resolved, ProjectError> {
-            if let Ok(mut log) = self.seen_notes.lock() {
+            if let Ok(mut log) = self.seen_notes.write() {
                 log.push(request.notes.iter().map(|note| <&[u8]>::from(*note).to_vec()).collect());
             }
             let emit_sample = |sink: &mut ProjectFileRows, partial: bool| {
@@ -333,8 +335,8 @@ compact_methods! {
         assert!(answer.refused.is_empty(), "no manifests refused");
         let want_a = vec![vec![b"alpha-note".to_vec(), Vec::new(), Vec::new()]];
         let want_b = vec![vec![Vec::new(), b"beta-note".to_vec(), Vec::new()]];
-        assert_eq!(seen_a.lock().ok().as_deref(), Some(&want_a), "first notes");
-        assert_eq!(seen_b.lock().ok().as_deref(), Some(&want_b), "second notes");
+        assert_eq!(seen_a.read().ok().as_deref(), Some(&want_a), "first notes");
+        assert_eq!(seen_b.read().ok().as_deref(), Some(&want_b), "second notes");
     }
     fn verify_no_leak_on_second_language_failure() {
         let cases = [

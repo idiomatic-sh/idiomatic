@@ -1,28 +1,28 @@
-import directives from "typescript/oxlint/eslint-directives";
-import parenthesized from "typescript/oxlint/parenthesized";
-let tokens = select file, span, text from "semantic-syntax" where kind = "identifier-token";
-let identifiers = select id, file, span from "semantic-syntax" where kind = "identifier";
-let names = select l.id as id, r.text as name from identifiers as l join tokens as r on l.file = r.file and l.span = r.span;
-let computed = select l.parent as id from "semantic-child" as l join "semantic-syntax" as r on l.child = r.id where r.kind = "punctuator" and r.text = "[";
-let members = select id from "semantic-syntax" where kind = "member-expression";
-let properties = select l.parent as member, l.child as property from "semantic-child" as l join members as r on l.parent = r.id where l.field = "property";
-let static_properties = antijoin(left=properties, right=computed, left-on=["member"], right-on=["id"]);
-let computed_properties = select l.member as member, l.property as property from properties as l join computed as r on l.member = r.id;
-let static_names = select l.member as member, r.name as name from static_properties as l join names as r on l.property = r.id;
-let string_names = select l.member as member, r.value as name from computed_properties as l join "string-literal" as r on l.property = r.occurrence;
-let member_names = union(left=static_names, right=string_names);
-let calls = select id from "semantic-syntax" where kind = "call-expression";
-let callees = select l.parent as call, l.child as member from "semantic-child" as l join calls as r on l.parent = r.id where l.field = "callee";
-let methods = select l.call as call, r.name as method from callees as l join member_names as r on l.member = r.member where r.name = "toString" or r.name = "toFixed" or r.name = "toExponential" or r.name = "toPrecision";
-let numbers = select id, value, file, span from "numeric-literal" where kind = "float";
-let firsts = select call, expression from "call-argument" where position = 0;
-let method_firsts = select l.call as call, l.expression as expression, r.method as method from firsts as l join methods as r on l.call = r.call;
-let checked = select l.call as call, l.method as method, r.id as id, r.value as value, r.file as file, r.span as span from method_firsts as l join numbers as r on l.expression = r.id;
-let outside = select id, call, file, span from checked where (method = "toString" and ((float_text_gte("2", value) and value != "2.0") or (float_text_gte(value, "36") and value != "36.0"))) or ((method = "toFixed" or method = "toExponential") and float_text_gte(value, "20") and value != "20.0") or (method = "toPrecision" and ((float_text_gte("1", value) and value != "1.0") or (float_text_gte(value, "21") and value != "21.0")));
-let number_rows = select id, file, span from outside;
-let wrapped_numbers = parenthesized(candidates=number_rows);
-let bare_outside = antijoin(left=outside, right=wrapped_numbers, left-on=["id"], right-on=["id"]);
-let ranged = project(from=bare_outside, columns=["call"]);
-let found = select r.id as id, r.file as file, r.span as span from ranged as l join "semantic-syntax" as r on l.call = r.id;
-let violations = directives(candidates=found, names="(?:^|,)(?:[^,]*/)?number-arg-out-of-range(?:,|$)");
-emit violations subject file key(id);
+pattern number = literal { has num: token numeric where num.excludes = "n$" };
+match n: "call-expression" { callee: "member-expression" { property: method: identifier where method.text in ["toString", "toFixed", "toExponential", "toPrecision"] }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 }
+where firstArg.start = x.start and (
+    (method.text = "toString" and x.numeric_value > 36)
+    or (method.text = "toString" and x.numeric_value < 2)
+    or (method.text = "toFixed" and x.numeric_value > 20)
+    or (method.text = "toExponential" and x.numeric_value > 20)
+    or (method.text = "toPrecision" and x.numeric_value > 21)
+    or (method.text = "toPrecision" and x.numeric_value < 1)
+);
+emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
+
+match n: "call-expression" { callee: "member-expression" { property: method: literal | "template-literal" }, first arguments: firstArg: _, arguments: x: @number, count(has lp: token punctuator where lp.text = "(") = 1 }
+where firstArg.start = x.start and (
+    (method.string_decoded = "toString" and x.numeric_value > 36)
+    or (method.string_decoded = "toString" and x.numeric_value < 2)
+    or (method.string_decoded = "toFixed" and x.numeric_value > 20)
+    or (method.string_decoded = "toExponential" and x.numeric_value > 20)
+    or (method.string_decoded = "toPrecision" and x.numeric_value > 21)
+    or (method.string_decoded = "toPrecision" and x.numeric_value < 1)
+);
+emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
+
+match n: "call-expression" { callee: "member-expression" { property: p: identifier where p.text = "toString" }, first arguments: firstArg: _, arguments: x: literal { has t: token numeric where t.matches = "^(?:[01]|36)[.][0-9]*[1-9]" } } where firstArg.start = x.start;
+emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";
+
+match n: "call-expression" { callee: "member-expression" { property: p: identifier where p.text = "toPrecision" }, first arguments: firstArg: _, arguments: x: literal { has t: token numeric where t.matches = "^0[.]" } } where firstArg.start = x.start;
+emit n suppress comments("number-arg-out-of-range") from "typescript/oxlint/eslint-directives";

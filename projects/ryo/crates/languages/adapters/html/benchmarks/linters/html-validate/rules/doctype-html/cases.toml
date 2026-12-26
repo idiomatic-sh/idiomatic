@@ -1,0 +1,19 @@
+[[cases]]
+name = "html4_doctype_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\" \"http://www.w3.org/TR/html4/strict.dtd\"><html lang=\"en\"><head><title>T</title></head><body></body></html>"
+
+[[cases.expected]]
+rule = "doctype-html"
+file = "index.html"
+start = 0
+end = 90
+
+[[cases]]
+name = "html5_doctype_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body></body></html>"
+

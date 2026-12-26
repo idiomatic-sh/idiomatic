@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_more_than_five_keywords"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nkeywords = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\"]\n" }
+expected = [
+    { rule = "cargo-package-keywords-limit", file = "Cargo.toml", start = 53, end = 83 },
+]
+
+[[cases]]
+name = "accepts_five_keywords"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nkeywords = [\"a\", \"b\", \"c\", \"d\", \"e\"]\n" }
+expected = []

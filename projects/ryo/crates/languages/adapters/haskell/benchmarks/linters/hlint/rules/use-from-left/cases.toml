@@ -1,0 +1,17 @@
+[[cases]]
+name = "either-id-const"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo d = either id (const d)\n" }
+expected = [{ rule = "use-from-left", file = "Case.hs", start = 26, end = 45 }]
+
+[[cases]]
+name = "from-left-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Data.Either (fromLeft)\nfoo d = fromLeft d\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use fromLeft\" #-}\nmodule Case where\nfoo d = either id (const d)\n" }
+expected = []

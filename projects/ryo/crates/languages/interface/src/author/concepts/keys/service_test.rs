@@ -1,5 +1,6 @@
 //! Unit tests for `KeysService`: deduplication, hash collisions, and capacity retention.
 use super::interface::KeysServicePort;
+use crate::author::concepts::keys::types::KeyAssignment;
 
 use super::types::{InternedKey, KeyDigest, KeyState, KeyWordPush, RetainedKeyIndex, ShapeWord};
 use instrumentation::Off;
@@ -86,7 +87,10 @@ fn colliding_digests_stay_distinct_classes() {
 #[test]
 fn clearing_empties_every_field_and_keeps_capacity() {
     let mut index = RetainedKeyIndex::<Position, ShapeWord> {
-        classes: vec![None, Some(Position::from(1_u32))],
+        classes: vec![
+            KeyAssignment::Unassigned,
+            KeyAssignment::Assigned(Position::from(1_u32)),
+        ],
         ..RetainedKeyIndex::default()
     };
     assert_eq!(
@@ -98,13 +102,13 @@ fn clearing_empties_every_field_and_keeps_capacity() {
     index.state = KeyState::Complete;
     let kept_capacity = index.words.capacity();
     assert_eq!(
-        index.classes.get(1).copied().flatten(),
-        Some(Position::from(1_u32)),
+        index.classes.get(1).copied(),
+        Some(KeyAssignment::Assigned(Position::from(1_u32))),
         "class is readable before clear"
     );
     super::factory::new(Off).clear_keys(&mut index);
     assert_eq!(
-        index.classes.get(1).copied().flatten(),
+        index.classes.get(1).copied(),
         None,
         "class is absent after clear"
     );
@@ -217,7 +221,9 @@ fn recycle_shape_keys_parks_cleared_buffers_for_take_shape_keys() {
     let mut index = keys.take_shape_keys();
     assert_eq!(index.classes.capacity(), 0_usize);
 
-    index.classes.push(Some(Position::from(0_u32)));
+    index
+        .classes
+        .push(KeyAssignment::Assigned(Position::from(0_u32)));
     assert_eq!(
         keys.push_key_word(&mut index, ShapeWord::Literal(Symbol::from(7_u32))),
         KeyWordPush::Pushed
@@ -261,7 +267,7 @@ fn recycle_shape_keys_retains_multiple_worker_spares_up_to_cap() {
     let mut active: Vec<_> = peers.iter().map(KeysServicePort::take_shape_keys).collect();
     let mut parked_ptrs = Vec::new();
     for (slot, index) in active.iter_mut().enumerate() {
-        index.classes.push(Some(Position::from(
+        index.classes.push(KeyAssignment::Assigned(Position::from(
             u32::try_from(slot).unwrap_or(u32::MAX),
         )));
         parked_ptrs.push(index.classes.as_ptr());

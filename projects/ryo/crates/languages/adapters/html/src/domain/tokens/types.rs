@@ -1,7 +1,6 @@
-//! The types of the `tokens` concept: plain data, public fields and derives, with no constructor and no inherent impl. A token is named
-//! as the standard names it, in kebab case.
+//! Closed set of WHATWG HTML5 lexical token kinds.
 
-/// What a token of a html syntax tree is. One closed list, each name once.
+/// Every lexical token emitted by the HTML5 tokenizer.
 #[derive(
     Clone,
     Copy,
@@ -17,16 +16,18 @@
 #[strum(serialize_all = "kebab-case")]
 #[repr(u16)]
 pub(crate) enum Token {
-    /// A document type token.
+    /// Document type declaration token (`<!DOCTYPE ...>`).
     #[strum(serialize = "doctype-token")]
     Doctype,
-    /// An opening tag token.
+    /// Opening or self-closing tag token (`<tag ...>`).
     StartTag,
-    /// A closing tag token.
+    /// Closing tag token (`</tag>`).
     EndTag,
-    /// A comment token.
+    /// Comment token (`<!-- ... -->`).
     #[strum(serialize = "comment-token")]
     Comment,
-    /// Consecutive character tokens sharing a contiguous source range.
+    /// Contiguous character data run.
     Characters,
+    /// Unrecognized or malformed lexical byte slice.
+    ErrorLex,
 }

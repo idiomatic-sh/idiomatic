@@ -1,0 +1,6 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match r: "file-redirect" {
+    ancestor @posix_sh
+} where r.static_name in ["&>", "&>>"];
+emit r suppress comments("SC3020") from "bash/shellcheck/shellcheck-directives";

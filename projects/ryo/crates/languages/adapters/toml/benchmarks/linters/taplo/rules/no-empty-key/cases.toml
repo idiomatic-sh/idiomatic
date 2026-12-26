@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_empty_quoted_key"
+files = { "config.toml" = "\"\" = 1\n" }
+expected = [
+    { rule = "no-empty-key", file = "config.toml", start = 0, end = 2 },
+]
+
+[[cases]]
+name = "flags_empty_table_key"
+files = { "config.toml" = "['']\na = 1\n" }
+expected = [
+    { rule = "no-empty-key", file = "config.toml", start = 1, end = 3 },
+]
+
+[[cases]]
+name = "accepts_non_empty_keys"
+files = { "config.toml" = "[package]\nname = \"demo\"\n" }
+expected = []

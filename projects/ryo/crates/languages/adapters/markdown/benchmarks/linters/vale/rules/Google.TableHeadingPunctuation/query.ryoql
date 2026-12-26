@@ -1,0 +1,11 @@
+pattern tail_punct = t: text { not exists before _ }
+    where t.static_name matches "(?:[.:…]|\.\.\.)\s*$";
+pattern tail_wrap = strong { not exists before _, has @tail_punct }
+    | emphasis { not exists before _, has @tail_punct }
+    | link { not exists before _, has @tail_punct };
+
+match c: table-cell { ancestor table-head, has @tail_punct };
+emit c suppress comments("Google.TableHeadingPunctuation") from "markdown/vale/directives";
+
+match c: table-cell { ancestor table-head, has @tail_wrap };
+emit c suppress comments("Google.TableHeadingPunctuation") from "markdown/vale/directives";

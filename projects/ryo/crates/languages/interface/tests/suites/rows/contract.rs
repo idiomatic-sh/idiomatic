@@ -16,7 +16,7 @@ use crate::walk_fixture::FixtureWalk;
 use instrumentation::Off;
 use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort as _;
-use ryo_operators::run::types::TextCarriage;
+use ryo_language::TextCarriage;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;

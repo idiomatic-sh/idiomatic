@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_duplicate_block_enum_entry"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Status:\n      type: string\n      description: S\n      enum:\n        - open\n        - closed\n        - open\n" }
+expected = [
+    { rule = "duplicated-entry-in-enum", file = "api.yaml", start = 203, end = 209 },
+]
+
+[[cases]]
+name = "flags_duplicate_flow_enum_entry"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Status:\n      type: string\n      description: S\n      enum: [open, closed, open]\n" }
+expected = [
+    { rule = "duplicated-entry-in-enum", file = "api.yaml", start = 178, end = 182 },
+]
+
+[[cases]]
+name = "accepts_unique_enum_entries"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Status:\n      type: string\n      description: S\n      enum:\n        - open\n        - closed\n" }
+expected = []

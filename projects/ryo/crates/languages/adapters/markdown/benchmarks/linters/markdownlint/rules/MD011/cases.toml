@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_reversed_link_syntax"
+files = { "doc.md" = "See (Example)[https://example.com].\n" }
+expected = [
+    { rule = "MD011", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_normal_link_and_code_span"
+files = { "doc.md" = "See [Example](https://example.com) and `(Example)[https://example.com]`.\n" }
+expected = []

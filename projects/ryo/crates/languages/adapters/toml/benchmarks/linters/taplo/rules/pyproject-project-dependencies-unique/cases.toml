@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_duplicate_dependency"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"1.0.0\"\ndependencies = [\"httpx>=0.27\", \"httpx>=0.27\"]\n" }
+expected = [
+    { rule = "pyproject-project-dependencies-unique", file = "pyproject.toml", start = 73, end = 86 },
+]
+
+[[cases]]
+name = "accepts_unique_dependencies"
+files = { "pyproject.toml" = "[project]\nname = \"demo\"\nversion = \"1.0.0\"\ndependencies = [\"httpx>=0.27\", \"pydantic>=2\"]\n" }
+expected = []

@@ -1,0 +1,9 @@
+[[cases]]
+name = "fixture-folders-read-whatever-they-are"
+files = { "src/adapter_test.rs" = "fn pinned(folders: &[std::path::PathBuf]) -> usize {\n    let mut seen = 0;\n    for folder in folders {\n        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {\n            seen += usize::from(entry.path().is_file());\n        }\n    }\n    seen\n}\nfn manifests_below(directory: &std::path::Path, found: &mut Vec<String>) {\n    let Ok(entries) = std::fs::read_dir(directory) else {\n        return;\n    };\n    for entry in entries.filter_map(Result::ok) {\n        found.push(entry.path().display().to_string());\n    }\n}\nfn listed(directory: &std::path::Path) -> usize {\n    if let Ok(entries) = std::fs::read_dir(directory) {\n        return entries.count();\n    }\n    0\n}\n" }
+expected = [{ file = "src/adapter_test.rs", start = 124, end = 150 }, { file = "src/adapter_test.rs", start = 366, end = 394 }, { file = "src/adapter_test.rs", start = 614, end = 642 }]
+
+[[cases]]
+name = "fixture-folders-required"
+files = { "src/adapter_test.rs" = "fn pinned(folder: &std::path::Path) -> Result<usize, std::io::Error> {\n    let mut seen = 0;\n    for entry in std::fs::read_dir(folder)? {\n        seen += usize::from(entry?.path().is_file());\n    }\n    let listed = std::fs::read_dir(folder).expect(\"the fixtures\").count();\n    Ok(seen + listed)\n}\n" }
+expected = []

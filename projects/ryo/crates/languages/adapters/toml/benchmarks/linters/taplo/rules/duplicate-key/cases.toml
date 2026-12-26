@@ -1,0 +1,32 @@
+[[cases]]
+name = "flags_duplicate_root_key"
+files = { "config.toml" = "a = 1\na = 2\n" }
+expected = [
+    { rule = "duplicate-key", file = "config.toml", start = 6, end = 7 },
+]
+
+[[cases]]
+name = "flags_duplicate_quoted_and_bare_key"
+files = { "config.toml" = "[section]\nname = \"x\"\n\"name\" = \"y\"\n" }
+expected = [
+    { rule = "duplicate-key", file = "config.toml", start = 21, end = 27 },
+]
+
+[[cases]]
+name = "flags_duplicate_inline_table_key"
+files = { "config.toml" = "point = { x = 1, x = 2 }\n" }
+expected = [
+    { rule = "duplicate-key", file = "config.toml", start = 17, end = 18 },
+]
+
+[[cases]]
+name = "flags_duplicate_dotted_key_same_table"
+files = { "config.toml" = "a.b = 1\n\"a\".'b' = 2\n" }
+expected = [
+    { rule = "duplicate-key", file = "config.toml", start = 8, end = 15 },
+]
+
+[[cases]]
+name = "accepts_distinct_keys_and_separate_array_tables"
+files = { "config.toml" = "[[bin]]\nname = \"a\"\n[[bin]]\nname = \"b\"\n" }
+expected = []

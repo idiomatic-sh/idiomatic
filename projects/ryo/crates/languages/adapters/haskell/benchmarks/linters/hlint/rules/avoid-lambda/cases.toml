@@ -1,0 +1,23 @@
+[[cases]]
+name = "lambda-apply"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo = map (\\x -> show x)\n" }
+expected = [{ rule = "avoid-lambda", file = "Case.hs", start = 29, end = 41 }]
+
+[[cases]]
+name = "lambda-dollar-compose"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo = map (\\x -> reverse $ show x)\n" }
+expected = [{ rule = "avoid-lambda", file = "Case.hs", start = 29, end = 51 }]
+
+[[cases]]
+name = "pointfree-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo = map show\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Avoid lambda\" #-}\nmodule Case where\nfoo = map (\\x -> show x)\n" }
+expected = []

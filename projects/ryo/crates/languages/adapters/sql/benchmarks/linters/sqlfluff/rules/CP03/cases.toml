@@ -1,0 +1,34 @@
+[[cases]]
+name = "upper-then-lower"
+files = { "a.sql" = "SELECT COUNT(a), sum(b) FROM t;\n" }
+expected = [{ file = "a.sql", start = 17, end = 20 }]
+
+[[cases]]
+name = "lower-then-upper"
+files = { "a.sql" = "SELECT count(a), SUM(b) FROM t;\n" }
+expected = [{ file = "a.sql", start = 17, end = 20 }]
+
+[[cases]]
+name = "cast-then-lower-func"
+files = { "a.sql" = "SELECT CAST(a AS INT), sum(b) FROM t;\n" }
+expected = [{ file = "a.sql", start = 23, end = 26 }]
+
+[[cases]]
+name = "all-upper-ok"
+files = { "a.sql" = "SELECT COUNT(a), SUM(b) FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "all-lower-ok"
+files = { "a.sql" = "SELECT count(a), sum(b) FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "qualified-udf-ignored"
+files = { "a.sql" = "SELECT my_schema.my_fn(a), SUM(b) FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT COUNT(a), sum(b) FROM t; -- noqa: CP03\n" }
+expected = []

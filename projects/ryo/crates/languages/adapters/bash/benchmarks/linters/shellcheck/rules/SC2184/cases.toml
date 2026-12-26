@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_unquoted_subscript_in_unset"
+files = { "a.sh" = "#!/bin/bash\nfoo=(a b)\nunset foo[0]\necho \"${foo[@]}\"\n" }
+expected = [
+    { rule = "SC2184", file = "a.sh", start = 31, end = 34 },
+]
+
+[[cases]]
+name = "accepts_quoted_subscript_in_unset"
+files = { "a.sh" = "#!/bin/bash\nfoo=(a b)\nunset 'foo[0]'\necho \"${foo[@]}\"\n" }
+expected = []

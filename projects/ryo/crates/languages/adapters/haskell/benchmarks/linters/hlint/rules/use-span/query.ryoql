@@ -1,0 +1,18 @@
+match t: tuple {
+    count(element: _) = 2,
+    first element: apply {
+        function: apply {
+            function: tw: variable where tw.qualified_name = "Prelude.takeWhile",
+            argument: p1: _
+        },
+        argument: xs1: _
+    },
+    last element: apply {
+        function: apply {
+            function: dw: variable where dw.qualified_name = "Prelude.dropWhile",
+            argument: p2: _
+        },
+        argument: xs2: _
+    }
+} where p1.expression_key = p2.expression_key and xs1.expression_key = xs2.expression_key;
+emit t suppress comments("Use span") from "haskell/hlint/hlint-directives";

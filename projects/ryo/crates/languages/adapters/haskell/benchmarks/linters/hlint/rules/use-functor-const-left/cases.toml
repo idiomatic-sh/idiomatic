@@ -1,0 +1,23 @@
+[[cases]]
+name = "pure-left"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x y = pure x <* y\n" }
+expected = [{ rule = "use-functor-const-left", file = "Case.hs", start = 26, end = 37 }]
+
+[[cases]]
+name = "return-left"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x y = return x <* y\n" }
+expected = [{ rule = "use-functor-const-left", file = "Case.hs", start = 26, end = 39 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x y = x <$ y\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use <$\" #-}\nmodule Case where\nh x y = pure x <* y\n" }
+expected = []

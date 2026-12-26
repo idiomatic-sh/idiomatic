@@ -1,0 +1,9 @@
+[[cases]]
+name = "comments-without-marker"
+files = { "src/lib.rs" = "// Returns one; see the todo list in the docs.\npub fn value() -> u8 {\n    let text = \"TODO\";\n    text.len() as u8\n}\n" }
+expected = []
+
+[[cases]]
+name = "comment-marker"
+files = { "src/code.rs" = "pub fn value() -> u8 {\n    // FIXME: read it from the config\n    1\n}\n" }
+expected = [{ file = "src/code.rs", start = 27, end = 60 }]

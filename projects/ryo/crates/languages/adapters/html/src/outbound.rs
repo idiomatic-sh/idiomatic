@@ -1,3 +1,3 @@
-//! The outbound surface of the html language: the ports its adapters implement.
+//! Outbound adapters owned by `ryo_html`.
 
-pub(crate) mod syntax;
+pub(crate) mod syntax_tree;

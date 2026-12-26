@@ -1,0 +1,14 @@
+[[cases]]
+name = "assertions-real-conditions"
+files = { "src/lib.rs" = "pub fn check(a: bool) {\n    assert!(a);\n    assert!(true && a, \"true\");\n    debug_assert!(!a || true);\n    let _ = vec![true];\n}\n" }
+expected = []
+
+[[cases]]
+name = "assertion-true"
+files = { "src/code.rs" = "pub fn check() {\n    assert!(true);\n}\n" }
+expected = [{ file = "src/code.rs", start = 21, end = 34 }]
+
+[[cases]]
+name = "false-message"
+files = { "src/code.rs" = "pub fn check() {\n    debug_assert!(false, \"never\");\n}\n" }
+expected = [{ file = "src/code.rs", start = 21, end = 50 }]

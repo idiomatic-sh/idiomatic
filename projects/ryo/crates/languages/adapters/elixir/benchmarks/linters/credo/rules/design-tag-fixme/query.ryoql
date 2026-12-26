@@ -1,0 +1,2 @@
+match c: token comment where c.text matches "(?i)#\s*FIXME\b";
+emit c suppress comments("Credo.Check.Design.TagFIXME") from "elixir/credo/credo-directives";

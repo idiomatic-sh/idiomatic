@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_schema_and_property_missing_examples"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\ncomponents:\n  schemas:\n    NoEx:\n      type: string\n    Obj:\n      type: object\n      properties:\n        a:\n          type: string\n          example: hi\n        b:\n          type: string\npaths: {}\n" }
+expected = [
+    { rule = "oas3-missing-example", file = "api.yaml", start = 76, end = 80 },
+    { rule = "oas3-missing-example", file = "api.yaml", start = 211, end = 212 },
+]
+
+[[cases]]
+name = "accepts_schemas_with_examples_or_refs"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\ncomponents:\n  schemas:\n    HasEx:\n      type: string\n      example: hello\n    IsRef:\n      $ref: '#/components/schemas/HasEx'\npaths: {}\n" }
+expected = []

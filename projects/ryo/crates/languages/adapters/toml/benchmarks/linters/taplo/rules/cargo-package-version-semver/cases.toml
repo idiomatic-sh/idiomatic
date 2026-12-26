@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_non_semver_version"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"1.0\"\n" }
+expected = [
+    { rule = "cargo-package-version-semver", file = "Cargo.toml", start = 34, end = 39 },
+]
+
+[[cases]]
+name = "accepts_semver_with_prerelease"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"1.2.3-alpha.1+build.4\"\n" }
+expected = []

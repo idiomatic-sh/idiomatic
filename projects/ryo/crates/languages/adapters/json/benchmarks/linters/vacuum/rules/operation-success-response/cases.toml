@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_operation_with_only_4xx_response"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets\":{\"get\":{\"responses\":{\"404\":{\"description\":\"not found\"}}}}}}" }
+expected = [
+    { rule = "operation-success-response", file = "api.json", start = 99, end = 110 },
+]
+
+[[cases]]
+name = "accepts_operation_with_200_response"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets\":{\"get\":{\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = []

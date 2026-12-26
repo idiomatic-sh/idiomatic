@@ -1,0 +1,19 @@
+[[cases]]
+name = "table_with_direct_tr_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><table><tr><td>A</td></tr><tr><td>B</td></tr></table></body></html>"
+
+[[cases.expected]]
+rule = "prefer-tbody"
+file = "index.html"
+start = 73
+end = 92
+
+[[cases]]
+name = "table_with_explicit_tbody_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><table><tbody><tr><td>A</td></tr></tbody></table></body></html>"
+

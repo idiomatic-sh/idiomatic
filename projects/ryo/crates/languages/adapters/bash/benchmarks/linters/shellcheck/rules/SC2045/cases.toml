@@ -1,0 +1,17 @@
+[[cases]]
+name = "for-over-ls"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor f in $(ls *.sh); do echo \"$f\"; done\n" }
+expected = [{ rule = "SC2045", file = "case.sh", start = 21, end = 31 }]
+
+[[cases]]
+name = "for-glob-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor f in ./*.sh; do echo \"$f\"; done\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2045\nfor f in $(ls *.sh); do echo \"$f\"; done\n" }
+expected = []

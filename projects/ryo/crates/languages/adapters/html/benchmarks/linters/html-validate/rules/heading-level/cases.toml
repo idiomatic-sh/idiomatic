@@ -1,0 +1,36 @@
+[[cases]]
+name = "skipped_nested_heading_and_multiple_h1_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div><h1>One</h1></div><section><h3>Three</h3></section><h1>Again</h1></body></html>"
+
+[[cases.expected]]
+rule = "heading-level"
+file = "index.html"
+start = 98
+end = 112
+
+[[cases.expected]]
+rule = "heading-level"
+file = "index.html"
+start = 122
+end = 136
+
+[[cases]]
+name = "initial_h2_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><h2>Start</h2><h3>Next</h3></body></html>"
+
+[[cases.expected]]
+rule = "heading-level"
+file = "index.html"
+start = 66
+end = 80
+
+[[cases]]
+name = "sequential_headings_and_dialog_root_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><h1>One</h1><dialog><h1>Modal</h1></dialog><h2>Two</h2><h3>Three</h3><h2>Back</h2></body></html>"

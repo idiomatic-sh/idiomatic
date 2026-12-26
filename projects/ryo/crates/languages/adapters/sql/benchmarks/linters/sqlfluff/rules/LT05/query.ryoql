@@ -1,0 +1,2 @@
+match l: line where len(l.text) > 80;
+emit l suppress comments("LT05") from "sql/sqlfluff/sqlfluff-directives";

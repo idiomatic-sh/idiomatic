@@ -1,0 +1,11 @@
+match f: "for-statement" {
+    has rc: "range-clause",
+    body: "block" {
+        contains "func-literal" {
+            contains id: "identifier" {
+                declaration decl: "range-clause"
+            }
+        }
+    }
+} where decl.start = rc.start;
+emit id suppress comments("range-val-in-closure") from "go/revive/revive-directives";

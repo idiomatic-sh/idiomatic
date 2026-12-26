@@ -1,0 +1,14 @@
+[[cases]]
+name = "webkit-device-pixel-ratio"
+files = { "a.css" = "@media (-webkit-min-device-pixel-ratio: 1) { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 8, end = 38 }]
+
+[[cases]]
+name = "standard-media-feature-ok"
+files = { "a.css" = "@media (min-resolution: 2dppx) { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line media-feature-name-no-vendor-prefix */\n@media (-webkit-min-device-pixel-ratio: 1) { a { color: red; } }\n" }
+expected = []

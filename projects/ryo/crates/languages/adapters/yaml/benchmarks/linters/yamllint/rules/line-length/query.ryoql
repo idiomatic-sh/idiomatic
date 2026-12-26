@@ -1,0 +1,3 @@
+match l: line where len(l.text) > 80
+  and l.excludes = "^ *(?:#+(?:.[^ ]*)?|-.[^ ]*|[^ #-][^ ]*)$";
+emit l suppress comments("line-length") from "yaml/yamllint/yamllint-directives";

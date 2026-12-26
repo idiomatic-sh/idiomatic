@@ -1,0 +1,33 @@
+match d: "data-type" {
+    not exists context: _,
+    not exists forall: _,
+    constructors: "data-constructors" {
+        count(constructor: _) = 1,
+        constructor: "data-constructor" {
+            not exists context: _,
+            not exists forall: _,
+            constructor: prefix {
+                count(field: _) = 1
+            }
+        }
+    }
+};
+emit d suppress comments("Use newtype instead of data") from "haskell/hlint/hlint-directives";
+
+match d: "data-type" {
+    not exists context: _,
+    not exists forall: _,
+    constructors: "data-constructors" {
+        count(constructor: _) = 1,
+        constructor: "data-constructor" {
+            not exists context: _,
+            not exists forall: _,
+            constructor: record {
+                fields: fields {
+                    count(field: _) = 1
+                }
+            }
+        }
+    }
+};
+emit d suppress comments("Use newtype instead of data") from "haskell/hlint/hlint-directives";

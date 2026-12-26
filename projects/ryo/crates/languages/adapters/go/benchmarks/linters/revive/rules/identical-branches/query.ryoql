@@ -1,0 +1,5 @@
+match stmt: "if-statement" {
+    consequence: c: "block",
+    alternative: a: "block"
+} where c.expression_key = a.expression_key;
+emit stmt suppress comments("identical-branches") from "go/revive/revive-directives";

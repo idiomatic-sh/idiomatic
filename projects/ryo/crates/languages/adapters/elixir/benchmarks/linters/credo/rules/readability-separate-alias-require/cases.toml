@@ -1,0 +1,42 @@
+[[cases]]
+name = "separated-alias-and-require-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  require Logger
+  alias Foo.A
+  def run, do: :ok
+  alias Foo.B
+  require Integer
+end
+""" }
+expected = [
+  { rule = "readability-separate-alias-require", file = "lib/demo.ex", line = 5 },
+  { rule = "readability-separate-alias-require", file = "lib/demo.ex", line = 6 },
+]
+
+[[cases]]
+name = "consecutive-alias-and-require-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  require Integer
+  require Logger
+
+  alias Foo.A
+  alias Foo.B
+
+  def run, do: :ok
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  alias Foo.A
+  def run, do: :ok
+  # credo:disable-for-next-line Credo.Check.Readability.SeparateAliasRequire
+  alias Foo.B
+end
+""" }
+expected = []

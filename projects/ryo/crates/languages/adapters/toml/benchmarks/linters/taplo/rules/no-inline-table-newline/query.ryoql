@@ -1,0 +1,4 @@
+match t: inline-table {
+    has nl: token newline
+};
+emit nl;

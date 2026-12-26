@@ -24,6 +24,11 @@ files = { "case.ts" = "try { f(); } catch ({ m }) { throw m; }\n" }
 expected = []
 
 [[cases]]
+name = "typed-param"
+files = { "case.ts" = "try { f(); } catch (error: any) { throw error; }\n" }
+expected = [{ file = "case.ts", start = 20, end = 25 }]
+
+[[cases]]
 name = "directive"
 files = { "case.ts" = "try { f(); } catch (\n  // eslint-disable-next-line no-useless-catch\n  e\n) { throw e; }\n" }
 expected = []

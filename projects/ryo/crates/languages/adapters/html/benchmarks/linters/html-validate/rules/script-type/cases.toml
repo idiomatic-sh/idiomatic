@@ -1,0 +1,25 @@
+[[cases]]
+name = "text_javascript_and_empty_type_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title><script type=\"text/javascript\"></script><script type=\"\"></script></head><body></body></html>"
+
+[[cases.expected]]
+rule = "script-type"
+file = "index.html"
+start = 61
+end = 83
+
+[[cases.expected]]
+rule = "script-type"
+file = "index.html"
+start = 101
+end = 108
+
+[[cases]]
+name = "module_and_omitted_type_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title><script type=\"module\"></script><script></script></head><body></body></html>"
+

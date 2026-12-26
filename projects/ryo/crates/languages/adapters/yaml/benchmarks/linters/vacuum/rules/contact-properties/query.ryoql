@@ -1,0 +1,38 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match cp: @pair {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has @mapping {
+            not exists has p: @pair {
+                value: v: "flow-node" | "block-node" where v.string_decoded != ""
+            } where p.static_name = "name"
+        }
+    }
+} where cp.qualified_name matches "^/info/contact$";
+emit k;
+
+match cp: @pair {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has @mapping {
+            not exists has p: @pair {
+                value: v: "flow-node" | "block-node" where v.string_decoded != ""
+            } where p.static_name = "url"
+        }
+    }
+} where cp.qualified_name matches "^/info/contact$";
+emit k;
+
+match cp: @pair {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has @mapping {
+            not exists has p: @pair {
+                value: v: "flow-node" | "block-node" where v.string_decoded != ""
+            } where p.static_name = "email"
+        }
+    }
+} where cp.qualified_name matches "^/info/contact$";
+emit k;

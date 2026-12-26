@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_post_without_success_response"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    post:\n      responses:\n        \"400\":\n          description: bad\n" }
+expected = [
+    { rule = "post-response-success", file = "api.yaml", start = 81, end = 90 },
+]
+
+[[cases]]
+name = "accepts_post_with_201_response"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    post:\n      responses:\n        \"201\":\n          description: created\n" }
+expected = []
+
+[[cases]]
+name = "accepts_swagger2_post_out_of_scope"
+files = { "api.yaml" = "swagger: \"2.0\"\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    post:\n      responses:\n        \"400\":\n          description: bad\n" }
+expected = []

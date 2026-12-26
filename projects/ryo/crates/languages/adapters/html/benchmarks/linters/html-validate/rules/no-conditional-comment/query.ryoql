@@ -1,0 +1,2 @@
+match t: token "comment-token" where t.capture = "(<!--\[if[^>]*>|<!\[endif\]-->)";
+emit t suppress comments("no-conditional-comment") from "html/html-validate/html-validate-directives";

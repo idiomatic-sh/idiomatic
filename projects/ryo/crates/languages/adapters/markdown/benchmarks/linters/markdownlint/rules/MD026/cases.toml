@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_trailing_period_and_colon"
+files = { "doc.md" = "# Heading.\n\n## Section:\n" }
+expected = [
+    { rule = "MD026", file = "doc.md", line = 1 },
+    { rule = "MD026", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "accepts_question_mark_and_entity"
+files = { "doc.md" = "# What is Markdown?\n\n## A &amp;\n" }
+expected = []

@@ -1,0 +1,19 @@
+const DEF_OPS = ["def", "defp", "defmacro"];
+const NEST_OPS = ["if", "unless", "case", "cond", "for", "with"];
+
+pattern nest0 = call { target: t0: identifier where t0.static_name in @NEST_OPS } | "anonymous-function";
+pattern nest1 = call { target: t1: identifier where t1.static_name in @NEST_OPS } | "anonymous-function";
+pattern nest2 = call { target: t2: identifier where t2.static_name in @NEST_OPS } | "anonymous-function";
+pattern nest3 = call { target: t3: identifier where t3.static_name in @NEST_OPS } | "anonymous-function";
+
+match n: @nest0 {
+    ancestor @nest1 {
+        ancestor @nest2 {
+            ancestor call {
+                target: dt: identifier where dt.static_name in @DEF_OPS
+            }
+        }
+    },
+    not exists contains @nest3
+} where ancestor_count(n, "call", "anonymous-function") >= 3;
+emit n suppress comments("Credo.Check.Refactor.Nesting") from "elixir/credo/credo-directives";

@@ -1,0 +1,3 @@
+match id: "column-ref" | "table-ref" | "table-alias" | "column-alias" | cte
+    where id.static_name matches "[^A-Za-z0-9_]";
+emit id suppress comments("RF05") from "sql/sqlfluff/sqlfluff-directives";

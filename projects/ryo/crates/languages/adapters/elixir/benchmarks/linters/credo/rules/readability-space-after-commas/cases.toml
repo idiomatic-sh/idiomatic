@@ -1,0 +1,45 @@
+[[cases]]
+name = "missing-space-after-comma-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    a = [1,2, 3]
+    b = foo(1,2)
+    {a, b}
+  end
+  defp foo(x, y), do: {x, y}
+end
+""" }
+expected = [
+  { rule = "readability-space-after-commas", file = "lib/demo.ex", line = 3 },
+  { rule = "readability-space-after-commas", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "spaced-commas-strings-sigils-char-literal-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    a = [1, 2,
+      3]
+    b = "a,b"
+    c = ~s(a,b)
+    d = ?,
+    # comment,here
+    {a, b, c, d}
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-previous-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    [1,2]
+    # credo:disable-for-previous-line Credo.Check.Readability.SpaceAfterCommas
+  end
+end
+""" }
+expected = []

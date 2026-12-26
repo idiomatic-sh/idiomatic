@@ -1,3 +1,3 @@
-//! The inbound surface: the use cases this language implements for `ryo_language`.
+//! Inbound use cases exposed by `ryo_toml`.
 
 pub(crate) mod use_cases;

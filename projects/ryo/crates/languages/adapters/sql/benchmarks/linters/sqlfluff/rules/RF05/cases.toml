@@ -1,0 +1,19 @@
+[[cases]]
+name = "hyphen-in-quoted-col"
+files = { "a.sql" = "SELECT \"my-col\" FROM t;\n" }
+expected = [{ file = "a.sql", start = 7, end = 15 }]
+
+[[cases]]
+name = "space-in-quoted-alias"
+files = { "a.sql" = "SELECT a AS \"my col\" FROM t;\n" }
+expected = [{ file = "a.sql", start = 9, end = 20 }]
+
+[[cases]]
+name = "alphanumeric-underscore-ok"
+files = { "a.sql" = "SELECT my_col_1 FROM my_table;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT \"my-col\" FROM t; -- noqa: RF05\n" }
+expected = []

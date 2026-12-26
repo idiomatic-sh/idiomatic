@@ -1,0 +1,19 @@
+match s: string {
+    has "string-content",
+    has e: "simple-expansion" {
+        has sv: "special-variable-name" where sv.static_name = "@"
+    },
+    not exists ancestor "variable-assignment"
+};
+emit s suppress comments("SC2145") from "bash/shellcheck/shellcheck-directives";
+
+match s: string {
+    has "string-content",
+    has e: expansion {
+        has sub: subscript {
+            index: idx: word where idx.static_name = "@"
+        }
+    },
+    not exists ancestor "variable-assignment"
+};
+emit s suppress comments("SC2145") from "bash/shellcheck/shellcheck-directives";

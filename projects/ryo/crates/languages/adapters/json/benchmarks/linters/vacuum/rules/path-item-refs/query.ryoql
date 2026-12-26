@@ -1,0 +1,7 @@
+match op: member {
+    name: k: string,
+    value: object {
+        has r: member where r.static_name = "$ref"
+    }
+} where op.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)$";
+emit k;

@@ -1,0 +1,31 @@
+format = 1
+corpus = "query"
+corpus_revision = "0000000000000000000000000000000000000000"
+engine_revision = "0000000000000000000000000000000000000000"
+workload = "Canonical batch structural query workflow replay."
+
+[[files]]
+path = "sample.txt"
+roles = ["input"]
+sha256 = "9e2ec912af5dff2a72300863864fc4da04e81999339d9fac5c7590ba8a3f4e11"
+
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+
+[components]
+query = "src/inbound/use_cases/query/use_case.rs"
+
+[operations]
+query = 1
+
+[expected_outputs]
+query = ["findings"]
+
+[[points]]
+operation = "query"
+point = "query.run"
+calls = 1
+rows_in = 1
+rows_out = 1

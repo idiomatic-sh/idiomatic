@@ -1,0 +1,15 @@
+match a: apply {
+    function: f: variable where f.qualified_name = "Prelude.head",
+    argument: parens {
+        expression: apply {
+            function: g: variable where g.static_name = "sort"
+        }
+    }
+};
+emit a suppress comments("Use minimum") from "haskell/hlint/hlint-directives";
+
+match a: apply {
+    function: f: variable where f.static_name = "minimumBy",
+    argument: g: variable where g.qualified_name = "Prelude.compare"
+};
+emit a suppress comments("Use minimum") from "haskell/hlint/hlint-directives";

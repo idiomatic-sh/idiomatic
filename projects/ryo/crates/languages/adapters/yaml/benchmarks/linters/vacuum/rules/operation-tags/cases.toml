@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_operation_without_tags"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "operation-tags", file = "api.yaml", start = 86, end = 89 },
+]
+
+[[cases]]
+name = "accepts_operation_with_tags"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\ntags:\n  - name: pets\npaths:\n  /pets:\n    get:\n      tags:\n        - pets\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

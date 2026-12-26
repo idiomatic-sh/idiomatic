@@ -1,0 +1,19 @@
+[[cases]]
+name = "redundant-stdlib-alias"
+files = { "a.go" = "package p\n\nimport fmt \"fmt\"\n\nvar _ = fmt.Println\n" }
+expected = [{ file = "a.go", start = 18, end = 27 }]
+
+[[cases]]
+name = "redundant-subpath-alias"
+files = { "a.go" = "package p\n\nimport url \"net/url\"\n\nvar _ = url.Parse\n" }
+expected = [{ file = "a.go", start = 18, end = 31 }]
+
+[[cases]]
+name = "distinct-alias-and-blank-ok"
+files = { "a.go" = "package p\n\nimport (\n\tu \"net/url\"\n\t_ \"fmt\"\n)\n\nvar _ = u.Parse\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\n//revive:disable-next-line:redundant-import-alias\nimport fmt \"fmt\"\n\nvar _ = fmt.Println\n" }
+expected = []

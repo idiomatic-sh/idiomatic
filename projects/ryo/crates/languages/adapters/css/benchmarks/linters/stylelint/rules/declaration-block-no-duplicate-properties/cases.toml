@@ -1,0 +1,24 @@
+[[cases]]
+name = "duplicate-identical-property"
+files = { "a.css" = "a {\n  color: red;\n  color: red;\n}\n" }
+expected = [{ file = "a.css", start = 20, end = 30 }]
+
+[[cases]]
+name = "non-consecutive-duplicate-property"
+files = { "a.css" = "a {\n  color: red;\n  background: white;\n  color: blue;\n}\n" }
+expected = [{ file = "a.css", start = 41, end = 52 }]
+
+[[cases]]
+name = "consecutive-fallback-different-syntax-ok"
+files = { "a.css" = "a {\n  width: 100px;\n  width: 100dvw;\n}\n" }
+expected = []
+
+[[cases]]
+name = "distinct-properties-ok"
+files = { "a.css" = "a {\n  color: red;\n  background: blue;\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-disable-block"
+files = { "a.css" = "/* stylelint-disable declaration-block-no-duplicate-properties */\na {\n  color: red;\n  color: red;\n}\n/* stylelint-enable declaration-block-no-duplicate-properties */\n" }
+expected = []

@@ -1,0 +1,4 @@
+match a: apply {
+    function: f: variable where f.qualified_name = "Prelude.id"
+};
+emit a suppress comments("Redundant id") from "haskell/hlint/hlint-directives";

@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_formdata_without_valid_consumes"
+files = { "swagger.yaml" = "swagger: '2.0'\ninfo:\n  title: T\n  version: '1.0'\n  description: D\nhost: api.acme.org\nschemes:\n  - https\npaths:\n  /upload:\n    post:\n      consumes:\n        - application/json\n      parameters:\n        - name: file\n          in: formData\n          type: file\n          description: F\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "oas2-operation-formData-consume-check", file = "swagger.yaml", start = 224, end = 226 },
+]
+
+[[cases]]
+name = "accepts_formdata_with_multipart_consumes"
+files = { "swagger.yaml" = "swagger: '2.0'\ninfo:\n  title: T\n  version: '1.0'\n  description: D\nhost: api.acme.org\nschemes:\n  - https\npaths:\n  /upload:\n    post:\n      consumes:\n        - multipart/form-data\n      parameters:\n        - name: file\n          in: formData\n          type: file\n          description: F\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

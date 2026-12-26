@@ -1,0 +1,9 @@
+match u: "unary-expression" {
+    operator: op: "test-operator" where op.static_name in ["-n", "-z"],
+    has s: string {
+        has cs: "command-substitution" {
+            has c: command where c.static_name in ["grep", "egrep", "fgrep"]
+        }
+    }
+};
+emit u suppress comments("SC2143") from "bash/shellcheck/shellcheck-directives";

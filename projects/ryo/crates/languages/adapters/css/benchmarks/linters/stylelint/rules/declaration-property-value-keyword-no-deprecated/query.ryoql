@@ -1,0 +1,27 @@
+match d: "declaration" {
+    value: id: token "ident-token"
+} where (
+    (d.static_name matches "(?i)^appearance$" and id.static_name matches "(?i)^(?:button|checkbox|listbox|menulist|meter|progress-bar|push-button|radio|searchfield|slider-horizontal|square-button|textarea)$")
+    or (d.static_name matches "(?i)^image-rendering$" and id.static_name matches "(?i)^(?:optimizequality|optimizespeed)$")
+    or (d.static_name matches "(?i)^overflow(?:-x|-y)?$" and id.static_name matches "(?i)^overlay$")
+    or (d.static_name matches "(?i)^text-justify$" and id.static_name matches "(?i)^distribute$")
+    or (d.static_name matches "(?i)^text-orientation$" and id.static_name matches "(?i)^sideways-right$")
+    or (d.static_name matches "(?i)^user-select$" and id.static_name matches "(?i)^element$")
+    or (d.static_name matches "(?i)^zoom$" and id.static_name matches "(?i)^reset$")
+    or (d.static_name matches "(?i)^text-decoration(?:-line)?$" and id.static_name matches "(?i)^blink$")
+    or (d.static_name matches "(?i)^box-sizing$" and id.static_name matches "(?i)^padding-box$")
+    or (d.static_name matches "(?i)^image-orientation$" and id.static_name matches "(?i)^flip$")
+    or (d.static_name matches "(?i)^(?:min-|max-)?(?:height|width)$" and id.static_name matches "(?i)^(?:min-)?intrinsic$")
+    or (d.static_name matches "(?i)^word-break$" and id.static_name matches "(?i)^break-word$")
+    or (d.static_name matches "(?i)^(?:accent-color|background-color|border-(?:block|block-end|block-start|bottom|inline|inline-end|inline-start|left|right|top)?-?color|caret-color|color|column-rule-color|flood-color|lighting-color|outline-color|scrollbar-color|stop-color|text-decoration-color|text-emphasis-color)$" and id.static_name matches "(?i)^(?:activeborder|activecaption|appworkspace|background|buttonhighlight|buttonshadow|captiontext|inactiveborder|inactivecaption|inactivecaptiontext|infobackground|infotext|menu|menutext|scrollbar|threeddarkshadow|threedface|threedhighlight|threedlightshadow|threedshadow|window|windowframe|windowtext)$")
+);
+emit id suppress comments("declaration-property-value-keyword-no-deprecated") from "css/stylelint/stylelint-directives";
+
+match id: token "ident-token" {
+    parent f: "function" {
+        ancestor d: "declaration"
+    }
+} where f.static_name matches "(?i)^(?:color|color-contrast|color-mix|contrast-color|device-cmyk|hsl|hsla|hwb|lab|lch|light-dark|oklab|oklch|rgb|rgba)$"
+    and d.static_name matches "(?i)^(?:accent-color|background-color|border-(?:block|block-end|block-start|bottom|inline|inline-end|inline-start|left|right|top)?-?color|caret-color|color|column-rule-color|flood-color|lighting-color|outline-color|scrollbar-color|stop-color|text-decoration-color|text-emphasis-color)$"
+    and id.static_name matches "(?i)^(?:activeborder|activecaption|appworkspace|background|buttonhighlight|buttonshadow|captiontext|inactiveborder|inactivecaption|inactivecaptiontext|infobackground|infotext|menu|menutext|scrollbar|threeddarkshadow|threedface|threedhighlight|threedlightshadow|threedshadow|window|windowframe|windowtext)$";
+emit id suppress comments("declaration-property-value-keyword-no-deprecated") from "css/stylelint/stylelint-directives";

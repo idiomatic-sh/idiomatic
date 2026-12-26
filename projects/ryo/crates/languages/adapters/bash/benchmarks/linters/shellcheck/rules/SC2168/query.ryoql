@@ -1,0 +1,5 @@
+match d: "declaration-command" {
+    has kw: token _ where kw.text = "local",
+    not exists ancestor "function-definition"
+};
+emit kw suppress comments("SC2168") from "bash/shellcheck/shellcheck-directives";

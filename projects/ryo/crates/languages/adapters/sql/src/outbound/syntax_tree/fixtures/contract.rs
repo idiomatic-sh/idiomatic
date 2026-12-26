@@ -1,0 +1,148 @@
+//! Shared independent behavioral contract for every `SyntaxTreeOutboundPort` implementation.
+
+use super::super::interface::SyntaxTreeOutboundPort;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::{FlowDemand, TokenSelection};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort,
+};
+use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, SyntaxProperty, TokenDemand};
+
+/// Consumer capturing root kind, direct child count, token count, and comment count.
+#[derive(Default)]
+struct ProbeConsumer {
+    /// Observed root node kind bits.
+    root_kind: u16,
+    /// Observed direct children of root.
+    child_count: usize,
+    /// Observed root tokens under the active demand.
+    token_count: usize,
+    /// Observed file comments.
+    comment_count: usize,
+    /// Whether querying an unsupported property returned `Err(WalkError::Unsupported)`.
+    unsupported_refused: bool,
+}
+
+/// Bound walk session for `ProbeConsumer`.
+struct ProbeWalk<'a, T>(&'a mut ProbeConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut ProbeConsumer, &'a T)> for ProbeWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut ProbeConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for ProbeConsumer {
+    fn finish_unreported(&mut self) {}
+
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = ProbeWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ProbeWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let root = self.1.root();
+        let facts = self.1.node(root);
+        self.0.root_kind = facts.kind.0;
+        let mut children = Vec::new();
+        self.1.children(root, &mut children);
+        self.0.child_count = children.len();
+        let mut tokens = Vec::new();
+        self.1.tokens(root, TokenSelection::All, &mut tokens);
+        self.0.token_count = tokens.len();
+        self.0.comment_count = self.1.comments().len();
+        self.0.unsupported_refused =
+            self.1.fact(root, SyntaxProperty::DecorationItem) == Err(WalkError::Unsupported);
+        Ok(())
+    }
+}
+
+/// Bind a session through `SyntaxTreeOutboundPort` and open one file.
+fn open_file<P, C>(
+    adapter: &P,
+    consumer: &mut C,
+    storage: &mut P::Storage,
+    file: NameText<'_>,
+    source: ByteSlice<'_>,
+    demand: TokenDemand,
+) -> Result<SyntaxAcceptance, WalkError>
+where
+    P: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort,
+{
+    let mut session = P::Session::from((adapter, consumer, storage));
+    session.open_tree(file, source, demand, FlowDemand::Dormant)
+}
+
+/// Verify that any `SyntaxTreeOutboundPort` satisfies the shared SQL language-fact contract.
+pub(crate) fn check(adapter: &impl SyntaxTreeOutboundPort) {
+    let mut storage = adapter.storage();
+    let mut consumer = ProbeConsumer::default();
+    let sample = b"-- hello\nSELECT a FROM t;\nSELECT b FROM u;\n";
+    let expected_root = syntax_types::kind_bits(Kind::Node(Node::Script)).0;
+
+    assert_eq!(
+        open_file(
+            adapter,
+            &mut consumer,
+            &mut storage,
+            NameText::from("main.sql"),
+            ByteSlice::from(sample.as_slice()),
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert_eq!(consumer.root_kind, expected_root);
+    assert_eq!(consumer.child_count, 2);
+    assert_eq!(consumer.token_count, 0);
+    assert_eq!(consumer.comment_count, 1);
+    assert!(consumer.unsupported_refused);
+
+    assert_eq!(
+        open_file(
+            adapter,
+            &mut consumer,
+            &mut storage,
+            NameText::from("main.sql"),
+            ByteSlice::from(sample.as_slice()),
+            TokenDemand::WithTokens,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert!(consumer.token_count > 0);
+
+    assert_eq!(
+        open_file(
+            adapter,
+            &mut consumer,
+            &mut storage,
+            NameText::from("notes.txt"),
+            ByteSlice::from(sample.as_slice()),
+            TokenDemand::NodesOnly,
+        ),
+        Err(WalkError::Unsupported)
+    );
+
+    assert_eq!(
+        open_file(
+            adapter,
+            &mut consumer,
+            &mut storage,
+            NameText::from("bad.sql"),
+            ByteSlice::from(&[0xff_u8, 0xfe_u8][..]),
+            TokenDemand::NodesOnly,
+        ),
+        Err(WalkError::Rejected)
+    );
+}

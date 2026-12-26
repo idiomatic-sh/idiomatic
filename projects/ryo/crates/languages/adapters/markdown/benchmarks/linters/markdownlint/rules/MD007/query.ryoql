@@ -1,0 +1,7 @@
+match li: list-item {
+    has m: token "bullet-marker",
+    not exists ancestor blockquote,
+    not exists ancestor footnote-definition,
+    not exists ancestor ord: list where ord.static_name not in ["-", "*", "+"]
+} where m.column != (ancestor_count(li, "list") + ancestor_count(li, "list")) - 1;
+emit li suppress comments("MD007", "ul-indent") from "markdown/markdownlint/directives";

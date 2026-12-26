@@ -1,0 +1,17 @@
+[[cases]]
+name = "unicode-single-quote"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho 'hello \u2018world\u2019'\n" }
+expected = [{ rule = "SC1112", file = "case.sh", start = 17, end = 36 }]
+
+[[cases]]
+name = "ascii-single-quote-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho 'hello world'\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC1112\necho 'hello \u2018world\u2019'\n" }
+expected = []

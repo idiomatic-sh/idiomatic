@@ -1,0 +1,13 @@
+const NON_CONDITION_JOINS = ["cross", "natural", "cross-apply", "outer-apply"];
+
+match s: select {
+    where: "where-clause",
+    from: "from-clause" {
+        has "table-with-joins" {
+            has j: join {
+                not exists constraint: "join-on" | "join-using"
+            } where j.static_name not in @NON_CONDITION_JOINS
+        }
+    }
+};
+emit j suppress comments("CV12") from "sql/sqlfluff/sqlfluff-directives";

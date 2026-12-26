@@ -1,0 +1,39 @@
+[[cases]]
+name = "missing-generic-family"
+files = { "a.css" = "a { font-family: Helvetica, Arial; }\n" }
+expected = [{ file = "a.css", start = 4, end = 33 }]
+
+[[cases]]
+name = "font-shorthand-missing-generic"
+files = { "a.css" = "a { font: 1em/1.5 Helvetica; }\n" }
+expected = [{ file = "a.css", start = 4, end = 27 }]
+
+[[cases]]
+name = "generic-sans-serif-ok"
+files = { "a.css" = "a { font-family: Helvetica, Arial, sans-serif; }\n" }
+expected = []
+
+[[cases]]
+name = "font-shorthand-with-generic-ok"
+files = { "a.css" = "a { font: 1em/1.5 Helvetica, sans-serif; }\n" }
+expected = []
+
+[[cases]]
+name = "font-face-ignored"
+files = { "a.css" = "@font-face { font-family: MyFont; }\n" }
+expected = []
+
+[[cases]]
+name = "var-function-ignored"
+files = { "a.css" = "a { font-family: Helvetica, var(--font-sans); }\n" }
+expected = []
+
+[[cases]]
+name = "inherit-keyword-ok"
+files = { "a.css" = "a { font-family: inherit; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a { font-family: Helvetica; } /* stylelint-disable-line font-family-no-missing-generic-family-keyword */\n" }
+expected = []

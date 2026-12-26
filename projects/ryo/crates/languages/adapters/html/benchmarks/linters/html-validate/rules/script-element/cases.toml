@@ -1,0 +1,19 @@
+[[cases]]
+name = "unclosed_script_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title><script src=\"/a.js\"/>"
+
+[[cases.expected]]
+rule = "script-element"
+file = "index.html"
+start = 53
+end = 74
+
+[[cases]]
+name = "closed_script_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title><script src=\"/a.js\"></script></head><body></body></html>"
+

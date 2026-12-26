@@ -1,0 +1,20 @@
+[[cases]]
+name = "flags_empty_and_whitespace_keys"
+files = { "a.json" = "{\"\": 1, \"   \": 2, \"\\t\\n\": 3, \"a\": 4}" }
+expected = [
+    { rule = "no-empty-keys", file = "a.json", start = 1, end = 3 },
+    { rule = "no-empty-keys", file = "a.json", start = 8, end = 13 },
+    { rule = "no-empty-keys", file = "a.json", start = 18, end = 24 },
+]
+
+[[cases]]
+name = "flags_bom_only_key"
+files = { "a.json" = "{\"\\uFEFF\": 1}" }
+expected = [
+    { rule = "no-empty-keys", file = "a.json", start = 1, end = 9 },
+]
+
+[[cases]]
+name = "accepts_non_empty_and_zero_width_space_keys"
+files = { "a.json" = "{\"a\": 1, \" a \": 2, \"\\u200B\": 3}" }
+expected = []

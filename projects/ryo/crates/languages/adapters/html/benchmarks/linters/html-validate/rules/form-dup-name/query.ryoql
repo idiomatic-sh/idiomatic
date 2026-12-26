@@ -1,0 +1,9 @@
+match c: "element" {
+    ancestor f: "element" where f.qualified_name = "html:form",
+    attribute: a: attribute where a.static_name = "name",
+    not exists attribute: t: attribute where t.static_name = "type" and t.string_decoded matches "(?i)^radio$"
+} where c.qualified_name in ["html:input", "html:select", "html:textarea", "html:fieldset", "html:object", "html:output"]
+    and a.string_decoded != ""
+    and a.string_decoded excludes "\[\]$"
+    and prior_count_in_file((f.start, a.string_decoded)) > 0;
+emit a suppress comments("form-dup-name") from "html/html-validate/html-validate-directives";

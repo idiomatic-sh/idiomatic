@@ -1,0 +1,10 @@
+match c: call {
+    target: t: identifier where t.static_name = "alias",
+    has arguments { has a1: alias { not exists prior _ } },
+    first after p: call {
+        target: pt: identifier where pt.static_name = "alias",
+        has arguments { has a2: alias { not exists prior _ } }
+    }
+} where lower(a1.static_name) < lower(a2.static_name)
+  and between(p, c) excludes "\n[ \t]*\n";
+emit p suppress comments("Credo.Check.Readability.AliasOrder") from "elixir/credo/credo-directives";

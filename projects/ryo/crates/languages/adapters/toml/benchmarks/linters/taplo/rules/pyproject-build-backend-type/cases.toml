@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_array_build_backend"
+files = { "pyproject.toml" = "[build-system]\nrequires = [\"setuptools\"]\nbuild-backend = [\"setuptools.build_meta\"]\n" }
+expected = [
+    { rule = "pyproject-build-backend-type", file = "pyproject.toml", start = 57, end = 82 },
+]
+
+[[cases]]
+name = "accepts_string_build_backend"
+files = { "pyproject.toml" = "[build-system]\nrequires = [\"setuptools\"]\nbuild-backend = \"setuptools.build_meta\"\n" }
+expected = []

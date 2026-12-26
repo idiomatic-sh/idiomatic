@@ -1,0 +1,6 @@
+match m: member {
+    name: k: string,
+    parent obj: object,
+    after member by static_name
+} where obj.qualified_name matches "^/paths$";
+emit k;

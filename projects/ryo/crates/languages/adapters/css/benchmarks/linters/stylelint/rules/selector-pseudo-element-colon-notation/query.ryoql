@@ -1,0 +1,9 @@
+match pe: token "ident-token" {
+    prev c: token "colon-token" {
+        not exists prev token "colon-token"
+    },
+    ancestor "prelude" {
+        parent "qualified-rule"
+    }
+} where pe.static_name matches "(?i)^(?:before|after|first-line|first-letter)$";
+emit pe suppress comments("selector-pseudo-element-colon-notation") from "css/stylelint/stylelint-directives";

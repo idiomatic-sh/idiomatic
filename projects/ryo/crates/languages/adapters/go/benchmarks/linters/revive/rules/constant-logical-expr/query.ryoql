@@ -1,0 +1,6 @@
+match e: "binary-expression" {
+    left: l: _,
+    right: r: _
+} where e.op in ["eql", "neq", "lss", "gtr", "leq", "geq", "land", "lor"]
+  and l.expression_key = r.expression_key;
+emit e suppress comments("constant-logical-expr") from "go/revive/revive-directives";

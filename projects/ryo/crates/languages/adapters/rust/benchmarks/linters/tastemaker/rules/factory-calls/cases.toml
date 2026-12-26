@@ -1,0 +1,34 @@
+[[cases]]
+name = "command-s-composition-calls-factory"
+files = { "src/commands/check/run/composition.rs" = "pub fn build() -> impl Sized { crate::storage::factory::memory() }\n" }
+expected = []
+
+[[cases]]
+name = "use-case"
+files = { "src/check/use_cases/run/use_case.rs" = "pub fn run() {\n    let _ = crate::storage::factory::memory();\n}\n" }
+expected = [{ file = "src/check/use_cases/run/use_case.rs", start = 43, end = 50 }]
+
+[[cases]]
+name = "adapter-imports"
+files = { "src/check/adapters/native/adapter.rs" = "use crate::storage::factory;\n\npub fn run() {\n    let _ = factory::memory();\n}\n" }
+expected = [{ file = "src/check/adapters/native/adapter.rs", start = 20, end = 27 }, { file = "src/check/adapters/native/adapter.rs", start = 57, end = 64 }]
+
+[[cases]]
+name = "resource-import"
+files = { "src/commands/cache/connections.rs" = "use crate::outbound::cache::factory::CacheConnection;\n" }
+expected = []
+
+[[cases]]
+name = "resource-open"
+files = { "src/commands/cache/connections.rs" = "fn connect() { let _ = crate::outbound::cache::factory::CacheConnection::open(); }\n" }
+expected = []
+
+[[cases]]
+name = "resource-factory"
+files = { "src/commands/cache/connections.rs" = "fn connect() { let _ = crate::outbound::cache::factory::arrow(); }\n" }
+expected = [{ file = "src/commands/cache/connections.rs", start = 47, end = 54 }]
+
+[[cases]]
+name = "resource-adapter"
+files = { "src/commands/cache/connections.rs" = "use crate::outbound::cache::factory::CacheArrowAdapter;\n" }
+expected = [{ file = "src/commands/cache/connections.rs", start = 28, end = 35 }]

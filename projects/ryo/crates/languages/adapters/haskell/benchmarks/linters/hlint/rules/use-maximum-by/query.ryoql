@@ -1,0 +1,11 @@
+match a: apply {
+    function: l: variable where l.qualified_name = "Prelude.last",
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: sb: variable where sb.static_name = "sortBy"
+            }
+        }
+    }
+};
+emit a suppress comments("Use maximumBy") from "haskell/hlint/hlint-directives";

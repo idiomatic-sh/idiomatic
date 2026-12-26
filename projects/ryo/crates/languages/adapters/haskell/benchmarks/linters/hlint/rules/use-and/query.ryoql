@@ -1,0 +1,14 @@
+match a: apply {
+    function: f: variable where f.qualified_name = "Prelude.all",
+    argument: g: variable where g.qualified_name = "Prelude.id"
+};
+emit a suppress comments("Use and") from "haskell/hlint/hlint-directives";
+
+match a: apply {
+    function: apply {
+        function: f: variable where f.qualified_name in ["Prelude.foldr", "Prelude.foldl"],
+        argument: "prefix-id" { has op: operator where op.static_name = "&&" }
+    },
+    argument: z: constructor where z.static_name = "True"
+};
+emit a suppress comments("Use and") from "haskell/hlint/hlint-directives";

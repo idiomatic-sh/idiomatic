@@ -1,0 +1,11 @@
+match c: conditional {
+    then: list { count(element: _) = 1 },
+    else: list { count(element: _) = 0 }
+};
+emit c suppress comments("Use list comprehension") from "haskell/hlint/hlint-directives";
+
+match c: conditional {
+    then: list { count(element: _) = 0 },
+    else: list { count(element: _) = 1 }
+};
+emit c suppress comments("Use list comprehension") from "haskell/hlint/hlint-directives";

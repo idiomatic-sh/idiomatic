@@ -1,0 +1,17 @@
+match e: "element" {
+    attribute: coords: attribute where coords.static_name = "coords",
+    not exists attribute: shape: attribute where shape.static_name = "shape"
+} where e.qualified_name = "html:area"
+    and coords.string_decoded excludes "^\s*[+-]?\d+\s*(?:,\s*[+-]?\d+\s*){3}$";
+emit coords suppress comments("area-coords") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    attribute: shape: attribute where shape.static_name = "shape",
+    attribute: coords: attribute where coords.static_name = "coords"
+} where e.qualified_name = "html:area"
+    and (
+        (lower(shape.string_decoded) in ["rect", "rectangle"] and coords.string_decoded excludes "^\s*[+-]?\d+\s*(?:,\s*[+-]?\d+\s*){3}$")
+        or (lower(shape.string_decoded) in ["circle", "circ"] and coords.string_decoded excludes "^\s*[+-]?\d+\s*,\s*[+-]?\d+\s*,\s*\+?\d+\s*$")
+        or (lower(shape.string_decoded) in ["poly", "polygon"] and coords.string_decoded excludes "^\s*[+-]?\d+\s*,\s*[+-]?\d+(?:\s*,\s*[+-]?\d+\s*,\s*[+-]?\d+){2,}\s*$")
+    );
+emit coords suppress comments("area-coords") from "html/html-validate/html-validate-directives";

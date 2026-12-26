@@ -1,0 +1,7 @@
+match ex: object {
+    has vm: member where vm.static_name = "value",
+    has em: member {
+        value: ev: string where ev.string_decoded != ""
+    } where em.static_name = "externalValue"
+} where ex.qualified_name matches "^/.*/examples/[^/]+$";
+emit ex;

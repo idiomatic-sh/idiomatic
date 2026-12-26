@@ -17,7 +17,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::{
     Coverage, FileRelation, FillDemand, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
-use ryo_operators::run::types::TextCarriage;
+use ryo_language::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::cells::interface::CellsServicePort as Cells;
 use ryo_relations::terms::types::UnknownName;

@@ -1,0 +1,12 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            not exists has d: "block-mapping-pair" | "flow-pair" {
+                value: v: "flow-node" | "block-node" where v.string_decoded != ""
+            } where d.static_name = "description"
+        }
+    }
+} where pair.static_name = "info"
+  and pair.qualified_name matches "^/info$";
+emit k;

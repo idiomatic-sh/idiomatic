@@ -1,0 +1,35 @@
+[[cases]]
+name = "pipe-without-parens-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s) do
+    s |> String.trim() |> upcase
+  end
+  def upcase(s), do: String.upcase(s)
+end
+""" }
+expected = [
+  { rule = "readability-one-arity-function-in-pipe", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "pipe-with-parens-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s), do: s |> String.trim() |> String.upcase()
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s) do
+    # credo:disable-for-next-line Credo.Check.Readability.OneArityFunctionInPipe
+    s |> upcase
+  end
+  def upcase(s), do: String.upcase(s)
+end
+""" }
+expected = []

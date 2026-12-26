@@ -16,7 +16,7 @@ use instrumentation::Off;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_table::table::types::{NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 
 /// Kind for explicit event tokens.
 const EVENT: u16 = 1;
@@ -199,7 +199,7 @@ fn text_is_read_up_to_its_first_byte_that_is_not_utf8() {
 }
 
 #[derive(Clone, Default)]
-struct SourceProbe(Arc<Mutex<Vec<u64>>>);
+struct SourceProbe(Arc<RwLock<Vec<u64>>>);
 impl Instruments for SourceProbe {
     type Start = PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
@@ -219,7 +219,7 @@ impl Instruments for SourceProbe {
         };
         assert_eq!(count.name, instrumentation::count_literal(b"bytes"));
         self.0
-            .lock()
+            .write()
             .expect("source probe")
             .push(u64::from(count.value));
     }
@@ -246,7 +246,7 @@ fn source_reader_counts_empty_and_invalid_buffers_and_borrows_the_valid_prefix()
         }
     }
     assert_eq!(
-        *probe.0.lock().expect("source probe"),
+        *probe.0.read().expect("source probe"),
         [0, 3, 5, 1, 2, 0, 3, 5, 1, 2]
     );
 }

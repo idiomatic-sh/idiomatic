@@ -70,6 +70,7 @@ pub fn instrumentation::Off::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::
 impl core::marker::Copy for instrumentation::Off
 impl instrumentation::Instruments for instrumentation::Off
 pub type instrumentation::Off::Start = instrumentation::Unmeasured
+pub const instrumentation::Off::COUNTS: bool
 pub fn instrumentation::Off::enter(&self, instrumentation::PointName) -> Self::Start
 pub fn instrumentation::Off::enter_pull(&self, instrumentation::PullPoint) -> Self::Start
 pub fn instrumentation::Off::leave(&self, Self::Start, &[instrumentation::MeasurementCount])
@@ -168,6 +169,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for instrumentation::Unmeasured
 impl core::panic::unwind_safe::UnwindSafe for instrumentation::Unmeasured
 pub trait instrumentation::Instruments: core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
 pub type instrumentation::Instruments::Start
+pub const instrumentation::Instruments::COUNTS: bool
 pub fn instrumentation::Instruments::enter(&self, instrumentation::PointName) -> Self::Start
 pub fn instrumentation::Instruments::enter_pull(&self, instrumentation::PullPoint) -> Self::Start
 pub fn instrumentation::Instruments::leave(&self, Self::Start, &[instrumentation::MeasurementCount])
@@ -182,6 +184,7 @@ pub fn instrumentation::Instruments::outcome(&self, instrumentation::PointName, 
 pub fn instrumentation::Instruments::span(&self, instrumentation::PointName) -> impl core::ops::drop::Drop + '_
 impl instrumentation::Instruments for instrumentation::Off
 pub type instrumentation::Off::Start = instrumentation::Unmeasured
+pub const instrumentation::Off::COUNTS: bool
 pub fn instrumentation::Off::enter(&self, instrumentation::PointName) -> Self::Start
 pub fn instrumentation::Off::enter_pull(&self, instrumentation::PullPoint) -> Self::Start
 pub fn instrumentation::Off::leave(&self, Self::Start, &[instrumentation::MeasurementCount])

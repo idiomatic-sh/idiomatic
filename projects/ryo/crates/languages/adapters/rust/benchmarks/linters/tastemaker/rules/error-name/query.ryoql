@@ -1,0 +1,20 @@
+match f: "source-file" {
+    not exists has enum
+} where f.file glob ["**/errors.rs", "errors.rs"];
+emit f;
+
+match e: enum {
+    parent "source-file" { count(has enum) > 1 }
+} where e.file glob ["**/errors.rs", "errors.rs"];
+emit e;
+
+match e: enum {
+    parent "source-file",
+    name: n: name where n.text not ends_with "Error"
+} where e.file glob ["**/errors.rs", "errors.rs"];
+emit e;
+
+match t: struct | union | "type-alias" | trait {
+    parent "source-file"
+} where t.file glob ["**/errors.rs", "errors.rs"];
+emit t;

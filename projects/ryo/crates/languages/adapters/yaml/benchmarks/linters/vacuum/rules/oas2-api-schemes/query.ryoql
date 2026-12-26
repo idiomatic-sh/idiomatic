@@ -1,0 +1,18 @@
+match root_map: "block-mapping" | "flow-mapping" {
+    has sw: "block-mapping-pair" | "flow-pair" where sw.static_name = "swagger",
+    not exists has sc: "block-mapping-pair" | "flow-pair" {
+        value: "block-node" {
+            has "block-sequence" {
+                has "block-sequence-item"
+            }
+        }
+    } where sc.static_name = "schemes",
+    not exists has sc2: "block-mapping-pair" | "flow-pair" {
+        value: "flow-node" {
+            has "flow-sequence" {
+                has "flow-node"
+            }
+        }
+    } where sc2.static_name = "schemes"
+} where root_map.qualified_name = "";
+emit root_map;

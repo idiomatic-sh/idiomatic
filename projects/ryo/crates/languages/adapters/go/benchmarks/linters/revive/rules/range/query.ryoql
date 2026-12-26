@@ -1,0 +1,8 @@
+match r: "range-clause" {
+    left: "expression-list" {
+        count(has _) = 2,
+        last has b: _
+    }
+}
+where b.text = "_";
+emit r suppress comments("range") from "go/revive/revive-directives";

@@ -1,0 +1,10 @@
+match lbl: "element" {
+    attribute: f: attribute {
+        declaration target: "element" {
+            attribute: al: attribute where al.static_name = "aria-label"
+        }
+    } where f.static_name = "for",
+    has t: text
+} where lbl.qualified_name = "html:label"
+    and t.string_decoded = al.string_decoded;
+emit al suppress comments("no-redundant-aria-label") from "html/html-validate/html-validate-directives";

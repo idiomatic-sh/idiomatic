@@ -1,0 +1,19 @@
+[[cases]]
+name = "no-scaffolding-macro"
+files = { "src/lib.rs" = "pub fn value() -> u8 {\n    let todo = 1;\n    todo\n}\n" }
+expected = []
+
+[[cases]]
+name = "function-body-todo"
+files = { "src/code.rs" = "pub fn value() -> u8 {\n    todo!()\n}\n" }
+expected = [{ file = "src/code.rs", start = 27, end = 34 }]
+
+[[cases]]
+name = "qualified-dbg"
+files = { "src/code.rs" = "pub fn value() -> u8 {\n    std::dbg!(1)\n}\n" }
+expected = [{ file = "src/code.rs", start = 27, end = 39 }]
+
+[[cases]]
+name = "other-macro"
+files = { "src/lib.rs" = "pub fn value() -> Vec<u8> {\n    todo::vec![1]\n}\n" }
+expected = []

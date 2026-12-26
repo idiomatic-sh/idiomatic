@@ -1,0 +1,9 @@
+match e: "simple-expansion" {
+    has v: "variable-name" {
+        declaration a: "variable-assignment" {
+            value: s: string where s.string_decoded matches "'"
+        }
+    } where v.binding_access = "read",
+    parent c: command
+};
+emit e suppress comments("SC2090") from "bash/shellcheck/shellcheck-directives";

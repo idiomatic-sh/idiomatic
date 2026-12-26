@@ -1,0 +1,19 @@
+[[cases]]
+name = "aria_hidden_true_on_html_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\" aria-hidden=\"true\"><head><title>T</title></head><body><p>Hi</p></body></html>"
+
+[[cases.expected]]
+rule = "aria-hidden-html"
+file = "index.html"
+start = 31
+end = 49
+
+[[cases]]
+name = "aria_hidden_false_on_html_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\" aria-hidden=\"false\"><head><title>T</title></head><body><p>Hi</p></body></html>"
+

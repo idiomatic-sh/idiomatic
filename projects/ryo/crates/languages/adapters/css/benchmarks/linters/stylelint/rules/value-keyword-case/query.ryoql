@@ -1,0 +1,26 @@
+import const SYSTEM_COLORS from "css/stylelint/system-colors";
+import const FONT_FAMILY_KEYWORDS from "css/stylelint/font-family-keywords";
+import const FONT_SHORTHAND_KEYWORDS from "css/stylelint/font-shorthand-keywords";
+import const ANIMATION_SHORTHAND_KEYWORDS from "css/stylelint/animation-shorthand-keywords";
+import const LIST_STYLE_TYPE_KEYWORDS from "css/stylelint/list-style-type-keywords";
+
+const GRID_KEYWORDS = ["auto", "inherit", "initial", "revert", "revert-layer", "span", "unset"];
+const GLOBAL_NONE = ["inherit", "initial", "none", "revert", "revert-layer", "unset"];
+const GRID_PROPS = ["grid-row", "grid-row-start", "grid-row-end", "grid-column", "grid-column-start", "grid-column-end", "grid-area"];
+
+match tok: token "ident-token" {
+    ancestor d: "declaration",
+    not exists ancestor f: "function" where f.static_name matches "(?i)^(?:url|var|counter|counters|attr)$"
+} where tok.start > d.start
+    and tok.static_name != lower(tok.static_name)
+    and tok.static_name not starts_with "--"
+    and lower(tok.static_name) not in @SYSTEM_COLORS
+    and (lower(d.static_name) != "font-family" or lower(tok.static_name) in @FONT_FAMILY_KEYWORDS)
+    and (lower(d.static_name) != "font" or lower(tok.static_name) in @FONT_SHORTHAND_KEYWORDS)
+    and (lower(d.static_name) != "animation-name" or lower(tok.static_name) in @GLOBAL_NONE)
+    and (lower(d.static_name) != "animation" or lower(tok.static_name) in @ANIMATION_SHORTHAND_KEYWORDS)
+    and (lower(d.static_name) not in @GRID_PROPS or lower(tok.static_name) in @GRID_KEYWORDS)
+    and (lower(d.static_name) != "list-style-type" or lower(tok.static_name) in @LIST_STYLE_TYPE_KEYWORDS)
+    and (lower(d.static_name) != "list-style" or lower(tok.static_name) in @LIST_STYLE_TYPE_KEYWORDS or lower(tok.static_name) in ["inside", "outside"])
+    and (lower(d.static_name) not in ["counter-increment", "counter-reset"] or lower(tok.static_name) in @GLOBAL_NONE);
+emit tok suppress comments("value-keyword-case") from "css/stylelint/stylelint-directives";

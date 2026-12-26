@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_both_license_and_license_file"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\nlicense-file = \"LICENSE\"\n" }
+expected = [
+    { rule = "cargo-package-license-conflict", file = "Cargo.toml", start = 58, end = 70 },
+]
+
+[[cases]]
+name = "accepts_license_only"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\n" }
+expected = []

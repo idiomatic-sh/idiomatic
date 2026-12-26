@@ -1,70 +1,48 @@
-//! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
+//! Test case runner verifying typed rows against provider subjects.
+
 use core::panic::AssertUnwindSafe;
 use std::fmt::Debug;
 
-/// The case word of a row: the four a part's cases are named with.
+/// Outcome classification of a test row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Word {
-    /// The operation completes and answers the expected value.
+    /// Subject succeeds and returns the expected value.
     Succeeds,
-    /// The input is refused with the expected error variant.
+    /// Subject refuses and returns the expected error.
     Refuses,
 }
 
-/// What a refusal selector answers about an error: whether it is the variant the row names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Selection {
-    /// The error is the variant the row names.
-    Matches,
-    /// The error is some other variant.
-    Differs,
-}
-
-/// The result of a `matches!` over an error: whether it is the variant a row picks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Matched(pub(crate) bool);
-
-/// Whether an error is the one a row picks, as a selector answers it.
-#[must_use = "returns the refusal selection matching the boolean predicate"]
-pub(crate) const fn selects(matched: Matched) -> Selection {
-    if matched.0 {
-        Selection::Matches
-    } else {
-        Selection::Differs
-    }
-}
-
-/// What a row expects: a value, an error variant, or an error picked by a selector.
+/// Expected outcome of a test row.
 #[derive(Debug)]
 pub(crate) enum Expect<V, E> {
-    /// The value the subject answers, compared by equality.
+    /// Expected return value.
     Value(V),
-    /// The error the subject fails with, picked by a selector that names its variant.
-    Refusal(fn(&E) -> Selection),
+    /// Expected error value.
+    Error(E),
 }
 
-/// What a case shows, in the product's nouns.
+/// Human-readable name for a test row.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CaseName(pub(crate) &'static str);
 
-/// One row of a part's cases.
+/// Single data-driven test case.
 #[derive(Debug)]
 pub(crate) struct Case<I, V, E> {
-    /// What the case shows.
+    /// Case identifier.
     pub(crate) name: CaseName,
-    /// The row's one case word.
+    /// Case classification.
     pub(crate) word: Word,
-    /// Builds the row's input from the fixtures or a constructor.
+    /// Input builder.
     pub(crate) input: fn() -> I,
-    /// The expected value or error variant.
+    /// Expected result.
     pub(crate) expect: Expect<V, E>,
 }
 
-/// Runs every row of `cases` whose word is `word` through `subject` and asserts its expectation.
+/// Run all rows matching `word` and assert every expectation.
 ///
 /// # Panics
 ///
-/// When a row's expectation is not met, or its kind does not match its word.
+/// Panics if no row matches `word` or if any row deviates from its expectation.
 pub(crate) fn run<I, V, E>(cases: &[Case<I, V, E>], word: Word, subject: impl Fn(I) -> Result<V, E>)
 where
     V: PartialEq + Debug,
@@ -72,39 +50,32 @@ where
 {
     assert!(
         cases.iter().any(|case| case.word == word),
-        "no row has the case word {word:?}: a runner with nothing to run proves nothing"
+        "no row matches word {word:?}"
     );
     let mut failed: Vec<String> = Vec::new();
     for case in cases.iter().filter(|case| case.word == word) {
         let kind_matches = matches!(
             (case.word, &case.expect),
-            (Word::Succeeds, Expect::Value(_)) | (Word::Refuses, Expect::Refusal(_))
+            (Word::Succeeds, Expect::Value(_)) | (Word::Refuses, Expect::Error(_))
         );
         if !kind_matches {
-            failed.push(format!(
-                "{}: a {:?} row expects the wrong kind\n",
-                case.name.0, case.word
-            ));
+            failed.push(format!("{}: mismatched expectation kind\n", case.name.0));
             continue;
         }
         let Ok(answer) = std::panic::catch_unwind(AssertUnwindSafe(|| subject((case.input)())))
         else {
-            failed.push(format!("{}: the subject panicked\n", case.name.0));
+            failed.push(format!("{}: subject panicked\n", case.name.0));
             continue;
         };
         let met = match (&case.expect, &answer) {
             (Expect::Value(expected), Ok(actual)) => expected == actual,
-            (Expect::Refusal(selects_fn), Err(actual)) => selects_fn(actual) == Selection::Matches,
-            _ => false,
-        };
-        let expected: &dyn Debug = match &case.expect {
-            Expect::Value(value) => value,
-            Expect::Refusal(_) => &case.word,
+            (Expect::Error(expected), Err(actual)) => expected == actual,
+            (Expect::Value(_), Err(_)) | (Expect::Error(_), Ok(_)) => false,
         };
         if !met {
             failed.push(format!(
-                "{}: expected {expected:?}, answered {answer:?}\n",
-                case.name.0
+                "{}: expected {:?}, answered {:?}\n",
+                case.name.0, case.expect, answer
             ));
         }
     }

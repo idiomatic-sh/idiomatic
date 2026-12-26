@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_script_tag_in_description"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"Hello <script>alert(1)</script>\"},\"paths\":{}}" }
+expected = [
+    { rule = "no-script-tags-in-markdown", file = "api.json", start = 69, end = 102 },
+]
+
+[[cases]]
+name = "accepts_clean_markdown_description"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"Hello **world**\"},\"paths\":{}}" }
+expected = []

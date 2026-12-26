@@ -1,0 +1,9 @@
+match name {
+    has n: token ident where n.matches = "^_[A-Za-z0-9]"
+} where n.file glob ["src/**", "**/src/**"];
+emit n;
+
+match "let-stmt" {
+    has w: "wildcard-pat"
+} where w.file glob ["src/**", "**/src/**"];
+emit w;

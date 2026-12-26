@@ -1,0 +1,14 @@
+match e: "element" {
+    not exists has child: "element" where child.static_name = "title"
+} where e.qualified_name = "html:head" and e.end > e.start;
+emit e suppress comments("element-required-content") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    not exists has child: "element" where child.static_name = "summary"
+} where e.qualified_name = "html:details";
+emit e suppress comments("element-required-content") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    not exists has child: "element" where child.static_name in ["h1", "h2", "h3", "h4", "h5", "h6"]
+} where e.qualified_name = "html:hgroup";
+emit e suppress comments("element-required-content") from "html/html-validate/html-validate-directives";

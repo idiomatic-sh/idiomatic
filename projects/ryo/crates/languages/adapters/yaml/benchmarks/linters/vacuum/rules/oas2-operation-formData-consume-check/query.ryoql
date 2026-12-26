@@ -1,0 +1,33 @@
+match in_p: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: in_v: "flow-node" where in_v.string_decoded = "formData",
+    ancestor op_map: "block-mapping" | "flow-mapping" {
+        not exists has cm: "block-mapping-pair" | "flow-pair" {
+            value: "block-node" {
+                has "block-sequence" {
+                    has "block-sequence-item" {
+                        has cv: "flow-node" where cv.string_decoded in [
+                            "application/x-www-form-urlencoded",
+                            "multipart/form-data"
+                        ]
+                    }
+                }
+            }
+        } where cm.static_name = "consumes",
+        not exists has cm2: "block-mapping-pair" | "flow-pair" {
+            value: "flow-node" {
+                has "flow-sequence" {
+                    has cv2: "flow-node" where cv2.string_decoded in [
+                        "application/x-www-form-urlencoded",
+                        "multipart/form-data"
+                    ]
+                }
+            }
+        } where cm2.static_name = "consumes",
+        ancestor root_map: "block-mapping" | "flow-mapping" {
+            has sw: "block-mapping-pair" | "flow-pair" where sw.static_name = "swagger"
+        } where root_map.qualified_name = ""
+    }
+} where in_p.static_name = "in"
+  and op_map.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch)$";
+emit k;

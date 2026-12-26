@@ -1,0 +1,23 @@
+match p: block-mapping-pair | flow-pair {
+    has c: token colon,
+    not exists key: flow-node { has alias }
+} where len(leading_gap(c)) > 0 and leading_gap(c) excludes "\n|\r";
+emit c suppress comments("colons") from "yaml/yamllint/yamllint-directives";
+
+match p: block-mapping-pair | flow-pair {
+    has c: token colon,
+    key: flow-node { has alias }
+} where len(leading_gap(c)) > 1 and leading_gap(c) excludes "\n|\r";
+emit c suppress comments("colons") from "yaml/yamllint/yamllint-directives";
+
+match p: block-mapping-pair | flow-pair {
+    has c: token colon,
+    value: v: block-node | flow-node
+} where len(trailing_gap(c)) > 1 and c.end_line = v.line;
+emit c suppress comments("colons") from "yaml/yamllint/yamllint-directives";
+
+match p: block-mapping-pair | flow-pair {
+    has q: token question,
+    key: k: block-node | flow-node
+} where len(trailing_gap(q)) > 1 and q.end_line = k.line;
+emit q suppress comments("colons") from "yaml/yamllint/yamllint-directives";

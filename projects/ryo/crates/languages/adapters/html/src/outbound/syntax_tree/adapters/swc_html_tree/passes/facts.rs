@@ -1,0 +1,345 @@
+//! Pure node-local HTML5 static-name, namespace, decoded-string, numeric, and expression-key facts.
+
+use super::super::constants::{DECIMAL_RADIX, HTML_WHITESPACE};
+use super::super::schemas;
+use super::super::types::{FactMiss, HtmlInner, HtmlNode, HtmlNumberForm, SourceText};
+use core::fmt::Write as _;
+use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
+use ryo_language::{ByteSpan, Offset, SyntaxProperty};
+use swc_html_ast::{Attribute, Text};
+
+/// Resolve node-local HTML5 syntax facts directly from an `HtmlNode`.
+pub(in super::super) fn node_local_fact(
+    node: HtmlNode<'_>,
+    source: SourceText<'_>,
+    bom: Offset,
+    property: SyntaxProperty,
+) -> Result<SyntaxValue, FactMiss> {
+    match property {
+        SyntaxProperty::StaticName => static_name(node),
+        SyntaxProperty::QualifiedName => qualified_name(node),
+        SyntaxProperty::StringDecoded
+        | SyntaxProperty::StringRaw
+        | SyntaxProperty::StringEscaped => string_fact(node, source, bom, property),
+        SyntaxProperty::NumericValue
+        | SyntaxProperty::NumericRadix
+        | SyntaxProperty::NumericDigits
+        | SyntaxProperty::NumericFloat
+        | SyntaxProperty::NumericOrder => numeric_fact(node, property),
+        SyntaxProperty::ExpressionKey => expression_key(node),
+        SyntaxProperty::ExpressionPure
+        | SyntaxProperty::NumericSuffix
+        | SyntaxProperty::NumericExact
+        | SyntaxProperty::RangeStart
+        | SyntaxProperty::RangeEnd
+        | SyntaxProperty::DecorationTarget
+        | SyntaxProperty::DecorationArguments
+        | SyntaxProperty::DecorationItem
+        | SyntaxProperty::BindingId
+        | SyntaxProperty::BindingKind
+        | SyntaxProperty::BindingState
+        | SyntaxProperty::BindingAccess
+        | SyntaxProperty::BindingReads
+        | SyntaxProperty::BindingWrites
+        | SyntaxProperty::BindingDepth
+        | SyntaxProperty::BindingValueReads
+        | SyntaxProperty::BindingDeclaration
+        | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ScopeId
+        | SyntaxProperty::FlowReachable
+        | SyntaxProperty::FlowImplicitReturn
+        | SyntaxProperty::FlowPath
+        | SyntaxProperty::PatternStatus
+        | SyntaxProperty::PatternFlags
+        | SyntaxProperty::PatternCharacter
+        | SyntaxProperty::PatternClass
+        | SyntaxProperty::PatternSequence
+        | SyntaxProperty::PatternIssue
+        | SyntaxProperty::PatternReference => Err(FactMiss::Inapplicable),
+    }
+}
+
+/// Canonical HTML5 local name or document mode.
+fn static_name(node: HtmlNode<'_>) -> Result<SyntaxValue, FactMiss> {
+    match node.inner {
+        HtmlInner::Document(doc) => Ok(SyntaxValue::Text(doc.mode.as_str().into())),
+        HtmlInner::DocumentType(doctype) => Ok(SyntaxValue::Text(
+            doctype.name.as_deref().unwrap_or_default().into(),
+        )),
+        HtmlInner::Element(elem) => Ok(SyntaxValue::Text(elem.tag_name.as_ref().into())),
+        HtmlInner::Attribute(attr) => Ok(SyntaxValue::Text(attr.name.as_ref().into())),
+        HtmlInner::Text(_) | HtmlInner::Comment(_) | HtmlInner::DocumentFragment(_) => {
+            Err(FactMiss::Inapplicable)
+        }
+    }
+}
+
+/// Namespace-qualified HTML/SVG/MathML element name, prefixed attribute name, or doctype public ID.
+fn qualified_name(node: HtmlNode<'_>) -> Result<SyntaxValue, FactMiss> {
+    match node.inner {
+        HtmlInner::Element(elem) => {
+            let ns = schemas::namespace_short(elem.namespace);
+            let mut full = String::with_capacity(ns.len() + 1_usize + elem.tag_name.len());
+            full.push_str(ns);
+            full.push(':');
+            full.push_str(elem.tag_name.as_ref());
+            Ok(SyntaxValue::Text(full.into()))
+        }
+        HtmlInner::Attribute(attr) => match attr.prefix.as_deref() {
+            Some(prefix) if !prefix.is_empty() => {
+                let mut full = String::with_capacity(prefix.len() + 1_usize + attr.name.len());
+                full.push_str(prefix);
+                full.push(':');
+                full.push_str(attr.name.as_ref());
+                Ok(SyntaxValue::Text(full.into()))
+            }
+            Some(_) | None => Ok(SyntaxValue::Text(attr.name.as_ref().into())),
+        },
+        HtmlInner::DocumentType(doctype) => doctype
+            .public_id
+            .as_deref()
+            .map(|public_id| SyntaxValue::Text(public_id.into()))
+            .ok_or(FactMiss::Inapplicable),
+        HtmlInner::Document(_)
+        | HtmlInner::Text(_)
+        | HtmlInner::Comment(_)
+        | HtmlInner::DocumentFragment(_) => Err(FactMiss::Inapplicable),
+    }
+}
+
+/// Decoded, raw-quote, and entity-escape string facts for HTML attributes, text, comments, and doctypes.
+fn string_fact(
+    node: HtmlNode<'_>,
+    source: SourceText<'_>,
+    bom: Offset,
+    property: SyntaxProperty,
+) -> Result<SyntaxValue, FactMiss> {
+    match node.inner {
+        HtmlInner::Attribute(attr) => attr_string_fact(attr, property),
+        HtmlInner::Text(text) => text_string_fact(text, property),
+        HtmlInner::Comment(comment) => {
+            if property == SyntaxProperty::StringDecoded {
+                Ok(SyntaxValue::Text(comment.data.as_ref().into()))
+            } else if property == SyntaxProperty::StringRaw
+                || property == SyntaxProperty::StringEscaped
+            {
+                Ok(SyntaxValue::Number(0_i64.into()))
+            } else {
+                Err(FactMiss::Inapplicable)
+            }
+        }
+        HtmlInner::DocumentType(doctype) => {
+            if property == SyntaxProperty::StringDecoded {
+                if let Some(raw) = doctype.raw.as_deref() {
+                    Ok(SyntaxValue::Text(raw.into()))
+                } else {
+                    let span = schemas::span_to_byte_span(doctype.span, bom);
+                    Ok(SyntaxValue::Text(slice_source(source, bom, span).into()))
+                }
+            } else {
+                Err(FactMiss::Inapplicable)
+            }
+        }
+        HtmlInner::Document(_) | HtmlInner::Element(_) | HtmlInner::DocumentFragment(_) => {
+            Err(FactMiss::Inapplicable)
+        }
+    }
+}
+
+/// String facts on an HTML attribute value (`Absent` when boolean attribute has no value).
+fn attr_string_fact(attr: &Attribute, property: SyntaxProperty) -> Result<SyntaxValue, FactMiss> {
+    let Some(decoded) = attr.value.as_deref() else {
+        return Err(FactMiss::Inapplicable);
+    };
+    if property == SyntaxProperty::StringDecoded {
+        Ok(SyntaxValue::Text(decoded.into()))
+    } else if property == SyntaxProperty::StringRaw {
+        let raw = attr.raw_value.as_deref().unwrap_or(decoded);
+        let unquoted = !(raw.starts_with('"') || raw.starts_with('\''));
+        Ok(SyntaxValue::Number(i64::from(unquoted).into()))
+    } else if property == SyntaxProperty::StringEscaped {
+        let raw = attr.raw_value.as_deref().unwrap_or(decoded);
+        let inner = strip_attr_quotes(raw);
+        let escaped = inner.contains('&') && inner != decoded;
+        Ok(SyntaxValue::Number(i64::from(escaped).into()))
+    } else {
+        Err(FactMiss::Inapplicable)
+    }
+}
+
+/// String facts on an HTML text node.
+fn text_string_fact(text: &Text, property: SyntaxProperty) -> Result<SyntaxValue, FactMiss> {
+    if property == SyntaxProperty::StringDecoded {
+        Ok(SyntaxValue::Text(text.data.as_ref().into()))
+    } else if property == SyntaxProperty::StringRaw {
+        Ok(SyntaxValue::Number(1_i64.into()))
+    } else if property == SyntaxProperty::StringEscaped {
+        let raw = text.raw.as_deref().unwrap_or(text.data.as_ref());
+        let escaped = raw.contains('&') && raw != text.data.as_ref();
+        Ok(SyntaxValue::Number(i64::from(escaped).into()))
+    } else {
+        Err(FactMiss::Inapplicable)
+    }
+}
+
+/// Strip matching surrounding ASCII quotes from a raw HTML attribute value.
+fn strip_attr_quotes(raw: &str) -> &str {
+    if let Some(inner) = raw.strip_prefix('"').and_then(|val| val.strip_suffix('"')) {
+        inner
+    } else if let Some(inner) = raw
+        .strip_prefix('\'')
+        .and_then(|val| val.strip_suffix('\''))
+    {
+        inner
+    } else {
+        raw
+    }
+}
+
+/// Slice `source` for `span` shifted by `bom`.
+fn slice_source(source: SourceText<'_>, bom: Offset, span: ByteSpan) -> &str {
+    let shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
+    let start = usize::try_from(u32::from(span.start))
+        .unwrap_or(0_usize)
+        .saturating_sub(shift);
+    let end = usize::try_from(u32::from(span.end))
+        .unwrap_or(0_usize)
+        .saturating_sub(shift);
+    source.0.get(start..end).unwrap_or_default()
+}
+
+/// Numeric literal facts on numeric HTML attribute values (e.g., `tabindex`, `colspan`, `width`).
+fn numeric_fact(node: HtmlNode<'_>, property: SyntaxProperty) -> Result<SyntaxValue, FactMiss> {
+    let HtmlInner::Attribute(attr) = node.inner else {
+        return Err(FactMiss::Inapplicable);
+    };
+    let Some(raw) = attr.value.as_deref() else {
+        return Err(FactMiss::Inapplicable);
+    };
+    let trimmed = raw.trim_matches(HTML_WHITESPACE);
+    if trimmed.is_empty() {
+        return Err(FactMiss::Inapplicable);
+    }
+    let form = classify_number(trimmed)?;
+    if property == SyntaxProperty::NumericRadix {
+        Ok(SyntaxValue::Number(DECIMAL_RADIX.into()))
+    } else if property == SyntaxProperty::NumericDigits {
+        Ok(SyntaxValue::Text(trimmed.into()))
+    } else if property == SyntaxProperty::NumericFloat {
+        Ok(SyntaxValue::Number(
+            i64::from(form == HtmlNumberForm::Float).into(),
+        ))
+    } else if property == SyntaxProperty::NumericValue {
+        if form != HtmlNumberForm::Integer {
+            return Err(FactMiss::Inapplicable);
+        }
+        let parsed = trimmed.parse::<i64>().map_err(|err| {
+            debug_assert!(!err.to_string().is_empty(), "parse error must be non-empty");
+            FactMiss::Overflow
+        })?;
+        Ok(SyntaxValue::Number(parsed.into()))
+    } else if property == SyntaxProperty::NumericOrder {
+        numeric_order_key(trimmed, form)
+    } else {
+        Err(FactMiss::Inapplicable)
+    }
+}
+
+/// Validate and classify an ASCII decimal number literal.
+fn classify_number(trimmed: &str) -> Result<HtmlNumberForm, FactMiss> {
+    let unsigned = trimmed
+        .strip_prefix('+')
+        .or_else(|| trimmed.strip_prefix('-'))
+        .unwrap_or(trimmed);
+    if unsigned.is_empty() {
+        return Err(FactMiss::Inapplicable);
+    }
+    if unsigned.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Ok(HtmlNumberForm::Integer);
+    }
+    if trimmed.parse::<f64>().is_ok_and(f64::is_finite) {
+        return Ok(HtmlNumberForm::Float);
+    }
+    Err(FactMiss::Inapplicable)
+}
+
+/// Build a lexicographically sortable numeric key for an HTML numeric attribute value.
+fn numeric_order_key(trimmed: &str, form: HtmlNumberForm) -> Result<SyntaxValue, FactMiss> {
+    match form {
+        HtmlNumberForm::Integer => {
+            let signed = trimmed.parse::<i128>().map_err(|err| {
+                debug_assert!(!err.to_string().is_empty(), "parse error must be non-empty");
+                FactMiss::Overflow
+            })?;
+            let magnitude = signed.unsigned_abs();
+            let (tag, bits) = if signed < 0_i128 {
+                ('0', !magnitude)
+            } else {
+                ('1', magnitude)
+            };
+            let mut key = String::with_capacity(34_usize);
+            if write!(key, "i{tag}{bits:032x}").is_err() {
+                return Err(FactMiss::Overflow);
+            }
+            Ok(SyntaxValue::Text(key.into()))
+        }
+        HtmlNumberForm::Float => {
+            let parsed = trimmed.parse::<f64>().map_err(|err| {
+                debug_assert!(!err.to_string().is_empty(), "parse error must be non-empty");
+                FactMiss::Inapplicable
+            })?;
+            let normalized = if parsed == 0.0_f64 { 0.0_f64 } else { parsed };
+            let bits = normalized.to_bits();
+            let ordered = if (bits & (1_u64 << 63_u32)) != 0_u64 {
+                !bits
+            } else {
+                bits ^ (1_u64 << 63_u32)
+            };
+            let mut key = String::with_capacity(17_usize);
+            if write!(key, "f{ordered:016x}").is_err() {
+                return Err(FactMiss::Overflow);
+            }
+            Ok(SyntaxValue::Text(key.into()))
+        }
+    }
+}
+
+/// Position-independent canonical expression key for HTML attributes and text nodes.
+fn expression_key(node: HtmlNode<'_>) -> Result<SyntaxValue, FactMiss> {
+    match node.inner {
+        HtmlInner::Attribute(attr) => {
+            let mut shape = String::with_capacity(
+                attr.name.len() + 1_usize + attr.value.as_deref().map_or(0_usize, str::len),
+            );
+            shape.push_str(attr.name.as_ref());
+            if let Some(val) = attr.value.as_deref() {
+                shape.push('=');
+                shape.push_str(val);
+            }
+            Ok(SyntaxValue::Expression(ExpressionKey {
+                shape: shape.into_boxed_str(),
+                literals: Vec::new().into_boxed_slice(),
+            }))
+        }
+        HtmlInner::Text(text) => {
+            let mut shape = String::with_capacity(text.data.len());
+            let mut first = true;
+            for word in text.data.split(HTML_WHITESPACE).filter(|w| !w.is_empty()) {
+                if !first {
+                    shape.push(' ');
+                }
+                shape.push_str(word);
+                first = false;
+            }
+            Ok(SyntaxValue::Expression(ExpressionKey {
+                shape: shape.into_boxed_str(),
+                literals: Vec::new().into_boxed_slice(),
+            }))
+        }
+        HtmlInner::Document(_)
+        | HtmlInner::DocumentType(_)
+        | HtmlInner::Element(_)
+        | HtmlInner::Comment(_)
+        | HtmlInner::DocumentFragment(_) => Err(FactMiss::Inapplicable),
+    }
+}

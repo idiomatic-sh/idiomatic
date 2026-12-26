@@ -1,0 +1,23 @@
+[[cases]]
+name = "flags_trailing_comma_in_inline_table"
+files = { "config.toml" = "dep = { version = \"1.0\", }\n" }
+expected = [
+    { rule = "no-inline-table-trailing-comma", file = "config.toml", start = 23, end = 24 },
+]
+
+[[cases]]
+name = "flags_only_trailing_comma_in_multi_entry_inline_table"
+files = { "config.toml" = "dep = { version = \"1.0\", optional = true, }\n" }
+expected = [
+    { rule = "no-inline-table-trailing-comma", file = "config.toml", start = 40, end = 41 },
+]
+
+[[cases]]
+name = "accepts_inline_table_without_trailing_comma"
+files = { "config.toml" = "dep = { version = \"1.0\", optional = true }\n" }
+expected = []
+
+[[cases]]
+name = "accepts_array_trailing_comma"
+files = { "config.toml" = "items = [\"a\", \"b\",]\n" }
+expected = []

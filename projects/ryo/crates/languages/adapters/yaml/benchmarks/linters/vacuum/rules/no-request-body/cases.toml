@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_get_with_request_body"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      requestBody:\n        content:\n          application/json:\n            schema:\n              type: string\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "no-request-body", file = "api.yaml", start = 86, end = 89 },
+]
+
+[[cases]]
+name = "accepts_post_with_request_body"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    post:\n      requestBody:\n        content:\n          application/json:\n            schema:\n              type: string\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

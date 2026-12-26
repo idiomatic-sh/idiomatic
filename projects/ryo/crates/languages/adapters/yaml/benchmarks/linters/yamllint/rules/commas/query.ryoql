@@ -1,0 +1,35 @@
+match c: token comma
+where len(leading_gap(c)) > 0;
+emit c suppress comments("commas") from "yaml/yamllint/yamllint-directives";
+
+match c: token comma
+where len(trailing_gap(c)) = 0;
+emit c suppress comments("commas") from "yaml/yamllint/yamllint-directives";
+
+match s: flow-sequence | flow-mapping {
+    has c: token comma,
+    has e: flow-node | flow-pair
+} where len(trailing_gap(c)) > 1
+  and trailing_gap(c) excludes "\n|\r"
+  and e.line = c.end_line
+  and e.start > c.end
+  and between(c, e) matches "^[ \t]+$";
+emit c suppress comments("commas") from "yaml/yamllint/yamllint-directives";
+
+match s: flow-sequence {
+    has c: token comma,
+    has r: token r-bracket
+} where len(trailing_gap(c)) > 1
+  and trailing_gap(c) excludes "\n|\r"
+  and r.line = c.end_line
+  and between(c, r) matches "^[ \t]+$";
+emit c suppress comments("commas") from "yaml/yamllint/yamllint-directives";
+
+match s: flow-mapping {
+    has c: token comma,
+    has r: token r-brace
+} where len(trailing_gap(c)) > 1
+  and trailing_gap(c) excludes "\n|\r"
+  and r.line = c.end_line
+  and between(c, r) matches "^[ \t]+$";
+emit c suppress comments("commas") from "yaml/yamllint/yamllint-directives";

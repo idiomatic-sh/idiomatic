@@ -1,0 +1,19 @@
+[[cases]]
+name = "ifnull-used"
+files = { "a.sql" = "SELECT IFNULL(a, 0) AS x FROM t;\n" }
+expected = [{ file = "a.sql", start = 7, end = 19 }]
+
+[[cases]]
+name = "nvl-used"
+files = { "a.sql" = "SELECT NVL(a, 0) AS x FROM t;\n" }
+expected = [{ file = "a.sql", start = 7, end = 16 }]
+
+[[cases]]
+name = "coalesce-ok"
+files = { "a.sql" = "SELECT COALESCE(a, 0) AS x FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT IFNULL(a, 0) AS x FROM t; -- noqa: CV02\n" }
+expected = []

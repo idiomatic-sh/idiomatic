@@ -17,7 +17,7 @@ use dhat::Profiler;
 use instrumentation::Off;
 use ryo_language::connection::concepts::facts::interface::CatalogFillServicePort as _;
 use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
-use ryo_operators::prepare::types::Demand;
+use ryo_language::Demand;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::FileId;

@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_string_requires"
+files = { "pyproject.toml" = "[build-system]\nrequires = \"setuptools\"\n" }
+expected = [
+    { rule = "pyproject-build-system-requires-type", file = "pyproject.toml", start = 26, end = 38 },
+]
+
+[[cases]]
+name = "flags_non_string_requires_element"
+files = { "pyproject.toml" = "[build-system]\nrequires = [123]\n" }
+expected = [
+    { rule = "pyproject-build-system-requires-type", file = "pyproject.toml", start = 27, end = 30 },
+]
+
+[[cases]]
+name = "accepts_string_array_requires"
+files = { "pyproject.toml" = "[build-system]\nrequires = [\"setuptools>=61\"]\n" }
+expected = []

@@ -1,0 +1,19 @@
+[[cases]]
+name = "role_presentation_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><table role=\"presentation\"><tbody><tr><td>A</td></tr></tbody></table></body></html>"
+
+[[cases.expected]]
+rule = "presentation-role-style"
+file = "index.html"
+start = 73
+end = 92
+
+[[cases]]
+name = "role_none_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><table role=\"none\"><tbody><tr><td>A</td></tr></tbody></table></body></html>"
+

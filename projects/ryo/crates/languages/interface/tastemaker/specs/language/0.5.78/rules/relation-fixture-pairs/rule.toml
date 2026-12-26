@@ -1,0 +1,115 @@
+description = "Every legacy relation fixture pairs its unit oracle, expected rows, and input file, and legacy providers declare at least one relation fixture."
+why = "Canonical DirectTree providers own zero legacy relation tables, while legacy numbered-tree providers must ship complete relation fixture triples (`src/fixtures/relations/{relation}.rs`, `tests/fixtures/relations/{relation}/expected.rs`, and `tests/fixtures/relations/{relation}/input.*`)."
+
+query = '''
+let files = select path as file from "filesystem.file";
+let direct-tree = select file from files where glob_any(file, "{src/outbound/syntax_tree/interface.rs,**/src/outbound/syntax_tree/interface.rs}");
+let cargo = select file from files where glob_any(file, "{Cargo.toml,**/Cargo.toml}");
+let crates = replace(from=cargo, text="file", pattern="Cargo\.toml$", replacement="", output="prefix");
+let dt-crates = replace(from=direct-tree, text="file", pattern="src/outbound/syntax_tree/interface\.rs$", replacement="", output="prefix");
+let legacy-crates = antijoin(left=crates, right=dt-crates, left-on=["prefix"], right-on=["prefix"]);
+
+let oracle-files = select file from files where glob_any(file, "{src/fixtures/relations/*.rs,**/src/fixtures/relations/*.rs}");
+let oracle-p = replace(from=oracle-files, text="file", pattern="src/fixtures/relations/[^/]+\.rs$", replacement="", output="prefix");
+let oracle-tail = replace(from=oracle-p, text="file", pattern="^.*src/fixtures/relations/", replacement="", output="tail");
+let oracles = replace(from=oracle-tail, text="tail", pattern="\.rs$", replacement="", output="relation");
+
+let row-files = select file from files where glob_any(file, "{tests/fixtures/relations/*/expected.rs,**/tests/fixtures/relations/*/expected.rs}");
+let row-p = replace(from=row-files, text="file", pattern="tests/fixtures/relations/[^/]+/expected\.rs$", replacement="", output="prefix");
+let row-tail = replace(from=row-p, text="file", pattern="^.*tests/fixtures/relations/", replacement="", output="tail");
+let rows = replace(from=row-tail, text="tail", pattern="/expected\.rs$", replacement="", output="relation");
+
+let input-files = select file from files where glob_any(file, "{tests/fixtures/relations/*/input.*,**/tests/fixtures/relations/*/input.*}");
+let input-p = replace(from=input-files, text="file", pattern="tests/fixtures/relations/[^/]+/input\..*$", replacement="", output="prefix");
+let input-tail = replace(from=input-p, text="file", pattern="^.*tests/fixtures/relations/", replacement="", output="tail");
+let inputs = replace(from=input-tail, text="tail", pattern="/input\..*$", replacement="", output="relation");
+
+let oracle-keys = project(from=oracles, columns=["prefix", "relation"]);
+let row-keys = project(from=rows, columns=["prefix", "relation"]);
+let input-keys = project(from=inputs, columns=["prefix", "relation"]);
+
+let u1 = union(left=oracle-keys, right=row-keys);
+let all-keys = union(left=u1, right=input-keys);
+
+let missing-oracle = antijoin(left=all-keys, right=oracle-keys, left-on=["prefix", "relation"], right-on=["prefix", "relation"]);
+let missing-rows = antijoin(left=all-keys, right=row-keys, left-on=["prefix", "relation"], right-on=["prefix", "relation"]);
+let has-inputs = project(from=input-keys, columns=["prefix"]);
+let keys-with-inputs = select l.prefix as prefix, l.relation as relation from all-keys as l join has-inputs as r on l.prefix = r.prefix;
+let missing-input = antijoin(left=keys-with-inputs, right=input-keys, left-on=["prefix", "relation"], right-on=["prefix", "relation"]);
+
+let oracle-raw = select concat(concat(concat(prefix, "src/fixtures/relations/"), relation), ".rs") as file, relation from missing-oracle;
+let oracle-out = extend(from=oracle-raw, values={"problem": "missing unit oracle `src/fixtures/relations/{relation}.rs` for relation fixture"});
+
+let rows-raw = select concat(concat(concat(prefix, "tests/fixtures/relations/"), relation), "/expected.rs") as file, relation from missing-rows;
+let rows-out = extend(from=rows-raw, values={"problem": "missing expected rows `tests/fixtures/relations/{relation}/expected.rs` for relation fixture"});
+
+let input-raw = select concat(concat(concat(prefix, "tests/fixtures/relations/"), relation), "/expected.rs") as file, relation from missing-input;
+let input-out = extend(from=input-raw, values={"problem": "missing input file `tests/fixtures/relations/{relation}/input.*` for relation fixture"});
+
+let has-any = project(from=all-keys, columns=["prefix"]);
+let empty-legacy = antijoin(left=legacy-crates, right=has-any, left-on=["prefix"], right-on=["prefix"]);
+let empty-proj = select concat(prefix, "Cargo.toml") as file from empty-legacy;
+let empty-rel = extend(from=empty-proj, values={"relation": ""});
+let empty-out = extend(from=empty-rel, values={"problem": "legacy language provider has zero relation fixtures"});
+
+let o-p = project(from=oracle-out, columns=["file", "relation", "problem"]);
+let r-p = project(from=rows-out, columns=["file", "relation", "problem"]);
+let i-p = project(from=input-out, columns=["file", "relation", "problem"]);
+let e-p = project(from=empty-out, columns=["file", "relation", "problem"]);
+
+let f1 = union(left=o-p, right=r-p);
+let f2 = union(left=f1, right=i-p);
+let findings = union(left=f2, right=e-p);
+emit findings subject "file" key("relation", "problem");
+'''
+
+[diagnostic]
+primary = "file"
+message = "{problem}"
+help = "Provide all three paired fixture files for each relation (`src/fixtures/relations/<relation>.rs`, `tests/fixtures/relations/<relation>/expected.rs`, and `tests/fixtures/relations/<relation>/input.*`), or remove legacy relation fixtures on DirectTree providers."
+
+[given]
+include = ["**"]
+
+[[scenarios]]
+id = "complete-legacy-triple-passes"
+scenario = "A legacy provider with a complete relation fixture triple passes."
+given.files.'Cargo.toml' = ''
+given.files.'src/fixtures/relations/function.rs' = ''
+given.files.'tests/fixtures/relations/function/expected.rs' = ''
+given.files.'tests/fixtures/relations/function/input.demo' = ''
+
+[[scenarios]]
+id = "direct-tree-zero-relations-passes"
+scenario = "A DirectTree provider with zero legacy relation fixtures passes."
+given.files.'Cargo.toml' = ''
+given.files.'src/outbound/syntax_tree/interface.rs' = ''
+
+[[scenarios]]
+id = "legacy-zero-relations-fails"
+scenario = "A legacy provider with zero relation fixtures fails."
+given.files.'Cargo.toml' = ''
+then.findings = [{ path = 'Cargo.toml' }]
+
+[[scenarios]]
+id = "input-without-rows-or-oracle-fails"
+scenario = "A relation fixture with only an input file reports missing oracle and expected rows."
+given.files.'Cargo.toml' = ''
+given.files.'tests/fixtures/relations/function/input.demo' = ''
+then.findings = [
+  { path = 'src/fixtures/relations/function.rs' },
+  { path = 'tests/fixtures/relations/function/expected.rs' },
+]
+
+[[scenarios]]
+id = "rows-without-input-fails"
+scenario = "A relation fixture with oracle and rows but no input file reports missing input."
+given.files.'Cargo.toml' = ''
+given.files.'src/fixtures/relations/syntax_tree.rs' = ''
+given.files.'tests/fixtures/relations/syntax_tree/expected.rs' = ''
+given.files.'tests/fixtures/relations/syntax_tree/input.demo' = ''
+given.files.'src/fixtures/relations/function.rs' = ''
+given.files.'tests/fixtures/relations/function/expected.rs' = ''
+then.findings = [
+  { path = 'tests/fixtures/relations/function/expected.rs' },
+]

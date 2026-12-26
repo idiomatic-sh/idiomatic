@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_get_verb_segment_in_path"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets/get\":{\"get\":{\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = [
+    { rule = "no-http-verbs-in-path", file = "api.json", start = 83, end = 94 },
+]
+
+[[cases]]
+name = "accepts_noun_only_path"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets/{petId}\":{\"get\":{\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = []

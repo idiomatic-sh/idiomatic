@@ -1,0 +1,8 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    value: v: "flow-node" | "block-node",
+    parent root_map: "block-mapping" | "flow-mapping" {
+        has sw: "block-mapping-pair" | "flow-pair" where sw.static_name = "swagger"
+    } where root_map.qualified_name = ""
+} where pair.static_name = "host"
+  and v.string_decoded matches "example\.com";
+emit v;

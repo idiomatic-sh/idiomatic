@@ -1,0 +1,19 @@
+[[cases]]
+name = "flags_wrong_nested_ul_indent"
+files = { "doc.md" = "# Title\n\n- Item 1\n   - Nested 3 spaces\n    - Nested 4 spaces\n" }
+expected = [
+    { rule = "MD007", file = "doc.md", line = 4 },
+    { rule = "MD007", file = "doc.md", line = 5 },
+]
+
+[[cases]]
+name = "flags_indented_top_level_ul"
+files = { "doc.md" = "# Title\n\n  - Indented top level\n" }
+expected = [
+    { rule = "MD007", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "accepts_two_space_nested_ul_and_ordered_parent"
+files = { "doc.md" = "# Title\n\n- Item 1\n  - Nested level 1\n    - Nested level 2\n\n1. Ordered\n   - Nested under ordered\n" }
+expected = []

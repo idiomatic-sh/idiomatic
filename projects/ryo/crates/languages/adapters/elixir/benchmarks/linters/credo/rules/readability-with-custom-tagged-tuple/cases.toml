@@ -1,0 +1,48 @@
+[[cases]]
+name = "tagged-tuple-placeholder-in-with-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    with {:user, {:ok, u}} <- {:user, fetch()},
+         {:ok, x} <- {:ok, u} do
+      x
+    end
+  end
+  defp fetch, do: {:ok, 1}
+end
+""" }
+expected = [
+  { rule = "readability-with-custom-tagged-tuple", file = "lib/demo.ex", line = 3 },
+  { rule = "readability-with-custom-tagged-tuple", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "normal-with-clauses-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    with {:ok, u} <- fetch(),
+         {:ok, x} <- verify(u) do
+      x
+    end
+  end
+  defp fetch, do: {:ok, 1}
+  defp verify(u), do: {:ok, u}
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    # credo:disable-for-next-line Credo.Check.Readability.WithCustomTaggedTuple
+    with {:user, {:ok, u}} <- {:user, fetch()} do
+      u
+    end
+  end
+  defp fetch, do: {:ok, 1}
+end
+""" }
+expected = []

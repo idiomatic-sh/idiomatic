@@ -159,6 +159,11 @@ files = { "case.ts" = "if (a === b && a !== c) {}\nif (f() === 1 && f() !== 1) {
 expected = []
 
 [[cases]]
+name = "identical-with-as"
+files = { "case.ts" = "if (a && a as string) {}\n" }
+expected = [{ file = "case.ts", start = 4, end = 5 }]
+
+[[cases]]
 name = "directive"
 files = { "case.ts" = "// eslint-disable-next-line const-comparisons\nif (a > 5 && a < 3) {}\n" }
 expected = []

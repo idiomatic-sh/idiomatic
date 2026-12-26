@@ -1,0 +1,6 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match s: "ansi-c-string" {
+    ancestor @posix_sh
+};
+emit s suppress comments("SC3003") from "bash/shellcheck/shellcheck-directives";

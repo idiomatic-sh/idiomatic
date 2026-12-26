@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_operation_id_with_spaces"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      operationId: list all pets\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "operation-operationId-valid-in-url", file = "api.yaml", start = 110, end = 123 },
+]
+
+[[cases]]
+name = "accepts_url_friendly_operation_id"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      operationId: list-pets_v1\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

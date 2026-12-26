@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_conflicting_property_types_in_allof"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"components\":{\"schemas\":{\"Bad\":{\"allOf\":[{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}}},{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}}}]}}},\"paths\":{}}" }
+expected = [
+    { rule = "allof-conflicts", file = "api.json", start = 184, end = 207 },
+]
+
+[[cases]]
+name = "accepts_compatible_integer_and_number_in_allof"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"components\":{\"schemas\":{\"Ok\":{\"allOf\":[{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"number\"}}},{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}}}]}}},\"paths\":{}}" }
+expected = []
+
+[[cases]]
+name = "accepts_distinct_properties_in_allof"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"components\":{\"schemas\":{\"Ok\":{\"allOf\":[{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\"}}},{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"integer\"}}}]}}},\"paths\":{}}" }
+expected = []

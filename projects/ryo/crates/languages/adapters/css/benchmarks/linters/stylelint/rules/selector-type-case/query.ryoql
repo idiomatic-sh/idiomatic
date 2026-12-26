@@ -1,0 +1,19 @@
+match tag: token "ident-token" {
+    parent "prelude" {
+        parent "qualified-rule"
+    },
+    not exists prev d: token "delim-token" where d.text in [".", "|"],
+    not exists prev token "colon-token"
+} where tag.static_name matches "[A-Z]"
+    and tag.static_name not in [
+        "altGlyph", "altGlyphDef", "altGlyphItem", "animateColor",
+        "animateMotion", "animateTransform", "clipPath", "feBlend",
+        "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix",
+        "feDiffuseLighting", "feDisplacementMap", "feDistantLight", "feDropShadow",
+        "feFlood", "feFuncA", "feFuncB", "feFuncG", "feFuncR",
+        "feGaussianBlur", "feImage", "feMerge", "feMergeNode",
+        "feMorphology", "feOffset", "fePointLight", "feSpecularLighting",
+        "feSpotLight", "feTile", "feTurbulence", "foreignObject",
+        "glyphRef", "hatchPath", "linearGradient", "radialGradient", "textPath"
+    ];
+emit tag suppress comments("selector-type-case") from "css/stylelint/stylelint-directives";

@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_map_from_just_filter_is_just"
+files = { "M.hs" = "module M where\nimport Data.Maybe\nf xs = map fromJust (filter isJust xs)\n" }
+expected = [
+    { rule = "use-cat-maybes", file = "M.hs", start = 40, end = 71 },
+]
+
+[[cases]]
+name = "flags_map_maybe_id"
+files = { "M.hs" = "module M where\nimport Data.Maybe\nf xs = mapMaybe id xs\n" }
+expected = [
+    { rule = "use-cat-maybes", file = "M.hs", start = 40, end = 51 },
+]
+
+[[cases]]
+name = "accepts_cat_maybes"
+files = { "M.hs" = "module M where\nimport Data.Maybe\nf xs = catMaybes xs\n" }
+expected = []

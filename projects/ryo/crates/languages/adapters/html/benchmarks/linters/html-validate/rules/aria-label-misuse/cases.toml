@@ -1,0 +1,36 @@
+[[cases]]
+name = "aria_label_on_non_nameable_elements_and_hidden_input_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div aria-label=\"Box\"></div><span aria-labelledby=\"id1\"></span><a aria-label=\"NoHref\"></a><input type=\"hidden\" aria-label=\"Secret\"></body></html>"
+
+[[cases.expected]]
+rule = "aria-label-misuse"
+file = "index.html"
+start = 71
+end = 87
+
+[[cases.expected]]
+rule = "aria-label-misuse"
+file = "index.html"
+start = 100
+end = 121
+
+[[cases.expected]]
+rule = "aria-label-misuse"
+file = "index.html"
+start = 132
+end = 151
+
+[[cases.expected]]
+rule = "aria-label-misuse"
+file = "index.html"
+start = 177
+end = 196
+
+[[cases]]
+name = "aria_label_on_interactive_landmark_and_roled_elements_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><nav aria-label=\"Main\"></nav><a href=\"/\" aria-label=\"Home\"></a><div role=\"region\" aria-label=\"Region\"></div><div tabindex=\"0\" aria-label=\"Focusable\"></div><button type=\"button\" aria-label=\"Close\"></button></body></html>"

@@ -1,0 +1,4 @@
+match id: "identifier" {
+    shadowed "import-spec"
+} where id.static_name != "_" and id.binding_access = "declaration";
+emit id suppress comments("import-shadowing") from "go/revive/revive-directives";

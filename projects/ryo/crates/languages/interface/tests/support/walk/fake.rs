@@ -27,8 +27,8 @@ use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePo
 use ryo_language::connection::concepts::fillers::interface::NamedFills;
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
-use ryo_operators::prepare::types::Demand;
-use ryo_operators::run::types::TextCarriage;
+use ryo_language::Demand;
+use ryo_language::TextCarriage;
 use ryo_relations::catalog::schema::{
     Function, FunctionRow, SyntaxErrorRow, TokenLink, TokenLinkColumn, TokenLinkRow,
 };
@@ -334,6 +334,8 @@ impl<D: Dictionaries, Q: DiagnosticsServicePort + Clone + Send + Sync + 'static>
         }
         fn vocabulary(&self) -> WalkVocabulary {
             WalkVocabulary {
+                grammar: Vec::new(),
+                roots: Vec::new(),
                 node_kinds: 0_usize.into(),
                 kinds: WalkKinds(vec![NameText::from("blank"), NameText::from("root"), NameText::from("word")]),
                 fields: FieldNames(vec![NameText::from(""), NameText::from("name")]),

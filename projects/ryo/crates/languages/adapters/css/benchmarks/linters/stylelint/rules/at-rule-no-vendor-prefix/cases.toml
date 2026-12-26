@@ -1,0 +1,19 @@
+[[cases]]
+name = "webkit-keyframes"
+files = { "a.css" = "@-webkit-keyframes spin { from { opacity: 0; } }\n" }
+expected = [{ file = "a.css", start = 0, end = 48 }]
+
+[[cases]]
+name = "ms-viewport"
+files = { "a.css" = "@-ms-viewport { width: device-width; }\n" }
+expected = [{ file = "a.css", start = 0, end = 38 }]
+
+[[cases]]
+name = "standard-keyframes-ok"
+files = { "a.css" = "@keyframes spin { from { opacity: 0; } }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line at-rule-no-vendor-prefix */\n@-webkit-keyframes spin { from { opacity: 0; } }\n" }
+expected = []

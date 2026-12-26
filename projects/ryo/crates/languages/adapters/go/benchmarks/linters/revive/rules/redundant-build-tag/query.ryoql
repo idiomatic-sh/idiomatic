@@ -1,0 +1,2 @@
+match l: line where l.text matches "^//\s*\+build\b";
+emit l suppress comments("redundant-build-tag") from "go/revive/revive-directives";

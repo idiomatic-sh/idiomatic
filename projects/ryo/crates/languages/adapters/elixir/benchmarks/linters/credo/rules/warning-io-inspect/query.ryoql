@@ -1,0 +1,4 @@
+match c: call {
+    not exists has arguments { count(has _) > 2 }
+} where c.static_name = "inspect" and c.qualified_name = "IO.inspect";
+emit c suppress comments("Credo.Check.Warning.IoInspect") from "elixir/credo/credo-directives";

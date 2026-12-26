@@ -279,6 +279,36 @@ files = { "case.js" = "export default {\n  renderBuiltUrl(filename, { hostId, ho
 expected = [{ file = "case.js", start = 46, end = 52 }, { file = "case.js", start = 54, end = 62 }]
 
 [[cases]]
+name = "exported-arrow-local-destructure"
+files = { "case.ts" = "export const f = (o: any) => {\n  const { a, ...rest } = o;\n  return rest;\n};\n" }
+expected = [{ file = "case.ts", start = 41, end = 42 }]
+
+[[cases]]
+name = "js-jsx-pragma-import"
+files = { "case.js" = "import React from 'react';\nexport const C = () => <div />;\n" }
+expected = []
+
+[[cases]]
+name = "destructured-type-annotation-param"
+files = { "case.ts" = "export async function f(p: string) {\n  const { default: run }: { default: (ms: number) => void } = await import(p);\n  return run;\n}\n" }
+expected = []
+
+[[cases]]
+name = "unused-infer-type"
+files = { "case.ts" = "export type X<T> = T extends [infer A, infer B] ? B : never;\n" }
+expected = [{ file = "case.ts", start = 36, end = 37 }]
+
+[[cases]]
+name = "self-assign-in-callback-not-unused"
+files = { "case.ts" = "export function f(run: (cb: () => void) => void, b: boolean) {\n  let flag = false;\n  run(() => { flag = flag || b; });\n}\n" }
+expected = []
+
+[[cases]]
+name = "self-increment-in-nested-arrow"
+files = { "case.ts" = "export const f = (run: (cb: () => void) => void) => {\n  let calls = 0;\n  run(() => { calls++; });\n};\n" }
+expected = [{ file = "case.ts", start = 60, end = 65 }]
+
+[[cases]]
 name = "js-invalid-code"
 comparison = "full"
 files = { "syntax-error.js" = "invalid code\n" }

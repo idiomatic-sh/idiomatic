@@ -1,0 +1,25 @@
+[[cases]]
+name = "label_for_div_and_hidden_input_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><label for=\"box\">Box</label><div id=\"box\"></div><label for=\"hid\">Hid</label><input id=\"hid\" type=\"hidden\"></body></html>"
+
+[[cases.expected]]
+rule = "valid-for"
+file = "index.html"
+start = 73
+end = 82
+
+[[cases.expected]]
+rule = "valid-for"
+file = "index.html"
+start = 121
+end = 130
+
+[[cases]]
+name = "label_for_input_and_select_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><label for=\"u\">User</label><input id=\"u\" type=\"text\"><label for=\"s\">Pick</label><select id=\"s\"></select></body></html>"
+

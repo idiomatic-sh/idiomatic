@@ -1,0 +1,23 @@
+[[cases]]
+name = "join-fmap"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = join (fmap f x)\n" }
+expected = [{ rule = "use-bind-flipped", file = "Case.hs", start = 26, end = 41 }]
+
+[[cases]]
+name = "join-fmap-op"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = join (f <$> x)\n" }
+expected = [{ rule = "use-bind-flipped", file = "Case.hs", start = 26, end = 40 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = f =<< x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use =<<\" #-}\nmodule Case where\nh f x = join (fmap f x)\n" }
+expected = []

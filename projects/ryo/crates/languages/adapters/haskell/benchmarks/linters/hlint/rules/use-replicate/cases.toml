@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_take_n_of_repeat_x"
+files = { "M.hs" = "module M where\nf n x = take n (repeat x)\n" }
+expected = [
+    { rule = "use-replicate", file = "M.hs", start = 23, end = 40 },
+]
+
+[[cases]]
+name = "accepts_replicate"
+files = { "M.hs" = "module M where\nf n x = replicate n x\n" }
+expected = []

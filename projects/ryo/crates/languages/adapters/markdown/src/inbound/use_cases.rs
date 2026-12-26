@@ -1,4 +1,3 @@
-//! The use cases the Markdown language implements from `ryo_language`.
+//! Inbound use cases for the Markdown provider.
 
-pub(crate) mod project;
 pub(crate) mod walk;

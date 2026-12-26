@@ -1,4 +1,3 @@
-//! The go language's inbound use cases: `walk` and `project`.
+//! Inbound use cases exposed by the Go language provider.
 
-pub(crate) mod project;
 pub(crate) mod walk;

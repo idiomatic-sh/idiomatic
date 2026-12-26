@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_double_negate"
+files = { "M.hs" = "module M where\nf x = negate (negate x)\n" }
+expected = [
+    { rule = "redundant-negate", file = "M.hs", start = 21, end = 38 },
+]
+
+[[cases]]
+name = "accepts_single_negate"
+files = { "M.hs" = "module M where\nf x = negate x\n" }
+expected = []

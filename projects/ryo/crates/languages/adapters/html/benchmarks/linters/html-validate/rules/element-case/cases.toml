@@ -1,0 +1,19 @@
+[[cases]]
+name = "uppercase_div_tags_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><DIV>Hi</DIV></body></html>"
+
+[[cases.expected]]
+rule = "element-case"
+file = "index.html"
+start = 66
+end = 71
+
+[[cases]]
+name = "lowercase_html_and_svg_camel_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div><svg><linearGradient></linearGradient></svg></div></body></html>"
+

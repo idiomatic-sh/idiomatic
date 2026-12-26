@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_formdata_without_valid_consumes"
+files = { "swagger.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.acme.org\",\"schemes\":[\"https\"],\"paths\":{\"/upload\":{\"post\":{\"consumes\":[\"application/json\"],\"parameters\":[{\"name\":\"file\",\"in\":\"formData\",\"type\":\"file\",\"description\":\"F\"}],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = [
+    { rule = "oas2-operation-formData-consume-check", file = "swagger.json", start = 203, end = 207 },
+]
+
+[[cases]]
+name = "accepts_formdata_with_multipart_consumes"
+files = { "swagger.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.acme.org\",\"schemes\":[\"https\"],\"paths\":{\"/upload\":{\"post\":{\"consumes\":[\"multipart/form-data\"],\"parameters\":[{\"name\":\"file\",\"in\":\"formData\",\"type\":\"file\",\"description\":\"F\"}],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = []

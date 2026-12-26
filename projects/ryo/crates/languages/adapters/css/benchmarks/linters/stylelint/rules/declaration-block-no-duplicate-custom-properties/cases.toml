@@ -1,0 +1,19 @@
+[[cases]]
+name = "duplicate-custom-property"
+files = { "a.css" = "a {\n  --foo: 1;\n  --foo: 2;\n}\n" }
+expected = [{ file = "a.css", start = 18, end = 26 }]
+
+[[cases]]
+name = "distinct-custom-properties-ok"
+files = { "a.css" = "a {\n  --foo: 1;\n  --bar: 2;\n}\n" }
+expected = []
+
+[[cases]]
+name = "separate-blocks-ok"
+files = { "a.css" = "a { --foo: 1; }\nb { --foo: 2; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "a {\n  --foo: 1;\n  /* stylelint-disable-next-line declaration-block-no-duplicate-custom-properties */\n  --foo: 2;\n}\n" }
+expected = []

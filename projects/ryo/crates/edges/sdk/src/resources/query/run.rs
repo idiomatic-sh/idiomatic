@@ -1,9 +1,7 @@
-//! `query run`: tabular RyoQL execution over a repository.
+//! `query run` SDK entry composing caller-selected `QueryUseCase` execution.
 
 pub(crate) mod composition;
-pub(crate) mod connections;
-pub(crate) mod constants;
-mod entry;
+pub(crate) mod entry;
 pub(crate) mod errors;
 pub(crate) mod factory;
 pub(crate) mod interface;

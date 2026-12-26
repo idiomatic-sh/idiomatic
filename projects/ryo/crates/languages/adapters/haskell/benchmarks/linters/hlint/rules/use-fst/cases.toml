@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_tuple_first_projection_lambda"
+files = { "M.hs" = "module M where\nf = \\(x, _) -> x\n" }
+expected = [
+    { rule = "use-fst", file = "M.hs", start = 19, end = 31 },
+]
+
+[[cases]]
+name = "accepts_fst"
+files = { "M.hs" = "module M where\nf = fst\n" }
+expected = []

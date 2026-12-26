@@ -1,0 +1,19 @@
+[[cases]]
+name = "unescaped-newline-in-selector-string"
+files = { "a.css" = "a[title=\"foo\nbar\"] { color: red; }\n" }
+expected = [{ file = "a.css", start = 8, end = 12 }]
+
+[[cases]]
+name = "single-line-string-ok"
+files = { "a.css" = "a[title=\"foobar\"] { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "escaped-newline-string-ok"
+files = { "a.css" = "a[title=\"foo\\\nbar\"] { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line string-no-newline */\na[title=\"foo\nbar\"] { color: red; }\n" }
+expected = []

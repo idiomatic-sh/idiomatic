@@ -1,0 +1,17 @@
+[[cases]]
+name = "unquoted-case-pattern"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\npat=foo\ncase \"$1\" in\n  $pat) echo hi ;;\nesac\n" }
+expected = [{ rule = "SC2254", file = "case.sh", start = 35, end = 39 }]
+
+[[cases]]
+name = "quoted-case-pattern-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\npat=foo\ncase \"$1\" in\n  \"$pat\") echo hi ;;\nesac\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\npat=foo\ncase \"$1\" in\n  # shellcheck disable=SC2254\n  $pat) echo hi ;;\nesac\n" }
+expected = []

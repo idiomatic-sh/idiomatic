@@ -1,0 +1,24 @@
+[[cases]]
+name = "bare-ignore"
+files = { "src/lib.rs" = "#[cfg(test)]\nmod tests {\n    #[test]\n    #[ignore]\n    fn ignored() {}\n    #[test]\n    fn runs() {}\n}\n" }
+expected = [{ file = "src/lib.rs", start = 43, end = 49 }]
+
+[[cases]]
+name = "ignored-with-a-reason"
+files = { "src/lib.rs" = "#[cfg(test)]\nmod tests {\n    #[test]\n    #[ignore = \"minutes of builds\"]\n    fn ignored_with_a_reason() {}\n}\n" }
+expected = [{ file = "src/lib.rs", start = 43, end = 49 }]
+
+[[cases]]
+name = "ignored-in-a-macro-body"
+files = { "src/lib.rs" = "macro_rules! property_test {\n    ($name:ident) => {\n        #[test]\n        #[ignore]\n        fn $name() {}\n    };\n}\n" }
+expected = [{ file = "src/lib.rs", start = 78, end = 84 }]
+
+[[cases]]
+name = "ignored-when-tested"
+files = { "src/lib.rs" = "#[cfg(test)]\nmod tests {\n    #[test]\n    #[cfg_attr(test, ignore)]\n    fn ignored_when_tested() {}\n}\n" }
+expected = [{ file = "src/lib.rs", start = 58, end = 64 }]
+
+[[cases]]
+name = "tests-run-function-named-ignore-ignore-doc"
+files = { "src/lib.rs" = "/// ```ignore\n/// example();\n/// ```\npub fn ignore(value: u8) -> u8 { value }\n" }
+expected = []

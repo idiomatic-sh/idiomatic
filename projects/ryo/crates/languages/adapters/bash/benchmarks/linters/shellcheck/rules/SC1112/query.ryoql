@@ -1,0 +1,4 @@
+match s: "raw-string" {
+    has tok: token "raw-string-lex" where tok.matches = "[\u2018\u2019]"
+};
+emit s suppress comments("SC1112") from "bash/shellcheck/shellcheck-directives";

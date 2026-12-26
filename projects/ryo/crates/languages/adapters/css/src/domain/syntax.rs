@@ -1,7 +1,8 @@
-//! The css domain's `syntax` concept.
+//! CSS syntax vocabulary, kind codes, path recognition, and static production closures.
 
 pub(crate) mod constants;
 pub(crate) mod factory;
+pub(crate) mod interface;
 mod service;
 pub(crate) mod types;
 

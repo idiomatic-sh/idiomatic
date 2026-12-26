@@ -8,7 +8,6 @@ pub(crate) mod outbound;
 
 mod domain;
 pub mod settings;
-mod types;
 
 #[cfg(test)]
 pub(crate) mod cases;

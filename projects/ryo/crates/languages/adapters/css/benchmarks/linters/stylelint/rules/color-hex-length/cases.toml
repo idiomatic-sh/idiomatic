@@ -1,0 +1,29 @@
+[[cases]]
+name = "long-6-digit-hex"
+files = { "a.css" = "a { color: #ffffff; }\n" }
+expected = [{ file = "a.css", start = 11, end = 18 }]
+
+[[cases]]
+name = "long-8-digit-hex"
+files = { "a.css" = "a { color: #aabbccdd; }\n" }
+expected = [{ file = "a.css", start = 11, end = 20 }]
+
+[[cases]]
+name = "non-shortenable-hex-ok"
+files = { "a.css" = "a { color: #123456; }\n" }
+expected = []
+
+[[cases]]
+name = "short-hex-ok"
+files = { "a.css" = "a { color: #fff; }\n" }
+expected = []
+
+[[cases]]
+name = "id-selector-not-flagged"
+files = { "a.css" = "#ffffff { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a { color: #ffffff; } /* stylelint-disable-line color-hex-length */\n" }
+expected = []

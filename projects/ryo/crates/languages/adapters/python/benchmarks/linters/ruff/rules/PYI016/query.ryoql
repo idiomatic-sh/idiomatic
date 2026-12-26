@@ -1,60 +1,264 @@
-import observation_matches from "python/ruff/suppress-matches";
-import type_context from "python/ruff/type-definition-context";
-import pipe_operands from "python/ruff/pipe-operands";
-let nodes = select id, kind, file from "semantic-syntax";
-let children = select parent, child, field, ordinal, file from "semantic-child";
-let pipes = pipe_operands();
-let pipe_tokens = select file from "semantic-syntax" where text="|";
-let pipe_files = group-count(from=pipe_tokens,keys=[file],count="count");
-let binary_unions = select l.id as id,l.left as left,l.right as right,l.file as file from pipe_files as r join pipes as l on l.file=r.file;
-let left_edges = select id as source,left as destination,left as edge,0 as position,file from binary_unions;
-let right_edges = select id as source,right as destination,right as edge,1 as position,file from binary_unions;
-let binary_edges = union(left=left_edges,right=right_edges);
-let subscripts = select id, file from nodes where kind = "subscript";
-let values = select l.id as subscript, r.child as value, r.ordinal as position, l.file as file from subscripts as l join children as r on l.id = r.parent and l.file = r.file where r.field = "value";
-let union_names = select id, file from "qualified-name" where path = "typing.Union" or path = "typing_extensions.Union" or path = "_typeshed.Union";
-let optional_names = select id, file from "qualified-name" where path = "typing.Optional" or path = "typing_extensions.Optional" or path = "_typeshed.Optional";
-let typed_unions = select l.subscript as id, l.file as file from values as l join union_names as r on l.value = r.id and l.file = r.file;
-let optionals = select l.subscript as id, l.file as file from values as l join optional_names as r on l.value = r.id and l.file = r.file;
-let slices = select parent as subscript, child as slice, ordinal as position, file from children where field = "slice";
-let union_slices = select l.id as source, r.slice as slice, r.position as position, l.file as file from typed_unions as l join slices as r on l.id = r.subscript and l.file = r.file;
-let tuples = select id, file from nodes where kind = "tuple";
-let tuple_slices = select l.source as source, l.slice as slice, l.file as file from union_slices as l join tuples as r on l.slice = r.id and l.file = r.file;
-let tuple_edges = select l.source as source, r.child as destination, r.child as edge, r.ordinal as position, l.file as file from tuple_slices as l join children as r on l.slice = r.parent and l.file = r.file where r.field = "elts";
-let scalar_slices = antijoin(left=union_slices, right=tuples, left-on=["slice","file"], right-on=["id","file"]);
-let scalar_edges = select source, slice as destination, slice as edge, position, file from scalar_slices;
-let optional_value_edges = select l.id as source, r.value as destination, r.value as edge, r.position as position, l.file as file from optionals as l join values as r on l.id = r.subscript and l.file = r.file;
-let optional_slice_edges = select l.id as source, r.slice as destination, r.slice as edge, r.position as position, l.file as file from optionals as l join slices as r on l.id = r.subscript and l.file = r.file;
-let typed_edges = union(left=tuple_edges, right=scalar_edges);
-let optional_edges = union(left=optional_value_edges, right=optional_slice_edges);
-let edges_a = union(left=binary_edges, right=typed_edges);
-let edges = union(left=edges_a, right=optional_edges);
-let pipe_ids = select id,file from binary_unions;
-let union_containers = union(left=pipe_ids, right=typed_unions);
-let containers = union(left=union_containers, right=optionals);
-let contexts = type_context(expressions=containers);
-let typed_binary_roots = select l.id as id, l.file as file from binary_unions as l join contexts as r on l.id = r.id and l.file = r.file where r.kind = "type";
-let subscript_roots = union(left=typed_unions, right=optionals);
-let visited_typed_roots = select l.id as id, l.file as file from subscript_roots as l join contexts as r on l.id = r.id and l.file = r.file;
-let possible_roots = union(left=typed_binary_roots, right=visited_typed_roots);
-let nested_roots = select destination as id, file from edges;
-let selected_roots = antijoin(left=possible_roots, right=nested_roots, left-on=["id","file"], right-on=["id","file"]);
-let roots = select id as root, file from selected_roots;
-let visits = ordered-dfs(from=roots, root="root", edges=edges, source="source", destination="destination", order="position", edge="edge", keys=["file"], output="visit");
-let leaves = antijoin(left=visits, right=containers, left-on=["destination","file"], right-on=["id","file"]);
-let constants = select id, file from nodes where kind = "constant";
-let null_constants = select l.id as id, l.file as file from "literal-properties" as l join constants as r on l.id = r.id and l.file = r.file where l.kind = "null";
-let null_nodes = union(left=null_constants, right=optional_names);
-let null_members = select l.root as root, l.destination as id, l.visit as visit, l.file as file from leaves as l join null_nodes as r on l.destination = r.id and l.file = r.file;
-let ordinary_members = antijoin(left=leaves, right=null_nodes, left-on=["destination","file"], right-on=["id","file"]);
-let shaped_members = select l.root as root, l.destination as id, l.visit as visit, l.file as file, r.shape as shape from ordinary_members as l join "expression-shape" as r on l.destination = r.id and l.file = r.file;
-let duplicate_ordinary = select l.id as id, l.file as file from shaped_members as l join shaped_members as r on l.root = r.root and l.shape = r.shape and l.file = r.file where r.visit < l.visit;
-let duplicate_nulls = select l.id as id, l.file as file from null_members as l join null_members as r on l.root = r.root and l.file = r.file where r.visit < l.visit;
-let duplicate_ids = union(left=duplicate_ordinary, right=duplicate_nulls);
-let candidates = select l.id as id, l.file as file, r.span as span, r."start-line" as line from duplicate_ids as l join "source-location" as r on l.id = r.id and l.file = r.file;
-let violations_matches = observation_matches(candidates=candidates, code="PYI016");
-let violations = antijoin(left=candidates, right=violations_matches, left-on=[id, span], right-on=[id, span]);
-let ruf100_directives = select directive, file from violations_matches where scope < 2;
-let ruf100_used = extend(from=ruf100_directives, values={code: "PYI016"});
-observe ruf100_used as noqa_matches;
-emit violations subject file key(id);
+const UNION_NAMES = ["typing.Union", "typing_extensions.Union", "_typeshed.Union"];
+const OPT_NAMES = ["typing.Optional", "typing_extensions.Optional", "_typeshed.Optional"];
+const UNION_OR_OPT = [
+    "typing.Union", "typing_extensions.Union", "_typeshed.Union",
+    "typing.Optional", "typing_extensions.Optional", "_typeshed.Optional"
+];
+const TYPING_SUBSCRIPTS = [
+    "typing.Union", "typing_extensions.Union", "_typeshed.Union",
+    "typing.Optional", "typing_extensions.Optional", "_typeshed.Optional",
+    "typing.Annotated", "typing_extensions.Annotated",
+    "typing.TypedDict", "typing_extensions.TypedDict",
+    "builtins.list", "builtins.dict", "builtins.set", "builtins.frozenset",
+    "builtins.tuple", "builtins.type"
+];
+const TYPE_CALLS = [
+    "typing.TypeVar", "typing_extensions.TypeVar",
+    "typing.TypedDict", "typing_extensions.TypedDict",
+    "typing.NamedTuple", "typing_extensions.NamedTuple",
+    "typing.TypeAliasType", "typing_extensions.TypeAliasType",
+    "typing.NewType", "typing_extensions.NewType",
+    "typing.cast", "typing_extensions.cast",
+    "mypy_extensions.Arg", "mypy_extensions.DefaultArg",
+    "mypy_extensions.NamedArg", "mypy_extensions.DefaultNamedArg",
+    "mypy_extensions.VarArg", "mypy_extensions.KwArg"
+];
+
+step pipe = b: "bin-op".left where b.op = "|"
+          | b: "bin-op".right where b.op = "|";
+
+pattern arm1 = m1: _ {}
+             | subscript { value: u1a: name | attribute where u1a.qualified_name in @UNION_OR_OPT, slice: through(pipe)* m1: _ }
+             | subscript { value: u1b: name | attribute where u1b.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* m1: _ } }
+             | subscript { value: u1c: name | attribute where u1c.qualified_name in @UNION_OR_OPT, slice: through(pipe)* subscript { value: u1d: name | attribute where u1d.qualified_name in @UNION_OR_OPT, slice: through(pipe)* m1: _ } }
+             | subscript { value: u1e: name | attribute where u1e.qualified_name in @UNION_OR_OPT, slice: through(pipe)* subscript { value: u1f: name | attribute where u1f.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* m1: _ } } }
+             | subscript { value: u1g: name | attribute where u1g.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* subscript { value: u1h: name | attribute where u1h.qualified_name in @UNION_OR_OPT, slice: through(pipe)* m1: _ } } }
+             | subscript { value: u1i: name | attribute where u1i.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* subscript { value: u1j: name | attribute where u1j.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* m1: _ } } } };
+
+pattern arm2 = m2: _ {}
+             | subscript { value: u2a: name | attribute where u2a.qualified_name in @UNION_OR_OPT, slice: through(pipe)* m2: _ }
+             | subscript { value: u2b: name | attribute where u2b.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* m2: _ } }
+             | subscript { value: u2c: name | attribute where u2c.qualified_name in @UNION_OR_OPT, slice: through(pipe)* subscript { value: u2d: name | attribute where u2d.qualified_name in @UNION_OR_OPT, slice: through(pipe)* m2: _ } }
+             | subscript { value: u2e: name | attribute where u2e.qualified_name in @UNION_OR_OPT, slice: through(pipe)* subscript { value: u2f: name | attribute where u2f.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* m2: _ } } }
+             | subscript { value: u2g: name | attribute where u2g.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* subscript { value: u2h: name | attribute where u2h.qualified_name in @UNION_OR_OPT, slice: through(pipe)* m2: _ } } }
+             | subscript { value: u2i: name | attribute where u2i.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* subscript { value: u2j: name | attribute where u2j.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* m2: _ } } } };
+
+pattern opt1 = os1: subscript { value: ov1: name | attribute where ov1.qualified_name in @OPT_NAMES }
+             | subscript { value: oa1: name | attribute where oa1.qualified_name in @UNION_OR_OPT, slice: through(pipe)* os1: subscript { value: ov1: name | attribute where ov1.qualified_name in @OPT_NAMES } }
+             | subscript { value: ob1: name | attribute where ob1.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* os1: subscript { value: ov1: name | attribute where ov1.qualified_name in @OPT_NAMES } } };
+
+pattern opt2 = os2: subscript { value: ov2: name | attribute where ov2.qualified_name in @OPT_NAMES }
+             | subscript { value: oa2: name | attribute where oa2.qualified_name in @UNION_OR_OPT, slice: through(pipe)* os2: subscript { value: ov2: name | attribute where ov2.qualified_name in @OPT_NAMES } }
+             | subscript { value: ob2: name | attribute where ob2.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* os2: subscript { value: ov2: name | attribute where ov2.qualified_name in @OPT_NAMES } } };
+
+pattern none1 = c1: constant where c1.text = "None"
+              | subscript { value: na1: name | attribute where na1.qualified_name in @UNION_OR_OPT, slice: through(pipe)* c1: constant where c1.text = "None" }
+              | subscript { value: nb1: name | attribute where nb1.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* c1: constant where c1.text = "None" } };
+
+pattern none2 = c2: constant where c2.text = "None"
+              | subscript { value: na2: name | attribute where na2.qualified_name in @UNION_OR_OPT, slice: through(pipe)* c2: constant where c2.text = "None" }
+              | subscript { value: nb2: name | attribute where nb2.qualified_name in @UNION_NAMES, slice: tuple { elts: through(pipe)* c2: constant where c2.text = "None" } };
+
+match u: "bin-op" {
+    left: through(pipe)* @arm1,
+    right: through(pipe)* @arm2
+} where u.op = "vbar"
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
+    slice: tuple {
+        elts: through(pipe)* @arm1,
+        elts: through(pipe)* @arm2
+    }
+} where m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: ov: name | attribute where ov.qualified_name in @OPT_NAMES,
+    slice: through(pipe)* @none2
+};
+emit c2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: ov1: name | attribute where ov1.qualified_name in @OPT_NAMES,
+    slice: through(pipe)* @opt2
+};
+emit ov2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: "bin-op" {
+    left: through(pipe)* @opt1,
+    right: through(pipe)* @none2
+} where u.op = "vbar";
+emit c2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: "bin-op" {
+    left: through(pipe)* @none1,
+    right: through(pipe)* @opt2
+} where u.op = "vbar";
+emit ov2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: "bin-op" {
+    left: through(pipe)* @opt1,
+    right: through(pipe)* @opt2
+} where u.op = "vbar";
+emit ov2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
+    slice: tuple {
+        elts: through(pipe)* @opt1,
+        elts: through(pipe)* @none2
+    }
+} where os1.start < c2.start;
+emit c2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
+    slice: tuple {
+        elts: through(pipe)* @none1,
+        elts: through(pipe)* @opt2
+    }
+} where c1.start < os2.start;
+emit ov2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in @UNION_NAMES,
+    slice: tuple {
+        elts: through(pipe)* @opt1,
+        elts: through(pipe)* @opt2
+    }
+} where os1.start < os2.start;
+emit ov2 suppress comments("PYI016") from "python/ruff/noqa-directives";
+
+match w: "bin-op" where w.op = "|";
+exclude w;
+
+match w: subscript { value: wv: name | attribute where wv.qualified_name in @UNION_OR_OPT };
+exclude w;
+
+match w: tuple { parent subscript { value: wv: name | attribute where wv.qualified_name in @UNION_NAMES } };
+exclude w;
+
+match u: "bin-op" {
+    not exists ancestor "ann-assign" { annotation: _ },
+    not exists ancestor arg { annotation: _ },
+    not exists ancestor "function-def" | "async-function-def" { returns: _ },
+    not exists ancestor "type-alias",
+    not exists ancestor "type-var" | "type-var-tuple" | "param-spec",
+    not exists ancestor subscript { value: sv: name | attribute where sv.qualified_name in @TYPING_SUBSCRIPTS },
+    not exists ancestor call { func: f: name | attribute where f.qualified_name in @TYPE_CALLS },
+    right: through(pipe)* @arm2
+} where u.op = "vbar";
+exclude m2;
+
+match a: assign { targets: contains u: "bin-op" { right: through(pipe)* @arm2 } where u.op = "|" };
+exclude m2;
+
+match s: subscript {
+    value: av: name | attribute where av.qualified_name in ["typing.Annotated", "typing_extensions.Annotated"],
+    slice: tuple { elts: meta: _ { contains_self u: "bin-op" { right: through(pipe)* @arm2 } where u.op = "|" } }
+} where meta.field_index >= 1;
+exclude m2;
+
+match c: call {
+    not exists func: f1: name | attribute where f1.qualified_name in @TYPE_CALLS,
+    not exists func: f2: name | attribute where f2.qualified_name = "builtins.bool",
+    has element "call-arguments" { contains u: "bin-op" { right: through(pipe)* @arm2 } where u.op = "|" }
+};
+exclude m2;
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "builtins.bool",
+    has element "call-arguments" { has keyword { value: contains_self m2: _ } }
+};
+exclude m2;
+
+match call {
+    func: f: name | attribute where f.qualified_name in ["typing.TypeVar", "typing_extensions.TypeVar"],
+    has element "call-arguments" {
+        has keyword { arg: ka: element identifier where ka.text not in ["bound", "default"], value: contains_self m2: _ }
+    }
+};
+exclude m2;
+
+match call {
+    func: f: name | attribute where f.qualified_name in ["typing.TypeVar", "typing_extensions.TypeVar"],
+    has element "call-arguments" {
+        has keyword { arg: kn: element identifier where kn.text = "name" },
+        has starred { value: contains_self m2: _ }
+    }
+};
+exclude m2;
+
+match call {
+    func: f: name | attribute where f.qualified_name in [
+        "mypy_extensions.Arg", "mypy_extensions.DefaultArg",
+        "mypy_extensions.NamedArg", "mypy_extensions.DefaultNamedArg",
+        "mypy_extensions.VarArg", "mypy_extensions.KwArg"
+    ],
+    has element "call-arguments" {
+        has keyword { arg: ka: element identifier where ka.text = "name", value: contains_self m2: _ }
+    }
+};
+exclude m2;
+
+match call {
+    func: f: name | attribute where f.qualified_name in ["typing.cast", "typing_extensions.cast"],
+    has element "call-arguments" {
+        has keyword { not exists arg: _, value: contains_self m2: _ }
+    }
+};
+exclude m2;
+
+match call {
+    func: f: name | attribute where f.qualified_name in ["typing.cast", "typing_extensions.cast"],
+    has element "call-arguments" {
+        has a: except keyword { contains_self m2: _ }
+    }
+} where a.field_index >= 1;
+exclude m2;
+
+match td: subscript {
+    value: tdf: name | attribute where tdf.qualified_name in ["typing.TypedDict", "typing_extensions.TypedDict"],
+    slice: u: "bin-op" { right: through(pipe)* @arm2 } where u.op = "|"
+};
+exclude m2;
+
+match td: subscript {
+    value: tdf: name | attribute where tdf.qualified_name in ["typing.TypedDict", "typing_extensions.TypedDict"],
+    slice: dict { keys: contains_self m2: _ }
+};
+exclude m2;
+
+match td: subscript {
+    value: tdf: name | attribute where tdf.qualified_name in ["typing.TypedDict", "typing_extensions.TypedDict"],
+    slice: dict { not exists keys: _, values: contains_self m2: _ }
+};
+exclude m2;
+
+match call {
+    func: f: name | attribute where f.qualified_name in ["typing.TypedDict", "typing_extensions.TypedDict"],
+    has element "call-arguments" {
+        contains dict { keys: contains_self m2: _ }
+    }
+};
+exclude m2;
+
+match call {
+    func: f: name | attribute where f.qualified_name in ["typing.NamedTuple", "typing_extensions.NamedTuple"],
+    has element "call-arguments" {
+        contains tuple { elts: fnm: _ { contains_self m2: _ } }
+    }
+} where fnm.field_index = 0;
+exclude m2;
+
+match call {
+    func: f: name | attribute where f.qualified_name in ["typing.NamedTuple", "typing_extensions.NamedTuple"],
+    has element "call-arguments" {
+        contains dict { not exists keys: _, values: contains_self m2: _ }
+    }
+};
+exclude m2;

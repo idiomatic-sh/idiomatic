@@ -1,0 +1,19 @@
+[[cases]]
+name = "utf8_bom_flagged"
+
+[cases.files]
+"index.html" = "﻿<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body></body></html>"
+
+[[cases.expected]]
+rule = "no-utf8-bom"
+file = "index.html"
+start = 0
+end = 83
+
+[[cases]]
+name = "no_bom_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body></body></html>"
+

@@ -1,0 +1,24 @@
+[[cases]]
+name = "short-var-unchecked"
+files = { "a.go" = "package p\n\nfunc f(x any) int {\n\ta := x.(int)\n\treturn a\n}\n" }
+expected = [{ file = "a.go", start = 37, end = 44 }]
+
+[[cases]]
+name = "assign-unchecked"
+files = { "a.go" = "package p\n\nfunc f(x any) int {\n\tvar a int\n\ta = x.(int)\n\treturn a\n}\n" }
+expected = [{ file = "a.go", start = 47, end = 54 }]
+
+[[cases]]
+name = "comma-ok-short-var-ok"
+files = { "a.go" = "package p\n\nfunc f(x any) (int, bool) {\n\ta, ok := x.(int)\n\treturn a, ok\n}\n" }
+expected = []
+
+[[cases]]
+name = "comma-ok-assign-ok"
+files = { "a.go" = "package p\n\nfunc f(x any) (int, bool) {\n\tvar a int\n\tvar ok bool\n\ta, ok = x.(int)\n\treturn a, ok\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(x any) int {\n\t//revive:disable-next-line:unchecked-type-assertion\n\ta := x.(int)\n\treturn a\n}\n" }
+expected = []

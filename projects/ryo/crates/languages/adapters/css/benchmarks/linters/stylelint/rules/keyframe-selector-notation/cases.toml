@@ -1,0 +1,19 @@
+[[cases]]
+name = "mixed-from-and-percentage"
+files = { "a.css" = "@keyframes f {\n  from { opacity: 0; }\n  50% { opacity: 0.5; }\n  100% { opacity: 1; }\n}\n" }
+expected = [{ file = "a.css", start = 17, end = 21 }]
+
+[[cases]]
+name = "keyword-only-block-ok"
+files = { "a.css" = "@keyframes f {\n  from { opacity: 0; }\n  to { opacity: 1; }\n}\n" }
+expected = []
+
+[[cases]]
+name = "percentage-only-block-ok"
+files = { "a.css" = "@keyframes f {\n  0% { opacity: 0; }\n  100% { opacity: 1; }\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "@keyframes f {\n  from { opacity: 0; } /* stylelint-disable-line keyframe-selector-notation */\n  50% { opacity: 0.5; }\n}\n" }
+expected = []

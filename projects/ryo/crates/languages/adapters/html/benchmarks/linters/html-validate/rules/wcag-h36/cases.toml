@@ -1,0 +1,25 @@
+[[cases]]
+name = "input_image_missing_or_empty_alt_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><input type=\"image\" src=\"/go.png\"><input type=\"image\" src=\"/go.png\" alt=\"\"></body></html>"
+
+[[cases.expected]]
+rule = "wcag-h36"
+file = "index.html"
+start = 66
+end = 100
+
+[[cases.expected]]
+rule = "wcag-h36"
+file = "index.html"
+start = 100
+end = 141
+
+[[cases]]
+name = "input_image_with_alt_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><input type=\"image\" src=\"/go.png\" alt=\"Submit\"></body></html>"
+

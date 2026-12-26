@@ -1,0 +1,17 @@
+[[cases]]
+name = "unquoted-word-between-single-quotes"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho 'foo'bar'baz'\n" }
+expected = [{ rule = "SC2026", file = "case.sh", start = 22, end = 25 }]
+
+[[cases]]
+name = "single-quoted-clean-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho 'foobarbaz'\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2026\necho 'foo'bar'baz'\n" }
+expected = []

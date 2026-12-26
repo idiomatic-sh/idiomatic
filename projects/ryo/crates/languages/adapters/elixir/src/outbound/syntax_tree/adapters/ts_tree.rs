@@ -1,0 +1,11 @@
+//! Zero-copy `tree-sitter-elixir` syntax-tree adapter.
+
+mod adapter;
+mod constants;
+pub(crate) mod factory;
+mod passes;
+mod schemas;
+mod types;
+
+#[cfg(test)]
+mod adapter_test;

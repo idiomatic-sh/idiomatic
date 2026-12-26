@@ -1,0 +1,17 @@
+[[cases]]
+name = "if-singleton-or-empty"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo b x = if b then [x] else []\n" }
+expected = [{ rule = "use-list-comprehension", file = "Case.hs", start = 28, end = 49 }]
+
+[[cases]]
+name = "list-comp-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo b x = [x | b]\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use list comprehension\" #-}\nmodule Case where\nfoo b x = if b then [x] else []\n" }
+expected = []

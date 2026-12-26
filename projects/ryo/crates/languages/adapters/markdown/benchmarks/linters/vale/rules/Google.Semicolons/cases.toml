@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_semicolons_in_prose"
+files = { "doc.md" = "Start the server; wait for readiness.\n" }
+expected = [
+    { rule = "Google.Semicolons", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_clean_prose_and_alt_text"
+files = { "doc.md" = "Start the server. Wait for readiness.\n\n![diagram; overview](arch.png)\n" }
+expected = []
+
+[[cases]]
+name = "skips_inline_and_fenced_code"
+files = { "doc.md" = "Run `cmd1; cmd2` and:\n\n```\nlet x = 1;\n```\n" }
+expected = []

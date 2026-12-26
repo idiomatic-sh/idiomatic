@@ -1,32 +1,26 @@
 //! Implementation of `FieldsServicePort`: says the grammar role of an element under its parent.
 use super::interface::FieldsServicePort;
-use super::types::WrittenFieldTree;
+use super::types::SiblingContext;
 use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-
-use crate::domain::syntax::types::FieldBoundary;
-use ryo_language::Element;
 use ryo_language::FieldCode;
-use ryo_language::FileColumns;
 use ryo_language::Instruments;
 use ryo_language::PointName;
-use ryo_language::Position;
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 
-/// Bind the grammar and recorder once per worker.
+/// Bind the grammar once per worker.
 #[derive(Clone)]
 pub(super) struct FieldsService<I, L> {
-    /// Worker recorder for the full pass.
+    /// Recorder chosen by the provider.
     instruments: I,
     /// Kind, token and vocabulary decisions made by the selected grammar.
     labels: L,
 }
 
 impl<I: Instruments, L> FieldsService<I, L> {
-    /// Retain the caller's labels across files.
+    /// Retain the caller's instruments and labels across files.
     pub(super) const fn new(instruments: I, labels: L) -> Self {
         Self {
             instruments,
@@ -114,61 +108,9 @@ field_codes! {
     Keyword = 64_u16,
 }
 
-/// Direct children of the recorded parent, in source order.
-fn siblings<'a>(view: &WrittenFieldTree<'a>) -> impl Iterator<Item = Position> + 'a {
-    Element::from((view.tree, Element::from((view.tree, view.at)).parent))
-        .children
-        .iter()
-        .copied()
-}
-
-/// Whether the parent of the current element has no node after it.
-fn closing(view: &WrittenFieldTree<'_>) -> Closing {
-    let followed = siblings(view)
-        .skip_while(|each| *each != view.at)
-        .skip(1)
-        .any(|each| {
-            matches!(
-                syntax_types::kind_of(Element::from((view.tree, each)).kind),
-                Kind::Node(_)
-            )
-        });
-    if followed {
-        Closing::NotLast
-    } else {
-        Closing::Last
-    }
-}
-
-/// Whether a node other than an attribute stands before `view.at` under its parent.
-fn nodes_before(view: &WrittenFieldTree<'_>) -> Precedence {
-    let before = siblings(view)
-        .take_while(|each| *each != view.at)
-        .filter(|each|matches!(syntax_types::kind_of(Element::from((view.tree,*each)).kind),Kind::Node(node) if node!=Node::Attr))
-        .count();
-    if before == 0 {
-        Precedence::Alone
-    } else {
-        Precedence::Preceded
-    }
-}
-
-/// Whether a node of kind `wanted` stands before `view.at` under its parent.
-fn nodes_before_of_kind(view: &WrittenFieldTree<'_>, wanted: Kind) -> Precedence {
-    let before = siblings(view)
-        .take_while(|each| *each != view.at)
-        .filter(|each| syntax_types::kind_of(Element::from((view.tree, *each)).kind) == wanted)
-        .count();
-    if before == 0 {
-        Precedence::Alone
-    } else {
-        Precedence::Preceded
-    }
-}
-
 /// The role of a node distinguished by position or category under its parent.
 fn positional_role(
-    view: &WrittenFieldTree<'_>,
+    view: SiblingContext,
     parent_kind: Kind,
     element: Kind,
     what: Category,
@@ -191,19 +133,19 @@ fn positional_role(
     }
     if parent_node == Node::StmtList {
         return match what {
-            Category::Expression if closing(view) == Closing::Last => Field::TailExpr,
+            Category::Expression if view.closing == Closing::Last => Field::TailExpr,
             Category::Statement | Category::Item | Category::Expression => Field::Statements,
             Category::Pattern | Category::Type | Category::Other => Field::None,
         };
     }
     if parent_node == Node::BinExpr && what == Category::Expression {
-        return match nodes_before(view) {
+        return match view.prior {
             Precedence::Alone => Field::Lhs,
             Precedence::Preceded => Field::Rhs,
         };
     }
     if parent_node == Node::IndexExpr && what == Category::Expression {
-        return match nodes_before(view) {
+        return match view.prior {
             Precedence::Alone => Field::Base,
             Precedence::Preceded => Field::Index,
         };
@@ -220,7 +162,7 @@ fn positional_role(
         };
     }
     if matches!(parent_node, Node::RangeExpr | Node::RangePat) && what != Category::Other {
-        return if view.separator == Some(Following::After) {
+        return if view.separator == Following::After {
             Field::End
         } else {
             Field::Start
@@ -230,16 +172,11 @@ fn positional_role(
 }
 
 /// The role of an element under a branch or loop construct.
-fn branch_role(
-    view: &WrittenFieldTree<'_>,
-    parent_node: Node,
-    element: Kind,
-    what: Category,
-) -> Field {
+fn branch_role(view: SiblingContext, parent_node: Node, element: Kind, what: Category) -> Field {
     if parent_node == Node::IfExpr {
         return match what {
-            Category::Expression if view.separator == Some(Following::After) => Field::ElseBranch,
-            Category::Expression if nodes_before(view) == Precedence::Alone => Field::Condition,
+            Category::Expression if view.separator == Following::After => Field::ElseBranch,
+            Category::Expression if view.prior == Precedence::Alone => Field::Condition,
             Category::Expression => Field::ThenBranch,
             Category::Pattern
             | Category::Type
@@ -249,7 +186,7 @@ fn branch_role(
         };
     }
     if parent_node == Node::WhileExpr && what == Category::Expression {
-        return if closing(view) == Closing::Last {
+        return if view.closing == Closing::Last {
             Field::LoopBody
         } else {
             Field::Condition
@@ -261,7 +198,7 @@ fn branch_role(
     if parent_node == Node::ForExpr {
         return match what {
             Category::Pattern => Field::Pat,
-            Category::Expression if closing(view) == Closing::Last => Field::LoopBody,
+            Category::Expression if view.closing == Closing::Last => Field::LoopBody,
             Category::Expression => Field::Iterable,
             Category::Type | Category::Item | Category::Statement | Category::Other => Field::None,
         };
@@ -292,12 +229,7 @@ fn branch_role(
 }
 
 /// The role of an element under a construct that lists members.
-fn member_role(
-    view: &WrittenFieldTree<'_>,
-    parent_node: Node,
-    element: Kind,
-    what: Category,
-) -> Field {
+fn member_role(view: SiblingContext, parent_node: Node, element: Kind, what: Category) -> Field {
     if parent_node == Node::RecordExprFieldList {
         if element == Kind::Node(Node::RecordExprField) {
             return Field::Fields;
@@ -332,7 +264,7 @@ fn member_role(
 
 /// The role of an element under an argument, parameter, generic list, or declaration.
 fn declaration_role(
-    view: &WrittenFieldTree<'_>,
+    view: SiblingContext,
     parent_node: Node,
     element: Kind,
     what: Category,
@@ -383,7 +315,7 @@ fn declaration_role(
         return Field::Body;
     }
     if parent_node == Node::MacroDef && element == Kind::Node(Node::TokenTree) {
-        return if nodes_before_of_kind(view, Kind::Node(Node::TokenTree)) == Precedence::Alone {
+        return if view.trees == Precedence::Alone {
             Field::Args
         } else {
             Field::Body
@@ -393,7 +325,7 @@ fn declaration_role(
         return Field::Body;
     }
     if parent_node == Node::Impl && what == Category::Type {
-        return if view.separator == Some(Following::Before) {
+        return if view.separator == Following::Before {
             Field::Trait
         } else {
             Field::SelfTy
@@ -488,70 +420,31 @@ where
 {
     type Instruments = I;
 
+    fn role(&self, parent: Kind, element: Kind, siblings: SiblingContext) -> FieldCode {
+        let role = positional_role(siblings, parent, element, self.labels.category(element));
+        self.field_bits(if role == Field::None {
+            self.labels.kind_role(element)
+        } else {
+            role
+        })
+    }
+
+    fn token_role(&self, parent: Kind, token: Kind) -> Field {
+        self.labels.token_role(parent, token)
+    }
+
     fn field_bits(&self, field: Field) -> FieldCode {
         field_code_of(field)
     }
 
     fn vocabulary(&self) -> FieldNames {
-        self.labels.names()
-    }
-
-    fn classify<'a>(
-        &'a self,
-        boundaries: &'a [FieldBoundary],
-    ) -> impl Fn(&FileColumns, Position) -> FieldCode + 'a {
-        let pass = self.instruments.span(PointName::from(concat!(
+        let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
-            stringify!(FieldClassifier.classify)
+            stringify!(FieldsService.vocabulary)
         )));
-        move |table, at| {
-            // The tree owner drops this callback after the last field is written.
-            let _scope = &pass;
-            let parent = Element::from((table, at)).parent;
-            if parent == at {
-                return self.field_bits(Field::None);
-            }
-            let (parent_kind, element) = (
-                syntax_types::kind_of(Element::from((table, parent)).kind),
-                syntax_types::kind_of(Element::from((table, at)).kind),
-            );
-            if matches!(element, Kind::Token(_)) {
-                return self.field_bits(self.labels.token_role(parent_kind, element));
-            }
-            let separator = if matches!(
-                parent_kind,
-                Kind::Node(Node::IfExpr | Node::Impl | Node::RangePat | Node::RangeExpr)
-            ) {
-                let index = boundaries.partition_point(|boundary| boundary.parent < parent);
-                boundaries
-                    .get(index)
-                    .filter(|boundary| boundary.parent == parent)
-                    .map(|boundary| {
-                        if at < boundary.next {
-                            Following::Before
-                        } else {
-                            Following::After
-                        }
-                    })
-            } else {
-                None
-            };
-            let role = positional_role(
-                &WrittenFieldTree {
-                    tree: table,
-                    at,
-                    separator,
-                },
-                parent_kind,
-                element,
-                self.labels.category(element),
-            );
-            self.field_bits(if matches!(role, Field::None) {
-                self.labels.kind_role(element)
-            } else {
-                role
-            })
-        }
+        let names = self.labels.names();
+        self.instruments.leave(mark, &[]);
+        names
     }
 }

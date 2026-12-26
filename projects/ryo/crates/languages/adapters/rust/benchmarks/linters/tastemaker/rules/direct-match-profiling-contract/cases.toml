@@ -1,0 +1,19 @@
+[[cases]]
+name = "valid-profiling-contract"
+files = { "src/direct_match/interface.rs" = "pub trait DirectMatchServicePort {\n    fn execute_profiled(&mut self, profile: &mut ExecutionProfile);\n}\n", "src/direct_match/schema/profile.rs" = "pub struct ProgramProfile;\npub struct ExecutionProfile;\npub struct WalkBreakdown;\npub struct MatcherBreakdown;\n" }
+expected = []
+
+[[cases]]
+name = "missing-execute-profiled"
+files = { "src/direct_match/interface.rs" = "pub trait DirectMatchServicePort {\n    fn execute(&mut self);\n}\nfn execute_profiled(_profile: &mut ExecutionProfile) {}\n", "src/direct_match/schema/profile.rs" = "pub struct ProgramProfile;\npub struct ExecutionProfile;\npub struct WalkBreakdown;\npub struct MatcherBreakdown;\n" }
+expected = [{ file = "src/direct_match/interface.rs", start = 0, end = 120 }]
+
+[[cases]]
+name = "missing-granular-breakdown"
+files = { "src/direct_match/interface.rs" = "pub trait DirectMatchServicePort {\n    fn execute_profiled(&mut self, profile: &mut ExecutionProfile);\n}\n", "src/direct_match/schema/profile.rs" = "pub struct ProgramProfile;\npub struct ExecutionProfile;\n" }
+expected = [{ file = "src/direct_match/schema/profile.rs", start = 0, end = 56 }]
+
+[[cases]]
+name = "dyn-dispatch-forbidden"
+files = { "src/direct_match/interface.rs" = "pub trait DirectMatchServicePort {\n    fn execute_profiled(&mut self, profile: &mut ExecutionProfile);\n}\n", "src/direct_match/schema/profile.rs" = "pub struct ProgramProfile;\npub struct ExecutionProfile;\npub struct WalkBreakdown;\npub struct MatcherBreakdown;\n", "src/direct_match/service.rs" = "pub fn bad(_x: &dyn DirectMatchServicePort) {}\n" }
+expected = [{ file = "src/direct_match/service.rs", start = 16, end = 19 }]

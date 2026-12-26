@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_duplicate_standard_table"
+files = { "config.toml" = "[foo]\na = 1\n[foo]\nb = 2\n" }
+expected = [
+    { rule = "duplicate-table", file = "config.toml", start = 13, end = 16 },
+]
+
+[[cases]]
+name = "flags_duplicate_quoted_table"
+files = { "config.toml" = "[a.b]\nx = 1\n[\"a\".'b']\ny = 2\n" }
+expected = [
+    { rule = "duplicate-table", file = "config.toml", start = 13, end = 20 },
+]
+
+[[cases]]
+name = "accepts_distinct_tables_and_array_tables"
+files = { "config.toml" = "[foo]\na = 1\n[bar]\nb = 2\n[[item]]\nid = 1\n[[item]]\nid = 2\n" }
+expected = []

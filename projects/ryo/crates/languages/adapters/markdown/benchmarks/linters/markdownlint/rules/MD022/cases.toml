@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_missing_blanks_around_headings"
+files = { "doc.md" = "# Heading 1\nSome text\n## Heading 2\n" }
+expected = [
+    { rule = "MD022", file = "doc.md", line = 1 },
+    { rule = "MD022", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "accepts_headings_surrounded_by_blank_lines"
+files = { "doc.md" = "# Heading 1\n\nSome text\n\n## Heading 2\n" }
+expected = []

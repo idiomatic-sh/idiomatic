@@ -1,0 +1,14 @@
+[[cases]]
+name = "leading-newline"
+files = { "a.sql" = "\nSELECT a FROM t;\n" }
+expected = [{ file = "a.sql", start = 0, end = 18 }]
+
+[[cases]]
+name = "leading-spaces"
+files = { "a.sql" = "   SELECT a FROM t;\n" }
+expected = [{ file = "a.sql", start = 0, end = 20 }]
+
+[[cases]]
+name = "no-leading-whitespace-ok"
+files = { "a.sql" = "SELECT a FROM t;\n" }
+expected = []

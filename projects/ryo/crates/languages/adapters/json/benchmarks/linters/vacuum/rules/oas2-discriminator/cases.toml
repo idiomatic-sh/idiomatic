@@ -1,0 +1,25 @@
+[[cases]]
+name = "flags_discriminator_missing_required"
+files = { "api.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.io\",\"schemes\":[\"https\"],\"paths\":{},\"definitions\":{\"Pet\":{\"type\":\"object\",\"discriminator\":\"petType\",\"properties\":{\"petType\":{\"type\":\"string\"}}}}}" }
+expected = [
+    { rule = "oas2-discriminator", file = "api.json", start = 157, end = 172 },
+]
+
+[[cases]]
+name = "flags_discriminator_not_in_required"
+files = { "api.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.io\",\"schemes\":[\"https\"],\"paths\":{},\"definitions\":{\"Pet\":{\"type\":\"object\",\"discriminator\":\"petType\",\"required\":[\"name\"],\"properties\":{\"petType\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"}}}}}" }
+expected = [
+    { rule = "oas2-discriminator", file = "api.json", start = 157, end = 172 },
+]
+
+[[cases]]
+name = "flags_non_string_discriminator"
+files = { "api.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.io\",\"schemes\":[\"https\"],\"paths\":{},\"definitions\":{\"Pet\":{\"type\":\"object\",\"discriminator\":123,\"required\":[\"petType\"],\"properties\":{\"petType\":{\"type\":\"string\"}}}}}" }
+expected = [
+    { rule = "oas2-discriminator", file = "api.json", start = 157, end = 172 },
+]
+
+[[cases]]
+name = "accepts_valid_discriminator"
+files = { "api.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.io\",\"schemes\":[\"https\"],\"paths\":{},\"definitions\":{\"Pet\":{\"type\":\"object\",\"discriminator\":\"petType\",\"required\":[\"petType\"],\"properties\":{\"petType\":{\"type\":\"string\"}}}}}" }
+expected = []

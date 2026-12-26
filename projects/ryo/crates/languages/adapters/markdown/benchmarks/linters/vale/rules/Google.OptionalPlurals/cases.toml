@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_parenthesized_plurals"
+files = { "doc.md" = "Select the file(s) and directory node(s).\n" }
+expected = [
+    { rule = "Google.OptionalPlurals", file = "doc.md", line = 1 },
+    { rule = "Google.OptionalPlurals", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_natural_plurals"
+files = { "doc.md" = "Select one or more files and directory nodes.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Use `file(s)` and:\n\n```\nitem(s)\n```\n" }
+expected = []

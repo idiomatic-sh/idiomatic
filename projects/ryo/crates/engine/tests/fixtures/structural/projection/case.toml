@@ -1,0 +1,113 @@
+format = 1
+corpus = "Structural projection contract"
+corpus_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+engine_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+workload = "One byte-constrained root projection with a whole-source policy."
+producer = "Handwritten contract and expected projection on the base revision."
+
+[[files]]
+path = "rule.txt"
+roles = ["input"]
+sha256 = "b66a422f67199b562011bccaef6f4463453a0674231ae9505d2d5830be28cf02"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce"
+
+[[files]]
+path = "direct_walk_expected.txt"
+roles = ["expected"]
+sha256 = "e0654701dd0deb813270d4414d0a90d652d20d6e1441338ff02a57c4d8f2ff69"
+
+[[files]]
+path = "source.txt"
+roles = ["input"]
+sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+[components]
+"engine.flow_reachability" = "src/shared_flow/concepts/flow_reachability/service.rs"
+"engine.flow_compile" = "src/pack_compile/concepts/flow_compile/service.rs"
+"engine.pack_compile" = "src/pack_compile/service.rs"
+"engine.anchor_match" = "src/anchor_match/service.rs"
+"engine.transitions" = "src/anchor_match/concepts/transitions/service.rs"
+"engine.direct_walk" = "src/direct_walk/service.rs"
+"engine.file_walker" = "src/direct_walk/concepts/file_walker/service.rs"
+"engine.shared_flow" = "src/shared_flow/service.rs"
+
+[entry_clocks]
+"engine.shared_flow" = "ryo_engine::shared_flow::service"
+
+[operations]
+"engine.flow_reachability" = 1
+"engine.flow_compile" = 1
+"engine.pack_compile" = 1
+"engine.anchor_match" = 1
+"engine.transitions" = 1
+"engine.direct_walk" = 1
+"engine.file_walker" = 1
+"engine.shared_flow" = 1
+
+[expected_outputs]
+"engine.flow_reachability" = ["projection"]
+"engine.flow_compile" = ["projection"]
+"engine.pack_compile" = ["projection"]
+"engine.anchor_match" = ["projection"]
+"engine.transitions" = ["projection"]
+"engine.direct_walk" = ["projection"]
+"engine.file_walker" = ["projection"]
+"engine.shared_flow" = ["projection"]
+
+[[points]]
+operation = "engine.pack_compile"
+point = "ryo_engine::pack_compile::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.anchor_match"
+point = "ryo_engine::anchor_match::service"
+calls = 1
+counts = { rules_admitted = 1, subtrees_skipped = 0, nodes_entered = 1, leaves_visited = 1, matches_opened = 0, routes_checked = 0, accepts = 1, hits_emitted = 1 }
+
+[[points]]
+operation = "engine.shared_flow"
+point = "ryo_engine::shared_flow::service"
+calls = 1
+counts = { fact_requests = 0, cfg_files = 0, semantic_files = 0, candidates_published = 1 }
+
+[[points]]
+operation = "engine.shared_flow"
+point = "ryo_engine::shared_flow::service.publish"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.transitions"
+point = "ryo_engine::anchor_match::concepts::transitions::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.flow_compile"
+point = "ryo_engine::pack_compile::concepts::flow_compile::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.flow_reachability"
+point = "ryo_engine::shared_flow::concepts::flow_reachability::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.direct_walk"
+point = "ryo_engine::direct_walk::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.file_walker"
+point = "ryo_engine::direct_walk::concepts::file_walker::service"
+calls = 1
+counts = { nodes_visited = 3, subtrees_skipped = 1 }

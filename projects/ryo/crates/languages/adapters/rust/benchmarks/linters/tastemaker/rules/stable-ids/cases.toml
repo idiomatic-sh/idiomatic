@@ -1,0 +1,14 @@
+[[cases]]
+name = "rule-ids-by-number"
+files = { "src/lib.rs" = "pub const RULE_PREFIX: &str = \"rule-\";\npub const CONDITION_PREFIX: &str = \"condition-\";\n\npub fn ids(rules: &[&str]) -> Vec<String> {\n    let mut ids = Vec::new();\n    for (number, _rule) in rules.iter().enumerate() {\n        ids.push(format!(\"{RULE_PREFIX}{number}\"));\n        ids.push(format!(\"{CONDITION_PREFIX}{number}\"));\n    }\n    ids\n}\n" }
+expected = [{ file = "src/lib.rs", start = 242, end = 265 }, { file = "src/lib.rs", start = 294, end = 322 }]
+
+[[cases]]
+name = "rendered-files-by-position"
+files = { "src/lib.rs" = "pub const RENDERED: &str = \".rendered\";\n\npub fn rendered(files: &[&str]) -> Vec<String> {\n    files\n        .iter()\n        .enumerate()\n        .map(|(position, file)| format!(\"{RENDERED}/{position}.{file}\"))\n        .collect()\n}\n" }
+expected = [{ file = "src/lib.rs", start = 177, end = 207 }]
+
+[[cases]]
+name = "ids-from-definitions"
+files = { "src/lib.rs" = "pub const CONDITION_PREFIX: &str = \"condition-\";\n\npub fn id(scope: &str, name: &str) -> String {\n    format!(\"{CONDITION_PREFIX}{scope}/{name}\")\n}\n\npub fn rule(package: &str, name: &str, version: &str) -> String {\n    format!(\"{package}/{name}@{version}\")\n}\n\npub fn said(number: usize) -> String {\n    format!(\"rule {number} of the plan\")\n}\n" }
+expected = []

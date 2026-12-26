@@ -2,6 +2,7 @@
 use super::interface::ShapesServicePort;
 use super::types::{KeyGrowth, ShapeClass, ShapeClasses, ShapeIndex, ShapeKey};
 use crate::author::concepts::keys;
+use crate::author::concepts::keys::types::KeyAssignment;
 use crate::author::concepts::keys::types::{RetainedKeyIndex, ShapeWord};
 use instrumentation::Off;
 use ryo_table::table::types::Position;
@@ -15,7 +16,7 @@ fn check(service: &impl ShapesServicePort) {
     let mut index = ShapeIndex(OnceCell::from(RetainedKeyIndex::default()));
     let at = Position::from(0_u32);
     let held = index.0.get_mut().expect("initialized");
-    held.classes.push(Some(at));
+    held.classes.push(KeyAssignment::Assigned(at));
     let mut key = ShapeKey {
         index: held,
         growth: KeyGrowth::Whole,

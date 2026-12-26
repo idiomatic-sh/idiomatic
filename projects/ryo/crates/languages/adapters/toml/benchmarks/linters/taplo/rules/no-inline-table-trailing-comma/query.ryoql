@@ -1,0 +1,5 @@
+match t: inline-table {
+    has c: token comma,
+    has close: token inline-table-close
+} where between(c, close) matches "^(?:[ \t\r\n]|#[^\n]*)*$";
+emit c;

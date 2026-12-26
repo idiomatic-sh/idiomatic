@@ -1,0 +1,19 @@
+match s: flow-sequence {
+    has l: token l-bracket,
+    first has e: flow-node | flow-pair
+} where len(trailing_gap(l)) > 0 and l.end_line = e.line;
+emit l suppress comments("brackets") from "yaml/yamllint/yamllint-directives";
+
+match s: flow-sequence {
+    has l: token l-bracket,
+    has r: token r-bracket,
+    not exists has flow-node,
+    not exists has flow-pair
+} where len(trailing_gap(l)) > 0 and l.end_line = r.line;
+emit l suppress comments("brackets") from "yaml/yamllint/yamllint-directives";
+
+match s: flow-sequence {
+    has r: token r-bracket,
+    last has e: flow-node | flow-pair
+} where len(leading_gap(r)) > 0 and leading_gap(r) excludes "\n|\r";
+emit r suppress comments("brackets") from "yaml/yamllint/yamllint-directives";

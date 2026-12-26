@@ -1,0 +1,5 @@
+match q: call {
+    target: t: identifier where t.static_name = "quote",
+    has d: "do-block"
+} where d.end_line - q.line > 151;
+emit q suppress comments("Credo.Check.Refactor.LongQuoteBlocks") from "elixir/credo/credo-directives";

@@ -1,0 +1,50 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match tv: "flow-node" | "block-node" {
+    parent "block-sequence-item" { parent "block-sequence" }
+} where tv.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/tags/[0-9]+$";
+emit tv;
+
+match tv: "flow-node" {
+    parent "flow-sequence"
+} where tv.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/tags/[0-9]+$";
+emit tv;
+
+match tv: "flow-node" | "block-node" {
+    ancestor root_map: @mapping {
+        has gt: @pair {
+            value: "block-node" {
+                has "block-sequence" {
+                    has "block-sequence-item" {
+                        has "block-node" | "flow-node" {
+                            has @mapping {
+                                has np: @pair { value: nv: "flow-node" | "block-node" } where np.static_name = "name"
+                            }
+                        }
+                    }
+                }
+            }
+        } where gt.static_name = "tags"
+    } where root_map.qualified_name = ""
+} where tv.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/tags/[0-9]+$"
+  and nv.string_decoded = tv.string_decoded;
+exclude tv;
+
+match tv: "flow-node" | "block-node" {
+    ancestor root_map: @mapping {
+        has gt: @pair {
+            value: "flow-node" {
+                has "flow-sequence" {
+                    has "flow-node" {
+                        has @mapping {
+                            has np: @pair { value: nv: "flow-node" | "block-node" } where np.static_name = "name"
+                        }
+                    }
+                }
+            }
+        } where gt.static_name = "tags"
+    } where root_map.qualified_name = ""
+} where tv.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/tags/[0-9]+$"
+  and nv.string_decoded = tv.string_decoded;
+exclude tv;

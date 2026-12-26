@@ -1,0 +1,33 @@
+match d: "declaration" {
+    not exists parent "block" {
+        parent a: "at-rule" where a.static_name in ["font-face", "font-palette-values", "FONT-FACE", "FONT-PALETTE-VALUES"]
+    },
+    not exists value: kw: token "ident-token" where kw.static_name in [
+        "serif", "sans-serif", "cursive", "fantasy", "monospace",
+        "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded",
+        "math", "emoji", "fangsong",
+        "initial", "inherit", "revert", "revert-layer", "unset",
+        "SERIF", "SANS-SERIF", "CURSIVE", "FANTASY", "MONOSPACE",
+        "SYSTEM-UI", "UI-SERIF", "UI-SANS-SERIF", "UI-MONOSPACE", "UI-ROUNDED",
+        "MATH", "EMOJI", "FANGSONG",
+        "INITIAL", "INHERIT", "REVERT", "REVERT-LAYER", "UNSET"
+    ],
+    not exists value: f: "function" where f.static_name in ["var", "VAR"]
+} where d.static_name matches "(?i)^font-family$";
+emit d suppress comments("font-family-no-missing-generic-family-keyword") from "css/stylelint/stylelint-directives";
+
+match d: "declaration" {
+    not exists parent "block" {
+        parent a: "at-rule" where a.static_name in ["font-face", "font-palette-values", "FONT-FACE", "FONT-PALETTE-VALUES"]
+    },
+    value: token "dimension-token" | "percentage-token",
+    not exists value: kw: token "ident-token" where kw.static_name in [
+        "serif", "sans-serif", "cursive", "fantasy", "monospace",
+        "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded",
+        "math", "emoji", "fangsong",
+        "caption", "icon", "menu", "message-box", "small-caption", "status-bar",
+        "initial", "inherit", "revert", "revert-layer", "unset"
+    ],
+    not exists value: f: "function" where f.static_name in ["var", "VAR"]
+} where d.static_name matches "(?i)^font$";
+emit d suppress comments("font-family-no-missing-generic-family-keyword") from "css/stylelint/stylelint-directives";

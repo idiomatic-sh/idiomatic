@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_verbose_ui_labels"
+files = { "doc.md" = "Click the **Save** button and choose **Open...** now.\n" }
+expected = [
+    { rule = "Google.UILabels", file = "doc.md", line = 1 },
+    { rule = "Google.UILabels", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_concise_ui_labels"
+files = { "doc.md" = "Click **Save** and choose **Open** now.\n" }
+expected = []
+
+[[cases]]
+name = "respects_vale_off_comment"
+files = { "doc.md" = "<!-- vale off -->\nClick the **Save** button.\n<!-- vale on -->\n" }
+expected = []

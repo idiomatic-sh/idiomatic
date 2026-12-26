@@ -1,0 +1,7 @@
+match r: "qualified-rule" {
+    prelude: p: "prelude",
+    after prev: "qualified-rule" {
+        prelude: pp: "prelude"
+    }
+} where p.expression_key = pp.expression_key;
+emit p suppress comments("no-duplicate-selectors") from "css/stylelint/stylelint-directives";

@@ -1,0 +1,24 @@
+[[cases]]
+name = "five-decimal-number"
+files = { "a.css" = "a { opacity: 0.12345; }\n" }
+expected = [{ file = "a.css", start = 13, end = 20 }]
+
+[[cases]]
+name = "five-decimal-dimension"
+files = { "a.css" = "a { width: 1.12345rem; }\n" }
+expected = [{ file = "a.css", start = 11, end = 21 }]
+
+[[cases]]
+name = "five-decimal-percentage"
+files = { "a.css" = "a { width: 33.33333%; }\n" }
+expected = [{ file = "a.css", start = 11, end = 20 }]
+
+[[cases]]
+name = "four-decimals-ok"
+files = { "a.css" = "a { opacity: 0.1234; width: 33.3333%; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a { opacity: 0.12345; } /* stylelint-disable-line number-max-precision */\n" }
+expected = []

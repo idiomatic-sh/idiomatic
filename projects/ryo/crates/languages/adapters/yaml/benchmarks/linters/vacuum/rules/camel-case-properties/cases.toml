@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_snake_case_schema_property"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Pet:\n      type: object\n      description: A pet\n      properties:\n        pet_name:\n          type: string\n" }
+expected = [
+    { rule = "camel-case-properties", file = "api.yaml", start = 178, end = 186 },
+]
+
+[[cases]]
+name = "accepts_camel_case_schema_property"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Pet:\n      type: object\n      description: A pet\n      properties:\n        petName:\n          type: string\n" }
+expected = []

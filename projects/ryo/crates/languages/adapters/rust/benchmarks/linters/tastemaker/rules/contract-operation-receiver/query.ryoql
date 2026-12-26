@@ -1,0 +1,88 @@
+pattern test_cfg = attr {
+    has "cfg-meta" {
+        has t: "cfg-atom" where t.text = "test"
+    }
+};
+
+pattern test_all_cfg = attr {
+    has "cfg-meta" {
+        has "cfg-composite" {
+            has k: token ident where k.text = "all",
+            has t: "cfg-atom" where t.text = "test"
+        }
+    }
+};
+
+pattern test_single_any_cfg = attr {
+    has "cfg-meta" {
+        has "cfg-composite" {
+            has k: token ident where k.text = "any",
+            count(has "cfg-atom" | "cfg-composite") = 1,
+            has t: "cfg-atom" where t.text = "test"
+        }
+    }
+};
+
+pattern self_ctor = "fn" {
+    name: cname: name where cname.text in ["new", "from_parts", "default"],
+    "ret-type": "ret-type" {
+        has "path-type" {
+            has path {
+                not exists has path,
+                has "path-segment" {
+                    has "name-ref" { has st: token "self-type-kw" }
+                }
+            }
+        }
+    }
+};
+
+pattern wrapped_self_ctor = "fn" {
+    name: cname: name where cname.text in ["new", "from_parts", "default"],
+    "ret-type": "ret-type" {
+        has "path-type" {
+            has path {
+                has "path-segment" {
+                    has "name-ref" { has w: token ident where w.text in ["Result", "Option"] },
+                    has "generic-arg-list" {
+                        has "type-arg" {
+                            not exists after "type-arg",
+                            has "path-type" {
+                                has path {
+                                    not exists has path,
+                                    has "path-segment" {
+                                        has "name-ref" { has st: token "self-type-kw" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+match f: "fn" {
+    parent "assoc-item-list" {
+        parent trait {
+            not exists has attr { has "cfg-meta" { has t1: "cfg-atom" where t1.text = "test" } },
+            not exists has attr { has "cfg-meta" { has "cfg-composite" { has k1: token ident where k1.text = "all", has t2: "cfg-atom" where t2.text = "test" } } },
+            not exists has attr { has "cfg-meta" { has "cfg-composite" { has k2: token ident where k2.text = "any", count(has "cfg-atom" | "cfg-composite") = 1, has t3: "cfg-atom" where t3.text = "test" } } }
+        }
+    },
+    "param-list": "param-list" { not exists has "self-param" },
+    not exists has attr { has "cfg-meta" { has t4: "cfg-atom" where t4.text = "test" } },
+    not exists has attr { has "cfg-meta" { has "cfg-composite" { has k3: token ident where k3.text = "all", has t5: "cfg-atom" where t5.text = "test" } } },
+    not exists has attr { has "cfg-meta" { has "cfg-composite" { has k4: token ident where k4.text = "any", count(has "cfg-atom" | "cfg-composite") = 1, has t6: "cfg-atom" where t6.text = "test" } } },
+    not exists ancestor module { has attr { has "cfg-meta" { has t7: "cfg-atom" where t7.text = "test" } } }
+} where f.file glob ["src/**/*.rs", "**/src/**/*.rs"];
+emit f;
+
+match f: @self_ctor { parent "assoc-item-list" { parent trait } }
+where f.file glob ["src/**/*.rs", "**/src/**/*.rs"];
+exclude f;
+
+match f: @wrapped_self_ctor { parent "assoc-item-list" { parent trait } }
+where f.file glob ["src/**/*.rs", "**/src/**/*.rs"];
+exclude f;

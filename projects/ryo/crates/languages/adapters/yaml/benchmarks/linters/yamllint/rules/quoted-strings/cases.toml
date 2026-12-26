@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_unquoted_string_values_ignoring_keys_quoted_typed_and_block"
+files = { "a.yaml" = "a: plain\nb: \"quoted\"\nc: 'single'\nd: 123\ne: true\nf: null\ng: |\n  block\nh: yes\ni: !!str raw\n" }
+expected = [
+    { rule = "quoted-strings", file = "a.yaml", start = 3, end = 8 },
+]
+
+[[cases]]
+name = "accepts_quoted_string_values_and_non_string_scalars"
+files = { "a.yaml" = "a: \"ok\"\nb: 'fine'\nc: 42\nd: false\ne: {{template_key}}\n" }
+expected = []

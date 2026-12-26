@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_operation_without_description_or_summary"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets\":{\"get\":{\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = [
+    { rule = "operation-description", file = "api.json", start = 92, end = 97 },
+]
+
+[[cases]]
+name = "accepts_operation_with_description"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets\":{\"get\":{\"description\":\"List all pets\",\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = []

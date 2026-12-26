@@ -1,3 +1,3 @@
-//! The inbound surface of the Markdown language: its walk and project use cases.
+//! Inbound ports and use cases implementing `SyntaxTreeProviderServicePort`.
 
 pub(crate) mod use_cases;

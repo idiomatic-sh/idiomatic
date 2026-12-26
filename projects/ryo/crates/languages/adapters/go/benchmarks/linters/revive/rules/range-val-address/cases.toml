@@ -1,0 +1,14 @@
+[[cases]]
+name = "address-of-range-val"
+files = { "a.go" = "package p\n\nfunc f(xs []int) []*int {\n\tvar out []*int\n\tfor _, v := range xs {\n\t\tout = append(out, &v)\n\t}\n\treturn out\n}\n" }
+expected = [{ file = "a.go", start = 97, end = 99 }]
+
+[[cases]]
+name = "address-of-slice-elem-ok"
+files = { "a.go" = "package p\n\nfunc f(xs []int) []*int {\n\tvar out []*int\n\tfor i := range xs {\n\t\tout = append(out, &xs[i])\n\t}\n\treturn out\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(xs []int) []*int {\n\tvar out []*int\n\tfor _, v := range xs {\n\t\t//revive:disable-next-line:range-val-address\n\t\tout = append(out, &v)\n\t}\n\treturn out\n}\n" }
+expected = []

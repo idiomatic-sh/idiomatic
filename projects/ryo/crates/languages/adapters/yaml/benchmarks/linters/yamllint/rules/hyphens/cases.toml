@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_multiple_spaces_after_block_sequence_hyphen"
+files = { "a.yaml" = "-  a\n- -  b\n" }
+expected = [
+    { rule = "hyphens", file = "a.yaml", start = 0, end = 1 },
+    { rule = "hyphens", file = "a.yaml", start = 7, end = 8 },
+]
+
+[[cases]]
+name = "accepts_single_space_newline_and_inline_comment_after_hyphen"
+files = { "a.yaml" = "- a\n- b\n-\n  c\n-  # comment\n  d\n" }
+expected = []

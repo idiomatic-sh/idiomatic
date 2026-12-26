@@ -1,0 +1,17 @@
+[[cases]]
+name = "duplicate-import"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Data.List (nub)\nimport Data.List (sort)\n" }
+expected = [{ rule = "use-fewer-imports", file = "Case.hs", start = 18, end = 40 }]
+
+[[cases]]
+name = "distinct-imports-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Data.List (nub)\nimport Data.Maybe (fromMaybe)\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use fewer imports\" #-}\nmodule Case where\nimport Data.List (nub)\nimport Data.List (sort)\n" }
+expected = []

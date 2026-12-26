@@ -1,22 +1,6 @@
-//! The names of the `syntax` concept: the reasons no relation models a kind of the trees, which `sample` gives.
+//! Static TOML fixed-name vocabulary constants.
 
-/// The configuration identity of a parse that takes no configuration.
-pub(crate) const NO_CONFIGURATION: &str = "";
-
-/// A construct the relations read through its parts.
-#[cfg(test)]
-pub(crate) const THROUGH_PARTS: &str = "a construct the relations read through its parts: `entry` reads each part of a key, and the value beside it";
-
-/// White space.
-#[cfg(test)]
-pub(crate) const TRIVIA: &str =
-    "white space between the things the relations read; `syntax_tree` holds it as it stands";
-
-/// A piece of punctuation.
-#[cfg(test)]
-pub(crate) const PUNCTUATION: &str = "a piece of punctuation: syntax between the things the relations read, which read the construct it belongs to";
-
-/// Text the parser could not read.
-#[cfg(test)]
-pub(crate) const UNREAD_TEXT: &str =
-    "text the parser could not read as any token: `syntax_error` reads what the library said of it";
+/// Fixed names registered by the TOML provider.
+pub(crate) const TOML_FIXED_NAMES: &[&str] = &[
+    "true", "false", "inf", "+inf", "-inf", "nan", "+nan", "-nan",
+];

@@ -1,0 +1,9 @@
+match e: "element" {
+    parent p: "element" where p.static_name != "head"
+} where e.qualified_name in ["html:base", "html:title"];
+emit e suppress comments("element-permitted-parent") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element" where p.static_name not in ["ul", "ol", "menu", "template"]
+} where e.qualified_name = "html:li";
+emit e suppress comments("element-permitted-parent") from "html/html-validate/html-validate-directives";

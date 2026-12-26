@@ -1,0 +1,23 @@
+[[cases]]
+name = "bare-leading-glob"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nrm *.txt\n" }
+expected = [{ rule = "SC2035", file = "case.sh", start = 15, end = 20 }]
+
+[[cases]]
+name = "dot-slash-glob-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nrm ./*.txt\n" }
+expected = []
+
+[[cases]]
+name = "double-dash-glob-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nrm -- *.txt\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2035\nrm *.txt\n" }
+expected = []

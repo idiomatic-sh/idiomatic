@@ -1,0 +1,6 @@
+const LENGTH_UNITS = [
+    "cap", "ch", "cm", "cqb", "cqh", "cqi", "cqmax", "cqmin", "cqw", "dvb", "dvh", "dvi", "dvmax",
+    "dvmin", "dvw", "em", "ex", "fr", "ic", "in", "lh", "lvb", "lvh", "lvi", "lvmax", "lvmin",
+    "lvw", "mm", "mozmm", "pc", "pt", "px", "q", "rcap", "rch", "rem", "rex", "ric", "rlh", "svb",
+    "svh", "svi", "svmax", "svmin", "svw", "vb", "vh", "vi", "vm", "vmax", "vmin", "vw"
+];

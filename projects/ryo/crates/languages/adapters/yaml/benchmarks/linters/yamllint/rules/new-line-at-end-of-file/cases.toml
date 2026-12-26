@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_file_without_trailing_newline"
+files = { "a.yaml" = "a: 1" }
+expected = [
+    { rule = "new-line-at-end-of-file", file = "a.yaml", start = 3, end = 4 },
+]
+
+[[cases]]
+name = "accepts_file_with_trailing_newline_and_empty_file"
+files = { "ok.yaml" = "a: 1\n", "empty.yaml" = "" }
+expected = []

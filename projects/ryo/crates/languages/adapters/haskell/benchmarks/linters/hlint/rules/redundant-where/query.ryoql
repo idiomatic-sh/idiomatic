@@ -1,0 +1,10 @@
+match b: "local-binds" {
+    not exists decl: _
+};
+emit b suppress comments("Redundant where") from "haskell/hlint/hlint-directives";
+
+match f: function | bind {
+    has kw: token _ where kw.text = "where",
+    not exists binds: _
+};
+emit kw suppress comments("Redundant where") from "haskell/hlint/hlint-directives";

@@ -1,0 +1,23 @@
+[[cases]]
+name = "prefix-elem"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x y = not (elem x y)\n" }
+expected = [{ rule = "use-not-elem", file = "Case.hs", start = 26, end = 40 }]
+
+[[cases]]
+name = "infix-elem"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x y = not (x `elem` y)\n" }
+expected = [{ rule = "use-not-elem", file = "Case.hs", start = 26, end = 42 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x y = notElem x y\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use notElem\" #-}\nmodule Case where\nf x y = not (elem x y)\n" }
+expected = []

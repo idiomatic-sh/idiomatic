@@ -1,0 +1,10 @@
+match c: command {
+    argument: fl: word where fl.static_name in ["-rf", "-fr", "-r", "-R"],
+    argument: s: string {
+        first has "simple-expansion",
+        has sc: "string-content" {
+            has tok: token "string-content-lex" where tok.matches = "^/"
+        }
+    }
+} where c.static_name = "rm";
+emit s suppress comments("SC2115") from "bash/shellcheck/shellcheck-directives";

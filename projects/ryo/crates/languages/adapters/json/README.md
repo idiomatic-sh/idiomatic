@@ -1,21 +1,24 @@
 # idiomatic-sh-ryo-json
 
-Ryo’s JSON provider reads both standard JSON and JSON with comments so queries can inspect object members and array elements across configuration files. This example uses the workspace’s private development dependency `ryo_provider_fixtures`. Applications supply the services at registration.
+Ryo’s JSON provider reads both standard JSON and JSON with comments so queries can inspect object members and array elements across configuration files.
 
 ## Usage example
 
 ```rust
-use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName, TreesServicePort};
-use ryo_language::author::concepts::{
-    builders, diagnostics, element_reads, files, project_context, source_trees, symbol_table, token_words,
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
-use ryo_language::author::errors::FixedNamesError;
-use ryo_language::author::types::{ProjectDependencies, SourcePath};
-use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
-use ryo_language::connection::types::Recognition;
-use ryo_language::project::types::TextRoles;
-use ryo_language::walk::concepts::registrar;
-use ryo_provider_fixtures as provider;
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort,
+};
+use ryo_language::{
+    ByteSpan, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
+    TokenDemand,
+};
 
 #[derive(Clone, Copy)]
 struct Quiet;
@@ -27,44 +30,54 @@ impl Instruments for Quiet {
     fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
 
-fn main() -> Result<(), FixedNamesError> {
-    let kit = Quiet;
-    let project = || ProjectDependencies {
-        files: files::factory::new(kit),
-        context: project_context::factory::new(kit),
-    };
-    let dictionaries = provider::dictionaries(kit);
-    let trees = provider::trees(kit);
-    let words = dictionaries.clone();
-    let lookup = trees.lookup().clone();
-    let table = |kit| symbol_table::factory::new(provider::terms(kit), kit);
-    let selected = ryo_language::factory::new(kit, project, move |observer: Quiet| {
-        let builders = builders::factory::new(
-            observer, element_reads::factory::new(observer), table(observer),
-        );
-        TextRoles {
-            dictionaries: words.clone(),
-            lookup: lookup.clone(),
-            cells: provider::cells(observer),
-            source: source_trees::factory::new(observer, builders, |_, _, _| {}),
-            diagnostics: diagnostics::factory::new(observer, words.clone(), provider::cells(observer)),
-            relations: ryo_language::author::concepts::decoded::factory::new(observer),
-        }
-    });
-    let registrar = registrar::factory::new(token_words::factory::new(table(kit), kit), trees, kit);
-    let json = ryo_json::factory::new(
-        selected,
-        dictionaries,
-        provider::cells(kit),
-        provider::catalog(kit),
-        provider::description(kit),
-        &registrar,
-    )?;
-    // Project inputs are borrowed only until registration finishes.
-    fn owns_inputs<T: 'static>(_: &T) {}
-    owns_inputs(&json);
-    let path = SourcePath::from("settings.jsonc");
-    assert_eq!(json.as_ref().walk.recognizes(path), Recognition::Reads);
+struct CountingConsumer {
+    root_kind: u16,
+}
+
+struct CountingWalk<'a, T>(&'a mut CountingConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut CountingConsumer, &'a T)> for CountingWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut CountingConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for CountingConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = CountingWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CountingWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        self.0.root_kind = self.1.node(self.1.root()).kind.0;
+        Ok(())
+    }
+}
+
+fn open_sample<P: SyntaxTreeProviderServicePort>(
+    provider: &P,
+    consumer: &mut CountingConsumer,
+) -> Result<SyntaxAcceptance, WalkError> {
+    let mut storage = provider.storage();
+    let mut session = P::Session::from((provider, consumer, &mut storage));
+    session.open_tree(
+        NameText::from("settings.jsonc"),
+        ByteSlice::from(b"{\"enabled\": true}\n".as_slice()),
+        TokenDemand::NodesOnly,
+        FlowDemand::Dormant,
+    )
+}
+
+fn main() -> Result<(), WalkError> {
+    let json = ryo_json::factory::new(Quiet);
+    let mut consumer = CountingConsumer { root_kind: u16::MAX };
+    let accepted = open_sample(&json, &mut consumer)?;
+    assert_eq!(accepted, SyntaxAcceptance::Accepted);
+    assert_ne!(consumer.root_kind, u16::MAX);
     Ok(())
 }
 ```

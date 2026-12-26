@@ -1,0 +1,18 @@
+match h: heading {
+    has first_tok: token "atx-open" | "setext-underline",
+    has last_tok: token "atx-open" | "atx-close" | "setext-underline",
+    not exists has later: token "atx-close" where later.start > last_tok.start
+} where (
+    first_in_file(count_matches(first_tok.text, "^[>\s]*[=-]")) != count_matches(first_tok.text, "^[>\s]*[=-]")
+    or (
+        first_in_file(count_matches(first_tok.text, "^[>\s]*[=-]")) = 0
+        and first_in_file(last_tok.start - first_tok.start) = 0
+        and last_tok.start > first_tok.start
+    )
+    or (
+        first_in_file(count_matches(first_tok.text, "^[>\s]*[=-]")) = 0
+        and first_in_file(last_tok.start - first_tok.start) > 0
+        and last_tok.start = first_tok.start
+    )
+);
+emit h suppress comments("MD003", "heading-style") from "markdown/markdownlint/directives";

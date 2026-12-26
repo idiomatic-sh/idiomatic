@@ -1,0 +1,17 @@
+[[cases]]
+name = "for-single-quoted"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor x in 'ls'; do echo \"$x\"; done\n" }
+expected = [{ rule = "SC2041", file = "case.sh", start = 21, end = 25 }]
+
+[[cases]]
+name = "for-cmd-sub-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor x in a b; do echo \"$x\"; done\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2041\nfor x in 'ls'; do echo \"$x\"; done\n" }
+expected = []

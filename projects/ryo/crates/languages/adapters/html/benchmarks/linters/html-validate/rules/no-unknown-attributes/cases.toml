@@ -1,0 +1,30 @@
+[[cases]]
+name = "unknown_element_and_aria_attributes_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div foo=\"bar\" aria-bogus=\"1\"></div><img src=\"a.png\" alt=\"A\" href=\"b\"></body></html>"
+
+[[cases.expected]]
+rule = "no-unknown-attributes"
+file = "index.html"
+start = 71
+end = 80
+
+[[cases.expected]]
+rule = "no-unknown-attributes"
+file = "index.html"
+start = 81
+end = 95
+
+[[cases.expected]]
+rule = "no-unknown-attributes"
+file = "index.html"
+start = 127
+end = 135
+
+[[cases]]
+name = "valid_global_element_data_event_and_custom_attrs_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div id=\"x\" class=\"c\" data-k=\"1\" aria-label=\"ok\" onclick=\"f()\"></div><img src=\"a.png\" alt=\"A\" loading=\"lazy\"><my-widget custom-attr=\"1\"></my-widget></body></html>"

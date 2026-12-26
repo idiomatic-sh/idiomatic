@@ -1,0 +1,4 @@
+comments(
+    "(?s)^\s*eslint-(?:(?P<same>disable-line)|(?P<next>disable-next-line)|(?P<disable>disable)|(?P<enable>enable))(?:\s+(?P<list>.*?))?(?:--.*)?$",
+    "(?:^|,)\s*(?:[^,\s]*/)?(?P<name>[^,\s]+)\s*"
+);

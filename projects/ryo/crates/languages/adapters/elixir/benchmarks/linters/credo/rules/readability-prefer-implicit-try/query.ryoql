@@ -1,0 +1,11 @@
+match d: call {
+    target: t: identifier where t.static_name in ["def", "defp", "defmacro", "defmacrop"],
+    has "do-block" {
+        count(has _) = 1,
+        has tr: call {
+            target: tt: identifier where tt.static_name = "try",
+            has "do-block"
+        }
+    }
+};
+emit tr suppress comments("Credo.Check.Readability.PreferImplicitTry") from "elixir/credo/credo-directives";

@@ -1,0 +1,25 @@
+[[cases]]
+name = "tel_link_with_breaking_space_and_hyphen_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><a href=\"tel:+15551234567\">+1 555-1234</a></body></html>"
+
+[[cases.expected]]
+rule = "tel-non-breaking"
+file = "index.html"
+start = 95
+end = 96
+
+[[cases.expected]]
+rule = "tel-non-breaking"
+file = "index.html"
+start = 99
+end = 100
+
+[[cases]]
+name = "tel_link_with_non_breaking_chars_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><a href=\"tel:+15551234567\">+1&nbsp;555&#8209;1234</a></body></html>"
+

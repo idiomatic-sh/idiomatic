@@ -1,0 +1,21 @@
+match a: apply {
+    function: f: variable where f.static_name = "listToMaybe",
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: g: variable where g.qualified_name = "Prelude.filter"
+            }
+        }
+    }
+};
+emit a suppress comments("Use find") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": f: variable where f.static_name = "listToMaybe",
+    "right-operand": apply {
+        function: apply {
+            function: g: variable where g.qualified_name = "Prelude.filter"
+        }
+    }
+} where i.op = "$";
+emit i suppress comments("Use find") from "haskell/hlint/hlint-directives";

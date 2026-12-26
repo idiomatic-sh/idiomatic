@@ -19,10 +19,18 @@ use crate::connection::concepts::vocabulary::types::FieldNames;
 use crate::connection::errors::WalkError;
 use crate::connection::types::{NoteRequest, WordRequest};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::TextCarriage;
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::{Element, ElementForm, FileSummary};
+
+/// Delivery of the single numbered model requested by the consumer.
+enum ModelDelivery {
+    /// Still waiting for the parser.
+    Waiting,
+    /// The parser has already delivered a model.
+    Delivered,
+}
 
 /// Worker-wide fact source and observation kit.
 pub(super) struct ParsedFileVisitService<F, I> {
@@ -60,7 +68,7 @@ impl<F: FactsServicePort<I>, I: Instruments> ParsedFileVisitServicePort<I>
 /// Borrow one parser's storage only for the duration of the request.
 pub(super) struct FileVisitReader<'a, 'b, S, W, L, T, C> {
     /// Set once the first model reaches this visitor.
-    delivered: Option<()>,
+    delivered: ModelDelivery,
     /// Policy that owns the current session.
     owner: &'a S,
     /// Language worker held for the current session.
@@ -88,7 +96,7 @@ impl<'a, 'b, S, W, L, T, C> FileVisitReader<'a, 'b, S, W, L, T, C> {
         tokens: &'a T,
     ) -> Self {
         Self {
-            delivered: None,
+            delivered: ModelDelivery::Waiting,
             owner,
             worker,
             fields,
@@ -140,7 +148,10 @@ where
         let instruments = &self.owner.instruments;
         let provider = F::Session::from((&self.owner.facts, self.worker));
         let visit_start = instruments.enter(PointName::from(LanguagePoint::NumberedVisit));
-        if self.delivered.replace(()).is_some() {
+        if matches!(
+            core::mem::replace(&mut self.delivered, ModelDelivery::Delivered),
+            ModelDelivery::Delivered
+        ) {
             instruments.leave(visit_start, &[]);
             return;
         }

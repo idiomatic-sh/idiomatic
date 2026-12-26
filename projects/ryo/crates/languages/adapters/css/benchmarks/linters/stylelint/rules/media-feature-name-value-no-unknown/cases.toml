@@ -1,0 +1,24 @@
+[[cases]]
+name = "unknown-orientation-keyword"
+files = { "a.css" = "@media (orientation: vertical) { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 21, end = 29 }]
+
+[[cases]]
+name = "unknown-color-scheme-keyword"
+files = { "a.css" = "@media (prefers-color-scheme: sepia) { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 30, end = 35 }]
+
+[[cases]]
+name = "invalid-dimension-for-width"
+files = { "a.css" = "@media (min-width: 10dpi) { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 19, end = 24 }]
+
+[[cases]]
+name = "valid-media-feature-values"
+files = { "a.css" = "@media (orientation: portrait) and (min-width: 600px) and (prefers-color-scheme: dark) { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line media-feature-name-value-no-unknown */\n@media (orientation: vertical) { a { color: red; } }\n" }
+expected = []

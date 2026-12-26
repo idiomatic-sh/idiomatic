@@ -1,0 +1,25 @@
+[[cases]]
+name = "empty_and_whitespace_headings_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><h1></h1><h2>   </h2></body></html>"
+
+[[cases.expected]]
+rule = "empty-heading"
+file = "index.html"
+start = 66
+end = 75
+
+[[cases.expected]]
+rule = "empty-heading"
+file = "index.html"
+start = 75
+end = 87
+
+[[cases]]
+name = "heading_with_text_or_img_alt_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><h1>Hello</h1><h2><img src=\"/logo.png\" alt=\"Brand\"></h2></body></html>"
+

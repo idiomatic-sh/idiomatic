@@ -1,0 +1,19 @@
+match c: "column-ref" {
+    ancestor select {
+        from: "from-clause" {
+            has "table-with-joins" {
+                has join
+            }
+        }
+    }
+} where c.qualified_name = "";
+emit c suppress comments("RF02") from "sql/sqlfluff/sqlfluff-directives";
+
+match c: "column-ref" {
+    ancestor select {
+        from: "from-clause" {
+            count(has "table-with-joins") > 1
+        }
+    }
+} where c.qualified_name = "";
+emit c suppress comments("RF02") from "sql/sqlfluff/sqlfluff-directives";

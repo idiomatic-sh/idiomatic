@@ -86,6 +86,12 @@ impl<I: Instruments> VocabularyServicePort for VocabularyService<I> {
                 stringify!(VocabularyExport.project)
             )),
             || KindVocabulary {
+                grammar: names.grammar,
+                roots: names
+                    .roots
+                    .iter()
+                    .map(|root| KindWord::from(<&str>::from(*root).to_owned()))
+                    .collect(),
                 language: language.clone(),
                 kinds: names
                     .kinds

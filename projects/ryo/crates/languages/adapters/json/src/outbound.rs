@@ -1,3 +1,3 @@
-//! The outbound ports: the syntax port implemented by `jsonc_parser`.
+//! Outbound ports and concrete parser adapters for `ryo_json`.
 
-pub(crate) mod syntax;
+pub(crate) mod syntax_tree;

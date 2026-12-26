@@ -1,0 +1,42 @@
+[[cases]]
+name = "nested-module-remote-calls-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    Alpha.Beta.one()
+    Alpha.Beta.two()
+  end
+end
+""" }
+expected = [
+  { rule = "design-alias-usage", file = "lib/demo.ex", line = 3 },
+  { rule = "design-alias-usage", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "excluded-namespaces-lastnames-and-top-level-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  alias Alpha.Beta
+
+  def run do
+    Beta.one()
+    IO.ANSI.red()
+    MyApp.String.parse()
+    Enum.map([1], & &1)
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    # credo:disable-for-next-line Credo.Check.Design.AliasUsage
+    Alpha.Beta.one()
+  end
+end
+""" }
+expected = []

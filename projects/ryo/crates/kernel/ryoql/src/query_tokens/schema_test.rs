@@ -1,13 +1,18 @@
-//! Cursor offsets must remain valid source boundaries.
+//! Proof of checked cursor advancement across UTF-8 boundaries.
 use super::schema::QueryCursor;
 use super::types::{ByteOffset, GrammarFault};
+
 #[test]
-fn advance_preserves_source_and_rejects_overflow() {
-    let source = QueryCursor::from("αrow");
-    let step = QueryCursor::try_from((source, ByteOffset::from(2))).expect("UTF-8 prefix");
-    assert_eq!(<&str>::from(step), "row");
+fn advances_valid_boundaries_and_rejects_mid_char_or_overflow() {
+    let cursor = QueryCursor::from("ø tail");
     assert!(matches!(
-        QueryCursor::try_from((step, ByteOffset::from(usize::MAX))),
+        QueryCursor::try_from((cursor, ByteOffset::from(1))),
         Err(GrammarFault::Cut)
     ));
+    assert!(matches!(
+        QueryCursor::try_from((cursor, ByteOffset::from(usize::MAX))),
+        Err(GrammarFault::Cut)
+    ));
+    let next = QueryCursor::try_from((cursor, ByteOffset::from(3))).expect("valid boundary");
+    assert_eq!(<&str>::from(next), "tail");
 }

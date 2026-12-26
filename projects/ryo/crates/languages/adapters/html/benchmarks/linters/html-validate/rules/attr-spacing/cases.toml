@@ -1,0 +1,19 @@
+[[cases]]
+name = "missing_space_between_attrs_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div id=\"a\"class=\"b\">Hi</div></body></html>"
+
+[[cases.expected]]
+rule = "attr-spacing"
+file = "index.html"
+start = 66
+end = 87
+
+[[cases]]
+name = "spaced_attrs_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div id=\"a\" class=\"b\">Hi</div></body></html>"
+

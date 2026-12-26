@@ -1,6 +1,6 @@
-//! The types of the `tokens` concept: plain data, public fields and derives, with no constructor and no inherent impl. A token is a token type of micromark, named by the type in kebab case.
+//! Closed set of `CommonMark` and GFM lexical token kinds.
 
-/// What a token of a Markdown syntax tree is. One closed list, each name once.
+/// Every lexical token emitted by the Markdown syntax tree adapter.
 #[derive(
     Clone,
     Copy,
@@ -16,12 +16,64 @@
 #[strum(serialize_all = "kebab-case")]
 #[repr(u16)]
 pub(crate) enum Token {
-    /// Spaces, tabs and ends of lines between the events of the parser: `whitespace`.
-    Whitespace,
-    /// The end of a line inside a paragraph: `line-ending`.
-    LineEnding,
-    /// A line of a code block's code: `code-flow-value`.
-    CodeFlowValue,
-    /// A line of a block of raw HTML: `html-flow-data`.
-    HtmlFlowData,
+    /// Opening ATX heading hashes (`#`..`######`).
+    AtxOpen,
+    /// Closing ATX heading hashes on a closed ATX heading.
+    AtxClose,
+    /// Setext heading underline (`===` or `---`).
+    SetextUnderline,
+    /// Opening or closing fenced code delimiter (`` ``` `` or `~~~`).
+    CodeFence,
+    /// Fenced code block info string / language tag.
+    InfoString,
+    /// Single body line inside a fenced or indented code block.
+    CodeLine,
+    /// Single line inside an HTML block.
+    HtmlLine,
+    /// Single line inside a YAML front matter block.
+    FrontMatterLine,
+    /// Block quote marker (`>`).
+    BlockquoteMarker,
+    /// Unordered list item marker (`-`, `*`, or `+`).
+    BulletMarker,
+    /// Ordered list item marker (`1.`, `2)`, etc.).
+    OrderedMarker,
+    /// Emphasis delimiter (`*` or `_`).
+    EmphasisDelim,
+    /// Strong emphasis delimiter (`**` or `__`).
+    StrongDelim,
+    /// Inline code backtick delimiter.
+    CodeDelim,
+    /// Raw inline code span (`` `...` ``).
+    InlineCodeSpan,
+    /// Raw inline HTML span (`<tag>`, `<!-- ... -->`).
+    InlineHtmlSpan,
+    /// Raw inline text span.
+    TextSpan,
+    /// Trimmed thematic break line span (`---`, `***`, `___`).
+    ThematicBreakSpan,
+    /// Raw source line of a table header or body row.
+    TableRowSpan,
+    /// Raw delimiter row (`| --- | --- |`) of a GFM table.
+    TableDelimiterRow,
+    /// Link or image destination URL token.
+    LinkDest,
+    /// Raw bracketed label/text span `[...]` of a link or image.
+    LinkLabel,
+    /// Inline link form (`[text](dest)`).
+    InlineLink,
+    /// Full reference link form (`[text][label]`).
+    ReferenceLink,
+    /// Collapsed reference link form (`[text][]`).
+    CollapsedLink,
+    /// Shortcut reference link form (`[text]`).
+    ShortcutLink,
+    /// URI autolink form (`<https://...>`).
+    Autolink,
+    /// Email autolink form (`<user@example.com>`).
+    EmailAutolink,
+    /// Blank (whitespace-only) line outside verbatim code/HTML/front-matter blocks.
+    BlankLine,
+    /// Malformed or fallback lexical token kind.
+    ErrorLex,
 }

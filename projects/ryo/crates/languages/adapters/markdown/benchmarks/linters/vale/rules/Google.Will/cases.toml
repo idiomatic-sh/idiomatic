@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_future_tense_will"
+files = { "doc.md" = "The command will create a cluster.\n" }
+expected = [
+    { rule = "Google.Will", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_present_tense"
+files = { "doc.md" = "The command creates a cluster.\n" }
+expected = []
+
+[[cases]]
+name = "skips_inline_and_fenced_code"
+files = { "doc.md" = "Flag `will` and:\n\n```\nthis will run\n```\n" }
+expected = []

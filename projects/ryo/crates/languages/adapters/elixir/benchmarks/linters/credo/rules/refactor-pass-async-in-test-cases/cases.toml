@@ -1,0 +1,31 @@
+[[cases]]
+name = "use-exunit-case-without-async-flagged"
+files = { "test/demo_test.exs" = """
+defmodule DemoTest do
+  use ExUnit.Case
+  test "ok", do: assert true
+end
+""" }
+expected = [
+  { rule = "refactor-pass-async-in-test-cases", file = "test/demo_test.exs", line = 2 },
+]
+
+[[cases]]
+name = "use-exunit-case-with-async-allowed"
+files = { "test/demo_test.exs" = """
+defmodule DemoTest do
+  use ExUnit.Case, async: true
+  test "ok", do: assert true
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "test/demo_test.exs" = """
+defmodule DemoTest do
+  # credo:disable-for-next-line Credo.Check.Refactor.PassAsyncInTestCases
+  use ExUnit.Case
+end
+""" }
+expected = []

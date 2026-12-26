@@ -1,0 +1,24 @@
+[[cases]]
+name = "count-1"
+files = { "a.sql" = "SELECT COUNT(1) AS c FROM t;\n" }
+expected = [{ file = "a.sql", start = 7, end = 15 }]
+
+[[cases]]
+name = "count-0"
+files = { "a.sql" = "SELECT COUNT(0) AS c FROM t;\n" }
+expected = [{ file = "a.sql", start = 7, end = 15 }]
+
+[[cases]]
+name = "count-star-ok"
+files = { "a.sql" = "SELECT COUNT(*) AS c FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "count-column-ok"
+files = { "a.sql" = "SELECT COUNT(id) AS c FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT COUNT(1) AS c FROM t; -- noqa: CV04\n" }
+expected = []

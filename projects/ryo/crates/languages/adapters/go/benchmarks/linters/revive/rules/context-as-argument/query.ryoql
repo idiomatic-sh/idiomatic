@@ -1,0 +1,11 @@
+match "function-declaration" | "method-declaration" {
+    parameters: "parameter-list" {
+        has p: "parameter-declaration" {
+            type: qt1: "qualified-type" where qt1.qualified_name = "context.Context",
+            after "parameter-declaration" {
+                not exists type: qt2: "qualified-type" where qt2.qualified_name = "context.Context"
+            }
+        }
+    }
+};
+emit p suppress comments("context-as-argument") from "go/revive/revive-directives";

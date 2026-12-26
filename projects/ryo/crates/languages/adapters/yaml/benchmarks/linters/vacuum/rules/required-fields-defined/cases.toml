@@ -1,0 +1,23 @@
+[[cases]]
+name = "flags_required_field_missing_from_properties"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\ncomponents:\n  schemas:\n    User:\n      type: object\n      required:\n        - id\n        - missing_field\n      properties:\n        id:\n          type: string\npaths: {}\n" }
+expected = [
+    { rule = "required-fields-defined", file = "api.yaml", start = 140, end = 153 },
+]
+
+[[cases]]
+name = "flags_required_without_properties"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\ncomponents:\n  schemas:\n    Empty:\n      type: object\n      required:\n        - id\npaths: {}\n" }
+expected = [
+    { rule = "required-fields-defined", file = "api.yaml", start = 108, end = 130 },
+]
+
+[[cases]]
+name = "accepts_all_required_fields_defined"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\ncomponents:\n  schemas:\n    User:\n      type: object\n      required:\n        - id\n      properties:\n        id:\n          type: string\npaths: {}\n" }
+expected = []
+
+[[cases]]
+name = "accepts_required_with_allof_composition"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\ncomponents:\n  schemas:\n    User:\n      required:\n        - id\n      allOf:\n        - type: object\n          properties:\n            id:\n              type: string\npaths: {}\n" }
+expected = []

@@ -1,0 +1,32 @@
+[[cases]]
+name = "flags_missing_top_level_tags"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths: {}\n" }
+expected = [
+    { rule = "openapi-tags", file = "api.yaml", start = 0, end = 59 },
+]
+
+[[cases]]
+name = "flags_non_array_tags"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\ntags: invalid\npaths: {}\n" }
+expected = [
+    { rule = "openapi-tags", file = "api.yaml", start = 55, end = 62 },
+]
+
+[[cases]]
+name = "flags_non_object_tag_item"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\ntags:\n  - pets\npaths: {}\n" }
+expected = [
+    { rule = "openapi-tags", file = "api.yaml", start = 57, end = 63 },
+]
+
+[[cases]]
+name = "flags_duplicate_tag_item"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\ntags:\n  - name: pets\n  - name: pets\npaths: {}\n" }
+expected = [
+    { rule = "openapi-tags", file = "api.yaml", start = 72, end = 84 },
+]
+
+[[cases]]
+name = "accepts_valid_unique_tags"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\ntags:\n  - name: pets\n  - name: users\npaths: {}\n" }
+expected = []

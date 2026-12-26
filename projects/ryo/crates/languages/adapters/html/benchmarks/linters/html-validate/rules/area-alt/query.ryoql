@@ -1,0 +1,18 @@
+match e: "element" {
+    attribute: href: attribute where href.static_name = "href",
+    not exists attribute: alt: attribute where alt.static_name = "alt"
+} where e.qualified_name = "html:area";
+emit href suppress comments("area-alt") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    attribute: href: attribute where href.static_name = "href",
+    attribute: alt: attribute where alt.static_name = "alt"
+} where e.qualified_name = "html:area"
+    and alt.string_decoded matches "^\s*$";
+emit alt suppress comments("area-alt") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    attribute: alt: attribute where alt.static_name = "alt",
+    not exists attribute: href: attribute where href.static_name = "href"
+} where e.qualified_name = "html:area";
+emit alt suppress comments("area-alt") from "html/html-validate/html-validate-directives";

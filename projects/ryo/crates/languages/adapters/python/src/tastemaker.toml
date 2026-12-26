@@ -1,1 +1,1 @@
-imports-allow = ["ruff_python_parser::*", "ruff_python_ast::*", "ruff_text_size::*", "toml::*", "serde::*", "postcard::*", "pyproject_toml::*", "pep508_rs::*", "indexmap::*", "num_bigint::*", "num_traits::*", "unicode_properties::*"]
+imports-allow = ["ruff_python_parser::*", "ruff_python_ast::*", "ruff_python_semantic::*", "ruff_python_stdlib::*", "rustc_hash::*", "ruff_text_size::*", "unicode_normalization::*", "toml::*", "serde::*", "pyproject_toml::*"]

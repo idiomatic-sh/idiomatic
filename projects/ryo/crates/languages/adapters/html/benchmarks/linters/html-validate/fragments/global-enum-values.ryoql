@@ -1,0 +1,17 @@
+const GLOBAL_ENUM_VALUES = [
+    ("autocapitalize", "characters"), ("autocapitalize", "none"), ("autocapitalize", "off"),
+    ("autocapitalize", "on"), ("autocapitalize", "sentences"), ("autocapitalize", "words"),
+    ("autocorrect", ""), ("autocorrect", "off"), ("autocorrect", "on"), ("contenteditable", ""),
+    ("contenteditable", "false"), ("contenteditable", "plaintext-only"),
+    ("contenteditable", "true"), ("dir", "auto"), ("dir", "ltr"), ("dir", "rtl"),
+    ("draggable", "false"), ("draggable", "true"), ("enterkeyhint", "done"),
+    ("enterkeyhint", "enter"), ("enterkeyhint", "go"), ("enterkeyhint", "next"),
+    ("enterkeyhint", "previous"), ("enterkeyhint", "search"), ("enterkeyhint", "send"),
+    ("hidden", ""), ("hidden", "hidden"), ("hidden", "until-found"), ("inputmode", "decimal"),
+    ("inputmode", "email"), ("inputmode", "none"), ("inputmode", "numeric"),
+    ("inputmode", "search"), ("inputmode", "tel"), ("inputmode", "text"), ("inputmode", "url"),
+    ("popover", ""), ("popover", "auto"), ("popover", "hint"), ("popover", "manual"),
+    ("spellcheck", ""), ("spellcheck", "false"), ("spellcheck", "true"), ("translate", ""),
+    ("translate", "no"), ("translate", "yes"), ("writingsuggestions", ""),
+    ("writingsuggestions", "false"), ("writingsuggestions", "true")
+];

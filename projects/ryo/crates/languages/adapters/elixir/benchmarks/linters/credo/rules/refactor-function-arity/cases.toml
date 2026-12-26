@@ -1,0 +1,31 @@
+[[cases]]
+name = "nine-arity-function-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def too_many(a, b, c, d, e, f, g, h, i) do
+    {a, b, c, d, e, f, g, h, i}
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-function-arity", file = "lib/demo.ex", line = 2 },
+]
+
+[[cases]]
+name = "eight-arity-function-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def ok(a, b, c, d, e, f, g, h), do: {a, b, c, d, e, f, g, h}
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # credo:disable-for-next-line Credo.Check.Refactor.FunctionArity
+  def too_many(a, b, c, d, e, f, g, h, i), do: {a, b, c, d, e, f, g, h, i}
+end
+""" }
+expected = []

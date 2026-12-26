@@ -2,17 +2,13 @@
 use core::panic::AssertUnwindSafe;
 use std::fmt::Debug;
 
-/// The case word of a row: the four a part's cases are named with.
+/// The case word of a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Word {
     /// The operation completes and answers the expected value.
     Succeeds,
     /// The input is refused with the expected error variant.
     Refuses,
-    /// A dependency fails and its failure becomes the expected error variant.
-    Fails,
-    /// A weaker implementation is supplied and the expected error variant rejects it.
-    Rejects,
 }
 
 /// What a row expects: a value or a full error.
@@ -65,11 +61,7 @@ where
     for case in cases.iter().filter(|case| case.word == word) {
         let kind_matches = matches!(
             (case.word, &case.expect),
-            (Word::Succeeds, Expect::Value(_))
-                | (
-                    Word::Refuses | Word::Fails | Word::Rejects,
-                    Expect::Error(_)
-                )
+            (Word::Succeeds, Expect::Value(_)) | (Word::Refuses, Expect::Error(_))
         );
         if !kind_matches {
             failed.push(format!(

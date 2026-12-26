@@ -1,0 +1,44 @@
+[[cases]]
+name = "upper-then-lower"
+files = { "a.sql" = "SELECT a from t;\n" }
+expected = [{ file = "a.sql", start = 9, end = 13 }]
+
+[[cases]]
+name = "lower-then-upper"
+files = { "a.sql" = "select a FROM t;\n" }
+expected = [{ file = "a.sql", start = 9, end = 13 }]
+
+[[cases]]
+name = "capitalised-then-upper"
+files = { "a.sql" = "Select a FROM t;\n" }
+expected = [{ file = "a.sql", start = 9, end = 13 }]
+
+[[cases]]
+name = "mixed-case-keyword"
+files = { "a.sql" = "sELECT a FROM t;\n" }
+expected = [{ file = "a.sql", start = 0, end = 6 }]
+
+[[cases]]
+name = "all-upper-ok"
+files = { "a.sql" = "SELECT a FROM t WHERE a = 1;\n" }
+expected = []
+
+[[cases]]
+name = "all-lower-ok"
+files = { "a.sql" = "select a from t where a = 1;\n" }
+expected = []
+
+[[cases]]
+name = "all-capitalised-ok"
+files = { "a.sql" = "Select a From t Where a = 1;\n" }
+expected = []
+
+[[cases]]
+name = "ignores-literals-types-funcs"
+files = { "a.sql" = "SELECT CAST(a AS int), sum(b), null FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a from t; -- noqa: CP01\n" }
+expected = []

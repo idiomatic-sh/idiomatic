@@ -1,52 +1,62 @@
-//! The `nodes` vocabulary cases: each node is in the standard's category.
-use super::constants::STANDARD;
-use super::interface::NodesServicePort as _;
-use super::types::{Category, Node};
-use crate::cases;
-use crate::cases::{Case, CaseName, Expect, Word};
-use crate::fixtures::contract::QuietKit;
+//! Verify CSS `Node` vocabulary names, count, and pinned standard.
 
-/// A node.
-type Input = Node;
-/// Its category.
-type Value = Category;
-/// Infallible unit test.
+use super::constants::STANDARD;
+use super::types::Node;
+use crate::cases::{self, Case, CaseName, Expect, Word};
+use crate::domain::syntax::types::{self as syntax_types, Kind};
+use strum::EnumCount as _;
+
+/// Question asked against the CSS node vocabulary.
+#[derive(Clone, Copy, Debug)]
+enum Question {
+    /// Kebab-case spelling of one node kind.
+    Name(Node),
+    /// Total concrete node kind count.
+    Count,
+    /// Pinned grammar standard identifier.
+    Standard,
+}
+
+type Input = Question;
+type Value = &'static str;
 type Failure = ();
 
-/// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("an_at_rule_is_a_rule"),
+        name: CaseName("stylesheet_is_named_in_kebab_case"),
         word: Word::Succeeds,
-        input: || Node::AtRule,
-        expect: Expect::Value(Category::Rule),
+        input: || Question::Name(Node::Stylesheet),
+        expect: Expect::Value("stylesheet"),
     },
     Case {
-        name: CaseName("a_simple_block_is_a_component_value"),
+        name: CaseName("qualified_rule_is_named_in_kebab_case"),
         word: Word::Succeeds,
-        input: || Node::SimpleBlock,
-        expect: Expect::Value(Category::ComponentValue),
+        input: || Question::Name(Node::QualifiedRule),
+        expect: Expect::Value("qualified-rule"),
     },
     Case {
-        name: CaseName("a_declaration_is_its_own"),
+        name: CaseName("standard_matches_pinned_grammar"),
         word: Word::Succeeds,
-        input: || Node::Declaration,
-        expect: Expect::Value(Category::Declaration),
+        input: || Question::Standard,
+        expect: Expect::Value("CSS Syntax Module Level 3 (§5.2 CSS Parsing Results)"),
+    },
+    Case {
+        name: CaseName("node_count_matches_concrete_grammar"),
+        word: Word::Succeeds,
+        input: || Question::Count,
+        expect: Expect::Value("8"),
     },
 ];
 
-/// Classifies `node` into its CSS Syntax Level 3 category.
-fn subject(node: Input) -> Value {
-    super::factory::new(QuietKit).category(node)
+fn subject(question: Input) -> Value {
+    match question {
+        Question::Name(each) => <&str>::from(syntax_types::kind_name(Kind::Node(each))),
+        Question::Count => Box::leak(Node::COUNT.to_string().into_boxed_str()),
+        Question::Standard => STANDARD,
+    }
 }
 
 #[test]
 fn succeeds() {
-    assert!(
-        STANDARD.contains("CSS Syntax Module Level 3"),
-        "standard reference must cite CSS Syntax Module Level 3"
-    );
-    cases::run(CASES, Word::Succeeds, |node| {
-        Ok::<Value, Failure>(subject(node))
-    });
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

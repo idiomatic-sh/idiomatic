@@ -1,0 +1,34 @@
+import const PAGE_DESCRIPTORS from "css/stylelint/page-descriptors";
+import const PAGE_MARGIN_DESCRIPTORS from "css/stylelint/page-margin-descriptors";
+import const POSITION_TRY_DESCRIPTORS from "css/stylelint/position-try-descriptors";
+
+const COUNTER_STYLE_DESCRIPTORS = [
+    "additive-symbols", "fallback", "negative", "pad", "prefix", "range", "speak-as", "suffix", "symbols", "system"
+];
+const FONT_FACE_DESCRIPTORS = [
+    "ascent-override", "descent-override", "font-display", "font-family", "font-feature-settings",
+    "font-stretch", "font-style", "font-variation-settings", "font-weight", "line-gap-override",
+    "size-adjust", "src", "unicode-range"
+];
+const PAGE_MARGIN_AT_RULES = [
+    "bottom-center", "bottom-left", "bottom-left-corner", "bottom-right", "bottom-right-corner",
+    "left-bottom", "left-middle", "left-top", "right-bottom", "right-middle", "right-top",
+    "top-center", "top-left", "top-left-corner", "top-right", "top-right-corner"
+];
+
+match d: "declaration" {
+    name: n: token "ident-token",
+    parent "block" {
+        parent a: "at-rule"
+    }
+} where (
+    (lower(a.static_name) = "counter-style" and lower(n.static_name) not in @COUNTER_STYLE_DESCRIPTORS)
+    or (lower(a.static_name) = "font-face" and lower(n.static_name) not in @FONT_FACE_DESCRIPTORS)
+    or (lower(a.static_name) = "font-palette-values" and lower(n.static_name) not in ["base-palette", "font-family", "override-colors"])
+    or (lower(a.static_name) = "page" and lower(n.static_name) not in @PAGE_DESCRIPTORS)
+    or (lower(a.static_name) = "position-try" and lower(n.static_name) not in @POSITION_TRY_DESCRIPTORS)
+    or (lower(a.static_name) = "property" and lower(n.static_name) not in ["inherits", "initial-value", "syntax"])
+    or (lower(a.static_name) = "view-transition" and lower(n.static_name) not in ["navigation", "types"])
+    or (lower(a.static_name) in @PAGE_MARGIN_AT_RULES and lower(n.static_name) not in @PAGE_MARGIN_DESCRIPTORS)
+);
+emit n suppress comments("at-rule-descriptor-no-unknown") from "css/stylelint/stylelint-directives";

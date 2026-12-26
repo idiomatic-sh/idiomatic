@@ -1,6 +1,9 @@
 description = "The root of the typed fixtures of the language: the module that gathers how its kinds are shown and the rows each relation fixture gives, and `expected`, which the conformance test reads."
 why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
 content = '''
+{% if "syntax_tree" in (captures.port | default([])) and not (scaffold | default(false)) -%}
+pub(crate) mod contract;
+{% else -%}
 //! What the language's conformance is held to besides the files of its fixtures: how each kind of its trees is shown and the typed rows
 //! each fixture must give.
 
@@ -49,6 +52,7 @@ fn stated_relations() -> Vec<crate::fixtures::contract::Expected> {
 fn stated_relations() -> Vec<crate::fixtures::contract::Expected> {
     Vec::new()
 }
+{% endif -%}
 '''
 
 [given]

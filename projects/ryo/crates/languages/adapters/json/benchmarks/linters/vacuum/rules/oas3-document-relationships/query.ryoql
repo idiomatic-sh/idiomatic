@@ -1,0 +1,41 @@
+match def_m: member {
+    value: dv: string,
+    parent var_obj: object {
+        has em: member {
+            value: array {
+                not exists has ev: string where ev.string_decoded = dv.string_decoded
+            }
+        } where em.static_name = "enum",
+        ancestor root_obj: object {
+            has oa: member { value: ver: string } where oa.static_name = "openapi"
+        } where root_obj.qualified_name = ""
+    }
+} where def_m.static_name = "default"
+  and var_obj.qualified_name matches "^(/paths/[^/]+(/(get|put|post|delete|options|head|patch|trace))?)?/servers/[0-9]+/variables/[^/]+$"
+  and ver.string_decoded matches "^3\.[1-9]";
+emit dv;
+
+match lm: member {
+    value: lv: string,
+    ancestor root_obj: object {
+        has oa: member where oa.static_name = "openapi",
+        not exists has pm: member {
+            value: object {
+                has path_item: member {
+                    value: object {
+                        has op_m: member {
+                            value: object {
+                                has oid: member {
+                                    value: ov: string where ov.string_decoded = lv.string_decoded
+                                } where oid.static_name = "operationId"
+                            }
+                        }
+                    }
+                }
+            }
+        } where pm.static_name = "paths"
+    } where root_obj.qualified_name = ""
+} where lm.static_name = "operationId"
+  and lm.qualified_name matches "^.*/links/[^/]+/operationId$"
+  and lv.string_decoded != "";
+emit lv;

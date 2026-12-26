@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_anthropomorphic_verbs"
+files = { "doc.md" = "The service sees the packet and tells the proxy.\n" }
+expected = [
+    { rule = "Google.Anthropomorphism", file = "doc.md", line = 1 },
+    { rule = "Google.Anthropomorphism", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_technical_verbs"
+files = { "doc.md" = "The service receives the packet and notifies the proxy.\n" }
+expected = []
+
+[[cases]]
+name = "skips_inline_and_fenced_code"
+files = { "doc.md" = "Call `sees()` or:\n\n```\nnode tells leader\n```\n" }
+expected = []

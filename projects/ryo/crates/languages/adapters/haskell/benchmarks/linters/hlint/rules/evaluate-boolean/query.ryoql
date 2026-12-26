@@ -1,0 +1,10 @@
+match a: apply {
+    function: f: variable where f.qualified_name = "Prelude.not",
+    argument: arg: constructor where arg.static_name in ["True", "False"]
+};
+emit a suppress comments("Evaluate") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": l: constructor where l.static_name in ["True", "False"]
+} where i.op in ["&&", "||"];
+emit i suppress comments("Evaluate") from "haskell/hlint/hlint-directives";

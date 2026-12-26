@@ -1,0 +1,5 @@
+match e: "element" {
+    not exists attribute: h: attribute where h.static_name = "hidden"
+} where e.qualified_name = "html:main"
+    and prior_count_in_file(e.static_name) > 0;
+emit e suppress comments("no-multiple-main") from "html/html-validate/html-validate-directives";

@@ -1,0 +1,32 @@
+[[cases]]
+name = "flags_duplicate_inline_name_and_in"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/items\":{\"get\":{\"operationId\":\"list\",\"parameters\":[{\"name\":\"q\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}},{\"name\":\"q\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = [
+    { rule = "operation-parameters", file = "api.json", start = 188, end = 240 },
+]
+
+[[cases]]
+name = "flags_duplicate_ref_parameter"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/items\":{\"get\":{\"operationId\":\"list\",\"parameters\":[{\"$ref\":\"#/components/parameters/Q\"},{\"$ref\":\"#/components/parameters/Q\"}],\"responses\":{\"200\":{\"description\":\"ok\"}}}}},\"components\":{\"parameters\":{\"Q\":{\"name\":\"q\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}}}}" }
+expected = [
+    { rule = "operation-parameters", file = "api.json", start = 172, end = 208 },
+]
+
+[[cases]]
+name = "flags_duplicate_body_parameters_oas2"
+files = { "api.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.io\",\"schemes\":[\"https\"],\"paths\":{\"/items\":{\"post\":{\"operationId\":\"create\",\"parameters\":[{\"name\":\"a\",\"in\":\"body\",\"schema\":{\"type\":\"object\"}},{\"name\":\"b\",\"in\":\"body\",\"schema\":{\"type\":\"object\"}}],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = [
+    { rule = "operation-parameters", file = "api.json", start = 224, end = 275 },
+]
+
+[[cases]]
+name = "flags_body_and_formdata_together_oas2"
+files = { "api.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.io\",\"schemes\":[\"https\"],\"paths\":{\"/items\":{\"post\":{\"operationId\":\"create\",\"parameters\":[{\"name\":\"a\",\"in\":\"body\",\"schema\":{\"type\":\"object\"}},{\"name\":\"f\",\"in\":\"formData\",\"type\":\"string\"}],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = [
+    { rule = "operation-parameters", file = "api.json", start = 158, end = 170 },
+]
+
+[[cases]]
+name = "accepts_same_name_different_in"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/items\":{\"get\":{\"operationId\":\"list\",\"parameters\":[{\"name\":\"id\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}},{\"name\":\"id\",\"in\":\"header\",\"schema\":{\"type\":\"string\"}}],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = []

@@ -1,3 +1,3 @@
-//! The `extras` domain concept: syntax kinds the HTML standard has no name for.
+//! HTML5 trivia extra kinds.
 
 pub(crate) mod types;

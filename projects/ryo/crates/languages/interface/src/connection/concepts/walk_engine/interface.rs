@@ -14,7 +14,7 @@ use crate::connection::types::{
     Coverage, FileRelation, FillDemand, ProjectUse, Recognition, RenderSupport,
 };
 
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::TextCarriage;
 
 use ryo_relations::{
     catalog::types::{Expansions, Relation},

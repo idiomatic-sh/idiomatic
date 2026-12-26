@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_bare_repository_path"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nrepository = \"org/repo\"\n" }
+expected = [
+    { rule = "cargo-package-repository-url", file = "Cargo.toml", start = 55, end = 65 },
+]
+
+[[cases]]
+name = "accepts_https_repository"
+files = { "Cargo.toml" = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nrepository = \"https://github.com/org/repo\"\n" }
+expected = []

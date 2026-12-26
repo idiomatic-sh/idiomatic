@@ -1,0 +1,22 @@
+pattern indexed_get = "method-call-expr" {
+    "name-ref": g: "name-ref" where g.text = "get",
+    "arg-list": "arg-list" {
+        not exists has "range-expr" | "ref-expr",
+        contains "name-ref" { has z: token "int-number" where z.text = "0" }
+    }
+};
+
+match m: "method-call-expr" {
+    "name-ref": nr: "name-ref" where nr.text in ["unwrap_or", "unwrap_or_default"],
+    receiver: @indexed_get
+};
+emit m;
+
+match m: "method-call-expr" {
+    "name-ref": nr: "name-ref" where nr.text in ["unwrap_or", "unwrap_or_default"],
+    receiver: "method-call-expr" {
+        "name-ref": pass: "name-ref" where pass.text in ["copied", "cloned"],
+        receiver: @indexed_get
+    }
+};
+emit m;

@@ -1,0 +1,19 @@
+[[cases]]
+name = "flags_first_person_plural"
+files = { "doc.md" = "We recommend our guide; let's contact us.\n" }
+expected = [
+    { rule = "Google.We", file = "doc.md", line = 1 },
+    { rule = "Google.We", file = "doc.md", line = 1 },
+    { rule = "Google.We", file = "doc.md", line = 1 },
+    { rule = "Google.We", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_second_person"
+files = { "doc.md" = "Follow this guide and contact support.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Variable `us` and:\n\n```\nwe are in code\n```\n" }
+expected = []

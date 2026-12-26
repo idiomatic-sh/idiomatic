@@ -1,0 +1,17 @@
+match a: apply {
+    function: apply {
+        function: f: variable where f.qualified_name = "Prelude.foldr",
+        argument: "prefix-id" { has op: operator where op.static_name = "++" }
+    },
+    argument: list { count(element: _) = 0 }
+};
+emit a suppress comments("Use concat") from "haskell/hlint/hlint-directives";
+
+match a: apply {
+    function: apply {
+        function: f: variable where f.qualified_name = "Prelude.foldr",
+        argument: "prefix-id" { has op: operator where op.static_name = "++" }
+    },
+    argument: s: literal where s.string_decoded = ""
+};
+emit a suppress comments("Use concat") from "haskell/hlint/hlint-directives";

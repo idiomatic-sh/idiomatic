@@ -1,0 +1,4 @@
+match i: infix {
+    "right-operand": list { count(element: _) = 0 }
+} where i.op = ":";
+emit i suppress comments("Use list literal") from "haskell/hlint/hlint-directives";

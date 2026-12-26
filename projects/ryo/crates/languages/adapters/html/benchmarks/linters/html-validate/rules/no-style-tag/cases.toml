@@ -1,0 +1,19 @@
+[[cases]]
+name = "style_tag_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title><style>p { color: red; }</style></head><body></body></html>"
+
+[[cases.expected]]
+rule = "no-style-tag"
+file = "index.html"
+start = 53
+end = 85
+
+[[cases]]
+name = "external_stylesheet_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title><link rel=\"stylesheet\" href=\"/a.css\"></head><body></body></html>"
+

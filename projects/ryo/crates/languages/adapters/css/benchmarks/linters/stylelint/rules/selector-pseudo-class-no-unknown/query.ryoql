@@ -1,0 +1,33 @@
+match pc: token "ident-token" {
+    prev c: token "colon-token" {
+        not exists prev token "colon-token"
+    },
+    ancestor "prelude" {
+        parent "qualified-rule"
+    }
+} where pc.static_name not starts_with "-"
+    and pc.static_name excludes "(?i)^(?:active|active-view-transition|active-view-transition-type|after|any-link|autofill|before|blank|buffering|checked|contains|current|default|defined|dir|disabled|drop|empty|enabled|even-less-good-value|first-child|first-letter|first-line|first-of-type|focus|focus-ring|focus-visible|focus-within|fullscreen|fullscreen-ancestor|future|has|has-slotted|heading|high-value|host|host-context|hover|in-range|indeterminate|invalid|is|lang|last-child|last-of-type|link|low-value|matches|modal|muted|not|nth-child|nth-column|nth-last-child|nth-last-column|nth-last-of-type|nth-of-type|only-child|only-of-type|open|optimal-value|optional|out-of-range|past|paused|picture-in-picture|placeholder-shown|playing|popover-open|popup-open|read-only|read-write|required|root|scope|seeking|stalled|state|suboptimal-value|target|top-layer|unchecked|unresolved|user-error|user-invalid|user-valid|valid|visited|volume-locked|where|window-inactive|corner-present|decrement|double-button|end|horizontal|increment|no-button|single-button|start|vertical)$";
+emit span(c, pc) suppress comments("selector-pseudo-class-no-unknown") from "css/stylelint/stylelint-directives";
+
+match f: "function" {
+    prev c: token "colon-token" {
+        not exists prev token "colon-token"
+    },
+    ancestor "prelude" {
+        parent "qualified-rule"
+    }
+} where f.static_name not starts_with "-"
+    and f.static_name excludes "(?i)^(?:active-view-transition-type|contains|current|dir|drop|has|heading|host|host-context|is|lang|matches|not|nth-child|nth-column|nth-last-child|nth-last-column|nth-last-of-type|nth-of-type|state|where)$";
+emit span(c, f) suppress comments("selector-pseudo-class-no-unknown") from "css/stylelint/stylelint-directives";
+
+match pc: token "ident-token" {
+    prev c: token "colon-token" {
+        not exists prev token "colon-token"
+    },
+    ancestor "prelude" {
+        parent a: "at-rule"
+    }
+} where a.static_name matches "(?i)^page$"
+    and pc.static_name not starts_with "-"
+    and pc.static_name excludes "(?i)^(?:blank|first|left|nth|recto|right|verso)$";
+emit span(c, pc) suppress comments("selector-pseudo-class-no-unknown") from "css/stylelint/stylelint-directives";

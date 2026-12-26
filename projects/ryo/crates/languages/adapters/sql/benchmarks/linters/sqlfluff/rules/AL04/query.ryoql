@@ -1,0 +1,2 @@
+match a: "table-alias" where a.binding_state = "alternative-declarations";
+emit a suppress comments("AL04") from "sql/sqlfluff/sqlfluff-directives";

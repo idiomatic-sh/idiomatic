@@ -1,0 +1,29 @@
+[[cases]]
+name = "redundant-int-type"
+files = { "a.go" = "package p\n\nvar a int = 1\n" }
+expected = [{ file = "a.go", start = 17, end = 20 }]
+
+[[cases]]
+name = "redundant-string-type"
+files = { "a.go" = "package p\n\nvar s string = \"hi\"\n" }
+expected = [{ file = "a.go", start = 17, end = 23 }]
+
+[[cases]]
+name = "zero-value-init"
+files = { "a.go" = "package p\n\nvar n int = 0\n" }
+expected = [{ file = "a.go", start = 23, end = 24 }]
+
+[[cases]]
+name = "redundant-type-from-func"
+files = { "a.go" = "package p\n\nfunc mk() int { return 1 }\nvar x int = mk()\n" }
+expected = [{ file = "a.go", start = 44, end = 47 }]
+
+[[cases]]
+name = "non-default-type-and-inferred-ok"
+files = { "a.go" = "package p\n\nvar a int64 = 1\nvar b = 1\nvar c int\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\n//revive:disable-next-line:var-declaration\nvar a int = 1\n" }
+expected = []

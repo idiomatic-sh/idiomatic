@@ -1,0 +1,15 @@
+match w: call {
+    target: t: identifier where t.static_name = "with",
+    has arguments {
+        has clause: "binary-operator" {
+            not exists before _,
+            left: pat: _ { not exists contains map }
+        } where clause.op = "<-"
+    },
+    has "do-block" {
+        not exists has "else-block",
+        count(has _) = 1,
+        has ret: _
+    }
+} where pat.expression_key = ret.expression_key;
+emit w suppress comments("Credo.Check.Refactor.RedundantWithClauseResult") from "elixir/credo/credo-directives";

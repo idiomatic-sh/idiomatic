@@ -34,7 +34,7 @@ use ryo_language::connection::types::{
 };
 
 use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort as _;
-use ryo_operators::prepare::types::{ColumnSet, Demand};
+use ryo_language::{ColumnSet, Demand};
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::Symbol;

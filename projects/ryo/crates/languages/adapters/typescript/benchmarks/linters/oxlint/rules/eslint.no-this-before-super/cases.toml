@@ -346,7 +346,8 @@ expected = [{ file = "case.ts", start = 20, end = 96 }]
 [[cases]]
 name = "computed-member-argument"
 files = { "case.ts" = "class A extends B { constructor() { super(this[x]); } }\n" }
-expected = []
+# In JavaScript, super(this[x]) throws ReferenceError before super initializes this.
+expected = [{ file = "case.ts", start = 20, end = 53 }]
 
 [[cases]]
 name = "class-expression"
@@ -356,22 +357,26 @@ expected = [{ file = "case.ts", start = 28, end = 62 }]
 [[cases]]
 name = "private-field-argument"
 files = { "case.ts" = "class A extends B { #x; constructor() { super(this.#x); } }\n" }
-expected = []
+# In JavaScript, super(this.#x) throws ReferenceError before super initializes this.
+expected = [{ file = "case.ts", start = 24, end = 57 }]
 
 [[cases]]
 name = "private-method-argument"
 files = { "case.ts" = "class A extends B { #x() {} constructor() { super(this.#x()); } }\n" }
-expected = []
+# In JavaScript, super(this.#x()) throws ReferenceError before super initializes this.
+expected = [{ file = "case.ts", start = 28, end = 63 }]
 
 [[cases]]
+# Oxlint 1.76.0 misses the ReferenceError from this.#x in a nested super argument.
 name = "nested-private-field-argument"
 files = { "case.ts" = "class A extends B { #x; constructor() { super(f(this.#x)); } }\n" }
-expected = []
+expected = [{ file = "case.ts", start = 24, end = 60 }]
 
 [[cases]]
+# Oxlint 1.76.0 misses the ReferenceError from this.#x() in a nested super argument.
 name = "nested-private-method-argument"
 files = { "case.ts" = "class A extends B { #x() {} constructor() { super(f(this.#x())); } }\n" }
-expected = []
+expected = [{ file = "case.ts", start = 28, end = 66 }]
 
 [[cases]]
 name = "nested-static-method-argument"

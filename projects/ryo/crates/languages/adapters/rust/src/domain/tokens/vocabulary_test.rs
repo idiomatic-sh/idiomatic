@@ -11,6 +11,7 @@ use strum::EnumCount as _;
 type Input = Question;
 /// The answer, as text.
 type Value = &'static str;
+/// Case refusal type.
 type Failure = ();
 
 /// What a row asks of the vocabulary.
@@ -62,5 +63,5 @@ fn subject(question: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |given| Ok(subject(given)));
 }

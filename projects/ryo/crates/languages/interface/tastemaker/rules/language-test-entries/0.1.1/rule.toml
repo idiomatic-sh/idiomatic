@@ -4,7 +4,10 @@ why = "The conformance, allocation and routes rows are files a language holds cl
 query = '''
 let listed-files = select l."path" as "file" from "filesystem.file" as l;
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
-let manifests = capture(from=listed-files, path="file", pattern="{*root}/Cargo.toml", captures=["root"]);
+let all-manifests = capture(from=listed-files, path="file", pattern="{*root}/Cargo.toml", captures=["root"]);
+let direct-markers = capture(from=listed-files, path="file", pattern="{*root}/src/outbound/syntax_tree/interface.rs", captures=["root"]);
+let direct-roots = project(from=direct-markers, columns=["root"]);
+let manifests = antijoin(left=all-manifests, right=direct-roots, left-on=["root"], right-on=["root"]);
 let entries = project(from="entry", columns=["file", "owner", "occurrence", "key", "kind", "decoded", "text"]);
 let documents = select * from tree-nodes where kind = "toml";
 let test-keys = select * from entries where key = "test";

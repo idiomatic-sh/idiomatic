@@ -1,0 +1,8 @@
+import const KNOWN_HTML_ELEMENTS from "html/html-validate/html-elements";
+
+match e: "element"
+    where e.qualified_name starts_with "html:"
+    and e.static_name not in @KNOWN_HTML_ELEMENTS
+    and e.static_name excludes "^[^:]+:.+$"
+    and e.static_name excludes "^[a-z][a-z0-9._-]*-[a-z0-9._-]*$";
+emit e suppress comments("element-name") from "html/html-validate/html-validate-directives";

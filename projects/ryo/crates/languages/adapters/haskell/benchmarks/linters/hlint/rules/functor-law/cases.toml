@@ -1,0 +1,23 @@
+[[cases]]
+name = "fmap-fmap"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f g x = fmap f (fmap g x)\n" }
+expected = [{ rule = "functor-law", file = "Case.hs", start = 28, end = 45 }]
+
+[[cases]]
+name = "fmap-id"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x = fmap id x\n" }
+expected = [{ rule = "functor-law", file = "Case.hs", start = 24, end = 31 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f g x = fmap (f . g) x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Functor law\" #-}\nmodule Case where\nh f g x = fmap f (fmap g x)\n" }
+expected = []

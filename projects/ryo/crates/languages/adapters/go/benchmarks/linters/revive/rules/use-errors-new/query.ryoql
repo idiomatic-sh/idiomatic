@@ -1,0 +1,7 @@
+match call: "call-expression" {
+    function: fn: "selector-expression",
+    arguments: "argument-list" {
+        count(has _) = 1
+    }
+} where fn.qualified_name = "fmt.Errorf";
+emit call suppress comments("use-errors-new") from "go/revive/revive-directives";

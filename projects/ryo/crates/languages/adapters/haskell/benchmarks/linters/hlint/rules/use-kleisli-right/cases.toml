@@ -1,0 +1,17 @@
+[[cases]]
+name = "lambda-bind-kleisli"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo f g = \\x -> f x >>= g\n" }
+expected = [{ rule = "use-kleisli-right", file = "Case.hs", start = 28, end = 43 }]
+
+[[cases]]
+name = "kleisli-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Control.Monad ((>=>))\nfoo f g = f >=> g\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use >=>\" #-}\nmodule Case where\nfoo f g = \\x -> f x >>= g\n" }
+expected = []

@@ -1,234 +1,153 @@
-//! Crate-level smoke tests for `ryo_markdown::factory::new`, `MarkdownPoint`,
-//! and `ProjectUseCase` absence behavior.
+//! Crate-level smoke tests for `ryo_markdown::factory::new`.
+
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
-use crate::types::MarkdownPoint;
-use ryo_language::AbsenceCause;
-use ryo_language::PointName;
-use ryo_language::TreesServicePort as FileTrees;
-use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
-use ryo_language::author::errors::FixedNamesError;
-use ryo_language::author::types::ProjectDependencies;
-use ryo_language::author::types::{
-    EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ObservedEntryState,
-    ProjectSearchScope, Repository, RootPath,
+use crate::fixtures::contract::QuietKit;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
-use ryo_language::connection::concepts::manifest::types::ProjectRequest;
-use ryo_language::connection::types::Coverage;
-use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
-use ryo_language::project::types::TextRoles;
-use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
-use ryo_language::{Comment, Relation};
-/// A typed alternate registrar that retains the caller's storage and token policy.
-struct CaptureRegistrar<T, S> {
-    /// File storage.
-    trees: T,
-    /// Policy for token spellings.
-    tokens: S,
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort,
+};
+use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, TokenDemand};
+
+/// Minimal no-op tree consumer verifying open/reject paths.
+#[derive(Default)]
+struct NoopConsumer {
+    /// Count of syntax diagnostics reported by the adapter.
+    diagnostics: usize,
 }
-impl<
-    T: FileTrees,
-    S: TokenWordsServicePort<Table: Send + Sync + 'static> + Clone + Send + Sync + 'static,
-> RegistrarServicePort for CaptureRegistrar<T, S>
-{
-    type Trees = T;
-    fn trees(&self) -> &T {
-        &self.trees
-    }
-    type Table = S;
-    fn symbol_table(&self) -> S {
-        self.tokens.clone()
+
+/// No-op walk binding for `NoopConsumer`.
+struct NoopWalk;
+
+impl<T: SyntaxTreeServicePort> From<(&mut NoopConsumer, &T)> for NoopWalk {
+    fn from((consumer, tree): (&mut NoopConsumer, &T)) -> Self {
+        let root = tree.root();
+        let facts = tree.node(root);
+        assert!(facts.span.end >= facts.span.start, "valid root span");
+        assert_eq!(consumer.diagnostics, 0_usize, "no diagnostics before walk");
+        Self
     }
 }
 
-/// Scenarios exercising the crate's public boundary and project absence behavior.
+impl TreeWalkServicePort for NoopWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+impl TreeConsumerServicePort for NoopConsumer {
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = NoopWalk
+    where
+        Self: 'a;
+
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        assert!(span.end >= span.start, "valid diagnostic span");
+        self.diagnostics = self.diagnostics.saturating_add(1_usize);
+    }
+
+    fn finish_unreported(&mut self) {}
+}
+
+/// Open one file through `provider` using `NoopConsumer`.
+fn open_one<P>(provider: &P, file: &str, bytes: &[u8]) -> Result<SyntaxAcceptance, WalkError>
+where
+    P: SyntaxTreeProviderServicePort,
+{
+    let mut storage = provider.storage();
+    let mut consumer = NoopConsumer::default();
+    let mut session = P::Session::from((provider, &mut consumer, &mut storage));
+    session.open_tree(
+        NameText::from(file),
+        ByteSlice::from(bytes),
+        TokenDemand::WithTokens,
+        FlowDemand::Dormant,
+    )
+}
+
+/// Scenarios exercised on the crate's public factory.
 #[derive(Clone, Copy)]
 enum Scenario {
-    /// Links the language via `linked()` and confirms its fixed vocabulary succeeds.
-    Linked,
-    /// Registers the concrete walk and project with the selected dictionary factory.
-    Registered,
-    /// Maps every `MarkdownPoint` variant into its exact `PointName`.
-    Points,
-    /// Builds the crate's typed fixtures set.
-    Fixtures,
-    /// Exercises `ProjectUseCase` directly for empty requests, preserved entries, and exact absence reasons.
-    ProjectBehavior,
+    /// Constructing and cloning the canonical provider preserves grammar vocabulary.
+    CloneableCanonicalProvider,
+    /// Opening a file with an unsupported extension fails with `WalkError::Unsupported`.
+    UnsupportedExtension,
+    /// Opening invalid UTF-8 bytes fails with `WalkError::Rejected`.
+    InvalidUtf8,
 }
 
-/// Crate boundary test table.
-const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
+/// Input type for crate-level smoke tests.
+type Input = Scenario;
+/// Output value for crate-level smoke tests.
+type Value = &'static str;
+/// Error type for crate-level smoke tests.
+type Failure = WalkError;
+
+/// Crate-level test cases.
+const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("linked_links_the_language"),
+        name: CaseName("factory_constructs_cloneable_canonical_provider"),
         word: Word::Succeeds,
-        input: || Scenario::Linked,
-        expect: Expect::Value("markdown"),
-    },
-    Case {
-        name: CaseName("register_binds_concrete_walk_and_project"),
-        word: Word::Succeeds,
-        input: || Scenario::Registered,
-        expect: Expect::Value("markdown"),
-    },
-    Case {
-        name: CaseName("markdown_point_names_match_contract"),
-        word: Word::Succeeds,
-        input: || Scenario::Points,
-        expect: Expect::Value("markdown.walk.syntax,markdown.walk.finished"),
-    },
-    Case {
-        name: CaseName("expected_fixtures_cover_all_12_relations"),
-        word: Word::Succeeds,
-        input: || Scenario::Fixtures,
-        expect: Expect::Value("12"),
-    },
-    Case {
-        name: CaseName("project_behavior"),
-        word: Word::Succeeds,
-        input: || Scenario::ProjectBehavior,
+        input: || Scenario::CloneableCanonicalProvider,
         expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("unsupported_extension_refused"),
+        word: Word::Refuses,
+        input: || Scenario::UnsupportedExtension,
+        expect: Expect::Error(WalkError::Unsupported),
+    },
+    Case {
+        name: CaseName("invalid_utf8_rejected"),
+        word: Word::Refuses,
+        input: || Scenario::InvalidUtf8,
+        expect: Expect::Error(WalkError::Rejected),
     },
 ];
 
-/// Verifies `ProjectUseCase` empty-request resolution, preserved observed entries, and exact manifest absence reasons.
-fn check_project_behavior() {
-    let contract = crate::inbound::use_cases::project::factory::new(
-        QuietKit,
-        ProjectDependencies {
-            files: ryo_language::author::concepts::files::factory::new(QuietKit),
-            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
-        },
-    );
-    assert!(
-        contract.manifests().is_empty(),
-        "markdown declares no manifests"
-    );
-    let observed = ObservedEntries::from(vec![
-        EntryObservation {
-            path: FilePath::from("README.md".to_owned()),
-            state: ObservedEntryState::File,
-        },
-        EntryObservation {
-            path: FilePath::from("docs/guide.md".to_owned()),
-            state: ObservedEntryState::Missing,
-        },
-    ]);
-    let root = RootPath::from(String::new());
-    let search_scope = ProjectSearchScope::default();
-    let given_inventory = GivenProjectInventory::default();
-    let request = ProjectRequest {
-        root: &root,
-        repository: Repository::Disk,
-        search_scope: &search_scope,
-        given_inventory: &given_inventory,
-        observed_entries: &observed,
-        manifests: &[],
-        files: &[],
-        notes: &[],
-        wanted: &[],
-    };
-    let resolved = contract
-        .resolve(&request)
-        .unwrap_or_else(|err| panic!("empty project resolution failed: {err}"));
-    assert!(resolved.refused.is_empty(), "empty request refuses nothing");
-    assert!(
-        resolved.consulted.is_empty(),
-        "markdown consults no manifests"
-    );
-    assert!(
-        resolved.unlisted.is_empty(),
-        "markdown produces no unlisted paths"
-    );
+/// Assert that `provider` implements the full public trait bound.
+fn assert_provider<P>(provider: &P)
+where
+    P: SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync,
+{
+    let cloned = provider.clone();
     assert_eq!(
-        resolved.observed_entries,
-        observed.as_ref(),
-        "observed entries must be preserved in order"
+        provider.grammar(),
+        cloned.grammar(),
+        "cloned provider must expose identical grammar vocabulary"
     );
-    let connection = crate::fixtures::contracts::linked()
-        .unwrap_or_else(|err| panic!("linking markdown failed: {err}"));
-    assert_eq!(
-        connection
-            .as_ref()
-            .project
-            .coverage(Relation::ModuleIdentity),
-        Coverage::Absent(AbsenceCause::NotYetRead),
-        "module_identity must report NotYetRead"
-    );
-    for relation in [
-        Relation::PackageDependency,
-        Relation::WorkspaceMember,
-        Relation::SourceDependency,
-        Relation::ManifestDiagnostic,
-        Relation::ProjectNamespaceMembership,
-        Relation::FilePackage,
-        Relation::AnalyzedSource,
-    ] {
-        assert_eq!(
-            connection.as_ref().project.coverage(relation),
-            Coverage::Absent(AbsenceCause::NoManifests),
-            "{relation:?} must report NoManifests"
-        );
-    }
 }
 
-/// Runs one crate-boundary scenario.
-fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
+/// Execute one factory smoke scenario.
+fn subject(scenario: Input) -> Result<Value, Failure> {
+    let provider = crate::factory::new(QuietKit);
+    assert_provider(&provider);
     match scenario {
-        Scenario::Linked => {
-            let connection = crate::fixtures::contracts::linked()?;
-            Ok(
-                if connection.as_ref().identity.name.as_ref() == "markdown" {
-                    "markdown"
-                } else {
-                    "other"
-                },
-            )
-        }
-        Scenario::Registered => registered(),
-        Scenario::Points => {
-            let exact = <&str>::from(PointName::from(MarkdownPoint::WalkSyntax))
-                == "markdown.walk.syntax"
-                && <&str>::from(PointName::from(MarkdownPoint::WalkFinished))
-                    == "markdown.walk.finished";
-            Ok(if exact {
-                "markdown.walk.syntax,markdown.walk.finished"
-            } else {
-                "mismatch"
-            })
-        }
-        Scenario::Fixtures => {
-            let fixtures = crate::fixtures::expected();
-            let shape_ok = match fixtures.shape {
-                Some(Shape::Walk(walk)) => !walk("# Title\n\nBody.\n").children.is_empty(),
-                None => false,
-            };
-            let oracle_ok = fixtures
-                .oracle
-                .is_some_and(|oracle| oracle("# Title\n", &OracleRows(Vec::new())).is_empty());
-            assert!(shape_ok, "library walk shape fixture must parse # Title");
-            assert!(oracle_ok, "oracle fixture must agree on empty rows");
-            assert!(!fixtures.kinds.is_empty(), "kind samples must be present");
-            assert!(
-                !fixtures.unfilled.is_empty(),
-                "unfilled explanations must be present"
+        Scenario::CloneableCanonicalProvider => {
+            let doc = b"# Title\n\nParagraph with [link](https://example.com) and `code`.\n\n```rust\nfn main() {}\n```\n";
+            let accepted = open_one(&provider, "README.md", doc)?;
+            assert_eq!(
+                accepted,
+                SyntaxAcceptance::Accepted,
+                "valid Markdown must be accepted"
             );
-            let _proj = crate::fixtures::contracts::project();
-            let answer = crate::fixtures::reading::reading::<Comment>("<!-- a -->\n");
-            crate::domain::relations::collections::relations::fixtures::contract::check::<Comment>(
-                &answer,
-            );
-            Ok(if fixtures.relations.len() == 12 {
-                "12"
-            } else {
-                "other"
-            })
-        }
-        Scenario::ProjectBehavior => {
-            check_project_behavior();
             Ok("ok")
         }
+        Scenario::UnsupportedExtension => open_one(&provider, "notes.txt", b"# Hi\n").map(|accepted| {
+            assert_eq!(accepted, SyntaxAcceptance::Accepted, "status");
+            "ok"
+        }),
+        Scenario::InvalidUtf8 => open_one(&provider, "bad.md", &[0xFF_u8, 0xFE_u8]).map(|accepted| {
+            assert_eq!(accepted, SyntaxAcceptance::Accepted, "status");
+            "ok"
+        }),
     }
 }
 
@@ -237,55 +156,7 @@ fn succeeds() {
     cases::run(CASES, Word::Succeeds, subject);
 }
 
-/// Register through a typed custom policy.
-fn registered() -> Result<&'static str, FixedNamesError> {
-    let registrar = CaptureRegistrar {
-        tokens: ryo_language::author::concepts::token_words::factory::new(
-            wiring::table(QuietKit),
-            QuietKit,
-        ),
-        trees: ryo_provider_fixtures::trees(QuietKit),
-    };
-    let dependencies = || ProjectDependencies {
-        files: ryo_language::author::concepts::files::factory::new(QuietKit),
-        context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
-    };
-    let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
-    let words = dictionaries.clone();
-    let lookup = FileTrees::lookup(&registrar.trees).clone();
-    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
-        TextRoles {
-            dictionaries: words.clone(),
-            lookup: lookup.clone(),
-            cells: ryo_provider_fixtures::cells(observer),
-            source: wiring::source(observer),
-            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
-                observer,
-                words.clone(),
-                ryo_provider_fixtures::cells(observer),
-            ),
-            relations: ryo_language::author::concepts::targets::factory::new(observer),
-        }
-    });
-    let name = crate::factory::new(
-        selected,
-        dictionaries,
-        ryo_provider_fixtures::cells(QuietKit),
-        ryo_provider_fixtures::catalog(QuietKit),
-        ryo_provider_fixtures::description(QuietKit),
-        &registrar,
-    )?;
-    Ok(if name.as_ref().identity.name.as_ref() == "markdown" {
-        "markdown"
-    } else {
-        "other"
-    })
+#[test]
+fn refuses() {
+    cases::run(CASES, Word::Refuses, subject);
 }
-
-#[cfg(test)]
-#[path = "../tests/support/provider/factory.rs"]
-pub(crate) mod wiring;
-
-#[cfg(test)]
-#[path = "../tests/support/provider/fixtures.rs"]
-pub(crate) mod observe;

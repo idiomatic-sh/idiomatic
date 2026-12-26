@@ -1,0 +1,64 @@
+[[cases]]
+name = "empty-if-block"
+files = { "case.go" = "package p\n\nfunc f(b bool) {\n\tif b {}\n}\n" }
+expected = [{ file = "case.go", start = 34, end = 36 }]
+
+[[cases]]
+name = "empty-if-with-comment-still-flagged"
+files = { "case.go" = "package p\n\nfunc f(b bool) {\n\tif b { /* note */ }\n}\n" }
+expected = [{ file = "case.go", start = 34, end = 48 }]
+
+[[cases]]
+name = "empty-else-block"
+files = { "case.go" = "package p\n\nfunc f(b bool) {\n\tif b {\n\t\tf(false)\n\t} else {}\n}\n" }
+expected = [{ file = "case.go", start = 55, end = 57 }]
+
+[[cases]]
+name = "empty-for-block"
+files = { "case.go" = "package p\n\nfunc f() {\n\tfor {}\n}\n" }
+expected = [{ file = "case.go", start = 27, end = 29 }]
+
+[[cases]]
+name = "empty-for-range-channel-drain-ok"
+files = { "case.go" = "package p\n\nfunc f(ch chan int) {\n\tfor range ch {}\n}\n" }
+expected = []
+
+[[cases]]
+name = "empty-bare-block"
+files = { "case.go" = "package p\n\nfunc f() {\n\t{}\n}\n" }
+expected = [{ file = "case.go", start = 23, end = 25 }]
+
+[[cases]]
+name = "empty-expression-switch"
+files = { "case.go" = "package p\n\nfunc f(x int) {\n\tswitch x {}\n}\n" }
+expected = [{ file = "case.go", start = 28, end = 39 }]
+
+[[cases]]
+name = "empty-type-switch"
+files = { "case.go" = "package p\n\nfunc f(x any) {\n\tswitch x.(type) {}\n}\n" }
+expected = [{ file = "case.go", start = 28, end = 46 }]
+
+[[cases]]
+name = "empty-func-ok"
+files = { "case.go" = "package p\n\nfunc f() {}\n" }
+expected = []
+
+[[cases]]
+name = "empty-select-ok"
+files = { "case.go" = "package p\n\nfunc f() {\n\tselect {}\n}\n" }
+expected = []
+
+[[cases]]
+name = "empty-case-ok"
+files = { "case.go" = "package p\n\nfunc f(x int) {\n\tswitch x {\n\tcase 1:\n\t}\n}\n" }
+expected = []
+
+[[cases]]
+name = "non-empty-if-ok"
+files = { "case.go" = "package p\n\nfunc f(b bool) {\n\tif b {\n\t\tf(false)\n\t}\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "case.go" = "package p\n\nfunc f(b bool) {\n\tif b {} //revive:disable-line:empty-block\n}\n" }
+expected = []

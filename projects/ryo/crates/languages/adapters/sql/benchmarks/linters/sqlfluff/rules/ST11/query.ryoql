@@ -1,0 +1,39 @@
+const OUTER_JOINS = ["left", "left-outer", "right", "right-outer", "full-outer"];
+
+match j: join {
+    relation: rel: "table-ref" {
+        not exists alias: "table-alias"
+    },
+    parent "table-with-joins" {
+        parent "from-clause" {
+            parent select {
+                not exists contains outside(select | "from-clause") u: "column-ref" where u.qualified_name = "",
+                not exists contains outside(select | "from-clause") w: wildcard where w.qualified_name = "",
+                parent query {
+                    not exists contains r1: "column-ref" | wildcard where r1.binding_id = rel.binding_id and r1.start < j.start,
+                    not exists contains r2: "column-ref" | wildcard where r2.binding_id = rel.binding_id and r2.start >= j.end
+                }
+            }
+        }
+    }
+} where j.static_name in @OUTER_JOINS;
+emit rel suppress comments("ST11") from "sql/sqlfluff/sqlfluff-directives";
+
+match j: join {
+    relation: rel: "table-ref" | "derived-table" {
+        alias: a: "table-alias"
+    },
+    parent "table-with-joins" {
+        parent "from-clause" {
+            parent select {
+                not exists contains outside(select | "from-clause") u: "column-ref" where u.qualified_name = "",
+                not exists contains outside(select | "from-clause") w: wildcard where w.qualified_name = "",
+                parent query {
+                    not exists contains r1: "column-ref" | wildcard where r1.binding_id = a.binding_id and r1.start < j.start,
+                    not exists contains r2: "column-ref" | wildcard where r2.binding_id = a.binding_id and r2.start >= j.end
+                }
+            }
+        }
+    }
+} where j.static_name in @OUTER_JOINS;
+emit rel suppress comments("ST11") from "sql/sqlfluff/sqlfluff-directives";

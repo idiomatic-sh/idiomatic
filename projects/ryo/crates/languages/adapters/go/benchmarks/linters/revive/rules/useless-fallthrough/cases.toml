@@ -1,0 +1,19 @@
+[[cases]]
+name = "empty-case-fallthrough"
+files = { "a.go" = "package p\n\nfunc f(x int) {\n\tswitch x {\n\tcase 1:\n\t\tfallthrough\n\tcase 2:\n\t\tprintln(2)\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 50, end = 61 }]
+
+[[cases]]
+name = "non-empty-case-fallthrough-ok"
+files = { "a.go" = "package p\n\nfunc f(x int) {\n\tswitch x {\n\tcase 1:\n\t\tprintln(1)\n\t\tfallthrough\n\tcase 2:\n\t\tprintln(2)\n\t}\n}\n" }
+expected = []
+
+[[cases]]
+name = "fallthrough-into-default-ok"
+files = { "a.go" = "package p\n\nfunc f(x int) {\n\tswitch x {\n\tcase 1:\n\t\tfallthrough\n\tdefault:\n\t\tprintln(2)\n\t}\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(x int) {\n\tswitch x {\n\tcase 1:\n\t\t//revive:disable-next-line:useless-fallthrough\n\t\tfallthrough\n\tcase 2:\n\t\tprintln(2)\n\t}\n}\n" }
+expected = []

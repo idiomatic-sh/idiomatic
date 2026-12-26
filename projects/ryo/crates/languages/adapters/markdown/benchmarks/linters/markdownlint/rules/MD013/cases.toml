@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_lines_exceeding_80_chars_with_breakable_space"
+files = { "doc.md" = "# Title\n\nThis paragraph line is definitely longer than eighty characters so markdownlint flags it.\n\n```text\nThis code block line is also definitely longer than eighty characters so default MD013 flags it.\n```\n" }
+expected = [
+    { rule = "MD013", file = "doc.md", line = 3 },
+    { rule = "MD013", file = "doc.md", line = 6 },
+]
+
+[[cases]]
+name = "accepts_short_lines_long_urls_link_defs_and_front_matter"
+files = { "doc.md" = "---\ntitle: This front matter title is intentionally longer than eighty characters to verify skip\n---\n\n# Title\n\nShort line under eighty characters.\n\nhttps://example.com/very/long/unbreakable/url/that/exceeds/eighty/characters/easily/without/spaces\n\n[ref]: https://example.com/path \"A link reference definition title longer than eighty characters\"\n\n[A link only line whose text and destination easily exceed eighty characters total](https://example.com)\n" }
+expected = []

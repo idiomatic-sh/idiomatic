@@ -1,0 +1,5 @@
+match s: select {
+    has sel: token keyword where sel.matches = "(?i)^select$",
+    has dist: token keyword where dist.matches = "(?i)^distinct$"
+} where sel.start_line != dist.start_line;
+emit sel suppress comments("LT10") from "sql/sqlfluff/sqlfluff-directives";

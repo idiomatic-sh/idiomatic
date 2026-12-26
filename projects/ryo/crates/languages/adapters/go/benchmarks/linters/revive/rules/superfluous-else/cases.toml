@@ -1,0 +1,34 @@
+[[cases]]
+name = "else-after-continue"
+files = { "a.go" = "package p\n\nfunc f(n int) int {\n\tsum := 0\n\tfor i := 0; i < n; i++ {\n\t\tif i == 0 {\n\t\t\tcontinue\n\t\t} else {\n\t\t\tsum += i\n\t\t}\n\t}\n\treturn sum\n}\n" }
+expected = [{ file = "a.go", start = 102, end = 119 }]
+
+[[cases]]
+name = "else-after-break"
+files = { "a.go" = "package p\n\nfunc f(n int) int {\n\tsum := 0\n\tfor i := 0; i < n; i++ {\n\t\tif i == 0 {\n\t\t\tbreak\n\t\t} else {\n\t\t\tsum += i\n\t\t}\n\t}\n\treturn sum\n}\n" }
+expected = [{ file = "a.go", start = 99, end = 116 }]
+
+[[cases]]
+name = "else-after-panic"
+files = { "a.go" = "package p\n\nfunc f(x bool) int {\n\tif x {\n\t\tpanic(\"bad\")\n\t} else {\n\t\treturn 1\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 63, end = 78 }]
+
+[[cases]]
+name = "else-after-os-exit"
+files = { "a.go" = "package p\n\nimport \"os\"\n\nfunc f(x bool) int {\n\tif x {\n\t\tos.Exit(1)\n\t} else {\n\t\treturn 1\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 74, end = 89 }]
+
+[[cases]]
+name = "else-if-allowed"
+files = { "a.go" = "package p\n\nfunc f(x, y bool) int {\n\tif x {\n\t\tpanic(\"bad\")\n\t} else if y {\n\t\treturn 1\n\t}\n\treturn 2\n}\n" }
+expected = []
+
+[[cases]]
+name = "return-not-superfluous-else"
+files = { "a.go" = "package p\n\nfunc f(x bool) int {\n\tif x {\n\t\treturn 1\n\t} else {\n\t\treturn 2\n\t}\n}\n" }
+expected = []
+
+[[cases]]
+name = "else-after-log-fatal"
+files = { "a.go" = "package p\n\nimport \"log\"\n\nfunc f(x bool) int {\n\tif x {\n\t\tlog.Fatal(\"bad\")\n\t} else {\n\t\treturn 1\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 81, end = 96 }]

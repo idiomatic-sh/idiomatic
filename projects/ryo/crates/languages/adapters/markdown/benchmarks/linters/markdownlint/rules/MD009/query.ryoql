@@ -1,0 +1,4 @@
+match l: line outside("fenced-code-block", "indented-code-block")
+    where l.text matches "[ \t]+$"
+    and l.text excludes "(?:^|[^ \t])  $";
+emit l suppress comments("MD009", "no-trailing-spaces") from "markdown/markdownlint/directives";

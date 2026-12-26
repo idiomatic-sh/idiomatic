@@ -1,0 +1,24 @@
+[[cases]]
+name = "deprecated-document"
+files = { "a.css" = "@document url(\"https://example.com\") { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 0, end = 58 }]
+
+[[cases]]
+name = "deprecated-viewport"
+files = { "a.css" = "@viewport { width: device-width; }\n" }
+expected = [{ file = "a.css", start = 0, end = 34 }]
+
+[[cases]]
+name = "deprecated-nest"
+files = { "a.css" = "a { @nest & .b { color: red; } }\n" }
+expected = [{ file = "a.css", start = 4, end = 30 }]
+
+[[cases]]
+name = "media-ok"
+files = { "a.css" = "@media screen { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line at-rule-no-deprecated */\n@document url(\"https://example.com\") { a { color: red; } }\n" }
+expected = []

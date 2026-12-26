@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_schema_and_property_missing_examples"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"components\":{\"schemas\":{\"NoEx\":{\"type\":\"string\"},\"Obj\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\",\"example\":\"hi\"},\"b\":{\"type\":\"string\"}}}}},\"paths\":{}}" }
+expected = [
+    { rule = "oas3-missing-example", file = "api.json", start = 81, end = 87 },
+    { rule = "oas3-missing-example", file = "api.json", start = 180, end = 183 },
+]
+
+[[cases]]
+name = "accepts_schemas_with_examples_or_refs"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\"},\"components\":{\"schemas\":{\"HasEx\":{\"type\":\"string\",\"example\":\"hello\"},\"IsRef\":{\"$ref\":\"#/components/schemas/HasEx\"}}},\"paths\":{}}" }
+expected = []

@@ -26,9 +26,12 @@ let manifest-fixtures = capture(from=files, path="file", pattern="{*root}/tests/
 let manifest-roots = project(from=manifest-fixtures, columns=["root"]);
 let no-manifest-fixtures = antijoin(left=reads-manifests, right=manifest-roots, left-on=["root"], right-on=["root"]);
 let missing-manifests = extend(from=no-manifest-fixtures, values={"part": "the repository of a project case, tests/fixtures/manifests/<case>/"});
+let direct-markers = capture(from=files, path="file", pattern="{*root}/src/outbound/syntax_tree/interface.rs", captures=["root"]);
+let direct-roots = project(from=direct-markers, columns=["root"]);
+let legacy-roots = antijoin(left=roots, right=direct-roots, left-on=["root"], right-on=["root"]);
 let allocation-fixtures = capture(from=files, path="file", pattern="{*root}/tests/fixtures/allocation/{sample}.{ext}", captures=["root", "sample", "ext"]);
 let allocation-roots = project(from=allocation-fixtures, columns=["root"]);
-let no-allocation-fixtures = antijoin(left=roots, right=allocation-roots, left-on=["root"], right-on=["root"]);
+let no-allocation-fixtures = antijoin(left=legacy-roots, right=allocation-roots, left-on=["root"], right-on=["root"]);
 let missing-allocation = extend(from=no-allocation-fixtures, values={"part": "the files the allocation test reads, tests/fixtures/allocation/"});
 let fixture-files = capture(from=files, path="file", pattern="{*root}/src/fixtures/{name}.rs", captures=["root", "name"]);
 let manifest-row-files = select * from fixture-files where not glob_any(name, "{contracts,kinds,reading,relations}");

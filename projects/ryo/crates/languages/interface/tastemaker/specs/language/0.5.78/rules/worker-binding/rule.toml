@@ -129,8 +129,11 @@ let bound = select e.owner as owner from exact as e join direct as d on e.owner 
 let supplied-inputs = select b.owner as owner from bound as b join inputs as i on b.owner = i.owner where i.total = 2;
 let complete = select s.owner as owner from supplied-inputs as s join configured as c on s.owner = c.owner;
 let valid = antijoin(left=complete, right=forbidden, left-on=["owner"], right-on=["owner"]);
-let bad = antijoin(left=builders, right=valid, left-on=["id"], right-on=["owner"]);
-let absent = antijoin(left=files, right=builders, left-on=["file"], right-on=["file"]);
+let direct-files = select file from "static-import" where target = "ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort";
+let legacy-files = antijoin(left=files, right=direct-files, left-on=["file"], right-on=["file"]);
+let legacy-builders = antijoin(left=builders, right=direct-files, left-on=["file"], right-on=["file"]);
+let bad = antijoin(left=legacy-builders, right=valid, left-on=["id"], right-on=["owner"]);
+let absent = antijoin(left=legacy-files, right=legacy-builders, left-on=["file"], right-on=["file"]);
 let failures = union(left=bad, right=absent);
 emit failures subject "file" key("span");
 '''

@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_license_with_both_url_and_identifier"
+files = { "api.yaml" = "openapi: 3.1.0\ninfo:\n  title: T\n  version: '1.0'\n  description: D\n  license:\n    name: MIT\n    url: https://opensource.org/licenses/MIT\n    identifier: MIT\npaths: {}\n" }
+expected = [
+    { rule = "info-license-spdx", file = "api.yaml", start = 68, end = 75 },
+]
+
+[[cases]]
+name = "accepts_license_with_only_identifier"
+files = { "api.yaml" = "openapi: 3.1.0\ninfo:\n  title: T\n  version: '1.0'\n  description: D\n  license:\n    name: MIT\n    identifier: MIT\npaths: {}\n" }
+expected = []

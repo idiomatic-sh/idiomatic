@@ -84,7 +84,9 @@ let registered = select e.owner as owner from extra as e join registrars as a on
 let allowed = union(left=ordinary,right=registered);
 let matching = select p.owner as owner from primary as p join allowed as a on p.owner=a.owner;
 let valid = antijoin(left=matching, right=overrides, left-on=["owner"], right-on=["owner"]);
-let missing = antijoin(left=entries, right=valid, left-on=["id"], right-on=["owner"]);
+let direct-files = select file from "static-import" where target = "ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort";
+let legacy-entries = antijoin(left=entries, right=direct-files, left-on=["file"], right-on=["file"]);
+let missing = antijoin(left=legacy-entries, right=valid, left-on=["id"], right-on=["owner"]);
 emit missing subject "file" key("span");
 '''
 

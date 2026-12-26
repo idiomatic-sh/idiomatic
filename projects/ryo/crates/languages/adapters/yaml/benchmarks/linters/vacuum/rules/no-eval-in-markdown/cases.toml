@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_eval_in_description"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: Do not run eval(x) here\npaths: {}\n" }
+expected = [
+    { rule = "no-eval-in-markdown", file = "api.yaml", start = 64, end = 87 },
+]
+
+[[cases]]
+name = "accepts_safe_description"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: Evaluate requests cleanly\npaths: {}\n" }
+expected = []

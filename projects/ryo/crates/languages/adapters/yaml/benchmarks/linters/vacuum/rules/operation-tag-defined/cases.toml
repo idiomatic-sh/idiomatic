@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_undefined_operation_tag"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\ntags:\n  - name: pets\npaths:\n  /pets:\n    get:\n      tags:\n        - dogs\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = [
+    { rule = "operation-tag-defined", file = "api.yaml", start = 117, end = 121 },
+]
+
+[[cases]]
+name = "flags_operation_tag_when_no_global_tags"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    get:\n      tags: [dogs]\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = [
+    { rule = "operation-tag-defined", file = "api.yaml", start = 87, end = 91 },
+]
+
+[[cases]]
+name = "accepts_defined_operation_tag"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\ntags:\n  - name: pets\npaths:\n  /pets:\n    get:\n      tags:\n        - pets\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = []

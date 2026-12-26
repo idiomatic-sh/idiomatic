@@ -1,0 +1,25 @@
+[[cases]]
+name = "flags_path_param_missing_required_true"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\npaths:\n  /users/{id}:\n    get:\n      parameters:\n        - name: id\n          in: path\n          required: false\n          schema:\n            type: string\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "path-params", file = "api.yaml", start = 108, end = 204 },
+]
+
+[[cases]]
+name = "flags_duplicate_path_parameter_names"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\npaths:\n  /users/{id}:\n    get:\n      parameters:\n        - name: id\n          in: path\n          required: true\n          schema:\n            type: string\n        - name: id\n          in: path\n          required: true\n          schema:\n            type: string\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "path-params", file = "api.yaml", start = 220, end = 222 },
+]
+
+[[cases]]
+name = "flags_templated_path_without_parameters"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\npaths:\n  /users/{id}:\n    get:\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "path-params", file = "api.yaml", start = 58, end = 69 },
+]
+
+[[cases]]
+name = "accepts_valid_required_path_parameter"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\npaths:\n  /users/{id}:\n    get:\n      parameters:\n        - name: id\n          in: path\n          required: true\n          schema:\n            type: string\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

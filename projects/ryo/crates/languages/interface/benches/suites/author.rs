@@ -16,7 +16,7 @@ use ryo_language::author::concepts::element_reads::types::{Elements, TableBuilde
 use ryo_language::author::concepts::expansion_marks::interface::ExpansionMarksServicePort as _;
 use ryo_language::author::concepts::files::interface::FilesServicePort as _;
 use ryo_language::author::concepts::flow::interface::FlowServicePort as _;
-use ryo_language::author::concepts::flow::types::{FlowEdgeKind, FlowStepKind};
+use ryo_language::author::concepts::flow::types::FlowStepKind;
 use ryo_language::author::concepts::key_classes::interface::ClassifyServicePort as _;
 use ryo_language::author::concepts::keys::interface::KeysServicePort as _;
 use ryo_language::author::concepts::keys::types::{InternedKey, RetainedKeyIndex, ShapeWord};
@@ -42,6 +42,7 @@ use ryo_language::author::types::{
     ByteSlice, FilePath, ManifestName, NameNote, ObservedEntries, ObservedEntryState,
     PrimaryFileRole, SourcePath,
 };
+use ryo_language::walk::concepts::syntax_stream::schema::FlowEdge;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::cells::types::Flag;
 use ryo_relations::cells::types::{Name, PlaceNumber, TextHash};
@@ -278,7 +279,7 @@ fn exercise_file_services(
         }
     }
 
-    let edge_word = flow_svc.flow_edge_word(FlowEdgeKind::Normal);
+    let edge_word = flow_svc.flow_edge_word(FlowEdge::Control);
     let step_word = flow_svc.flow_step_word(FlowStepKind::Statement);
     let flow_words =
         u64::from(!<&str>::from(edge_word).is_empty() && !<&str>::from(step_word).is_empty());

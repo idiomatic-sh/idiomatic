@@ -1,0 +1,3 @@
+match img: image
+    where img.string_decoded matches "(?i)\A(?:an? )?(?:image|photo|picture|screenshot|graphic) of\b";
+emit img suppress comments("Google.AltText") from "markdown/vale/directives";

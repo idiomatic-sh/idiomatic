@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_discouraged_ui_terms"
+files = { "doc.md" = "Toggle the switch in the navigation bar or hamburger menu.\n" }
+expected = [
+    { rule = "Google.UIElements", file = "doc.md", line = 1 },
+    { rule = "Google.UIElements", file = "doc.md", line = 1 },
+    { rule = "Google.UIElements", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_preferred_ui_terms"
+files = { "doc.md" = "Turn on the switch in the left pane. A toggle button appears.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Use `toggle on` and:\n\n```\nnavigation bar\n```\n" }
+expected = []

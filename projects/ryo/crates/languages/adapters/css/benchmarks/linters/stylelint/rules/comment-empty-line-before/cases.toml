@@ -1,0 +1,44 @@
+[[cases]]
+name = "first-nested-empty-line-rejected"
+files = { "a.css" = "a {\n\n  /* c */\n  color: red;\n}\n" }
+expected = [{ file = "a.css", start = 7, end = 14 }]
+
+[[cases]]
+name = "after-declaration-missing-empty-line"
+files = { "a.css" = "a {\n  color: red;\n  /* c */\n  top: 0;\n}\n" }
+expected = [{ file = "a.css", start = 20, end = 27 }]
+
+[[cases]]
+name = "after-rule-missing-empty-line"
+files = { "a.css" = "a { color: red; }\n/* c */\nb { color: blue; }\n" }
+expected = [{ file = "a.css", start = 18, end = 25 }]
+
+[[cases]]
+name = "consecutive-comments-missing-empty-line"
+files = { "a.css" = "/* a */\n/* b */\na { color: red; }\n" }
+expected = [{ file = "a.css", start = 8, end = 15 }]
+
+[[cases]]
+name = "first-of-root-ok"
+files = { "a.css" = "/* header */\na { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "first-nested-no-empty-line-ok"
+files = { "a.css" = "a {\n  /* c */\n  color: red;\n}\n" }
+expected = []
+
+[[cases]]
+name = "after-rule-with-empty-line-ok"
+files = { "a.css" = "a { color: red; }\n\n/* c */\nb { color: blue; }\n" }
+expected = []
+
+[[cases]]
+name = "inline-shared-line-ok"
+files = { "a.css" = "a {\n  color: red; /* inline */\n}\n" }
+expected = []
+
+[[cases]]
+name = "stylelint-command-ignored"
+files = { "a.css" = "a {\n  color: red;\n  /* stylelint-disable-next-line color-hex-length */\n  color: #ffffff;\n}\n" }
+expected = []

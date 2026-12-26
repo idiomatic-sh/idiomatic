@@ -1,0 +1,33 @@
+[[cases]]
+name = "aria_hidden_true_on_body_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body aria-hidden=\"true\"><p>Hi</p></body></html>"
+
+[[cases.expected]]
+rule = "aria-hidden-body"
+file = "index.html"
+start = 66
+end = 84
+
+[[cases]]
+name = "aria_hidden_false_on_body_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body aria-hidden=\"false\"><p>Hi</p></body></html>"
+
+[[cases]]
+name = "aria_hidden_on_div_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div aria-hidden=\"true\">Hi</div></body></html>"
+
+[[cases]]
+name = "directive_suppresses_aria_hidden_body"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html>\n<html lang=\"en\">\n<head><title>T</title></head>\n<!-- [html-validate-disable-next aria-hidden-body] -->\n<body aria-hidden=\"true\"><p>Hi</p></body>\n</html>"
+

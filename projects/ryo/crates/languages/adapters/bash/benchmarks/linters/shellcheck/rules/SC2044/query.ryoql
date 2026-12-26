@@ -1,0 +1,6 @@
+match f: "for-statement" {
+    value: cs: "command-substitution" {
+        has c: command where c.static_name = "find"
+    }
+};
+emit cs suppress comments("SC2044") from "bash/shellcheck/shellcheck-directives";

@@ -1,4 +1,4 @@
-//! Acceptance runner for `ryo_query` Cucumber features.
+//! Acceptance runner for `ryo_query` features.
 
 use ::cargo_metadata::{Error as MetadataError, MetadataCommand};
 use ::cucumber::World;
@@ -6,217 +6,20 @@ use ::cucumber::feature::Ext;
 use ::cucumber::gherkin::{Feature, GherkinEnv};
 use ::cucumber::writer::Stats;
 use ::std::path::PathBuf;
-use bdd::BddRowsQueries;
-use instrumentation::recording::Recorder;
-use programs_load::IntegrationProgramsLoad;
-use ryo_language::author::types::{Bytes, GivenProjectInventory};
 use ryo_query::inbound::use_cases::query::errors::QueryError;
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
-use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
-use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, CacheSelection, CorpusSelection, EmptyHeadings, ExecutableMode, MaxRows,
-    MemoryFile, MemorySelection, QueryBuildTag, QueryConfig, QueryDiagnostic,
-    QueryHeadingsSelection, QueryMemoryBytes, QueryReport, QueryRow, RefusalAttribution,
-    RefusalSelection, RunReport, RunRequest, SchedulerSelection, UnspannedRefusal,
-};
-use ryo_table::table::types::ColumnName;
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
-use tempfile::TempDir;
+use ryo_query::inbound::use_cases::query::types::QueryReport;
+use std::fs;
 
-#[path = "support/bdd/fake.rs"]
-mod bdd;
-#[path = "support/catalog/factory.rs"]
-mod catalog;
-#[path = "support/cross_file_parts/factory.rs"]
-mod cross_file_parts;
-#[path = "support/integration/fake.rs"]
-mod integration;
-#[path = "support/language/fake.rs"]
-mod language;
-#[path = "support/plan/factory.rs"]
-mod plan;
-#[path = "support/programs_load/fake.rs"]
-mod programs_load;
+#[path = "support/runtime/factory.rs"]
+mod runtime;
 #[path = "../src/inbound/use_cases/query/acceptance.rs"]
 mod query;
-#[path = "support/snapshots/factory.rs"]
-mod snapshots;
-#[path = "support/tables/fake.rs"]
-mod tables;
-#[path = "support/visit/factory.rs"]
-mod visit;
 
-/// Scripted per-file scan mode for BDD scenarios.
-#[derive(Clone, Copy, Debug, Default)]
-enum BddScanMode {
-    /// Emit one numeric row per scanned file carrying its byte length (or `rows_per_file` rows).
-    #[default]
-    EmitRows,
-    /// Report `RuleAnswer::SyntaxRejected` on `a.txt` and a partial unknown on other files.
-    SyntaxRejectedAndPartial,
-}
-
-/// Cucumber world shared across unified `query` acceptance steps.
+/// Cucumber world holding the captured query verdict.
 #[derive(Debug, Default, World)]
 struct Behavior {
-    /// Staged batch query requests.
-    query_requests: Vec<BatchQueryRequest>,
-    /// Results returned from the last `QueryUseCase::query` call.
-    query_results: Vec<Result<QueryReport, QueryError>>,
-    /// Emitted rows captured during the cold priming run.
-    cold_rows: Vec<QueryRow>,
-    /// Shared temporary cache directory across cold and warm reruns.
-    cache_dir: Option<TempDir>,
-    /// Whether the cache adapter should fail every lookup/store call.
-    unreadable_cache: bool,
-    /// Whether the scheduler adapter should reject pool construction.
-    fail_scheduler: bool,
-    /// Optional spanned refusal returned by the refusal hook.
-    spanned_refusal: Option<RefusalAttribution>,
-    /// Scripted per-file scan behavior for the active scenario.
-    scan_mode: BddScanMode,
-    /// Number of program load calls observed during the last run.
-    last_load_calls: usize,
-    /// Number of per-file scan calls observed during the last run.
-    last_scan_calls: usize,
-    /// In-memory file paths staged for `QueryUseCase::rows`.
-    rows_files: Vec<String>,
-    /// Number of rows emitted per scanned file in `rows` scenarios.
-    rows_per_file: usize,
-    /// Scripted memory budget probe result for `rows` scenarios.
-    rows_budget: Option<Result<u64, String>>,
-    /// Scripted resident memory probe result for `rows` scenarios.
-    rows_resident: Option<Result<u64, String>>,
-    /// Staged queries for `QueryUseCase::rows`.
-    rows_queries: BddRowsQueries,
-    /// Scripted heading resolution outcomes for `rows` scenarios.
-    rows_headings: Vec<Result<Vec<ColumnName>, String>>,
-    /// Row display limit for `QueryUseCase::rows`.
-    rows_limit: MaxRows,
-    /// Result captured from `QueryUseCase::rows`.
-    rows_result: Option<Result<RunReport, QueryError>>,
-    /// Count of `query.rows.memory` point calls recorded during `rows`.
-    rows_memory_budget_calls: usize,
-}
-
-/// Runs `world.query_requests` through a freshly built `QueryUseCase` via `ryo_query::factory::new`.
-fn bdd_query_run(world: &mut Behavior) -> Result<(), String> {
-    let rec = Recorder::default();
-    if world.cache_dir.is_none() {
-        world.cache_dir = Some(TempDir::new().map_err(|err| format!("bdd cache dir: {err}"))?);
-    }
-    let cache_dir = world
-        .cache_dir
-        .as_ref()
-        .ok_or_else(|| "bdd cache dir missing".to_owned())?;
-    let cache = if world.unreadable_cache {
-        CacheSelection::FileUnavailable {
-            directory: cache_dir.path().to_path_buf(),
-            failure: QueryDiagnostic("cache store unreadable".to_owned()),
-        }
-    } else {
-        CacheSelection::FileExplicit {
-            directory: cache_dir.path().to_path_buf(),
-            build: QueryBuildTag("bdd-cache-build".to_owned()),
-        }
-    };
-    let scheduler = if world.fail_scheduler {
-        SchedulerSelection::Unavailable(QueryDiagnostic("scheduler unavailable".to_owned()))
-    } else {
-        SchedulerSelection::Sequential
-    };
-    let refusal = bdd::refusal_selection(world.spanned_refusal.clone());
-    let config = QueryConfig {
-        cache,
-        scheduler,
-        ..QueryConfig::default()
-    };
-    let mode = world.scan_mode;
-    let loader = IntegrationProgramsLoad::new();
-    let loads = Arc::clone(&loader.calls);
-    let (uc, scans) = integration::build_scripted_use_case(
-        loader,
-        false,
-        move |path, len| match mode {
-            BddScanMode::EmitRows => integration::byte_length_answer(path, len),
-            BddScanMode::SyntaxRejectedAndPartial => bdd::syntax_or_partial_answer(path, len),
-        },
-        config,
-        refusal,
-        QueryHeadingsSelection::from(EmptyHeadings),
-        rec,
-    );
-    world.query_results = uc
-        .query_batch(BatchQueryRequests(world.query_requests.clone()))
-        .0;
-    world.last_load_calls = loads.load(Ordering::SeqCst);
-    world.last_scan_calls = scans.load(Ordering::SeqCst);
-    Ok(())
-}
-
-/// Runs `world.rows_queries` through a freshly built `QueryUseCase` via `ryo_query::factory::new`.
-fn bdd_rows_run(world: &mut Behavior) -> Result<(), String> {
-    let rec = Recorder::default();
-    let rows_per_file = world.rows_per_file;
-    let files: Vec<MemoryFile> = world
-        .rows_files
-        .iter()
-        .map(|path| MemoryFile {
-            path: bdd::file_path(path),
-            data: Bytes::from(b"hello\n".to_vec()),
-            permission: ExecutableMode::PosixNotExecutable,
-        })
-        .collect();
-    let memory = MemorySelection::Fixed {
-        budget: world
-            .rows_budget
-            .clone()
-            .unwrap_or_else(|| Err("unset".to_owned()))
-            .map(QueryMemoryBytes)
-            .map_err(QueryDiagnostic),
-        resident: world
-            .rows_resident
-            .clone()
-            .unwrap_or(Ok(0_u64))
-            .map(QueryMemoryBytes)
-            .map_err(QueryDiagnostic),
-    };
-    let config = QueryConfig {
-        cache: CacheSelection::Memory,
-        corpus: CorpusSelection::Memory {
-            files,
-            inventory: GivenProjectInventory::default(),
-        },
-        memory,
-        ..QueryConfig::default()
-    };
-    let (uc, _scans) = integration::build_scripted_use_case(
-        IntegrationProgramsLoad::new(),
-        false,
-        move |_path, _len| bdd::fixed_rows_answer(rows_per_file),
-        config,
-        RefusalSelection::from(UnspannedRefusal),
-        bdd::headings_selection(world.rows_headings.clone()),
-        rec.clone(),
-    );
-    let result = uc.rows(RunRequest {
-        root: PathBuf::from("/repo"),
-        queries: world.rows_queries.0.clone(),
-        limit: world.rows_limit,
-    });
-    let snapshot = rec
-        .snapshot()
-        .map_err(|err| format!("balanced bdd spans: {err:?}"))?;
-    let mem_calls: u64 = snapshot
-        .threads
-        .values()
-        .filter_map(|thread| thread.points.get("query.rows.memory"))
-        .map(|point| point.calls)
-        .sum();
-    world.rows_memory_budget_calls = usize::try_from(mem_calls).unwrap_or(usize::MAX);
-    world.rows_result = Some(result);
-    Ok(())
+    /// Captured use-case verdict for the active scenario.
+    verdict: Option<Result<QueryReport, QueryError>>,
 }
 
 /// The colocated acceptance features of this crate, sorted.
@@ -239,7 +42,7 @@ fn features() -> Result<Vec<PathBuf>, MetadataError> {
         if !owners.is_dir() {
             continue;
         }
-        for owner in std::fs::read_dir(owners)? {
+        for owner in fs::read_dir(owners)? {
             let owner = owner?.path();
             if owner.is_dir() {
                 features.push(owner.join("acceptance.feature"));

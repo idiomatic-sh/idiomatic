@@ -1,0 +1,9 @@
+[[cases]]
+name = "adapter-masking-branches-flagged"
+files = { "src/outbound/repo/fixtures/contract.rs" = "pub fn check(present: bool, other: bool, items: &[u8]) -> Result<(), ()> {\n    if present {\n        remove_dir()?;\n    }\n    if !items.is_empty() {\n        assert_eq!(items, &[1]);\n    }\n    if present {\n        remove_dir().expect(\"removed\");\n    } else {\n    }\n    if present {\n        let _ = 1;\n    } else if other {\n        assert_eq!(items.len(), 1);\n    }\n    if present {\n        for _ in items {\n            break;\n        }\n        remove_dir()?;\n        assert_eq!(items.len(), 1);\n    }\n    Ok(())\n}\n" }
+expected = [{ file = "src/outbound/repo/fixtures/contract.rs", start = 79, end = 120 }, { file = "src/outbound/repo/fixtures/contract.rs", start = 125, end = 186 }, { file = "src/outbound/repo/fixtures/contract.rs", start = 191, end = 262 }, { file = "src/outbound/repo/fixtures/contract.rs", start = 310, end = 362 }, { file = "src/outbound/repo/fixtures/contract.rs", start = 367, end = 498 }]
+
+[[cases]]
+name = "predicates-early-returns-panics-helpers-and-cfg-pass"
+files = { "src/outbound/repo/fixtures/contract.rs" = "pub fn check(question: u8, count: usize, actual: Result<u8, ()>) -> Result<bool, ()> {\n    if count == 0 {\n        return Ok(false);\n    }\n    if question == 1 {\n        let value = run()?;\n        return Ok(value == 1);\n    }\n    if actual.is_err() {\n        panic!(\"expected Ok\");\n    }\n    let mut words = Vec::new();\n    if count > 1 {\n        words.push(\"many\");\n    }\n    #[cfg(unix)]\n    assert_eq!(count, 1);\n    let ok = if actual.is_ok() { true } else { false };\n    Ok(ok && !words.is_empty())\n}\n" }
+expected = []

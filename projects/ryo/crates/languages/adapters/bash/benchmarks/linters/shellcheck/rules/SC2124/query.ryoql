@@ -1,0 +1,19 @@
+match a: "variable-assignment" {
+    value: s: string {
+        has e: "simple-expansion" {
+            has sv: "special-variable-name" where sv.static_name = "@"
+        }
+    }
+};
+emit a suppress comments("SC2124") from "bash/shellcheck/shellcheck-directives";
+
+match a: "variable-assignment" {
+    value: s: string {
+        has e: expansion {
+            has sub: subscript {
+                index: idx: word where idx.static_name = "@"
+            }
+        }
+    }
+};
+emit a suppress comments("SC2124") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,15 @@
+match c: conditional {
+    then: t: constructor where t.static_name in ["True", "False"]
+};
+emit c suppress comments("Redundant if") from "haskell/hlint/hlint-directives";
+
+match c: conditional {
+    else: e: constructor where e.static_name in ["True", "False"]
+};
+emit c suppress comments("Redundant if") from "haskell/hlint/hlint-directives";
+
+match c: conditional {
+    then: t: _,
+    else: e: _
+} where t.expression_key = e.expression_key;
+emit c suppress comments("Redundant if") from "haskell/hlint/hlint-directives";

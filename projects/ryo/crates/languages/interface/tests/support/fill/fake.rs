@@ -18,8 +18,8 @@ use instrumentation::Off;
 use ryo_language::connection::concepts::fillers::interface::NamedFills;
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
-use ryo_operators::prepare::types::Demand;
-use ryo_operators::run::types::TextCarriage;
+use ryo_language::Demand;
+use ryo_language::TextCarriage;
 use ryo_relations::catalog::schema::{
     Function, FunctionRow, TokenLink, TokenLinkColumn, TokenLinkRow,
 };
@@ -184,6 +184,8 @@ impl Fillers for PooledFillWalk {
         }
         fn vocabulary(&self) -> WalkVocabulary {
             WalkVocabulary {
+                grammar: Vec::new(),
+                roots: Vec::new(),
                 node_kinds: 0_usize.into(),
                 kinds: WalkKinds(vec![NameText::from("blank"), NameText::from("root"), NameText::from("function")]),
                 fields: FieldNames(vec![NameText::from("")]),

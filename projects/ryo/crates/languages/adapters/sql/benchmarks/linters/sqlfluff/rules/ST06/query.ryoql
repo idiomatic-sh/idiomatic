@@ -1,0 +1,7 @@
+match item: "select-item" {
+    operand: "column-ref",
+    after prev: "select-item" {
+        operand: "binary-expr" | "unary-expr" | "function-call" | "case-expr" | "cast-expr" | "subquery-expr"
+    }
+};
+emit item suppress comments("ST06") from "sql/sqlfluff/sqlfluff-directives";

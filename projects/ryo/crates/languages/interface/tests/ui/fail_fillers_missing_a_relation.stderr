@@ -4,4 +4,4 @@ error[E0046]: not all trait items implemented, missing: `function`
 31 | impl Fillers for Missing {
    | ^^^^^^^^^^^^^^^^^^^^^^^^ missing `function` in implementation
    |
-   = help: implement the missing item: `fn function(&self, _: &mut <Self as FillersServicePort>::File<'_>, _: &mut Dictionary, _: &Demand, _: &mut impl crate::RowsServicePort<crate::FunctionRow>) -> ryo_language::connection::types::Fill { todo!() }`
+   = help: implement the missing item: `fn function(&self, _: &mut <Self as FillersServicePort>::File<'_>, _: &mut Dictionary, _: &Demand, _: &mut impl crate::RowsServicePort<crate::FunctionRow>) -> Fill { todo!() }`

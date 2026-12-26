@@ -1,0 +1,15 @@
+[[cases]]
+name = "flags_spaces_before_and_missing_or_extra_spaces_after_commas"
+files = { "a.yaml" = "a: [1 , 2]\nb: [1,2]\nc: [1,  2]\nd: [1\n  , 2]\ne: [1,]\n" }
+expected = [
+    { rule = "commas", file = "a.yaml", start = 6, end = 7 },
+    { rule = "commas", file = "a.yaml", start = 16, end = 17 },
+    { rule = "commas", file = "a.yaml", start = 25, end = 26 },
+    { rule = "commas", file = "a.yaml", start = 39, end = 40 },
+    { rule = "commas", file = "a.yaml", start = 49, end = 50 },
+]
+
+[[cases]]
+name = "accepts_single_space_newline_and_inline_comment_after_commas"
+files = { "a.yaml" = "a: [1, 2]\nb: [1,\n  2]\nc: {x: 1, y: 2}\nd: [1,  # comment\n  2]\n" }
+expected = []

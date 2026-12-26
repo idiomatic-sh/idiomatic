@@ -1,0 +1,26 @@
+corpus_revision = "local"
+engine_revision = "local"
+producer = "Component replay registry for the canonical DirectTree Go provider."
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22"
+
+[components]
+"fields.names" = "src/domain/fields/service.rs"
+"syntax.vocabulary" = "src/domain/syntax/service.rs"
+"walk.open_tree" = "src/inbound/use_cases/walk/use_case.rs"
+"ts_go.open_tree" = "src/outbound/syntax_tree/adapters/ts_go/adapter.rs"
+
+[operations]
+"fields.names" = 1
+"syntax.vocabulary" = 1
+"walk.open_tree" = 1
+"ts_go.open_tree" = 1
+
+[expected_outputs]
+"fields.names" = ["expected.txt"]
+"syntax.vocabulary" = ["expected.txt"]
+"walk.open_tree" = ["expected.txt"]
+"ts_go.open_tree" = ["expected.txt"]

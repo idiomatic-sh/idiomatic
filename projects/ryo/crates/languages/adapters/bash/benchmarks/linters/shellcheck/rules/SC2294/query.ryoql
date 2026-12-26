@@ -1,0 +1,19 @@
+match c: command {
+    argument: s: string {
+        has e: "simple-expansion" {
+            has sv: "special-variable-name" where sv.static_name = "@"
+        }
+    }
+} where c.static_name = "eval";
+emit c suppress comments("SC2294") from "bash/shellcheck/shellcheck-directives";
+
+match c: command {
+    argument: s: string {
+        has e: expansion {
+            has sub: subscript {
+                index: idx: word where idx.static_name = "@"
+            }
+        }
+    }
+} where c.static_name = "eval";
+emit c suppress comments("SC2294") from "bash/shellcheck/shellcheck-directives";

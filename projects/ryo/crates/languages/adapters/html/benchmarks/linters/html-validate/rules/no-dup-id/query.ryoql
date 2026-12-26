@@ -1,0 +1,4 @@
+match a: attribute where a.static_name = "id"
+    and a.binding_writes > 1
+    and a.binding_id != a.start;
+emit a suppress comments("no-dup-id") from "html/html-validate/html-validate-directives";

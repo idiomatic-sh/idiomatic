@@ -1,0 +1,4 @@
+match inner: "case-expr" {
+    parent "else-branch"
+};
+emit inner suppress comments("ST04") from "sql/sqlfluff/sqlfluff-directives";

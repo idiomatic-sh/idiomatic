@@ -1,0 +1,39 @@
+[[cases]]
+name = "context-second-param"
+files = { "case.go" = "package p\n\nimport \"context\"\n\nfunc f(x int, ctx context.Context) {}\n" }
+expected = [{ file = "case.go", start = 43, end = 62 }]
+
+[[cases]]
+name = "context-method-second-param"
+files = { "case.go" = "package p\n\nimport \"context\"\n\ntype T struct{}\n\nfunc (T) f(x int, ctx context.Context) {}\n" }
+expected = [{ file = "case.go", start = 64, end = 83 }]
+
+[[cases]]
+name = "context-after-testing-t"
+files = { "case.go" = "package p\n\nimport (\n\t\"context\"\n\t\"testing\"\n)\n\nfunc f(t *testing.T, ctx context.Context) {}\n" }
+expected = [{ file = "case.go", start = 66, end = 85 }]
+
+[[cases]]
+name = "context-first-param-ok"
+files = { "case.go" = "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context, x int) {}\n" }
+expected = []
+
+[[cases]]
+name = "two-contexts-first-ok"
+files = { "case.go" = "package p\n\nimport \"context\"\n\nfunc f(ctx1 context.Context, ctx2 context.Context) {}\n" }
+expected = []
+
+[[cases]]
+name = "grouped-contexts-first-ok"
+files = { "case.go" = "package p\n\nimport \"context\"\n\nfunc f(ctx1, ctx2 context.Context) {}\n" }
+expected = []
+
+[[cases]]
+name = "func-literal-ignored"
+files = { "case.go" = "package p\n\nimport \"context\"\n\nvar _ = func(x int, ctx context.Context) {}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "case.go" = "package p\n\nimport \"context\"\n\n//revive:disable-next-line:context-as-argument\nfunc f(x int, ctx context.Context) {}\n" }
+expected = []

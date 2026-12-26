@@ -1,0 +1,25 @@
+[[cases]]
+name = "inline_script_and_style_without_nonce_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title><style>p{}</style><script>1</script></head><body></body></html>"
+
+[[cases.expected]]
+rule = "require-csp-nonce"
+file = "index.html"
+start = 53
+end = 71
+
+[[cases.expected]]
+rule = "require-csp-nonce"
+file = "index.html"
+start = 71
+end = 89
+
+[[cases]]
+name = "nonce_present_and_external_script_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title><style nonce=\"abc\">p{}</style><script nonce=\"abc\">1</script><script src=\"/app.js\"></script></head><body></body></html>"
+

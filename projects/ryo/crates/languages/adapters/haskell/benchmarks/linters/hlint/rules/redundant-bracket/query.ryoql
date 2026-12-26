@@ -1,0 +1,9 @@
+match p: parens {
+    expression: parens
+};
+emit p suppress comments("Redundant bracket") from "haskell/hlint/hlint-directives";
+
+match conditional {
+    if: p: parens
+};
+emit p suppress comments("Redundant bracket") from "haskell/hlint/hlint-directives";

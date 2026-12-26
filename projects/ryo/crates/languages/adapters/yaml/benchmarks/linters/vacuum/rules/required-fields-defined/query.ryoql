@@ -1,0 +1,35 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+step val = "block-node"._ | "flow-node"._;
+step seq_item = "block-sequence-item"._ | "block-node"._ | "flow-node"._;
+
+match schema: @mapping {
+    has rp: @pair {
+        value: through(val)* "block-sequence" | "flow-sequence" {
+            has through(seq_item)* req: "flow-node" | "block-node" where req.string_decoded != ""
+        }
+    } where rp.static_name = "required",
+    has pp: @pair {
+        value: through(val)* props: @mapping {
+            not exists has prop: @pair where prop.static_name = req.string_decoded
+        }
+    } where pp.static_name = "properties",
+    not exists has comp: @pair where comp.static_name in ["allOf", "oneOf", "anyOf", "$ref"],
+    ancestor root_map: @mapping {
+        has oa: @pair where oa.static_name in ["openapi", "swagger"]
+    } where root_map.qualified_name = ""
+};
+emit req;
+
+match schema: @mapping {
+    has rp: @pair {
+        value: through(val)* "block-sequence" | "flow-sequence" {
+            has through(seq_item)* req: "flow-node" | "block-node" where req.string_decoded != ""
+        }
+    } where rp.static_name = "required",
+    not exists has pp: @pair where pp.static_name in ["properties", "allOf", "oneOf", "anyOf", "$ref"],
+    ancestor root_map: @mapping {
+        has oa: @pair where oa.static_name in ["openapi", "swagger"]
+    } where root_map.qualified_name = ""
+};
+emit keyed(rp, schema);

@@ -1,0 +1,5 @@
+match w: token "whitespace" {
+    parent h: heading where h.op = "atx-open",
+    prev token "atx-open"
+} where len(w.text) > 1;
+emit w suppress comments("MD019", "no-multiple-space-atx") from "markdown/markdownlint/directives";

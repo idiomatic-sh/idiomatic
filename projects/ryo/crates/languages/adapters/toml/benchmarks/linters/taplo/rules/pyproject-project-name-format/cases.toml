@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_invalid_project_name"
+files = { "pyproject.toml" = "[project]\nname = \"-bad-name-\"\nversion = \"1.0.0\"\n" }
+expected = [
+    { rule = "pyproject-project-name-format", file = "pyproject.toml", start = 17, end = 29 },
+]
+
+[[cases]]
+name = "accepts_valid_project_name"
+files = { "pyproject.toml" = "[project]\nname = \"my-pkg_1.0\"\nversion = \"1.0.0\"\n" }
+expected = []

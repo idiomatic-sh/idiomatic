@@ -1,0 +1,25 @@
+[[cases]]
+name = "flags_duplicate_name_and_in_parameter"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    get:\n      parameters:\n        - name: limit\n          in: query\n          schema:\n            type: integer\n        - name: limit\n          in: query\n          schema:\n            type: integer\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = [
+    { rule = "operation-parameters", file = "api.yaml", start = 186, end = 263 },
+]
+
+[[cases]]
+name = "flags_duplicate_in_body_swagger2"
+files = { "api.yaml" = "swagger: \"2.0\"\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    post:\n      parameters:\n        - name: body1\n          in: body\n          schema:\n            type: object\n        - name: body2\n          in: body\n          schema:\n            type: object\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = [
+    { rule = "operation-parameters", file = "api.yaml", start = 185, end = 260 },
+]
+
+[[cases]]
+name = "flags_body_and_formdata_together"
+files = { "api.yaml" = "swagger: \"2.0\"\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    post:\n      parameters:\n        - name: body1\n          in: body\n          schema:\n            type: object\n        - name: file\n          in: formData\n          type: string\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = [
+    { rule = "operation-parameters", file = "api.yaml", start = 185, end = 243 },
+]
+
+[[cases]]
+name = "accepts_same_name_different_in"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\npaths:\n  /pets:\n    get:\n      parameters:\n        - name: limit\n          in: query\n          schema:\n            type: integer\n        - name: limit\n          in: header\n          schema:\n            type: integer\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = []

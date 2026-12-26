@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_empty_path_template"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets/{}:\n    get:\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "path-declarations-must-exist", file = "api.yaml", start = 75, end = 83 },
+]
+
+[[cases]]
+name = "accepts_named_path_template"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets/{petId}:\n    get:\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

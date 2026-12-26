@@ -1,0 +1,18 @@
+match d: "defer-statement" {
+    ancestor outside("func-literal") "for-statement"
+};
+emit d suppress comments("defer") from "go/revive/revive-directives";
+
+match d: "defer-statement" {
+    has "call-expression" {
+        function: fn: "identifier"
+    }
+} where fn.static_name = "recover" and fn.binding_state = "builtin";
+emit d suppress comments("defer") from "go/revive/revive-directives";
+
+match "defer-statement" {
+    has "call-expression" {
+        function: inner: "call-expression"
+    }
+};
+emit inner suppress comments("defer") from "go/revive/revive-directives";

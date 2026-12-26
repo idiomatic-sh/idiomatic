@@ -1,0 +1,34 @@
+corpus_revision = "canonical-direct-tree"
+engine_revision = "canonical-direct-tree"
+producer = "Canonical Rust direct-tree provider component replay manifest."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "2b774543574119ba6de1c16e176c94edd4c51f636532582a5e2dcc03d6ce329f"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "f5b854da010f3d4e577a33aff6de913c70880886dafdf67a4f325fd3d3321233"
+
+[components]
+"fields.role" = "src/domain/fields/service.rs"
+"labels.names" = "src/domain/labels/service.rs"
+"syntax.vocabulary" = "src/domain/syntax/service.rs"
+"walk.open_tree" = "src/inbound/use_cases/walk/use_case.rs"
+"ra_tree.open_tree" = "src/outbound/syntax_tree/adapters/ra_tree/adapter.rs"
+
+[operations]
+"fields.role" = 1
+"labels.names" = 1
+"syntax.vocabulary" = 1
+"walk.open_tree" = 1
+"ra_tree.open_tree" = 1
+
+[expected_outputs]
+"fields.role" = ["field-roles"]
+"labels.names" = ["field-names"]
+"syntax.vocabulary" = ["walk-vocabulary"]
+"walk.open_tree" = ["syntax-tree-facts"]
+"ra_tree.open_tree" = ["syntax-tree-facts"]

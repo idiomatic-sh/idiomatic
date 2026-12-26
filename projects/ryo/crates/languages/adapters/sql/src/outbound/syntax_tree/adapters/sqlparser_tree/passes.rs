@@ -1,0 +1,12 @@
+//! Modular parsing, AST lowering, tokenization, comments, facts, and SQL scoping passes.
+
+pub(super) mod builder;
+pub(super) mod comments;
+pub(super) mod facts;
+pub(super) mod lower;
+pub(super) mod lower_expr;
+pub(super) mod lower_from;
+pub(super) mod lower_query;
+pub(super) mod parse;
+pub(super) mod scope;
+pub(super) mod tokens;

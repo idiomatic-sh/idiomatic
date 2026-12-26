@@ -1,0 +1,9 @@
+[[cases]]
+name = "reject"
+files = { "src/service.rs" = "fn consume(requests: &mut [FactRequest]) { requests.sort_unstable_by_key(|q| q.span); }\ntype Index = BTreeMap<ByteSpan, Vec<FactRequest>>;\nfn groups(reads: &mut [FactRequest]) -> HashMap<ByteSpan, &mut [FactRequest]> { loop {} }\ntype Fast = rustc_hash::FxHashMap<ByteSpan, FactRequest>;\ntype Ordered = IndexMap<ByteSpan, FactRequest>;\ntype Other = CustomMap<ByteSpan, FactRequest>;\n" }
+expected = [{ file = "src/service.rs", start = 52, end = 72 }, { file = "src/service.rs", start = 101, end = 109 }, { file = "src/service.rs", start = 179, end = 186 }, { file = "src/service.rs", start = 253, end = 262 }, { file = "src/service.rs", start = 302, end = 310 }, { file = "src/service.rs", start = 348, end = 357 }]
+
+[[cases]]
+name = "accept"
+files = { "src/service.rs" = "fn consume(requests: &[FactRequest]) { for group in requests.chunk_by(same_span) { read(group); } }\n" }
+expected = []

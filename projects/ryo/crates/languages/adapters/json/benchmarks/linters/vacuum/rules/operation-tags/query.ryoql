@@ -1,0 +1,11 @@
+match op: member {
+    name: k: string,
+    value: object {
+        not exists has tm: member {
+            value: array {
+                has string
+            }
+        } where tm.static_name = "tags"
+    }
+} where op.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)$";
+emit k;

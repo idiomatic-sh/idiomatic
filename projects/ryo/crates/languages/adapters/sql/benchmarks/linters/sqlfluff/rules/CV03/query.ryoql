@@ -1,0 +1,5 @@
+match s: select {
+    last has item: "select-item",
+    has c: token comma
+} where c.start >= item.end;
+emit c suppress comments("CV03") from "sql/sqlfluff/sqlfluff-directives";

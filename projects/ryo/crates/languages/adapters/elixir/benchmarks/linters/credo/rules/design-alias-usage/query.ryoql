@@ -1,0 +1,12 @@
+match c: call {
+    target: dot {
+        left: a: alias,
+        right: f: identifier where f.static_name not in ["alias", "unquote"]
+    },
+    ancestor m: call { target: mt: identifier where mt.static_name = "defmodule" },
+    not exists ancestor u: "unary-operator" where u.op = "@"
+} where a.static_name matches "\."
+  and a.static_name excludes "^(?:File|IO|Inspect|Kernel|Macro|Supervisor|Task|Version)\."
+  and a.static_name excludes "\.(?:Access|Agent|Application|Atom|Base|Behaviour|Bitwise|Code|Date|DateTime|Dict|Enum|Exception|File|Float|GenEvent|GenServer|HashDict|HashSet|Integer|IO|Kernel|Keyword|List|Macro|Map|MapSet|Module|NaiveDateTime|Node|OptionParser|Path|Port|Process|Protocol|Range|Record|Regex|Registry|Set|Stream|String|StringIO|Supervisor|System|Task|Time|Tuple|URI|Version)$"
+  and count_in_file((m.start, a.static_name)) > 0;
+emit a suppress comments("Credo.Check.Design.AliasUsage") from "elixir/credo/credo-directives";

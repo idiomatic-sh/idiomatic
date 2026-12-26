@@ -37,7 +37,7 @@ use crate::connection::types::{Coverage, FileRelation, Recognition, RenderSuppor
 use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 
 use crate::connection::concepts::walk_engine::types::OptionalCapabilities;
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::{
     catalog::types::{Expansions, Relation},
     description::types::LanguageName,

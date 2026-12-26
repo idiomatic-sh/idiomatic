@@ -1,0 +1,4 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node"
+} where pair.static_name = "x-zally-ignore";
+emit k;

@@ -1,0 +1,19 @@
+[[cases]]
+name = "exported-local-var"
+files = { "a.go" = "package p\n\nfunc f() {\n\tvar BadVar = 1\n\t_ = BadVar\n}\n" }
+expected = [{ file = "a.go", start = 27, end = 33 }]
+
+[[cases]]
+name = "exported-param"
+files = { "a.go" = "package p\n\nfunc f(BadParam int) {\n\t_ = BadParam\n}\n" }
+expected = [{ file = "a.go", start = 18, end = 26 }]
+
+[[cases]]
+name = "exported-package-var-and-lower-local-ok"
+files = { "a.go" = "package p\n\nvar Exported = 1\n\nfunc f(ok int) {\n\tlocal := ok\n\t_ = local\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f() {\n\t//revive:disable-next-line:unexported-naming\n\tvar BadVar = 1\n\t_ = BadVar\n}\n" }
+expected = []

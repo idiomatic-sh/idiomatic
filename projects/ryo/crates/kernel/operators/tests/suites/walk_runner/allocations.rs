@@ -1,0 +1,73 @@
+//! Bounded heap allocation proof for `walk_runner` pre-parse file screening.
+
+use crate::composition::{self, PublishPolicy};
+use dhat::{HeapStats, Profiler};
+use instrumentation::Off;
+use ryo_language::Flag;
+use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
+use ryo_operators::direct_match::concepts::{
+    compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+};
+use ryo_operators::direct_match::schema::{FileContext, SourceBytes};
+use ryo_operators::walk_runner;
+use ryo_operators::walk_runner::interface::WalkRunnerServicePort as _;
+use std::hint;
+
+/// Measure steady-state pre-parse file screening for zero heap allocations.
+fn measure_walk_runner() {
+    let source = include_str!("../../fixtures/walk_runner/screen_and_walk/input.txt").trim();
+    let (grammar, plans) = composition::build_sample_pack(source);
+    let program = compiler::factory::new(Off)
+        .compile(&grammar, &plans)
+        .expect("sample pack compiles");
+    let policy = PublishPolicy;
+    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let pass = walk_runner::concepts::walk_pass::factory::new(
+        screener::factory::new(sc_eval, Off),
+        token_roots::factory::new(Off),
+        Off,
+    );
+    let mut runner = walk_runner::factory::new(
+        pass,
+        matcher::factory::new(Off),
+        trie_dispatch::factory::new(Off),
+        eval,
+        Off,
+    );
+
+    // Warm internal screening bitsets once.
+    assert_eq!(
+        runner.screen_file(
+            &program,
+            FileContext::from("sample.rs"),
+            SourceBytes::from(source.as_bytes()),
+        ),
+        Flag::Raised
+    );
+
+    let profiler = Profiler::builder().testing().build();
+    let before = HeapStats::get();
+    {
+        let admitted = hint::black_box(runner.screen_file(
+            hint::black_box(&program),
+            FileContext::from("sample.rs"),
+            SourceBytes::from(source.as_bytes()),
+        ));
+        assert_eq!(admitted, Flag::Raised);
+    }
+    let after = HeapStats::get();
+    drop(profiler);
+    assert_eq!(after.curr_bytes, before.curr_bytes);
+    assert_eq!(
+        after.total_blocks, before.total_blocks,
+        "steady-state file screening allocated {} blocks",
+        after.total_blocks - before.total_blocks
+    );
+}
+
+ryo_replay::allocation_cases! {
+    fn steady_state_walk_runner_screen_allocates_zero_blocks() {
+        measure_walk_runner();
+    }
+}

@@ -1,55 +1,95 @@
-//! Schema tests for `query run`.
-use super::super::super::validate::types::QueryTextSchema;
-use super::super::types::CheckedRunRequest;
-use super::super::types::{RowLimit, RunRequest};
-use super::{RunRequestSchema, RunRequestSchemaError};
-use crate::cases;
-use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::query::types::RyoQlQuery;
-use std::path::PathBuf;
+//! Schema acceptance and refusal tests for `query run`.
 
-/// Input type alias matching the `schemas-test` template.
+use super::{RunRequestSchema, RunRequestSchemaError};
+use crate::cases::{self, Case, CaseName, Expect, Word};
+use crate::resources::query::run::types::{
+    BatchBytes, BatchPath, ProfileRecording, RunRequest, SourceFile,
+};
+use ryo_query::inbound::use_cases::query::types::QueryRequest;
+
+/// Wire input type tested by `CASES`.
 type Input = RunRequest;
-/// Output value type alias matching the `schemas-test` template.
-type Value = usize;
-/// Failure type alias matching the `schemas-test` template.
+/// Validated core output type produced by `RunRequestSchema`.
+type Value = QueryRequest;
+/// Refusal error produced by `RunRequestSchema`.
 type Failure = RunRequestSchemaError;
 
-/// Rows testing `RunRequestSchema` acceptance and refusal.
+/// Schema test rows for `RunRequestSchema`.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("accepts a run request with one query"),
+        name: CaseName("accepts_non_empty_batch_with_paths"),
         word: Word::Succeeds,
-        input: || {
-            RunRequest {
-                root: PathBuf::from("."),
-                queries: vec![
-                    RyoQlQuery::try_from(QueryTextSchema::from(String::from(
-                        "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");",
-                    )))
-                    .expect("valid query"),
-                ],
-                limit: RowLimit::default(),
-            }
-        },
-        expect: Expect::Value(1_usize),
+        input: valid_request,
+        expect: Expect::Value(expected_query_request),
     },
     Case {
-        name: CaseName("refuses a run request with no queries"),
+        name: CaseName("refuses_empty_batch"),
         word: Word::Refuses,
-        input: || RunRequest {
-            root: PathBuf::from("."),
-            queries: Vec::new(),
-            limit: RowLimit::default(),
-        },
-        expect: Expect::Error(RunRequestSchemaError::EmptyQueries),
+        input: empty_request,
+        expect: Expect::Error(empty_error),
+    },
+    Case {
+        name: CaseName("refuses_blank_file_path"),
+        word: Word::Refuses,
+        input: blank_path_request,
+        expect: Expect::Error(blank_path_error),
     },
 ];
 
-/// Converts one run request through the schema.
-fn subject(request: RunRequest) -> Result<usize, RunRequestSchemaError> {
-    let checked = CheckedRunRequest::try_from(RunRequestSchema { request })?.0;
-    Ok(checked.queries.len())
+/// Valid batch request input.
+fn valid_request() -> Input {
+    RunRequest {
+        files: vec![SourceFile {
+            path: BatchPath(String::from("sample.txt")),
+            source: BatchBytes(b"body".to_vec()),
+        }],
+        recording: ProfileRecording::Off,
+    }
+}
+
+/// Expected validated `QueryRequest`.
+fn expected_query_request() -> Value {
+    QueryRequest {
+        files: vec![SourceFile {
+            path: BatchPath(String::from("sample.txt")),
+            source: BatchBytes(b"body".to_vec()),
+        }],
+        recording: ProfileRecording::Off,
+    }
+}
+
+/// Empty batch request input.
+fn empty_request() -> Input {
+    RunRequest {
+        files: Vec::new(),
+        recording: ProfileRecording::Off,
+    }
+}
+
+/// Batch request containing a blank file path.
+fn blank_path_request() -> Input {
+    RunRequest {
+        files: vec![SourceFile {
+            path: BatchPath(String::from("   ")),
+            source: BatchBytes(b"body".to_vec()),
+        }],
+        recording: ProfileRecording::Off,
+    }
+}
+
+/// Expected empty-batch refusal error.
+fn empty_error() -> Failure {
+    RunRequestSchemaError::EmptyFiles
+}
+
+/// Expected blank-path refusal error.
+fn blank_path_error() -> Failure {
+    RunRequestSchemaError::BlankPath
+}
+
+/// Convert one wire batch request through `RunRequestSchema`.
+fn subject(request: Input) -> Result<Value, Failure> {
+    QueryRequest::try_from(RunRequestSchema { request })
 }
 
 #[test]
@@ -60,4 +100,12 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
+    assert!(matches!(
+        subject(empty_request()),
+        Err(RunRequestSchemaError::EmptyFiles)
+    ));
+    assert!(matches!(
+        subject(blank_path_request()),
+        Err(RunRequestSchemaError::BlankPath)
+    ));
 }

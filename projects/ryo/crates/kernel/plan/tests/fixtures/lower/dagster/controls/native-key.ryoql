@@ -1,5 +1,0 @@
-let nodes = select id as token, kind as syntax_kind from "syntax-tree";
-let hits = select n.token as id from nodes as n where n.syntax_kind = "call";
-let spans = select id, file, span from "syntax-tree";
-let joined = select l.id as id, r.file as file, r.span as span from hits as l join spans as r on l.id = r.id;
-emit joined subject file key(span);

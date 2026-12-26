@@ -1,0 +1,17 @@
+[[cases]]
+name = "positive"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh = maybe [] (: [])\n" }
+expected = [{ rule = "use-maybe-to-list", file = "Case.hs", start = 22, end = 37 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh = maybe [] (: [1])\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use maybeToList\" #-}\nmodule Case where\nh = maybe [] (: [])\n" }
+expected = []

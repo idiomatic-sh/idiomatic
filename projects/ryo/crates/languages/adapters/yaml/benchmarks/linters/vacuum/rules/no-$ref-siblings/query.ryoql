@@ -1,0 +1,24 @@
+match ref_p: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    parent "block-mapping" | "flow-mapping" {
+        has sib: "block-mapping-pair" | "flow-pair" where sib.static_name != "$ref",
+        ancestor root_map: "block-mapping" | "flow-mapping" {
+            has ver: "block-mapping-pair" | "flow-pair" {
+                value: v: "flow-node" | "block-node"
+            } where ver.static_name = "openapi"
+        } where root_map.qualified_name = ""
+    }
+} where ref_p.static_name = "$ref"
+  and v.string_decoded starts_with "3.0.";
+emit k;
+
+match ref_p: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    parent "block-mapping" | "flow-mapping" {
+        has sib: "block-mapping-pair" | "flow-pair" where sib.static_name != "$ref",
+        ancestor root_map: "block-mapping" | "flow-mapping" {
+            has ver: "block-mapping-pair" | "flow-pair" where ver.static_name = "swagger"
+        } where root_map.qualified_name = ""
+    }
+} where ref_p.static_name = "$ref";
+emit k;

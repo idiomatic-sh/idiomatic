@@ -1,0 +1,23 @@
+match t: token "inline-code-span"
+    where t.text matches "^`+[ \t]+.*[^` \t]`+$"
+    and t.text excludes "^`+[ \t]+`+$"
+    and t.capture = "^(`+[ \t]+)";
+emit t suppress comments("MD038", "no-space-in-code") from "markdown/markdownlint/directives";
+
+match t: token "inline-code-span"
+    where t.text matches "^`+[^` \t].*[ \t]+`+$"
+    and t.text excludes "^`+[ \t]+`+$"
+    and t.capture = "([ \t]+`+)$";
+emit t suppress comments("MD038", "no-space-in-code") from "markdown/markdownlint/directives";
+
+match t: token "inline-code-span"
+    where t.text matches "^`+[ \t]{2,}[^` \t]"
+    and t.text excludes "^`+[ \t]+`+$"
+    and t.capture = "^(`+[ \t]{2,})";
+emit t suppress comments("MD038", "no-space-in-code") from "markdown/markdownlint/directives";
+
+match t: token "inline-code-span"
+    where t.text matches "[^` \t][ \t]{2,}`+$"
+    and t.text excludes "^`+[ \t]+`+$"
+    and t.capture = "([ \t]{2,}`+)$";
+emit t suppress comments("MD038", "no-space-in-code") from "markdown/markdownlint/directives";

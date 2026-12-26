@@ -1,0 +1,5 @@
+match c: fenced-code-block | indented-code-block {
+    has tok: token "code-fence" | "code-line",
+    not exists has earlier: token "code-fence" | "code-line" where earlier.start < tok.start
+} where first_in_file(count_matches(tok.text, "^[`~]{3}")) != count_matches(tok.text, "^[`~]{3}");
+emit c suppress comments("MD046", "code-block-style") from "markdown/markdownlint/directives";

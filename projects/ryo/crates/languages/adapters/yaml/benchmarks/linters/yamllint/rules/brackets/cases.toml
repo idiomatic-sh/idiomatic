@@ -1,0 +1,15 @@
+[[cases]]
+name = "flags_spaces_inside_brackets_and_empty_brackets"
+files = { "a.yaml" = "a: [ 1, 2]\nb: [1, 2 ]\nc: [ 1, 2 ]\nd: [ ]\n" }
+expected = [
+    { rule = "brackets", file = "a.yaml", start = 3, end = 4 },
+    { rule = "brackets", file = "a.yaml", start = 20, end = 21 },
+    { rule = "brackets", file = "a.yaml", start = 25, end = 26 },
+    { rule = "brackets", file = "a.yaml", start = 32, end = 33 },
+    { rule = "brackets", file = "a.yaml", start = 37, end = 38 },
+]
+
+[[cases]]
+name = "accepts_tight_empty_and_multiline_brackets"
+files = { "a.yaml" = "a: [1, 2]\nb: []\nc: [\n  1,\n  2\n]\nd: [  # comment\n  1\n]\n" }
+expected = []

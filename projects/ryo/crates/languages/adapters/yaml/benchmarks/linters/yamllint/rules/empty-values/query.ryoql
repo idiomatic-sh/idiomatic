@@ -1,0 +1,14 @@
+match p: "block-mapping-pair" {
+    not exists value: _
+};
+emit p suppress comments("empty-values") from "yaml/yamllint/yamllint-directives";
+
+match p: "flow-pair" {
+    not exists value: _
+};
+emit p suppress comments("empty-values") from "yaml/yamllint/yamllint-directives";
+
+match item: "block-sequence-item" {
+    not exists has _
+};
+emit item suppress comments("empty-values") from "yaml/yamllint/yamllint-directives";

@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_latin_abbreviations"
+files = { "doc.md" = "Use flags, e.g., verbose, i.e. debug mode.\n" }
+expected = [
+    { rule = "Google.Latin", file = "doc.md", line = 1 },
+    { rule = "Google.Latin", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_english_phrases"
+files = { "doc.md" = "Use flags, for example, verbose, that is, debug mode.\n" }
+expected = []
+
+[[cases]]
+name = "skips_inline_and_fenced_code"
+files = { "doc.md" = "See `e.g.` and:\n\n```\ni.e. example\n```\n" }
+expected = []

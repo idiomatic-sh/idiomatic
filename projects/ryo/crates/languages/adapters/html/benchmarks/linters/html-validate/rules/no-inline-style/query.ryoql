@@ -1,0 +1,2 @@
+match a: attribute where a.static_name = "style";
+emit a suppress comments("no-inline-style") from "html/html-validate/html-validate-directives";

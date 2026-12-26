@@ -1,0 +1,24 @@
+[[cases]]
+name = "consecutive-not-pseudo-classes"
+files = { "a.css" = "a:not(.foo):not(.bar) { color: red; }\n" }
+expected = [{ file = "a.css", start = 11, end = 21 }]
+
+[[cases]]
+name = "complex-not-selector-list-ok"
+files = { "a.css" = "a:not(.foo, .bar) { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "single-not-ok"
+files = { "a.css" = "a:not(.foo) { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "separated-not-ok"
+files = { "a.css" = "a:not(.foo):hover:not(.bar) { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a:not(.foo):not(.bar) { color: red; } /* stylelint-disable-line selector-not-notation */\n" }
+expected = []

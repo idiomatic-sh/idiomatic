@@ -1,0 +1,4 @@
+match d: document {
+    not exists has token "doc-start"
+};
+emit first(d) suppress comments("document-start") from "yaml/yamllint/yamllint-directives";

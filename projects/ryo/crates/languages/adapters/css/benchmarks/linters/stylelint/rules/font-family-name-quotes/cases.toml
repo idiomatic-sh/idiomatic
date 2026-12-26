@@ -1,0 +1,29 @@
+[[cases]]
+name = "quoted-generic-keyword"
+files = { "a.css" = "a { font-family: \"sans-serif\"; }\n" }
+expected = [{ file = "a.css", start = 17, end = 29 }]
+
+[[cases]]
+name = "unnecessarily-quoted-simple-name"
+files = { "a.css" = "a { font-family: \"Arial\", sans-serif; }\n" }
+expected = [{ file = "a.css", start = 17, end = 24 }]
+
+[[cases]]
+name = "unquoted-name-with-digits"
+files = { "a.css" = "a { font-family: Font2, sans-serif; }\n" }
+expected = [{ file = "a.css", start = 17, end = 22 }]
+
+[[cases]]
+name = "unquoted-multi-word-name"
+files = { "a.css" = "a { font-family: Times New Roman, serif; }\n" }
+expected = [{ file = "a.css", start = 17, end = 22 }]
+
+[[cases]]
+name = "recommended-quoting-ok"
+files = { "a.css" = "a { font-family: \"Times New Roman\", Arial, -apple-system, BlinkMacSystemFont, sans-serif; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "a {\n  /* stylelint-disable-next-line font-family-name-quotes */\n  font-family: \"Arial\", sans-serif;\n}\n" }
+expected = []

@@ -1,0 +1,8 @@
+match stmt: "assignment-statement" {
+    left: "expression-list" { count(has _) = 1 },
+    right: "expression-list" {
+        count(has _) = 1,
+        has lit: "int-literal"
+    }
+} where stmt.op in ["add-assign", "sub-assign"] and lit.numeric_value = 1;
+emit stmt suppress comments("increment-decrement") from "go/revive/revive-directives";

@@ -1,0 +1,24 @@
+[[cases]]
+name = "all-four-margins"
+files = { "a.css" = "a { margin-top: 1px; margin-right: 2px; margin-bottom: 3px; margin-left: 4px; }\n" }
+expected = [{ file = "a.css", start = 60, end = 76 }]
+
+[[cases]]
+name = "overflow-x-and-y"
+files = { "a.css" = "a { overflow-x: hidden; overflow-y: auto; }\n" }
+expected = [{ file = "a.css", start = 24, end = 40 }]
+
+[[cases]]
+name = "flex-direction-and-wrap"
+files = { "a.css" = "a { flex-direction: row; flex-wrap: wrap; }\n" }
+expected = [{ file = "a.css", start = 25, end = 40 }]
+
+[[cases]]
+name = "incomplete-longhands-ok"
+files = { "a.css" = "a { margin-top: 1px; margin-bottom: 3px; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "a {\n  overflow-x: hidden;\n  /* stylelint-disable-next-line declaration-block-no-redundant-longhand-properties */\n  overflow-y: auto;\n}\n" }
+expected = []

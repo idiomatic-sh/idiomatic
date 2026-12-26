@@ -1,0 +1,5 @@
+match f: "fn" {
+    parent "assoc-item-list" { parent trait },
+    has "block-expr"
+};
+emit f;

@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_internet_slang"
+files = { "doc.md" = "TL;DR: YMMV so IMO read the docs.\n" }
+expected = [
+    { rule = "Google.Slang", file = "doc.md", line = 1 },
+    { rule = "Google.Slang", file = "doc.md", line = 1 },
+    { rule = "Google.Slang", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_formal_summary"
+files = { "doc.md" = "Summary: results vary depending on hardware.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Tag `tldr` and `ymmv` and:\n\n```\nimo rtfm\n```\n" }
+expected = []

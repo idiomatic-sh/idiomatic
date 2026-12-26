@@ -1,0 +1,23 @@
+[[cases]]
+name = "simple-eta-reduce"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo x = show x\n" }
+expected = [{ rule = "eta-reduce", file = "Case.hs", start = 18, end = 32 }]
+
+[[cases]]
+name = "already-reduced-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo = show\n" }
+expected = []
+
+[[cases]]
+name = "used-twice-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo x = (x, show x)\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Eta reduce\" #-}\nmodule Case where\nfoo x = show x\n" }
+expected = []

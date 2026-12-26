@@ -1,0 +1,26 @@
+corpus_revision = "local"
+engine_revision = "local"
+producer = "Component replay registry for the canonical DirectTree JSON provider."
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "a87f2c9824f08b84a91662d6ceaf133a8f3fb6dee83992154fe82ce1434acc28"
+
+[components]
+"fields.names" = "src/domain/fields/service.rs"
+"syntax.vocabulary" = "src/domain/syntax/service.rs"
+"walk.open_tree" = "src/inbound/use_cases/walk/use_case.rs"
+"jsonc_tree.open_tree" = "src/outbound/syntax_tree/adapters/jsonc_tree/adapter.rs"
+
+[operations]
+"fields.names" = 1
+"syntax.vocabulary" = 1
+"walk.open_tree" = 1
+"jsonc_tree.open_tree" = 1
+
+[expected_outputs]
+"fields.names" = ["expected.txt"]
+"syntax.vocabulary" = ["expected.txt"]
+"walk.open_tree" = ["expected.txt"]
+"jsonc_tree.open_tree" = ["expected.txt"]

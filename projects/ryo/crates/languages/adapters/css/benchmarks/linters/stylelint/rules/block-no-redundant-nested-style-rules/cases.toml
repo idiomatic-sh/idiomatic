@@ -1,0 +1,24 @@
+[[cases]]
+name = "redundant-ampersand-nested-rule"
+files = { "a.css" = "a {\n  & { color: red; }\n}\n" }
+expected = [{ file = "a.css", start = 6, end = 23 }]
+
+[[cases]]
+name = "useful-nested-descendant-ok"
+files = { "a.css" = "a {\n  & .b { color: red; }\n}\n" }
+expected = []
+
+[[cases]]
+name = "useful-nested-universal-ok"
+files = { "a.css" = "a {\n  & * { color: red; }\n}\n" }
+expected = []
+
+[[cases]]
+name = "useful-nested-pseudo-ok"
+files = { "a.css" = "a {\n  &:hover { color: red; }\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a {\n  & { color: red; } /* stylelint-disable-line block-no-redundant-nested-style-rules */\n}\n" }
+expected = []

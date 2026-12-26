@@ -1,0 +1,40 @@
+format = 1
+corpus = "Direct walk preorder traversal contract"
+corpus_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+engine_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+workload = "Preorder traversal over a frozen 2-node syntax tree."
+producer = "Deterministic synthetic fixture visiting both root and child productions."
+
+[[files]]
+path = "input.txt"
+roles = ["input"]
+sha256 = "c97ecfda4d205190b973232dcfdb0c29748521c2534dd866bcc782f30b086738"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+
+[components]
+"operators.direct_walk" = "src/direct_walk/service.rs"
+"operators.direct_walk.file_walker" = "src/direct_walk/concepts/file_walker/service.rs"
+
+[operations]
+"operators.direct_walk" = 1
+"operators.direct_walk.file_walker" = 1
+
+[expected_outputs]
+"operators.direct_walk" = ["visited-nodes"]
+"operators.direct_walk.file_walker" = ["visited-nodes"]
+
+[[points]]
+operation = "operators.direct_walk"
+point = "ryo_operators::direct_walk::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "operators.direct_walk.file_walker"
+point = "ryo_operators::direct_walk::concepts::file_walker::service"
+calls = 1
+counts = { nodes_visited = 2, subtrees_skipped = 0 }

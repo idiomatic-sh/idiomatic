@@ -1,0 +1,8 @@
+match "if-statement" {
+    condition: contains_self id: "identifier" {
+        declaration p: "parameter-declaration" {
+            type: t: "type-identifier"
+        }
+    }
+} where t.static_name = "bool";
+emit p suppress comments("flag-parameter") from "go/revive/revive-directives";

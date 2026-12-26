@@ -1,0 +1,28 @@
+[[cases]]
+name = "flags_default_not_in_enum_oas30"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"servers\":[{\"url\":\"https://{env}.api.io\",\"variables\":{\"env\":{\"default\":\"staging\",\"enum\":[\"prod\",\"dev\"]}}}],\"paths\":{}}" }
+expected = [
+    { rule = "oas3-server-variable-default", file = "api.json", start = 135, end = 144 },
+]
+
+[[cases]]
+name = "flags_default_with_empty_enum_oas30"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"servers\":[{\"url\":\"https://{env}.api.io\",\"variables\":{\"env\":{\"default\":\"staging\",\"enum\":[]}}}],\"paths\":{}}" }
+expected = [
+    { rule = "oas3-server-variable-default", file = "api.json", start = 135, end = 144 },
+]
+
+[[cases]]
+name = "accepts_default_in_enum_oas30"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"servers\":[{\"url\":\"https://{env}.api.io\",\"variables\":{\"env\":{\"default\":\"prod\",\"enum\":[\"prod\",\"dev\"]}}}],\"paths\":{}}" }
+expected = []
+
+[[cases]]
+name = "accepts_default_without_enum_oas30"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"servers\":[{\"url\":\"https://{env}.api.io\",\"variables\":{\"env\":{\"default\":\"prod\"}}}],\"paths\":{}}" }
+expected = []
+
+[[cases]]
+name = "skips_oas31_handled_by_relationships"
+files = { "api.json" = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"servers\":[{\"url\":\"https://{env}.api.io\",\"variables\":{\"env\":{\"default\":\"staging\",\"enum\":[\"prod\",\"dev\"]}}}],\"paths\":{}}" }
+expected = []

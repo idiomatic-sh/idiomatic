@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_query_string_in_path"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets?limit=10:\n    get:\n      responses:\n        '200':\n          description: ok\n" }
+expected = [
+    { rule = "path-not-include-query", file = "api.yaml", start = 75, end = 89 },
+]
+
+[[cases]]
+name = "accepts_path_without_query_string"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      responses:\n        '200':\n          description: ok\n" }
+expected = []

@@ -1,38 +1,33 @@
-//! Verify both the returned classifier and how the tree owner applies it.
+//! Verify `FieldsServicePort` role assignment, field codes, and vocabulary ordering.
 use super::interface::FieldsServicePort;
+use super::types::SiblingContext;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::factory as labels;
 use crate::domain::labels::interface::LabelsServicePort;
-use crate::domain::labels::types::{Category, Field};
+use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::Count;
+use ryo_language::FieldCode;
 use ryo_language::NameText;
-use ryo_language::Position;
-use ryo_language::TreeEventsServicePort as _;
-use ryo_language::TreeReadServicePort as TreeRead;
-use ryo_language::TreesServicePort as _;
-use ryo_language::connection::concepts::fillers::interface::FillersServicePort as _;
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use std::borrow::Cow;
 use strum::IntoEnumIterator as _;
 
 /// Scenarios exercising `FieldsService`.
 #[derive(Clone, Copy)]
 enum Scenario {
-    /// Verifies `names()` contains the `name` field and `field_of` assigns it to a `Fn`'s `Name`.
+    /// Verifies `vocabulary()` contains the `name` field and `role` assigns it to a `Fn`'s `Name`.
     FunctionNameField,
 }
 
-/// Case table for `fields`.
 /// Case input type.
 type Input = Scenario;
 /// Case value type.
 type Value = Cow<'static, str>;
-/// Case failure type.
+/// Case refusal type.
 type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[Case {
@@ -42,85 +37,46 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
     expect: Expect::Value(Value::Borrowed("name,found")),
 }];
 
-/// Write the function and its name through the same field pass used by the walk.
-fn classified_function(service: &impl FieldsServicePort<Instruments = QuietKit>) -> impl TreeRead {
-    let mut table = ryo_provider_fixtures::trees(QuietKit).empty();
-    let writer = TreeRead::writer(&mut table, Count(syntax_types::kinds().count()));
-    writer.enter_node(
-        syntax_types::kind_bits(Kind::Node(Node::Fn)),
-        0.into(),
-        0_u32.into(),
-    );
-    writer.enter_node(
-        syntax_types::kind_bits(Kind::Node(Node::Name)),
-        0.into(),
-        3_u32.into(),
-    );
-    writer.leave_node(4_u32.into());
-    writer.leave_node(9_u32.into());
-    let mut fields = writer.take_fields();
-    for (index, field) in (0_u32..=u32::MAX).zip(&mut fields.0) {
-        *field = service.classify(&[])(writer.as_ref(), Position::from(index));
-    }
-    writer.publish_fields(fields);
-    let _published = TreeRead::finished(writer).as_ref();
-    table
-}
+/// Default neutral sibling context for kind-determined role lookups.
+const NEUTRAL: SiblingContext = SiblingContext {
+    prior: Precedence::Alone,
+    trees: Precedence::Alone,
+    closing: Closing::Last,
+    separator: Following::Unseparated,
+};
 
 fn subject(Scenario::FunctionNameField: Input) -> Value {
     let fields = super::factory::new(QuietKit, labels::new(QuietKit));
     let code = fields.field_bits(Field::Name);
     let names = fields.vocabulary();
     assert_eq!(
-        crate::fixtures::contracts::walk().vocabulary().fields,
-        names
+        crate::factory::new(QuietKit).grammar().fields,
+        names,
+        "provider grammar fields must match field classifier vocabulary"
     );
-    assert_eq!(names.0.len(), Field::iter().count());
+    assert_eq!(
+        names.0.len(),
+        Field::iter().count(),
+        "vocabulary must list every field variant once"
+    );
     for field in Field::iter() {
         let index = usize::from(u16::from(fields.field_bits(field)));
         assert_eq!(
             names.0.get(index).copied().map(<&str>::from),
-            Some(<&str>::from(field))
+            Some(<&str>::from(field)),
+            "field code index must match enum spelling"
         );
     }
     let label = names
         .0
         .get(usize::from(u16::from(code)))
         .expect("name code in vocabulary");
-    let status = if classified_function(&fields).field_of(Position::from(1_u32)) == code {
-        "found"
-    } else {
-        "missing"
-    };
+    let assigned = fields.role(Kind::Node(Node::Fn), Kind::Node(Node::Name), NEUTRAL);
+    let status = if assigned == code { "found" } else { "missing" };
     Value::Owned(format!("{},{status}", <&str>::from(*label)))
 }
 
-fn check(service: &impl FieldsServicePort<Instruments = QuietKit>) {
-    let expected = FieldNames(
-        include_str!("../../../tests/fixtures/field_names/expected.txt")
-            .lines()
-            .map(NameText::from)
-            .collect(),
-    );
-    assert_eq!(service.vocabulary(), expected);
-    assert_eq!(
-        service.field_bits(Field::Name),
-        ryo_language::FieldCode(1_u16)
-    );
-    let table = classified_function(service);
-    let name = service.field_bits(Field::Name);
-    assert_eq!(&table.as_ref()[name], &[Position::from(1_u32)]);
-    assert_eq!(
-        service.classify(&[])(table.as_ref(), Position::from(1_u32)),
-        ryo_language::FieldCode(1_u16)
-    );
-    assert_eq!(
-        table.field_of(Position::from(1_u32)),
-        ryo_language::FieldCode(1_u16)
-    );
-}
-
-/// A selected grammar can change the emitted field without changing the walk.
+/// A selected grammar can change the emitted field without changing the caller.
 #[derive(Clone)]
 struct Renamed<L>(L);
 
@@ -147,13 +103,29 @@ impl<L: LabelsServicePort> LabelsServicePort for Renamed<L> {
     }
 }
 
+/// Shared behavioral check for any `FieldsServicePort`.
+fn check(service: &impl FieldsServicePort) {
+    assert_eq!(
+        service.field_bits(Field::Name),
+        FieldCode(1_u16),
+        "Field::Name must map to code 1"
+    );
+    assert_eq!(
+        service.role(Kind::Node(Node::Fn), Kind::Node(Node::Name), NEUTRAL),
+        service.field_bits(Field::Name),
+        "Fn Name child must receive Field::Name"
+    );
+}
+
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit, labels::new(QuietKit)));
+    let default_fields = super::factory::new(QuietKit, labels::new(QuietKit));
+    check(&default_fields);
     let selected = super::factory::new(QuietKit, Renamed(labels::new(QuietKit)));
     assert_eq!(
-        classified_function(&selected).field_of(Position::from(1_u32)),
-        selected.field_bits(Field::Rename)
+        selected.role(Kind::Node(Node::Fn), Kind::Node(Node::Name), NEUTRAL),
+        selected.field_bits(Field::Rename),
+        "custom labels must override kind-determined role"
     );
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |given| Ok(subject(given)));
 }

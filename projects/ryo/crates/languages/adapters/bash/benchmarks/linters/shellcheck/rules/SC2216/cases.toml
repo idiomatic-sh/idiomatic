@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_piping_to_echo"
+files = { "a.sh" = "#!/bin/bash\nls | echo hi\n" }
+expected = [
+    { rule = "SC2216", file = "a.sh", start = 17, end = 24 },
+]
+
+[[cases]]
+name = "flags_piping_to_rm"
+files = { "a.sh" = "#!/bin/bash\nprintf a | rm foo\n" }
+expected = [
+    { rule = "SC2216", file = "a.sh", start = 23, end = 29 },
+]
+
+[[cases]]
+name = "accepts_piping_to_stdin_reader"
+files = { "a.sh" = "#!/bin/bash\nprintf a | cat\n" }
+expected = []

@@ -1,0 +1,17 @@
+[[cases]]
+name = "duplicate-language-pragma"
+comparison = "full"
+files = { "Case.hs" = "{-# LANGUAGE OverloadedStrings #-}\n{-# LANGUAGE OverloadedStrings #-}\nmodule Case where\nx = \"hi\"\n" }
+expected = [{ rule = "use-fewer-language-pragmas", file = "Case.hs", start = 0, end = 34 }]
+
+[[cases]]
+name = "single-language-pragma-negative"
+comparison = "full"
+files = { "Case.hs" = "{-# LANGUAGE OverloadedStrings #-}\nmodule Case where\nx = \"hi\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use fewer LANGUAGE pragmas\" #-}\n{-# LANGUAGE OverloadedStrings #-}\n{-# LANGUAGE OverloadedStrings #-}\nmodule Case where\nx = \"hi\"\n" }
+expected = []

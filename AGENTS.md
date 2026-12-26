@@ -1,6 +1,17 @@
 # Repository instructions
 
-Before changing code, read [.agents/skills/architecture/SKILL.md](.agents/skills/architecture/SKILL.md), [.agents/skills/prior-art-first/SKILL.md](.agents/skills/prior-art-first/SKILL.md), and [.agents/skills/fix-at-source/SKILL.md](.agents/skills/fix-at-source/SKILL.md), and follow the relevant product specs.
+Before changing code anywhere in this repository, read all ten skills below. Follow their applicable workflows and the product specs.
+
+- [architecture](.agents/skills/architecture/SKILL.md)
+- [prior-art-first](.agents/skills/prior-art-first/SKILL.md)
+- [fix-at-source](.agents/skills/fix-at-source/SKILL.md)
+- [interface-ownership](.agents/skills/interface-ownership/SKILL.md)
+- [ryo-structural-laws](.agents/skills/ryo-structural-laws/SKILL.md)
+- [benchmark-correctness](.agents/skills/benchmark-correctness/SKILL.md)
+- [testing-contracts](.agents/skills/testing-contracts/SKILL.md)
+- [perf-iteration](.agents/skills/perf-iteration/SKILL.md)
+- [enforce-with-tools](.agents/skills/enforce-with-tools/SKILL.md)
+- [adversarial-review](.agents/skills/adversarial-review/SKILL.md)
 
 Search proven algorithms, libraries, and tools before designing non-trivial systems. When existing code conflicts with a locked invariant, replace it cleanly from scratch instead of bolting on fallbacks or degraded modes.
 

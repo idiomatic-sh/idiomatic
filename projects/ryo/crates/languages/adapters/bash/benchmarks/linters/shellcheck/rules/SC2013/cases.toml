@@ -1,0 +1,17 @@
+[[cases]]
+name = "for-over-cat"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor line in $(cat file.txt); do echo \"$line\"; done\n" }
+expected = [{ rule = "SC2013", file = "case.sh", start = 24, end = 39 }]
+
+[[cases]]
+name = "while-read-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nwhile IFS= read -r line; do echo \"$line\"; done < file.txt\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2013\nfor line in $(cat file.txt); do echo \"$line\"; done\n" }
+expected = []

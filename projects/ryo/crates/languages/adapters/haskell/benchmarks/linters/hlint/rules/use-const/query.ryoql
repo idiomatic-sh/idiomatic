@@ -1,0 +1,7 @@
+match l: lambda {
+    patterns: patterns {
+        count(has _) = 1,
+        has wildcard
+    }
+};
+emit l suppress comments("Use const") from "haskell/hlint/hlint-directives";

@@ -1,0 +1,18 @@
+import const SQL_DATA_TYPES from "sql/sqlfluff/sql-types";
+
+match dt: token keyword {
+    not exists parent "column-ref" | "table-ref" | "function-call" | "table-alias" | "column-alias" | cte
+} where lower(dt.text) in @SQL_DATA_TYPES
+  and (
+      (first_in_file(count_matches(dt.text, "^[^a-z]*$")) = 1 and count_matches(dt.text, "^[^a-z]*$") = 0)
+      or (first_in_file(count_matches(dt.text, "^[^A-Z]*$")) = 1 and count_matches(dt.text, "^[^A-Z]*$") = 0)
+      or (first_in_file(count_matches(dt.text, "^[^a-z]*$")) = 0
+          and first_in_file(count_matches(dt.text, "^[^A-Z]*$")) = 0
+          and first_in_file(count_matches(dt.text, "^[^A-Za-z]*[A-Z][^A-Z]*$")) = 1
+          and count_matches(dt.text, "^[^A-Za-z]*[A-Z][^A-Z]*$") = 0)
+      or (first_in_file(count_matches(dt.text, "^[^a-z]*$")) = 0
+          and first_in_file(count_matches(dt.text, "^[^A-Z]*$")) = 0
+          and first_in_file(count_matches(dt.text, "^[^A-Za-z]*[A-Z][^A-Z]*$")) = 0
+          and count_matches(dt.text, "^[^a-z]*$") = 0)
+  );
+emit dt suppress comments("CP05") from "sql/sqlfluff/sqlfluff-directives";

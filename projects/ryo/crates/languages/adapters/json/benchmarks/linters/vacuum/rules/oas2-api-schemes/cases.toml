@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_swagger2_missing_schemes"
+files = { "swagger.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.acme.org\",\"paths\":{}}" }
+expected = [
+    { rule = "oas2-api-schemes", file = "swagger.json", start = 0, end = 105 },
+]
+
+[[cases]]
+name = "accepts_swagger2_with_schemes"
+files = { "swagger.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.acme.org\",\"schemes\":[\"https\"],\"paths\":{}}" }
+expected = []

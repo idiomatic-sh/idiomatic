@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_table_header_punctuation"
+files = { "doc.md" = "| Name. | Status: | **Note.** |\n| --- | --- | --- |\n| value. | ok: | fine. |\n" }
+expected = [
+    { rule = "Google.TableHeadingPunctuation", file = "doc.md", line = 1 },
+    { rule = "Google.TableHeadingPunctuation", file = "doc.md", line = 1 },
+    { rule = "Google.TableHeadingPunctuation", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_clean_table_headers"
+files = { "doc.md" = "| Name | Status | Note |\n| --- | --- | --- |\n| value. | ok: | fine. |\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "```markdown\n| Name. | Status: |\n| --- | --- |\n| a | b |\n```\n" }
+expected = []

@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_capitalized_word_after_colon"
+files = { "doc.md" = "See the option: Capitalized is discouraged.\n\n# Heading: After Colon\n" }
+expected = [
+    { rule = "Google.Colons", file = "doc.md", line = 1 },
+    { rule = "Google.Colons", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "accepts_notice_labels_and_lowercase_after_colon"
+files = { "doc.md" = "Note: Capitalized notice is fine.\nWarning: Also fine.\nCaution: Fine too.\nSuccess: Fine as well.\nSee the option: lowercase is preferred.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Use `label: Value` and:\n\n```\nKey: Value\n```\n" }
+expected = []

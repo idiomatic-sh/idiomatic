@@ -1,0 +1,29 @@
+[[cases]]
+name = "trailing-plus-operator"
+files = { "a.sql" = "SELECT a +\n    b FROM t;\n" }
+expected = [{ file = "a.sql", start = 9, end = 10 }]
+
+[[cases]]
+name = "trailing-and-operator"
+files = { "a.sql" = "SELECT a\nFROM t\nWHERE x = 1 AND\n    y = 2;\n" }
+expected = [{ file = "a.sql", start = 28, end = 31 }]
+
+[[cases]]
+name = "trailing-operator-before-comment"
+files = { "a.sql" = "SELECT a + -- comment\n    b FROM t;\n" }
+expected = [{ file = "a.sql", start = 9, end = 10 }]
+
+[[cases]]
+name = "leading-operators-ok"
+files = { "a.sql" = "SELECT\n    a\n    + b\nFROM t\nWHERE x = 1\n    AND y = 2;\n" }
+expected = []
+
+[[cases]]
+name = "same-line-and-unary-ok"
+files = { "a.sql" = "SELECT a + b, -1 FROM t WHERE x LIKE\n    '%foo%';\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a + -- noqa: LT03\n    b FROM t;\n" }
+expected = []

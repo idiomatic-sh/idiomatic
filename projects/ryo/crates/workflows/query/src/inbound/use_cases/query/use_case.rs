@@ -1,547 +1,110 @@
-//! Unified `query` use-case implementation handling single and batched findings, tabular row
-//! projection, memory-budget checks, and cumulative session reporting.
+//! Batch structural query use-case implementation.
 
-use super::constants::EMPTY_PIPELINE_RESULT_MESSAGE;
 use super::errors::QueryError;
 use super::interface::QueryUseCase;
 use super::types::{
-    BatchQueryOutcomes, BatchQueryRequest, BatchQueryRequests, Boundary, FailedPort, MaxRows,
-    PlannedRowsRequest, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
-    QueryCacheSnapshot, QueryDiagnostic, QueryNumber, QueryReport, QueryRoundTally,
-    QuerySessionLine, QueryUseCaseOutcome, QueryUseCasePoint, RowsCount, RunReport, RunRequest,
-    SelectedHeadings, SessionReportOutput,
+    FileFindings, FileIndex, ProfileRecording, QueryPoint, QueryReport, QueryRequest,
+    RecordedProfile,
 };
-use super::types::{
-    QueryExecution, QueryKeptScopes, QueryOperationsReader, QueryOperationsServicePort,
-    RowProjection,
-};
-use crate::application::budget::interface::{BudgetScopeServicePort as _, BudgetServicePort};
-use crate::application::budget::types::{BudgetCapturePolicy, BudgetGateFailure, BudgetGateMode};
-use crate::application::pipeline::interface::{BatchServicePort, CheckedPipelineServicePort as _};
-use crate::application::pipeline::types::CorpusQueryRequests;
-use crate::application::pipeline::types::{
-    Corpus, CorpusQueryRequest, NamedQuery, PipelineReport, UnclaimedPolicy,
-};
-use crate::domain::admit::types::{QueryApplicability, SourceLanguage};
-use crate::domain::decode::interface::DecodeServicePort;
-use crate::domain::decode::types::QueryColumnHeadings;
-use crate::domain::decode::types::{QueryPlurality, RowLimit};
-use crate::outbound::cache::types::Kept;
-use crate::outbound::corpus::types::{
-    ClosedInventory, CorpusListing, ProjectAuthorityInputs, RepositorySource,
-};
-use crate::outbound::query_headings::interface::QueryHeadingsOutboundPort;
-use crate::outbound::session_report::types::FormattedSessionReport;
-use instrumentation::{
-    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
-};
-use ryo_engine::answers::types::RowKeeping;
-use ryo_engine::rule_budget::types::BudgetCheck;
-use ryo_language::author::types::{GivenProjectInventory, ProjectSearchScope};
-use ryo_plan::lower::errors::WrittenText;
-use ryo_plan::lower::schema::RuleId;
-use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
-use ryo_table::table::types::ColumnName;
-use std::collections::BTreeMap;
+use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
+use ryo_engine::execute::interface::ExecuteServicePort;
+use ryo_engine::execute::types::FileInput;
+use ryo_language::NameText;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
 
-/// Unified query execution, tabular projection, budget check, and session reporting.
-pub(super) struct QueryUseCaseImpl<Q: QueryOperationsServicePort, I: Instruments> {
-    /// Bound services.
-    parts: Q,
-    /// Records batch and single query measurements.
+/// Orchestrate sequential quiet or profiled batch execution over an injected `ExecuteServicePort`.
+#[derive(Debug)]
+pub(super) struct QueryUseCaseImpl<E: ExecuteServicePort, I: Instruments> {
+    /// Zero-copy per-file execution engine bound to one compiled program.
+    engine: E,
+    /// Instrumentation recorder selected at composition.
     instruments: I,
 }
 
-impl<P, B, H, F, D, I>
-    QueryUseCaseImpl<
-        QueryOperationsReader<QueryExecution<P, B>, RowProjection<SelectedHeadings<H, F>, D>>,
-        I,
-    >
-where
-    P: BatchServicePort,
-    B: BudgetServicePort,
-    H: QueryHeadingsOutboundPort,
-    F: Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync,
-    D: DecodeServicePort,
-    I: Instruments,
-{
-    /// Bind execution and result projection for this session.
-    pub(super) const fn new(
-        pipeline: P,
-        budget: B,
-        headings: SelectedHeadings<H, F>,
-        decode: D,
-        instruments: I,
-    ) -> Self {
+impl<E: ExecuteServicePort, I: Instruments> QueryUseCaseImpl<E, I> {
+    /// Bind the execution engine and instrumentation recorder.
+    pub(super) const fn new(engine: E, instruments: I) -> Self {
         Self {
-            parts: QueryOperationsReader {
-                execution: QueryExecution { pipeline, budget },
-                rows: RowProjection { headings, decode },
-            },
+            engine,
             instruments,
-        }
-    }
-
-    /// Resolves headings for one query via the configured adapter or custom hook.
-    fn resolve_query_headings(
-        &self,
-        query: &RyoQlQuery,
-    ) -> Result<Vec<ColumnName>, QueryDiagnostic> {
-        match &self.parts.rows.headings {
-            SelectedHeadings::Port(port) => match port.headings(query) {
-                Ok(items) => {
-                    let mut columns = Vec::with_capacity(items.len());
-                    for heading in items {
-                        columns.push(ColumnName::from(heading.as_ref().to_owned()));
-                    }
-                    Ok(columns)
-                }
-                Err(err) => Err(QueryDiagnostic::from(err.to_string())),
-            },
-            SelectedHeadings::Custom(callback) => callback(query),
-        }
-    }
-
-    /// Resolves headings before planning so a refused query never reaches the pipeline.
-    fn prepare_request(
-        &self,
-        request: &RunRequest,
-        plurality: QueryPlurality,
-    ) -> Result<PlannedRowsRequest, QueryError> {
-        self.instruments
-            .measure_result(QueryUseCasePoint::RowsRequest.into(), || {
-                let mut heading_names = Vec::with_capacity(request.queries.len());
-                for (idx, query) in request.queries.iter().enumerate() {
-                    let ordinal = idx.saturating_add(1_usize);
-                    match self.resolve_query_headings(query) {
-                        Ok(headings) => heading_names.push(QueryColumnHeadings(headings)),
-                        Err(err) => {
-                            let reason = match plurality {
-                                QueryPlurality::One => err.0,
-                                QueryPlurality::Several => format!("rule `{ordinal}`: {err}"),
-                            };
-                            return Err(QueryError::Query { reason });
-                        }
-                    }
-                }
-                let mut rule_ids = Vec::with_capacity(request.queries.len());
-                let mut rules = BTreeMap::new();
-                let width = request.queries.len().max(1_usize).to_string().len();
-
-                for (idx, query) in request.queries.iter().enumerate() {
-                    let ordinal = idx.saturating_add(1_usize);
-                    let label = WrittenText::from(format!("{ordinal:0>width$}"));
-                    let id = match RuleId::try_from(label) {
-                        Ok(id) => id,
-                        Err(err) => {
-                            return Err(QueryError::Query {
-                                reason: format!(
-                                    "invalid rule identifier for query `{ordinal}`: {err}"
-                                ),
-                            });
-                        }
-                    };
-                    rule_ids.push(id.clone());
-                    let _prev = rules.insert(
-                        id,
-                        NamedQuery {
-                            observations: Vec::new(),
-                            query: query.clone(),
-                            applicability: QueryApplicability::Always,
-                            parameters: BTreeMap::new(),
-                            include: Vec::new(),
-                            exclude: Vec::new(),
-                        },
-                    );
-                }
-
-                let query_request = CorpusQueryRequest {
-                    project_inputs: ProjectAuthorityInputs {
-                        repository: RepositorySource::FromCorpus,
-                        inventory: ClosedInventory::FromCorpus,
-                    },
-                    given_project_inventory: GivenProjectInventory::default(),
-                    source_language: SourceLanguage::Recognized,
-                    root: request.root.clone(),
-                    project_search_scope: ProjectSearchScope::Undeclared,
-                    rules,
-                    files: Vec::new(),
-                    hosted: Vec::new(),
-                    corpus: Corpus::Disk(CorpusListing::Walked),
-                    beside: Vec::new(),
-                    row_keeping: Some(RowKeeping::EveryRow),
-                    unclaimed: Some(UnclaimedPolicy::Report),
-                };
-
-                Ok(PlannedRowsRequest {
-                    heading_names,
-                    rule_ids,
-                    query_request,
-                })
-            })
-    }
-
-    /// Converts a completed pipeline report and checked headings into a finished [`RunReport`].
-    fn finish_report(
-        &self,
-        heading_names: &[QueryColumnHeadings],
-        report: PipelineReport,
-        limit: MaxRows,
-        plurality: QueryPlurality,
-        round_tally: QueryRoundTally,
-    ) -> RunReport {
-        let point = PointName::from(QueryUseCasePoint::RowsReport);
-        let start = self.instruments.enter(point);
-        let projected = self.parts.rows.decode.project_rows(
-            heading_names,
-            &report.decoded.rows,
-            RowLimit::from(limit),
-            plurality,
-        );
-        let mut rows = Vec::with_capacity(projected.rows.len());
-        for row in projected.rows {
-            rows.push(Boundary::from(row).0);
-        }
-        let mut unread = Vec::with_capacity(report.unread.len());
-        for item in report.unread {
-            unread.push(Boundary::from(item).0);
-        }
-        let finished = RunReport {
-            columns: projected.columns,
-            rows,
-            unread,
-            total: projected.total,
-            shown: projected.shown,
-            round_tally,
-        };
-        self.instruments.leave(start, &[]);
-        finished
-    }
-
-    /// Executes the full validated `rows` flow and returns the finished table or refusal.
-    fn run_rows(&self, request: RunRequest) -> Result<RunReport, QueryError> {
-        if request.root.to_str().is_none() {
-            return Err(QueryError::PathNotText { path: request.root });
-        }
-
-        let plurality = if request.queries.len() > 1_usize {
-            QueryPlurality::Several
-        } else {
-            QueryPlurality::One
-        };
-        let planned = self.prepare_request(&request, plurality)?;
-        let mem_point = PointName::from(QueryUseCasePoint::RowsMemory);
-        let mem_start = self.instruments.enter(mem_point);
-        let mut budget_scope = <B as BudgetServicePort>::Scope::from((
-            &self.parts.execution.budget,
-            BudgetCapturePolicy::ReadLimit,
-        ));
-        let limit_reading = budget_scope.capture();
-        self.instruments.leave(mem_start, &[]);
-        let captured_limit = match limit_reading {
-            Ok(limit) => limit,
-            Err(err) => {
-                return Err(QueryError::Io {
-                    what: FailedPort::Memory,
-                    reason: err.to_string(),
-                });
-            }
-        };
-        let gate_mode = BudgetGateMode::Within {
-            limit: captured_limit,
-            point: mem_point,
-        };
-        if let Err(failure) = self.parts.execution.budget.publish_gate(gate_mode)() {
-            return Err(match failure {
-                BudgetGateFailure::Unreadable(err) => QueryError::Io {
-                    what: FailedPort::Memory,
-                    reason: err.to_string(),
-                },
-                BudgetGateFailure::Exceeded { used, limit } => QueryError::MemoryBudgetExceeded {
-                    used: u64::from(used),
-                    budget: u64::from(limit),
-                    plans: planned.rule_ids,
-                },
-            });
-        }
-
-        let gate = self.parts.execution.budget.publish_gate(gate_mode);
-        let checked =
-            <P as BatchServicePort>::Checked::from((&self.parts.execution.pipeline, gate))
-                .execute_checked(CorpusQueryRequests(vec![planned.query_request]));
-        let round_tally = Boundary::from(checked.round_tally).0;
-        let mut answers = checked.results;
-        let Some(first) = answers.pop() else {
-            return Err(QueryError::Execution {
-                reason: EMPTY_PIPELINE_RESULT_MESSAGE.to_owned(),
-            });
-        };
-        let report = match first {
-            Ok(report) => report,
-            Err(err) => return Err(Boundary::from((err, plurality)).0),
-        };
-        if let Err(failure) = checked.publish_gate {
-            return Err(match failure {
-                BudgetGateFailure::Unreadable(err) => QueryError::Io {
-                    what: FailedPort::Memory,
-                    reason: err.to_string(),
-                },
-                BudgetGateFailure::Exceeded { used, limit } => QueryError::MemoryBudgetExceeded {
-                    used: u64::from(used),
-                    budget: u64::from(limit),
-                    plans: planned.rule_ids,
-                },
-            });
-        }
-
-        Ok(self.finish_report(
-            &planned.heading_names,
-            report,
-            request.limit,
-            plurality,
-            round_tally,
-        ))
-    }
-
-    /// Executes an admitted batch against the pipeline under `gate_mode` and attaches the typed
-    /// per-round tally to both the batch and every successful slot report.
-    fn run_checked_query_batch(
-        &self,
-        requests: Vec<BatchQueryRequest>,
-        plans: Vec<RuleId>,
-        gate_mode: BudgetGateMode,
-    ) -> QueryBatchReport<QueryError> {
-        let mut internal_requests = Vec::with_capacity(requests.len());
-        for req in requests {
-            internal_requests.push(CorpusQueryRequest::from(req));
-        }
-        let gate = self.parts.execution.budget.publish_gate(gate_mode);
-        let checked =
-            <P as BatchServicePort>::Checked::from((&self.parts.execution.pipeline, gate))
-                .execute_checked(CorpusQueryRequests(internal_requests));
-        let gate_err = match checked.publish_gate {
-            Ok(()) => None,
-            Err(BudgetGateFailure::Unreadable(err)) => Some(QueryError::Io {
-                what: FailedPort::Memory,
-                reason: err.to_string(),
-            }),
-            Err(BudgetGateFailure::Exceeded { used, limit }) => {
-                Some(QueryError::MemoryBudgetExceeded {
-                    used: u64::from(used),
-                    budget: u64::from(limit),
-                    plans,
-                })
-            }
-        };
-        let mut round_tally = Boundary::from(checked.round_tally).0;
-        let mut mapped = Vec::with_capacity(checked.results.len());
-        let mut gate_rejected = 0_usize;
-        for result in checked.results {
-            let entry = match result {
-                Ok(report) => {
-                    if let Some(err) = &gate_err {
-                        gate_rejected = gate_rejected.saturating_add(1_usize);
-                        Err(err.clone())
-                    } else {
-                        let mut public_report = Boundary::from(report).0;
-                        public_report.round_tally = round_tally.clone();
-                        Ok(public_report)
-                    }
-                }
-                Err(err) => Err(Boundary::from(err).0),
-            };
-            mapped.push(entry);
-        }
-        if let Some(err) = gate_err
-            && gate_rejected > 0_usize
-        {
-            let added = i64::try_from(gate_rejected).unwrap_or(i64::MAX);
-            let next_failed = QueryNumber(round_tally.failed_calls.0.saturating_add(added));
-            round_tally.failed_calls = next_failed;
-            round_tally.refused = next_failed;
-            let key = QueryDiagnostic::from(err.to_string());
-            let prev = round_tally.reasons.get(&key).copied().unwrap_or_default();
-            let _old = round_tally
-                .reasons
-                .insert(key, QueryNumber(prev.0.saturating_add(added)));
-        }
-        QueryBatchReport {
-            results: mapped,
-            round_tally,
         }
     }
 }
 
-impl<P, B, H, F, D, I> QueryUseCase
-    for QueryUseCaseImpl<
-        QueryOperationsReader<QueryExecution<P, B>, RowProjection<SelectedHeadings<H, F>, D>>,
-        I,
-    >
-where
-    P: BatchServicePort,
-    B: BudgetServicePort,
-    H: QueryHeadingsOutboundPort,
-    F: Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync,
-    D: DecodeServicePort,
-    I: Instruments,
-{
-    fn query(&self, request: BatchQueryRequest) -> Result<QueryReport, QueryError> {
-        match self
-            .query_batch_with_tally(BatchQueryRequests(vec![request]))
-            .results
-            .into_iter()
-            .next()
-        {
-            Some(result) => result,
-            None => Err(QueryError::Execution {
-                reason: EMPTY_PIPELINE_RESULT_MESSAGE.to_owned(),
-            }),
-        }
-    }
-
-    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
-        BatchQueryOutcomes(self.query_batch_with_tally(requests).results)
-    }
-
-    fn query_batch_with_tally(&self, requests: BatchQueryRequests) -> QueryBatchReport<QueryError> {
-        let requests = requests.0;
-        let point = PointName::from(QueryUseCasePoint::Call);
-        let start = self.instruments.enter(point);
-        let batch_len = requests.len();
-        let mut plans = Vec::new();
-        for req in &requests {
-            for key in req.rules.keys() {
-                plans.push(key.clone());
-            }
-        }
-        let mut budget_scope = <B as BudgetServicePort>::Scope::from((
-            &self.parts.execution.budget,
-            BudgetCapturePolicy::Effective,
-        ));
-        let gate_mode = match budget_scope.capture() {
-            Ok(captured_limit) => {
-                let mode = BudgetGateMode::WithinUnmeasured {
-                    limit: captured_limit,
-                };
-                match self.parts.execution.budget.publish_gate(mode)() {
-                    Ok(()) => Ok(mode),
-                    Err(BudgetGateFailure::Unreadable(err)) => Err(QueryError::Io {
-                        what: FailedPort::Memory,
-                        reason: err.to_string(),
-                    }),
-                    Err(BudgetGateFailure::Exceeded { used, limit }) => {
-                        Err(QueryError::MemoryBudgetExceeded {
-                            used: u64::from(used),
-                            budget: u64::from(limit),
-                            plans: plans.clone(),
-                        })
-                    }
-                }
-            }
-            Err(err) => Err(QueryError::Io {
-                what: FailedPort::Memory,
-                reason: err.to_string(),
-            }),
+impl<E: ExecuteServicePort, I: Instruments> QueryUseCase for QueryUseCaseImpl<E, I> {
+    fn query(&mut self, request: QueryRequest) -> Result<QueryReport, QueryError> {
+        let start = self.instruments.enter(PointName::from(QueryPoint::Run));
+        let rows_in = u64::try_from(request.files.len()).unwrap_or(u64::MAX);
+        let verdict = self.execute_batch(request);
+        let rows_out = match &verdict {
+            Ok(report) => u64::try_from(report.files.len()).unwrap_or(u64::MAX),
+            Err(_) => 0,
         };
-        let batch_report = match gate_mode {
-            Ok(mode) => self.run_checked_query_batch(requests, plans, mode),
-            Err(err) => {
-                let failed = QueryNumber(i64::try_from(batch_len).unwrap_or(i64::MAX));
-                let mut reasons = BTreeMap::new();
-                if batch_len > 0_usize {
-                    let _prev = reasons.insert(QueryDiagnostic::from(err.to_string()), failed);
-                }
-                QueryBatchReport {
-                    results: vec![Err(err); batch_len],
-                    round_tally: QueryRoundTally {
-                        calls: failed,
-                        requests: QueryNumber(i64::try_from(plans.len()).unwrap_or(i64::MAX)),
-                        failed_calls: failed,
-                        refused: failed,
-                        reasons,
-                        ..QueryRoundTally::default()
-                    },
-                }
-            }
-        };
-        self.instruments
-            .outcome(point, OutcomeName::from(QueryUseCaseOutcome::Completed));
-        self.instruments.leave(start, &[]);
-        batch_report
-    }
-
-    fn rows(&self, request: RunRequest) -> Result<RunReport, QueryError> {
-        let point = PointName::from(QueryUseCasePoint::Rows);
-        let start = self.instruments.enter(point);
-        let queries_in = u64::try_from(request.queries.len()).unwrap_or(u64::MAX);
-        let result = self.run_rows(request);
-        let (outcome, rows_out) = match &result {
-            Ok(report) => (
-                QueryUseCaseOutcome::Ok,
-                u64::try_from(usize::from(report.total)).unwrap_or(u64::MAX),
-            ),
-            Err(_) => (QueryUseCaseOutcome::Refused, 0_u64),
-        };
-        self.instruments.outcome(point, OutcomeName::from(outcome));
         let counts = [
             MeasurementCount {
-                name: CountName::from(RowsCount::QueriesIn),
-                value: CountAmount::from(queries_in),
+                name: CountName::from("rows_in"),
+                value: CountAmount::from(rows_in),
             },
             MeasurementCount {
-                name: CountName::from(RowsCount::RowsOut),
+                name: CountName::from("rows_out"),
                 value: CountAmount::from(rows_out),
             },
         ];
         self.instruments.leave(start, &counts);
-        result
+        verdict
     }
+}
 
-    fn check_budget(&self) -> Result<BudgetCheck, QueryError> {
-        self.parts
-            .execution
-            .budget
-            .budget()
-            .map_err(|err| Boundary::from(err).0)
-    }
-
-    fn session_report(&self) -> SessionReportOutput {
-        match self.parts.execution.pipeline.session_report() {
-            FormattedSessionReport::Text(line) => {
-                SessionReportOutput::Line(QuerySessionLine(line.as_ref().to_owned()))
-            }
-            FormattedSessionReport::Silent => SessionReportOutput::Absent,
+impl<E: ExecuteServicePort, I: Instruments> QueryUseCaseImpl<E, I> {
+    /// Run the batch request sequentially over `self.engine`.
+    fn execute_batch(&mut self, request: QueryRequest) -> Result<QueryReport, QueryError> {
+        if request.files.is_empty() {
+            return Err(QueryError::EmptyFiles);
         }
-    }
-
-    fn cache_read(&self) -> Result<QueryCacheSnapshot, QueryError> {
-        Boundary::from((
-            self.parts.execution.pipeline.cache_persistence(),
-            self.parts.execution.pipeline.cache_read(),
-        ))
-        .0
-    }
-
-    fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, QueryError> {
-        Boundary::from((
-            self.parts.execution.pipeline.cache_persistence(),
-            self.parts
-                .execution
-                .pipeline
-                .cache_keep(&Kept::from(scopes.0)),
-        ))
-        .0
-    }
-
-    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, QueryError> {
-        Boundary::from(self.parts.execution.pipeline.cache_build_identity()).0
-    }
-
-    fn verify_scheduler(&self) -> Result<(), QueryError> {
-        self.parts
-            .execution
-            .pipeline
-            .verify_scheduler()
-            .map_err(|err| Boundary::from(err).0)
+        let mut files = Vec::new();
+        match request.recording {
+            ProfileRecording::Off => {
+                for (index, file) in request.files.iter().enumerate() {
+                    let input = FileInput {
+                        path: NameText::from(file.path.0.as_str()),
+                        source: ByteSlice::from(file.source.0.as_slice()),
+                    };
+                    match self.engine.execute(input) {
+                        Ok(found) if !found.hits.is_empty() => files.push(FileFindings {
+                            file_index: FileIndex(index),
+                            hits: found.hits,
+                        }),
+                        Ok(_) | Err(WalkError::Rejected) => {}
+                        Err(err) => return Err(QueryError::Walk(err)),
+                    }
+                }
+                Ok(QueryReport {
+                    files,
+                    profile: RecordedProfile::Off,
+                })
+            }
+            ProfileRecording::On => {
+                let mut profile = self.engine.new_profile();
+                for (index, file) in request.files.iter().enumerate() {
+                    let input = FileInput {
+                        path: NameText::from(file.path.0.as_str()),
+                        source: ByteSlice::from(file.source.0.as_slice()),
+                    };
+                    match self.engine.execute_profiled(input, &mut profile) {
+                        Ok(found) if !found.hits.is_empty() => files.push(FileFindings {
+                            file_index: FileIndex(index),
+                            hits: found.hits,
+                        }),
+                        Ok(_) | Err(WalkError::Rejected) => {}
+                        Err(err) => return Err(QueryError::Walk(err)),
+                    }
+                }
+                Ok(QueryReport {
+                    files,
+                    profile: RecordedProfile::Recorded(Box::new(profile)),
+                })
+            }
+        }
     }
 }

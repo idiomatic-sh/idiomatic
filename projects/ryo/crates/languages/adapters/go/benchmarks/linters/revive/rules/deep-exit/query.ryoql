@@ -1,0 +1,11 @@
+match call: "call-expression" {
+    function: fn: "selector-expression",
+    not exists ancestor "function-declaration" {
+        name: owner: "identifier" where owner.text in ["main", "init"]
+    }
+} where fn.qualified_name in [
+    "os.Exit", "syscall.Exit",
+    "log.Fatal", "log.Fatalf", "log.Fatalln",
+    "log.Panic", "log.Panicf", "log.Panicln"
+];
+emit call suppress comments("deep-exit") from "go/revive/revive-directives";

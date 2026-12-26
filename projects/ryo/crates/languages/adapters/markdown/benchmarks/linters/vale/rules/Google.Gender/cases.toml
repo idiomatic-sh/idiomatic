@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_gendered_slash_pronouns"
+files = { "doc.md" = "Ask whether he/she or s/he approves.\n" }
+expected = [
+    { rule = "Google.Gender", file = "doc.md", line = 1 },
+    { rule = "Google.Gender", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_gender_neutral_they"
+files = { "doc.md" = "Ask whether they approve.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Use `he/she` and:\n\n```\ns/he\n```\n" }
+expected = []

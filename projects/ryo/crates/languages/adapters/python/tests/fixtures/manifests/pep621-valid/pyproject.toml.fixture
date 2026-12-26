@@ -1,3 +1,0 @@
-[project]
-name="demo"
-dependencies=["requests>=2"]

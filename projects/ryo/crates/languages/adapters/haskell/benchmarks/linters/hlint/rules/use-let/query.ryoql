@@ -1,0 +1,7 @@
+match b: bind {
+    parent do,
+    expression: apply {
+        function: f: variable where f.qualified_name in ["Prelude.return", "Prelude.pure"]
+    }
+};
+emit b suppress comments("Use let") from "haskell/hlint/hlint-directives";

@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_missing_trailing_newline"
+files = { "doc.md" = "# Heading\n\nNo trailing newline" }
+expected = [
+    { rule = "MD047", file = "doc.md", line = 3 },
+]
+
+[[cases]]
+name = "accepts_trailing_newline"
+files = { "doc.md" = "# Heading\n\nWith trailing newline.\n" }
+expected = []

@@ -1,39 +1,18 @@
-//! Isolated heap measurements of checked standalone bundle construction.
+//! Dedicated heap allocation budget runner for structural RyoQL parsing.
 #![cfg(test)]
 use dhat::Alloc;
-use std::io::Write;
-use std::process::Command;
+use std::io::Result;
 
+/// Count heap activity throughout the dedicated test executable.
 #[global_allocator]
 static ALLOCATOR: Alloc = Alloc;
 
 #[path = "suites/allocations.rs"]
 mod suites;
-mod support;
 
-fn isolated(qualified: &str) -> bool {
-    let (_, name) = qualified.split_once("::").expect("libtest module name");
-    let exact = ["--exact", name, "--test-threads=1", "--nocapture"];
-    if std::env::args().skip(1).eq(exact) {
-        return true;
-    }
-    let output = Command::new(std::env::current_exe().expect("test executable"))
-        .args(exact)
-        .output()
-        .expect("run isolated allocation test");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success()
-            && stdout
-                .lines()
-                .any(|line| line.starts_with("test result: ok. 1 passed;")),
-        "{}\n{}",
-        stdout,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    if std::env::args().any(|arg| arg == "--nocapture") {
-        Write::write_all(&mut std::io::stdout().lock(), &output.stdout)
-            .expect("report isolated observation");
-    }
-    false
+fn main() -> Result<()> {
+    ryo_replay::run_allocations(&[
+        suites::pattern::allocations::ALLOCATION_CASES,
+        suites::query_tokens::allocations::ALLOCATION_CASES,
+    ])
 }

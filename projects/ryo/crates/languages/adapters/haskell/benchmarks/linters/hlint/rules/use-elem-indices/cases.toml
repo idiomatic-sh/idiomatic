@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_find_indices_with_eq_section"
+files = { "M.hs" = "module M where\nimport Data.List\nf x xs = findIndices (== x) xs\n" }
+expected = [
+    { rule = "use-elem-indices", file = "M.hs", start = 41, end = 59 },
+]
+
+[[cases]]
+name = "accepts_elem_indices"
+files = { "M.hs" = "module M where\nimport Data.List\nf x xs = elemIndices x xs\n" }
+expected = []

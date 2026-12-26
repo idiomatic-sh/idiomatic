@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_example_with_both_value_and_external_value"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      responses:\n        '200':\n          description: ok\n          content:\n            application/json:\n              examples:\n                sample:\n                  value:\n                    id: 1\n                  externalValue: https://acme.org/sample.json\n" }
+expected = [
+    { rule = "oas3-example-external-check", file = "api.yaml", start = 264, end = 359 },
+]
+
+[[cases]]
+name = "accepts_example_with_only_value"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths:\n  /pets:\n    get:\n      responses:\n        '200':\n          description: ok\n          content:\n            application/json:\n              examples:\n                sample:\n                  value:\n                    id: 1\n" }
+expected = []

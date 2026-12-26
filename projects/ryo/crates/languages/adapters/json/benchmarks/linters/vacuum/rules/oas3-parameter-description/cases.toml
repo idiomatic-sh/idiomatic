@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_oas3_parameter_missing_description"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets\":{\"get\":{\"parameters\":[{\"name\":\"limit\",\"in\":\"query\",\"schema\":{\"type\":\"integer\"}}],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = [
+    { rule = "oas3-parameter-description", file = "api.json", start = 113, end = 170 },
+]
+
+[[cases]]
+name = "accepts_oas3_parameter_with_description"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/pets\":{\"get\":{\"parameters\":[{\"name\":\"limit\",\"in\":\"query\",\"description\":\"Max items\",\"schema\":{\"type\":\"integer\"}}],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = []

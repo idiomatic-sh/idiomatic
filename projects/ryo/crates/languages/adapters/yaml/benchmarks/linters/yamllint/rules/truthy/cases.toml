@@ -1,0 +1,22 @@
+[[cases]]
+name = "flags_yaml_1_1_truthy_keys_and_values_ignoring_quoted_and_tagged"
+files = { "a.yaml" = "yes: 1\na: True\nb: off\nc: true\nd: \"yes\"\ne: !!str on\n" }
+expected = [
+    { rule = "truthy", file = "a.yaml", start = 0, end = 3 },
+    { rule = "truthy", file = "a.yaml", start = 10, end = 14 },
+    { rule = "truthy", file = "a.yaml", start = 18, end = 21 },
+]
+
+[[cases]]
+name = "allows_yes_and_off_in_explicit_yaml_1_2_document"
+files = { "a.yaml" = "%YAML 1.2\n---\nyes: 1\na: True\nb: off\nc: true\n" }
+expected = [
+    { rule = "truthy", file = "a.yaml", start = 24, end = 28 },
+]
+
+[[cases]]
+name = "respects_yamllint_disable_line_directives"
+files = { "a.yaml" = "# yamllint disable-line rule:truthy\na: yes\nb: no  # yamllint disable-line rule:truthy\nc: on\n" }
+expected = [
+    { rule = "truthy", file = "a.yaml", start = 89, end = 91 },
+]

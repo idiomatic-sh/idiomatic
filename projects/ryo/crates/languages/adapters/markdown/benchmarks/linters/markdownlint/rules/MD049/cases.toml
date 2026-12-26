@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_mixed_emphasis_delimiters"
+files = { "doc.md" = "*asterisk* and _underscore_\n" }
+expected = [
+    { rule = "MD049", file = "doc.md", line = 1 },
+    { rule = "MD049", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_consistent_emphasis_and_intraword_asterisk"
+files = { "doc.md" = "_one_ and _two_ and foo*bar*baz\n" }
+expected = []

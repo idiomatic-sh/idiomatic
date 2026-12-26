@@ -1,0 +1,11 @@
+const CMP_OPS = ["==", "/=", "<", "<=", ">", ">="];
+
+match i: infix {
+    "left-operand": apply {
+        function: apply {
+            function: cmp: variable where cmp.qualified_name = "Prelude.compare"
+        }
+    },
+    "right-operand": ord: constructor where ord.static_name = "EQ"
+} where i.op in @CMP_OPS;
+emit i suppress comments("Redundant compare") from "haskell/hlint/hlint-directives";

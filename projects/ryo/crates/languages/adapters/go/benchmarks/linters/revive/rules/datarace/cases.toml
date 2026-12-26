@@ -1,0 +1,14 @@
+[[cases]]
+name = "range-val-captured-in-goroutine"
+files = { "a.go" = "package p\n\nfunc f(xs []int) {\n\tfor _, v := range xs {\n\t\tgo func() {\n\t\t\tprintln(v)\n\t\t}()\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 79, end = 80 }]
+
+[[cases]]
+name = "range-val-shadowed-ok"
+files = { "a.go" = "package p\n\nfunc f(xs []int) {\n\tfor _, v := range xs {\n\t\tv := v\n\t\tgo func() {\n\t\t\tprintln(v)\n\t\t}()\n\t}\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(xs []int) {\n\tfor _, v := range xs {\n\t\tgo func() {\n\t\t\t//revive:disable-next-line:datarace\n\t\t\tprintln(v)\n\t\t}()\n\t}\n}\n" }
+expected = []

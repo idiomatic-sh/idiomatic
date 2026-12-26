@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_blank_line_between_blockquotes"
+files = { "doc.md" = "> Quote 1\n\n> Quote 2\n" }
+expected = [
+    { rule = "MD028", file = "doc.md", line = 2 },
+]
+
+[[cases]]
+name = "accepts_blockquote_with_marker_on_blank_line"
+files = { "doc.md" = "> Quote 1\n>\n> Quote 2\n" }
+expected = []

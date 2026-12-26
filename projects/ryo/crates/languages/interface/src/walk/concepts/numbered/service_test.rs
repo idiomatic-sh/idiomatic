@@ -15,6 +15,7 @@ use crate::connection::concepts::parsed_file_visit::interface::{
 };
 use crate::connection::concepts::parsed_file_visit::types::NumberedVisitState;
 use crate::connection::concepts::parsed_file_visit::types::ParsedFile;
+use crate::connection::concepts::points::types::LanguageOutcome;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{
     ConsumeServicePort, VisitServicePort as _,
@@ -50,7 +51,7 @@ use crate::walk::concepts::walk_provider::interface::WalkServicePort;
 use crate::walk::constants::NO_CONFIGURATION;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
@@ -117,6 +118,8 @@ macro_rules! stub_walk {
             }
             fn vocabulary(&self) -> WalkVocabulary {
                 WalkVocabulary {
+                    grammar: Vec::new(),
+                    roots: Vec::new(),
                     node_kinds: 0_usize.into(),
                     kinds: WalkKinds(vec![
                         NameText::from("blank"),
@@ -238,6 +241,10 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
         visited,
         Err(WalkError::Library),
         "numbered visit propagates WalkError::Library intact instead of erasing it"
+    );
+    assert_ne!(
+        LanguageOutcome::from(WalkError::Rejected),
+        LanguageOutcome::from(WalkError::Library)
     );
     assert_eq!(
         WalkError::Library.to_string(),
@@ -378,6 +385,8 @@ impl Fillers for GatedWalk {
             "root"
         });
         WalkVocabulary {
+            grammar: Vec::new(),
+            roots: Vec::new(),
             node_kinds: 0_usize.into(),
             kinds: WalkKinds(vec![kind]),
             fields: FieldNames(vec![NameText::from("")]),

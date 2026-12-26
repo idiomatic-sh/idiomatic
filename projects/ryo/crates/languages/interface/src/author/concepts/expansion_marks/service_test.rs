@@ -1,5 +1,6 @@
 //! Restored unit tests for `ExpansionMarksService` and embedded source traversal.
 use super::interface::ExpansionMarksServicePort;
+use crate::author::concepts::element_reads::types::RegionSource;
 use crate::author::types_test::author_fixture;
 
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
@@ -242,7 +243,7 @@ pub(crate) fn write_embedded(
             elements: engine.elements,
             symbols: engine.symbols,
             source: engine.source,
-            logical_source: Some(source),
+            logical_source: RegionSource::Logical(source),
             writing: TableWriting::Discards,
         });
         write(&mut logical);
@@ -259,7 +260,7 @@ pub(crate) fn write_embedded(
             elements: engine.elements,
             symbols: engine.symbols,
             source: engine.source,
-            logical_source: Some(source),
+            logical_source: RegionSource::Logical(source),
             writing: engine.writing,
         });
         write(&mut logical);

@@ -1,0 +1,17 @@
+[[cases]]
+name = "set-just"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo l x = l .~ Just x\n" }
+expected = [{ rule = "use-set-maybe", file = "Case.hs", start = 28, end = 39 }]
+
+[[cases]]
+name = "set-maybe-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo l x = l ?~ x\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use ?~\" #-}\nmodule Case where\nfoo l x = l .~ Just x\n" }
+expected = []

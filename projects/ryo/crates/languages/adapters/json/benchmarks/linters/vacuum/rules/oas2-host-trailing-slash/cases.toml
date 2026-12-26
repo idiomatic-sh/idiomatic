@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_host_with_trailing_slash"
+files = { "swagger.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.acme.org/\",\"schemes\":[\"https\"],\"paths\":{}}" }
+expected = [
+    { rule = "oas2-host-trailing-slash", file = "swagger.json", start = 79, end = 94 },
+]
+
+[[cases]]
+name = "accepts_host_without_trailing_slash"
+files = { "swagger.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.acme.org\",\"schemes\":[\"https\"],\"paths\":{}}" }
+expected = []

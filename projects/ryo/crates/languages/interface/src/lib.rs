@@ -3,10 +3,9 @@
 
 // Provider vocabulary is limited to contracts and data. Implementation selection stays at the edge.
 pub use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName, PointName};
-pub use ryo_operators::operator_catalog::errors::{RenderContext, RenderReason};
-pub use ryo_operators::prepare::types::{ColumnSet, Demand};
-pub use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
-pub use ryo_operators::run::types::TextCarriage;
+pub use ryo_relations::rows::types::{
+    ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
+};
 pub use ryo_relations::catalog::interface::CatalogServicePort;
 pub use ryo_relations::catalog::schema::{
     AnalyzedSource, AnalyzedSourceColumn, AnalyzedSourceRow, Annotates, AnnotatesColumn,
@@ -66,7 +65,9 @@ pub use ryo_relations::catalog::types::{
 pub use ryo_relations::cells::interface::{CellsServicePort, RelationsItem};
 pub use ryo_relations::cells::types::{FileId, Flag, Integer, NodeId, Value};
 pub use ryo_relations::description::interface::DescriptionServicePort;
-pub use ryo_relations::description::types::LanguageName;
+pub use ryo_relations::description::types::{
+    GrammarClosure, LanguageName, SuppressionKind, SyntaxProperty,
+};
 pub use ryo_relations::row_writer::types::{Missing, ReportText};
 pub use ryo_relations::rows::interface::RowsServicePort;
 pub use ryo_relations::terms::interface::TermsServicePort;

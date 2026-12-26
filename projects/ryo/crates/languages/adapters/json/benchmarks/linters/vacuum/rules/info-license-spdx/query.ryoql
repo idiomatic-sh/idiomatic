@@ -1,0 +1,9 @@
+match m: member {
+    name: k: string,
+    value: object {
+        has u: member { value: us: string where us.string_decoded != "" } where u.static_name = "url",
+        has i: member { value: is: string where is.string_decoded != "" } where i.static_name = "identifier"
+    }
+} where m.static_name = "license"
+  and m.qualified_name matches "^/info/license$";
+emit k;

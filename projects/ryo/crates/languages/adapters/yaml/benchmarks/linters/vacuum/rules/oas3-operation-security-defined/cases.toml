@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_undefined_oas3_operation_security"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\ncomponents:\n  securitySchemes:\n    ApiKey:\n      type: apiKey\n      in: header\n      name: X-Key\npaths:\n  /pets:\n    get:\n      security:\n        - MissingAuth: []\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = [
+    { rule = "oas3-operation-security-defined", file = "api.yaml", start = 197, end = 208 },
+]
+
+[[cases]]
+name = "flags_undefined_oas3_root_security"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\nsecurity:\n  - MissingRoot: []\npaths: {}\n" }
+expected = [
+    { rule = "oas3-operation-security-defined", file = "api.yaml", start = 63, end = 74 },
+]
+
+[[cases]]
+name = "accepts_defined_oas3_security"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\ncomponents:\n  securitySchemes:\n    ApiKey:\n      type: apiKey\n      in: header\n      name: X-Key\npaths:\n  /pets:\n    get:\n      security:\n        - ApiKey: []\n      responses:\n        \"200\":\n          description: ok\n" }
+expected = []

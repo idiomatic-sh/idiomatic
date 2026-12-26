@@ -1,0 +1,12 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match dp: @pair {
+    value: v: "flow-node" | "block-node",
+    ancestor root_map: @mapping {
+        has oa: @pair where oa.static_name in ["openapi", "swagger"]
+    } where root_map.qualified_name = ""
+} where dp.static_name in ["description", "summary"]
+  and v.string_decoded != ""
+  and prior_count_in_file(v.string_decoded) > 0;
+emit v;

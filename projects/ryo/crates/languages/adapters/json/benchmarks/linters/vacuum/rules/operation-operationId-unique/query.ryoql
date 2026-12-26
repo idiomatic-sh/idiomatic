@@ -1,0 +1,10 @@
+match op: member {
+    value: v: string,
+    ancestor root_obj: object {
+        has oa: member where oa.static_name in ["openapi", "swagger"]
+    } where root_obj.qualified_name = ""
+} where op.static_name = "operationId"
+  and op.qualified_name matches "^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/operationId$"
+  and v.string_decoded != ""
+  and prior_count_in_file(v.string_decoded) > 0;
+emit v;

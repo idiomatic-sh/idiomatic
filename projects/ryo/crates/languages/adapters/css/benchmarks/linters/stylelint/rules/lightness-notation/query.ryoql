@@ -1,0 +1,36 @@
+match n: token "number-token" {
+    parent f: "function" {
+        ancestor "declaration"
+    },
+    prior token "function-token"
+} where f.static_name matches "(?i)^(?:lab|lch|oklab|oklch)$";
+emit n suppress comments("lightness-notation") from "css/stylelint/stylelint-directives";
+
+match n: token "number-token" {
+    parent f: "function" {
+        ancestor "declaration"
+    },
+    prior token "ident-token" | "hash-token" {
+        prior kw: token "ident-token" {
+            prior token "function-token"
+        }
+    }
+} where f.static_name matches "(?i)^(?:lab|lch|oklab|oklch)$"
+    and kw.static_name matches "(?i)^from$";
+emit n suppress comments("lightness-notation") from "css/stylelint/stylelint-directives";
+
+match n: token "number-token" {
+    parent f: "function" {
+        ancestor "declaration",
+        has kw: token "ident-token" {
+            prior token "function-token"
+        },
+        has colorfn: "function" {
+            prior kw2: token "ident-token"
+        }
+    },
+    prior "function"
+} where f.static_name matches "(?i)^(?:lab|lch|oklab|oklch)$"
+    and kw.static_name matches "(?i)^from$"
+    and kw2.static_name matches "(?i)^from$";
+emit n suppress comments("lightness-notation") from "css/stylelint/stylelint-directives";

@@ -1,0 +1,23 @@
+[[cases]]
+name = "pure-ap"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = pure f <*> x\n" }
+expected = [{ rule = "use-fmap-op-applicative", file = "Case.hs", start = 26, end = 38 }]
+
+[[cases]]
+name = "return-ap"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = return f <*> x\n" }
+expected = [{ rule = "use-fmap-op-applicative", file = "Case.hs", start = 26, end = 40 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = f <*> x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use <$>\" #-}\nmodule Case where\nh f x = pure f <*> x\n" }
+expected = []

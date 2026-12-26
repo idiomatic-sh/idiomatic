@@ -1,0 +1,17 @@
+[[cases]]
+name = "flags_spaced_em_and_en_dashes"
+files = { "doc.md" = "Use dashes — like this – carefully.\n" }
+expected = [
+    { rule = "Google.EmDash", file = "doc.md", line = 1 },
+    { rule = "Google.EmDash", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_unspaced_em_dash"
+files = { "doc.md" = "Use dashes—like this—carefully.\n" }
+expected = []
+
+[[cases]]
+name = "skips_code_blocks"
+files = { "doc.md" = "Code `a — b` and:\n\n```\na – b\n```\n" }
+expected = []

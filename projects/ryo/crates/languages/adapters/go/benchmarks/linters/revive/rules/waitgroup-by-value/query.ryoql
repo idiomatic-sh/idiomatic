@@ -1,0 +1,7 @@
+match p: "parameter-declaration" {
+    type: qt: "qualified-type",
+    parent "parameter-list" {
+        parent "function-declaration" | "method-declaration" | "func-literal"
+    }
+} where qt.qualified_name = "sync.WaitGroup";
+emit p suppress comments("waitgroup-by-value") from "go/revive/revive-directives";

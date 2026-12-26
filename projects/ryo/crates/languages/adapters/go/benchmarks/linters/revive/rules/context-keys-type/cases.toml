@@ -1,0 +1,24 @@
+[[cases]]
+name = "string-literal-key"
+files = { "a.go" = "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) {\n\t_ = context.WithValue(ctx, \"k\", 1)\n}\n" }
+expected = [{ file = "a.go", start = 64, end = 94 }]
+
+[[cases]]
+name = "int-literal-key"
+files = { "a.go" = "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) {\n\t_ = context.WithValue(ctx, 42, 1)\n}\n" }
+expected = [{ file = "a.go", start = 64, end = 93 }]
+
+[[cases]]
+name = "local-basic-var-key"
+files = { "a.go" = "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) {\n\tk := \"key\"\n\t_ = context.WithValue(ctx, k, 1)\n}\n" }
+expected = [{ file = "a.go", start = 76, end = 104 }]
+
+[[cases]]
+name = "custom-type-key-ok"
+files = { "a.go" = "package p\n\nimport \"context\"\n\ntype ctxKey string\n\nfunc f(ctx context.Context) {\n\t_ = context.WithValue(ctx, ctxKey(\"k\"), 1)\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) {\n\t//revive:disable-next-line:context-keys-type\n\t_ = context.WithValue(ctx, \"k\", 1)\n}\n" }
+expected = []

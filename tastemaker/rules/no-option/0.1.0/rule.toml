@@ -1,0 +1,74 @@
+description = "Production declarations cannot use Option"
+why = "An Option leaves callers guessing which domain states are valid."
+
+# Check the local trait declaration itself. Only methods inside impl Trait for Type
+# inherit fixed signatures, including Iterator::next and PartialEq::eq.
+query = '''
+let signatures = select id from "syntax-tree" where glob_any(kind, "{record-field,tuple-field,param-list,ret-type,type-alias}");
+let traits = select id from "syntax-tree" where kind = "trait";
+let bodies = select r.child as id from traits as l join "syntax-child" as r on l.id = r.parent;
+let members = select r.child as id from bodies as l join "syntax-child" as r on l.id = r.parent;
+let constants = select l.id as id from members as l join "syntax-tree" as r on l.id = r.id where r.kind = "const";
+let parts = union(left=signatures,right=constants);
+let direct = select id, file, span from "syntax-tree" where text = "Option" and kind = "ident";
+let imports = select file,binding from "static-import" where ends_with(target,"::Option");
+let renamed = select l.id as id, l.file as file, l.span as span from "syntax-tree" as l join imports as r on l.file = r.file and l.text = r.binding where l.kind = "ident";
+let uses = union(left=direct,right=renamed);
+let names = select id from uses;
+let contained = axis(from=names, relation="syntax-child", direction=nearest-ancestor, domain=parts);
+let owners = select id from "syntax-tree" where glob_any(kind, "{fn,closure-expr,impl,trait,struct,enum}");
+let parents = axis(from=parts, relation="syntax-child", direction=nearest-ancestor, domain=owners);
+let impls = select l.parent as id from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "for-kw";
+let lists = select r.child as id from impls as l join "syntax-child" as r on l.id = r.parent;
+let methods = select r.child as id from lists as l join "syntax-child" as r on l.id = r.parent;
+let fixed = select l.id as id from parents as l join methods as r on l.related = r.id;
+let checked = antijoin(left=contained, right=fixed, left-on=["related"], right-on=["id"]);
+let found = select r.file as file, r.span as span from checked as l join uses as r on l.id = r.id;
+emit found subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Production declarations cannot use Option"
+help = "Require the value or name each state in a closed domain enum. Trait implementations follow their contract."
+
+[given]
+include = ["src/**"]
+
+[[scenarios]]
+id = "reject-local-trait-and-owned-declarations"
+scenario = "An Option leaves callers guessing which domain states are valid."
+given.files."src/service.rs" = '''
+struct State { value: Option<u32> }
+enum Value { Choice(Vec<Option<u32>>) }
+fn decide(x: Option<u32>) {}
+trait Read { fn read(&self) -> Option<u32>; }
+impl State { fn get(&self) -> Option<u32> { loop {} } }
+type Hidden = Option<u32>;
+trait DefaultValue { const DEFAULT: Option<u32>; }
+'''
+then.findings = [
+  { path = "src/service.rs", line = 1 },
+  { path = "src/service.rs", line = 2 },
+  { path = "src/service.rs", line = 3 },
+  { path = "src/service.rs", line = 4 },
+  { path = "src/service.rs", line = 5 },
+  { path = "src/service.rs", line = 6 },
+  { path = "src/service.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "reject-import-alias"
+scenario = "Renaming a standard type does not turn it into a domain state."
+given.files."src/service.rs" = "use core::option::Option as Maybe; struct State(Maybe<u8>);"
+then.findings = [{ path = "src/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "accept"
+scenario = "Foreign Iterator and PartialEq implementations keep their fixed signatures."
+given.files."src/service.rs" = '''
+enum Demand { Skip, Read }
+impl Iterator for Items { type Item = u32; fn next(&mut self) -> Option<u32> { None } }
+impl PartialEq for Items { fn eq(&self, other: &Self) -> bool { true } }
+fn local() { let value: Option<u32>; }
+'''

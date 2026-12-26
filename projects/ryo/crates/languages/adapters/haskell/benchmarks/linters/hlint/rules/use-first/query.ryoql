@@ -1,0 +1,12 @@
+match i: infix {
+    "right-operand": r: variable where r.qualified_name = "Prelude.id"
+} where i.op = "***";
+emit i suppress comments("Use first") from "haskell/hlint/hlint-directives";
+
+match a: apply {
+    function: apply {
+        function: f: variable where f.static_name = "bimap"
+    },
+    argument: r: variable where r.qualified_name = "Prelude.id"
+};
+emit a suppress comments("Use first") from "haskell/hlint/hlint-directives";

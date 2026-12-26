@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_global_tag_missing_description"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\ntags:\n  - name: pets\npaths: {}\n" }
+expected = [
+    { rule = "tag-description", file = "api.yaml", start = 59, end = 69 },
+]
+
+[[cases]]
+name = "flags_global_tag_empty_description"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\ntags:\n  - name: pets\n    description: \"\"\npaths: {}\n" }
+expected = [
+    { rule = "tag-description", file = "api.yaml", start = 59, end = 89 },
+]
+
+[[cases]]
+name = "accepts_global_tag_with_description"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: \"1.0\"\ntags:\n  - name: pets\n    description: Pet operations\npaths: {}\n" }
+expected = []

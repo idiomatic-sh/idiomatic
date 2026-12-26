@@ -142,4 +142,6 @@ pub(crate) enum LanguageOutcome {
     WorkerMismatch,
     /// File walk returned `WalkError::Library`.
     Library,
+    /// File walk rejected malformed source.
+    Rejected,
 }

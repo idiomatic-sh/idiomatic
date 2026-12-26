@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_component_schema_missing_type"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Empty:\n      description: No type here\n" }
+expected = [
+    { rule = "oas-missing-type", file = "api.yaml", start = 116, end = 142 },
+]
+
+[[cases]]
+name = "accepts_component_schema_with_type"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Named:\n      type: string\n      description: Has type\n" }
+expected = []

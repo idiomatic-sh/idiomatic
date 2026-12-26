@@ -1,0 +1,19 @@
+match r: "at-rule" {
+    after _
+} where r.static_name matches "(?i)^charset$";
+emit r suppress comments("at-charset-rule-no-invalid") from "css/stylelint/stylelint-directives";
+
+match r: "at-rule" {
+    prelude: "prelude" {
+        has s: token "string-token"
+    }
+} where r.static_name matches "(?i)^charset$"
+    and s.text starts_with "'";
+emit r suppress comments("at-charset-rule-no-invalid") from "css/stylelint/stylelint-directives";
+
+match s: token "string-token" {
+    prior kw: token "at-keyword-token",
+    parent "stylesheet"
+} where kw.static_name matches "(?i)^charset$"
+    and s.text starts_with "'";
+emit kw suppress comments("at-charset-rule-no-invalid") from "css/stylelint/stylelint-directives";

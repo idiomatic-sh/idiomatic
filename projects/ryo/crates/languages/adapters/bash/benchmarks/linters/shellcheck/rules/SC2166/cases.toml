@@ -1,0 +1,23 @@
+[[cases]]
+name = "bracket-dash-a"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\na=\"$1\"; b=\"$2\"\nif [ \"$a\" = 1 -a \"$b\" = 2 ]; then echo ok; fi\n" }
+expected = [{ rule = "SC2166", file = "case.sh", start = 30, end = 54 }]
+
+[[cases]]
+name = "bracket-dash-o"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\na=\"$1\"; b=\"$2\"\nif [ \"$a\" = 1 -o \"$b\" = 2 ]; then echo ok; fi\n" }
+expected = [{ rule = "SC2166", file = "case.sh", start = 30, end = 54 }]
+
+[[cases]]
+name = "separate-brackets-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\na=\"$1\"; b=\"$2\"\nif [ \"$a\" = 1 ] && [ \"$b\" = 2 ]; then echo ok; fi\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\na=\"$1\"; b=\"$2\"\n# shellcheck disable=SC2166\nif [ \"$a\" = 1 -a \"$b\" = 2 ]; then echo ok; fi\n" }
+expected = []

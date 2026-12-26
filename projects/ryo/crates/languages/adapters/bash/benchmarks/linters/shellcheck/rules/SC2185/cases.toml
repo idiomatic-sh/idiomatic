@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_find_without_explicit_path"
+files = { "a.sh" = "#!/bin/bash\nfind -name \"*.txt\"\n" }
+expected = [
+    { rule = "SC2185", file = "a.sh", start = 12, end = 30 },
+]
+
+[[cases]]
+name = "accepts_find_with_explicit_dot_path"
+files = { "a.sh" = "#!/bin/bash\nfind . -name \"*.txt\"\n" }
+expected = []
+
+[[cases]]
+name = "accepts_find_with_symlink_flag_and_path"
+files = { "a.sh" = "#!/bin/bash\nfind -L /tmp -name \"*.txt\"\n" }
+expected = []

@@ -1,0 +1,17 @@
+[[cases]]
+name = "lefts-comprehension"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo xs = [x | Left x <- xs]\n" }
+expected = [{ rule = "use-lefts", file = "Case.hs", start = 27, end = 45 }]
+
+[[cases]]
+name = "lefts-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Data.Either (lefts)\nfoo xs = lefts xs\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use lefts\" #-}\nmodule Case where\nfoo xs = [x | Left x <- xs]\n" }
+expected = []

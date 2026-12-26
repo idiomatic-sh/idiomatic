@@ -1,0 +1,48 @@
+[[cases]]
+name = "multiple-spaces-between-tokens"
+files = { "a.sql" = "SELECT  a  FROM t;\n" }
+expected = [
+    { file = "a.sql", start = 8, end = 9 },
+    { file = "a.sql", start = 11, end = 15 },
+]
+
+[[cases]]
+name = "comma-and-semicolon-spacing"
+files = { "a.sql" = "SELECT a , b,c FROM t ;\n" }
+expected = [
+    { file = "a.sql", start = 9, end = 10 },
+    { file = "a.sql", start = 12, end = 13 },
+    { file = "a.sql", start = 22, end = 23 },
+]
+
+[[cases]]
+name = "parenthesis-inner-spacing"
+files = { "a.sql" = "SELECT ( a ) FROM t;\n" }
+expected = [
+    { file = "a.sql", start = 7, end = 8 },
+    { file = "a.sql", start = 11, end = 12 },
+]
+
+[[cases]]
+name = "binary-operator-missing-and-extra-space"
+files = { "a.sql" = "SELECT a+b, c  +  d FROM t;\n" }
+expected = [
+    { file = "a.sql", start = 8, end = 9 },
+    { file = "a.sql", start = 15, end = 16 },
+    { file = "a.sql", start = 18, end = 19 },
+]
+
+[[cases]]
+name = "trailing-whitespace"
+files = { "a.sql" = "SELECT a FROM t;  \n" }
+expected = [{ file = "a.sql", start = 16, end = 18 }]
+
+[[cases]]
+name = "clean-formatted-sql-ok"
+files = { "a.sql" = "SELECT\n    a,\n    b + c,\n    (1 + 2),\n    -1,\n    COUNT(*),\n    'a  b'\nFROM t  -- comment\nWHERE a = 1;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT  a FROM t; -- noqa: LT01\n" }
+expected = []

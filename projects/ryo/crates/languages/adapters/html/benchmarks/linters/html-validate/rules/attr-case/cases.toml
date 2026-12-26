@@ -1,0 +1,26 @@
+[[cases]]
+name = "uppercase_attr_name_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><a id=\"nav\" HREF=\"/x\">Go</a></body></html>"
+
+[[cases.expected]]
+rule = "attr-case"
+file = "index.html"
+start = 66
+end = 88
+
+[[cases]]
+name = "lowercase_attrs_with_uppercase_values_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><a id=\"nav\" href=\"/Home\" title=\"My Page\">Go</a></body></html>"
+
+[[cases]]
+name = "svg_camel_case_attr_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><svg viewBox=\"0 0 10 10\"></svg></body></html>"
+

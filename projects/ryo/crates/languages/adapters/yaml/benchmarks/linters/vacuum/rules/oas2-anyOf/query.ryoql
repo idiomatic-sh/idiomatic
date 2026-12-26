@@ -1,0 +1,7 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    ancestor root_map: "block-mapping" | "flow-mapping" {
+        has sw: "block-mapping-pair" | "flow-pair" where sw.static_name = "swagger"
+    } where root_map.qualified_name = ""
+} where pair.static_name = "anyOf";
+emit k;

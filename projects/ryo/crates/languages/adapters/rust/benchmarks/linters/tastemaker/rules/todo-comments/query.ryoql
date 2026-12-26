@@ -1,0 +1,3 @@
+match c: token comment
+where c.matches = "(?:TODO|FIXME|XXX)";
+emit c;

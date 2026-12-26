@@ -1,0 +1,7 @@
+match m: "block-mapping" | "flow-mapping" {
+    not exists has p: "block-mapping-pair" | "flow-pair" where p.static_name in [
+        "type", "$ref", "enum", "const", "allOf", "anyOf", "oneOf",
+        "properties", "items", "additionalProperties", "patternProperties"
+    ]
+} where m.qualified_name matches "^/components/schemas/[^/]+$|^/.*/properties/[^/]+$";
+emit m;

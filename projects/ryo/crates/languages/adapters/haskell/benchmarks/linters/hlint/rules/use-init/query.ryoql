@@ -1,0 +1,14 @@
+match a: apply {
+    function: r1: variable where r1.qualified_name = "Prelude.reverse",
+    argument: parens {
+        expression: apply {
+            function: tl: variable where tl.qualified_name = "Prelude.tail",
+            argument: parens {
+                expression: apply {
+                    function: r2: variable where r2.qualified_name = "Prelude.reverse"
+                }
+            }
+        }
+    }
+};
+emit a suppress comments("Use init") from "haskell/hlint/hlint-directives";

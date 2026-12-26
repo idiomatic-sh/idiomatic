@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_fence_without_surrounding_blank_lines"
+files = { "doc.md" = "Some text\n```text\ncode\n```\nMore text\n" }
+expected = [
+    { rule = "MD031", file = "doc.md", line = 2 },
+    { rule = "MD031", file = "doc.md", line = 4 },
+]
+
+[[cases]]
+name = "accepts_fence_with_blank_lines"
+files = { "doc.md" = "Some text\n\n```text\ncode\n```\n\nMore text\n" }
+expected = []

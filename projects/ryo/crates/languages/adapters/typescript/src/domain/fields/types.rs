@@ -3,10 +3,7 @@
 //! (`@typescript-eslint/visitor-keys`), in kebab case. One closed list, each name once, `None` first: the number `0` is the role of an
 //! edge that has none.
 
-use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::Kind;
-use ryo_language::NameText;
-use ryo_language::Offset;
+use ryo_language::FieldCode;
 
 /// The role of an element under its parent.
 #[derive(
@@ -192,103 +189,100 @@ pub(crate) enum Field {
     Value,
 }
 
-/// The spelling of a token that marks where a property of its parent begins: the `(` before the parameters of a function.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct Marker(pub &'static str);
-
-/// Where a node stands among the nodes its parent holds by their place, from zero.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Ordinal(pub usize);
-
-/// Whether a node is the last its parent holds by its place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Lastness {
-    /// No node comes after it.
-    Last,
-    /// A node comes after it.
-    NotLast,
+/// Generates an exhaustive `Field -> FieldCode` mapping using typed `u16` literals.
+macro_rules! field_codes {
+    ($value:expr; $($variant:ident => $code:expr,)*) => {
+        match $value {
+            $(Field::$variant => FieldCode($code),)*
+        }
+    };
 }
 
-/// Where a node stands among the nodes its parent holds by their place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Standing {
-    /// Its place, from zero.
-    pub ordinal: Ordinal,
-    /// Whether it is the last.
-    pub lastness: Lastness,
-}
-
-/// A kind of node and the role a child of that kind plays.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct KindRole {
-    /// The kind of the child.
-    pub node: Node,
-    /// The role it plays.
-    pub field: Field,
-}
-
-/// First source position of a grammar clause selected by the parser.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FieldStart {
-    /// First byte of the clause.
-    pub start: Offset,
-    /// Role of children in the clause.
-    pub field: Field,
-}
-
-/// How many operands an expression with an operator has, which says where its operator stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Operands {
-    /// Two: the operator follows the left one.
-    Binary,
-    /// One: the operator is its only token besides parentheses.
-    Unary,
-}
-
-/// Whether a child is held in a property of its own whatever its place, or by its place among its siblings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Setting {
-    /// A decorator, an annotation, a type parameter list or a type argument list.
-    Aside,
-    /// Any other node.
-    Placed,
-}
-
-/// Whether a type annotation under a node says what the node returns, or is the type of what it holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Returning {
-    /// The node is a function or a signature.
-    Returns,
-    /// Any other node.
-    Holds,
-}
-
-/// Whether the nodes under a parent all start together, one name held in two properties.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Sharing {
-    /// They do: `export { a }`.
-    Shared,
-    /// They do not.
-    Apart,
-}
-
-/// Zero-based index of a child within its parent's sibling slice.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct ChildIndex(pub usize);
-
-/// The children of one parent, in source order: what the rules read to give each its role.
-#[derive(Debug)]
-pub(crate) struct ChildFamily<'a> {
-    /// The kind of the parent.
-    pub holder: Node,
-    /// Ordered changes of role, including optional clauses of loops and mapped types.
-    pub clauses: [Option<FieldStart>; 3],
-    /// The kinds of its children.
-    pub kinds: &'a [Kind],
-    /// Where each child starts.
-    pub starts: &'a [Offset],
-    /// Where each child ends.
-    pub ends: &'a [Offset],
-    /// The file's text, which the spellings of tokens are cut from.
-    pub source: NameText<'a>,
+impl From<Field> for FieldCode {
+    fn from(field: Field) -> Self {
+        field_codes!(field;
+            None => 0_u16,
+            Alternate => 1_u16,
+            Argument => 2_u16,
+            Arguments => 3_u16,
+            Attributes => 4_u16,
+            Block => 5_u16,
+            Body => 6_u16,
+            Callee => 7_u16,
+            Cases => 8_u16,
+            CheckType => 9_u16,
+            Children => 10_u16,
+            ClosingElement => 11_u16,
+            ClosingFragment => 12_u16,
+            Consequent => 13_u16,
+            Constraint => 14_u16,
+            Declaration => 15_u16,
+            Declarations => 16_u16,
+            Decorators => 17_u16,
+            Default => 18_u16,
+            Discriminant => 19_u16,
+            ElementType => 20_u16,
+            ElementTypes => 21_u16,
+            Elements => 22_u16,
+            Exported => 23_u16,
+            ExprName => 24_u16,
+            Expression => 25_u16,
+            Expressions => 26_u16,
+            Extends => 27_u16,
+            ExtendsType => 28_u16,
+            FalseType => 29_u16,
+            Finalizer => 30_u16,
+            Handler => 31_u16,
+            Id => 32_u16,
+            Implements => 33_u16,
+            Imported => 34_u16,
+            IndexType => 35_u16,
+            Init => 36_u16,
+            Initializer => 37_u16,
+            Key => 38_u16,
+            Label => 39_u16,
+            Left => 40_u16,
+            Literal => 41_u16,
+            Local => 42_u16,
+            Members => 43_u16,
+            Meta => 44_u16,
+            ModuleReference => 45_u16,
+            Name => 46_u16,
+            NameType => 47_u16,
+            Namespace => 48_u16,
+            Object => 49_u16,
+            ObjectType => 50_u16,
+            OpeningElement => 51_u16,
+            OpeningFragment => 52_u16,
+            Operator => 53_u16,
+            Options => 54_u16,
+            Param => 55_u16,
+            Parameter => 56_u16,
+            ParameterName => 57_u16,
+            Parameters => 58_u16,
+            Params => 59_u16,
+            Properties => 60_u16,
+            Property => 61_u16,
+            Qualifier => 62_u16,
+            Quasi => 63_u16,
+            Quasis => 64_u16,
+            ReturnType => 65_u16,
+            Right => 66_u16,
+            Source => 67_u16,
+            Specifiers => 68_u16,
+            SuperClass => 69_u16,
+            SuperTypeArguments => 70_u16,
+            Tag => 71_u16,
+            Test => 72_u16,
+            TrueType => 73_u16,
+            TypeAnnotation => 74_u16,
+            TypeArguments => 75_u16,
+            TypeName => 76_u16,
+            TypeParameter => 77_u16,
+            TypeParameters => 78_u16,
+            Types => 79_u16,
+            Update => 80_u16,
+            Value => 81_u16,
+        )
+    }
 }

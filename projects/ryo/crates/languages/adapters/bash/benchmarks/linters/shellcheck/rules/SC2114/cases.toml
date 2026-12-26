@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_rm_rf_system_directory"
+files = { "a.sh" = "#!/bin/bash\nrm -rf /usr\n" }
+expected = [
+    { rule = "SC2114", file = "a.sh", start = 19, end = 23 },
+]
+
+[[cases]]
+name = "accepts_rm_rf_subdir"
+files = { "a.sh" = "#!/bin/bash\nrm -rf /tmp/build\n" }
+expected = []

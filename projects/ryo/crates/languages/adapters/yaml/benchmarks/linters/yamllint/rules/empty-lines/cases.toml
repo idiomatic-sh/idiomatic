@@ -1,0 +1,25 @@
+[[cases]]
+name = "flags_leading_blank_lines"
+files = { "a.yaml" = "\n\na: 1\n" }
+expected = [
+    { rule = "empty-lines", file = "a.yaml", start = 1, end = 2 },
+]
+
+[[cases]]
+name = "flags_excess_interior_blank_lines"
+files = { "a.yaml" = "a: 1\n\n\n\nb: 2\n\n\nc: 3\n" }
+expected = [
+    { rule = "empty-lines", file = "a.yaml", start = 7, end = 8 },
+]
+
+[[cases]]
+name = "flags_trailing_blank_line"
+files = { "a.yaml" = "a: 1\n\n" }
+expected = [
+    { rule = "empty-lines", file = "a.yaml", start = 5, end = 6 },
+]
+
+[[cases]]
+name = "accepts_single_newline_file_and_two_interior_blank_lines"
+files = { "nl.yaml" = "\n", "ok.yaml" = "a: 1\n\n\nb: 2\n" }
+expected = []

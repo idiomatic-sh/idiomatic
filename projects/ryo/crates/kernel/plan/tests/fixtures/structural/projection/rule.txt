@@ -1,0 +1,1 @@
+match x: root where x.source = abc; emit x suppress attributes(whole);

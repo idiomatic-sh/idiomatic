@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_ref_sibling_in_oas30"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"A\":{\"type\":\"string\",\"description\":\"A\"},\"B\":{\"$ref\":\"#/components/schemas/A\",\"description\":\"extra\"}}}}" }
+expected = [
+    { rule = "no-$ref-siblings", file = "api.json", start = 155, end = 161 },
+]
+
+[[cases]]
+name = "allows_ref_sibling_in_oas31"
+files = { "api.json" = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"A\":{\"type\":\"string\",\"description\":\"A\"},\"B\":{\"$ref\":\"#/components/schemas/A\",\"description\":\"extra\"}}}}" }
+expected = []
+
+[[cases]]
+name = "accepts_clean_ref_in_oas30"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"A\":{\"type\":\"string\",\"description\":\"A\"},\"B\":{\"$ref\":\"#/components/schemas/A\"}}}}" }
+expected = []

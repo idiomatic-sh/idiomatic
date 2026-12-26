@@ -1,0 +1,11 @@
+match call: "call-expression" {
+    function: outer: "selector-expression",
+    arguments: "argument-list" {
+        count(has _) = 1,
+        has "call-expression" {
+            function: inner: "selector-expression"
+        }
+    }
+} where outer.qualified_name in ["errors.New", "github.com/pkg/errors.New"]
+  and inner.qualified_name = "fmt.Sprintf";
+emit call suppress comments("errorf") from "go/revive/revive-directives";

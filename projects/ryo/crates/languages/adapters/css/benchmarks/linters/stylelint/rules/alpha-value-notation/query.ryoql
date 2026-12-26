@@ -1,0 +1,27 @@
+match p: token "percentage-token" {
+    ancestor d: "declaration"
+} where d.static_name matches "(?i)^(?:opacity|fill-opacity|flood-opacity|stop-opacity|stroke-opacity)$";
+emit p suppress comments("alpha-value-notation") from "css/stylelint/stylelint-directives";
+
+match n: token "number-token" {
+    ancestor d: "declaration"
+} where d.static_name matches "(?i)^shape-image-threshold$";
+emit n suppress comments("alpha-value-notation") from "css/stylelint/stylelint-directives";
+
+match n: token "number-token" {
+    parent f: "function" {
+        ancestor "declaration"
+    },
+    prior sl: token "delim-token" where sl.text = "/"
+} where f.static_name matches "(?i)^(?:color|hsl|hsla|rgb|rgba|hwb|lab|lch|oklab|oklch)$";
+emit n suppress comments("alpha-value-notation") from "css/stylelint/stylelint-directives";
+
+match n: token "number-token" {
+    parent f: "function" {
+        ancestor "declaration",
+        count(has token "comma-token") = 3
+    },
+    prior token "comma-token",
+    not exists before token "comma-token"
+} where f.static_name matches "(?i)^(?:rgb|rgba|hsl|hsla)$";
+emit n suppress comments("alpha-value-notation") from "css/stylelint/stylelint-directives";

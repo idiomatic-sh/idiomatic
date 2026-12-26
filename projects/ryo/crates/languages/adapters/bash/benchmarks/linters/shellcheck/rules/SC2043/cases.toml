@@ -1,0 +1,23 @@
+[[cases]]
+name = "for-single-literal-word"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor x in foo; do echo \"$x\"; done\n" }
+expected = [{ rule = "SC2043", file = "case.sh", start = 21, end = 24 }]
+
+[[cases]]
+name = "for-glob-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor x in *.sh; do echo \"$x\"; done\n" }
+expected = []
+
+[[cases]]
+name = "for-multiple-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor x in foo bar; do echo \"$x\"; done\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2043\nfor x in foo; do echo \"$x\"; done\n" }
+expected = []

@@ -1,0 +1,24 @@
+match stmt: "assignment-statement" {
+    left: "expression-list" {
+        count(has _) = 1,
+        has lhs: _
+    },
+    right: "expression-list" {
+        count(has _) = 1,
+        has "call-expression" {
+            function: fn: "selector-expression",
+            arguments: "argument-list" {
+                first has u: "unary-expression" {
+                    operand: arg: _
+                } where u.op = "and"
+            }
+        }
+    }
+} where stmt.op = "assign"
+  and fn.qualified_name in [
+      "sync/atomic.AddInt32", "sync/atomic.AddInt64",
+      "sync/atomic.AddUint32", "sync/atomic.AddUint64",
+      "sync/atomic.AddUintptr"
+  ]
+  and lhs.expression_key = arg.expression_key;
+emit stmt suppress comments("atomic") from "go/revive/revive-directives";

@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_example_com_host"
+files = { "swagger.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.example.com\",\"schemes\":[\"https\"],\"paths\":{}}" }
+expected = [
+    { rule = "oas2-host-not-example", file = "swagger.json", start = 79, end = 96 },
+]
+
+[[cases]]
+name = "accepts_real_host"
+files = { "swagger.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.acme.org\",\"schemes\":[\"https\"],\"paths\":{}}" }
+expected = []

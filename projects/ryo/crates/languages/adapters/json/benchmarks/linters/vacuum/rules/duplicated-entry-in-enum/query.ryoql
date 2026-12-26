@@ -1,0 +1,7 @@
+match e: string | number | boolean | null | array | object {
+    parent arr: array {
+        parent m: member where m.static_name = "enum"
+    },
+    after _ by expression_key
+};
+emit e;

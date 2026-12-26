@@ -1,0 +1,14 @@
+[[cases]]
+name = "camel-case-keyframes-name"
+files = { "a.css" = "@keyframes fadeIn { from { opacity: 0; } }\n" }
+expected = [{ file = "a.css", start = 11, end = 17 }]
+
+[[cases]]
+name = "kebab-case-keyframes-name-ok"
+files = { "a.css" = "@keyframes fade-in { from { opacity: 0; } }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line keyframes-name-pattern */\n@keyframes fadeIn { from { opacity: 0; } }\n" }
+expected = []

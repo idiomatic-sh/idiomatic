@@ -1,0 +1,24 @@
+[[cases]]
+name = "instrumented-service-passes"
+files = { "src/walk/service.rs" = "pub struct WalkService<I> { instruments: I }\nimpl<I: Instruments> WalkServicePort for WalkService<I> {\n    fn walk(&mut self) {\n        self.instruments.measure(\"walk\".into(), || {});\n    }\n}\n" }
+expected = []
+
+[[cases]]
+name = "uninstrumented-service-rejected"
+files = { "src/walk/service.rs" = "pub struct WalkService;\nimpl WalkServicePort for WalkService {\n    fn walk(&mut self) {}\n}\n" }
+expected = [{ file = "src/walk/service.rs", start = 0, end = 91 }]
+
+[[cases]]
+name = "unused-instruments-rejected"
+files = { "src/walk/service.rs" = "pub struct WalkService<I> { _instruments: I }\nimpl<I> WalkServicePort for WalkService<I> {\n    fn walk(&mut self) {\n        self.instruments.measure(\"walk\".into(), || {});\n    }\n}\n" }
+expected = [{ file = "src/walk/service.rs", start = 28, end = 40 }]
+
+[[cases]]
+name = "raw-instant-import-rejected"
+files = { "crates/engine/src/clock.rs" = "use std::time::Instant;\npub fn now() -> Instant { Instant::now() }\n" }
+expected = [{ file = "crates/engine/src/clock.rs", start = 4, end = 22 }, { file = "crates/engine/src/clock.rs", start = 40, end = 47 }, { file = "crates/engine/src/clock.rs", start = 50, end = 62 }]
+
+[[cases]]
+name = "raw-system-time-rejected"
+files = { "crates/engine/src/clock.rs" = "pub fn wall() -> std::time::SystemTime { std::time::SystemTime::now() }\n" }
+expected = [{ file = "crates/engine/src/clock.rs", start = 17, end = 38 }, { file = "crates/engine/src/clock.rs", start = 41, end = 67 }]

@@ -1,0 +1,24 @@
+[[cases]]
+name = "flags_repeated_duplicate_keys"
+files = { "a.json" = "{\"a\": 1, \"b\": 2, \"a\": 3, \"a\": 4}" }
+expected = [
+    { rule = "no-duplicate-keys", file = "a.json", start = 17, end = 20 },
+    { rule = "no-duplicate-keys", file = "a.json", start = 25, end = 28 },
+]
+
+[[cases]]
+name = "flags_unicode_escaped_duplicate_key"
+files = { "a.json" = "{\"a\": 1, \"\\u0061\": 2}" }
+expected = [
+    { rule = "no-duplicate-keys", file = "a.json", start = 9, end = 17 },
+]
+
+[[cases]]
+name = "accepts_nested_same_key_in_distinct_objects"
+files = { "a.json" = "{\"a\": {\"a\": 1}, \"b\": {\"a\": 2}}" }
+expected = []
+
+[[cases]]
+name = "respects_eslint_disable_next_line_in_jsonc"
+files = { "a.jsonc" = "{\n  \"a\": 1,\n  // eslint-disable-next-line json/no-duplicate-keys\n  \"a\": 2\n}" }
+expected = []

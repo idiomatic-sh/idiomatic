@@ -1,0 +1,4 @@
+comments(
+    "^\s*(?:(?P<same>stylelint-disable-line)|(?P<next>stylelint-disable-next-line)|(?P<disable>stylelint-disable)|(?P<enable>stylelint-enable))(?:\s+(?P<list>[a-zA-Z0-9_/-]+(?:\s*,\s*[a-zA-Z0-9_/-]+)*))?(?:\s+--.*)?\s*$",
+    "(?:^|,)\s*(?P<name>[a-zA-Z0-9_/-]+)\s*"
+);

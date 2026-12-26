@@ -1,0 +1,21 @@
+match p: "binary-operator" {
+    left: c1: call where c1.static_name = "map" and c1.qualified_name = "Enum.map",
+    right: c2: call where c2.static_name = "map" and c2.qualified_name = "Enum.map"
+} where p.op = "|>";
+emit p suppress comments("Credo.Check.Refactor.MapMap") from "elixir/credo/credo-directives";
+
+match p: "binary-operator" {
+    left: inner: "binary-operator" {
+        right: c1: call where c1.static_name = "map" and c1.qualified_name = "Enum.map"
+    } where inner.op = "|>",
+    right: c2: call where c2.static_name = "map" and c2.qualified_name = "Enum.map"
+} where p.op = "|>";
+emit p suppress comments("Credo.Check.Refactor.MapMap") from "elixir/credo/credo-directives";
+
+match c2: call {
+    has arguments {
+        
+        has c1: call { not exists prior _ } where c1.static_name = "map" and c1.qualified_name = "Enum.map"
+    }
+} where c2.static_name = "map" and c2.qualified_name = "Enum.map";
+emit c2 suppress comments("Credo.Check.Refactor.MapMap") from "elixir/credo/credo-directives";

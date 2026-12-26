@@ -1,0 +1,235 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Cargo Manifest Schema",
+  "type": "object",
+  "properties": {
+    "package": {
+      "type": "object",
+      "required": ["name", "version"],
+      "not": {
+        "required": ["license", "license-file"]
+      },
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+        },
+        "version": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+            },
+            {
+              "type": "object",
+              "required": ["workspace"],
+              "properties": { "workspace": { "const": true } }
+            }
+          ]
+        },
+        "edition": {
+          "oneOf": [
+            { "type": "string", "enum": ["2015", "2018", "2021", "2024"] },
+            {
+              "type": "object",
+              "required": ["workspace"],
+              "properties": { "workspace": { "const": true } }
+            }
+          ]
+        },
+        "rust-version": {
+          "oneOf": [
+            { "type": "string", "pattern": "^[0-9]+\\.[0-9]+(?:\\.[0-9]+)?$" },
+            {
+              "type": "object",
+              "required": ["workspace"],
+              "properties": { "workspace": { "const": true } }
+            }
+          ]
+        },
+        "description": {
+          "oneOf": [
+            { "type": "string" },
+            {
+              "type": "object",
+              "required": ["workspace"],
+              "properties": { "workspace": { "const": true } }
+            }
+          ]
+        },
+        "homepage": {
+          "oneOf": [
+            { "type": "string", "pattern": "^https?://" },
+            {
+              "type": "object",
+              "required": ["workspace"],
+              "properties": { "workspace": { "const": true } }
+            }
+          ]
+        },
+        "repository": {
+          "oneOf": [
+            { "type": "string", "pattern": "^(?:https?|ssh|git)://" },
+            {
+              "type": "object",
+              "required": ["workspace"],
+              "properties": { "workspace": { "const": true } }
+            }
+          ]
+        },
+        "publish": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            {
+              "type": "object",
+              "required": ["workspace"],
+              "properties": { "workspace": { "const": true } }
+            }
+          ]
+        },
+        "keywords": {
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 5,
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1 }
+            },
+            {
+              "type": "object",
+              "required": ["workspace"],
+              "properties": { "workspace": { "const": true } }
+            }
+          ]
+        },
+        "categories": {
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 5,
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1 }
+            },
+            {
+              "type": "object",
+              "required": ["workspace"],
+              "properties": { "workspace": { "const": true } }
+            }
+          ]
+        }
+      }
+    },
+    "workspace": {
+      "type": "object",
+      "properties": {
+        "resolver": { "type": "string", "enum": ["1", "2", "3"] },
+        "members": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "exclude": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "opt-level": {
+            "oneOf": [
+              { "type": "integer", "enum": [0, 1, 2, 3] },
+              { "type": "string", "enum": ["0", "1", "2", "3", "s", "z"] }
+            ]
+          },
+          "lto": {
+            "oneOf": [
+              { "type": "boolean" },
+              { "type": "string", "enum": ["off", "thin", "fat"] }
+            ]
+          },
+          "panic": { "type": "string", "enum": ["unwind", "abort"] }
+        }
+      }
+    },
+    "bin": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": { "name": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "example": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": { "name": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "test": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": { "name": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "bench": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": { "name": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string", "minLength": 1, "not": { "const": "*" } },
+          {
+            "type": "object",
+            "properties": {
+              "version": { "type": "string", "minLength": 1, "not": { "const": "*" } }
+            }
+          }
+        ]
+      }
+    },
+    "dev-dependencies": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string", "minLength": 1, "not": { "const": "*" } },
+          {
+            "type": "object",
+            "properties": {
+              "version": { "type": "string", "minLength": 1, "not": { "const": "*" } }
+            }
+          }
+        ]
+      }
+    },
+    "build-dependencies": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string", "minLength": 1, "not": { "const": "*" } },
+          {
+            "type": "object",
+            "properties": {
+              "version": { "type": "string", "minLength": 1, "not": { "const": "*" } }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

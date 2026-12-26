@@ -1,0 +1,6 @@
+match i: infix {
+    "left-operand": apply {
+        function: f: variable where f.qualified_name in ["Prelude.pure", "Prelude.return"]
+    }
+} where i.op = "<*";
+emit i suppress comments("Use <$") from "haskell/hlint/hlint-directives";

@@ -1,6 +1,97 @@
-import constant_comparisons from "rust/clippy/constant-comparisons";
-import lint_attributes from "rust/clippy/lint-attributes";
-let found = constant_comparisons();
-let candidates = select id, file, span from found where finding = "impossible";
-let violations = lint_attributes(candidates=candidates, names="(?:^|,)\s*(?:clippy::(?:impossible_comparisons|correctness|all))\s*(?:,|$)");
-emit violations subject file key(id);
+import step peel from "rust/clippy/peel";
+import pattern leftLow from "rust/clippy/leftLow";
+import pattern leftHigh from "rust/clippy/leftHigh";
+import pattern leftLowReverse from "rust/clippy/leftLowReverse";
+import pattern leftHighReverse from "rust/clippy/leftHighReverse";
+import pattern rightLow from "rust/clippy/rightLow";
+import pattern rightHigh from "rust/clippy/rightHigh";
+import pattern rightLowReverse from "rust/clippy/rightLowReverse";
+import pattern rightHighReverse from "rust/clippy/rightHighReverse";
+pattern LowAndHigh = conjunction: "bin-expr" { lhs: through(peel)* @leftLow, rhs: through(peel)* @rightHigh } where conjunction.op = amp2;
+pattern LowAndHighReverse = conjunction: "bin-expr" { lhs: through(peel)* @leftLow, rhs: through(peel)* @rightHighReverse } where conjunction.op = amp2;
+pattern LowReverseAndHigh = conjunction: "bin-expr" { lhs: through(peel)* @leftLowReverse, rhs: through(peel)* @rightHigh } where conjunction.op = amp2;
+pattern LowReverseAndHighReverse = conjunction: "bin-expr" { lhs: through(peel)* @leftLowReverse, rhs: through(peel)* @rightHighReverse } where conjunction.op = amp2;
+pattern HighAndLow = conjunction: "bin-expr" { lhs: through(peel)* @leftHigh, rhs: through(peel)* @rightLow } where conjunction.op = amp2;
+pattern HighAndLowReverse = conjunction: "bin-expr" { lhs: through(peel)* @leftHigh, rhs: through(peel)* @rightLowReverse } where conjunction.op = amp2;
+pattern HighReverseAndLow = conjunction: "bin-expr" { lhs: through(peel)* @leftHighReverse, rhs: through(peel)* @rightLow } where conjunction.op = amp2;
+pattern HighReverseAndLowReverse = conjunction: "bin-expr" { lhs: through(peel)* @leftHighReverse, rhs: through(peel)* @rightLowReverse } where conjunction.op = amp2;
+
+match n: @LowAndHigh { not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order < y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: "paren-expr" { expr: through(peel)* @LowAndHigh, not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order < y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: @LowAndHighReverse { not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order < y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: "paren-expr" { expr: through(peel)* @LowAndHighReverse, not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order < y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: @LowReverseAndHigh { not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order < y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: "paren-expr" { expr: through(peel)* @LowReverseAndHigh, not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order < y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: @LowReverseAndHighReverse { not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order < y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: "paren-expr" { expr: through(peel)* @LowReverseAndHighReverse, not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order < y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: @HighAndLow { not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order > y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: "paren-expr" { expr: through(peel)* @HighAndLow, not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order > y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: @HighAndLowReverse { not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order > y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: "paren-expr" { expr: through(peel)* @HighAndLowReverse, not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order > y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: @HighReverseAndLow { not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order > y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: "paren-expr" { expr: through(peel)* @HighReverseAndLow, not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order > y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: @HighReverseAndLowReverse { not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order > y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");
+
+match n: "paren-expr" { expr: through(peel)* @HighReverseAndLowReverse, not exists parent "paren-expr" }
+where a.expression_key = x.expression_key and a.expression_pure = 1
+    and (b.numeric_order > y.numeric_order or (b.numeric_order = y.numeric_order and l.end - l.start + r.end - r.start < 4));
+emit n suppress attributes("clippy::impossible_comparisons,clippy::correctness,clippy::all");

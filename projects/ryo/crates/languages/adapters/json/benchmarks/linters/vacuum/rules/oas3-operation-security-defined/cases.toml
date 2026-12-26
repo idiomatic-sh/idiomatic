@@ -1,0 +1,23 @@
+[[cases]]
+name = "flags_undefined_operation_security_scheme"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/items\":{\"get\":{\"operationId\":\"list\",\"security\":[{\"Missing\":[]}],\"responses\":{\"200\":{\"description\":\"ok\"}}}}},\"components\":{\"securitySchemes\":{\"ApiKey\":{\"type\":\"apiKey\",\"name\":\"X-Key\",\"in\":\"header\"}}}}" }
+expected = [
+    { rule = "oas3-operation-security-defined", file = "api.json", start = 134, end = 143 },
+]
+
+[[cases]]
+name = "flags_undefined_root_security_scheme"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"security\":[{\"Ghost\":[]}],\"paths\":{},\"components\":{\"securitySchemes\":{\"ApiKey\":{\"type\":\"apiKey\",\"name\":\"X-Key\",\"in\":\"header\"}}}}" }
+expected = [
+    { rule = "oas3-operation-security-defined", file = "api.json", start = 87, end = 94 },
+]
+
+[[cases]]
+name = "accepts_defined_security_scheme"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"security\":[{\"ApiKey\":[]}],\"paths\":{\"/items\":{\"get\":{\"operationId\":\"list\",\"security\":[{\"ApiKey\":[]}],\"responses\":{\"200\":{\"description\":\"ok\"}}}}},\"components\":{\"securitySchemes\":{\"ApiKey\":{\"type\":\"apiKey\",\"name\":\"X-Key\",\"in\":\"header\"}}}}" }
+expected = []
+
+[[cases]]
+name = "accepts_empty_security_object"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{\"/items\":{\"get\":{\"operationId\":\"list\",\"security\":[{}],\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}" }
+expected = []

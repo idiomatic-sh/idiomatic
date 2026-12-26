@@ -1,0 +1,16 @@
+[[cases]]
+name = "flags_conflicting_property_types_in_allof"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\ncomponents:\n  schemas:\n    Bad:\n      allOf:\n        - type: object\n          properties:\n            id:\n              type: string\n        - type: object\n          properties:\n            id:\n              type: integer\npaths: {}\n" }
+expected = [
+    { rule = "allof-conflicts", file = "api.yaml", start = 239, end = 270 },
+]
+
+[[cases]]
+name = "accepts_compatible_integer_and_number_in_allof"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\ncomponents:\n  schemas:\n    Ok:\n      allOf:\n        - type: object\n          properties:\n            n:\n              type: number\n        - type: object\n          properties:\n            n:\n              type: integer\npaths: {}\n" }
+expected = []
+
+[[cases]]
+name = "accepts_distinct_properties_in_allof"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: 1.0.0\ncomponents:\n  schemas:\n    Ok:\n      allOf:\n        - type: object\n          properties:\n            a:\n              type: string\n        - type: object\n          properties:\n            b:\n              type: integer\npaths: {}\n" }
+expected = []

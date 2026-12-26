@@ -1,0 +1,17 @@
+[[cases]]
+name = "check-dollar-question"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ntrue\nif [ $? -eq 0 ]; then echo ok; fi\n" }
+expected = [{ rule = "SC2181", file = "case.sh", start = 20, end = 32 }]
+
+[[cases]]
+name = "direct-if-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nif true; then echo ok; fi\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ntrue\n# shellcheck disable=SC2181\nif [ $? -eq 0 ]; then echo ok; fi\n" }
+expected = []

@@ -1,0 +1,13 @@
+[[cases]]
+name = "flags_title_case_headings"
+files = { "doc.md" = "# Title Case Heading\n\n## Configure the Server\n\n## Use Linux Server\n" }
+expected = [
+    { rule = "Google.Headings", file = "doc.md", line = 1 },
+    { rule = "Google.Headings", file = "doc.md", line = 3 },
+    { rule = "Google.Headings", file = "doc.md", line = 5 },
+]
+
+[[cases]]
+name = "accepts_sentence_case_and_exceptions"
+files = { "doc.md" = "# Sentence case heading\n\n## Configure the Linux server\n\n## Configure the HTTP API\n" }
+expected = []

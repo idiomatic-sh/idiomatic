@@ -1,0 +1,50 @@
+import const PHRASING_CONTENT_PARENTS from "html/html-validate/phrasing-content-parents";
+import const PHRASING_HTML_ELEMENTS from "html/html-validate/phrasing-html-elements";
+import const PHRASING_EXTRA_CHILDREN from "html/html-validate/phrasing-extra-children";
+import const FLOW_CONTENT_PARENTS from "html/html-validate/flow-content-parents";
+import const FLOW_HTML_ELEMENTS from "html/html-validate/flow-html-elements";
+import const FLOW_EXTRA_CHILDREN from "html/html-validate/flow-extra-children";
+import const STRICT_CONTENT_PARENTS from "html/html-validate/strict-content-parents";
+import const STRICT_PERMITTED_CHILDREN from "html/html-validate/strict-permitted-children";
+import const EMPTY_CONTENT_PARENTS from "html/html-validate/empty-content-parents";
+import const DISALLOWED_HTML_DESCENDANTS from "html/html-validate/disallowed-html-descendants";
+
+match e: "element" {
+    parent p: "element"
+} where e.qualified_name starts_with "html:"
+    and p.qualified_name starts_with "html:"
+    and p.static_name in @PHRASING_CONTENT_PARENTS
+    and e.static_name not in @PHRASING_HTML_ELEMENTS
+    and (p.static_name, e.static_name) not in @PHRASING_EXTRA_CHILDREN;
+emit e suppress comments("element-permitted-content") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element"
+} where e.qualified_name starts_with "html:"
+    and p.qualified_name starts_with "html:"
+    and p.static_name in @FLOW_CONTENT_PARENTS
+    and e.static_name not in @FLOW_HTML_ELEMENTS
+    and (p.static_name, e.static_name) not in @FLOW_EXTRA_CHILDREN;
+emit e suppress comments("element-permitted-content") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element"
+} where e.qualified_name starts_with "html:"
+    and p.qualified_name starts_with "html:"
+    and p.static_name in @STRICT_CONTENT_PARENTS
+    and (p.static_name, e.static_name) not in @STRICT_PERMITTED_CHILDREN;
+emit e suppress comments("element-permitted-content") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    parent p: "element"
+} where e.qualified_name starts_with "html:"
+    and p.qualified_name starts_with "html:"
+    and p.static_name in @EMPTY_CONTENT_PARENTS;
+emit e suppress comments("element-permitted-content") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    ancestor anc: "element"
+} where e.qualified_name starts_with "html:"
+    and anc.qualified_name starts_with "html:"
+    and (anc.static_name, e.static_name) in @DISALLOWED_HTML_DESCENDANTS;
+emit e suppress comments("element-permitted-content") from "html/html-validate/html-validate-directives";

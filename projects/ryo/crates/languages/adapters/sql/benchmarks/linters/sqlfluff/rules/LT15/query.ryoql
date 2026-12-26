@@ -1,0 +1,13 @@
+match l: line outside("string-lit") {
+    prev p: line {
+        prev pp: line where pp.text = ""
+    } where p.text = ""
+} where l.text = "";
+emit l suppress comments("LT15") from "sql/sqlfluff/sqlfluff-directives";
+
+match l: line outside("string-lit") {
+    prev p: line {
+        prev pp: line where pp.text != "" and pp.text excludes ";[ \t]*(?:--.*)?$"
+    } where p.text = ""
+} where l.text = "";
+emit l suppress comments("LT15") from "sql/sqlfluff/sqlfluff-directives";

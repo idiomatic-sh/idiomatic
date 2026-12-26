@@ -1,0 +1,54 @@
+match m: "method-call-expr" {
+    "name-ref": nr: "name-ref" where nr.text = "leave",
+    "arg-list": "arg-list" {
+        has "ref-expr" {
+            has "array-expr" { not exists has _ }
+        }
+    }
+} where m.file glob ["src/**", "**/src/**"];
+emit m;
+
+match m: "method-call-expr" {
+    "name-ref": nr: "name-ref" where nr.text in ["span", "enter", "enter_pull", "measure", "measure_with_counts", "measure_result", "measure_component", "measure_pulls"],
+    "arg-list": "arg-list" { args: _ },
+    nearest "for-expr" | "loop-expr" | "while-expr"
+} where m.file glob ["src/**", "**/src/**"];
+emit m;
+
+match m: "method-call-expr" {
+    "name-ref": nr: "name-ref" where nr.text in ["span", "measure", "measure_with_counts", "measure_result", "measure_component", "measure_pulls"],
+    "arg-list": "arg-list" { args: _ },
+    nearest "fn" {
+        name: name {
+            has fn_id: token ident where fn_id.matches = "^(?:enter_node|leave_node|enter|leave|begin_node|open|close|accept|settle|begin|cover|check_route|paths|visit_.*|deliver_.*|leaf_.*|match_.*)$"
+        }
+    }
+} where m.file glob ["src/**", "**/src/**"];
+emit m;
+
+match m: "method-call-expr" {
+    "name-ref": nr: "name-ref" where nr.text in ["span", "enter", "enter_pull", "measure", "measure_with_counts", "measure_result", "measure_component", "measure_pulls"],
+    "arg-list": "arg-list" { args: _ },
+    nearest "fn" {
+        name: fn_name: name where fn_name.text not in ["prepare", "apply"]
+    }
+} where m.file glob ["**/concepts/**/service.rs", "src/concepts/**/service.rs"];
+emit m;
+
+match f: "source-file" {
+    not exists contains "fn" {
+        name: name {
+            has op: token ident where op.matches = "^(?:drop|run|run_file|execute|visit|stream|finish|match_.*|stream_.*)$"
+        },
+        contains "method-call-expr" {
+            "name-ref": nr: "name-ref" where nr.text = "leave",
+            "arg-list": "arg-list" {
+                has "ref-expr" {
+                    has "array-expr" { has _ }
+                }
+            }
+        }
+    }
+} where f.file glob ["src/**", "**/src/**"]
+    and f.file not glob ["**/concepts/**/service.rs", "src/concepts/**/service.rs"];
+emit f;

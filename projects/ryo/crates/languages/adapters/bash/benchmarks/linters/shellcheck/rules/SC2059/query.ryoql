@@ -1,0 +1,6 @@
+match s: string {
+    parent c: command where c.static_name = "printf",
+    not exists after word | string | "raw-string" | "simple-expansion" | expansion | concatenation,
+    has "simple-expansion" | expansion | "command-substitution"
+};
+emit s suppress comments("SC2059") from "bash/shellcheck/shellcheck-directives";

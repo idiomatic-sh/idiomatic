@@ -1,2 +1,0 @@
-[File("pkg/__init__.py"), Name("pkg.__init__"), Name("__init__"), Name("pkg"), Name("pkg")]
-partials []

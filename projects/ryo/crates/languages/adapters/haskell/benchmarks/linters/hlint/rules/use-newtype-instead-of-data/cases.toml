@@ -1,0 +1,41 @@
+[[cases]]
+name = "positional"
+comparison = "full"
+files = { "Case.hs" = "module Case where\ndata Single a = Single a\n" }
+expected = [{ rule = "use-newtype-instead-of-data", file = "Case.hs", start = 18, end = 42 }]
+
+[[cases]]
+name = "strict-positional"
+comparison = "full"
+files = { "Case.hs" = "module Case where\ndata Strict a = Strict !a\n" }
+expected = [{ rule = "use-newtype-instead-of-data", file = "Case.hs", start = 18, end = 43 }]
+
+[[cases]]
+name = "record"
+comparison = "full"
+files = { "Case.hs" = "module Case where\ndata Wrap a = Wrap { unWrap :: a }\n" }
+expected = [{ rule = "use-newtype-instead-of-data", file = "Case.hs", start = 18, end = 52 }]
+
+[[cases]]
+name = "two-fields-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\ndata Pair a b = Pair a b\n" }
+expected = []
+
+[[cases]]
+name = "zero-fields-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\ndata Empty = Empty\n" }
+expected = []
+
+[[cases]]
+name = "two-ctors-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\ndata Choice a = A a | B a\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use newtype instead of data\" #-}\nmodule Case where\ndata Single a = Single a\n" }
+expected = []

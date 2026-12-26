@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_mixed_strong_delimiters"
+files = { "doc.md" = "**asterisk** and __underscore__\n" }
+expected = [
+    { rule = "MD050", file = "doc.md", line = 1 },
+    { rule = "MD050", file = "doc.md", line = 1 },
+]
+
+[[cases]]
+name = "accepts_consistent_strong_and_intraword_asterisk"
+files = { "doc.md" = "__one__ and __two__ and foo**bar**baz\n" }
+expected = []

@@ -24,8 +24,8 @@ use ryo_language::{
     SyntaxAcceptance, TreeImpact,
 };
 use ryo_language::{FieldCode, FileColumns, FileSummary};
-use ryo_operators::prepare::types::Demand;
-use ryo_operators::run::types::TextCarriage;
+use ryo_language::Demand;
+use ryo_language::TextCarriage;
 use ryo_relations::catalog::schema::{Function, FunctionRow};
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::interface::CellsServicePort as _;
@@ -141,6 +141,8 @@ impl Fillers for AllocatingLanguage {
         }
         fn vocabulary(&self) -> WalkVocabulary {
             WalkVocabulary {
+                grammar: Vec::new(),
+                roots: Vec::new(),
                 node_kinds: 0_usize.into(),
                 kinds: WalkKinds(vec![
                     NameText::from("blank"), NameText::from("root"), NameText::from("implied"),

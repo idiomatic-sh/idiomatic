@@ -1,22 +1,24 @@
 # idiomatic-sh-ryo-typescript
 
-Ryo’s TypeScript provider reads `.ts`, `.mts`, `.cts` and `.tsx` files so queries can trace declarations and imports. It recognizes JSX in `.tsx` files. This workspace example uses the private development dependency `ryo_provider_fixtures`. Applications select the services at registration.
+Ryo’s TypeScript provider exposes a zero-copy syntax tree for TypeScript and JavaScript files, including JSX and TSX, backed by `oxc_parser`, `oxc_semantic`, `oxc_cfg`, and `oxc_regular_expression`. Semantic, control-flow, and regular-expression facts are resolved lazily on demand for surviving matches.
 
 ## Usage example
 
 ```rust
-use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName, TreesServicePort};
-use ryo_language::author::concepts::{
-    builders, decoded, flow, keys, diagnostics, element_reads, files, project_context, source_trees, symbol_table, token_words,
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
-use ryo_language::author::errors::FixedNamesError;
-use ryo_language::author::types::{ProjectDependencies, SourcePath};
-use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
-use ryo_language::connection::types::{FillDemand, Recognition};
-use ryo_language::Relation;
-use ryo_language::project::types::{FlowRoles, TextRoles};
-use ryo_language::walk::concepts::registrar;
-use ryo_provider_fixtures as provider;
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort,
+};
+use ryo_language::{
+    ByteSpan, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
+    TokenDemand,
+};
 
 #[derive(Clone, Copy)]
 struct Quiet;
@@ -28,53 +30,54 @@ impl Instruments for Quiet {
     fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
 
-fn main() -> Result<(), FixedNamesError> {
-    let kit = Quiet;
-    let project = || ProjectDependencies {
-        files: files::factory::new(kit),
-        context: project_context::factory::new(kit),
-    };
-    let dictionaries = provider::dictionaries(kit);
-    let trees = provider::trees(kit);
-    let words = dictionaries.clone();
-    let lookup = trees.lookup().clone();
-    let table = |kit| symbol_table::factory::new(provider::terms(kit), kit);
-    let selected = ryo_language::factory::new(kit, project, move |observer: Quiet| {
-        let build = || builders::factory::new(
-            observer, element_reads::factory::new(observer), table(observer),
-        );
-        TextRoles {
-            dictionaries: words.clone(),
-            lookup: lookup.clone(),
-            cells: provider::cells(observer),
-            source: source_trees::factory::new(observer, build(), |_, _, _| {}),
-            diagnostics: diagnostics::factory::new(observer, words.clone(), provider::cells(observer)),
-            relations: FlowRoles {
-                keys: keys::factory::new(observer),
-                flow_source: source_trees::factory::new(observer, build(), |_, _, _| {}),
-                decoded: decoded::factory::new(observer),
-                flow_words: flow::factory::new(observer),
-                terms: provider::terms(observer),
-            },
-        }
-    });
-    let registrar = registrar::factory::new(token_words::factory::new(table(kit), kit), trees, kit);
-    let typescript = ryo_typescript::factory::new(
-        selected,
-        dictionaries,
-        provider::cells(kit),
-        provider::catalog(kit),
-        provider::description(kit),
-        &registrar,
-    )?;
-    // Project inputs are borrowed only until registration finishes.
-    fn owns_inputs<T: 'static>(_: &T) {}
-    owns_inputs(&typescript);
-    let path = SourcePath::from("src/App.tsx");
-    assert_eq!(typescript.as_ref().walk.recognizes(path), Recognition::Reads);
-    let walk = typescript.as_ref().walk.as_ref();
-    assert_eq!(walk.fill_demand(Relation::Function), FillDemand::Unwanted);
-    assert_eq!(walk.fill_demand(Relation::FlowEdge), FillDemand::Wanted);
+struct CountingConsumer {
+    root_kind: u16,
+}
+
+struct CountingWalk<'a, T>(&'a mut CountingConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut CountingConsumer, &'a T)> for CountingWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut CountingConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for CountingConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = CountingWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CountingWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        self.0.root_kind = self.1.node(self.1.root()).kind.0;
+        Ok(())
+    }
+}
+
+fn open_sample<P: SyntaxTreeProviderServicePort>(
+    provider: &P,
+    consumer: &mut CountingConsumer,
+) -> Result<SyntaxAcceptance, WalkError> {
+    let mut storage = provider.storage();
+    let mut session = P::Session::from((provider, consumer, &mut storage));
+    session.open_tree(
+        NameText::from("src/App.tsx"),
+        ByteSlice::from(b"export const x: number = 1;\n".as_slice()),
+        TokenDemand::NodesOnly,
+        FlowDemand::Dormant,
+    )
+}
+
+fn main() -> Result<(), WalkError> {
+    let typescript = ryo_typescript::factory::new(Quiet);
+    let mut consumer = CountingConsumer { root_kind: u16::MAX };
+    let accepted = open_sample(&typescript, &mut consumer)?;
+    assert_eq!(accepted, SyntaxAcceptance::Accepted);
+    assert_ne!(consumer.root_kind, u16::MAX);
     Ok(())
 }
 ```

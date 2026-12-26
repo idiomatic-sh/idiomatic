@@ -1,0 +1,17 @@
+match c: conditional {
+    then: apply {
+        function: f: variable where f.qualified_name in ["Prelude.pure", "Prelude.return"],
+        argument: unit
+    }
+};
+emit c suppress comments("Use unless") from "haskell/hlint/hlint-directives";
+
+match a: apply {
+    function: f: variable where f.static_name = "when",
+    argument: parens {
+        expression: apply {
+            function: n: variable where n.qualified_name = "Prelude.not"
+        }
+    }
+};
+emit a suppress comments("Use unless") from "haskell/hlint/hlint-directives";

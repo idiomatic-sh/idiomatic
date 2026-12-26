@@ -1,0 +1,17 @@
+[[cases]]
+name = "quoted-regex-rhs"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\nif [[ \"$x\" =~ \"^[0-9]+$\" ]]; then echo ok; fi\n" }
+expected = [{ rule = "SC2076", file = "case.sh", start = 33, end = 43 }]
+
+[[cases]]
+name = "unquoted-regex-rhs-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\nif [[ \"$x\" =~ ^[0-9]+$ ]]; then echo ok; fi\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\n# shellcheck disable=SC2076\nif [[ \"$x\" =~ \"^[0-9]+$\" ]]; then echo ok; fi\n" }
+expected = []

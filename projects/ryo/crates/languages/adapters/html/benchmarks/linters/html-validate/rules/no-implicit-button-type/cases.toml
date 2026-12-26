@@ -1,0 +1,19 @@
+[[cases]]
+name = "button_without_type_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><button>Click</button></body></html>"
+
+[[cases.expected]]
+rule = "no-implicit-button-type"
+file = "index.html"
+start = 66
+end = 88
+
+[[cases]]
+name = "button_with_type_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><button type=\"button\">Click</button></body></html>"
+

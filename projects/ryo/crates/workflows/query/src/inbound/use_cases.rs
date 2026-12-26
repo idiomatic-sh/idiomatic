@@ -1,3 +1,3 @@
-//! Use cases offered by the `query` workflow crate.
+//! Inbound use cases exposed by `ryo_query`.
 
 pub mod query;

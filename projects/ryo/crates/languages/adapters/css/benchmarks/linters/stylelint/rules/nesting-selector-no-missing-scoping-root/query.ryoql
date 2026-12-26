@@ -1,0 +1,20 @@
+match amp: token "delim-token" {
+    ancestor "prelude" {
+        parent "qualified-rule" {
+            not exists ancestor "qualified-rule",
+            not exists ancestor s: "at-rule" where s.static_name in ["scope", "SCOPE", "Scope"]
+        }
+    }
+} where amp.text = "&";
+emit amp suppress comments("nesting-selector-no-missing-scoping-root") from "css/stylelint/stylelint-directives";
+
+match amp: token "delim-token" {
+    ancestor "prelude" {
+        parent a: "at-rule" {
+            not exists ancestor "qualified-rule",
+            not exists ancestor s: "at-rule" where s.static_name in ["scope", "SCOPE", "Scope"]
+        }
+    }
+} where amp.text = "&"
+    and a.static_name matches "(?i)^scope$";
+emit amp suppress comments("nesting-selector-no-missing-scoping-root") from "css/stylelint/stylelint-directives";

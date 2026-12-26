@@ -1,0 +1,18 @@
+[[cases]]
+name = "flags_compare_eq_eq"
+files = { "M.hs" = "module M where\nf x y = compare x y == EQ\n" }
+expected = [
+    { rule = "redundant-compare", file = "M.hs", start = 23, end = 40 },
+]
+
+[[cases]]
+name = "flags_compare_ne_eq"
+files = { "M.hs" = "module M where\nf x y = compare x y /= EQ\n" }
+expected = [
+    { rule = "redundant-compare", file = "M.hs", start = 23, end = 40 },
+]
+
+[[cases]]
+name = "accepts_direct_equality"
+files = { "M.hs" = "module M where\nf x y = x == y\n" }
+expected = []

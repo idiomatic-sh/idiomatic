@@ -1,0 +1,10 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            has rb: "block-mapping-pair" | "flow-pair" where rb.static_name = "requestBody"
+        }
+    }
+} where pair.static_name in ["get", "delete"]
+  and pair.qualified_name matches "^/paths/[^/]+/(get|delete)$";
+emit k;

@@ -1,0 +1,11 @@
+match cs: "command-substitution" {
+    first has c: command {
+        first argument: s: string {
+            first has "simple-expansion",
+            last has "simple-expansion"
+        },
+        last argument: string
+    } where c.static_name = "echo",
+    last has command
+};
+emit c suppress comments("SC2116") from "bash/shellcheck/shellcheck-directives";

@@ -1,39 +1,33 @@
-//! Dispatch checked SDK run requests to the selected query workflow.
+//! `query run` SDK entry delegating to an injected `QueryUseCase`.
 
 use super::errors::RunError;
 use super::interface::RunEntryServicePort;
 use super::schemas;
-use super::types::{RunPoint, RunReport, RunRequest};
-use instrumentation::Instruments;
+use super::types::{RunReport, RunRequest};
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::query::types::RunRequest as CoreRunRequest;
 
-/// Validates the SDK wire request before contacting the supplied query workflow.
-pub(super) struct RunEntryService<W, I> {
-    /// The operation selected at construction.
-    workflow: W,
-    /// Recorder supplied by the same registration as the workflow.
-    instruments: I,
+/// SDK boundary adapter validating wire inputs before calling `QueryUseCase`.
+#[derive(Debug)]
+pub(super) struct RunEntryService<U> {
+    /// Injected batch query workflow.
+    operation: U,
 }
 
-impl<W: QueryUseCase, I: Instruments> RunEntryService<W, I> {
-    /// Retain the same workflow across all calls.
-    pub(super) const fn new(workflow: W, instruments: I) -> Self {
-        Self {
-            workflow,
-            instruments,
-        }
+impl<U: QueryUseCase> RunEntryService<U> {
+    /// Bind the caller-selected query workflow.
+    pub(super) const fn new(operation: U) -> Self {
+        Self { operation }
     }
 }
 
-impl<W: QueryUseCase, I: Instruments> RunEntryServicePort for RunEntryService<W, I> {
-    fn run(&self, request: RunRequest) -> Result<RunReport, RunError> {
-        let checked = schemas::read(request)?;
-        self.instruments.measure(RunPoint::Dispatch.into(), || {
-            self.workflow
-                .rows(CoreRunRequest::from(checked))
-                .map(RunReport::from)
-                .map_err(RunError::from)
+impl<U: QueryUseCase> RunEntryServicePort for RunEntryService<U> {
+    fn run(&mut self, request: RunRequest) -> Result<RunReport, RunError> {
+        let core_request = schemas::read(request)?;
+        let report = self.operation.query(core_request)?;
+        tracing::debug!(files = report.files.len());
+        Ok(RunReport {
+            files: report.files,
+            profile: report.profile,
         })
     }
 }

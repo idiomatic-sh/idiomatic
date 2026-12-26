@@ -1,0 +1,12 @@
+match p: paragraph {
+    not exists ancestor blockquote,
+    not exists ancestor list-item,
+    count(has _) = 1,
+    has e: emphasis | strong {
+        has text {
+            has t: token "text-span"
+        }
+    }
+} where p.line = p.end_line
+    and t.text excludes "[.,;:!?。，；：！？]\s*$";
+emit p suppress comments("MD036", "no-emphasis-as-heading") from "markdown/markdownlint/directives";

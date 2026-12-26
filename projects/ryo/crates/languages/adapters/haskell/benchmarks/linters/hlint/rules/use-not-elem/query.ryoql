@@ -1,0 +1,23 @@
+match a: apply {
+    function: f: variable where f.qualified_name = "Prelude.not",
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: g: variable where g.qualified_name = "Prelude.elem"
+            }
+        }
+    }
+};
+emit a suppress comments("Use notElem") from "haskell/hlint/hlint-directives";
+
+match a: apply {
+    function: f: variable where f.qualified_name = "Prelude.not",
+    argument: parens {
+        expression: infix {
+            operator: "infix-id" {
+                has g: variable where g.qualified_name = "Prelude.elem"
+            }
+        }
+    }
+};
+emit a suppress comments("Use notElem") from "haskell/hlint/hlint-directives";

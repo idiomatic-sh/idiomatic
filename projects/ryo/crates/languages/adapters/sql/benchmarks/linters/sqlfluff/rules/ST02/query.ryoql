@@ -1,0 +1,6 @@
+match c: "case-expr" {
+    count(has "when-branch") = 1,
+    has "when-branch" { result: "boolean-lit" },
+    has "else-branch" { result: "boolean-lit" }
+};
+emit c suppress comments("ST02") from "sql/sqlfluff/sqlfluff-directives";

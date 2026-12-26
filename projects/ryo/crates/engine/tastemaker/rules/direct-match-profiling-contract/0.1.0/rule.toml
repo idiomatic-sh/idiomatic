@@ -1,0 +1,110 @@
+description = "The direct_match contract must expose `ProgramProfile`, `ExecutionProfile`, `WalkBreakdown`, `MatcherBreakdown`, and `execute_profiled(ExecutionProfile)` on `DirectMatchServicePort`, actively populate granular timings via `instruments`, and forbid dynamic dispatch (`dyn`) inside `direct_match`."
+why = "Both high-level (`ProgramProfile`/`ExecutionProfile`) and granular (`WalkBreakdown`/`MatcherBreakdown`) profiling are mandatory at the walk-operator boundary, and keeping `direct_match` 100% static-dispatch (zero `dyn`) guarantees tiny single-concept modules inline completely under LTO."
+
+query = '''
+let files = select path as file from "filesystem.file";
+let iface = select file from files where glob_any(file, "**/direct_match/interface.rs");
+let profile_schema = select file from files where glob_any(file, "**/direct_match/schema/profile.rs");
+let exec_traits = select id, file from "defines" where kind = "trait" and name = "DirectMatchServicePort";
+let fns = select id, file from "syntax-tree" where kind = "fn";
+let trait_fns = axis(from=exec_traits, relation="syntax-child", direction=descendant, domain=fns);
+let fn_nodes = select related as id, file from trait_fns;
+let name_nodes = select id, file from "syntax-tree" where kind = "name";
+let fn_names = axis(from=fn_nodes, relation="syntax-child", direction=child, domain=name_nodes);
+let name_toks = select l.id as fn_id, l.file as file, r.child as tok from fn_names as l join "syntax-child" as r on l.related = r.parent;
+let prof_toks = select id, file from "syntax-tree" where kind = "ident" and text = "execute_profiled";
+let profiled_fns = select l.fn_id as id, l.file as file from name_toks as l join prof_toks as r on l.tok = r.id;
+let param_lists = select id, file from "syntax-tree" where kind = "param-list";
+let profiled_params = axis(from=profiled_fns, relation="syntax-child", direction=child, domain=param_lists);
+let param_nodes = select related as id, file from profiled_params;
+let exec_prof_ids = select id, file from "syntax-tree" where kind = "ident" and text = "ExecutionProfile";
+let prof_in_params = axis(from=param_nodes, relation="syntax-child", direction=descendant, domain=exec_prof_ids);
+let iface_ok = select l.file as file from iface as l join prof_in_params as r on l.file = r.file;
+let bad_iface = antijoin(left=iface, right=iface_ok, left-on=["file"], right-on=["file"]);
+let prog_prof = select file from "defines" where kind = "struct" and name = "ProgramProfile";
+let exec_prof_def = select file from "defines" where kind = "struct" and name = "ExecutionProfile";
+let walk_bd = select file from "defines" where kind = "struct" and name = "WalkBreakdown";
+let match_bd = select file from "defines" where kind = "struct" and name = "MatcherBreakdown";
+let schema_a = select l.file as file from profile_schema as l join prog_prof as r on l.file = r.file;
+let schema_b = select l.file as file from schema_a as l join exec_prof_def as r on l.file = r.file;
+let schema_c = select l.file as file from schema_b as l join walk_bd as r on l.file = r.file;
+let schema_ok = select l.file as file from schema_c as l join match_bd as r on l.file = r.file;
+let bad_schema = antijoin(left=profile_schema, right=schema_ok, left-on=["file"], right-on=["file"]);
+let dyn_uses = select file from "syntax-tree" where kind = "dyn-kw" and glob_any(file, "**/direct_match/**/*.rs");
+let contract_errs = union(left=bad_iface, right=bad_schema);
+let all_errs = union(left=contract_errs, right=dyn_uses);
+emit all_errs subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "direct_match must expose high-level and granular profile structs (`ProgramProfile`, `ExecutionProfile`, `WalkBreakdown`, `MatcherBreakdown`), `execute_profiled(ExecutionProfile)`, and contain zero `dyn` trait objects"
+help = "Keep `ProgramProfile`, `ExecutionProfile`, `WalkBreakdown`, and `MatcherBreakdown` in `direct_match/schema/profile.rs`, expose `execute_profiled` on `DirectMatchServicePort`, and compose concepts statically without `dyn`."
+
+[given]
+include = ["src/**"]
+
+[[scenarios]]
+id = "valid-profiling-contract"
+scenario = "Valid direct_match interface and granular profile schema with zero `dyn`."
+given.files."src/direct_match/interface.rs" = '''
+pub trait DirectMatchServicePort {
+    fn execute_profiled(&mut self, profile: &mut ExecutionProfile);
+}
+'''
+given.files."src/direct_match/schema/profile.rs" = '''
+pub struct ProgramProfile;
+pub struct ExecutionProfile;
+pub struct WalkBreakdown;
+pub struct MatcherBreakdown;
+'''
+
+[[scenarios]]
+id = "missing-execute-profiled"
+scenario = "Omitting `execute_profiled` from DirectMatchServicePort fails even if a free function exists."
+given.files."src/direct_match/interface.rs" = '''
+pub trait DirectMatchServicePort {
+    fn execute(&mut self);
+}
+fn execute_profiled(_profile: &mut ExecutionProfile) {}
+'''
+given.files."src/direct_match/schema/profile.rs" = '''
+pub struct ProgramProfile;
+pub struct ExecutionProfile;
+pub struct WalkBreakdown;
+pub struct MatcherBreakdown;
+'''
+then.findings = [{ path = "src/direct_match/interface.rs" }]
+
+[[scenarios]]
+id = "missing-granular-breakdown"
+scenario = "Omitting granular `WalkBreakdown` or `MatcherBreakdown` fails the contract."
+given.files."src/direct_match/interface.rs" = '''
+pub trait DirectMatchServicePort {
+    fn execute_profiled(&mut self, profile: &mut ExecutionProfile);
+}
+'''
+given.files."src/direct_match/schema/profile.rs" = '''
+pub struct ProgramProfile;
+pub struct ExecutionProfile;
+'''
+then.findings = [{ path = "src/direct_match/schema/profile.rs" }]
+
+[[scenarios]]
+id = "dyn-dispatch-forbidden"
+scenario = "Using `dyn` inside direct_match fails the static-dispatch contract."
+given.files."src/direct_match/interface.rs" = '''
+pub trait DirectMatchServicePort {
+    fn execute_profiled(&mut self, profile: &mut ExecutionProfile);
+}
+'''
+given.files."src/direct_match/schema/profile.rs" = '''
+pub struct ProgramProfile;
+pub struct ExecutionProfile;
+pub struct WalkBreakdown;
+pub struct MatcherBreakdown;
+'''
+given.files."src/direct_match/service.rs" = '''
+pub fn bad(_x: &dyn DirectMatchServicePort) {}
+'''
+then.findings = [{ path = "src/direct_match/service.rs" }]

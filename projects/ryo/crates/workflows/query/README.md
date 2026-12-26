@@ -1,31 +1,54 @@
 # idiomatic-sh-ryo-query
 
-This workflow runs RyoQL query batches and tabular row projections over repository corpora with warm findings caching, `.ryopack` rule caching, memory-budget checks, and session reporting.
+Executes compiled structural RyoQL packs across batches of source files through an injected zero-copy execution engine, supporting both quiet and profiled batch runs.
 
 ## Usage example
 
 ```rust
-use ryo_query::inbound::use_cases::query::errors::QueryError;
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use instrumentation::Off;
+use ryo_engine::execute::interface::ExecuteServicePort;
+use ryo_engine::execute::types::{FileHits, FileInput};
+use ryo_language::connection::errors::WalkError;
+use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
+use ryo_operators::direct_match::schema::ExecutionProfile;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, MaxRows, QueryConfig, RunReport, RunRequest, SessionReportOutput,
+    BatchBytes, BatchPath, ProfileRecording, QueryRequest, RecordedProfile, SourceFile,
 };
-use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
-use std::path::PathBuf;
 
-fn run_rows_preview(
-    query_workflow: &impl QueryUseCase,
-    root: PathBuf,
-    queries: Vec<RyoQlQuery>,
-) -> Result<(RunReport, SessionReportOutput), QueryError> {
-    let report = query_workflow.rows(RunRequest {
-        root,
-        queries,
-        limit: MaxRows::default(),
-    })?;
-    Ok((report, query_workflow.session_report()))
+struct EmptyEngine;
+
+impl ExecuteServicePort for EmptyEngine {
+    fn new_profile(&self) -> ExecutionProfile {
+        let compiler = ryo_operators::direct_match::concepts::compiler::factory::new(Off);
+        let program = compiler.compile(&[], &[]).expect("empty pack compiles");
+        ExecutionProfile::from(&program)
+    }
+
+    fn execute(&mut self, _file: FileInput<'_>) -> Result<FileHits, WalkError> {
+        Ok(FileHits { hits: Vec::new() })
+    }
+
+    fn execute_profiled(
+        &mut self,
+        _file: FileInput<'_>,
+        profile: &mut ExecutionProfile,
+    ) -> Result<FileHits, WalkError> {
+        profile.files_seen.0 += 1;
+        Ok(FileHits { hits: Vec::new() })
+    }
 }
 
-let _default_config = QueryConfig::default();
-let _run_batch: fn(&BatchQueryRequest) = |_req| {};
+let mut workflow = ryo_query::factory::new(EmptyEngine, Off);
+let report = workflow
+    .query(QueryRequest {
+        files: vec![SourceFile {
+            path: BatchPath(String::from("sample.txt")),
+            source: BatchBytes(b"body".to_vec()),
+        }],
+        recording: ProfileRecording::Off,
+    })
+    .expect("batch query succeeds");
+assert!(report.files.is_empty());
+assert_eq!(report.profile, RecordedProfile::Off);
 ```

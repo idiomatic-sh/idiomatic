@@ -1,0 +1,6 @@
+match e: "simple-expansion" | expansion {
+    parent concatenation,
+    prev string,
+    next string
+};
+emit e suppress comments("SC2027") from "bash/shellcheck/shellcheck-directives";

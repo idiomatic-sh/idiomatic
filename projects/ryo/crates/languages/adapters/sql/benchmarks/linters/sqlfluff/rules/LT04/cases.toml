@@ -1,0 +1,29 @@
+[[cases]]
+name = "leading-comma-in-select"
+files = { "a.sql" = "SELECT\n    a\n    , b\nFROM t;\n" }
+expected = [{ file = "a.sql", start = 17, end = 18 }]
+
+[[cases]]
+name = "leading-comma-after-comment"
+files = { "a.sql" = "SELECT\n    a\n    -- comment\n    , b\nFROM t;\n" }
+expected = [{ file = "a.sql", start = 32, end = 33 }]
+
+[[cases]]
+name = "leading-comma-in-function-args"
+files = { "a.sql" = "SELECT f(a\n    , b) FROM t;\n" }
+expected = [{ file = "a.sql", start = 15, end = 16 }]
+
+[[cases]]
+name = "trailing-comma-ok"
+files = { "a.sql" = "SELECT\n    a,\n    b\nFROM t;\n" }
+expected = []
+
+[[cases]]
+name = "inline-comma-ok"
+files = { "a.sql" = "SELECT a, b FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT\n    a\n    , b -- noqa: LT04\nFROM t;\n" }
+expected = []

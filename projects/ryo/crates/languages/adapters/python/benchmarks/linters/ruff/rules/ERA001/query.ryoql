@@ -1,40 +1,16 @@
-import noqa_line_map from "python/ruff/noqa-line-map";
-import noqa_locations from "python/ruff/noqa-locations";
-import suppression_edges from "python/ruff/noqa-suppressions-with-additional-lines";
-let module_roots = select id, file, span from "semantic-syntax" where kind = "module";
-let modules = extend(from=module_roots, values={base_line: 1});
-let own_lines = source-matches(from=modules, span="span", base-line="base_line", pattern="(?m)^[ \t]*(?P<comment>#[^\r\n]*)", output="whole", line-output="whole_line", capture="comment", capture-output="comment_span", capture-text-output="text", capture-line-output="line");
-let comments = select id, file, span from "comment";
-let own_comments = select r.id as id, l.file as file, l.comment_span as span, l.text as text, l.line as line from own_lines as l join comments as r on l.file = r.file and l.comment_span = r.span;
-let indicated = select id, file, span, text, line from own_comments where matches(text, "[()\[\]{}:=%]|return|break|continue|import");
-let ignored = select id, file from indicated where matches(text, "^[#\s]*(?:(?:TODO|FIXME|XXX)(?:$|[ :(])|pyright|pyrefly|ruff\s*:\s*(?:disable|enable|ignore|file-ignore)|mypy:|(?:type|ty):\s*ignore|SPDX-License-Identifier:|fmt:\s*(?:on|off|skip)|(?:end)?region|(?i:noqa|pylint|nosec|isort:\s*(?:on|off|skip|split|dont-add-imports)|(?:en)?coding[:=][ \t]*[-_.a-z0-9]+)|language=[-_.a-zA-Z0-9]+)") or matches(text, "^[#\s]*[^#\s].*#\d");
-let eligible = antijoin(left=indicated, right=ignored, left-on=[id, file], right-on=[id, file]);
-let imports = select id, file, span, line from eligible where matches(text, "^[#\s]+(?:import\s+[\p{XID_Start}_][\p{XID_Continue}_.]*(?:\s|,|#|$)|from\s+[.\p{XID_Continue}_]+\s+import\s+)");
-let possible_assignments = select id, file, span, line from eligible where matches(text, "^[#\s]+[\p{XID_Start}_][\p{XID_Continue}_.]*(?:\s*\[[^\]]+\])?\s*(?::[^=]+)?(?:\+|-|\*|/|//|%|\*\*|&|\||\^|<<|>>)?=\s*[^=]");
-let open_assignments = select id, file from eligible where matches(text, "^[#\s]+[^#]*=[^#]*[({\[]\s*(?:#.*)?$");
-let assignments = antijoin(left=possible_assignments, right=open_assignments, left-on=[id, file], right-on=[id, file]);
-let partial_assignments = select id, file, span, line from eligible where matches(text, "^[#\s]+(?:[(\[]\s*)?(?:\w+\s*,\s*)*\w+\s*(?:[)\]]\s*)?=.*[(\[{]\s*(?:#.*)?$");
-let statements = select id, file, span, line from eligible where matches(text, "^[#\s]+(?:(?:return|yield|raise|assert|del|global|nonlocal)\s+\S|(?:elif\s+.*|except(?:\s+(?:[\w.]+(?:\s+as\s+\w+)?|\([\w.,\s]+\)))?\s*|case\s+\w+\s*|else\s*|try\s*|finally\s*):|(?:pass|break|continue)\s*(?:#.*)?$)");
-let calls = select id, file, span, line from eligible where matches(text, "^[#\s]+[\p{XID_Start}_][\p{XID_Continue}_.]*\s*\([^#]*\)\s*(?:#.*)?$");
-let entries = select id, file, span, line from eligible where matches(text, "^[#\s]+[\x22']\w+[\x22']\s*:.+[,{]\s*(?:#.*)?$");
-let delimiters = select id, file, span, line from eligible where matches(text, "^[#\s]+[()\[\]{}][()\[\]{}\s]*\s*(?:#.*)?$");
-let complete = union(left=imports, right=assignments);
-let a = union(left=complete, right=partial_assignments);
-let b = union(left=statements, right=calls);
-let c = union(left=entries, right=delimiters);
-let ab = union(left=a, right=b);
-let code_comments = union(left=ab, right=c);
-let script_blocks = source-matches(from=modules, span="span", pattern="(?mR)^(?P<header># /// script)(?:\r\n?|\n)(?:#(?: [^\r\n]*)?(?:\r\n?|\n))*# ///$", output="block_span", capture="header", capture-output="header_span");
-let script_comments = select l.file as file, l.block_span as span from script_blocks as l join comments as r on l.file = r.file and l.header_span = r.span;
-let script_positions = span-bounds(from=script_comments, span="span", start-output="begin", end-output="finish");
-let code_positions = span-bounds(from=code_comments, span="span", start-output="begin", end-output="finish");
-let metadata = select l.id as id, l.file as file from code_positions as l join script_positions as r on l.file = r.file where l.begin >= r.begin and l.finish <= r.finish;
-let candidates = antijoin(left=code_comments, right=metadata, left-on=[id, file], right-on=[id, file]);
-let mappings = noqa_line_map();
-let locations = noqa_locations(candidates=candidates, mappings=mappings);
-let additional = select id, file, line from candidates where id != id;
-let matches = suppression_edges(candidates=candidates, locations=locations, additional_locations=additional, code="ERA001");
-let violations = antijoin(left=locations, right=matches, left-on=[id, span], right-on=[id, span]);
-let noqa_matches = select directive,file,concat("","ERA001") as code from matches where scope<2;
-observe noqa_matches as noqa_matches;
-emit violations subject file key(id);
+match c: token comment where c.line_head = true
+  and c.matches = "[()\[\]{}:=%]|return|break|continue|import"
+  and c.excludes = "^[#\s]*(?:(?:TODO|FIXME|XXX)(?:$|[ :(])|pyright|pyrefly|ruff\s*:\s*(?:disable|enable|ignore|file-ignore)|mypy:|(?:type|ty):\s*ignore|SPDX-License-Identifier:|fmt:\s*(?:on|off|skip)|(?:end)?region|(?i:noqa|pylint|nosec|isort:\s*(?:on|off|skip|split|dont-add-imports)|(?:en)?coding[:=][ \t]*[-_.a-z0-9]+)|language=[-_.a-zA-Z0-9]+)"
+  and c.excludes = "^[#\s]*[^#\s].*#\d"
+  and c.excludes = "^[#\s]+[a-zA-Z_][a-zA-Z0-9_.]*\s*:\s*[^=]+=\s*[a-zA-Z_][a-zA-Z0-9_.]*\(\s*$"
+  and c.matches = "^[#\s]+(?:import\s+[a-zA-Z_][a-zA-Z0-9_.]*(?:\s|,|#|$)|from\s+[.a-zA-Z0-9_]+\s+import\s+|(?:return|yield|raise|assert|del|global|nonlocal)\s+\S|(?:elif\s+.*|except(?:\s+(?:[\w.]+(?:\s+as\s+\w+)?|\([\w.,\s]+\)))?\s*|case\s+\w+\s*|else\s*|try\s*|finally\s*):|(?:pass|break|continue)\s*(?:#.*)?$|[a-zA-Z_][a-zA-Z0-9_.]*\s*\([^#]*\)\s*(?:#.*)?$|[\x22']\w+[\x22']\s*:.+[,{]\s*(?:#.*)?$|[()\[\]{}][()\[\]{}\s]*\s*(?:#.*)?$|(?:[(\[]\s*)?(?:\w+\s*,\s*)*\w+\s*(?:[)\]]\s*)?=.*[(\[{]\s*(?:#.*)?$|[a-zA-Z_][a-zA-Z0-9_.]*(?:\s*\[[^\]]+\])?\s*(?::[^=]+)?(?:\+|-|\*|/|//|%|\*\*|&|\||\^|<<|>>)?=\s*[^=])";
+emit c suppress comments("ERA001") from "python/ruff/noqa-directives";
+
+match m: module {
+    has h: token comment where h.line_head = true and h.text = "# /// script",
+    has c: token comment where c.line_head = true,
+    has e: token comment where e.line_head = true and e.text = "# ///"
+} where h.column = 1
+  and h.end <= c.start and c.end <= e.start
+  and between(h, e) excludes "\r?\n(?:#[^ \r\n]|[^#\r\n])";
+exclude c;

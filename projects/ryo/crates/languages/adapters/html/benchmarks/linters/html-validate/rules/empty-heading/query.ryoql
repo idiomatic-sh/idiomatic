@@ -1,0 +1,20 @@
+match e: "element" where e.qualified_name in [
+    "html:h1", "html:h2", "html:h3", "html:h4", "html:h5", "html:h6"
+];
+emit e suppress comments("empty-heading") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    contains t: text
+} where e.qualified_name in [
+    "html:h1", "html:h2", "html:h3", "html:h4", "html:h5", "html:h6"
+] and t.string_decoded matches "\S";
+exclude e;
+
+match e: "element" {
+    contains img: "element" {
+        attribute: alt: attribute where alt.static_name = "alt"
+    } where img.static_name = "img"
+} where e.qualified_name in [
+    "html:h1", "html:h2", "html:h3", "html:h4", "html:h5", "html:h6"
+] and alt.string_decoded matches "\S";
+exclude e;

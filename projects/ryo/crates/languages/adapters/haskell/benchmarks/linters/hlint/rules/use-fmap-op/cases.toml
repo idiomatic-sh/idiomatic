@@ -1,0 +1,11 @@
+[[cases]]
+name = "fmap-dollar"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = fmap f $ x\n" }
+expected = [{ rule = "use-fmap-op", file = "Case.hs", start = 26, end = 36 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = f <$> x\n" }
+expected = []

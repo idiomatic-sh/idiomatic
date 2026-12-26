@@ -1,0 +1,8 @@
+match r2: "file-redirect" {
+    parent "redirected-statement",
+    after r1: "file-redirect" {
+        descriptor: d: "file-descriptor" where d.static_name = "2",
+        destination: dst: number where dst.static_name = "1"
+    } where r1.static_name = ">&"
+} where r2.static_name in [">", ">>", ">|"];
+emit r1 suppress comments("SC2069") from "bash/shellcheck/shellcheck-directives";

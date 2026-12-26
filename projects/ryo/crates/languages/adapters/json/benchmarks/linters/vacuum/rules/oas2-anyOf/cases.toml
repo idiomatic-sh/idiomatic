@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_anyof_in_swagger2"
+files = { "swagger.json" = "{\"swagger\":\"2.0\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"host\":\"api.acme.org\",\"schemes\":[\"https\"],\"paths\":{},\"definitions\":{\"Other\":{\"type\":\"string\"},\"Pet\":{\"anyOf\":[{\"$ref\":\"#/definitions/Other\"}]}}}" }
+expected = [
+    { rule = "oas2-anyOf", file = "swagger.json", start = 173, end = 180 },
+]
+
+[[cases]]
+name = "allows_anyof_in_openapi3"
+files = { "api.json" = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"T\",\"version\":\"1.0\",\"description\":\"D\"},\"paths\":{},\"components\":{\"schemas\":{\"Pet\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"integer\"}]}}}}" }
+expected = []

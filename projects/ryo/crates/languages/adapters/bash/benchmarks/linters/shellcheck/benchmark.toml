@@ -1,0 +1,271 @@
+tool = "shellcheck"
+version = "0.11.0"
+sha256 = ["127f13925eadd52c341bca0ebaf9ab0dbd78c6468f30a8f262a528bf8de47546"]
+defaults = [
+  "SC1003",
+  "SC1007",
+  "SC1083",
+  "SC1087",
+  "SC1090",
+  "SC1112",
+  "SC2000",
+  "SC2001",
+  "SC2003",
+  "SC2004",
+  "SC2005",
+  "SC2006",
+  "SC2007",
+  "SC2009",
+  "SC2010",
+  "SC2011",
+  "SC2012",
+  "SC2013",
+  "SC2015",
+  "SC2016",
+  "SC2018",
+  "SC2019",
+  "SC2021",
+  "SC2026",
+  "SC2027",
+  "SC2028",
+  "SC2034",
+  "SC2035",
+  "SC2038",
+  "SC2041",
+  "SC2043",
+  "SC2044",
+  "SC2045",
+  "SC2046",
+  "SC2048",
+  "SC2059",
+  "SC2061",
+  "SC2062",
+  "SC2063",
+  "SC2064",
+  "SC2068",
+  "SC2069",
+  "SC2074",
+  "SC2076",
+  "SC2086",
+  "SC2090",
+  "SC2091",
+  "SC2093",
+  "SC2094",
+  "SC2103",
+  "SC2104",
+  "SC2105",
+  "SC2114",
+  "SC2115",
+  "SC2116",
+  "SC2119",
+  "SC2121",
+  "SC2124",
+  "SC2126",
+  "SC2128",
+  "SC2129",
+  "SC2140",
+  "SC2142",
+  "SC2143",
+  "SC2144",
+  "SC2145",
+  "SC2148",
+  "SC2152",
+  "SC2154",
+  "SC2155",
+  "SC2157",
+  "SC2161",
+  "SC2162",
+  "SC2163",
+  "SC2164",
+  "SC2165",
+  "SC2166",
+  "SC2168",
+  "SC2170",
+  "SC2174",
+  "SC2178",
+  "SC2181",
+  "SC2184",
+  "SC2185",
+  "SC2188",
+  "SC2194",
+  "SC2196",
+  "SC2197",
+  "SC2198",
+  "SC2199",
+  "SC2206",
+  "SC2207",
+  "SC2209",
+  "SC2210",
+  "SC2215",
+  "SC2216",
+  "SC2217",
+  "SC2219",
+  "SC2221",
+  "SC2222",
+  "SC2223",
+  "SC2224",
+  "SC2231",
+  "SC2233",
+  "SC2235",
+  "SC2238",
+  "SC2240",
+  "SC2254",
+  "SC2268",
+  "SC2269",
+  "SC2283",
+  "SC2294",
+  "SC2295",
+  "SC2320",
+  "SC2327",
+  "SC2328",
+  "SC2329",
+  "SC3003",
+  "SC3006",
+  "SC3010",
+  "SC3014",
+  "SC3018",
+  "SC3020",
+  "SC3030",
+  "SC3037",
+  "SC3039",
+  "SC3040",
+  "SC3043",
+  "SC3045",
+  "SC3054",
+  "SC3057",
+  "SC3060",
+]
+
+[rule-applicability]
+SC1003 = "accepted-syntax"
+SC1007 = "accepted-syntax"
+SC1083 = "accepted-syntax"
+SC1087 = "accepted-syntax"
+SC1090 = "accepted-syntax"
+SC1112 = "accepted-syntax"
+SC2000 = "accepted-syntax"
+SC2001 = "accepted-syntax"
+SC2003 = "accepted-syntax"
+SC2004 = "accepted-syntax"
+SC2005 = "accepted-syntax"
+SC2006 = "accepted-syntax"
+SC2007 = "accepted-syntax"
+SC2009 = "accepted-syntax"
+SC2010 = "accepted-syntax"
+SC2011 = "accepted-syntax"
+SC2012 = "accepted-syntax"
+SC2013 = "accepted-syntax"
+SC2015 = "accepted-syntax"
+SC2016 = "accepted-syntax"
+SC2018 = "accepted-syntax"
+SC2019 = "accepted-syntax"
+SC2021 = "accepted-syntax"
+SC2026 = "accepted-syntax"
+SC2027 = "accepted-syntax"
+SC2028 = "accepted-syntax"
+SC2034 = "accepted-syntax"
+SC2035 = "accepted-syntax"
+SC2038 = "accepted-syntax"
+SC2041 = "accepted-syntax"
+SC2043 = "accepted-syntax"
+SC2044 = "accepted-syntax"
+SC2045 = "accepted-syntax"
+SC2046 = "accepted-syntax"
+SC2048 = "accepted-syntax"
+SC2059 = "accepted-syntax"
+SC2061 = "accepted-syntax"
+SC2062 = "accepted-syntax"
+SC2063 = "accepted-syntax"
+SC2064 = "accepted-syntax"
+SC2068 = "accepted-syntax"
+SC2069 = "accepted-syntax"
+SC2074 = "accepted-syntax"
+SC2076 = "accepted-syntax"
+SC2086 = "accepted-syntax"
+SC2090 = "accepted-syntax"
+SC2091 = "accepted-syntax"
+SC2093 = "accepted-syntax"
+SC2094 = "accepted-syntax"
+SC2103 = "accepted-syntax"
+SC2104 = "accepted-syntax"
+SC2105 = "accepted-syntax"
+SC2114 = "accepted-syntax"
+SC2115 = "accepted-syntax"
+SC2116 = "accepted-syntax"
+SC2119 = "accepted-syntax"
+SC2121 = "accepted-syntax"
+SC2124 = "accepted-syntax"
+SC2126 = "accepted-syntax"
+SC2128 = "accepted-syntax"
+SC2129 = "accepted-syntax"
+SC2140 = "accepted-syntax"
+SC2142 = "accepted-syntax"
+SC2143 = "accepted-syntax"
+SC2144 = "accepted-syntax"
+SC2145 = "accepted-syntax"
+SC2148 = "accepted-syntax"
+SC2152 = "accepted-syntax"
+SC2154 = "accepted-syntax"
+SC2155 = "accepted-syntax"
+SC2157 = "accepted-syntax"
+SC2161 = "accepted-syntax"
+SC2162 = "accepted-syntax"
+SC2163 = "accepted-syntax"
+SC2164 = "accepted-syntax"
+SC2165 = "accepted-syntax"
+SC2166 = "accepted-syntax"
+SC2168 = "accepted-syntax"
+SC2170 = "accepted-syntax"
+SC2174 = "accepted-syntax"
+SC2178 = "accepted-syntax"
+SC2181 = "accepted-syntax"
+SC2184 = "accepted-syntax"
+SC2185 = "accepted-syntax"
+SC2188 = "accepted-syntax"
+SC2194 = "accepted-syntax"
+SC2196 = "accepted-syntax"
+SC2197 = "accepted-syntax"
+SC2198 = "accepted-syntax"
+SC2199 = "accepted-syntax"
+SC2206 = "accepted-syntax"
+SC2207 = "accepted-syntax"
+SC2209 = "accepted-syntax"
+SC2210 = "accepted-syntax"
+SC2215 = "accepted-syntax"
+SC2216 = "accepted-syntax"
+SC2217 = "accepted-syntax"
+SC2219 = "accepted-syntax"
+SC2221 = "accepted-syntax"
+SC2222 = "accepted-syntax"
+SC2223 = "accepted-syntax"
+SC2224 = "accepted-syntax"
+SC2231 = "accepted-syntax"
+SC2233 = "accepted-syntax"
+SC2235 = "accepted-syntax"
+SC2238 = "accepted-syntax"
+SC2240 = "accepted-syntax"
+SC2254 = "accepted-syntax"
+SC2268 = "accepted-syntax"
+SC2269 = "accepted-syntax"
+SC2283 = "accepted-syntax"
+SC2294 = "accepted-syntax"
+SC2295 = "accepted-syntax"
+SC2320 = "accepted-syntax"
+SC2327 = "accepted-syntax"
+SC2328 = "accepted-syntax"
+SC2329 = "accepted-syntax"
+SC3003 = "accepted-syntax"
+SC3006 = "accepted-syntax"
+SC3010 = "accepted-syntax"
+SC3014 = "accepted-syntax"
+SC3018 = "accepted-syntax"
+SC3020 = "accepted-syntax"
+SC3030 = "accepted-syntax"
+SC3037 = "accepted-syntax"
+SC3039 = "accepted-syntax"
+SC3040 = "accepted-syntax"
+SC3043 = "accepted-syntax"
+SC3045 = "accepted-syntax"
+SC3054 = "accepted-syntax"
+SC3057 = "accepted-syntax"
+SC3060 = "accepted-syntax"

@@ -1,0 +1,30 @@
+match li: list-item {
+    parent l: list {
+        has second: list-item
+    }
+} where l.op in [".", ")"]
+    and l.numeric_value = 1
+    and second.field_index = 1
+    and second.numeric_value = 1
+    and li.numeric_value != 1;
+emit li suppress comments("MD029", "ol-prefix") from "markdown/markdownlint/directives";
+
+match li: list-item {
+    parent l: list {
+        has second: list-item
+    }
+} where l.op in [".", ")"]
+    and second.field_index = 1
+    and second.numeric_value != 1
+    and li.numeric_value != l.numeric_value + li.field_index;
+emit li suppress comments("MD029", "ol-prefix") from "markdown/markdownlint/directives";
+
+match li: list-item {
+    parent l: list {
+        has second: list-item
+    }
+} where l.op in [".", ")"]
+    and l.numeric_value != 1
+    and second.field_index = 1
+    and li.numeric_value != l.numeric_value + li.field_index;
+emit li suppress comments("MD029", "ol-prefix") from "markdown/markdownlint/directives";

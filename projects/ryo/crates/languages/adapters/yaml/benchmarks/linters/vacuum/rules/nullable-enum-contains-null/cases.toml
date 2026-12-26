@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_nullable_block_enum_without_null"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Color:\n      type: string\n      nullable: true\n      enum:\n        - red\n        - blue\n" }
+expected = [
+    { rule = "nullable-enum-contains-null", file = "api.yaml", start = 116, end = 191 },
+]
+
+[[cases]]
+name = "accepts_nullable_enum_containing_null"
+files = { "api.yaml" = "openapi: 3.0.3\ninfo:\n  title: T\n  version: '1.0'\n  description: D\npaths: {}\ncomponents:\n  schemas:\n    Color:\n      type: string\n      nullable: true\n      enum:\n        - red\n        - blue\n        - null\n" }
+expected = []

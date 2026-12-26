@@ -1,0 +1,11 @@
+match l: list {
+    not exists parent list-item,
+    prior prev: _
+} where l.line - prev.end_line < 2;
+emit l suppress comments("MD032", "blanks-around-lists") from "markdown/markdownlint/directives";
+
+match l: list {
+    not exists parent list-item,
+    first before nxt: _
+} where nxt.line - l.end_line < 2;
+emit l suppress comments("MD032", "blanks-around-lists") from "markdown/markdownlint/directives";

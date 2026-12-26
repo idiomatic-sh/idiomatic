@@ -1,0 +1,4 @@
+comments(
+    "^vale\s+(?:(?P<list>[A-Za-z0-9_.-]+)\s*=\s*)?(?:(?P<disable>off|NO)|(?P<enable>on|YES))\s*$",
+    "(?P<name>[A-Za-z0-9_.-]+)"
+);

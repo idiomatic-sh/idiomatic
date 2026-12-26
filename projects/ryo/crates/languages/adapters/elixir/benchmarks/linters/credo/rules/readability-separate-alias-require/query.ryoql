@@ -1,0 +1,9 @@
+match c: call {
+    parent "do-block" {
+        parent call { target: mt: identifier where mt.static_name = "defmodule" }
+    },
+    last after prev_c: call { target: pt: identifier },
+    first after earlier: call by static_name
+} where c.static_name in ["alias", "require"]
+  and pt.static_name != c.static_name;
+emit c suppress comments("Credo.Check.Readability.SeparateAliasRequire") from "elixir/credo/credo-directives";

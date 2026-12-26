@@ -1,3 +1,3 @@
-//! The inbound surface of the html language: the use cases it implements.
+//! Inbound use cases exposed by `ryo_html`.
 
 pub(crate) mod use_cases;

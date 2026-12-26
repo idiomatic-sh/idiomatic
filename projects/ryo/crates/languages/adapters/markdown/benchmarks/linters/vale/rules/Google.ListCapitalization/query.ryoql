@@ -1,0 +1,22 @@
+pattern lower_head = t: text { not exists after _ }
+    where t.static_name matches "\A[a-z][a-z0-9_-]*(?:[^\w-]|$)";
+pattern lead_wrap = strong { not exists after _, has @lower_head }
+    | emphasis { not exists after _, has @lower_head }
+    | link { not exists after _, has @lower_head };
+
+match li: list-item { has @lower_head };
+emit t suppress comments("Google.ListCapitalization") from "markdown/vale/directives";
+
+match li: list-item { has paragraph { not exists after _, has @lower_head } };
+emit t suppress comments("Google.ListCapitalization") from "markdown/vale/directives";
+
+match li: list-item { has @lead_wrap };
+emit t suppress comments("Google.ListCapitalization") from "markdown/vale/directives";
+
+match li: list-item { has paragraph { not exists after _, has @lead_wrap } };
+emit t suppress comments("Google.ListCapitalization") from "markdown/vale/directives";
+
+match li: list-item {
+    has t: text { last after task-marker }
+} where t.static_name matches "\A\s*[a-z][a-z0-9_-]*(?:[^\w-]|$)";
+emit t suppress comments("Google.ListCapitalization") from "markdown/vale/directives";

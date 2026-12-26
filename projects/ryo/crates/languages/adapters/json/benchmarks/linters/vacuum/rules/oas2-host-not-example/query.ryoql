@@ -1,0 +1,8 @@
+match m: member {
+    value: v: string,
+    parent root_obj: object {
+        has sw: member where sw.static_name = "swagger"
+    } where root_obj.qualified_name = ""
+} where m.static_name = "host"
+  and v.string_decoded matches "example\.com";
+emit v;

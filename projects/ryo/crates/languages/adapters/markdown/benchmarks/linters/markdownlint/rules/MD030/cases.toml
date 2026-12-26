@@ -1,0 +1,12 @@
+[[cases]]
+name = "flags_multiple_spaces_after_list_marker"
+files = { "doc.md" = "-  Item 1\n-   Item 2\n" }
+expected = [
+    { rule = "MD030", file = "doc.md", line = 1 },
+    { rule = "MD030", file = "doc.md", line = 2 },
+]
+
+[[cases]]
+name = "accepts_single_space_after_list_marker"
+files = { "doc.md" = "- Item 1\n- Item 2\n" }
+expected = []

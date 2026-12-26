@@ -1,0 +1,5 @@
+match f: file
+    where f.text != ""
+      and f.text excludes "\n$"
+      and f.capture = "([^\n]+)$";
+emit f suppress comments("Credo.Check.Readability.TrailingBlankLine") from "elixir/credo/credo-directives";

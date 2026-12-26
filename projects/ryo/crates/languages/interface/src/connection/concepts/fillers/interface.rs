@@ -1,14 +1,14 @@
 //! Catalog providers and renderer capabilities.
 
 use crate::author::types::{ByteSlice, Bytes};
+use crate::connection::concepts::fillers::types::SyntaxRendering;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
 use crate::connection::types::{
     Coverage, FileCompleteness, FileRows, FillCompleteness, NamedRequest,
 };
 use instrumentation::Instruments;
-use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::{RenderOutcome, RenderRequest, TextCarriage};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
@@ -119,5 +119,5 @@ pub trait SyntaxRenderer<W: ?Sized>: Send + Sync {
     /// Renderer chosen for this provider’s model.
     type Callback;
     /// Provider method, when this worker implements syntax rendering.
-    const RENDER: Option<Self::Callback>;
+    const RENDER: SyntaxRendering<Self::Callback>;
 }

@@ -1,0 +1,23 @@
+match g: guards {
+    parent m: "match" {
+        not exists after "match",
+        not exists before "match"
+    },
+    count(guard: _) = 1,
+    guard: boolean {
+        has v: variable where v.qualified_name = "Prelude.otherwise"
+    }
+};
+emit g suppress comments("Redundant guard") from "haskell/hlint/hlint-directives";
+
+match g: guards {
+    parent m: "match" {
+        not exists after "match",
+        not exists before "match"
+    },
+    count(guard: _) = 1,
+    guard: boolean {
+        has c: constructor where c.static_name = "True"
+    }
+};
+emit g suppress comments("Redundant guard") from "haskell/hlint/hlint-directives";

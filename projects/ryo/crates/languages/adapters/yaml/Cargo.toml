@@ -1,0 +1,28 @@
+[package]
+name = "idiomatic-sh-ryo-yaml"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+description = "YAML 1.2 language provider for Ryo"
+keywords = ["yaml", "parser", "static-analysis", "language-provider", "ryo"]
+categories = ["development-tools", "parser-implementations"]
+autobenches = false
+autotests = false
+
+[lib]
+name = "ryo_yaml"
+
+[dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0" }
+strum.workspace = true
+tree-sitter = "=0.26.9"
+tree-sitter-yaml = "=0.7.2"
+
+[dev-dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0", features = ["testing"] }
+
+[lints]
+workspace = true

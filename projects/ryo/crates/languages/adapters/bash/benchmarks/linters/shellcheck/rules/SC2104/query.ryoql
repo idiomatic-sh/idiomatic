@@ -1,0 +1,8 @@
+match c: command {
+    name: "command-name" {
+        has w: word where w.static_name in ["break", "continue"]
+    },
+    ancestor "function-definition",
+    not exists ancestor "for-statement" | "while-statement" | "c-style-for-statement"
+};
+emit c suppress comments("SC2104") from "bash/shellcheck/shellcheck-directives";

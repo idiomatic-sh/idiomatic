@@ -1,0 +1,29 @@
+corpus_revision = "local"
+engine_revision = "local"
+producer = "Component replay registry for the canonical DirectTree Bash provider."
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "7037c333d48f15a6ddbf5c9771949f7d8e85d661d6e8ed974d4bbe189ba03339"
+
+[components]
+"labels.names" = "src/domain/labels/service.rs"
+"node.field_code" = "src/domain/node/service.rs"
+"syntax.vocabulary" = "src/domain/syntax/service.rs"
+"walk.open_tree" = "src/inbound/use_cases/walk/use_case.rs"
+"ts_tree.open_tree" = "src/outbound/syntax_tree/adapters/ts_tree/adapter.rs"
+
+[operations]
+"labels.names" = 1
+"node.field_code" = 1
+"syntax.vocabulary" = 1
+"walk.open_tree" = 1
+"ts_tree.open_tree" = 1
+
+[expected_outputs]
+"labels.names" = ["expected.txt"]
+"node.field_code" = ["expected.txt"]
+"syntax.vocabulary" = ["expected.txt"]
+"walk.open_tree" = ["expected.txt"]
+"ts_tree.open_tree" = ["expected.txt"]

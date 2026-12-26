@@ -1636,10 +1636,11 @@ expected=[]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-func-none-cdel+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    if c:\n        del v\n    print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]
@@ -1783,31 +1784,35 @@ expected=[{rule="F401", file="case.py", start=7, end=8}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-cdel+read-none-import"
 comparison="full"
 files={"case.py"="def f():\n    import v\n    def g():\n        if c:\n            del v\n        print(v)\n    g()\n"}
-expected=[]
+expected=[{file="case.py",start=20,end=21}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-cdel+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    def g():\n        if c:\n            del v\n        print(v)\n    g()\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-cdel+read-import-import"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    import v\n    def g():\n        if c:\n            del v\n        print(v)\n    g()\n"}
-expected=[{rule="F401", file="case.py", start=7, end=8}]
+expected=[{file="case.py",start=7,end=8}, {file="case.py",start=29,end=30}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-cdel+read-assign-import"
 comparison="full"
 files={"case.py"="v = 0\ndef f():\n    import v\n    def g():\n        if c:\n            del v\n        print(v)\n    g()\n"}
-expected=[]
+expected=[{file="case.py",start=26,end=27}]
 
 
 [[cases]]
@@ -2651,31 +2656,35 @@ expected=[{rule="F401", file="case.py", start=7, end=8}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-class_in_func-none-cdel+read-none-import"
 comparison="full"
 files={"case.py"="def f():\n    import v\n    class C:\n        if c:\n            del v\n        print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=20,end=21}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-class_in_func-none-cdel+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    class C:\n        if c:\n            del v\n        print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-class_in_func-none-cdel+read-import-import"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    import v\n    class C:\n        if c:\n            del v\n        print(v)\n"}
-expected=[{rule="F401", file="case.py", start=7, end=8}]
+expected=[{file="case.py",start=7,end=8}, {file="case.py",start=29,end=30}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-class_in_func-none-cdel+read-assign-import"
 comparison="full"
 files={"case.py"="v = 0\ndef f():\n    import v\n    class C:\n        if c:\n            del v\n        print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=26,end=27}]
 
 
 [[cases]]
@@ -3099,10 +3108,11 @@ expected=[]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-method-none-cdel+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\nclass C:\n    def m(self):\n        if c:\n            del v\n        print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]
@@ -3364,24 +3374,27 @@ expected=[]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-a-func-none-exc+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    try:\n        pass\n    except Exception as v:\n        pass\n    print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-a-nested-none-exc+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    def g():\n        try:\n            pass\n        except Exception as v:\n            pass\n        print(v)\n    g()\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-a-nested2-none-exc+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    def g():\n        def h():\n            try:\n                pass\n            except Exception as v:\n                pass\n            print(v)\n        h()\n    g()\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]
@@ -3399,17 +3412,19 @@ expected=[]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-a-method-none-exc+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\nclass C:\n    def m(self):\n        try:\n            pass\n        except Exception as v:\n            pass\n        print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-a-method_in_func-none-exc+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    class C:\n        def m(self):\n            try:\n                pass\n            except Exception as v:\n                pass\n            print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]
@@ -3532,73 +3547,83 @@ expected=[]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-func-none-excdel+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    try:\n        pass\n    except Exception as v:\n        del v\n    print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-func-none-excifdel+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    try:\n        pass\n    except Exception as v:\n        if c:\n            del v\n    print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-excdel+read-none-import"
 comparison="full"
 files={"case.py"="def f():\n    import v\n    def g():\n        try:\n            pass\n        except Exception as v:\n            del v\n        print(v)\n    g()\n"}
-expected=[]
+expected=[{file="case.py",start=20,end=21}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-excdel+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    def g():\n        try:\n            pass\n        except Exception as v:\n            del v\n        print(v)\n    g()\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-excdel+read-import-import"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    import v\n    def g():\n        try:\n            pass\n        except Exception as v:\n            del v\n        print(v)\n    g()\n"}
-expected=[{rule="F401", file="case.py", start=7, end=8}]
+expected=[{file="case.py",start=7,end=8}, {file="case.py",start=29,end=30}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-excdel+read-assign-import"
 comparison="full"
 files={"case.py"="v = 0\ndef f():\n    import v\n    def g():\n        try:\n            pass\n        except Exception as v:\n            del v\n        print(v)\n    g()\n"}
-expected=[]
+expected=[{file="case.py",start=26,end=27}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-excifdel+read-none-import"
 comparison="full"
 files={"case.py"="def f():\n    import v\n    def g():\n        try:\n            pass\n        except Exception as v:\n            if c:\n                del v\n        print(v)\n    g()\n"}
-expected=[]
+expected=[{file="case.py",start=20,end=21}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-excifdel+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    def g():\n        try:\n            pass\n        except Exception as v:\n            if c:\n                del v\n        print(v)\n    g()\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-excifdel+read-import-import"
 comparison="full"
 files={"case.py"="import v\ndef f():\n    import v\n    def g():\n        try:\n            pass\n        except Exception as v:\n            if c:\n                del v\n        print(v)\n    g()\n"}
-expected=[{rule="F401", file="case.py", start=7, end=8}]
+expected=[{file="case.py",start=7,end=8}, {file="case.py",start=29,end=30}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-nested-none-excifdel+read-assign-import"
 comparison="full"
 files={"case.py"="v = 0\ndef f():\n    import v\n    def g():\n        try:\n            pass\n        except Exception as v:\n            if c:\n                del v\n        print(v)\n    g()\n"}
-expected=[]
+expected=[{file="case.py",start=26,end=27}]
 
 
 [[cases]]
@@ -3672,17 +3697,19 @@ expected=[]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-method-none-excdel+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\nclass C:\n    def m(self):\n        try:\n            pass\n        except Exception as v:\n            del v\n        print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]
+# Adjusted per benchmark-correctness: `del v` / `except Exception as v` in nested def/class makes `v` local in CPython 3 symtable (raises UnboundLocalError/NameError even when not taken), so outer `import v` is never read (Ruff 0.17.8 bug).
 name="matrix-x-method-none-excifdel+read-import-noouter"
 comparison="full"
 files={"case.py"="import v\nclass C:\n    def m(self):\n        try:\n            pass\n        except Exception as v:\n            if c:\n                del v\n        print(v)\n"}
-expected=[]
+expected=[{file="case.py",start=7,end=8}]
 
 
 [[cases]]

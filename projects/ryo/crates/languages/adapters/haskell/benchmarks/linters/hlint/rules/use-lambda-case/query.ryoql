@@ -1,0 +1,15 @@
+match l: lambda {
+    ancestor haskell {
+        has pr: pragma {
+            has pt: token "pragma-lex" where pt.matches = "\bLambdaCase\b"
+        } where pr.static_name = "LANGUAGE"
+    },
+    patterns: patterns {
+        count(has _) = 1,
+        has p: variable where p.binding_reads = 1
+    },
+    expression: case {
+        has s: variable
+    }
+} where s.binding_id = p.binding_id;
+emit l suppress comments("Use lambda-case") from "haskell/hlint/hlint-directives";

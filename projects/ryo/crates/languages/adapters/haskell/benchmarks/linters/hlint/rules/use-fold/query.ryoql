@@ -1,0 +1,14 @@
+match a: apply {
+    function: fm: variable where fm.static_name = "foldMap",
+    argument: idv: variable where idv.qualified_name = "Prelude.id"
+};
+emit a suppress comments("Use fold") from "haskell/hlint/hlint-directives";
+
+match a: apply {
+    function: apply {
+        function: fr: variable where fr.qualified_name = "Prelude.foldr",
+        argument: ma: variable where ma.static_name = "mappend"
+    },
+    argument: me: variable where me.static_name = "mempty"
+};
+emit a suppress comments("Use fold") from "haskell/hlint/hlint-directives";

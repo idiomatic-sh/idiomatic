@@ -1,0 +1,17 @@
+match w: wildcard {
+    parent "select-item" {
+        parent s: select {
+            parent q: query {
+                parent script
+            },
+            from: "from-clause" {
+                has "table-with-joins" {
+                    relation: t: "table-ref" {
+                        not exists declaration cte
+                    }
+                }
+            }
+        }
+    }
+};
+emit w suppress comments("AM04") from "sql/sqlfluff/sqlfluff-directives";

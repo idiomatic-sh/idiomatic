@@ -1,0 +1,27 @@
+match def_m: member {
+    name: k: string,
+    value: def_v: string,
+    parent var_obj: object {
+        has em: member { value: array } where em.static_name = "enum",
+        ancestor root_obj: object {
+            has oa: member { value: v: string } where oa.static_name = "openapi"
+        } where root_obj.qualified_name = ""
+    }
+} where def_m.static_name = "default"
+  and var_obj.qualified_name matches "^/servers/[0-9]+/variables/[^/]+$|^/paths/[^/]+/servers/[0-9]+/variables/[^/]+$|^/paths/[^/]+/(get|put|post|delete|options|head|patch|trace)/servers/[0-9]+/variables/[^/]+$"
+  and v.string_decoded starts_with "3.0.";
+emit k;
+
+match def_m: member {
+    name: k: string,
+    value: def_v: string,
+    parent var_obj: object {
+        has em: member {
+            value: array {
+                has item: string
+            }
+        } where em.static_name = "enum"
+    }
+} where def_m.static_name = "default"
+  and item.string_decoded = def_v.string_decoded;
+exclude k;

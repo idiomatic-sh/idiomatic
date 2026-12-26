@@ -5,13 +5,23 @@ use instrumentation::{CountAmount, Instruments};
 use ryo_table::table::types::Offset;
 use ryo_tree::tree_read::types::{DiagnosticCode, DiagnosticPhase, TreeImpact};
 
+/// Timing starts on the first diagnostic in the batch.
+#[derive(Debug, Default)]
+pub(super) enum BatchTiming<S> {
+    /// No diagnostic seen.
+    #[default]
+    Idle,
+    /// Start mark for this batch.
+    Running(S),
+}
+
 /// Measures one non-empty diagnostic row batch on the thread that opened it.
 #[derive(Debug)]
 pub(super) struct DiagnosticBatch<'a, I: Instruments> {
     /// Observes this worker's nonempty batch.
     pub(super) instruments: &'a I,
     /// Filled by the first pull, then consumed on close.
-    pub(super) start: Option<I::Start>,
+    pub(super) start: BatchTiming<I::Start>,
     /// Rows already returned to the consumer.
     pub(super) emitted: CountAmount,
     /// Always close the span on its opening thread.

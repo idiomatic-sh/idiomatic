@@ -1,0 +1,6 @@
+match "while-statement" {
+    condition: t: "test-command" {
+        has n: number where n.numeric_value = 1
+    } where t.static_name in ["[", "[["]
+};
+emit t suppress comments("SC2161") from "bash/shellcheck/shellcheck-directives";

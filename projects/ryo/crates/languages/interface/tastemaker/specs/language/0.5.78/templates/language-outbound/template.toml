@@ -3,10 +3,16 @@ why = "The parser is always present. Every additional port needs a module declar
 content = '''
 //! The {{ lang }} language's outbound ports: the parser library it reads with.
 
+{% if "syntax_tree" in (captures.port | default([])) -%}
+{% for name in captures.port | default([]) -%}
+pub(crate) mod {{ name }};
+{% endfor -%}
+{% else -%}
 pub(crate) mod syntax;
 {% for name in captures.port | default([]) if name != "syntax" -%}
 pub(crate) mod {{ name }};
 {% endfor -%}
+{% endif -%}
 '''
 
 [params]

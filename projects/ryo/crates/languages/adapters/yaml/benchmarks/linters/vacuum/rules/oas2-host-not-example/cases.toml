@@ -1,0 +1,11 @@
+[[cases]]
+name = "flags_example_com_host"
+files = { "swagger.yaml" = "swagger: '2.0'\ninfo:\n  title: T\n  version: '1.0'\n  description: D\nhost: api.example.com\nschemes:\n  - https\npaths: {}\n" }
+expected = [
+    { rule = "oas2-host-not-example", file = "swagger.yaml", start = 72, end = 87 },
+]
+
+[[cases]]
+name = "accepts_real_host"
+files = { "swagger.yaml" = "swagger: '2.0'\ninfo:\n  title: T\n  version: '1.0'\n  description: D\nhost: api.acme.org\nschemes:\n  - https\npaths: {}\n" }
+expected = []

@@ -1,0 +1,53 @@
+const STRUCTURAL_PSEUDOS = [
+    "empty", "first-child", "first-of-type", "last-child", "last-of-type",
+    "nth-child", "nth-last-child", "nth-last-of-type", "nth-of-type",
+    "only-child", "only-of-type", "root"
+];
+const ELEM_PSEUDO_ELEMENTS = ["details-content", "file-selector-button", "part", "slotted"];
+pattern pseudo-name = token "ident-token" | node "function";
+
+match p: "prelude" {
+    parent "qualified-rule",
+    contains f: "function" {
+        not exists ancestor neg: "function" where neg.static_name matches "(?i)^(?:not|has)$",
+        contains token "colon-token" { next token "colon-token" { next @pseudo-name } }
+    }
+} where lower(f.static_name) in ["is", "where"];
+emit p suppress comments("selector-no-unmatchable") from "css/stylelint/stylelint-directives";
+
+match p: "prelude" {
+    parent "qualified-rule",
+    contains token "colon-token" {
+        next token "colon-token" {
+            next pe: token "ident-token" { next token "colon-token" { next pc: @pseudo-name } }
+        }
+    }
+} where lower(pe.static_name) not in @ELEM_PSEUDO_ELEMENTS
+    and lower(pc.static_name) in @STRUCTURAL_PSEUDOS;
+emit p suppress comments("selector-no-unmatchable") from "css/stylelint/stylelint-directives";
+
+match p: "prelude" {
+    parent "qualified-rule",
+    contains token "colon-token" {
+        next h: @pseudo-name,
+        prev token "whitespace-token" { not exists prev token "comma-token" },
+        not exists prev token "colon-token"
+    }
+} where lower(h.static_name) = "host";
+emit p suppress comments("selector-no-unmatchable") from "css/stylelint/stylelint-directives";
+
+match p: "prelude" {
+    parent "qualified-rule",
+    contains tag: token "ident-token" {
+        not exists prev d: token "delim-token" where d.text in [".", "|"],
+        not exists prev token "colon-token",
+        next token "colon-token" { next pc: token "ident-token" }
+    }
+} where (
+    (lower(pc.static_name) = "checked" and lower(tag.static_name) not in ["input", "option"])
+    or (lower(pc.static_name) = "placeholder-shown" and lower(tag.static_name) not in ["input", "textarea"])
+    or (lower(pc.static_name) in ["link", "visited", "any-link"] and lower(tag.static_name) not in ["a", "area"])
+    or (lower(pc.static_name) in ["required", "optional"] and lower(tag.static_name) not in ["input", "select", "textarea"])
+    or (lower(pc.static_name) in ["disabled", "enabled"] and lower(tag.static_name) not in ["button", "fieldset", "input", "optgroup", "option", "select", "textarea"])
+);
+emit p suppress comments("selector-no-unmatchable") from "css/stylelint/stylelint-directives";

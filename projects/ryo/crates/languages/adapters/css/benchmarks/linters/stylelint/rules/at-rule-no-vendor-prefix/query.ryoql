@@ -1,0 +1,2 @@
+match r: "at-rule" where r.static_name matches "(?i)^-(?:webkit|moz|ms|o)-(?:keyframes|viewport|document|supports|media|namespace|page|font-face)$";
+emit r suppress comments("at-rule-no-vendor-prefix") from "css/stylelint/stylelint-directives";
