@@ -1,7 +1,6 @@
-//! The types of the `tokens` concept: plain data, public fields and derives, with no constructor and no inherent impl. A token is named
-//! as the standard names it, in kebab case.
+//! Closed set of JSON and JSONC lexical token kinds.
 
-/// What a token of a json syntax tree is. One closed list, each name once.
+/// Every lexical token emitted by the JSON/JSONC scanner.
 #[derive(
     Clone,
     Copy,
@@ -17,28 +16,30 @@
 #[strum(serialize_all = "kebab-case")]
 #[repr(u16)]
 pub(crate) enum Token {
-    /// `[`, which opens an array. `begin-array`.
-    BeginArray,
-    /// `{`, which opens an object. `begin-object`.
-    BeginObject,
-    /// `]`, which closes an array. `end-array`.
-    EndArray,
-    /// `}`, which closes an object. `end-object`.
-    EndObject,
-    /// `:`, between a member's name and its value. `name-separator`.
-    NameSeparator,
-    /// `,`, between members or values. `value-separator`.
-    ValueSeparator,
-    /// A string, a member's name or a value, quotes included. `string`.
-    String,
-    /// A number. `number`.
-    Number,
-    /// The literal `false`. `false`.
-    False,
-    /// The literal `null`. `null`.
-    Null,
-    /// The literal `true`. `true`.
-    True,
-    /// White space between the parts of the grammar: spaces, tabs and line ends. `ws`.
-    Ws,
+    /// Opening brace `{`.
+    OpenBrace,
+    /// Closing brace `}`.
+    CloseBrace,
+    /// Opening bracket `[`.
+    OpenBracket,
+    /// Closing bracket `]`.
+    CloseBracket,
+    /// Name separator `:`.
+    Colon,
+    /// Value separator `,`.
+    Comma,
+    /// Double-quoted string literal token.
+    StringLit,
+    /// Numeric literal token.
+    NumberLit,
+    /// Boolean literal token (`true` or `false`).
+    BooleanLit,
+    /// Null keyword token (`null`).
+    NullLit,
+    /// Line comment `// ...` (JSONC).
+    LineComment,
+    /// Block comment `/* ... */` (JSONC).
+    BlockComment,
+    /// Malformed or unrecognized lexical token.
+    ErrorLex,
 }

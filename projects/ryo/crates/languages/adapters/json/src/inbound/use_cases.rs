@@ -1,4 +1,3 @@
-//! The language's inbound use cases: the per-file walk and the repository project reader.
+//! Concrete use cases wiring domain vocabulary and parser adapters.
 
-pub(crate) mod project;
 pub(crate) mod walk;

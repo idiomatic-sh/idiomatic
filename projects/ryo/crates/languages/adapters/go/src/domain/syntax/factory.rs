@@ -1,23 +1,15 @@
-//! Construct the worker's vocabulary service.
+//! Construct the Go `SyntaxServicePort` implementation.
 
+use super::interface::SyntaxServicePort;
 use super::service::SyntaxService;
-use ryo_language::CellsServicePort as Cells;
+use crate::domain::fields::interface::FieldsServicePort;
 use ryo_language::Instruments;
-use ryo_language::TreeLookupServicePort as TreeLookup;
-use ryo_language::connection::concepts::vocabulary::types::FieldNames;
-use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
-/// Bind vocabulary measurement and the node encoder at registration.
-pub(crate) fn new<I, C, K>(
-    instruments: I,
-    cells: C,
-    lookup: impl TreeLookup,
-    fields: K,
-    names: fn(&K) -> FieldNames,
-) -> impl SyntaxServicePort + Clone + Send + Sync + 'static
+
+/// Construct a Go syntax vocabulary service backed by `fields`.
+pub(crate) fn new<I, F>(instruments: I, fields: F) -> impl SyntaxServicePort + Clone
 where
     I: Instruments,
-    K: Clone + Send + Sync + 'static,
-    C: Cells + Clone + Send + Sync + 'static,
+    F: FieldsServicePort + Clone,
 {
-    SyntaxService::new(instruments, cells, lookup, move || names(&fields))
+    SyntaxService::new(instruments, fields)
 }

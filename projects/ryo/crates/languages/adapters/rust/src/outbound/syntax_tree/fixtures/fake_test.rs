@@ -1,6 +1,6 @@
 //! Contract test for `SyntaxTreeFake`.
 
-use super::fake::SyntaxTreeFake;
+use super::SyntaxTreeFake;
 
 #[test]
 fn fake_satisfies_syntax_tree_contract() {

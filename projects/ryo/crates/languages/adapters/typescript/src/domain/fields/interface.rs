@@ -1,8 +1,9 @@
-//! Field vocabulary published by the walk worker.
+//! Publish the ordered TypeScript-ESTree field vocabulary.
+
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 
-/// Publish one name per grammar field code, including the empty role at zero.
+/// Ordered `ESTree` field vocabulary contract.
 pub(crate) trait FieldsServicePort {
-    /// Return names indexed by the code written on each edge of the tree.
+    /// Collect ordered `ESTree` field names for `WalkVocabulary`.
     fn names(&self) -> FieldNames;
 }

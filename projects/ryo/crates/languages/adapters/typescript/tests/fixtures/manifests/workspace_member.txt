@@ -1,2 +1,0 @@
-[[File("package.json"), File("packages/core/package.json")], [File("package.json"), File("packages/util/package.json")]]
-partials None

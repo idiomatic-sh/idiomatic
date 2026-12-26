@@ -1,4 +1,3 @@
-//! The use cases implemented by the html language: `project` and `walk`.
+//! Inbound use-case modules.
 
-pub(crate) mod project;
 pub(crate) mod walk;

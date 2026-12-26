@@ -1,3 +1,3 @@
-//! The `extras` concept: what a CSS tree keeps so its tokens spell the file, which the standard does not name.
+//! Non-standard CSS lexical extras (comments, BOM, and error spans).
 
 pub(crate) mod types;

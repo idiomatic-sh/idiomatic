@@ -1,0 +1,29 @@
+[package]
+name = "idiomatic-sh-ryo-haskell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+description = "Haskell language provider for Ryo"
+keywords = ["haskell", "parser", "static-analysis", "language-provider", "ryo"]
+categories = ["development-tools", "parser-implementations"]
+autobenches = false
+autotests = false
+
+[lib]
+name = "ryo_haskell"
+
+[dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0" }
+strum.workspace = true
+# The tree-sitter Haskell grammar (GHC2021/Haskell2010) and its runtime.
+tree-sitter = "=0.26.9"
+tree-sitter-haskell = "=0.24.1"
+
+[dev-dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0", features = ["testing"] }
+
+[lints]
+workspace = true

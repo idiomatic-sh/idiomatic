@@ -1,7 +1,8 @@
-//! The `syntax` domain concept: HTML syntax kinds, properties, fields, and URL classification.
+//! HTML5 grammar vocabulary publication and dialect recognition.
 
 pub(crate) mod constants;
 pub(crate) mod factory;
+pub(crate) mod interface;
 mod service;
 pub(crate) mod types;
 

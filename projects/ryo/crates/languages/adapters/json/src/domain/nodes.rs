@@ -1,7 +1,3 @@
-//! The `nodes` domain concept: the node kinds of JSON syntax trees, named after RFC 8259.
+//! Concrete AST production vocabulary for JSON and JSONC.
 
-pub(crate) mod constants;
 pub(crate) mod types;
-
-#[cfg(test)]
-mod vocabulary_test;

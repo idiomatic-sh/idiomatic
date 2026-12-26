@@ -16,18 +16,21 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, FlowEdge, FlowEnd, PatternStatus, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    FlowDemand, KindMask, NodeFacts, NodeOperator, OperatorTag, TokenSelection,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{
-    FieldCode, Flag, Instruments, MeasurementCount, NameText, OutcomeName, PointName, Position,
-    PropertyId, SyntaxAcceptance, SyntaxProperty, TokenDemand,
+    ByteSpan, FieldCode, Flag, Instruments, MeasurementCount, NameText, OutcomeName, PointName,
+    Position, PropertyId, SyntaxAcceptance, SyntaxProperty, TokenDemand,
 };
 use std::sync::{Arc, Mutex};
 
 /// Simple numeric exactness decoder for unit tests.
+#[derive(Clone, Copy)]
 struct UnitDecoder;
 
 impl DecodedServicePort for UnitDecoder {
@@ -90,7 +93,7 @@ where
         file,
         source,
         demand,
-        ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Active,
+        FlowDemand::Active,
     )
 }
 
@@ -132,6 +135,10 @@ impl<'a, T> From<(&'a mut DeepCheckConsumer, &'a T)> for DeepCheckWalk<'a, T> {
 impl TreeConsumerServicePort for DeepCheckConsumer {
     fn finish_unreported(&mut self) {}
 
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = DeepCheckWalk<'a, T>
     where
@@ -159,7 +166,7 @@ where
             let mut toks = Vec::new();
             tree.tokens(
                 node,
-                ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+                TokenSelection::All,
                 &mut toks,
             );
             assert_ne!(toks.len(), 0);
@@ -237,7 +244,7 @@ where
         }
     }
 
-    assert!(!tree.flow_graph()?.blocks.is_empty());
+    assert!(!tree.flow_region(tree.root())?.graph.blocks.is_empty());
     assert_eq!(delete_pure, Some(SyntaxValue::Number(0_i64.into())));
     assert_eq!(import_pure, Some(SyntaxValue::Number(0_i64.into())));
     assert_eq!(arrow_pure, Some(SyntaxValue::Number(1_i64.into())));
@@ -286,6 +293,10 @@ impl<'a, T> From<(&'a mut AdversarialConsumer, &'a T)> for AdversarialWalk<'a, T
 
 impl TreeConsumerServicePort for AdversarialConsumer {
     fn finish_unreported(&mut self) {}
+
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = AdversarialWalk<'a, T>
@@ -379,13 +390,18 @@ fn verify_tokens_and_cfg<T>(tree: &T) -> Result<(), WalkError>
 where
     T: SyntaxTreeServicePort,
 {
+    let fn_kind = syntax_types::kind_bits(Kind::Node(Node::FunctionDeclaration));
+    let mut fn_node = tree.root();
     let mut all_tokens = Vec::new();
     let mut stack = vec![tree.root()];
     let mut children = Vec::new();
     while let Some(node) = stack.pop() {
+        if tree.node(node).kind == fn_kind {
+            fn_node = node;
+        }
         tree.tokens(
             node,
-            ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+            TokenSelection::All,
             &mut all_tokens,
         );
         children.clear();
@@ -408,13 +424,14 @@ where
     let mut root_tokens = Vec::new();
     tree.tokens(
         tree.root(),
-        ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+        TokenSelection::All,
         &mut root_tokens,
     );
     assert!(!root_tokens.iter().any(|tok| tok.kind == jsx_ident));
     assert!(!root_tokens.iter().any(|tok| tok.kind == jsx_text));
 
-    let flow = tree.flow_graph()?;
+    let region = tree.flow_region(fn_node)?;
+    let flow = &region.graph;
     assert!(flow.blocks.iter().any(|blk| blk.end == FlowEnd::Empty));
     assert!(
         flow.blocks
@@ -449,6 +466,10 @@ impl<'a, T> From<(&'a mut DormancyConsumer, &'a T)> for DormancyWalk<'a, T> {
 impl TreeConsumerServicePort for DormancyConsumer {
     fn finish_unreported(&mut self) {}
 
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = DormancyWalk<'a, T>
     where
@@ -460,7 +481,8 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DormancyWalk<'_, T> {
         let mut stack = vec![self.1.root()];
         let mut buf = Vec::new();
         while let Some(node) = stack.pop() {
-            let _facts = self.1.node(node);
+            let facts = self.1.node(node);
+            assert!(facts.span.start <= facts.span.end);
             self.0.0 += 1;
             buf.clear();
             self.1.children(node, &mut buf);
@@ -582,15 +604,21 @@ fn run_syntax_error() -> Result<&'static str, WalkError> {
     let adapter = super::factory::new(QuietKit, UnitDecoder);
     let mut storage = adapter.storage();
     let mut consumer = DormancyConsumer(0);
-    let _accepted = open_outbound(
+    match open_outbound(
         &adapter,
         &mut consumer,
         &mut storage,
         NameText::from("broken.ts"),
         ByteSlice::from(b"const = ;".as_slice()),
         TokenDemand::NodesOnly,
-    )?;
-    Ok("unexpected")
+    ) {
+        Ok(
+            SyntaxAcceptance::Accepted
+            | SyntaxAcceptance::Rejected
+            | SyntaxAcceptance::Undetermined,
+        ) => Ok("unexpected"),
+        Err(err) => Err(err),
+    }
 }
 
 /// Consumer verifying contextual `has_token_kind` and strict child-excluding token ownership.
@@ -616,7 +644,7 @@ impl TreeConsumerServicePort for OwnershipConsumer {
         Self: 'a;
 
     fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, _span: ryo_language::ByteSpan) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OwnershipWalk<'_, T> {
@@ -639,16 +667,16 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OwnershipWalk<'_, T> {
                 let mut all_toks = Vec::new();
                 self.1.tokens(
                     node,
-                    ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+                    TokenSelection::All,
                     &mut all_toks,
                 );
                 assert!(all_toks.iter().any(|tok| tok.kind == block_tok));
-                let mut mask = ryo_language::walk::concepts::syntax_tree::schema::KindMask::empty();
-                mask.insert(block_tok);
+                let mut mask = KindMask::default();
+                mask.extend([block_tok]);
                 let mut only_block = Vec::new();
                 self.1.tokens(
                     node,
-                    ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::Only(mask),
+                    TokenSelection::Only(mask),
                     &mut only_block,
                 );
                 assert_eq!(only_block.len(), 1);
@@ -661,7 +689,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OwnershipWalk<'_, T> {
                 let mut toks = Vec::new();
                 self.1.tokens(
                     node,
-                    ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+                    TokenSelection::All,
                     &mut toks,
                 );
                 for &child in &children {
@@ -712,7 +740,7 @@ impl TreeConsumerServicePort for ContextualKindConsumer {
         Self: 'a;
 
     fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, _span: ryo_language::ByteSpan) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ContextualKindWalk<'_, T> {
@@ -727,7 +755,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ContextualKindWalk<'_, T>
             toks.clear();
             self.1.tokens(
                 node,
-                ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+                TokenSelection::All,
                 &mut toks,
             );
             for tok in &toks {
@@ -744,7 +772,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ContextualKindWalk<'_, T>
     }
 }
 
-/// Verify `({true: 1})` & `({null: 1})` isolated contextual bitsets, Program NodeId(0), `debugger /* TODO */;` trivia, and `this: Foo` ownership.
+/// Verify `({true: 1})` & `({null: 1})` isolated contextual bitsets, Program NodeId(0), `debugger /* note */;` trivia, and `this: Foo` ownership.
 fn run_token_ownership_regressions() -> Result<&'static str, WalkError> {
     let adapter = super::factory::new(QuietKit, UnitDecoder);
     let mut storage = adapter.storage();
@@ -762,7 +790,7 @@ fn run_token_ownership_regressions() -> Result<&'static str, WalkError> {
         assert_eq!(ctx_consumer.summary, "contextual_ok");
     }
     let mut consumer = OwnershipConsumer::default();
-    let source = b"({true: 1});\ndebugger /* TODO */;\nfunction f(this: Foo) {}\n";
+    let source = b"({true: 1});\ndebugger /* note */;\nfunction f(this: Foo) {}\n";
     let status = open_outbound(
         &adapter,
         &mut consumer,
@@ -807,6 +835,9 @@ impl<'a, T> From<(&'a mut OperatorParityConsumer, &'a T)> for OperatorParityWalk
 
 impl TreeConsumerServicePort for OperatorParityConsumer {
     fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = OperatorParityWalk<'a, T>
     where
@@ -821,7 +852,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OperatorParityWalk<'_, T>
             toks.clear();
             self.1.tokens(
                 node,
-                ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
+                TokenSelection::All,
                 &mut toks,
             );
             let expected = toks
@@ -829,8 +860,8 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OperatorParityWalk<'_, T>
                 .find(|tok| tok.field == op_field)
                 .map(|tok| (tok.kind, tok.field, tok.span));
             let actual = match self.1.operator(node) {
-                ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Absent => None,
-                ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Present {
+                NodeOperator::Absent => None,
+                NodeOperator::Present {
                     kind,
                     field,
                     span,
@@ -879,6 +910,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Error(WalkError::Rejected),
     },
     Case {
+        name: CaseName("ecmascript_early_syntax_errors_rejected_consistently"),
+        word: Word::Succeeds,
+        input: || run_early_syntax_errors,
+        expect: Expect::Value("early_syntax_ok"),
+    },
+    Case {
         name: CaseName("qualified_name_resolves_imports_and_respects_shadowing"),
         word: Word::Succeeds,
         input: || run_qualified_name_imports,
@@ -886,48 +923,187 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Verify `SyntaxProperty::QualifiedName` resolves ES imports and respects local shadowing.
-fn run_qualified_name_imports() -> Result<Value, Failure> {
-    struct QNameConsumer {
-        names: Vec<SyntaxValue>,
+/// Consumer capturing syntax diagnostic spans emitted during parse / early-syntax rejection.
+#[derive(Default)]
+struct DiagnosticConsumer {
+    /// Emitted diagnostic byte spans.
+    spans: Vec<ByteSpan>,
+    /// Number of accepted tree walks completed.
+    walks: usize,
+}
+
+/// Bound walk session for `DiagnosticConsumer`.
+struct DiagnosticWalk<'a, T>(&'a mut DiagnosticConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut DiagnosticConsumer, &'a T)> for DiagnosticWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut DiagnosticConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
     }
-    struct QNameWalk<'a, T>(&'a mut QNameConsumer, &'a T);
-    impl<'a, T> From<(&'a mut QNameConsumer, &'a T)> for QNameWalk<'a, T> {
-        fn from((consumer, tree): (&'a mut QNameConsumer, &'a T)) -> Self {
-            Self(consumer, tree)
-        }
+}
+
+impl TreeConsumerServicePort for DiagnosticConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        self.spans.push(span);
     }
-    impl TreeConsumerServicePort for QNameConsumer {
-        fn finish_unreported(&mut self) {}
-        type Walk<'a, T: SyntaxTreeServicePort + 'a>
-            = QNameWalk<'a, T>
-        where
-            Self: 'a;
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = DiagnosticWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiagnosticWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let root_span = self.1.node(self.1.root()).span;
+        assert!(root_span.start <= root_span.end);
+        self.0.walks += 1;
+        Ok(())
     }
-    impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QNameWalk<'_, T> {
-        fn run(&mut self) -> Result<(), WalkError> {
-            let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
-            let member_kind = syntax_types::kind_bits(Kind::Node(Node::MemberExpression));
-            let mut stack = vec![self.1.root()];
-            let mut children = Vec::new();
-            while let Some(node) = stack.pop() {
-                let info = self.1.node(node);
-                if info.kind == ident_kind || info.kind == member_kind {
-                    let val = self.1.fact(node, SyntaxProperty::QualifiedName)?;
-                    if val != SyntaxValue::Absent {
-                        self.0.names.push(val);
-                    }
-                }
-                children.clear();
-                self.1.children(node, &mut children);
-                for &child in children.iter().rev() {
-                    stack.push(child);
+}
+
+/// Verify ECMAScript early syntax errors (e.g., strict-mode duplicate formal parameters) are rejected.
+fn run_early_syntax_errors() -> Result<Value, Failure> {
+    let adapter = super::factory::new(QuietKit, UnitDecoder);
+    let mut storage = adapter.storage();
+
+    // Strict-mode script (`conway.js`-style duplicate formal parameters) MUST be rejected.
+    let mut conway_consumer = DiagnosticConsumer::default();
+    let res = open_outbound(
+        &adapter,
+        &mut conway_consumer,
+        &mut storage,
+        NameText::from("conway.js"),
+        ByteSlice::from(b"\"use strict\";\nfunction step(a, a) { return a; }\n".as_slice()),
+        TokenDemand::NodesOnly,
+    );
+    assert_eq!(res, Err(WalkError::Rejected));
+    assert_ne!(conway_consumer.spans.len(), 0);
+    assert_eq!(conway_consumer.walks, 0);
+
+    // ES module (`strict.mjs`) is implicitly strict -> duplicate formal parameters rejected.
+    let mut module_consumer = DiagnosticConsumer::default();
+    let res_mjs = open_outbound(
+        &adapter,
+        &mut module_consumer,
+        &mut storage,
+        NameText::from("strict.mjs"),
+        ByteSlice::from(b"export function f(x, x) { return x; }\n".as_slice()),
+        TokenDemand::NodesOnly,
+    );
+    assert_eq!(res_mjs, Err(WalkError::Rejected));
+    assert_ne!(module_consumer.spans.len(), 0);
+    assert_eq!(module_consumer.walks, 0);
+
+    // Non-strict JS script allows duplicate formal parameters -> accepted.
+    let mut sloppy_consumer = DiagnosticConsumer::default();
+    let res_sloppy = open_outbound(
+        &adapter,
+        &mut sloppy_consumer,
+        &mut storage,
+        NameText::from("sloppy.js"),
+        ByteSlice::from(b"function f(a, a) { return a; }\n".as_slice()),
+        TokenDemand::NodesOnly,
+    )?;
+    assert_eq!(res_sloppy, SyntaxAcceptance::Accepted);
+    assert_eq!(sloppy_consumer.spans.len(), 0);
+    assert_eq!(sloppy_consumer.walks, 1);
+    Ok("early_syntax_ok")
+}
+
+/// Consumer collecting resolved `SyntaxProperty::QualifiedName` values.
+struct QNameConsumer {
+    names: Vec<SyntaxValue>,
+}
+
+/// Bound walk session for `QNameConsumer`.
+struct QNameWalk<'a, T>(&'a mut QNameConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut QNameConsumer, &'a T)> for QNameWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut QNameConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for QNameConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = QNameWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QNameWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
+        let member_kind = syntax_types::kind_bits(Kind::Node(Node::MemberExpression));
+        let mut stack = vec![self.1.root()];
+        let mut children = Vec::new();
+        while let Some(node) = stack.pop() {
+            let info = self.1.node(node);
+            if info.kind == ident_kind || info.kind == member_kind {
+                let val = self.1.fact(node, SyntaxProperty::QualifiedName)?;
+                if val != SyntaxValue::Absent {
+                    self.0.names.push(val);
                 }
             }
-            Ok(())
+            children.clear();
+            self.1.children(node, &mut children);
+            for &child in children.iter().rev() {
+                stack.push(child);
+            }
         }
+        Ok(())
     }
+}
 
+/// Consumer recording extracted operator slices across a parsed file.
+struct OpConsumer {
+    /// Original source text.
+    src: &'static str,
+    /// Collected operator token texts.
+    ops: Vec<String>,
+}
+
+/// Bound walk session for `OpConsumer`.
+struct OpWalk<'a, T>(&'a mut OpConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut OpConsumer, &'a T)> for OpWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut OpConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for OpConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = OpWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OpWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        for &(node, _) in &collect_nodes(self.1) {
+            if let NodeOperator::Present { span, .. } = self.1.operator(node) {
+                let lo = usize::try_from(u32::from(span.start)).unwrap_or(0);
+                let hi = usize::try_from(u32::from(span.end)).unwrap_or(0);
+                if let Some(slice) = self.0.src.get(lo..hi) {
+                    self.0.ops.push(slice.to_owned());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Verify `SyntaxProperty::QualifiedName` resolves ES imports and respects local shadowing.
+fn run_qualified_name_imports() -> Result<Value, Failure> {
     let adapter = super::factory::new(QuietKit, UnitDecoder);
     let mut storage = adapter.storage();
     let mut consumer = QNameConsumer { names: Vec::new() };
@@ -952,32 +1128,11 @@ fn run_qualified_name_imports() -> Result<Value, Failure> {
     );
 
     // Ensure U+2028/U+2029 line terminators inside `//` comments advance by full UTF-8 char length when locating operators.
-    struct OpConsumer {
-        src: &'static str,
-        ops: Vec<String>,
-    }
-    struct OpWalk<'a, T>(&'a mut OpConsumer, &'a T);
-    impl<'a, T> From<(&'a mut OpConsumer, &'a T)> for OpWalk<'a, T> {
-        fn from((c, t): (&'a mut OpConsumer, &'a T)) -> Self { Self(c, t) }
-    }
-    impl TreeConsumerServicePort for OpConsumer {
-        fn finish_unreported(&mut self) {}
-        type Walk<'a, T: SyntaxTreeServicePort + 'a> = OpWalk<'a, T> where Self: 'a;
-    }
-    impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OpWalk<'_, T> {
-        fn run(&mut self) -> Result<(), WalkError> {
-            for &(node, _) in &collect_nodes(self.1) {
-                if let ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Present { span, .. } = self.1.operator(node) {
-                    let lo = usize::try_from(u32::from(span.start)).unwrap_or(0);
-                    let hi = usize::try_from(u32::from(span.end)).unwrap_or(0);
-                    self.0.ops.push(self.0.src[lo..hi].to_owned());
-                }
-            }
-            Ok(())
-        }
-    }
     let op_src = "a // c\u{2028} < b;\nc // d\u{2029} === d;\n";
-    let mut op_consumer = OpConsumer { src: op_src, ops: Vec::new() };
+    let mut op_consumer = OpConsumer {
+        src: op_src,
+        ops: Vec::new(),
+    };
     assert_eq!(
         open_outbound(
             &adapter,

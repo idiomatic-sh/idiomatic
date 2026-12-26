@@ -1,0 +1,208 @@
+//! Lexical token projection and lazy JSONC comment collection.
+
+use super::super::schemas;
+use super::super::types::{JsonInner, JsonNode, SourceText};
+use crate::domain::extras::types::Extra;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
+use crate::domain::tokens::types::Token;
+use jsonc_parser::Scanner;
+use jsonc_parser::ast::Value;
+use jsonc_parser::common::{Range, Ranged};
+use jsonc_parser::tokens::{Token as Scanned, TokenAndRange};
+use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    KindMask, SyntaxToken, TokenSelection, TokenSignificance,
+};
+use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
+
+/// Map a `jsonc_parser` scanned token to its JSON `KindBits`.
+pub(in super::super) fn token_kind(token: &Scanned<'_>) -> KindBits {
+    let mapped = match token {
+        Scanned::OpenBrace => Token::OpenBrace,
+        Scanned::CloseBrace => Token::CloseBrace,
+        Scanned::OpenBracket => Token::OpenBracket,
+        Scanned::CloseBracket => Token::CloseBracket,
+        Scanned::Colon => Token::Colon,
+        Scanned::Comma => Token::Comma,
+        Scanned::String(_) | Scanned::Word(_) => Token::StringLit,
+        Scanned::Number(_) => Token::NumberLit,
+        Scanned::Boolean(_) => Token::BooleanLit,
+        Scanned::Null => Token::NullLit,
+        Scanned::CommentLine(_) => Token::LineComment,
+        Scanned::CommentBlock(_) => Token::BlockComment,
+    };
+    syntax_types::kind_bits(Kind::Token(mapped))
+}
+
+/// Build the exact `KindMask` of lexical tokens present in `tokens`.
+pub(in super::super) fn collect_token_kinds(
+    tokens: &[TokenAndRange<'_>],
+    source: SourceText<'_>,
+) -> KindMask {
+    let mut mask = KindMask::default();
+    let mut prev_end = 0_usize;
+    let ws_kind = syntax_types::kind_bits(Kind::Extra(Extra::Ws));
+    for item in tokens {
+        if item.range.start > prev_end {
+            mask.extend([ws_kind]);
+        }
+        mask.extend([token_kind(&item.token)]);
+        prev_end = item.range.end;
+    }
+    if prev_end < source.0.len() {
+        mask.extend([ws_kind]);
+    }
+    mask
+}
+
+/// Collect direct lexical tokens owned by `node` (excluding tokens inside direct child AST nodes).
+pub(in super::super) fn direct_tokens(
+    node: JsonNode<'_>,
+    tokens: &[TokenAndRange<'_>],
+    bom: Offset,
+    source_len: Offset,
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    let span = schemas::node_span(node, bom, source_len);
+    let shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
+    let start_local = usize::try_from(u32::from(span.start))
+        .unwrap_or(0_usize)
+        .saturating_sub(shift);
+    let end_local = usize::try_from(u32::from(span.end))
+        .unwrap_or(0_usize)
+        .saturating_sub(shift);
+    let child_ranges = direct_child_ranges(node);
+    let first_idx = tokens.partition_point(|tok| tok.range.end <= start_local);
+    for tok in tokens.get(first_idx..).unwrap_or_default() {
+        if tok.range.start >= end_local {
+            break;
+        }
+        if is_inside_any(tok.range, &child_ranges) == Flag::Raised {
+            continue;
+        }
+        let kind = token_kind(&tok.token);
+        let significance = match tok.token {
+            Scanned::CommentLine(_) | Scanned::CommentBlock(_) => TokenSignificance::Trivia,
+            Scanned::OpenBrace
+            | Scanned::CloseBrace
+            | Scanned::OpenBracket
+            | Scanned::CloseBracket
+            | Scanned::Colon
+            | Scanned::Comma
+            | Scanned::String(_)
+            | Scanned::Word(_)
+            | Scanned::Boolean(_)
+            | Scanned::Number(_)
+            | Scanned::Null => TokenSignificance::Significant,
+        };
+        let include = match selection {
+            TokenSelection::All => Flag::Raised,
+            TokenSelection::SignificantOnly => {
+                if significance == TokenSignificance::Significant {
+                    Flag::Raised
+                } else {
+                    Flag::Lowered
+                }
+            }
+            TokenSelection::Only(mask) => mask[kind],
+        };
+        if include == Flag::Lowered {
+            continue;
+        }
+        out.push(SyntaxToken {
+            kind,
+            field: FieldCode::NO_FIELD,
+            span: schemas::range_span(tok.range, bom),
+            significance,
+        });
+    }
+}
+
+/// Collect direct child AST byte ranges of `node` so `direct_tokens` skips child-owned tokens.
+fn direct_child_ranges(node: JsonNode<'_>) -> Vec<Range> {
+    match node.inner {
+        JsonInner::Value(Value::Object(obj)) => {
+            obj.properties.iter().map(Ranged::range).collect()
+        }
+        JsonInner::Value(Value::Array(arr)) => {
+            arr.elements.iter().map(Ranged::range).collect()
+        }
+        JsonInner::Member(prop) => vec![prop.name.range(), prop.value.range()],
+        JsonInner::Root
+        | JsonInner::PropName(_)
+        | JsonInner::Value(
+            Value::StringLit(_)
+            | Value::NumberLit(_)
+            | Value::BooleanLit(_)
+            | Value::NullKeyword(_),
+        ) => Vec::new(),
+    }
+}
+
+/// Return `Flag::Raised` when `range` falls inside any direct child range.
+fn is_inside_any(range: Range, children: &[Range]) -> Flag {
+    let idx = children.partition_point(|child| child.end <= range.start);
+    if children
+        .get(idx)
+        .is_some_and(|child| range.start >= child.start && range.end <= child.end)
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Lazily scan JSONC line and block comments in byte order using `jsonc_parser::Scanner`.
+pub(in super::super) fn collect_comments(
+    source: SourceText<'_>,
+    bom: Offset,
+) -> Box<[RawComment]> {
+    let mut out = Vec::new();
+    let mut scanner = Scanner::new(source.0, &schemas::scanner_options());
+    while let Ok(Some(token)) = scanner.scan() {
+        let start = scanner.token_start();
+        let end = scanner.token_end();
+        match token {
+            Scanned::CommentLine(_) => {
+                let body_start = start.saturating_add(2_usize).min(end);
+                out.push(RawComment {
+                    span: ByteSpan {
+                        start: schemas::to_offset(start, bom),
+                        end: schemas::to_offset(end, bom),
+                    },
+                    body: ByteSpan {
+                        start: schemas::to_offset(body_start, bom),
+                        end: schemas::to_offset(end, bom),
+                    },
+                });
+            }
+            Scanned::CommentBlock(_) => {
+                let body_start = start.saturating_add(2_usize).min(end);
+                let body_end = end.saturating_sub(2_usize).max(body_start);
+                out.push(RawComment {
+                    span: ByteSpan {
+                        start: schemas::to_offset(start, bom),
+                        end: schemas::to_offset(end, bom),
+                    },
+                    body: ByteSpan {
+                        start: schemas::to_offset(body_start, bom),
+                        end: schemas::to_offset(body_end, bom),
+                    },
+                });
+            }
+            Scanned::OpenBrace
+            | Scanned::CloseBrace
+            | Scanned::OpenBracket
+            | Scanned::CloseBracket
+            | Scanned::Colon
+            | Scanned::Comma
+            | Scanned::String(_)
+            | Scanned::Word(_)
+            | Scanned::Boolean(_)
+            | Scanned::Number(_)
+            | Scanned::Null => {}
+        }
+    }
+    out.into_boxed_slice()
+}

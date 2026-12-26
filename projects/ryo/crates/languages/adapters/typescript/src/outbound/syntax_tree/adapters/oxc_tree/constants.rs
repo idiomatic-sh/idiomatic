@@ -3,11 +3,185 @@
 /// Maximum retained Oxc arena capacity across files on one worker (256 KiB).
 pub(super) const ALLOCATOR_RETAIN_BYTES: usize = 256 * 1024;
 
+/// Empty string constant.
+pub(super) const EMPTY: &str = "";
+
+/// Keyword key marking TypeScript `import("...", { with: ... })` options.
+pub(super) const IMPORT_OPTIONS_KEY: &str = "with";
+
 /// Synthetic meta-property identifiers for `import.meta`.
 pub(super) const IMPORT_META: [&str; 2] = ["import", "meta"];
 
 /// Synthetic meta-property identifiers for `new.target`.
 pub(super) const NEW_TARGET: [&str; 2] = ["new", "target"];
+
+/// Base64url alphabet for inline 128-bit `ExpressionKey` digests.
+pub(super) const BASE64URL_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// Boolean literal spelling `true`.
+pub(super) const LITERAL_TRUE: &str = "true";
+/// Boolean literal spelling `false`.
+pub(super) const LITERAL_FALSE: &str = "false";
+/// Null literal spelling `null`.
+pub(super) const LITERAL_NULL: &str = "null";
+
+/// Left parenthesis token text.
+pub(super) const PAREN_OPEN: &str = "(";
+/// Right parenthesis token text.
+pub(super) const PAREN_CLOSE: &str = ")";
+
+/// ECMAScript/TypeScript reserved keywords recognized by the gap lexical scanner.
+pub(super) const KW_BREAK: &str = "break";
+/// `case` keyword.
+pub(super) const KW_CASE: &str = "case";
+/// `catch` keyword.
+pub(super) const KW_CATCH: &str = "catch";
+/// `class` keyword.
+pub(super) const KW_CLASS: &str = "class";
+/// `const` keyword.
+pub(super) const KW_CONST: &str = "const";
+/// `continue` keyword.
+pub(super) const KW_CONTINUE: &str = "continue";
+/// `debugger` keyword.
+pub(super) const KW_DEBUGGER: &str = "debugger";
+/// `default` keyword.
+pub(super) const KW_DEFAULT: &str = "default";
+/// `delete` keyword.
+pub(super) const KW_DELETE: &str = "delete";
+/// `do` keyword.
+pub(super) const KW_DO: &str = "do";
+/// `else` keyword.
+pub(super) const KW_ELSE: &str = "else";
+/// `enum` keyword.
+pub(super) const KW_ENUM: &str = "enum";
+/// `export` keyword.
+pub(super) const KW_EXPORT: &str = "export";
+/// `extends` keyword.
+pub(super) const KW_EXTENDS: &str = "extends";
+/// `finally` keyword.
+pub(super) const KW_FINALLY: &str = "finally";
+/// `for` keyword.
+pub(super) const KW_FOR: &str = "for";
+/// `function` keyword.
+pub(super) const KW_FUNCTION: &str = "function";
+/// `if` keyword.
+pub(super) const KW_IF: &str = "if";
+/// `import` keyword.
+pub(super) const KW_IMPORT: &str = "import";
+/// `in` keyword.
+pub(super) const KW_IN: &str = "in";
+/// `instanceof` keyword.
+pub(super) const KW_INSTANCEOF: &str = "instanceof";
+/// `new` keyword.
+pub(super) const KW_NEW: &str = "new";
+/// `return` keyword.
+pub(super) const KW_RETURN: &str = "return";
+/// `super` keyword.
+pub(super) const KW_SUPER: &str = "super";
+/// `switch` keyword.
+pub(super) const KW_SWITCH: &str = "switch";
+/// `this` keyword.
+pub(super) const KW_THIS: &str = "this";
+/// `throw` keyword.
+pub(super) const KW_THROW: &str = "throw";
+/// `try` keyword.
+pub(super) const KW_TRY: &str = "try";
+/// `typeof` keyword.
+pub(super) const KW_TYPEOF: &str = "typeof";
+/// `var` keyword.
+pub(super) const KW_VAR: &str = "var";
+/// `void` keyword.
+pub(super) const KW_VOID: &str = "void";
+/// `while` keyword.
+pub(super) const KW_WHILE: &str = "while";
+/// `with` keyword.
+pub(super) const KW_WITH: &str = "with";
+/// `implements` keyword.
+pub(super) const KW_IMPLEMENTS: &str = "implements";
+/// `interface` keyword.
+pub(super) const KW_INTERFACE: &str = "interface";
+/// `let` keyword.
+pub(super) const KW_LET: &str = "let";
+/// `package` keyword.
+pub(super) const KW_PACKAGE: &str = "package";
+/// `private` keyword.
+pub(super) const KW_PRIVATE: &str = "private";
+/// `protected` keyword.
+pub(super) const KW_PROTECTED: &str = "protected";
+/// `public` keyword.
+pub(super) const KW_PUBLIC: &str = "public";
+/// `static` keyword.
+pub(super) const KW_STATIC: &str = "static";
+/// `yield` keyword.
+pub(super) const KW_YIELD: &str = "yield";
+
+/// Multi-byte punctuator prefixes for the gap scanner.
+pub(super) const PUNCT_SPREAD: &[u8] = b"...";
+/// `??=` punctuator.
+pub(super) const PUNCT_NULLISH_ASSIGN: &[u8] = b"??=";
+/// `??` punctuator.
+pub(super) const PUNCT_NULLISH: &[u8] = b"??";
+/// `?.` punctuator.
+pub(super) const PUNCT_OPTIONAL_CHAIN: &[u8] = b"?.";
+/// `===` punctuator.
+pub(super) const PUNCT_STRICT_EQ: &[u8] = b"===";
+/// `==` punctuator.
+pub(super) const PUNCT_EQ: &[u8] = b"==";
+/// `=>` punctuator.
+pub(super) const PUNCT_ARROW: &[u8] = b"=>";
+/// `!==` punctuator.
+pub(super) const PUNCT_STRICT_NE: &[u8] = b"!==";
+/// `!=` punctuator.
+pub(super) const PUNCT_NE: &[u8] = b"!=";
+/// `<<=` punctuator.
+pub(super) const PUNCT_SHL_ASSIGN: &[u8] = b"<<=";
+/// `<=` punctuator.
+pub(super) const PUNCT_LE: &[u8] = b"<=";
+/// `<<` punctuator.
+pub(super) const PUNCT_SHL: &[u8] = b"<<";
+/// `>>>=` punctuator.
+pub(super) const PUNCT_USHR_ASSIGN: &[u8] = b">>>=";
+/// `>>>` punctuator.
+pub(super) const PUNCT_USHR: &[u8] = b">>>";
+/// `>>=` punctuator.
+pub(super) const PUNCT_SHR_ASSIGN: &[u8] = b">>=";
+/// `>=` punctuator.
+pub(super) const PUNCT_GE: &[u8] = b">=";
+/// `>>` punctuator.
+pub(super) const PUNCT_SHR: &[u8] = b">>";
+/// `++` punctuator.
+pub(super) const PUNCT_INC: &[u8] = b"++";
+/// `+=` punctuator.
+pub(super) const PUNCT_ADD_ASSIGN: &[u8] = b"+=";
+/// `--` punctuator.
+pub(super) const PUNCT_DEC: &[u8] = b"--";
+/// `-=` punctuator.
+pub(super) const PUNCT_SUB_ASSIGN: &[u8] = b"-=";
+/// `**=` punctuator.
+pub(super) const PUNCT_POW_ASSIGN: &[u8] = b"**=";
+/// `**` punctuator.
+pub(super) const PUNCT_POW: &[u8] = b"**";
+/// `*=` punctuator.
+pub(super) const PUNCT_MUL_ASSIGN: &[u8] = b"*=";
+/// `/=` punctuator.
+pub(super) const PUNCT_DIV_ASSIGN: &[u8] = b"/=";
+/// `%=` punctuator.
+pub(super) const PUNCT_MOD_ASSIGN: &[u8] = b"%=";
+/// `&&=` punctuator.
+pub(super) const PUNCT_AND_ASSIGN: &[u8] = b"&&=";
+/// `&&` punctuator.
+pub(super) const PUNCT_AND: &[u8] = b"&&";
+/// `&=` punctuator.
+pub(super) const PUNCT_BIT_AND_ASSIGN: &[u8] = b"&=";
+/// `||=` punctuator.
+pub(super) const PUNCT_OR_ASSIGN: &[u8] = b"||=";
+/// `||` punctuator.
+pub(super) const PUNCT_OR: &[u8] = b"||";
+/// `|=` punctuator.
+pub(super) const PUNCT_BIT_OR_ASSIGN: &[u8] = b"|=";
+/// `^=` punctuator.
+pub(super) const PUNCT_BIT_XOR_ASSIGN: &[u8] = b"^=";
 
 /// Global constructor name for dynamic regular-expression carriers.
 pub(super) const REGEXP_CONSTRUCTOR: &str = "RegExp";
@@ -45,8 +219,76 @@ pub(super) const CATCH: &str = "catch";
 pub(super) const ENUM: &str = "enum";
 /// TypeScript interface binding kind.
 pub(super) const INTERFACE: &str = "interface";
+/// TypeScript type alias binding kind.
+pub(super) const TYPE: &str = "type";
 /// Ordinary variable binding kind.
 pub(super) const VARIABLE: &str = "variable";
+
+/// ECMAScript global object value properties treated as built-ins when unbound.
+pub(super) const BUILTINS: &[&str] = &[
+    "AggregateError",
+    "Array",
+    "ArrayBuffer",
+    "Atomics",
+    "BigInt",
+    "BigInt64Array",
+    "BigUint64Array",
+    "Boolean",
+    "DataView",
+    "Date",
+    "Error",
+    "EvalError",
+    "FinalizationRegistry",
+    "Float16Array",
+    "Float32Array",
+    "Float64Array",
+    "Function",
+    "Infinity",
+    "Int16Array",
+    "Int32Array",
+    "Int8Array",
+    "Intl",
+    "Iterator",
+    "JSON",
+    "Map",
+    "Math",
+    "NaN",
+    "Number",
+    "Object",
+    "Promise",
+    "Proxy",
+    "RangeError",
+    "ReferenceError",
+    "Reflect",
+    "RegExp",
+    "Set",
+    "SharedArrayBuffer",
+    "String",
+    "Symbol",
+    "SyntaxError",
+    "TypeError",
+    "URIError",
+    "Uint16Array",
+    "Uint32Array",
+    "Uint8Array",
+    "Uint8ClampedArray",
+    "WeakMap",
+    "WeakRef",
+    "WeakSet",
+    "decodeURI",
+    "decodeURIComponent",
+    "encodeURI",
+    "encodeURIComponent",
+    "escape",
+    "eval",
+    "globalThis",
+    "isFinite",
+    "isNaN",
+    "parseFloat",
+    "parseInt",
+    "undefined",
+    "unescape",
+];
 
 /// Binding target item key for string literal aliases.
 pub(super) const STRING_TARGET: &str = "string";

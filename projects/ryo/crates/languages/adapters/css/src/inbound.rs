@@ -1,3 +1,3 @@
-//! Inbound use cases implemented by the CSS language provider.
+//! Inbound use cases of the CSS language provider.
 
 pub(crate) mod use_cases;

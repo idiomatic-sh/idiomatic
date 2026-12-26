@@ -1,38 +1,44 @@
 //! Lazy binding, symbol, and immutable alias-chain resolution over Oxc's `Semantic`.
 
 use super::super::constants::{
-    ADDITIONAL, CATCH, CLASS, ENUM, FUNCTION, IMPORT, IMPORT_EQUALS, INTERFACE, NAMESPACE,
-    NEW_PREFIX, PARAMETER, PRIMARY, STRING_TARGET, TEMPLATE_TARGET, VARIABLE,
+    ADDITIONAL, BUILTINS, CATCH, CLASS, ENUM, FUNCTION, IMPORT, IMPORT_EQUALS, INTERFACE,
+    NAMESPACE, NEW_PREFIX, PARAMETER, PRIMARY, STRING_TARGET, TEMPLATE_TARGET, TYPE, VARIABLE,
 };
 use super::super::schemas;
 use super::super::types::{
-    AccessCounts, OxcFactMiss, OxcResolvedTarget, SymbolAccess, SymbolLookup,
+    AccessCount, AccessCounts, HopDepth, OxcFactMiss, OxcNode, OxcResolvedTarget, SourceText,
+    SymbolAccess, SymbolLookup,
 };
-use crate::domain::bindings::constants as bindings;
+use super::children;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{BindingPattern, Expression, IdentifierReference};
 use oxc_semantic::{Semantic, SymbolId};
 use oxc_span::GetSpan as _;
-use ryo_language::SyntaxProperty;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeLookup, SemanticEdge};
+use ryo_language::{ByteSpan, Flag, Offset, SyntaxProperty};
 
 /// Check whether an `IdentifierReference` is lexically unbound (not shadowed by a local declaration).
-pub(super) fn is_unbound_ident(semantic: &Semantic<'_>, ident: &IdentifierReference<'_>) -> bool {
-    ident.reference_id.get().is_none_or(|ref_id| {
+pub(super) fn is_unbound_ident(semantic: &Semantic<'_>, ident: &IdentifierReference<'_>) -> Flag {
+    if ident.reference_id.get().is_none_or(|ref_id| {
         semantic
             .scoping()
             .get_reference(ref_id)
             .symbol_id()
             .is_none()
-    })
+    }) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
 }
 
 /// Decoded static string content of a string literal or no-substitution template literal.
-pub(in super::super) fn decoded_string(kind: AstKind<'_>) -> Result<&str, OxcFactMiss> {
+pub(in super::super) fn decoded_string(kind: AstKind<'_>) -> Result<SourceText<'_>, OxcFactMiss> {
     if let AstKind::StringLiteral(lit) = kind {
-        return Ok(lit.value.as_str());
+        return Ok(SourceText(lit.value.as_str()));
     }
     if let AstKind::TemplateLiteral(tpl) = kind
         && tpl.is_no_substitution_template()
@@ -41,7 +47,7 @@ pub(in super::super) fn decoded_string(kind: AstKind<'_>) -> Result<&str, OxcFac
             .first()
             .and_then(|quasi| quasi.value.cooked.as_ref())
     {
-        return Ok(cooked.as_str());
+        return Ok(SourceText(cooked.as_str()));
     }
     Err(OxcFactMiss::Dynamic)
 }
@@ -66,6 +72,29 @@ pub(in super::super) fn resolve_target<'ast>(
         if !scopes.symbol_flags(sym).is_variable() {
             return Err(OxcFactMiss::Binding);
         }
+        let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(sym).kind() else {
+            return Err(OxcFactMiss::Binding);
+        };
+        if !matches!(decl.id, BindingPattern::BindingIdentifier(_)) {
+            return Err(OxcFactMiss::Binding);
+        }
+        let init = decl.init.as_ref().ok_or(OxcFactMiss::Binding)?;
+        let unwrapped = init.without_parentheses();
+        if decl.span.end != unwrapped.span().end {
+            return Err(OxcFactMiss::Binding);
+        }
+        let next_kind = AstKind::from_expression(unwrapped);
+        if !matches!(
+            next_kind,
+            AstKind::IdentifierReference(_)
+                | AstKind::NewExpression(_)
+                | AstKind::CallExpression(_)
+                | AstKind::RegExpLiteral(_)
+                | AstKind::StringLiteral(_)
+                | AstKind::TemplateLiteral(_)
+        ) {
+            return Err(OxcFactMiss::Binding);
+        }
         let duplicate = inline_seen
             .get(..inline_len)
             .is_some_and(|slice| slice.contains(&sym))
@@ -82,23 +111,12 @@ pub(in super::super) fn resolve_target<'ast>(
         } else {
             overflow_seen.push(sym);
         }
-        let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(sym).kind() else {
-            return Err(OxcFactMiss::Binding);
-        };
-        if !matches!(decl.id, BindingPattern::BindingIdentifier(_)) {
-            return Err(OxcFactMiss::Binding);
-        }
-        let init = decl.init.as_ref().ok_or(OxcFactMiss::Binding)?;
-        let unwrapped = init.without_parentheses();
-        if decl.span.end != unwrapped.span().end {
-            return Err(OxcFactMiss::Binding);
-        }
-        kind = AstKind::from_expression(unwrapped);
+        kind = next_kind;
         depth += 1;
     }
     Ok(OxcResolvedTarget {
         target: kind,
-        depth,
+        depth: HopDepth(depth),
     })
 }
 
@@ -106,7 +124,7 @@ pub(in super::super) fn resolve_target<'ast>(
 pub(in super::super) fn target_value(
     resolved: OxcResolvedTarget<'_>,
 ) -> Result<SyntaxValue, OxcFactMiss> {
-    if resolved.depth == 0 {
+    if resolved.depth.0 == 0 {
         return Err(OxcFactMiss::Binding);
     }
     if let AstKind::IdentifierReference(ident) = resolved.target {
@@ -180,7 +198,7 @@ pub(in super::super) fn binding_fact(
             && let AstKind::IdentifierReference(ident) = kind
         {
             return Ok(SyntaxValue::BindingState(
-                if bindings::BUILTINS.contains(&ident.name.as_str()) {
+                if BUILTINS.contains(&ident.name.as_str()) {
                     BindingState::Builtin
                 } else {
                     BindingState::Unbound
@@ -222,7 +240,7 @@ pub(in super::super) fn binding_fact(
     }
     if property == SyntaxProperty::BindingKind {
         return Ok(SyntaxValue::Text(
-            binding_kind_label(semantic, sym).into(),
+            binding_kind_label(semantic, sym).0.into(),
         ));
     }
     if property == SyntaxProperty::BindingState {
@@ -235,55 +253,127 @@ pub(in super::super) fn binding_fact(
         ));
     }
     if property == SyntaxProperty::BindingReads {
-        let idx = sym.index();
-        if counts.reads.is_empty() {
-            counts.reads.resize(scopes.symbols_len(), -1);
-        }
-        let val = if let Some(slot) = counts.reads.get_mut(idx) {
-            if *slot < 0 {
-                *slot = scopes
-                    .get_resolved_references(sym)
-                    .map(|ref_item| i64::from(ref_item.is_read() || ref_item.is_type()))
-                    .sum();
-            }
-            *slot
-        } else {
-            scopes
-                .get_resolved_references(sym)
-                .map(|ref_item| i64::from(ref_item.is_read() || ref_item.is_type()))
-                .sum()
-        };
-        return Ok(SyntaxValue::Number(val.into()));
+        let total = cached_access_count(&mut counts.reads, semantic, sym, AccessCountKind::Reads);
+        return Ok(SyntaxValue::Number(total.0.into()));
     }
     if property == SyntaxProperty::BindingWrites {
-        let idx = sym.index();
-        if counts.writes.is_empty() {
-            counts.writes.resize(scopes.symbols_len(), -1);
-        }
-        let val = if let Some(slot) = counts.writes.get_mut(idx) {
-            if *slot < 0 {
-                *slot = scopes
-                    .get_resolved_references(sym)
-                    .map(|ref_item| i64::from(ref_item.is_write()))
-                    .sum();
-            }
-            *slot
-        } else {
-            scopes
-                .get_resolved_references(sym)
-                .map(|ref_item| i64::from(ref_item.is_write()))
-                .sum()
-        };
-        return Ok(SyntaxValue::Number(val.into()));
+        let total = cached_access_count(&mut counts.writes, semantic, sym, AccessCountKind::Writes);
+        return Ok(SyntaxValue::Number(total.0.into()));
     }
     Err(OxcFactMiss::Binding)
 }
 
+/// Which reference-access counter to compute for a symbol.
+#[derive(Clone, Copy)]
+enum AccessCountKind {
+    /// Read and type references.
+    Reads,
+    /// Write references.
+    Writes,
+}
+
+/// Memoize and return a symbol's read or write access count in `slots`.
+fn cached_access_count(
+    slots: &mut Vec<AccessCount>,
+    semantic: &Semantic<'_>,
+    sym: SymbolId,
+    kind: AccessCountKind,
+) -> AccessCount {
+    let scopes = semantic.scoping();
+    let idx = sym.index();
+    if slots.is_empty() {
+        slots.resize(scopes.symbols_len(), AccessCount(-1));
+    }
+    let compute = || match kind {
+        AccessCountKind::Reads => scopes
+            .get_resolved_references(sym)
+            .map(|ref_item| i64::from(ref_item.is_read() || ref_item.is_type()))
+            .sum(),
+        AccessCountKind::Writes => scopes
+            .get_resolved_references(sym)
+            .map(|ref_item| i64::from(ref_item.is_write()))
+            .sum(),
+    };
+    if let Some(slot) = slots.get_mut(idx) {
+        if slot.0 < 0 {
+            slot.0 = compute();
+        }
+        *slot
+    } else {
+        AccessCount(compute())
+    }
+}
+
+/// Locate the canonical tree node at `target` in O(AST depth) via span descent.
+pub(in super::super) fn locate_semantic_node<'ast>(
+    root: OxcNode<'ast>,
+    source_len: Offset,
+    target: ByteSpan,
+    track_ancestors: Flag,
+    ancestors: &mut Vec<OxcNode<'ast>>,
+) -> NodeLookup<OxcNode<'ast>> {
+    let anc_start = ancestors.len();
+    let mut cur = root;
+    let mut kids = Vec::with_capacity(16);
+    loop {
+        if cur.span == target {
+            return NodeLookup::Found(cur);
+        }
+        kids.clear();
+        children::push_children(cur, source_len, &mut kids);
+        let next_node = kids
+            .iter()
+            .copied()
+            .find(|ch| ch.span.start <= target.start && target.end <= ch.span.end);
+        let Some(next) = next_node else {
+            ancestors.truncate(anc_start);
+            return NodeLookup::Absent;
+        };
+        if track_ancestors == Flag::Raised {
+            ancestors.push(cur);
+        }
+        cur = next;
+    }
+}
+
+/// Resolve the declaration or shadowed outer declaration byte span via Oxc's `Scoping`.
+pub(in super::super) fn resolve_semantic_target(
+    semantic: &Semantic<'_>,
+    kind: AstKind<'_>,
+    edge: SemanticEdge,
+) -> Result<ByteSpan, OxcFactMiss> {
+    let scopes = semantic.scoping();
+    let info = symbol_access(semantic, kind)?;
+    let SymbolLookup::Bound(sym) = info.symbol else {
+        return Err(OxcFactMiss::Binding);
+    };
+    let target_sym = match edge {
+        SemanticEdge::Declaration => sym,
+        SemanticEdge::Shadowed => {
+            let name = scopes.symbol_name(sym);
+            let mut found = SymbolLookup::Unbound;
+            for anc_scope in scopes.scope_ancestors(scopes.symbol_scope_id(sym)).skip(1) {
+                if let Some(outer_sym) = scopes.get_binding(anc_scope, name.into()) {
+                    found = SymbolLookup::Bound(outer_sym);
+                    break;
+                }
+            }
+            let SymbolLookup::Bound(outer_sym) = found else {
+                return Err(OxcFactMiss::Binding);
+            };
+            outer_sym
+        }
+    };
+    Ok(schemas::byte_span(
+        semantic.symbol_declaration(target_sym).span(),
+    ))
+}
+
 /// Map a declared symbol's flags and declaration AST kind to its canonical binding kind label.
-fn binding_kind_label<'a>(semantic: &'a Semantic<'a>, sym: SymbolId) -> &'a str {
+fn binding_kind_label<'a>(semantic: &'a Semantic<'a>, sym: SymbolId) -> SourceText<'a> {
     let flags = semantic.scoping().symbol_flags(sym);
     let decl_kind = semantic.symbol_declaration(sym).kind();
-    if let AstKind::VariableDeclarator(decl) = decl_kind {
+    let label = if let AstKind::VariableDeclarator(decl) = decl_kind {
         decl.kind.as_str()
     } else if matches!(decl_kind, AstKind::ImportNamespaceSpecifier(_)) {
         NAMESPACE
@@ -307,8 +397,9 @@ fn binding_kind_label<'a>(semantic: &'a Semantic<'a>, sym: SymbolId) -> &'a str 
     } else if flags.is_interface() {
         INTERFACE
     } else if flags.is_type() {
-        bindings::TYPE
+        TYPE
     } else {
         VARIABLE
-    }
+    };
+    SourceText(label)
 }

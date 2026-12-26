@@ -246,23 +246,3 @@ pub(crate) enum Node {
     /// `NotIn`.
     NotIn,
 }
-
-/// The standard's category of a node: the sum or product type of the ASDL it is a constructor of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Category {
-    /// `mod`: a module, or an expression or a line parsed alone.
-    Module,
-    /// `stmt`: a statement.
-    Statement,
-    /// `expr`: an expression.
-    Expression,
-    /// `pattern`: a pattern of a `case`.
-    Pattern,
-    /// A part of a statement or an expression: `arguments`, `arg`, `keyword`, `alias`, `withitem`, `match_case`, `comprehension`,
-    /// `excepthandler`, `type_param`, `type_ignore`.
-    Part,
-    /// `expr_context`, `boolop`, `operator`, `unaryop`, `cmpop`: never a node of the tree.
-    Operator,
-    /// No node of the standard: a token, or a node the standard lacks.
-    Other,
-}

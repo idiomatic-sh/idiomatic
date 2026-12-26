@@ -1,53 +1,141 @@
 //! Lazy regular-expression carrier detection, shadowed-`RegExp` protection, and pattern parsing.
 
 use super::super::constants::{
-    EMPTY_PATTERN, GLOBAL, GLOBAL_THIS, HEX_ESCAPE, REGEX_DELIMITER, REGEXP_CONSTRUCTOR,
+    EMPTY, EMPTY_PATTERN, GLOBAL, GLOBAL_THIS, HEX_ESCAPE, REGEX_DELIMITER, REGEXP_CONSTRUCTOR,
     UNICODE_ESCAPE, WINDOW,
 };
 use super::super::schemas;
 use super::super::types::{
-    CachedPattern, OxcFactMiss, OxcPatternBody, OxcPatternCarrier, OxcPatternInput, RegExpNodes,
+    CachedPattern, OwnedFlags, OxcFactMiss, OxcPatternBody, OxcPatternCarrier, OxcPatternInput,
+    PatternItems, SourceText,
 };
-use super::semantics::{decoded_string, is_unbound_ident, resolve_target};
-use crate::domain::packages::constants::EMPTY;
+use super::semantics;
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{Argument, Expression};
 use oxc_regular_expression::ast::{
-    Character, CharacterClassContents, CharacterKind, LookAroundAssertionKind as Assertion,
+    Alternative, Character, CharacterClassContents, CharacterKind, Disjunction,
+    LookAroundAssertionKind as Assertion, Pattern, Term,
 };
-use oxc_regular_expression::visit::{RegExpAstKind, Visit as RegExpVisit};
+use oxc_regular_expression::visit::RegExpAstKind;
 use oxc_regular_expression::{ConstructorParser, LiteralParser, Options};
 use oxc_semantic::Semantic;
 use oxc_span::{GetSpan as _, Span};
-use ryo_language::SyntaxProperty;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     CharacterEscape, PatternClass, PatternReference, PatternSequence, PatternStatus, SyntaxItem,
     SyntaxItemKey, SyntaxValue,
 };
+use ryo_language::{Flag, SyntaxProperty};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
 
-impl<'a> RegExpVisit<'a> for RegExpNodes<'a> {
-    fn enter_node(&mut self, kind: RegExpAstKind<'a>) {
-        self.0.push(kind);
+/// Collect all parsed regular-expression AST nodes in preorder without a visitor trait impl.
+fn collect_pattern_nodes<'a>(pattern: &'a Pattern<'a>, out: &mut Vec<RegExpAstKind<'a>>) {
+    out.push(RegExpAstKind::Pattern(pattern));
+    collect_disjunction_nodes(&pattern.body, out);
+}
+
+/// Collect nodes inside a regex disjunction.
+fn collect_disjunction_nodes<'a>(disj: &'a Disjunction<'a>, out: &mut Vec<RegExpAstKind<'a>>) {
+    out.push(RegExpAstKind::Disjunction(disj));
+    for alt in &disj.body {
+        collect_alternative_nodes(alt, out);
+    }
+}
+
+/// Collect nodes inside a regex alternative.
+fn collect_alternative_nodes<'a>(alt: &'a Alternative<'a>, out: &mut Vec<RegExpAstKind<'a>>) {
+    out.push(RegExpAstKind::Alternative(alt));
+    for term in &alt.body {
+        collect_term_nodes(term, out);
+    }
+}
+
+/// Collect nodes inside a regex term.
+fn collect_term_nodes<'a>(term: &'a Term<'a>, out: &mut Vec<RegExpAstKind<'a>>) {
+    match term {
+        Term::BoundaryAssertion(it) => out.push(RegExpAstKind::BoundaryAssertion(it)),
+        Term::LookAroundAssertion(it) => {
+            out.push(RegExpAstKind::LookAroundAssertion(it));
+            collect_disjunction_nodes(&it.body, out);
+        }
+        Term::Quantifier(it) => {
+            out.push(RegExpAstKind::Quantifier(it));
+            collect_term_nodes(&it.body, out);
+        }
+        Term::Character(it) => out.push(RegExpAstKind::Character(it)),
+        Term::Dot(it) => out.push(RegExpAstKind::Dot(it)),
+        Term::CharacterClassEscape(it) => out.push(RegExpAstKind::CharacterClassEscape(it)),
+        Term::UnicodePropertyEscape(it) => out.push(RegExpAstKind::UnicodePropertyEscape(it)),
+        Term::CharacterClass(it) => {
+            out.push(RegExpAstKind::CharacterClass(it));
+            for entry in &it.body {
+                collect_class_contents(entry, out);
+            }
+        }
+        Term::CapturingGroup(it) => {
+            out.push(RegExpAstKind::CapturingGroup(it));
+            collect_disjunction_nodes(&it.body, out);
+        }
+        Term::IgnoreGroup(it) => {
+            out.push(RegExpAstKind::IgnoreGroup(it));
+            collect_disjunction_nodes(&it.body, out);
+        }
+        Term::IndexedReference(it) => out.push(RegExpAstKind::IndexedReference(it)),
+        Term::NamedReference(it) => out.push(RegExpAstKind::NamedReference(it)),
+    }
+}
+
+/// Collect nodes inside a regex character class.
+fn collect_class_contents<'a>(
+    entry: &'a CharacterClassContents<'a>,
+    out: &mut Vec<RegExpAstKind<'a>>,
+) {
+    match entry {
+        CharacterClassContents::CharacterClassRange(it) => {
+            out.push(RegExpAstKind::CharacterClassRange(it));
+            out.push(RegExpAstKind::Character(&it.min));
+            out.push(RegExpAstKind::Character(&it.max));
+        }
+        CharacterClassContents::CharacterClassEscape(it) => {
+            out.push(RegExpAstKind::CharacterClassEscape(it));
+        }
+        CharacterClassContents::UnicodePropertyEscape(it) => {
+            out.push(RegExpAstKind::UnicodePropertyEscape(it));
+        }
+        CharacterClassContents::Character(it) => out.push(RegExpAstKind::Character(it)),
+        CharacterClassContents::NestedCharacterClass(it) => {
+            out.push(RegExpAstKind::CharacterClass(it));
+            for nested in &it.body {
+                collect_class_contents(nested, out);
+            }
+        }
+        CharacterClassContents::ClassStringDisjunction(it) => {
+            for item in &it.body {
+                for ch in &item.body {
+                    out.push(RegExpAstKind::Character(ch));
+                }
+            }
+        }
     }
 }
 
 /// Extract regex literal body/flags without allocations.
 pub(in super::super) fn literal_pattern_input(
-    source: &str,
+    source: SourceText<'_>,
     span: Span,
 ) -> Result<OxcPatternInput<'_>, OxcFactMiss> {
     let (body, flags) = span
-        .source_text(source)
+        .source_text(source.0)
         .strip_prefix(REGEX_DELIMITER)
         .ok_or(OxcFactMiss::Pattern)?
         .rsplit_once(REGEX_DELIMITER)
         .ok_or(OxcFactMiss::Pattern)?;
-    let size = u32::try_from(flags.len()).map_err(|_error| OxcFactMiss::Pattern)?;
+    let Ok(size) = u32::try_from(flags.len()) else {
+        return Err(OxcFactMiss::Pattern);
+    };
     Ok(OxcPatternInput {
-        body,
-        flags,
+        body: SourceText(body),
+        flags: SourceText(flags),
         carrier: OxcPatternCarrier::Literal,
         body_kind: OxcPatternBody::Static,
         options: Options {
@@ -65,7 +153,7 @@ pub(in super::super) fn constructor_pattern_input<'a>(
 ) -> Result<OxcPatternInput<'a>, OxcFactMiss> {
     let source = semantic.source_text();
     if let AstKind::RegExpLiteral(lit) = kind {
-        return literal_pattern_input(source, lit.span);
+        return literal_pattern_input(SourceText(source), lit.span);
     }
     let (callee, args) = if let AstKind::CallExpression(call) = kind {
         (&call.callee, &call.arguments)
@@ -83,7 +171,7 @@ pub(in super::super) fn constructor_pattern_input<'a>(
                     member.object(),
                     Expression::Identifier(ident)
                         if matches!(ident.name.as_str(), GLOBAL_THIS | GLOBAL | WINDOW)
-                            && is_unbound_ident(semantic, ident)
+                            && semantics::is_unbound_ident(semantic, ident) == Flag::Raised
                 )
         })
     };
@@ -95,11 +183,15 @@ pub(in super::super) fn constructor_pattern_input<'a>(
             .as_expression()
             .ok_or(OxcFactMiss::Pattern)?
             .without_parentheses();
-        resolve_target(semantic, AstKind::from_expression(expr)).map(|resolved| resolved.target)
+        semantics::resolve_target(semantic, AstKind::from_expression(expr))
+            .map(|resolved| resolved.target)
     };
-    let first_resolved = args.first().and_then(|arg| resolve(arg).ok());
-    let body = first_resolved.filter(|dest| decoded_string(*dest).is_ok());
-    let is_regex_arg = first_resolved.is_some_and(|dest| matches!(dest, AstKind::RegExpLiteral(_)));
+    let first_resolved = args.first().map(resolve);
+    let body = match first_resolved {
+        Some(Ok(dest)) if semantics::decoded_string(dest).is_ok() => Some(dest),
+        Some(Ok(_) | Err(_)) | None => None,
+    };
+    let is_regex_arg = matches!(first_resolved, Some(Ok(AstKind::RegExpLiteral(_))));
     let flags = match args.get(1) {
         Some(arg) => Some(resolve(arg)?),
         None => None,
@@ -109,19 +201,17 @@ pub(in super::super) fn constructor_pattern_input<'a>(
     } else {
         OxcPatternBody::Dynamic
     };
-    // Never fabricate a valid status when the pattern body is dynamic and no static flags exist
-    // (unless the first argument is a regex literal carrier such as `new RegExp(/a/)`).
     if body_kind == OxcPatternBody::Dynamic && flags.is_none() && !is_regex_arg {
         return Err(OxcFactMiss::Pattern);
     }
     Ok(OxcPatternInput {
-        body: body.map_or(EMPTY_PATTERN, |dest| dest.span().source_text(source)),
+        body: SourceText(body.map_or(EMPTY_PATTERN, |dest| dest.span().source_text(source))),
         flags: match flags {
-            Some(dest) => decoded_string(dest)?,
-            None => EMPTY,
+            Some(dest) => semantics::decoded_string(dest)?,
+            None => SourceText(EMPTY),
         },
         carrier: match flags {
-            Some(dest) => OxcPatternCarrier::WithFlags(dest.span().source_text(source)),
+            Some(dest) => OxcPatternCarrier::WithFlags(SourceText(dest.span().source_text(source))),
             None => OxcPatternCarrier::Constructor,
         },
         body_kind,
@@ -146,7 +236,7 @@ pub(in super::super) fn project_cached_pattern(
             SyntaxValue::Absent
         }
     } else if property == SyntaxProperty::PatternFlags {
-        SyntaxValue::Text(cached.flags.as_str().into())
+        SyntaxValue::Text(cached.flags.0.as_str().into())
     } else if property == SyntaxProperty::PatternCharacter {
         SyntaxValue::Items(cached.characters.clone())
     } else if property == SyntaxProperty::PatternClass {
@@ -178,29 +268,27 @@ fn rel_item(owner: Span, span: Span, key: SyntaxItemKey) -> SyntaxItem {
 /// Parse one regex carrier once and cache all projected pattern columns.
 pub(in super::super) fn parse_pattern(
     arena: &Allocator,
-    source: &str,
+    source: SourceText<'_>,
     owner: Span,
     input: &OxcPatternInput<'_>,
 ) -> CachedPattern {
     let quoted = match input.carrier {
-        OxcPatternCarrier::WithFlags(raw) => Some(raw),
+        OxcPatternCarrier::WithFlags(raw) => Some(raw.0),
         OxcPatternCarrier::Literal | OxcPatternCarrier::Constructor => None,
     };
     let parsed = match input.carrier {
         OxcPatternCarrier::Literal => {
-            LiteralParser::new(arena, input.body, Some(input.flags), input.options).parse()
+            LiteralParser::new(arena, input.body.0, Some(input.flags.0), input.options).parse()
         }
         OxcPatternCarrier::Constructor | OxcPatternCarrier::WithFlags(_) => {
-            ConstructorParser::new(arena, input.body, quoted, input.options).parse()
+            ConstructorParser::new(arena, input.body.0, quoted, input.options).parse()
         }
     };
     let mut leaves = Vec::new();
     let mut issues = Vec::new();
     let status = match &parsed {
         Ok(pattern) => {
-            let mut collector = RegExpNodes::default();
-            collector.visit_pattern(pattern);
-            leaves = collector.0;
+            collect_pattern_nodes(pattern, &mut leaves);
             PatternStatus::Valid
         }
         Err(error) => {
@@ -230,39 +318,38 @@ pub(in super::super) fn parse_pattern(
             status_out
         }
     };
-    let (characters, classes, references, sequences) = if input.body_kind == OxcPatternBody::Dynamic
-    {
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+    let items = if input.body_kind == OxcPatternBody::Dynamic {
+        PatternItems {
+            characters: Vec::new(),
+            classes: Vec::new(),
+            references: Vec::new(),
+            sequences: Vec::new(),
+        }
     } else {
         collect_pattern_items(source, owner, &leaves)
     };
     CachedPattern {
         body_kind: input.body_kind,
         status,
-        flags: input.flags.to_owned(),
-        characters: characters.into_boxed_slice(),
-        classes: classes.into_boxed_slice(),
-        references: references.into_boxed_slice(),
-        sequences: sequences.into_boxed_slice(),
+        flags: OwnedFlags(input.flags.0.to_owned()),
+        characters: items.characters.into_boxed_slice(),
+        classes: items.classes.into_boxed_slice(),
+        references: items.references.into_boxed_slice(),
+        sequences: items.sequences.into_boxed_slice(),
         issues: issues.into_boxed_slice(),
     }
 }
 
 /// Collect regex character, class, backreference, and sequence items from parsed nodes.
 fn collect_pattern_items(
-    source: &str,
+    source: SourceText<'_>,
     owner: Span,
     nodes: &[RegExpAstKind<'_>],
-) -> (
-    Vec<SyntaxItem>,
-    Vec<SyntaxItem>,
-    Vec<SyntaxItem>,
-    Vec<SyntaxItem>,
-) {
-    let mut chars = Vec::new();
+) -> PatternItems {
+    let mut characters = Vec::new();
     let mut classes = Vec::new();
-    let mut refs = Vec::new();
-    let mut seqs = Vec::new();
+    let mut references = Vec::new();
+    let mut sequences = Vec::new();
     let mut groups: Vec<(u32, Option<&str>, Span)> = Vec::new();
     let mut next_group = 0_u32;
     for node in nodes {
@@ -273,7 +360,7 @@ fn collect_pattern_items(
     }
     for node in nodes {
         if let RegExpAstKind::Character(ch) = node {
-            chars.push(rel_item(owner, ch.span, char_key(ch, source)));
+            characters.push(rel_item(owner, ch.span, char_key(ch, source)));
         } else if let RegExpAstKind::CharacterClass(cls) = node {
             let class_kind = if cls.negative {
                 PatternClass::Negated
@@ -287,14 +374,14 @@ fn collect_pattern_items(
                 cls.span,
                 SyntaxItemKey::PatternClass(class_kind),
             ));
-            collect_sequences(&cls.body, owner, &mut seqs);
+            collect_sequences(&cls.body, owner, &mut sequences);
         } else if let RegExpAstKind::IndexedReference(ref_node) = node {
             let target = groups
                 .iter()
                 .find(|(idx, _, _)| *idx == ref_node.index)
                 .map(|(_, _, span)| *span);
             if let Some(group_span) = target {
-                refs.push(rel_item(
+                references.push(rel_item(
                     owner,
                     ref_node.span,
                     SyntaxItemKey::PatternReference(ref_relation(nodes, group_span, ref_node.span)),
@@ -303,7 +390,7 @@ fn collect_pattern_items(
         } else if let RegExpAstKind::NamedReference(ref_node) = node {
             for (_, name, group_span) in &groups {
                 if *name == Some(ref_node.name.as_str()) {
-                    refs.push(rel_item(
+                    references.push(rel_item(
                         owner,
                         ref_node.span,
                         SyntaxItemKey::PatternReference(ref_relation(
@@ -318,12 +405,17 @@ fn collect_pattern_items(
             // Other regex AST nodes do not emit character/class/reference items.
         }
     }
-    (chars, classes, refs, seqs)
+    PatternItems {
+        characters,
+        classes,
+        references,
+        sequences,
+    }
 }
 
 /// Classify a parsed regex character escape form.
-fn char_key(character: &Character, source: &str) -> SyntaxItemKey {
-    let raw = character.span.source_text(source);
+fn char_key(character: &Character, source: SourceText<'_>) -> SyntaxItemKey {
+    let raw = character.span.source_text(source.0);
     let escape = match character.kind {
         CharacterKind::HexadecimalEscape => CharacterEscape::Hex,
         CharacterKind::UnicodeEscape => CharacterEscape::Unicode,

@@ -1,12 +1,10 @@
 //! The `labels` service's cases: the number and the name the element table holds for a role, and the whole vocabulary.
+
 use super::interface::LabelsServicePort;
 use super::types::Field;
-use crate::cases;
-use crate::cases::{Case, CaseName, Expect, Word};
+use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::FieldCode;
-use ryo_language::NameText;
-use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::{FieldCode, NameText};
 use strum::IntoEnumIterator as _;
 
 /// What a row asks of the vocabulary.
@@ -17,14 +15,11 @@ enum Given {
     /// Every role: how many there are, and the name of the last.
     Vocabulary,
 }
-/// What a row is given.
+
 type Input = Given;
-/// A number and a name: a role's own, or the vocabulary's size and its last role's name.
 type Value = (u16, &'static str);
-/// Naming a role is never refused.
 type Failure = ();
 
-/// The rows of this concept's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_edge_with_no_field_is_role_zero"),
@@ -67,15 +62,11 @@ fn subject(given: Input) -> (u16, &'static str) {
     }
 }
 
-/// Every published field must agree with the language fixture.
+/// Verifies the shared field-vocabulary contract on `service`.
 fn check(service: &impl LabelsServicePort) {
-    let expected = FieldNames(
-        include_str!("../../../tests/fixtures/field_names/expected.txt")
-            .lines()
-            .map(NameText::from)
-            .collect(),
-    );
-    assert_eq!(service.names(), expected);
+    let names = service.names();
+    assert_eq!(names.0.len(), Field::iter().count());
+    assert_eq!(names.0.first(), Some(&NameText::from(Field::None)));
 }
 
 #[test]

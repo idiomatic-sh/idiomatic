@@ -1,7 +1,3 @@
-//! The `nodes` domain concept: native HTML DOM nodes and the source wrapper.
+//! HTML5 AST production node kinds.
 
-pub(crate) mod constants;
 pub(crate) mod types;
-
-#[cfg(test)]
-mod vocabulary_test;

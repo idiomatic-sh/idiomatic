@@ -1,2 +1,0 @@
-[[File("index.ts")], [File("lib/helper.ts")], [File("packages/core/index.ts")]]
-partials None

@@ -1,7 +1,7 @@
 //! Unit tests for `oxc_tree::schemas` grammar projections and lexical classifiers.
 
+use super::super::schemas;
 use super::super::types::LexicalContext;
-use super::{dialect_of, lexical_kind, parse_options, source_type_of};
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::domain::tokens::types::Token;
@@ -75,12 +75,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(input: Given) -> Result<Seen, WalkError> {
     match input {
-        Given::Dialect(path) => dialect_of(NameText::from(path)).map(Seen::Dialect),
+        Given::Dialect(path) => schemas::dialect_of(NameText::from(path)).map(Seen::Dialect),
         Given::JsxDefault(dialect) => {
-            source_type_of(dialect).map(|st| Seen::JsxEnabled(st.is_jsx()))
+            schemas::source_type_of(dialect).map(|st| Seen::JsxEnabled(st.is_jsx()))
         }
-        Given::Contextual(context, base) => Ok(Seen::Kind(lexical_kind(context, base))),
-        Given::NoParens => Ok(Seen::PreserveParens(parse_options().preserve_parens)),
+        Given::Contextual(context, base) => Ok(Seen::Kind(schemas::lexical_kind(context, base))),
+        Given::NoParens => Ok(Seen::PreserveParens(schemas::parse_options().preserve_parens)),
     }
 }
 

@@ -1,111 +1,110 @@
-//! Assemble the CSS vocabulary and convert between grammar and tree codes.
+//! CSS grammar vocabulary and exact static production closures.
 
-use super::types::{self, Field};
+use super::interface::SyntaxServicePort;
+use super::types::{self, Kind};
+use crate::domain::extras::types::Extra;
+use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::nodes::types::Node;
-use ryo_language::CellsServicePort as Cells;
-use ryo_language::Element;
-use ryo_language::ElementForm;
-use ryo_language::FileColumns;
-use ryo_language::FileId;
-use ryo_language::Instruments;
-use ryo_language::NameText;
-use ryo_language::NodeId;
-use ryo_language::Position;
-use ryo_language::TreeLookupServicePort as TreeLookup;
-use ryo_language::author::types::ByteSlice;
+use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
-use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
+use ryo_language::{GrammarClosure, Instruments};
 use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(@names pub(super), types);
 
-/// Builds the ordered names under the registering worker's instruments.
-#[derive(Clone)]
-pub(super) struct SyntaxService<I, C, Q> {
-    /// Encoder selected for this provider.
-    cells: C,
-    /// Resolves the element form in the published file.
-    lookup: Q,
-    /// Measures collection of the kind names.
+/// Builds the CSS grammar vocabulary under the worker's instruments.
+#[derive(Clone, Debug)]
+pub(super) struct SyntaxService<I, F> {
+    /// Worker recorder.
     instruments: I,
+    /// Ordered CSS field vocabulary service.
+    fields: F,
 }
 
-impl<Q: TreeLookup, I: Instruments, C: Cells> SyntaxService<I, C, Q> {
-    /// Bind the registering worker.
-    pub(super) const fn new(instruments: I, cells: C, lookup: Q) -> Self {
+impl<I, F> SyntaxService<I, F>
+where
+    I: Instruments,
+    F: FieldsServicePort,
+{
+    /// Bind worker instruments and field vocabulary once.
+    pub(super) const fn new(instruments: I, fields: F) -> Self {
         Self {
-            cells,
-            lookup,
             instruments,
+            fields,
         }
     }
 }
 
-impl<Q: TreeLookup, I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C, Q> {
-    fn node(&self, file: FileId, at: Position) -> NodeId {
-        self.instruments.measure_leaf(
-            concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxService.node)
-            )
-            .into(),
-            || self.cells.node_id(file, at),
-        )
-    }
-
-    fn kind(&self, table: &FileColumns, at: Position) -> NameText<'static> {
-        self.instruments.measure_leaf(
-            concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxService.kind)
-            )
-            .into(),
-            || types::kind_name(types::kind_of(Element::from((table, at)).kind)),
-        )
-    }
-
-    fn token_text<'a>(
-        &self,
-        table: &FileColumns,
-        source: ByteSlice<'a>,
-        at: Position,
-    ) -> ByteSlice<'a> {
-        self.instruments.measure_leaf(
-            concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxService.token_text)
-            )
-            .into(),
-            || {
-                if self.lookup.form_of(table, at) != ElementForm::Token {
-                    return ByteSlice::default();
-                }
-                let span = Element::from((table, at)).span;
-                let (Ok(from), Ok(to)) = (
-                    usize::try_from(u32::from(span.start)),
-                    usize::try_from(u32::from(span.end)),
-                ) else {
-                    return ByteSlice::default();
-                };
-                let bytes = <&[u8]>::from(source);
-                ByteSlice::from(bytes.get(from..to).unwrap_or_default())
-            },
-        )
-    }
-
+impl<I, F> SyntaxServicePort for SyntaxService<I, F>
+where
+    I: Instruments,
+    F: FieldsServicePort,
+{
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
-            grammar: Vec::new(),
+            grammar: grammar(),
             roots: vec![<&str>::from(Node::Stylesheet).into()],
             node_kinds: usize::from(ryo_language::kinds!(@count Node)).into(),
             kinds: kind_names(&self.instruments),
-            fields: FieldNames(Field::iter().map(NameText::from).collect()),
+            fields: self.fields.names(),
             fixed: FixedNames(Vec::new()),
         }
     }
+}
+
+/// Build one `GrammarClosure` row carrying all CSS tokens and extras alongside `children`/`descendants`.
+fn closure_row(root: Node, children: &[Node], descendants: &[Node]) -> GrammarClosure {
+    let kinds = |nodes: &[Node]| {
+        nodes
+            .iter()
+            .copied()
+            .map(Kind::Node)
+            .chain(Token::iter().map(Kind::Token))
+            .chain(Extra::iter().map(Kind::Extra))
+            .map(|kind| u16::from(types::kind_bits(kind)))
+            .collect::<Vec<_>>()
+    };
+    GrammarClosure {
+        root: u16::from(types::kind_bits(Kind::Node(root))),
+        children: kinds(children),
+        descendants: kinds(descendants),
+    }
+}
+
+/// Exact static production closures derived from CSS Syntax Level 3 (§5.2).
+fn grammar() -> Vec<GrammarClosure> {
+    let all_rule_descendants = [
+        Node::QualifiedRule,
+        Node::AtRule,
+        Node::Prelude,
+        Node::Block,
+        Node::Declaration,
+        Node::Function,
+        Node::SimpleBlock,
+    ];
+    let component_children = [Node::Function, Node::SimpleBlock];
+    let block_children = [
+        Node::Declaration,
+        Node::QualifiedRule,
+        Node::AtRule,
+        Node::Function,
+        Node::SimpleBlock,
+    ];
+    let rule_children = [Node::Prelude, Node::Block];
+
+    vec![
+        closure_row(
+            Node::Stylesheet,
+            &[Node::QualifiedRule, Node::AtRule],
+            &all_rule_descendants,
+        ),
+        closure_row(Node::QualifiedRule, &rule_children, &all_rule_descendants),
+        closure_row(Node::AtRule, &rule_children, &all_rule_descendants),
+        closure_row(Node::Block, &block_children, &all_rule_descendants),
+        closure_row(Node::Prelude, &component_children, &component_children),
+        closure_row(Node::Declaration, &component_children, &component_children),
+        closure_row(Node::Function, &component_children, &component_children),
+        closure_row(Node::SimpleBlock, &component_children, &component_children),
+    ]
 }

@@ -1,54 +1,44 @@
-//! The `nodes` vocabulary cases.
+//! Verify Go `Node` vocabulary names, count, and pinned standard.
 
 use super::constants::STANDARD;
 use super::types::Node;
-use crate::cases;
-use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::syntax::types as syntax_types;
-use crate::domain::syntax::types::Kind;
+use crate::cases::{self, Case, CaseName, Expect, Word};
+use crate::domain::syntax::types::{self as syntax_types, Kind};
 use strum::EnumCount as _;
-/// What a row asks: a node's name, how many nodes there are, or the standard.
-type Input = Question;
-/// The answer, as text.
-type Value = &'static str;
-type Failure = ();
 
-/// What a row asks of the vocabulary.
+/// Question asked against the Go node vocabulary.
 #[derive(Clone, Copy, Debug)]
 enum Question {
-    /// The name of a node, as the standard names it.
+    /// Kebab-case spelling of one node kind.
     Name(Node),
-    /// How many nodes there are.
+    /// Total concrete node kind count.
     Count,
-    /// The standard the names come from.
+    /// Pinned grammar standard identifier.
     Standard,
 }
 
-/// The rows of this part's cases.
+type Input = Question;
+type Value = &'static str;
+type Failure = ();
+
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("node_is_named_as_the_standard_names_it"),
+        name: CaseName("source_file_is_named_in_kebab_case"),
         word: Word::Succeeds,
-        input: || Question::Name(Node::FuncDecl),
-        expect: Expect::Value("func-decl"),
+        input: || Question::Name(Node::SourceFile),
+        expect: Expect::Value("source-file"),
     },
     Case {
-        name: CaseName("the_node_of_a_file_is_file"),
-        word: Word::Succeeds,
-        input: || Question::Name(Node::File),
-        expect: Expect::Value("file"),
-    },
-    Case {
-        name: CaseName("the_names_come_from_the_standard"),
+        name: CaseName("standard_matches_pinned_grammar"),
         word: Word::Succeeds,
         input: || Question::Standard,
-        expect: Expect::Value("go/ast, Go 1.26.5"),
+        expect: Expect::Value("tree-sitter-go 0.25.0 nodes"),
     },
     Case {
-        name: CaseName("there_are_56_nodes"),
+        name: CaseName("node_count_matches_concrete_grammar"),
         word: Word::Succeeds,
         input: || Question::Count,
-        expect: Expect::Value("56"),
+        expect: Expect::Value("106"),
     },
 ];
 

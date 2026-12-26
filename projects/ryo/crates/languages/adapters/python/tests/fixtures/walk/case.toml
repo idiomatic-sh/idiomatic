@@ -1,0 +1,34 @@
+corpus_revision = "canonical-direct-tree"
+engine_revision = "canonical-direct-tree"
+producer = "Canonical Python direct-tree provider component replay manifest."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "098c7ba97bf56dfac31ac8960b77a852c8dc65e6e8ef16b5f9fde673521e7d68"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "a56b110ea914340059aa7b02bb8fb99a0425df810c7f9778246329bf9e846089"
+
+[components]
+"labels.names" = "src/domain/labels/service.rs"
+"node.field_code" = "src/domain/node/service.rs"
+"syntax.grammar" = "src/domain/syntax/service.rs"
+"walk.open_tree" = "src/inbound/use_cases/walk/use_case.rs"
+"ruff_tree.open_tree" = "src/outbound/syntax_tree/adapters/ruff_tree/adapter.rs"
+
+[operations]
+"labels.names" = 1
+"node.field_code" = 1
+"syntax.grammar" = 1
+"walk.open_tree" = 1
+"ruff_tree.open_tree" = 1
+
+[expected_outputs]
+"labels.names" = ["field-names"]
+"node.field_code" = ["field-codes"]
+"syntax.grammar" = ["walk-vocabulary"]
+"walk.open_tree" = ["syntax-tree-facts"]
+"ruff_tree.open_tree" = ["syntax-tree-facts"]

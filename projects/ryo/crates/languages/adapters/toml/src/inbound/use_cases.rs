@@ -1,4 +1,3 @@
-//! The use cases this language implements: `project` and `walk`.
+//! Concrete use cases wiring domain vocabulary and parser adapters.
 
-pub(crate) mod project;
 pub(crate) mod walk;

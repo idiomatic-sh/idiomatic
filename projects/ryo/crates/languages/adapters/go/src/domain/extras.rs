@@ -1,3 +1,3 @@
-//! The go domain's `extras` concept: the kinds of its trees that its standard has no name for.
+//! Extra Go syntax-tree element kinds outside named AST productions and lexical tokens.
 
 pub(crate) mod types;

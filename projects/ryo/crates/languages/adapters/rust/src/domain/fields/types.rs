@@ -1,17 +1,5 @@
-//! Data for assigning grammar roles across a written file.
+//! Data for assigning grammar roles to Rust syntax elements.
 use crate::domain::labels::types::{Closing, Following, Precedence};
-use ryo_language::FileColumns;
-use ryo_language::Position;
-
-/// Borrowed input to the grammar rules for one element. No worker state is copied.
-pub(crate) struct WrittenFieldTree<'a> {
-    /// Completed file tree structure.
-    pub(crate) tree: &'a FileColumns,
-    /// Position of the element being classified.
-    pub(crate) at: Position,
-    /// Relative position when the parent has a grammar separator.
-    pub(crate) separator: Following,
-}
 
 /// Context required to assign a role independently of parser storage.
 #[derive(Debug, Clone, Copy)]

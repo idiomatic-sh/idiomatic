@@ -1,0 +1,238 @@
+//! Deterministic fake implementation of `SyntaxTreeOutboundPort` for consumer unit tests.
+
+use super::super::interface::SyntaxTreeOutboundPort;
+use crate::domain::extras::types::Extra;
+use crate::domain::fields::types::Role;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{self as syntax_types, CssFileRecognition, Kind};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    AnnotationKind, FieldChild, FlowDemand, NodeFacts, NodeLookup, NodeOperator, OperatorTag,
+    SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, TokenSignificance,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort as _,
+};
+use ryo_language::{
+    ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
+    TokenDemand,
+};
+
+/// Minimal three-node fake CSS syntax tree satisfying `SyntaxTreeServicePort`.
+struct FakeTree {
+    /// Active lexical token demand.
+    demand: TokenDemand,
+    /// Single synthetic comment token emitted under `WithTokens`.
+    tokens: [SyntaxToken; 1],
+    /// Single synthetic comment.
+    comments: [RawComment; 1],
+}
+
+/// Bound preorder traversal over `FakeTree`.
+struct FakePreorderWalk<'a, V>(&'a FakeTree, &'a mut V);
+
+impl<'a, V> From<(&'a FakeTree, &'a mut V)> for FakePreorderWalk<'a, V> {
+    fn from((tree, visitor): (&'a FakeTree, &'a mut V)) -> Self {
+        Self(tree, visitor)
+    }
+}
+
+impl<V: PreorderVisitorServicePort<u8>> PreorderWalkServicePort for FakePreorderWalk<'_, V> {
+    fn run(self) -> Result<(), WalkError> {
+        let FakePreorderWalk(tree, visitor) = self;
+        let root = tree.root();
+        let _interest = (root, visitor.interest(tree.node(root).kind));
+        Ok(())
+    }
+}
+
+impl SyntaxTreeServicePort for FakeTree {
+    type Node = u8;
+    type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
+        = FakePreorderWalk<'a, V>
+    where
+        Self: 'a;
+
+    fn root(&self) -> Self::Node {
+        0_u8
+    }
+
+    fn node(&self, node: Self::Node) -> NodeFacts {
+        let (kind, field) = match node {
+            0_u8 => (Node::Stylesheet, Role::None),
+            1_u8 => (Node::QualifiedRule, Role::None),
+            _ => (Node::AtRule, Role::None),
+        };
+        NodeFacts {
+            kind: syntax_types::kind_bits(Kind::Node(kind)),
+            field: FieldCode::from(field),
+            tag: OperatorTag::Absent,
+            span: ByteSpan {
+                start: 0_u32.into(),
+                end: 1_u32.into(),
+            },
+        }
+    }
+
+    fn is_leaf(&self, node: Self::Node) -> Flag {
+        if node == 0_u8 {
+            Flag::Lowered
+        } else {
+            Flag::Raised
+        }
+    }
+
+    fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
+        match node {
+            1_u8 => SiblingEdges::NoPrev,
+            2_u8 => SiblingEdges::NoNext,
+            _ => SiblingEdges::Neither,
+        }
+    }
+
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
+        NodeOperator::Absent
+    }
+
+    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
+        if node == 0_u8 {
+            out.push(1_u8);
+            out.push(2_u8);
+        }
+    }
+
+    fn field_children(&self, _node: Self::Node, _field: FieldCode, _out: &mut Vec<Self::Node>) {}
+
+    fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
+        FieldChild::Absent
+    }
+
+    fn tokens(&self, node: Self::Node, _selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        if node == 0_u8 && self.demand == TokenDemand::WithTokens {
+            out.extend_from_slice(&self.tokens);
+        }
+    }
+
+    fn fact(&self, _node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+        if property == SyntaxProperty::DecorationItem {
+            Err(WalkError::Unsupported)
+        } else {
+            Ok(SyntaxValue::Absent)
+        }
+    }
+
+    fn token_fact(
+        &self,
+        _owner: Self::Node,
+        _token: SyntaxToken,
+        _property: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        Err(WalkError::Unsupported)
+    }
+
+    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
+        out.clear();
+    }
+
+    fn has_token_kind(&self, _kind: KindBits) -> Flag {
+        Flag::Raised
+    }
+
+    fn comments(&self) -> &[RawComment] {
+        &self.comments
+    }
+
+    fn annotation_kind(&self) -> AnnotationKind {
+        AnnotationKind::Absent
+    }
+
+    fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> {
+        Err(WalkError::Unsupported)
+    }
+
+    fn logical_line_end(&self, offset: Offset) -> Offset {
+        offset
+    }
+
+    fn semantic_edge(
+        &self,
+        node: Self::Node,
+        edge: SemanticEdge,
+        track_ancestors: Flag,
+        ancestors: &mut Vec<Self::Node>,
+    ) -> NodeLookup<Self::Node> {
+        if track_ancestors == Flag::Raised {
+            ancestors.clear();
+        }
+        match (node, edge) {
+            (_, SemanticEdge::Declaration | SemanticEdge::Shadowed) => NodeLookup::Absent,
+        }
+    }
+}
+
+/// Deterministic fake `SyntaxTreeOutboundPort` double.
+pub(crate) struct SyntaxTreeFake;
+
+/// Borrowed session for `SyntaxTreeFake`.
+pub(crate) struct FakeSession<'a, C>(&'a mut C);
+
+impl SyntaxTreeOutboundPort for SyntaxTreeFake {
+    type Storage = ();
+
+    fn storage(&self) -> Self::Storage {}
+
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = FakeSession<'a, C>
+    where
+        Self: 'a;
+}
+
+impl<'a, C> From<(&'a SyntaxTreeFake, &'a mut C, &'a mut ())> for FakeSession<'a, C> {
+    fn from((_provider, consumer, ()): (&'a SyntaxTreeFake, &'a mut C, &'a mut ())) -> Self {
+        Self(consumer)
+    }
+}
+
+impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for FakeSession<'_, C> {
+    fn open_tree(
+        &mut self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+        demand: TokenDemand,
+        flow: FlowDemand,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        if CssFileRecognition::from(file) == CssFileRecognition::Unsupported {
+            return Err(WalkError::Unsupported);
+        }
+        if str::from_utf8(source.into()).is_err() {
+            return Err(WalkError::Rejected);
+        }
+        debug_assert!(matches!(flow, FlowDemand::Dormant | FlowDemand::Active));
+        let span = ByteSpan {
+            start: 0_u32.into(),
+            end: 11_u32.into(),
+        };
+        let tree = FakeTree {
+            demand,
+            tokens: [SyntaxToken {
+                kind: syntax_types::kind_bits(Kind::Extra(Extra::Comment)),
+                field: FieldCode::NO_FIELD,
+                span,
+                significance: TokenSignificance::Trivia,
+            }],
+            comments: [RawComment { span, body: span }],
+        };
+        C::Walk::from((&mut *self.0, &tree)).run()?;
+        Ok(SyntaxAcceptance::Accepted)
+    }
+}
+
+#[cfg(test)]
+#[path = "fake_test.rs"]
+mod tests;

@@ -1,0 +1,515 @@
+//! Lazy per-file Elixir lexical scope and binding pass backed by `LexicalScopeServicePort`.
+
+use super::super::constants::KERNEL_EXPORTS;
+use super::super::schemas;
+use super::super::types::{
+    ExBindings, ExGrammarTables, ExNode, ExScopeBuilderService, ExSourceText,
+};
+use super::bindings_forms;
+use crate::domain::labels::types::Field;
+use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
+use ryo_language::walk::concepts::lexical_scope::schema::{
+    BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, NamespaceId, RefSpec, SymbolResolution,
+};
+use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
+use ryo_language::{ByteSpan, FieldCode, Flag, NameText, Offset};
+use std::collections::{HashMap, HashSet};
+use tree_sitter::{Node as TsNode, Tree};
+
+/// Lexical value/variable namespace for Elixir bindings.
+const EX_VAR_NS: NamespaceId = NamespaceId(0);
+/// Module function and alias/import/require/use namespace for Elixir bindings.
+pub(super) const EX_MOD_NS: NamespaceId = NamespaceId(1);
+
+/// Internal callback port constructing a fresh `LexicalScopeServicePort` for one Elixir file.
+pub(in super::super) trait ScopeBuilderServicePort<I>: Clone + Send + Sync + 'static {
+    /// Concrete arena-backed lexical scope service type.
+    type Scope: LexicalScopeServicePort + 'static;
+
+    /// Construct a fresh `LexicalScopeServicePort` rooted at `root_span`.
+    fn create(&self, instruments: I, root_span: ByteSpan) -> Self::Scope;
+}
+
+impl<I, F, S> ScopeBuilderServicePort<I> for ExScopeBuilderService<F, S>
+where
+    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
+    S: LexicalScopeServicePort + 'static,
+{
+    type Scope = S;
+
+    fn create(&self, instruments: I, root_span: ByteSpan) -> S {
+        (self.0)(instruments, root_span)
+    }
+}
+
+/// Category of an Elixir lexical binding declaration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ExBindingCategory {
+    /// Module-level `def`/`defp`/`defmacro`/`defmacrop`/`defguard`/`defguardp`.
+    Function,
+    /// Local variable bound by `=` match or pattern.
+    Variable,
+    /// Function, anonymous-function, or clause parameter pattern.
+    Parameter,
+    /// Generator binding in `with` or `for` (`pat <- expr`).
+    Generator,
+    /// Module alias/import/require/use binding.
+    Alias,
+}
+
+impl From<ExBindingCategory> for NameText<'static> {
+    fn from(category: ExBindingCategory) -> Self {
+        NameText::from(match category {
+            ExBindingCategory::Function => "function",
+            ExBindingCategory::Variable => "variable",
+            ExBindingCategory::Parameter => "parameter",
+            ExBindingCategory::Generator => "generator",
+            ExBindingCategory::Alias => "alias",
+        })
+    }
+}
+
+/// Anchor selection for pattern-bound variables.
+#[derive(Clone, Copy)]
+pub(super) enum ExPatternAnchor<'ast> {
+    /// Use each bound identifier node itself as its declaration anchor.
+    SelfNode,
+    /// Use the enclosing declaration node (`binary_operator` match or generator) as the anchor.
+    Enclosing(TsNode<'ast>),
+}
+
+/// Mutable Elixir walker feeding the shared `LexicalScopeServicePort`.
+pub(super) struct ExScopeBuilder<'ast, 'a, S> {
+    /// Source text.
+    pub(super) source: ExSourceText<'ast>,
+    /// Source byte length for span clamping.
+    pub(super) source_len: Offset,
+    /// Precomputed grammar tables.
+    pub(super) tables: &'a ExGrammarTables,
+    /// Shared arena-indexed lexical scope service.
+    scope: S,
+    /// O(1) declaration anchor span -> canonical `TsNode` table.
+    anchors: HashMap<ByteSpan, TsNode<'ast>>,
+    /// Spans already bound to a scope frame.
+    scope_spans: HashSet<ByteSpan>,
+    /// Counter for unique synthetic scope spans when two scope nodes share one byte span.
+    synth_scope: u32,
+}
+
+/// Build the Elixir lexical scope table and O(1) declaration anchors for `tree`.
+pub(in super::super) fn collect_bindings<'ast, S>(
+    scope: S,
+    tree: &'ast Tree,
+    source: ExSourceText<'ast>,
+    source_len: Offset,
+    tables: &ExGrammarTables,
+) -> ExBindings<'ast, S>
+where
+    S: LexicalScopeServicePort,
+{
+    let root = tree.root_node();
+    let mut scope_spans = HashSet::new();
+    scope_spans.extend([schemas::node_span(root, source_len)]);
+    let mut builder = ExScopeBuilder {
+        source,
+        source_len,
+        tables,
+        scope,
+        anchors: HashMap::new(),
+        scope_spans,
+        synth_scope: 0_u32,
+    };
+    builder.visit_children(root);
+    ExBindings {
+        scope: builder.scope,
+        anchors: builder.anchors,
+    }
+}
+
+/// Append canonical AST ancestors of `target` in root-to-parent order into `ancestors`.
+pub(in super::super) fn push_ancestors<'ast>(
+    target: TsNode<'ast>,
+    tables: &ExGrammarTables,
+    ancestors: &mut Vec<ExNode<'ast>>,
+) {
+    let start = ancestors.len();
+    let mut cursor = target.parent();
+    while let Some(parent) = cursor {
+        if tables.is_ast(parent.kind_id()) == Flag::Raised {
+            ancestors.push(ExNode {
+                raw: parent,
+                field_code: resolve_field_code(parent, tables),
+            });
+        }
+        cursor = parent.parent();
+    }
+    if let Some(pushed) = ancestors.get_mut(start..) {
+        pushed.reverse();
+    }
+}
+
+/// Resolve the incoming grammar `FieldCode` of `ts_node` relative to its parent.
+pub(in super::super) fn resolve_field_code(ts_node: TsNode<'_>, tables: &ExGrammarTables) -> FieldCode {
+    let Some(parent) = ts_node.parent() else {
+        return FieldCode::NO_FIELD;
+    };
+    let mut cursor = parent.walk();
+    if cursor
+        .goto_first_child_for_byte(ts_node.start_byte())
+        .is_some()
+    {
+        loop {
+            let child = cursor.node();
+            if child.id() == ts_node.id() {
+                return cursor
+                    .field_id()
+                    .map_or(FieldCode::NO_FIELD, |raw_id| tables.field_code(raw_id.get()));
+            }
+            if child.start_byte() > ts_node.start_byte() || !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    FieldCode::NO_FIELD
+}
+
+impl<'ast, S> ExScopeBuilder<'ast, '_, S>
+where
+    S: LexicalScopeServicePort,
+{
+    /// Push a lexical scope for `node`, execute `body`, and restore the enclosing scope.
+    pub(super) fn with_scope(&mut self, node: TsNode<'ast>, body: impl FnOnce(&mut Self)) {
+        let saved = self.scope.current_scope();
+        let raw_span = schemas::node_span(node, self.source_len);
+        let scope_span = if self.scope_spans.insert(raw_span) {
+            raw_span
+        } else {
+            self.synth_scope = self.synth_scope.saturating_add(1_u32);
+            ByteSpan {
+                start: Offset::from(u32::MAX.saturating_sub(self.synth_scope)),
+                end: Offset::from(u32::MAX),
+            }
+        };
+        let pushed = self.scope.push_scope(scope_span);
+        debug_assert!(pushed != saved, "pushed scope must differ from parent");
+        body(self);
+        let restored = self.scope.pop_scope();
+        debug_assert!(restored == saved, "popped scope must restore parent");
+    }
+
+    /// Declare `name` in `namespace` at the current scope and register `anchor` for O(1) `semantic_edge`.
+    pub(super) fn declare(
+        &mut self,
+        namespace: NamespaceId,
+        name: &str,
+        decl_span: ByteSpan,
+        anchor: TsNode<'ast>,
+        category: ExBindingCategory,
+    ) {
+        let node_span = schemas::node_span(anchor, self.source_len);
+        match self.scope.declare(DeclSpec {
+            namespace,
+            name: NameText::from(name),
+            kind: NameText::from(category),
+            decl_span,
+            node_span,
+            placement: DeclPlacement::CurrentScope,
+        }) {
+            DeclOutcome::Primary(_) => {
+                self.anchors.extend([(node_span, anchor)]);
+            }
+            DeclOutcome::Redeclared(_) => {}
+        }
+    }
+
+    /// Record a variable read occurrence at `node`.
+    fn record_read(&mut self, node: TsNode<'ast>) {
+        let span = schemas::node_span(node, self.source_len);
+        let name = schemas::node_text(node, self.source);
+        if name == "_" {
+            return;
+        }
+        let builtin = if KERNEL_EXPORTS.binary_search(&name).is_ok() {
+            BuiltinStatus::Builtin
+        } else {
+            BuiltinStatus::User
+        };
+        match self.scope.record_ref(RefSpec {
+            namespace: EX_VAR_NS,
+            name: NameText::from(name),
+            span,
+            access: BindingAccess::Read,
+            builtin,
+        }) {
+            SymbolResolution::Symbol(_) | SymbolResolution::Builtin | SymbolResolution::Unbound => {
+            }
+        }
+    }
+
+    /// Declare all variable identifiers bound inside an Elixir pattern subtree.
+    pub(super) fn declare_pattern(
+        &mut self,
+        pattern: TsNode<'ast>,
+        anchor_mode: ExPatternAnchor<'ast>,
+        category: ExBindingCategory,
+    ) {
+        let op_id = self.tables.ts_field_id_for(Field::Operator);
+        let operand_id = self.tables.ts_field_id_for(Field::Operand);
+        let left_id = self.tables.ts_field_id_for(Field::Left);
+        let right_id = self.tables.ts_field_id_for(Field::Right);
+        let val_id = self.tables.ts_field_id_for(Field::Value);
+
+        let mut stack = vec![pattern];
+        while let Some(node) = stack.pop() {
+            match node.kind() {
+                "identifier" => {
+                    let name = schemas::node_text(node, self.source);
+                    if !name.is_empty() && name != "_" {
+                        let span = schemas::node_span(node, self.source_len);
+                        let anchor = match anchor_mode {
+                            ExPatternAnchor::SelfNode => node,
+                            ExPatternAnchor::Enclosing(enclosing) => enclosing,
+                        };
+                        self.declare(EX_VAR_NS, name, span, anchor, category);
+                    }
+                }
+                "unary_operator" => {
+                    let op = node
+                        .child_by_field_id(op_id)
+                        .map(|tok| schemas::node_text(tok, self.source));
+                    if op == Some("^") {
+                        if let Some(operand) = node.child_by_field_id(operand_id) {
+                            self.visit(operand);
+                        }
+                    } else if op == Some("@") {
+                        // Module attribute constant inside pattern is a compile-time literal.
+                    } else if let Some(operand) = node.child_by_field_id(operand_id) {
+                        stack.push(operand);
+                    } else {
+                        // Other unary forms without operand.
+                    }
+                }
+                "binary_operator" => {
+                    let op = node
+                        .child_by_field_id(op_id)
+                        .map(|tok| schemas::node_text(tok, self.source));
+                    if op == Some("\\\\") {
+                        if let Some(right) = node.child_by_field_id(right_id) {
+                            self.visit(right);
+                        }
+                        if let Some(left) = node.child_by_field_id(left_id) {
+                            stack.push(left);
+                        }
+                    } else if matches!(op, Some("::" | "in")) {
+                        if let Some(left) = node.child_by_field_id(left_id) {
+                            stack.push(left);
+                        }
+                    } else {
+                        if let Some(right) = node.child_by_field_id(right_id) {
+                            stack.push(right);
+                        }
+                        if let Some(left) = node.child_by_field_id(left_id) {
+                            stack.push(left);
+                        }
+                    }
+                }
+                "pair" => {
+                    if let Some(val) = node.child_by_field_id(val_id) {
+                        stack.push(val);
+                    }
+                }
+                "struct" | "alias" | "atom" | "integer" | "float" | "char" | "boolean" | "nil"
+                | "string" | "charlist" | "sigil" | "dot" | "call" => {}
+                _ => {
+                    let mut cursor = node.walk();
+                    let base = stack.len();
+                    for child in node.named_children(&mut cursor) {
+                        if self.tables.is_ast(child.kind_id()) == Flag::Raised {
+                            stack.push(child);
+                        }
+                    }
+                    if let Some(pushed) = stack.get_mut(base..) {
+                        pushed.reverse();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Recursively visit `node` in Elixir lexical scope order.
+    pub(super) fn visit(&mut self, node: TsNode<'ast>) {
+        match node.kind() {
+            "call" => {
+                self.visit_call(node);
+                return;
+            }
+            "anonymous_function" => {
+                self.visit_anonymous_function(node);
+                return;
+            }
+            "binary_operator" if self.visit_binary_operator(node) == Flag::Raised => {
+                return;
+            }
+            "identifier" => {
+                let is_dot_right = node.parent().is_some_and(|parent| {
+                    parent.kind() == "dot"
+                        && parent
+                            .child_by_field_id(self.tables.ts_field_id_for(Field::Right))
+                            .is_some_and(|right| right.id() == node.id())
+                });
+                if !is_dot_right {
+                    self.record_read(node);
+                }
+                return;
+            }
+            "alias" => {
+                let span = schemas::node_span(node, self.source_len);
+                let name = schemas::node_text(node, self.source);
+                let first = name.split('.').next().unwrap_or(name).trim();
+                match self.scope.record_ref(RefSpec {
+                    namespace: EX_MOD_NS,
+                    name: NameText::from(first),
+                    span,
+                    access: BindingAccess::Read,
+                    builtin: BuiltinStatus::User,
+                }) {
+                    SymbolResolution::Symbol(_)
+                    | SymbolResolution::Builtin
+                    | SymbolResolution::Unbound => {}
+                }
+                return;
+            }
+            "integer" | "float" | "char" | "boolean" | "nil" | "atom" | "keyword"
+            | "quoted_content" | "escape_sequence" | "sigil_name" | "sigil_modifiers"
+            | "operator_identifier" => return,
+            _ => {}
+        }
+        self.visit_children(node);
+    }
+
+    /// Visit all concrete AST children of `node` in grammar order.
+    pub(super) fn visit_children(&mut self, node: TsNode<'ast>) {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if self.tables.is_ast(child.kind_id()) == Flag::Raised {
+                self.visit(child);
+            }
+        }
+    }
+
+    /// Handle `=` match expressions: evaluate RHS first, then declare LHS pattern bindings.
+    fn visit_binary_operator(&mut self, node: TsNode<'ast>) -> Flag {
+        let op_id = self.tables.ts_field_id_for(Field::Operator);
+        let left_id = self.tables.ts_field_id_for(Field::Left);
+        let right_id = self.tables.ts_field_id_for(Field::Right);
+        let Some(op_node) = node.child_by_field_id(op_id) else {
+            return Flag::Lowered;
+        };
+        if schemas::node_text(op_node, self.source) != "=" {
+            return Flag::Lowered;
+        }
+        if let Some(right) = node.child_by_field_id(right_id) {
+            self.visit(right);
+        }
+        if let Some(left) = node.child_by_field_id(left_id) {
+            self.declare_pattern(
+                left,
+                ExPatternAnchor::Enclosing(node),
+                ExBindingCategory::Variable,
+            );
+        }
+        Flag::Raised
+    }
+
+    /// Visit an `anonymous_function` (`fn ... end`), giving each `stab_clause` its own scope.
+    fn visit_anonymous_function(&mut self, node: TsNode<'ast>) {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if child.kind() == "stab_clause" {
+                self.visit_pattern_stab_clause(child, ExBindingCategory::Parameter);
+            } else if self.tables.is_ast(child.kind_id()) == Flag::Raised {
+                self.visit(child);
+            } else {
+                // Non-AST token child.
+            }
+        }
+    }
+
+    /// Visit a pattern-binding `stab_clause` (`pat [when guard] -> body`) in its own lexical scope.
+    pub(super) fn visit_pattern_stab_clause(
+        &mut self,
+        clause: TsNode<'ast>,
+        category: ExBindingCategory,
+    ) {
+        let left_id = self.tables.ts_field_id_for(Field::Left);
+        let right_id = self.tables.ts_field_id_for(Field::Right);
+        let op_id = self.tables.ts_field_id_for(Field::Operator);
+        self.with_scope(clause, |this| {
+            if let Some(left) = clause.child_by_field_id(left_id) {
+                if left.kind() == "binary_operator"
+                    && left
+                        .child_by_field_id(op_id)
+                        .is_some_and(|op| schemas::node_text(op, this.source) == "when")
+                {
+                    if let Some(pat) = left.child_by_field_id(left_id) {
+                        this.declare_pattern(pat, ExPatternAnchor::SelfNode, category);
+                    }
+                    if let Some(guard) = left.child_by_field_id(right_id) {
+                        this.visit(guard);
+                    }
+                } else {
+                    this.declare_pattern(left, ExPatternAnchor::SelfNode, category);
+                }
+            }
+            if let Some(right) = clause.child_by_field_id(right_id) {
+                this.visit(right);
+            }
+        });
+    }
+
+    /// Visit a `cond` `stab_clause` where `left` is an expression (not a pattern).
+    pub(super) fn visit_cond_stab_clause(&mut self, clause: TsNode<'ast>) {
+        let left_id = self.tables.ts_field_id_for(Field::Left);
+        let right_id = self.tables.ts_field_id_for(Field::Right);
+        self.with_scope(clause, |this| {
+            if let Some(left) = clause.child_by_field_id(left_id) {
+                this.visit(left);
+            }
+            if let Some(right) = clause.child_by_field_id(right_id) {
+                this.visit(right);
+            }
+        });
+    }
+
+    /// Visit an Elixir `call` expression, delegating special forms to `bindings_forms`.
+    fn visit_call(&mut self, node: TsNode<'ast>) {
+        let target_id = self.tables.ts_field_id_for(Field::Target);
+        let Some(target) = node.child_by_field_id(target_id) else {
+            self.visit_children(node);
+            return;
+        };
+        if target.kind() != "identifier" {
+            self.visit_children(node);
+            return;
+        }
+        let callee = schemas::node_text(target, self.source);
+        match callee {
+            "defmodule" | "defprotocol" | "defimpl" => bindings_forms::visit_module_def(self, node),
+            "def" | "defp" | "defmacro" | "defmacrop" | "defguard" | "defguardp" => {
+                bindings_forms::visit_function_def(self, node);
+            }
+            "alias" | "import" | "require" | "use" => {
+                bindings_forms::visit_directive_call(self, node);
+            }
+            "case" | "receive" | "try" => {
+                bindings_forms::visit_clause_form(self, node, Flag::Lowered);
+            }
+            "cond" => bindings_forms::visit_clause_form(self, node, Flag::Raised),
+            "if" | "unless" => bindings_forms::visit_branch_form(self, node),
+            "with" | "for" => bindings_forms::visit_generator_form(self, node),
+            _ => {
+                self.visit_children(node);
+            }
+        }
+    }
+}

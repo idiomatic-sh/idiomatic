@@ -1,3 +1,3 @@
-//! The inbound surface: the JSON language's walk and project use cases.
+//! Inbound use cases exposed by `ryo_json`.
 
 pub(crate) mod use_cases;

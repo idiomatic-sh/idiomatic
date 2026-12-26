@@ -1,8 +1,9 @@
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
+
 use core::panic::AssertUnwindSafe;
 use std::fmt::Debug;
 
-/// The case word of a row: the four a part's cases are named with.
+/// The case word of a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Word {
     /// The operation completes and answers the expected value.
@@ -72,7 +73,7 @@ where
         let met = match (&case.expect, &answer) {
             (Expect::Value(expected), Ok(actual)) => expected == actual,
             (Expect::Error(expected), Err(actual)) => expected == actual,
-            (Expect::Value(_), Err(_)) | (Expect::Error(_), Ok(_)) => false,
+            _ => false,
         };
         if !met {
             failed.push(format!(

@@ -1,7 +1,7 @@
 # The python language's own placement (paths are directory-relative).
 # The parser python reads with is declared here, once, in the variable `libraries`: `imports-allow` allows it, and its own `client-at-adapter`
 # below keeps it in its syntax adapter. The parser's tree types are domain libraries: the domain reads the tree in place. Its own Cargo.toml names them.
-variables = { domain-libraries = ["indexmap::*", "num_bigint::*", "num_traits::*", "unicode_properties::*", "ruff_python_ast::*", "ruff_text_size::*"], libraries = ["ruff_python_parser::*", "toml::*", "serde::*", "postcard::*", "pyproject_toml::*", "pep508_rs::*"] }
+variables = { domain-libraries = ["ruff_python_ast::*", "ruff_text_size::*"], libraries = ["ruff_python_parser::*", "ruff_python_semantic::*", "ruff_python_stdlib::*", "rustc_hash::*", "unicode_normalization::*", "toml::*", "serde::*", "pyproject_toml::*"] }
 imports-allow = [{ variable = "libraries" }, { variable = "domain-libraries" }]
 rules = [
   { rule = "idiomatic.ryo.language/source-import-allowlist", include = ["tastemaker.toml", "src/tastemaker.toml"] },

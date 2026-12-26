@@ -1,22 +1,58 @@
-//! Lazy CFG reachability and `FileFlow` projection with sound `try ... finally` cleanup edges.
+//! Lazy CFG reachability and region-scoped `FlowRegion` projection with sound `try ... finally` cleanup edges.
 
-use super::super::schemas::{self, NodeFormSchema};
-use super::super::types::{CopyKey, CopyMode};
-use crate::domain::packages::constants::EMPTY;
+use super::super::constants::EMPTY;
+use super::super::schemas;
+use super::super::types::{
+    BlockIdx, CleanupTarget, CopyKey, CopyMode, FlowEdges, LocalBlockIdx, NodeForm,
+};
 use oxc_ast::AstKind;
 use oxc_cfg::graph::visit::EdgeRef as _;
 use oxc_cfg::{
     BlockNodeId, ControlFlowGraph, EdgeType, ErrorEdgeKind, InstructionKind, ReturnInstructionKind,
 };
-use oxc_semantic::{AstNodes, Semantic};
+use oxc_semantic::{AstNodes, NodeId, Semantic};
 use oxc_span::GetSpan as _;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    FileFlow, FlowBlock, FlowEdge, FlowEnd, FlowSite,
+    FileFlow, FlowBlock, FlowEdge, FlowEnd, FlowRegion, FlowSite,
 };
-use ryo_language::{Count, Flag};
-use std::collections::BTreeMap;
+use ryo_language::{ByteSpan, Count, Flag, Offset};
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
+
+/// Whether a loop header or backedge condition is statically always taken (`for (;;)`, `while (true)`).
+fn is_always_taken_condition(
+    cfg: &ControlFlowGraph,
+    nodes: &AstNodes<'_>,
+    header: BlockNodeId,
+    cond: BlockNodeId,
+) -> Flag {
+    let instrs = cfg.basic_block(cond).instructions();
+    let unconditional = cond == header
+        && instrs.is_empty()
+        && cfg
+            .graph()
+            .edges(header)
+            .any(|outgoing| matches!(outgoing.weight(), EdgeType::Jump));
+    let literal_true = instrs.iter().any(|inst| {
+        matches!(inst.kind, InstructionKind::Condition)
+            && inst.node_id.is_some_and(|id| {
+                matches!(nodes.kind(id), AstKind::BooleanLiteral(lit) if lit.value)
+                    && matches!(
+                        nodes.parent_kind(id),
+                        AstKind::DoWhileStatement(_)
+                            | AstKind::WhileStatement(_)
+                            | AstKind::ForStatement(_)
+                    )
+            })
+    });
+    if unconditional || literal_true {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
 
 /// Trace executable CFG blocks, respecting infinite loops without breaks.
 pub(in super::super) fn reachable_blocks(semantic: &Semantic<'_>) -> Result<Vec<Flag>, WalkError> {
@@ -26,7 +62,7 @@ pub(in super::super) fn reachable_blocks(semantic: &Semantic<'_>) -> Result<Vec<
     let mut pending = Vec::with_capacity(32);
     pending.push(nodes.cfg_id(nodes.program().node_id.get()));
     let mut reached = vec![Flag::Lowered; graph.node_count()];
-    let mut always_taken = vec![false; graph.node_count()];
+    let mut always_taken = vec![Flag::Lowered; graph.node_count()];
     for block in graph.node_indices() {
         for edge in graph.edges(block) {
             match edge.weight() {
@@ -34,33 +70,19 @@ pub(in super::super) fn reachable_blocks(semantic: &Semantic<'_>) -> Result<Vec<
                 EdgeType::Backedge => {
                     let header = edge.target();
                     for cond in [header, block] {
-                        let instrs = cfg.basic_block(cond).instructions();
-                        let unconditional = cond == header
-                            && instrs.is_empty()
-                            && graph
-                                .edges(header)
-                                .any(|outgoing| matches!(outgoing.weight(), EdgeType::Jump));
-                        if unconditional
-                            || instrs.iter().any(|inst| {
-                                matches!(inst.kind, InstructionKind::Condition)
-                                    && inst.node_id.is_some_and(|id| {
-                                        matches!(nodes.kind(id), AstKind::BooleanLiteral(lit) if lit.value)
-                                            && matches!(
-                                                nodes.parent_kind(id),
-                                                AstKind::DoWhileStatement(_)
-                                                    | AstKind::WhileStatement(_)
-                                                    | AstKind::ForStatement(_)
-                                            )
-                                    })
-                            })
+                        if is_always_taken_condition(cfg, nodes, header, cond) == Flag::Raised
+                            && let Some(slot) = always_taken.get_mut(cond.index())
                         {
-                            if let Some(slot) = always_taken.get_mut(cond.index()) {
-                                *slot = true;
-                            }
+                            *slot = Flag::Raised;
                         }
                     }
                 }
-                _ => {}
+                EdgeType::Normal
+                | EdgeType::Jump
+                | EdgeType::Join
+                | EdgeType::Finalize
+                | EdgeType::Unreachable
+                | EdgeType::Error(_) => {}
             }
         }
     }
@@ -70,7 +92,11 @@ pub(in super::super) fn reachable_blocks(semantic: &Semantic<'_>) -> Result<Vec<
             continue;
         }
         *flag = Flag::Raised;
-        let skip_normal = always_taken.get(block.index()).copied().unwrap_or(false);
+        let skip_normal = always_taken
+            .get(block.index())
+            .copied()
+            .unwrap_or(Flag::Lowered)
+            == Flag::Raised;
         for edge in graph.edges(block) {
             if matches!(edge.weight(), EdgeType::Unreachable)
                 || (matches!(edge.weight(), EdgeType::Normal) && skip_normal)
@@ -83,76 +109,183 @@ pub(in super::super) fn reachable_blocks(semantic: &Semantic<'_>) -> Result<Vec<
     Ok(reached)
 }
 
-/// Project Oxc's control-flow graph lazily into `FileFlow`.
-pub(in super::super) fn build_file_flow(semantic: &Semantic<'_>) -> Result<FileFlow, WalkError> {
+/// Drain a CFG worklist into `seen` and report whether any `Finalize` edge was traversed.
+fn drain_region_worklist(
+    cfg: &ControlFlowGraph,
+    work: &mut Vec<BlockNodeId>,
+    seen: &mut BTreeSet<BlockIdx>,
+) -> Flag {
+    let graph = cfg.graph();
+    let mut has_finalize = Flag::Lowered;
+    while let Some(blk) = work.pop() {
+        if !seen.insert(BlockIdx(blk.index())) {
+            continue;
+        }
+        for edge in graph.edges(blk) {
+            match edge.weight() {
+                EdgeType::Normal
+                | EdgeType::Jump
+                | EdgeType::Backedge
+                | EdgeType::Join
+                | EdgeType::Error(ErrorEdgeKind::Explicit) => work.push(edge.target()),
+                EdgeType::Finalize => {
+                    has_finalize = Flag::Raised;
+                    if let CleanupTarget::Present(body) = cleanup_body(cfg, blk) {
+                        work.push(body);
+                    }
+                }
+                EdgeType::Unreachable
+                | EdgeType::NewFunction
+                | EdgeType::Error(ErrorEdgeKind::Implicit) => {}
+            }
+        }
+    }
+    has_finalize
+}
+
+/// Project one native CFG block into its initial `FlowBlock` shell.
+fn build_flow_block(cfg: &ControlFlowGraph, orig: BlockIdx) -> FlowBlock {
+    let block = cfg.basic_block(BlockNodeId::new(orig.0));
+    let mut end = FlowEnd::Open;
+    let mut instructions = Vec::new();
+    for inst in block.instructions() {
+        match inst.kind {
+            InstructionKind::ImplicitReturn => end = FlowEnd::Implicit,
+            InstructionKind::Return(ReturnInstructionKind::ImplicitUndefined) => {
+                end = FlowEnd::Empty;
+            }
+            InstructionKind::Return(ReturnInstructionKind::NotImplicitUndefined) => {
+                end = FlowEnd::Value;
+            }
+            InstructionKind::Throw => end = FlowEnd::Throw,
+            InstructionKind::Condition
+            | InstructionKind::Iteration(_)
+            | InstructionKind::Statement
+            | InstructionKind::Break(_)
+            | InstructionKind::Continue(_)
+            | InstructionKind::Unreachable => {
+                if end == FlowEnd::Open
+                    && let Some(id) = inst.node_id
+                {
+                    instructions.push(id.index().into());
+                }
+            }
+        }
+    }
+    FlowBlock {
+        reachable: if block.is_unreachable() {
+            Flag::Lowered
+        } else {
+            Flag::Raised
+        },
+        edges: Vec::new(),
+        instructions,
+        end,
+        members: Vec::new(),
+    }
+}
+
+/// Project only the CFG region reachable from `(owner_id, entry)` into a compact `FlowRegion`.
+pub(in super::super) fn build_flow_region(
+    semantic: &Semantic<'_>,
+    owner_id: NodeId,
+    entry: BlockNodeId,
+) -> Result<FlowRegion, WalkError> {
     let cfg = semantic.cfg().ok_or(WalkError::Library)?;
     let graph = cfg.graph();
     let nodes = semantic.nodes();
-    let mut output = FileFlow {
-        blocks: Vec::with_capacity(graph.node_count()),
-        sites: Vec::new(),
-    };
-    for index in graph.node_indices() {
-        let block = cfg.basic_block(index);
-        let mut end = FlowEnd::Open;
-        let mut instructions = Vec::new();
-        for inst in block.instructions() {
-            match inst.kind {
-                InstructionKind::ImplicitReturn => end = FlowEnd::Implicit,
-                InstructionKind::Return(ReturnInstructionKind::ImplicitUndefined) => {
-                    end = FlowEnd::Empty;
-                }
-                InstructionKind::Return(ReturnInstructionKind::NotImplicitUndefined) => {
-                    end = FlowEnd::Value;
-                }
-                InstructionKind::Throw => end = FlowEnd::Throw,
-                InstructionKind::Condition
-                | InstructionKind::Iteration(_)
-                | InstructionKind::Statement
-                | InstructionKind::Break(_)
-                | InstructionKind::Continue(_)
-                | InstructionKind::Unreachable => {
-                    if end == FlowEnd::Open
-                        && let Some(id) = inst.node_id
-                    {
-                        instructions.push(id.index().into());
+
+    let mut seen: BTreeSet<BlockIdx> = BTreeSet::new();
+    let mut work: Vec<BlockNodeId> = vec![entry];
+    let has_finalize = drain_region_worklist(cfg, &mut work, &mut seen);
+
+    let regions = if has_finalize == Flag::Raised {
+        let map = collect_subtree_cleanup_regions(cfg, nodes, owner_id)?;
+        for (&body, &after) in &map {
+            for idx in body.index()..=after.index() {
+                work.push(BlockNodeId::new(idx));
+            }
+        }
+        let snapshot: Vec<BlockIdx> = seen.iter().copied().collect();
+        for blk_idx in snapshot {
+            let blk = BlockNodeId::new(blk_idx.0);
+            if matches!(cleanup_body(cfg, blk), CleanupTarget::Present(_)) {
+                for edge in graph.edges(blk) {
+                    if matches!(edge.weight(), EdgeType::Unreachable) {
+                        work.push(edge.target());
                     }
                 }
             }
         }
-        output.blocks.push(FlowBlock {
-            reachable: if block.is_unreachable() {
-                Flag::Lowered
-            } else {
-                Flag::Raised
-            },
-            edges: Vec::new(),
-            instructions,
-            end,
-            members: Vec::new(),
-        });
-    }
-    let regions = collect_cleanup_regions(cfg, nodes)?;
-    let copies = wire_cfg_edges(cfg, &regions, &mut output)?;
-    let origins = link_cleanup_copies(cfg, &regions, copies, &mut output)?;
-    populate_flow_sites(nodes, &mut output, &origins)?;
-    Ok(output)
+        if drain_region_worklist(cfg, &mut work, &mut seen) == Flag::Raised {
+            // Additional cleanup edges discovered while expanding finally subgraphs.
+        }
+        map
+    } else {
+        BTreeMap::new()
+    };
+
+    let native_blocks: Vec<BlockIdx> = seen.into_iter().collect();
+    let block_map: HashMap<BlockIdx, LocalBlockIdx> = native_blocks
+        .iter()
+        .enumerate()
+        .map(|(local, &orig)| (orig, LocalBlockIdx(local)))
+        .collect();
+    let local_entry = Count(
+        block_map
+            .get(&BlockIdx(entry.index()))
+            .ok_or(WalkError::Library)?
+            .0,
+    );
+
+    let mut output = FileFlow {
+        blocks: native_blocks
+            .iter()
+            .map(|&orig| build_flow_block(cfg, orig))
+            .collect(),
+        sites: Vec::new(),
+    };
+
+    let copies = wire_region_edges(cfg, &native_blocks, &block_map, &regions, &mut output)?;
+    let origins = if copies.is_empty() {
+        Vec::new()
+    } else {
+        link_region_copies(
+            cfg,
+            &native_blocks,
+            &block_map,
+            &regions,
+            copies,
+            &mut output,
+        )?
+    };
+    populate_region_sites(nodes, owner_id, &block_map, &mut output, &origins)?;
+    Ok(FlowRegion {
+        graph: Rc::new(output),
+        entry: local_entry,
+    })
 }
 
-/// Pair each `try ... finally` body with its continuation block in CFG order.
-fn collect_cleanup_regions(
+/// Pair each `try ... finally` inside `owner_id`'s preorder subtree with its continuation block.
+fn collect_subtree_cleanup_regions(
     cfg: &ControlFlowGraph,
     nodes: &AstNodes<'_>,
+    owner_id: NodeId,
 ) -> Result<BTreeMap<BlockNodeId, BlockNodeId>, WalkError> {
     let mut bodies = BTreeMap::new();
-    for node in nodes.iter() {
-        if let AstKind::TryStatement(stmt) = node.kind()
+    let start_idx = owner_id.index();
+    for idx in start_idx..nodes.len() {
+        let nid = NodeId::from_usize(idx);
+        if idx > start_idx && nodes.parent_id(nid).index() < start_idx {
+            break;
+        }
+        if let AstKind::TryStatement(stmt) = nodes.kind(nid)
             && let Some(fin) = &stmt.finalizer
         {
-            let _prev = bodies.insert(
+            bodies.extend(core::iter::once((
                 nodes.cfg_id(stmt.block.node_id.get()),
                 nodes.cfg_id(fin.node_id.get()),
-            );
+            )));
         }
     }
     if bodies.is_empty() {
@@ -168,7 +301,7 @@ fn collect_cleanup_regions(
     while let Some(edge) = transfers.next() {
         if let Some(body) = bodies.remove(&edge.target()) {
             let exit = transfers.next().ok_or(WalkError::Library)?;
-            let _prev = regions.insert(body, exit.target());
+            regions.extend(core::iter::once((body, exit.target())));
         }
     }
     Ok(regions)
@@ -177,11 +310,16 @@ fn collect_cleanup_regions(
 /// Determine whether a block's cleanup continuation ends in an empty implicit return.
 fn interrupted_mode(
     output: &FileFlow,
+    block_map: &HashMap<BlockIdx, LocalBlockIdx>,
     regions: &BTreeMap<BlockNodeId, BlockNodeId>,
     body: BlockNodeId,
 ) -> Result<CopyMode, WalkError> {
     let after = regions.get(&body).ok_or(WalkError::Library)?;
-    let next = output.blocks.get(after.index()).ok_or(WalkError::Library)?;
+    let local_after = block_map
+        .get(&BlockIdx(after.index()))
+        .ok_or(WalkError::Library)?
+        .0;
+    let next = output.blocks.get(local_after).ok_or(WalkError::Library)?;
     Ok(
         if next.end == FlowEnd::Implicit && next.instructions.is_empty() {
             CopyMode::Interrupted
@@ -191,145 +329,166 @@ fn interrupted_mode(
     )
 }
 
+/// Shared context for wiring region CFG edges and `try ... finally` cleanup copies.
+struct RegionWireCtx<'a> {
+    /// Source Oxc control-flow graph.
+    cfg: &'a ControlFlowGraph,
+    /// Native block index to region-local block index map.
+    block_map: &'a HashMap<BlockIdx, LocalBlockIdx>,
+    /// Cleanup `finally` entry-to-after block boundaries.
+    regions: &'a BTreeMap<BlockNodeId, BlockNodeId>,
+    /// Projected `FileFlow` being constructed.
+    output: &'a mut FileFlow,
+    /// Memoized cloned `finally` regions keyed by `(mode, body)`.
+    copies: BTreeMap<CopyKey, Count>,
+}
+
+/// Clone `body` through `ctx` under `mode` and return its cloned local entry index.
+fn clone_via_ctx(
+    ctx: &mut RegionWireCtx<'_>,
+    mode: CopyMode,
+    body: BlockNodeId,
+) -> Result<Count, WalkError> {
+    clone_region(
+        ctx.output,
+        ctx.block_map,
+        ctx.regions,
+        &mut ctx.copies,
+        CopyKey { mode, body },
+    )
+}
+
 /// Route a protected block's control transfers through its enclosing `finally` cleanup body.
 fn route_protected_edges(
-    cfg: &ControlFlowGraph,
-    regions: &BTreeMap<BlockNodeId, BlockNodeId>,
-    output: &mut FileFlow,
-    copies: &mut BTreeMap<CopyKey, Count>,
-    idx: BlockNodeId,
+    ctx: &mut RegionWireCtx<'_>,
+    orig_idx: BlockNodeId,
+    local_idx: LocalBlockIdx,
     body: BlockNodeId,
-    edges: &mut Vec<(FlowEdge, Count)>,
+    edges: &mut FlowEdges,
 ) -> Result<(), WalkError> {
-    let end = output
-        .blocks
-        .get(idx.index())
-        .ok_or(WalkError::Library)?
-        .end;
-    let has_break_or_continue = cfg.basic_block(idx).instructions().iter().any(|inst| {
+    let end = ctx.output.blocks.get(local_idx.0).ok_or(WalkError::Library)?.end;
+    let has_break_or_continue = ctx.cfg.basic_block(orig_idx).instructions().iter().any(|inst| {
         matches!(
             inst.kind,
             InstructionKind::Break(_) | InstructionKind::Continue(_)
         )
     });
     if has_break_or_continue {
-        let current = std::mem::take(edges);
-        for (edge_kind, target) in current {
-            if cleanup_body(cfg, BlockNodeId::new(target.0)) == Some(body) {
-                edges.push((edge_kind, target));
+        let current = std::mem::take(&mut edges.0);
+        for (edge_kind, target_local) in current {
+            let orig_target = output_orig_for_local(ctx.block_map, LocalBlockIdx(target_local.0))?;
+            if cleanup_body(ctx.cfg, BlockNodeId::new(orig_target.0))
+                == CleanupTarget::Present(body)
+            {
+                edges.0.push((edge_kind, target_local));
             } else {
-                let via = clone_region(
-                    output,
-                    regions,
-                    copies,
-                    CopyKey {
-                        mode: CopyMode::Jump(target),
-                        body,
-                    },
-                )?;
-                edges.push((edge_kind, via));
+                let via = clone_via_ctx(ctx, CopyMode::Jump(target_local), body)?;
+                edges.0.push((edge_kind, via));
             }
         }
     }
-    if !edges.is_empty() || end == FlowEnd::Throw {
+    if !edges.0.is_empty() || end == FlowEnd::Throw {
         return Ok(());
     }
-    let has_unreachable = cfg
+    let has_unreachable = ctx
+        .cfg
         .graph()
-        .edges(idx)
+        .edges(orig_idx)
         .any(|edge| matches!(edge.weight(), EdgeType::Unreachable));
     if end == FlowEnd::Open && !has_unreachable {
-        edges.push((FlowEdge::Control, Count(body.index())));
+        let local_body = ctx
+            .block_map
+            .get(&BlockIdx(body.index()))
+            .ok_or(WalkError::Library)?
+            .0;
+        edges.0.push((FlowEdge::Control, Count(local_body)));
     } else if end == FlowEnd::Empty {
-        let to = clone_region(
-            output,
-            regions,
-            copies,
-            CopyKey {
-                mode: CopyMode::ReturnEmpty,
-                body,
-            },
-        )?;
-        edges.push((FlowEdge::Control, to));
+        edges
+            .0
+            .push((FlowEdge::Control, clone_via_ctx(ctx, CopyMode::ReturnEmpty, body)?));
     } else if end == FlowEnd::Value {
-        let to = clone_region(
-            output,
-            regions,
-            copies,
-            CopyKey {
-                mode: CopyMode::ReturnValue,
-                body,
-            },
-        )?;
-        edges.push((FlowEdge::Control, to));
+        edges
+            .0
+            .push((FlowEdge::Control, clone_via_ctx(ctx, CopyMode::ReturnValue, body)?));
     } else if has_break_or_continue {
-        for edge in cfg.graph().edges(idx) {
+        for edge in ctx.cfg.graph().edges(orig_idx) {
             if matches!(edge.weight(), EdgeType::Unreachable)
-                && cleanup_body(cfg, edge.target()) != Some(body)
+                && cleanup_body(ctx.cfg, edge.target()) != CleanupTarget::Present(body)
+                && let Some(&target_local) = ctx.block_map.get(&BlockIdx(edge.target().index()))
             {
-                let to = clone_region(
-                    output,
-                    regions,
-                    copies,
-                    CopyKey {
-                        mode: CopyMode::Jump(Count(edge.target().index())),
-                        body,
-                    },
-                )?;
-                edges.push((FlowEdge::Control, to));
+                let to = clone_via_ctx(ctx, CopyMode::Jump(Count(target_local.0)), body)?;
+                edges.0.push((FlowEdge::Control, to));
             }
         }
     } else {
-        let to = clone_region(
-            output,
-            regions,
-            copies,
-            CopyKey {
-                mode: CopyMode::ReturnValue,
-                body,
-            },
-        )?;
-        edges.push((FlowEdge::Control, to));
+        edges
+            .0
+            .push((FlowEdge::Control, clone_via_ctx(ctx, CopyMode::ReturnValue, body)?));
     }
     Ok(())
 }
 
-/// Wire CFG normal and exception edges across native blocks and allocate cleanup copies.
-fn wire_cfg_edges(
+/// Invert `block_map` for rare protected break/continue routing inside `try ... finally`.
+fn output_orig_for_local(
+    block_map: &HashMap<BlockIdx, LocalBlockIdx>,
+    local: LocalBlockIdx,
+) -> Result<BlockIdx, WalkError> {
+    block_map
+        .iter()
+        .find_map(|(&orig, &loc)| (loc == local).then_some(orig))
+        .ok_or(WalkError::Library)
+}
+
+/// Wire CFG normal and exception edges across region blocks and allocate cleanup copies.
+fn wire_region_edges(
     cfg: &ControlFlowGraph,
+    native_blocks: &[BlockIdx],
+    block_map: &HashMap<BlockIdx, LocalBlockIdx>,
     regions: &BTreeMap<BlockNodeId, BlockNodeId>,
     output: &mut FileFlow,
 ) -> Result<BTreeMap<CopyKey, Count>, WalkError> {
-    let mut copies: BTreeMap<CopyKey, Count> = BTreeMap::new();
-    for idx in cfg.graph().node_indices() {
-        let mut edges: Vec<(FlowEdge, Count)> = Vec::new();
-        let end = output
-            .blocks
-            .get(idx.index())
-            .ok_or(WalkError::Library)?
-            .end;
+    let mut ctx = RegionWireCtx {
+        cfg,
+        block_map,
+        regions,
+        output,
+        copies: BTreeMap::new(),
+    };
+    for (local_idx, &orig) in native_blocks.iter().enumerate() {
+        let idx = BlockNodeId::new(orig.0);
+        let mut edges = FlowEdges::default();
+        let end = ctx.output.blocks.get(local_idx).ok_or(WalkError::Library)?.end;
         if end == FlowEnd::Open {
-            for edge in cfg.graph().edges(idx) {
+            for edge in ctx.cfg.graph().edges(idx) {
                 if matches!(
                     edge.weight(),
                     EdgeType::Normal | EdgeType::Jump | EdgeType::Backedge | EdgeType::Join
-                ) {
-                    edges.push((FlowEdge::Control, edge.target().index().into()));
+                ) && let Some(&target_local) = ctx.block_map.get(&BlockIdx(edge.target().index()))
+                {
+                    edges.0.push((FlowEdge::Control, Count(target_local.0)));
                 }
             }
         }
-        let catch = cfg
+        let catch = ctx
+            .cfg
             .graph()
             .edges(idx)
             .find(|edge| matches!(edge.weight(), EdgeType::Error(ErrorEdgeKind::Explicit)))
             .map(|edge| edge.target());
-        let mut exc = catch.map(|target| Count(target.index()));
-        if !regions.is_empty()
-            && let Some(body) = cleanup_body(cfg, idx)
+        let mut exc = catch.and_then(|target| {
+            ctx.block_map
+                .get(&BlockIdx(target.index()))
+                .copied()
+                .map(|loc| Count(loc.0))
+        });
+        if !ctx.regions.is_empty()
+            && let CleanupTarget::Present(body) = cleanup_body(ctx.cfg, idx)
+            && ctx.regions.contains_key(&body)
         {
-            let had_edges = !edges.is_empty();
-            route_protected_edges(cfg, regions, output, &mut copies, idx, body, &mut edges)?;
-            let body_catch = cfg
+            let had_edges = !edges.0.is_empty();
+            route_protected_edges(&mut ctx, idx, LocalBlockIdx(local_idx), body, &mut edges)?;
+            let body_catch = ctx
+                .cfg
                 .graph()
                 .edges(body)
                 .find(|edge| matches!(edge.weight(), EdgeType::Error(ErrorEdgeKind::Explicit)))
@@ -338,47 +497,60 @@ fn wire_cfg_edges(
                 let mode = if catch.is_some() || end == FlowEnd::Throw {
                     CopyMode::CaughtThrow
                 } else if had_edges {
-                    interrupted_mode(output, regions, body)?
+                    interrupted_mode(ctx.output, ctx.block_map, ctx.regions, body)?
                 } else {
                     CopyMode::UncaughtThrow
                 };
                 exc = Some(clone_region(
-                    output,
-                    regions,
-                    &mut copies,
+                    ctx.output,
+                    ctx.block_map,
+                    ctx.regions,
+                    &mut ctx.copies,
                     CopyKey { mode, body },
                 )?);
             }
         }
         if let Some(target) = exc {
-            edges.push((FlowEdge::Exception, target));
+            edges.0.push((FlowEdge::Exception, target));
         }
-        output
+        ctx.output
             .blocks
-            .get_mut(idx.index())
+            .get_mut(local_idx)
             .ok_or(WalkError::Library)?
-            .edges = edges;
+            .edges = edges.0;
     }
-    Ok(copies)
+    Ok(ctx.copies)
 }
 
-/// Retarget edges inside cloned `finally` cleanup blocks and record each copy's origin block.
-fn link_cleanup_copies(
+/// Retarget edges inside cloned `finally` cleanup blocks and record each copy's local origin block.
+fn link_region_copies(
     cfg: &ControlFlowGraph,
+    native_blocks: &[BlockIdx],
+    block_map: &HashMap<BlockIdx, LocalBlockIdx>,
     regions: &BTreeMap<BlockNodeId, BlockNodeId>,
     copies: BTreeMap<CopyKey, Count>,
     output: &mut FileFlow,
 ) -> Result<Vec<Count>, WalkError> {
-    let native = cfg.graph().node_count();
+    let native = native_blocks.len();
     let mut origins = vec![Count(0); output.blocks.len() - native];
     for (CopyKey { mode, body }, entry) in copies {
         let after = regions.get(&body).ok_or(WalkError::Library)?.index();
+        let local_body = block_map
+            .get(&BlockIdx(body.index()))
+            .ok_or(WalkError::Library)?
+            .0;
+        let len = after.saturating_sub(body.index());
+        let local_after = block_map
+            .get(&BlockIdx(after))
+            .ok_or(WalkError::Library)?
+            .0;
         let body_catch = cfg
             .graph()
             .edges(body)
             .find(|edge| matches!(edge.weight(), EdgeType::Error(ErrorEdgeKind::Explicit)))
-            .map(|edge| edge.target());
-        for src in body.index()..after {
+            .and_then(|edge| block_map.get(&BlockIdx(edge.target().index())).copied());
+        for off in 0..len {
+            let src = local_body + off;
             let mut edges = output
                 .blocks
                 .get(src)
@@ -386,11 +558,11 @@ fn link_cleanup_copies(
                 .edges
                 .clone();
             edges.retain_mut(|(_, target)| {
-                if (body.index()..after).contains(&target.0) {
-                    *target = Count(entry.0 + target.0 - body.index());
+                if (local_body..local_body + len).contains(&target.0) {
+                    *target = Count(entry.0 + target.0 - local_body);
                     return true;
                 }
-                if target.0 == after {
+                if target.0 == local_after {
                     if let CopyMode::Jump(dest) = mode {
                         *target = dest;
                         return true;
@@ -398,14 +570,14 @@ fn link_cleanup_copies(
                     if mode == CopyMode::CaughtThrow
                         && let Some(catch_block) = body_catch
                     {
-                        *target = Count(catch_block.index());
+                        *target = Count(catch_block.0);
                     } else {
                         return false;
                     }
                 }
                 true
             });
-            let dst = entry.0 + src - body.index();
+            let dst = entry.0 + off;
             *origins.get_mut(dst - native).ok_or(WalkError::Library)? = Count(src);
             let blk = output.blocks.get_mut(dst).ok_or(WalkError::Library)?;
             if !edges.iter().any(|(edge, _)| *edge == FlowEdge::Control) {
@@ -428,20 +600,28 @@ fn link_cleanup_copies(
 }
 
 /// Locate the first executable block of a `finally` cleanup attached to `block`.
-fn cleanup_body(cfg: &ControlFlowGraph, block: BlockNodeId) -> Option<BlockNodeId> {
-    let harness = cfg
+fn cleanup_body(cfg: &ControlFlowGraph, block: BlockNodeId) -> CleanupTarget {
+    let Some(harness) = cfg
         .graph()
         .edges(block)
-        .find(|edge| matches!(edge.weight(), EdgeType::Finalize))?;
-    cfg.graph()
+        .find(|edge| matches!(edge.weight(), EdgeType::Finalize))
+    else {
+        return CleanupTarget::Absent;
+    };
+    match cfg
+        .graph()
         .edges(harness.target())
         .find(|edge| matches!(edge.weight(), EdgeType::Normal))
-        .map(|edge| edge.target())
+    {
+        Some(edge) => CleanupTarget::Present(edge.target()),
+        None => CleanupTarget::Absent,
+    }
 }
 
 /// Clone a `finally` region once per transfer mode.
 fn clone_region(
     output: &mut FileFlow,
+    block_map: &HashMap<BlockIdx, LocalBlockIdx>,
     regions: &BTreeMap<BlockNodeId, BlockNodeId>,
     copies: &mut BTreeMap<CopyKey, Count>,
     key: CopyKey,
@@ -450,18 +630,25 @@ fn clone_region(
         Entry::Occupied(slot) => Ok(*slot.get()),
         Entry::Vacant(slot) => {
             let after = regions.get(&key.body).ok_or(WalkError::Library)?;
+            let local_body = block_map
+                .get(&BlockIdx(key.body.index()))
+                .ok_or(WalkError::Library)?
+                .0;
+            let len = after.index().saturating_sub(key.body.index());
             let idx = Count(output.blocks.len());
             output
                 .blocks
-                .extend_from_within(key.body.index()..after.index());
+                .extend_from_within(local_body..(local_body + len));
             Ok(*slot.insert(idx))
         }
     }
 }
 
-/// Populate `FileFlow::sites` and block member lists directly from Oxc's preorder `AstNodes`.
-fn populate_flow_sites(
+/// Populate `FileFlow::sites` and block member lists strictly over `owner_id`'s preorder subtree.
+fn populate_region_sites(
     nodes: &AstNodes<'_>,
+    owner_id: NodeId,
+    block_map: &HashMap<BlockIdx, LocalBlockIdx>,
     output: &mut FileFlow,
     origins: &[Count],
 ) -> Result<(), WalkError> {
@@ -470,42 +657,95 @@ fn populate_flow_sites(
         .len()
         .checked_sub(origins.len())
         .ok_or(WalkError::Library)?;
-    output.sites.reserve_exact(nodes.len());
-    for node in nodes.iter() {
-        let blk = nodes.cfg_id(node.id()).index();
-        let kind = match schemas::map_node_kind(node.kind()) {
-            NodeFormSchema::Emit(emitted) => emitted.into(),
-            NodeFormSchema::Transparent => EMPTY,
+    let start_idx = owner_id.index();
+    let mut site_remap: Vec<usize> = Vec::new();
+    for idx in start_idx..nodes.len() {
+        let nid = NodeId::from_usize(idx);
+        let par_orig = nodes.parent_id(nid).index();
+        if idx > start_idx && par_orig < start_idx {
+            break;
+        }
+        let orig_blk = BlockIdx(nodes.cfg_id(nid).index());
+        let Some(&local_blk) = block_map.get(&orig_blk) else {
+            site_remap.push(usize::MAX);
+            continue;
         };
-        let block = output.blocks.get_mut(blk).ok_or(WalkError::Library)?;
-        let ordinal = if !kind.is_empty() && block.reachable == Flag::Raised {
-            let ord = Count(block.members.len());
-            block.members.push(Count(output.sites.len()));
-            ord
-        } else {
+        let site_idx = output.sites.len();
+        site_remap.push(site_idx);
+        let node = nodes.get_node(nid);
+        let node_kind = node.kind();
+        let (kind, span, operator, ordinal) = match schemas::map_node_kind(node_kind) {
+            NodeForm::Emit(emitted) => {
+                let block = output
+                    .blocks
+                    .get_mut(local_blk.0)
+                    .ok_or(WalkError::Library)?;
+                let ord = if block.reachable == Flag::Raised {
+                    let next = Count(block.members.len());
+                    block.members.push(Count(site_idx));
+                    next
+                } else {
+                    Count(0)
+                };
+                let op = if let AstKind::LogicalExpression(expr) = node_kind {
+                    expr.operator.as_str()
+                } else if let AstKind::BinaryExpression(expr) = node_kind {
+                    expr.operator.as_str()
+                } else {
+                    EMPTY
+                };
+                (emitted.into(), schemas::byte_span(node.span()), op, ord)
+            }
+            NodeForm::Transparent => (
+                EMPTY,
+                ByteSpan {
+                    start: Offset(0),
+                    end: Offset(0),
+                },
+                EMPTY,
+                Count(0),
+            ),
+        };
+        let local_parent = if idx == start_idx {
             Count(0)
-        };
-        let operator = if let AstKind::LogicalExpression(expr) = node.kind() {
-            expr.operator.as_str()
-        } else if let AstKind::BinaryExpression(expr) = node.kind() {
-            expr.operator.as_str()
         } else {
-            EMPTY
+            let mapped = site_remap
+                .get(par_orig.saturating_sub(start_idx))
+                .copied()
+                .unwrap_or(usize::MAX);
+            Count(if mapped == usize::MAX { 0 } else { mapped })
         };
         output.sites.push(FlowSite {
             operator,
-            span: schemas::byte_span(node.span()),
+            span,
             kind,
-            parent: Count(nodes.parent_id(node.id()).index()),
-            block: Count(blk),
+            parent: local_parent,
+            block: Count(local_blk.0),
             ordinal,
         });
     }
-    let (originals, copies) = output.blocks.split_at_mut(native);
-    for (block, origin) in copies.iter_mut().zip(origins) {
-        block
-            .members
-            .clone_from(&originals.get(origin.0).ok_or(WalkError::Library)?.members);
+    for block in &mut output.blocks {
+        block.instructions.retain_mut(|inst| {
+            let Some(off) = inst.0.checked_sub(start_idx) else {
+                return false;
+            };
+            let Some(&mapped) = site_remap.get(off) else {
+                return false;
+            };
+            if mapped == usize::MAX {
+                return false;
+            }
+            *inst = Count(mapped);
+            true
+        });
+    }
+    if !origins.is_empty() {
+        let (originals, copies) = output.blocks.split_at_mut(native);
+        for (block, origin) in copies.iter_mut().zip(origins) {
+            block
+                .members
+                .clone_from(&originals.get(origin.0).ok_or(WalkError::Library)?.members);
+        }
     }
     Ok(())
 }

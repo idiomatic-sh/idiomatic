@@ -1,32 +1,26 @@
 //! Implementation of `FieldsServicePort`: says the grammar role of an element under its parent.
 use super::interface::FieldsServicePort;
-use super::types::{SiblingContext, WrittenFieldTree};
+use super::types::SiblingContext;
 use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-
-use crate::domain::syntax::types::FieldBoundary;
-use ryo_language::Element;
 use ryo_language::FieldCode;
-use ryo_language::FileColumns;
 use ryo_language::Instruments;
 use ryo_language::PointName;
-use ryo_language::Position;
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 
-/// Bind the grammar and recorder once per worker.
+/// Bind the grammar once per worker.
 #[derive(Clone)]
 pub(super) struct FieldsService<I, L> {
-    /// Worker recorder for the full pass.
+    /// Recorder chosen by the provider.
     instruments: I,
     /// Kind, token and vocabulary decisions made by the selected grammar.
     labels: L,
 }
 
 impl<I: Instruments, L> FieldsService<I, L> {
-    /// Retain the caller's labels across files.
+    /// Retain the caller's instruments and labels across files.
     pub(super) const fn new(instruments: I, labels: L) -> Self {
         Self {
             instruments,
@@ -112,58 +106,6 @@ field_codes! {
     DefaultType = 62_u16,
     DefaultVal = 63_u16,
     Keyword = 64_u16,
-}
-
-/// Direct children of the recorded parent, in source order.
-fn siblings<'a>(view: &WrittenFieldTree<'a>) -> impl Iterator<Item = Position> + 'a {
-    Element::from((view.tree, Element::from((view.tree, view.at)).parent))
-        .children
-        .iter()
-        .copied()
-}
-
-/// Whether the parent of the current element has no node after it.
-fn closing(view: &WrittenFieldTree<'_>) -> Closing {
-    let followed = siblings(view)
-        .skip_while(|each| *each != view.at)
-        .skip(1)
-        .any(|each| {
-            matches!(
-                syntax_types::kind_of(Element::from((view.tree, each)).kind),
-                Kind::Node(_)
-            )
-        });
-    if followed {
-        Closing::NotLast
-    } else {
-        Closing::Last
-    }
-}
-
-/// Whether a node other than an attribute stands before `view.at` under its parent.
-fn nodes_before(view: &WrittenFieldTree<'_>) -> Precedence {
-    let before = siblings(view)
-        .take_while(|each| *each != view.at)
-        .filter(|each|matches!(syntax_types::kind_of(Element::from((view.tree,*each)).kind),Kind::Node(node) if node!=Node::Attr))
-        .count();
-    if before == 0 {
-        Precedence::Alone
-    } else {
-        Precedence::Preceded
-    }
-}
-
-/// Whether a node of kind `wanted` stands before `view.at` under its parent.
-fn nodes_before_of_kind(view: &WrittenFieldTree<'_>, wanted: Kind) -> Precedence {
-    let before = siblings(view)
-        .take_while(|each| *each != view.at)
-        .filter(|each| syntax_types::kind_of(Element::from((view.tree, *each)).kind) == wanted)
-        .count();
-    if before == 0 {
-        Precedence::Alone
-    } else {
-        Precedence::Preceded
-    }
 }
 
 /// The role of a node distinguished by position or category under its parent.
@@ -496,86 +438,13 @@ where
     }
 
     fn vocabulary(&self) -> FieldNames {
-        self.labels.names()
-    }
-
-    fn classify<'a>(
-        &'a self,
-        boundaries: &'a [FieldBoundary],
-    ) -> impl Fn(&FileColumns, Position) -> FieldCode + 'a {
-        let pass = self.instruments.span(PointName::from(concat!(
+        let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
-            stringify!(FieldClassifier.classify)
+            stringify!(FieldsService.vocabulary)
         )));
-        move |table, at| {
-            // The tree owner drops this callback after the last field is written.
-            let _scope = &pass;
-            let parent = Element::from((table, at)).parent;
-            if parent == at {
-                return self.field_bits(Field::None);
-            }
-            let (parent_kind, element) = (
-                syntax_types::kind_of(Element::from((table, parent)).kind),
-                syntax_types::kind_of(Element::from((table, at)).kind),
-            );
-            if matches!(element, Kind::Token(_)) {
-                return self.field_bits(self.token_role(parent_kind, element));
-            }
-            let separator = if matches!(
-                parent_kind,
-                Kind::Node(Node::IfExpr | Node::Impl | Node::RangePat | Node::RangeExpr)
-            ) {
-                let index = boundaries.partition_point(|boundary| boundary.parent < parent);
-                boundaries
-                    .get(index)
-                    .filter(|boundary| boundary.parent == parent)
-                    .map_or(Following::Unseparated, |boundary| {
-                        if at < boundary.next {
-                            Following::Before
-                        } else {
-                            Following::After
-                        }
-                    })
-            } else {
-                Following::Unseparated
-            };
-            let view = WrittenFieldTree {
-                tree: table,
-                at,
-                separator,
-            };
-            let prior = if matches!(
-                parent_kind,
-                Kind::Node(Node::BinExpr | Node::IndexExpr | Node::IfExpr)
-            ) {
-                nodes_before(&view)
-            } else {
-                Precedence::Alone
-            };
-            let trees = if parent_kind == Kind::Node(Node::MacroDef) {
-                nodes_before_of_kind(&view, Kind::Node(Node::TokenTree))
-            } else {
-                Precedence::Alone
-            };
-            let closing = if matches!(
-                parent_kind,
-                Kind::Node(Node::WhileExpr | Node::ForExpr | Node::StmtList)
-            ) {
-                closing(&view)
-            } else {
-                Closing::Last
-            };
-            self.role(
-                parent_kind,
-                element,
-                SiblingContext {
-                    prior,
-                    trees,
-                    closing,
-                    separator: view.separator,
-                },
-            )
-        }
+        let names = self.labels.names();
+        self.instruments.leave(mark, &[]);
+        names
     }
 }

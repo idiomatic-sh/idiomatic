@@ -1,6 +1,6 @@
-//! The types of the `nodes` concept: plain data, public fields and derives, with no constructor and no inherent impl. A node is a type of mdast, named by the type in kebab case.
+//! Closed set of `CommonMark`, GFM, and YAML front matter AST production kinds.
 
-/// What a node of a Markdown syntax tree is. One closed list, each name once.
+/// Every structural production emitted in a Markdown syntax tree, serialized in kebab-case.
 #[derive(
     Clone,
     Copy,
@@ -16,54 +16,62 @@
 #[strum(serialize_all = "kebab-case")]
 #[repr(u16)]
 pub(crate) enum Node {
-    /// The whole file: `root`.
-    Root,
-    /// A paragraph: `paragraph`.
-    Paragraph,
-    /// A heading, `# a` or a line underlined with `=` or `-`: `heading`. Its depth is data, which `level_of` reads.
+    /// Document root (`document`).
+    Document,
+    /// YAML metadata block (`--- ... ---`).
+    FrontMatter,
+    /// ATX or Setext heading (`heading`).
     Heading,
-    /// A block quote, `> a`, or one that is a note, a tip or a warning: `blockquote`.
+    /// Paragraph (`paragraph`).
+    Paragraph,
+    /// Block quote (`blockquote`).
     Blockquote,
-    /// A block of code between fences or indented by four spaces: `code`.
-    Code,
-    /// Raw HTML, a block of it or in a line of text: `html`.
-    Html,
-    /// A list of items, marked or numbered: `list`.
+    /// Ordered or unordered list (`list`).
     List,
-    /// One item of a list: `list-item`.
+    /// Single item inside a list (`list-item`).
     ListItem,
-    /// A footnote's definition, `[^a]: text`: `footnote-definition`.
-    FootnoteDefinition,
-    /// A table: `table`.
-    Table,
-    /// A row of a table, the row of its column names among them: `table-row`.
-    TableRow,
-    /// A cell of a table: `table-cell`.
-    TableCell,
-    /// Emphasis, `*a*`: `emphasis`.
-    Emphasis,
-    /// Strong emphasis, `**a**`: `strong`.
-    Strong,
-    /// Struck text, `~~a~~`: `delete`.
-    Delete,
-    /// A link written with its destination, `[a](b)`, or `<b>`: `link`.
-    Link,
-    /// A link written with a label, `[a][b]`, `[a][]` or `[a]`: `link-reference`.
-    LinkReference,
-    /// An image written with its destination, `![a](b)`: `image`.
-    Image,
-    /// An image written with a label, `![a][b]`: `image-reference`.
-    ImageReference,
-    /// The definition of a link reference, `[a]: b`: `definition`.
-    Definition,
-    /// Text: `text`.
-    Text,
-    /// Code in a line of text, `` `a` ``: `inline-code`.
-    InlineCode,
-    /// A line break forced by two spaces or a backslash: `break`.
-    Break,
-    /// A thematic break, `---`: `thematic-break`.
+    /// Fenced code block (`fenced-code-block`).
+    FencedCodeBlock,
+    /// Indented code block (`indented-code-block`).
+    IndentedCodeBlock,
+    /// Raw HTML block (`html-block`).
+    HtmlBlock,
+    /// Thematic break / horizontal rule (`thematic-break`).
     ThematicBreak,
-    /// A reference to a footnote, `[^a]`: `footnote-reference`.
+    /// GFM pipe table (`table`).
+    Table,
+    /// GFM table header row (`table-head`).
+    TableHead,
+    /// GFM table body row (`table-row`).
+    TableRow,
+    /// GFM table cell (`table-cell`).
+    TableCell,
+    /// `CommonMark` link reference definition (`[label]: dest`).
+    LinkDefinition,
+    /// GFM footnote definition (`[^label]: ...`).
+    FootnoteDefinition,
+    /// Emphasis (`*...*` or `_..._`).
+    Emphasis,
+    /// Strong emphasis (`**...**` or `__...__`).
+    Strong,
+    /// GFM strikethrough (`~~...~~`).
+    Strikethrough,
+    /// Link (`[text](dest)`, `[text][ref]`, `<autolink>`).
+    Link,
+    /// Image (`![alt](dest)`, `![alt][ref]`).
+    Image,
+    /// Inline code span (`` `...` ``).
+    InlineCode,
+    /// Inline raw HTML (`<tag>` or `<!-- ... -->`).
+    InlineHtml,
+    /// Inline text run (`text`).
+    Text,
+    /// Soft line break (`soft-break`).
+    SoftBreak,
+    /// Hard line break (`hard-break`).
+    HardBreak,
+    /// GFM footnote reference (`[^label]`).
     FootnoteReference,
+    /// GFM task list checkbox marker (`[ ]` or `[x]`).
+    TaskMarker,
 }

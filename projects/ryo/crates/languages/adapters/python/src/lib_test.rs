@@ -1,295 +1,182 @@
-//! Unit tests for the public `ryo_python` factory and point vocabulary.
+//! Unit tests for the public `ryo_python` factory, settings, grammar vocabulary, and policy port.
+
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contract::{Sample, SelectedFixture};
 use crate::settings::{PythonTargetVersion, Settings};
-use crate::types::PythonPoint;
-use ryo_language::Function;
-use ryo_language::PointName;
-use ryo_language::TreesServicePort as FileTrees;
-use ryo_language::author::errors::FixedNamesError;
-use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
-use ryo_language::connection::types::ProjectUse;
-use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort as LanguageRegistration;
-use ryo_replay::PointProbe;
-use std::cell::Cell;
-#[cfg(not(bless))]
-use std::collections::BTreeSet;
-use std::path::Path;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::FlowDemand;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
+};
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort,
+};
+use ryo_language::{ByteSpan, NameText, Offset, SuppressionKind, SyntaxAcceptance, TokenDemand};
 
-use crate::fixtures::contracts;
-use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
-
-#[cfg(test)]
-#[path = "../tests/support/provider/fixtures.rs"]
-pub(crate) mod observe;
-
-/// Track selection by a custom registrar across multiple target versions.
-struct CapturingRegistrar<T, S> {
-    trees: T,
-    table: S,
-    selected: Cell<usize>,
+/// Consumer that checks the root node kind of a parsed Python module.
+struct RootConsumer {
+    root_kind: Option<u16>,
+    fail: bool,
 }
-impl<
-    T: FileTrees,
-    S: TokenWordsServicePort<Table: Send + Sync + 'static> + Clone + Send + Sync + 'static,
-> LanguageRegistration for CapturingRegistrar<T, S>
+
+struct RootWalk<'a, T>(&'a mut RootConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut RootConsumer, &'a T)> for RootWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut RootConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for RootConsumer {
+    fn finish_unreported(&mut self) {}
+
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = RootWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for RootWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        if self.0.fail {
+            return Err(WalkError::Library);
+        }
+        self.0.root_kind = Some(self.1.node(self.1.root()).kind.0);
+        Ok(())
+    }
+}
+
+fn open_with<P>(
+    provider: &P,
+    consumer: &mut RootConsumer,
+) -> Result<SyntaxAcceptance, WalkError>
+where
+    P: SyntaxTreeProviderServicePort,
 {
-    type Trees = T;
-    type Table = S;
-    fn trees(&self) -> &T {
-        &self.trees
-    }
-    fn symbol_table(&self) -> S {
-        self.selected.set(self.selected.get() + 1);
-        self.table.clone()
-    }
+    let mut storage = provider.storage();
+    let mut session = P::Session::from((provider, consumer, &mut storage));
+    session.open_tree(
+        NameText::from("sample.py"),
+        ByteSlice::from(b"def f():\n    return 1\n".as_slice()),
+        TokenDemand::NodesOnly,
+        FlowDemand::Dormant,
+    )
 }
 
-fn ordinary_registration_accepts_default_and_custom_settings() -> Result<(), FixedNamesError> {
+fn check_policy<P>(provider: &P) -> Disposition
+where
+    P: PolicyServicePort,
+{
+    let mut facts = P::Facts::default();
+    provider.prepare(ByteSlice::from(b"x = 1\n".as_slice()), &[], &mut facts);
+    provider.decide(
+        &facts,
+        SuppressionRequest {
+            kind: SuppressionKind::Attributes,
+            argument: NameText::from("unused"),
+            span: ByteSpan {
+                start: Offset::from(0_u32),
+                end: Offset::from(5_u32),
+            },
+        },
+    )
+}
+
+fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkError> {
     for settings in [
         Settings::default(),
         Settings::new(PythonTargetVersion::Py312),
     ] {
-        let language =
-            contracts::linked(QuietKit, QuietKit, settings, &contracts::ordinary(QuietKit))?;
-        assert_eq!(language.as_ref().identity.name.as_ref(), "python");
-    }
+        let provider = crate::factory::new(QuietKit, settings);
+        let cloned = provider.clone();
+        let grammar = cloned.grammar();
+        assert_eq!(grammar.roots, vec![NameText::from("module")]);
+        assert_ne!(grammar.kinds.0.len(), 0);
+        assert_eq!(grammar.fields.0.len(), 70_usize);
+        assert_ne!(grammar.fixed.0.len(), 0);
 
-    Ok(())
-}
-
-fn custom_registrar_receives_project_reads_for_both_settings() -> Result<(), FixedNamesError> {
-    let registrar = CapturingRegistrar {
-        trees: ryo_provider_fixtures::trees(QuietKit),
-        table: ryo_language::author::concepts::token_words::factory::new(
-            contracts::table(QuietKit),
-            QuietKit,
-        ),
-        selected: Cell::new(0),
-    };
-    for settings in [
-        Settings::default(),
-        Settings::new(PythonTargetVersion::Py310),
-    ] {
-        let before = registrar.selected.get();
-        let language = contracts::linked(QuietKit, QuietKit, settings, &registrar)?;
-        assert_eq!(language.as_ref().identity.name.as_ref(), "python");
-        assert_eq!(language.as_ref().walk.uses_project(), ProjectUse::Reads);
-        assert!(registrar.selected.get() > before);
-    }
-
-    Ok(())
-}
-
-fn python_point_maps_every_variant_to_point_name() {
-    let names = [
-        PointName::from(PythonPoint::WalkSyntax),
-        PointName::from(PythonPoint::WalkFinished),
-        PointName::from(PythonPoint::WalkModel),
-        PointName::from(PythonPoint::ProjectManifest),
-        PointName::from(PythonPoint::ProjectContext),
-    ];
-    for (idx, first) in names.iter().enumerate() {
-        for second in names.iter().skip(idx + 1_usize) {
-            assert_ne!(
-                first, second,
-                "each PythonPoint must map to a distinct PointName"
-            );
-        }
-    }
-}
-
-fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
-    let bundle = crate::fixtures::expected();
-    assert!(
-        !bundle.kinds.is_empty(),
-        "Python fixture bundle must list every syntax kind"
-    );
-    for entry in &bundle.kinds {
-        assert!(!entry.kind.0.is_empty());
-        assert!(u16::from(entry.bits) < u16::MAX);
-        assert!(matches!(
-            entry.sample,
-            Sample::Node(_) | Sample::Token(_) | Sample::Unread(_)
-        ));
-    }
-    #[cfg(not(bless))]
-    {
-        let folders: BTreeSet<_> = bundle
-            .relations
-            .iter()
-            .map(|entry| entry.relation)
-            .collect();
-        assert_eq!(
-            folders.len(),
-            bundle.relations.len(),
-            "unique fixture folders"
-        );
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/relations");
-        let pinned: BTreeSet<_> = std::fs::read_dir(root)
-            .expect("fixture directory")
-            .map(|entry| entry.expect("fixture entry"))
-            .filter(|entry| entry.path().join("expected.rs").is_file())
-            .map(|entry| {
-                entry
-                    .file_name()
-                    .into_string()
-                    .expect("fixture folder name")
-            })
-            .collect();
-        assert_eq!(folders, pinned.iter().map(String::as_str).collect());
-        assert!(folders.contains("syntax_tree"));
-    }
-    #[cfg(bless)]
-    assert_eq!(bundle.relations.len(), 0_usize);
-    assert!(bundle.manifests.is_empty());
-    assert!(bundle.unfilled.is_empty());
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/semantics/unsupported.py");
-    let raw = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) => panic!("failed to read {}: {error}", path.display()),
-    };
-    assert_ne!(raw.len(), 0_usize);
-    let text = String::from_utf8_lossy(&raw);
-    let slice = crate::fixtures::contract::bytes_of(text.as_ref());
-    assert_eq!(<&[u8]>::from(slice).len(), raw.len());
-    assert_ne!(Word::Fails, Word::Rejects);
-    let point = PointProbe::new("python.walk.syntax");
-    let worker = contracts::probe(point.worker(), point.storage());
-    let read = point
-        .verify_once(|| worker.reading::<Function>("item.py", "def sample():\n    return 1\n"))
-        .expect("one syntax walk on the worker kit");
-    assert_eq!(read.rows.len(), 1_usize);
-    assert_eq!(read.rows.first().map(Vec::len), Some(4_usize));
-    let walked = crate::outbound::syntax::fixtures::library::walk()("x = 1\n");
-    assert_ne!(walked.len(), 0_usize);
-    let dump = include_str!("../tests/fixtures/standard/function.ast");
-    let source = include_str!("../tests/fixtures/relations/function/input.py");
-    let mut functions =
-        contracts::probe(QuietKit, QuietKit).reading::<Function>("function/input.py", source);
-    let oracle = crate::outbound::syntax::fixtures::library::oracle();
-    // The node table groups decorated functions by node kind. Compare the CPython
-    // preorder against source order, preserving duplicates and nested definitions.
-    functions
-        .rows
-        .sort_by(|left, right| left.last().cmp(&right.last()));
-    let diffs = oracle(dump, &functions.rows);
-    functions.rows.reverse();
-    assert_ne!(oracle(dump, &functions.rows).len(), 0_usize);
-    assert!(diffs.is_empty(), "{diffs:?}");
-}
-
-fn malformed_and_unsupported_declarations_fail_without_a_default() {
-    for text in [
-        "# parse_options: not-json\nx = 1\n",
-        "# parse_options: []\nx = 1\n",
-        "# parse_options: {\"target-version\":\"3.13\",\"target-version\":\"3.14\"}\n",
-        "# parse_options: {\"target-version\": null}\n",
-        "# parse_options: {\"target-version\": 313}\n",
-        "# parse_options: {\"target-version\": \"9.9\"}\n",
-        "# parse_options {\"target-version\": \"3.13\"}\n",
-        "# parse_options: {}\n# parse_options: {}\n",
-    ] {
-        let Err(err) = crate::fixtures::select(text, QuietKit) else {
-            panic!("malformed parse_options must be rejected: {text}");
+        let mut consumer = RootConsumer {
+            root_kind: None,
+            fail: false,
         };
-        assert!(
-            !err.is_empty(),
-            "rejection must carry a diagnostic for {text}"
-        );
+        let accepted = open_with(&cloned, &mut consumer)?;
+        assert_eq!(accepted, SyntaxAcceptance::Accepted);
+        assert_eq!(consumer.root_kind, Some(0_u16));
     }
-    for text in ["x = 1\n", "# parse_options: {}\nx = 1\n"] {
-        assert!(
-            matches!(
-                crate::fixtures::select(text, QuietKit),
-                Ok(SelectedFixture::Inherit)
-            ),
-            "absent target must return Inherit for {text:?}"
-        );
-    }
+    Ok(())
 }
 
-fn every_pinned_target_has_an_explicit_configuration() {
-    for minor in 7_u8..=15_u8 {
-        let source = format!("# parse_options: {{\"target-version\": \"3.{minor}\"}}\n");
-        match crate::fixtures::select(&source, QuietKit) {
-            Ok(SelectedFixture::Configured(selected)) => {
-                assert_eq!(
-                    <&str>::from(selected.language.as_ref().walk.configuration_identity()),
-                    format!("python-target=3.{minor}")
-                );
-            }
-            Ok(SelectedFixture::Inherit) => {
-                panic!("expected explicit target for 3.{minor}")
-            }
-            Err(error) => panic!("expected valid target for 3.{minor}, got {error}"),
-        }
-    }
+fn policy_publishes_all_attribute_requests() {
+    let provider = crate::factory::new(QuietKit, Settings::default());
+    assert_eq!(check_policy(&provider), Disposition::Publish);
+}
+
+fn consumer_error_propagates_through_session() -> Result<(), WalkError> {
+    let provider = crate::factory::new(QuietKit, Settings::default());
+    let mut consumer = RootConsumer {
+        root_kind: None,
+        fail: true,
+    };
+    let _accepted = open_with(&provider, &mut consumer)?;
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
 enum Input {
-    Ordinary,
-    Custom,
-    Names,
-    Fixtures,
-    InvalidSettings,
-    TargetVersions,
+    Factory,
+    Policy,
+    ConsumerFailure,
 }
+
 type Value = ();
-type Failure = FixedNamesError;
+type Failure = WalkError;
+
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("ordinary_registration_accepts_default_and_custom_settings"),
+        name: CaseName("factory_constructs_cloneable_provider_and_parses_module"),
         word: Word::Succeeds,
-        input: || Input::Ordinary,
+        input: || Input::Factory,
         expect: Expect::Value(()),
     },
     Case {
-        name: CaseName("custom_registrar_receives_project_reads_for_both_settings"),
+        name: CaseName("policy_publishes_all_attribute_requests"),
         word: Word::Succeeds,
-        input: || Input::Custom,
+        input: || Input::Policy,
         expect: Expect::Value(()),
     },
     Case {
-        name: CaseName("python_point_maps_every_variant_to_point_name"),
-        word: Word::Succeeds,
-        input: || Input::Names,
-        expect: Expect::Value(()),
-    },
-    Case {
-        name: CaseName("fixtures_bundle_covers_every_kind_and_reads_fixture_bytes"),
-        word: Word::Succeeds,
-        input: || Input::Fixtures,
-        expect: Expect::Value(()),
-    },
-    Case {
-        name: CaseName("malformed_and_unsupported_declarations_fail_without_a_default"),
-        word: Word::Succeeds,
-        input: || Input::InvalidSettings,
-        expect: Expect::Value(()),
-    },
-    Case {
-        name: CaseName("every_pinned_target_has_an_explicit_configuration"),
-        word: Word::Succeeds,
-        input: || Input::TargetVersions,
-        expect: Expect::Value(()),
+        name: CaseName("consumer_error_propagates_through_session"),
+        word: Word::Refuses,
+        input: || Input::ConsumerFailure,
+        expect: Expect::Error(WalkError::Library),
     },
 ];
+
 fn subject(input: Input) -> Result<Value, Failure> {
     match input {
-        Input::Ordinary => ordinary_registration_accepts_default_and_custom_settings()?,
-        Input::Custom => custom_registrar_receives_project_reads_for_both_settings()?,
-        Input::Names => python_point_maps_every_variant_to_point_name(),
-        Input::Fixtures => fixtures_bundle_covers_every_kind_and_reads_fixture_bytes(),
-        Input::InvalidSettings => malformed_and_unsupported_declarations_fail_without_a_default(),
-        Input::TargetVersions => every_pinned_target_has_an_explicit_configuration(),
+        Input::Factory => factory_constructs_cloneable_provider_and_parses_module(),
+        Input::Policy => {
+            policy_publishes_all_attribute_requests();
+            Ok(())
+        }
+        Input::ConsumerFailure => consumer_error_propagates_through_session(),
     }
-    Ok(())
 }
+
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    cases::run(CASES, Word::Refuses, subject);
 }

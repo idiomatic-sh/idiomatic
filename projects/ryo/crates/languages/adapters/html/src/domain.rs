@@ -1,12 +1,7 @@
-//! The domain of the html language: one module per concept.
+//! HTML5 grammar vocabulary, fields, and dialect domain layer.
 
-pub(crate) mod bases;
-pub(crate) mod buffers;
 pub(crate) mod extras;
-pub(crate) mod file_view;
-pub(crate) mod language;
+pub(crate) mod fields;
 pub(crate) mod nodes;
-pub(crate) mod relations;
 pub(crate) mod syntax;
 pub(crate) mod tokens;
-pub(crate) mod walked_values;

@@ -1,3 +1,3 @@
-//! The toml domain's `extras` concept: the kinds of its trees that `toml.abnf` has no name for.
+//! Trivia extras vocabulary for TOML.
 
 pub(crate) mod types;

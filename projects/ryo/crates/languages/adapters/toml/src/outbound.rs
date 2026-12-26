@@ -1,3 +1,3 @@
-//! The outbound surface: the ports this language calls to reach outside libraries.
+//! Outbound ports and concrete parser adapters for `ryo_toml`.
 
-pub(crate) mod syntax;
+pub(crate) mod syntax_tree;

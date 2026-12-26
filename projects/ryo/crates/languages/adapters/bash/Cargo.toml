@@ -1,0 +1,29 @@
+[package]
+name = "idiomatic-sh-ryo-bash"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+description = "Bash language provider for Ryo"
+keywords = ["bash", "shell", "parser", "static-analysis", "language-provider", "ryo"]
+categories = ["development-tools", "parser-implementations"]
+autobenches = false
+autotests = false
+
+[lib]
+name = "ryo_bash"
+
+[dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0" }
+strum.workspace = true
+# The tree-sitter Bash grammar and its runtime.
+tree-sitter = "=0.26.9"
+tree-sitter-bash = "=0.25.1"
+
+[dev-dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0", features = ["testing"] }
+
+[lints]
+workspace = true

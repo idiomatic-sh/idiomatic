@@ -1,11 +1,13 @@
-//! Bind the worker's fields reader.
+//! Construct the Go `FieldsServicePort` implementation.
 
 use super::interface::FieldsServicePort;
 use super::service::FieldsService;
 use ryo_language::Instruments;
-/// Use the worker recorder for syntax lookups.
-pub(crate) fn new(
-    instruments: impl Instruments,
-) -> impl FieldsServicePort + Clone + Send + Sync + 'static {
+
+/// Construct an ordered Go field-name vocabulary service.
+pub(crate) fn new<I>(instruments: I) -> impl FieldsServicePort + Clone
+where
+    I: Instruments,
+{
     FieldsService::new(instruments)
 }

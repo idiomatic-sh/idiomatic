@@ -1,11 +1,7 @@
-//! The per-file walk use case: JSON/JSONC syntax parsing, relation fillers, and tests.
-
-#[macro_use]
-pub(crate) mod readers;
-mod use_case;
+//! Walk use case implementing `SyntaxTreeProviderServicePort` and `PolicyServicePort`.
 
 pub(crate) mod factory;
-#[cfg(test)]
-pub(crate) mod fixtures;
+mod use_case;
+
 #[cfg(test)]
 mod use_case_test;

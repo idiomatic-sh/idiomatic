@@ -1,7 +1,6 @@
-//! The types of the `nodes` concept: plain data, public fields and derives, with no constructor and no inherent impl. A node is named
-//! as the standard names it, in kebab case.
+//! Concrete RFC 8259 / JSONC AST production kinds.
 
-/// What a node of a json syntax tree is. One closed list, each name once.
+/// Closed set of JSON AST production kinds, serialized in kebab-case.
 #[derive(
     Clone,
     Copy,
@@ -17,12 +16,20 @@
 #[strum(serialize_all = "kebab-case")]
 #[repr(u16)]
 pub(crate) enum Node {
-    /// The whole file: the root rule of the grammar, a value with white space around it. `JSON-text`.
+    /// Document root (`JSON-text`).
     JsonText,
-    /// An object: a pair of braces around members. `object`.
+    /// Object (`{ ... }`).
     Object,
-    /// A member of an object: a name, the colon and a value. `member`.
+    /// Object member (`"name": value`).
     Member,
-    /// An array: a pair of brackets around values. `array`.
+    /// Array (`[ ... ]`).
     Array,
+    /// String literal (member name or string value).
+    String,
+    /// Number literal.
+    Number,
+    /// Boolean literal (`true` or `false`).
+    Boolean,
+    /// Null literal (`null`).
+    Null,
 }

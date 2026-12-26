@@ -1,10 +1,9 @@
-//! The go domain's `syntax` concept.
+//! Go syntax vocabulary and static grammar closure service.
 
 pub(crate) mod constants;
 pub(crate) mod factory;
-
+pub(crate) mod interface;
 mod service;
-pub(crate) mod types;
-
 #[cfg(test)]
 mod service_test;
+pub(crate) mod types;

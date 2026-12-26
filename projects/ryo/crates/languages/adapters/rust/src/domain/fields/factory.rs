@@ -4,7 +4,7 @@ use super::service::FieldsService;
 use crate::domain::labels::interface::LabelsServicePort;
 use ryo_language::Instruments;
 
-/// Use one worker's grammar and recorder for all its files.
+/// Use one worker's grammar for all its files.
 pub(crate) fn new<I>(
     instruments: I,
     labels: impl LabelsServicePort<Instruments = I> + Clone + Send + Sync,

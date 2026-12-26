@@ -1,3 +1,3 @@
-//! The `extras` concept: the kinds of the language's trees that mdast and micromark have no name for.
+//! Trivia extras in Markdown syntax trees.
 
 pub(crate) mod types;

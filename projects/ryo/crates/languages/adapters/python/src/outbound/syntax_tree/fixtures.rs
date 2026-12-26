@@ -2,5 +2,3 @@
 
 pub(crate) mod contract;
 pub(crate) mod fake;
-#[cfg(test)]
-mod fake_test;

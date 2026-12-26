@@ -6,11 +6,12 @@ use crate::domain::syntax::types::{self as syntax_types, Dialect, Kind};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::{FlowDemand, TokenSelection};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{NameText, SyntaxAcceptance, SyntaxProperty, TokenDemand};
+use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, SyntaxProperty, TokenDemand};
 
 /// Consumer capturing root kind, direct child count, token count, and comment count.
 #[derive(Default)]
@@ -39,6 +40,10 @@ impl<'a, T> From<(&'a mut ProbeConsumer, &'a T)> for ProbeWalk<'a, T> {
 impl TreeConsumerServicePort for ProbeConsumer {
     fn finish_unreported(&mut self) {}
 
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = ProbeWalk<'a, T>
     where
@@ -54,11 +59,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ProbeWalk<'_, T> {
         self.1.children(root, &mut children);
         self.0.child_count = children.len();
         let mut tokens = Vec::new();
-        self.1.tokens(
-            root,
-            ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
-            &mut tokens,
-        );
+        self.1.tokens(root, TokenSelection::All, &mut tokens);
         self.0.token_count = tokens.len();
         self.0.comment_count = self.1.comments().len();
         self.0.unsupported_refused =
@@ -81,12 +82,7 @@ where
     C: TreeConsumerServicePort,
 {
     let mut session = P::Session::from((adapter, consumer, storage));
-    session.open_tree(
-        file,
-        source,
-        demand,
-        ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Active,
-    )
+    session.open_tree(file, source, demand, FlowDemand::Active)
 }
 
 /// Verify that any `SyntaxTreeOutboundPort` satisfies the shared language-fact contract.

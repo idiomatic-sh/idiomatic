@@ -1,3 +1,3 @@
-//! The `extras` domain concept: the kinds of JSON syntax trees that RFC 8259 has no name for.
+//! Trivia extras vocabulary for JSON and JSONC.
 
 pub(crate) mod types;

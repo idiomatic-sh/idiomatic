@@ -1,0 +1,26 @@
+corpus_revision = "local"
+engine_revision = "local"
+producer = "Component replay registry for the canonical DirectTree YAML provider."
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "7d1caea188ab6b0f0f93f69af100c71679c513f316b379c70f035c6dbf7d90e9"
+
+[components]
+"fields.names" = "src/domain/fields/service.rs"
+"syntax.vocabulary" = "src/domain/syntax/service.rs"
+"walk.open_tree" = "src/inbound/use_cases/walk/use_case.rs"
+"ts_yaml.open_tree" = "src/outbound/syntax_tree/adapters/ts_yaml/adapter.rs"
+
+[operations]
+"fields.names" = 1
+"syntax.vocabulary" = 1
+"walk.open_tree" = 1
+"ts_yaml.open_tree" = 1
+
+[expected_outputs]
+"fields.names" = ["expected.txt"]
+"syntax.vocabulary" = ["expected.txt"]
+"walk.open_tree" = ["expected.txt"]
+"ts_yaml.open_tree" = ["expected.txt"]

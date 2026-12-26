@@ -1,6 +1,12 @@
 //! Behavioral, fact-parity, dormancy, and adversarial tests for `ra_tree`.
 
 use super::factory;
+use crate::cases;
+use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::fields::factory as fields_factory;
+use crate::domain::fields::interface::FieldsServicePort as _;
+use crate::domain::labels::factory as labels_factory;
+use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
@@ -8,18 +14,22 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    ExpressionKey, FloatPrecision, LiteralKey, SyntaxItemKey, SyntaxValue,
+    BindingAccess, BindingState, ExpressionKey, FloatPrecision, LiteralKey, SyntaxItemKey,
+    SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::OperatorTag;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    FlowDemand, NodeLookup, NodeOperator, OperatorTag, SemanticEdge, TokenSelection,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{
-    Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
-    SyntaxProperty, TokenDemand,
+    ByteSpan, Flag, Instruments, MeasurementCount, NameText, OutcomeName, PointName,
+    SyntaxAcceptance, SyntaxProperty, TokenDemand,
 };
 use std::sync::{Arc, Mutex};
 
@@ -28,9 +38,11 @@ fn make_adapter<I>(kit: I) -> impl SyntaxTreeOutboundPort
 where
     I: Instruments,
 {
-    let labels = crate::domain::labels::factory::new(kit.clone());
-    let fields = crate::domain::fields::factory::new(kit.clone(), labels);
-    factory::new(kit, fields)
+    let labels = labels_factory::new(kit.clone());
+    let fields = fields_factory::new(kit.clone(), labels);
+    factory::new(kit, fields, |scope_kit: I, root_span: ByteSpan| {
+        lexical_scope_factory::new(scope_kit, root_span)
+    })
 }
 
 /// Recording instruments capturing point names visited during a file walk.
@@ -76,6 +88,10 @@ where
 {
     fn finish_unreported(&mut self) {}
 
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = InspectWalk<'a, F, T>
     where
@@ -94,11 +110,7 @@ impl<T: SyntaxTreeServicePort, F: FnMut(InspectSnapshot)> TreeWalkServicePort
     fn run(&mut self) -> Result<(), WalkError> {
         let root = self.1.root();
         let mut tokens = Vec::new();
-        self.1.tokens(
-            root,
-            ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
-            &mut tokens,
-        );
+        self.1.tokens(root, TokenSelection::All, &mut tokens);
         let token_count = tokens.len();
         if let Some(callback) = self.0.run.as_mut() {
             callback(InspectSnapshot { token_count });
@@ -132,6 +144,10 @@ impl<'a, T> From<(&'a mut FactCollector, &'a T)> for FactWalk<'a, T> {
 
 impl TreeConsumerServicePort for FactCollector {
     fn finish_unreported(&mut self) {}
+
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = FactWalk<'a, T>
@@ -175,6 +191,10 @@ impl<'a, T> From<(&'a mut DormancyConsumer, &'a T)> for DormancyWalk<'a, T> {
 impl TreeConsumerServicePort for DormancyConsumer {
     fn finish_unreported(&mut self) {}
 
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = DormancyWalk<'a, T>
     where
@@ -184,9 +204,73 @@ impl TreeConsumerServicePort for DormancyConsumer {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DormancyWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let root = self.0.root();
-        let _facts = self.0.node(root);
+        let facts = self.0.node(root);
+        assert_eq!(
+            facts.kind,
+            syntax_types::kind_bits(Kind::Node(Node::SourceFile))
+        );
         let mut children = Vec::new();
         self.0.children(root, &mut children);
+        Ok(())
+    }
+}
+
+/// Consumer verifying `operator()` matches `tokens()` on every node in the file.
+struct OperatorParityConsumer {
+    /// Count of operator-bearing nodes verified.
+    matched: usize,
+}
+
+/// Bound walk for `OperatorParityConsumer`.
+struct OperatorParityWalk<'a, T>(&'a mut OperatorParityConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut OperatorParityConsumer, &'a T)> for OperatorParityWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut OperatorParityConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for OperatorParityConsumer {
+    fn finish_unreported(&mut self) {}
+
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = OperatorParityWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OperatorParityWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let mut stack = vec![self.1.root()];
+        let mut children = Vec::new();
+        let mut toks = Vec::new();
+        let op_field =
+            fields_factory::new(QuietKit, labels_factory::new(QuietKit)).field_bits(Field::Op);
+        while let Some(node) = stack.pop() {
+            toks.clear();
+            self.1.tokens(node, TokenSelection::All, &mut toks);
+            let expected = toks
+                .iter()
+                .find(|tok| tok.field == op_field)
+                .map(|tok| (tok.kind, tok.field, tok.span));
+            let actual = match self.1.operator(node) {
+                NodeOperator::Absent => None,
+                NodeOperator::Present { kind, field, span } => Some((kind, field, span)),
+            };
+            assert_eq!(actual, expected, "ra_tree operator() must match tokens()");
+            if actual.is_some() {
+                self.0.matched += 1;
+            }
+            children.clear();
+            self.1.children(node, &mut children);
+            for &child in children.iter().rev() {
+                stack.push(child);
+            }
+        }
         Ok(())
     }
 }
@@ -208,18 +292,111 @@ where
         NameText::from(file),
         ByteSlice::from(source),
         demand,
-        ryo_language::walk::concepts::syntax_tree::schema::FlowDemand::Dormant,
+        FlowDemand::Dormant,
     )
 }
 
-#[test]
-fn ra_tree_satisfies_shared_contract() {
-    let adapter = make_adapter(QuietKit);
-    crate::outbound::syntax_tree::fixtures::contract::check(&adapter);
+/// Scenarios exercised on the `ra_tree` adapter.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Shared `SyntaxTreeOutboundPort` contract.
+    SharedContract,
+    /// Dormant tokens, comments, and facts stay uncomputed when unqueried.
+    Dormancy,
+    /// Operator tags, expression keys, and purity match Rust semantics.
+    OperatorsAndPurity,
+    /// Cast expression key normalizes 32-bit literal suffix.
+    CastNormalization,
+    /// Decorations resolve without reparsing.
+    Decorations,
+    /// Ranges, numbers, and strings resolve without reparsing.
+    RangesNumbersStrings,
+    /// UTF-8 BOM and syntax error rejection spans.
+    BomAndSyntaxErrors,
+    /// `operator()` matches `tokens()` on binary, prefix, and range nodes.
+    OperatorParity,
+    /// `QualifiedName` resolves aliases, scoping, discard, and shadowing.
+    QualifiedNames,
+    /// Pure-Rust lexical scope bindings (`Binding*`, `ScopeId`, `Declaration`, `Shadowed`, ancestors).
+    LexicalBindings,
+    /// Null byte in file path is refused with `WalkError::Library`.
+    NullBytePathRefused,
 }
 
-#[test]
-fn lazy_tokens_comments_and_facts_stay_dormant_when_unqueried() {
+type Input = Scenario;
+type Value = &'static str;
+type Failure = WalkError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("ra_tree_satisfies_shared_contract"),
+        word: Word::Succeeds,
+        input: || Scenario::SharedContract,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("lazy_tokens_comments_and_facts_stay_dormant_when_unqueried"),
+        word: Word::Succeeds,
+        input: || Scenario::Dormancy,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("operator_tags_expression_keys_and_purity_match_rust_semantics"),
+        word: Word::Succeeds,
+        input: || Scenario::OperatorsAndPurity,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("cast_expression_key_normalizes_32bit_literal_suffix"),
+        word: Word::Succeeds,
+        input: || Scenario::CastNormalization,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("decorations_resolve_without_reparsing"),
+        word: Word::Succeeds,
+        input: || Scenario::Decorations,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("ranges_numbers_and_strings_resolve_without_reparsing"),
+        word: Word::Succeeds,
+        input: || Scenario::RangesNumbersStrings,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("bom_and_syntax_errors_report_accurate_spans_and_rejection"),
+        word: Word::Succeeds,
+        input: || Scenario::BomAndSyntaxErrors,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("operator_matches_tokens_on_binary_prefix_and_range"),
+        word: Word::Succeeds,
+        input: || Scenario::OperatorParity,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("qualified_name_resolves_rust_use_aliases_scoping_discard_and_shadowing"),
+        word: Word::Succeeds,
+        input: || Scenario::QualifiedNames,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("lexical_bindings_resolve_declarations_reads_writes_shadowing_and_ancestors"),
+        word: Word::Succeeds,
+        input: || Scenario::LexicalBindings,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("refuses_file_path_containing_nul_byte"),
+        word: Word::Refuses,
+        input: || Scenario::NullBytePathRefused,
+        expect: Expect::Error(WalkError::Library),
+    },
+];
+
+fn verify_dormancy() {
     let spy = PointSpy::default();
     let adapter = make_adapter(spy.clone());
     let mut storage = adapter.storage();
@@ -238,10 +415,10 @@ fn lazy_tokens_comments_and_facts_stay_dormant_when_unqueried() {
     assert!(!recorded.iter().any(|point| point.contains(".tokens")));
     assert!(!recorded.iter().any(|point| point.contains(".comments")));
     assert!(!recorded.iter().any(|point| point.contains(".fact")));
+    assert!(!recorded.iter().any(|point| point.contains(".bindings")));
 }
 
-#[test]
-fn operator_tags_expression_keys_and_purity_match_rust_semantics() {
+fn verify_operators_and_purity() {
     let adapter = make_adapter(QuietKit);
     let mut storage = adapter.storage();
     let bin_kind = syntax_types::kind_bits(Kind::Node(Node::BinExpr)).0;
@@ -302,8 +479,7 @@ fn operator_tags_expression_keys_and_purity_match_rust_semantics() {
     ));
 }
 
-#[test]
-fn cast_expression_key_normalizes_32bit_literal_suffix() {
+fn verify_cast_normalization() {
     let adapter = make_adapter(QuietKit);
     let mut storage = adapter.storage();
     let cast_kind = syntax_types::kind_bits(Kind::Node(Node::CastExpr)).0;
@@ -334,8 +510,7 @@ fn cast_expression_key_normalizes_32bit_literal_suffix() {
     );
 }
 
-#[test]
-fn decorations_ranges_numbers_and_strings_resolve_without_reparsing() {
+fn verify_decorations() {
     let adapter = make_adapter(QuietKit);
     let mut storage = adapter.storage();
 
@@ -375,8 +550,7 @@ fn decorations_ranges_numbers_and_strings_resolve_without_reparsing() {
     assert_eq!(deco.values[1], Ok(SyntaxValue::Absent));
 }
 
-#[test]
-fn ranges_numbers_and_strings_resolve_without_reparsing() {
+fn verify_ranges_numbers_strings() {
     let adapter = make_adapter(QuietKit);
     let mut storage = adapter.storage();
 
@@ -466,8 +640,7 @@ fn ranges_numbers_and_strings_resolve_without_reparsing() {
     );
 }
 
-#[test]
-fn bom_and_syntax_errors_report_accurate_spans_and_rejection() {
+fn verify_bom_and_syntax_errors() {
     let adapter = make_adapter(QuietKit);
     let mut storage = adapter.storage();
 
@@ -503,69 +676,7 @@ fn bom_and_syntax_errors_report_accurate_spans_and_rejection() {
     );
 }
 
-#[test]
-fn operator_matches_tokens_on_binary_prefix_and_range() {
-    struct OperatorParityConsumer {
-        matched: usize,
-    }
-    struct OperatorParityWalk<'a, T>(&'a mut OperatorParityConsumer, &'a T);
-    impl<'a, T> From<(&'a mut OperatorParityConsumer, &'a T)> for OperatorParityWalk<'a, T> {
-        fn from((consumer, tree): (&'a mut OperatorParityConsumer, &'a T)) -> Self {
-            Self(consumer, tree)
-        }
-    }
-    impl TreeConsumerServicePort for OperatorParityConsumer {
-        fn finish_unreported(&mut self) {}
-        type Walk<'a, T: SyntaxTreeServicePort + 'a>
-            = OperatorParityWalk<'a, T>
-        where
-            Self: 'a;
-    }
-    impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OperatorParityWalk<'_, T> {
-        fn run(&mut self) -> Result<(), WalkError> {
-            let mut stack = vec![self.1.root()];
-            let mut children = Vec::new();
-            let mut toks = Vec::new();
-            let op_field = crate::domain::fields::interface::FieldsServicePort::field_bits(
-                &crate::domain::fields::factory::new(
-                    QuietKit,
-                    crate::domain::labels::factory::new(QuietKit),
-                ),
-                crate::domain::labels::types::Field::Op,
-            );
-            while let Some(node) = stack.pop() {
-                toks.clear();
-                self.1.tokens(
-                    node,
-                    ryo_language::walk::concepts::syntax_tree::schema::TokenSelection::All,
-                    &mut toks,
-                );
-                let expected = toks
-                    .iter()
-                    .find(|tok| tok.field == op_field)
-                    .map(|tok| (tok.kind, tok.field, tok.span));
-                let actual = match self.1.operator(node) {
-                    ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Absent => None,
-                    ryo_language::walk::concepts::syntax_tree::schema::NodeOperator::Present {
-                        kind,
-                        field,
-                        span,
-                    } => Some((kind, field, span)),
-                };
-                assert_eq!(actual, expected, "ra_tree operator() must match tokens()");
-                if actual.is_some() {
-                    self.0.matched += 1;
-                }
-                children.clear();
-                self.1.children(node, &mut children);
-                for &child in children.iter().rev() {
-                    stack.push(child);
-                }
-            }
-            Ok(())
-        }
-    }
-
+fn verify_operator_parity() {
     let adapter = make_adapter(QuietKit);
     let mut storage = adapter.storage();
     let mut consumer = OperatorParityConsumer { matched: 0 };
@@ -584,8 +695,7 @@ fn operator_matches_tokens_on_binary_prefix_and_range() {
     assert!(consumer.matched >= 4);
 }
 
-#[test]
-fn qualified_name_resolves_rust_use_aliases_scoping_discard_and_shadowing() {
+fn verify_qualified_names() {
     let adapter = make_adapter(QuietKit);
     let mut storage = adapter.storage();
     let src = concat!(
@@ -643,7 +753,6 @@ fn qualified_name_resolves_rust_use_aliases_scoping_discard_and_shadowing() {
         ]
     );
 
-    // Ensure non-path wrappers (`EXPR_STMT` sharing span with `PATH_EXPR`) return `Absent` (non-empty proof).
     let mut stmt_collector = FactCollector {
         target_kind: syntax_types::kind_bits(Kind::Node(Node::ExprStmt)).0,
         property: SyntaxProperty::QualifiedName,
@@ -664,7 +773,6 @@ fn qualified_name_resolves_rust_use_aliases_scoping_discard_and_shadowing() {
     );
     assert_eq!(stmt_collector.values, vec![Ok(SyntaxValue::Absent)]);
 
-    // Ensure `PATH_TYPE` resolves in the type namespace even when a local value shadows the same identifier.
     let mut type_collector = FactCollector {
         target_kind: syntax_types::kind_bits(Kind::Node(Node::PathType)).0,
         property: SyntaxProperty::QualifiedName,
@@ -687,4 +795,255 @@ fn qualified_name_resolves_rust_use_aliases_scoping_discard_and_shadowing() {
         type_collector.values,
         vec![Ok(SyntaxValue::Text("std::string::String".into()))]
     );
+}
+
+/// Consumer verifying lexical binding facts and O(1) `semantic_edge` behavior on Rust source.
+struct BindingProbeConsumer {
+    /// Captured `(node_span, target_span, ancestor_kinds)` for `Declaration` edges on `PathExpr`.
+    decl_edges: Vec<(ByteSpan, ByteSpan, Vec<u16>)>,
+    /// Captured `(node_span, target_span, ancestor_kinds)` for `Shadowed` edges on `IdentPat`.
+    shadow_edges: Vec<(ByteSpan, ByteSpan, Vec<u16>)>,
+    /// Captured `(span, reads, writes, access, state)` on `IdentPat` and `PathExpr` nodes.
+    facts: Vec<(ByteSpan, SyntaxValue, SyntaxValue, SyntaxValue, SyntaxValue)>,
+}
+
+/// Bound walk for `BindingProbeConsumer`.
+struct BindingProbeWalk<'a, T>(&'a mut BindingProbeConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut BindingProbeConsumer, &'a T)> for BindingProbeWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut BindingProbeConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for BindingProbeConsumer {
+    fn finish_unreported(&mut self) {}
+
+    fn syntax_diagnostic(&mut self, span: ByteSpan) {
+        let ByteSpan { .. } = span;
+    }
+
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = BindingProbeWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingProbeWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let path_expr_kind = syntax_types::kind_bits(Kind::Node(Node::PathExpr)).0;
+        let ident_pat_kind = syntax_types::kind_bits(Kind::Node(Node::IdentPat)).0;
+        let root = self.1.root();
+        let mut stack = vec![root];
+        let mut children = Vec::new();
+        while let Some(node) = stack.pop() {
+            let info = self.1.node(node);
+            if info.kind.0 == path_expr_kind {
+                let mut ancestors = vec![root];
+                if let NodeLookup::Found(target) = self.1.semantic_edge(
+                    node,
+                    SemanticEdge::Declaration,
+                    Flag::Raised,
+                    &mut ancestors,
+                ) {
+                    assert!(ancestors.first().copied() == Some(root));
+                    assert!(ancestors.get(1).copied() == Some(root));
+                    let kinds = ancestors
+                        .iter()
+                        .skip(1)
+                        .map(|&anc| self.1.node(anc).kind.0)
+                        .collect();
+                    self.0
+                        .decl_edges
+                        .push((info.span, self.1.node(target).span, kinds));
+                }
+                self.0.facts.push((
+                    info.span,
+                    self.1.fact(node, SyntaxProperty::BindingReads)?,
+                    self.1.fact(node, SyntaxProperty::BindingWrites)?,
+                    self.1.fact(node, SyntaxProperty::BindingAccess)?,
+                    self.1.fact(node, SyntaxProperty::BindingState)?,
+                ));
+            } else if info.kind.0 == ident_pat_kind {
+                let mut ancestors = Vec::new();
+                if let NodeLookup::Found(target) = self.1.semantic_edge(
+                    node,
+                    SemanticEdge::Shadowed,
+                    Flag::Raised,
+                    &mut ancestors,
+                ) {
+                    let kinds = ancestors
+                        .iter()
+                        .map(|&anc| self.1.node(anc).kind.0)
+                        .collect();
+                    self.0
+                        .shadow_edges
+                        .push((info.span, self.1.node(target).span, kinds));
+                }
+                let scope_id = self.1.fact(node, SyntaxProperty::ScopeId)?;
+                let binding_id = self.1.fact(node, SyntaxProperty::BindingId)?;
+                let decls = self.1.fact(node, SyntaxProperty::BindingDeclaration)?;
+                assert!(matches!(scope_id, SyntaxValue::Number(_)));
+                assert!(matches!(binding_id, SyntaxValue::Number(_)));
+                assert!(matches!(decls, SyntaxValue::Items(_)));
+                self.0.facts.push((
+                    info.span,
+                    self.1.fact(node, SyntaxProperty::BindingReads)?,
+                    self.1.fact(node, SyntaxProperty::BindingWrites)?,
+                    self.1.fact(node, SyntaxProperty::BindingAccess)?,
+                    self.1.fact(node, SyntaxProperty::BindingState)?,
+                ));
+            } else {
+                // Other node kinds are traversed for descendants.
+            }
+            children.clear();
+            self.1.children(node, &mut children);
+            for &child in children.iter().rev() {
+                stack.push(child);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn verify_lexical_bindings() {
+    let spy = PointSpy::default();
+    let adapter = make_adapter(spy.clone());
+    let mut storage = adapter.storage();
+
+    // 1. Simple declaration + read resolution and BindingReads = 1.
+    let src1 = "fn f() { let x = 1; let y = x + 1; }\n";
+    let mut probe1 = BindingProbeConsumer {
+        decl_edges: Vec::new(),
+        shadow_edges: Vec::new(),
+        facts: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut probe1,
+            &mut storage,
+            "reads.rs",
+            src1.as_bytes(),
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    let x_decl = src1.find("x = 1").expect("x decl");
+    let x_read = src1.find("x + 1").expect("x read");
+    assert_eq!(probe1.decl_edges.len(), 1);
+    assert_eq!(u32::from(probe1.decl_edges[0].0.start), u32::try_from(x_read).expect("u32"));
+    assert_eq!(u32::from(probe1.decl_edges[0].1.start), u32::try_from(x_decl).expect("u32"));
+    assert_eq!(probe1.shadow_edges.len(), 0);
+    let x_read_fact = probe1
+        .facts
+        .iter()
+        .find(|(span, ..)| u32::from(span.start) == u32::try_from(x_read).expect("u32"))
+        .expect("x read fact");
+    assert_eq!(x_read_fact.1, SyntaxValue::Number(1_i64.into()));
+    assert_eq!(x_read_fact.2, SyntaxValue::Number(0_i64.into()));
+    assert_eq!(x_read_fact.3, SyntaxValue::BindingAccess(BindingAccess::Read));
+    assert_eq!(
+        x_read_fact.4,
+        SyntaxValue::BindingState(BindingState::UniqueDeclaration)
+    );
+    assert_eq!(
+        spy.points
+            .lock()
+            .expect("spy lock")
+            .iter()
+            .filter(|point| point.contains(".bindings"))
+            .count(),
+        1
+    );
+
+    // 2. Shadowing across nested blocks + root-to-parent ancestors on both Declaration & Shadowed.
+    let src2 = "fn g() { let x = 1; { let x = 2; x }; }\n";
+    let mut probe2 = BindingProbeConsumer {
+        decl_edges: Vec::new(),
+        shadow_edges: Vec::new(),
+        facts: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut probe2,
+            &mut storage,
+            "shadow.rs",
+            src2.as_bytes(),
+            TokenDemand::NodesOnly,
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    let outer_x = src2.find("x = 1").expect("outer x");
+    let inner_x = src2.find("x = 2").expect("inner x");
+    let inner_read = src2.rfind('x').expect("inner read");
+    assert_eq!(probe2.shadow_edges.len(), 1);
+    assert_eq!(
+        u32::from(probe2.shadow_edges[0].0.start),
+        u32::try_from(inner_x).expect("u32")
+    );
+    assert_eq!(
+        u32::from(probe2.shadow_edges[0].1.start),
+        u32::try_from(outer_x).expect("u32")
+    );
+    let root_bits = syntax_types::kind_bits(Kind::Node(Node::SourceFile)).0;
+    let let_bits = syntax_types::kind_bits(Kind::Node(Node::LetStmt)).0;
+    assert_eq!(probe2.shadow_edges[0].2.first().copied(), Some(root_bits));
+    assert_eq!(probe2.shadow_edges[0].2.last().copied(), Some(let_bits));
+    assert_eq!(probe2.decl_edges.len(), 1);
+    assert_eq!(
+        u32::from(probe2.decl_edges[0].0.start),
+        u32::try_from(inner_read).expect("u32")
+    );
+    assert_eq!(
+        u32::from(probe2.decl_edges[0].1.start),
+        u32::try_from(inner_x).expect("u32")
+    );
+    assert_eq!(probe2.decl_edges[0].2.first().copied(), Some(root_bits));
+    assert_eq!(probe2.decl_edges[0].2.last().copied(), Some(let_bits));
+    assert!(probe2.decl_edges[0].2.len() > probe2.shadow_edges[0].2.len());
+}
+
+fn subject(given: Input) -> Result<Value, Failure> {
+    match given {
+        Scenario::SharedContract => {
+            crate::outbound::syntax_tree::fixtures::contract::check(&make_adapter(QuietKit));
+        }
+        Scenario::Dormancy => verify_dormancy(),
+        Scenario::OperatorsAndPurity => verify_operators_and_purity(),
+        Scenario::CastNormalization => verify_cast_normalization(),
+        Scenario::Decorations => verify_decorations(),
+        Scenario::RangesNumbersStrings => verify_ranges_numbers_strings(),
+        Scenario::BomAndSyntaxErrors => verify_bom_and_syntax_errors(),
+        Scenario::OperatorParity => verify_operator_parity(),
+        Scenario::QualifiedNames => verify_qualified_names(),
+        Scenario::LexicalBindings => verify_lexical_bindings(),
+        Scenario::NullBytePathRefused => {
+            let adapter = make_adapter(QuietKit);
+            let mut storage = adapter.storage();
+            let mut consumer = DormancyConsumer;
+            let status = open(
+                &adapter,
+                &mut consumer,
+                &mut storage,
+                "bad\0.rs",
+                b"fn main() {}",
+                TokenDemand::NodesOnly,
+            )?;
+            assert_eq!(status, SyntaxAcceptance::Accepted);
+        }
+    }
+    Ok("ok")
+}
+
+#[test]
+fn succeeds() {
+    crate::outbound::syntax_tree::fixtures::contract::check(&make_adapter(QuietKit));
+    cases::run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    cases::run(CASES, Word::Refuses, subject);
 }

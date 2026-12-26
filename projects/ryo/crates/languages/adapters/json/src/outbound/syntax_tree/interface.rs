@@ -1,0 +1,19 @@
+//! Outbound port lending read-only native JSON syntax trees to the engine walker.
+
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
+
+/// Outbound syntax-tree provider exposing pure JSON/JSONC language facts.
+pub(crate) trait SyntaxTreeOutboundPort: Sized + Send + Sync + 'static {
+    /// Reusable per-worker parser storage.
+    type Storage: 'static;
+
+    /// Allocate one reusable parser storage instance per worker.
+    fn storage(&self) -> Self::Storage;
+
+    /// Borrowed per-file session binding this adapter, a tree consumer, and worker storage.
+    type Session<'a, C: TreeConsumerServicePort + 'a>: SyntaxTreeSessionServicePort
+        + From<(&'a Self, &'a mut C, &'a mut Self::Storage)>
+    where
+        Self: 'a;
+}
