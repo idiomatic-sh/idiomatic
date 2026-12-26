@@ -68,7 +68,9 @@ fn refuses() {
 }
 {% endif -%}
 {% else -%}
-{% if part == "walk" -%}
+{% if part == "walk" and not (present["fills-module"] | default(true)) -%}
+//! Behavioral tests for the canonical DirectTree walk provider.
+{% elif part == "walk" -%}
 //! The provider ignores project context and the engine refuses an unrecognized file.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};

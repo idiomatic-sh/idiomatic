@@ -8,7 +8,7 @@ use crate::query_tokens::types::GrammarFault;
 use instrumentation::Instruments;
 
 /// Construct the structural parser.
-pub fn new(
+pub(crate) fn new(
     tokens: impl for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>,
     library: PatternLibrary,
     instruments: impl Instruments,

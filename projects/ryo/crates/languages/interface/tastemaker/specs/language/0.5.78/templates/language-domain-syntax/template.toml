@@ -4,8 +4,14 @@ content = '''
 //! The {{ lang }} domain's `syntax` concept.
 
 pub(crate) mod constants;
+{% if "syntax_tree" in (captures.port | default([])) -%}
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
+{% else -%}
 mod service;
 pub(crate) mod factory;
+{% endif -%}
 pub(crate) mod types;
 
 #[cfg(test)]

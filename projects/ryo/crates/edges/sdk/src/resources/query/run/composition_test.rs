@@ -1,123 +1,94 @@
-//! Verify that the selected rows workflow receives the checked request.
-use super::errors::RunError as RowsError;
+//! Composition wiring tests proving `query run` forwards caller-selected workflows.
+
+use super::errors::RunError;
 use super::interface::RunEntryServicePort as _;
-use super::types::{RowLimit, RunRequest};
+use super::types::{
+    BatchBytes, BatchPath, FileFindings, FileIndex, ProfileRecording, RecordedProfile, RunRequest,
+    SourceFile,
+};
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::query::types::RyoQlQuery;
-use instrumentation::recording::Recorder;
-use ryo_engine::rule_budget::types::BudgetCheck;
-use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
+use ryo_language::{KindBits, Offset};
+use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::query::types::BatchQueryOutcomes;
-use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
-use ryo_query::inbound::use_cases::query::types::QueryKeptScopes;
-use ryo_query::inbound::use_cases::query::types::{
-    BatchQueryRequest, QueryBatchReport, QueryBuildIdentity, QueryCacheKeepOutcome,
-    QueryCacheSnapshot, QueryReport as CoreQueryReport, RunReport as CoreRunReport,
-    RunRequest as CoreRunRequest, SessionReportOutput,
-};
-use std::path::PathBuf;
+use ryo_query::inbound::use_cases::query::types::{QueryReport, QueryRequest};
 
-fn sample_request() -> RunRequest {
-    RunRequest {
-        root: PathBuf::from("repository"),
-        queries: vec![
-            RyoQlQuery::try_from("let f = source(); emit f subject file key(file);")
-                .expect("valid query"),
-        ],
-        limit: RowLimit::default(),
+/// Extra hit count injected to distinguish baseline and replacement workflows.
+type Input = usize;
+/// Observed hit count returned by the composed entry.
+type Value = usize;
+/// Failure returned by the composed entry.
+type Failure = RunError;
+
+/// Fake query workflow returning `hit_count` hits on file 0.
+struct StubQueryWorkflow {
+    /// Number of synthetic hits to return for the first file.
+    hit_count: usize,
+}
+
+impl StubQueryWorkflow {
+    /// Construct a stub workflow emitting `hit_count` hits.
+    const fn new(hit_count: usize) -> Self {
+        Self { hit_count }
     }
 }
 
-struct CountRows(usize);
-
-impl QueryUseCase for CountRows {
-    fn query(&self, _: BatchQueryRequest) -> Result<CoreQueryReport, CoreQueryError> {
-        panic!("query unused by run composition test")
-    }
-
-    fn query_batch(&self, _: BatchQueryRequests) -> BatchQueryOutcomes<QueryError> {
-        panic!("query_batch unused by run composition test")
-    }
-
-    fn query_batch_with_tally(&self, _: BatchQueryRequests) -> QueryBatchReport<CoreQueryError> {
-        panic!("query_batch_with_tally unused by run composition test")
-    }
-
-    fn rows(&self, request: CoreRunRequest) -> Result<CoreRunReport, CoreQueryError> {
-        assert_eq!(request, CoreRunRequest::from(sample_request()));
-        Ok(CoreRunReport {
-            total: self.0.into(),
-            ..CoreRunReport::default()
+impl QueryUseCase for StubQueryWorkflow {
+    fn query(&mut self, request: QueryRequest) -> Result<QueryReport, QueryError> {
+        if request.files.is_empty() {
+            return Err(QueryError::EmptyFiles);
+        }
+        let hits = (0..self.hit_count)
+            .map(|idx| DirectHit {
+                rule: RuleOrdinal(idx),
+                id: NodeIdentity {
+                    start: Offset::from(0_u32),
+                    end: Offset::from(4_u32),
+                    kind: KindBits::from(1_u16),
+                },
+                start: Offset::from(0_u32),
+                end: Offset::from(4_u32),
+            })
+            .collect();
+        Ok(QueryReport {
+            files: vec![FileFindings {
+                file_index: FileIndex(0),
+                hits,
+            }],
+            profile: RecordedProfile::Off,
         })
     }
-
-    fn check_budget(&self) -> Result<BudgetCheck, CoreQueryError> {
-        panic!("check_budget unused by run composition test")
-    }
-
-    fn session_report(&self) -> SessionReportOutput {
-        SessionReportOutput::Absent
-    }
-
-    fn cache_read(&self) -> Result<QueryCacheSnapshot, CoreQueryError> {
-        panic!("cache_read unused by run composition test")
-    }
-
-    fn cache_keep(&self, _: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, CoreQueryError> {
-        panic!("cache_keep unused by run composition test")
-    }
-
-    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, CoreQueryError> {
-        panic!("cache_build_identity unused by run composition test")
-    }
-
-    fn verify_scheduler(&self) -> Result<(), CoreQueryError> {
-        panic!("verify_scheduler unused by run composition test")
-    }
 }
 
-struct Fixture<W> {
-    workflow: W,
-    instruments: Recorder,
-    request: RunRequest,
-}
-type Input = Fixture<CountRows>;
-type Value = usize;
-type Failure = RowsError;
-
+/// Composition cases proving substituting the workflow changes the observed hit count.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("the supplied operation counts two rows"),
+        name: CaseName("baseline_workflow_hit_count"),
         word: Word::Succeeds,
-        input: || Fixture {
-            workflow: CountRows(2),
-            request: sample_request(),
-            instruments: Recorder::default(),
-        },
-        expect: Expect::Value(2),
+        input: || 1,
+        expect: Expect::Value(|| 1),
     },
     Case {
-        name: CaseName("a replacement counts seven for the same request"),
+        name: CaseName("replacement_workflow_hit_count"),
         word: Word::Succeeds,
-        input: || Fixture {
-            workflow: CountRows(7),
-            request: sample_request(),
-            instruments: Recorder::default(),
-        },
-        expect: Expect::Value(7),
+        input: || 2,
+        expect: Expect::Value(|| 2),
     },
 ];
 
-fn subject(input: Input) -> Result<Value, Failure> {
-    let log = input.instruments.clone();
-    let entry = super::composition::build(input.workflow, input.instruments);
-    let report = entry.run(input.request)?;
-    let snapshot = log.snapshot().expect("balanced dispatch");
-    let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(points["sdk.run.dispatch"].calls, 1);
-    Ok(usize::from(report.total))
+/// Execute `composition::build` with the selected workflow variant.
+fn subject(hit_count: Input) -> Result<Value, Failure> {
+    let operation = StubQueryWorkflow::new(hit_count);
+    let mut entry = super::composition::build(operation);
+    let request = RunRequest {
+        files: vec![SourceFile {
+            path: BatchPath(String::from("sample.txt")),
+            source: BatchBytes(b"body".to_vec()),
+        }],
+        recording: ProfileRecording::Off,
+    };
+    let report = entry.run(request)?;
+    Ok(report.files.iter().map(|file| file.hits.len()).sum())
 }
 
 #[test]

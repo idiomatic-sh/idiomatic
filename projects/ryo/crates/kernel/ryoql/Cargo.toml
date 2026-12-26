@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Read RyoQL syntax and check query declarations and links"
+description = "Parse structural RyoQL patterns and match/where rules"
 keywords = ["static-analysis", "query", "ryo"]
 categories = ["development-tools"]
 autotests = false
@@ -18,9 +18,13 @@ name = "ryo_ryoql"
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
 ryo_table = { package = "idiomatic-sh-ryo-table", path = "../table/interface", version = "0.4.0" }
 ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../relations", version = "0.4.0" }
-ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../operators", version = "0.4.0" }
-winnow.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+dhat.workspace = true
+divan.workspace = true
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0", features = ["recording"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }
 
 [lints]
 workspace = true
@@ -29,25 +33,12 @@ workspace = true
 name = "contracts"
 path = "tests/contracts.rs"
 
-[dev-dependencies]
-cucumber.workspace = true
-tokio.workspace = true
-instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0", features = ["recording"] }
-dhat.workspace = true
-divan.workspace = true
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
+harness = false
 
 [[bench]]
 name = "performance"
 path = "benches/performance.rs"
 harness = false
-
-[[test]]
-name = "allocations"
-path = "tests/allocations.rs"
-
-[[test]]
-name = "bdd"
-path = "tests/bdd.rs"
-harness = false
-

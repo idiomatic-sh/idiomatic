@@ -1,53 +1,57 @@
-//! Checked wire shapes for the `query run` entry.
+//! Checked wire shapes for the `query run` SDK entry.
 
-use super::constants::EMPTY_QUERIES_MESSAGE;
 use super::errors::RunError;
-use super::types::{CheckedRunRequest, RunRequest};
-use ryo_query::inbound::use_cases::query::types::QueryDiagnostic;
+use super::types::RunRequest;
+use ryo_query::inbound::use_cases::query::types::QueryRequest;
 
 #[cfg(test)]
 #[path = "schemas_test.rs"]
 mod tests;
 
-/// Caller-supplied `Runner::run` request checked to hold at least one query.
+/// Wire shape for caller-supplied batch execution requests.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RunRequestSchema {
-    /// Candidate run request.
+    /// Unchecked caller batch request.
     pub(super) request: RunRequest,
 }
 
-/// Refusal returned when a `Runner::run` request contains no queries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Refusal emitted when `RunRequestSchema` fails boundary validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub(super) enum RunRequestSchemaError {
-    /// No queries were supplied.
-    EmptyQueries,
+    /// The supplied batch contained no files.
+    #[error("query batch is empty")]
+    EmptyFiles,
+    /// A file entry carried a blank path.
+    #[error("source file path is blank")]
+    BlankPath,
 }
 
-impl TryFrom<RunRequestSchema> for CheckedRunRequest {
+impl TryFrom<RunRequestSchema> for QueryRequest {
     type Error = RunRequestSchemaError;
 
     fn try_from(schema: RunRequestSchema) -> Result<Self, Self::Error> {
-        if schema.request.queries.is_empty() {
-            return Err(RunRequestSchemaError::EmptyQueries);
+        if schema.request.files.is_empty() {
+            return Err(RunRequestSchemaError::EmptyFiles);
         }
-        Ok(Self(schema.request))
+        if schema
+            .request
+            .files
+            .iter()
+            .any(|file| file.path.0.trim().is_empty())
+        {
+            return Err(RunRequestSchemaError::BlankPath);
+        }
+        Ok(Self {
+            files: schema.request.files,
+            recording: schema.request.recording,
+        })
     }
 }
 
-/// Decodes `request` through [`RunRequestSchema`], mapping empty query lists into [`RunError`].
-///
-/// # Errors
-///
-/// Returns [`RunError::Query`] when no queries were supplied or [`RunError::PathNotText`] when
-/// `request.root` is not valid UTF-8.
-pub(super) fn read(request: RunRequest) -> Result<RunRequest, RunError> {
-    match CheckedRunRequest::try_from(RunRequestSchema { request }) {
-        Ok(CheckedRunRequest(valid)) if valid.root.to_str().is_none() => {
-            Err(RunError::PathNotText { path: valid.root })
-        }
-        Ok(CheckedRunRequest(valid)) => Ok(valid),
-        Err(RunRequestSchemaError::EmptyQueries) => Err(RunError::Query {
-            reason: QueryDiagnostic::from(EMPTY_QUERIES_MESSAGE),
-        }),
-    }
+/// Decode and validate a wire batch request into a core `QueryRequest`.
+pub(super) fn read(request: RunRequest) -> Result<QueryRequest, RunError> {
+    QueryRequest::try_from(RunRequestSchema { request }).map_err(|err| match err {
+        RunRequestSchemaError::EmptyFiles => RunError::EmptyFiles,
+        RunRequestSchemaError::BlankPath => RunError::BlankPath,
+    })
 }

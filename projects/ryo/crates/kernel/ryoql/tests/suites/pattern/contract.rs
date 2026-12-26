@@ -1,17 +1,12 @@
-//! Check a captured byte-constrained projection.
+//! Check a captured byte-constrained structural projection.
 use instrumentation::Off;
+use ryo_ryoql::pattern::interface::PatternServicePort as _;
 use ryo_ryoql::pattern::types::PatternLibrary;
-use ryo_ryoql::{
-    pattern::{self, interface::PatternServicePort as _},
-    query_tokens,
-};
+
 #[test]
 fn bound_projection() {
-    let parser = pattern::factory::new(
-        query_tokens::factory::new(Off),
-        PatternLibrary::default(),
-        Off,
-    );
+    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
+    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::default(), Off);
     let result = parser
         .parse("match x: root where x.source = abc; emit x suppress cover(whole);".into())
         .expect("structural pattern");

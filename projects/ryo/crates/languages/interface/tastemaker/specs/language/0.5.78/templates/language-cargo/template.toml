@@ -60,6 +60,25 @@ metrics = ["median-ns"]
 [package.metadata.ryo.performance.component-replay]
 kind = "test"
 name = "conformance"
+{% elif "syntax_tree" in (captures.port | default([])) -%}
+[package]
+name = "idiomatic-sh-ryo-{{ lang }}"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+autobenches = false
+autotests = false
+
+[lib]
+name = "ryo_{{ lang }}"
+
+[dependencies]
+strum.workspace = true
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface" }
+
+[lints]
+workspace = true
 {% else -%}
 [package]
 name = "idiomatic-sh-ryo-{{ lang }}"

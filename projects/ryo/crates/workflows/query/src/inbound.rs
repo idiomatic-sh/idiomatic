@@ -1,3 +1,3 @@
-//! Inbound surface of the `query` workflow crate.
+//! Inbound surface for the `query` workflow.
 
 pub mod use_cases;

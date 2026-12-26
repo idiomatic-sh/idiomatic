@@ -27,6 +27,8 @@ pub(super) const COLUMN: &str = "column";
 pub(super) const BETWEEN: &str = "between";
 /// The `strip_prefix` terminal.
 pub(super) const STRIP_PREFIX: &str = "strip_prefix";
+/// The `concat` terminal.
+pub(super) const CONCAT: &str = "concat";
 /// The `=` terminal.
 pub(super) const EQUAL: &str = "=";
 /// The `!=` terminal.
@@ -51,8 +53,34 @@ pub(super) const NOT: &str = "not";
 pub(super) const STARTS_WITH: &str = "starts_with";
 /// The `ends_with` terminal.
 pub(super) const ENDS_WITH: &str = "ends_with";
+/// The `glob` wildcard comparison terminal.
+pub(super) const GLOB: &str = "glob";
 /// The `len` scalar string-length function.
 pub(super) const LEN: &str = "len";
+/// The `count_matches` non-overlapping regex match count function.
+pub(super) const COUNT_MATCHES: &str = "count_matches";
+/// The `distinct_matches` distinct non-overlapping regex match count function.
+pub(super) const DISTINCT_MATCHES: &str = "distinct_matches";
+/// The `leading_gap` whitespace boundary slice function.
+pub(super) const LEADING_GAP: &str = "leading_gap";
+/// The `trailing_gap` whitespace boundary slice function.
+pub(super) const TRAILING_GAP: &str = "trailing_gap";
+/// The `ancestor_count` AST ancestor-kind depth metric function.
+pub(super) const ANCESTOR_COUNT: &str = "ancestor_count";
+/// The `child_count` AST direct-child-kind count function.
+pub(super) const CHILD_COUNT: &str = "child_count";
+/// The `lower` scalar lowercase string transform function.
+pub(super) const LOWER: &str = "lower";
+/// The `natural_key` scalar natural-sort key transform function.
+pub(super) const NATURAL_KEY: &str = "natural_key";
+/// The `first_in_file` file-preorder stream function.
+pub(super) const FIRST_IN_FILE: &str = "first_in_file";
+/// The `prev_in_file` file-preorder stream function.
+pub(super) const PREV_IN_FILE: &str = "prev_in_file";
+/// The `prior_count_in_file` file-preorder stream function.
+pub(super) const PRIOR_COUNT_IN_FILE: &str = "prior_count_in_file";
+/// The `count_in_file` file-preorder stream function.
+pub(super) const COUNT_IN_FILE: &str = "count_in_file";
 /// The `attributes` terminal.
 pub(super) const ATTRIBUTES: &str = "attributes";
 /// The `expression_key` terminal.
@@ -69,8 +97,6 @@ pub(super) const NUMERIC_DIGITS: &str = "numeric_digits";
 pub(super) const NUMERIC_SUFFIX: &str = "numeric_suffix";
 /// The `numeric_float` terminal.
 pub(super) const NUMERIC_FLOAT: &str = "numeric_float";
-/// The `numeric_width` terminal.
-pub(super) const NUMERIC_WIDTH: &str = "numeric_width";
 /// The `string_decoded` terminal.
 pub(super) const STRING_DECODED: &str = "string_decoded";
 /// Static name of a leaf.
@@ -91,14 +117,14 @@ pub(super) const DECORATION_ARGUMENTS: &str = "decoration_arguments";
 pub(super) const DECORATION_ITEM: &str = "decoration_item";
 /// File path terminal.
 pub(super) const FILE: &str = "file";
-/// Numeric integer group.
-pub(super) const NUMERIC_INTEGER_GROUP: &str = "numeric_integer_group";
-/// Numeric fraction group.
-pub(super) const NUMERIC_FRACTION_GROUP: &str = "numeric_fraction_group";
-/// Numeric integer length.
-pub(super) const NUMERIC_INTEGER_LENGTH: &str = "numeric_integer_length";
-/// Numeric fraction length.
-pub(super) const NUMERIC_FRACTION_LENGTH: &str = "numeric_fraction_length";
+/// Total line count of the current file.
+pub(super) const FILE_LINES: &str = "file_lines";
+/// Whether the current file has host executable permission (`0` or `1`).
+pub(super) const FILE_EXECUTABLE: &str = "file_executable";
+/// Logical module path of the current file assigned by host workspace layout.
+pub(super) const FILE_MODULE: &str = "file_module";
+/// Whether the current file was readable from the host filesystem (`0` or `1`).
+pub(super) const FILE_READABLE: &str = "file_readable";
 /// Inclusive upper bound of an integer or range.
 pub(super) const RANGE_END: &str = "range_end";
 /// Sortable key for a signed numeric constant.
@@ -108,10 +134,6 @@ pub(super) const RANGE_START: &str = "range_start";
 
 /// Remove a literal suffix.
 pub(super) const STRIP_SUFFIX: &str = "strip_suffix";
-/// Significant bits in a given radix.
-pub(super) const BIT_LENGTH: &str = "bit_length";
-/// Equality of distinct spellings across grouped captures.
-pub(super) const SAME_SET: &str = "same_set";
 /// Maximum of a numeric series.
 pub(super) const MAX: &str = "max";
 /// Ordered window over preceding rows.

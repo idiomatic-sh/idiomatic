@@ -1,0 +1,40 @@
+format = 1
+corpus = "Walk runner screening and pass orchestration contract"
+corpus_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+engine_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+workload = "Pre-parse file screening and single-session preorder pass over a frozen 2-node fixture."
+producer = "Deterministic synthetic fixture matching node and token clauses."
+
+[[files]]
+path = "input.txt"
+roles = ["input"]
+sha256 = "c97ecfda4d205190b973232dcfdb0c29748521c2534dd866bcc782f30b086738"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+
+[components]
+"operators.walk_runner" = "src/walk_runner/service.rs"
+"operators.walk_runner.walk_pass" = "src/walk_runner/concepts/walk_pass/service.rs"
+
+[operations]
+"operators.walk_runner" = 1
+"operators.walk_runner.walk_pass" = 1
+
+[expected_outputs]
+"operators.walk_runner" = ["hit-count"]
+"operators.walk_runner.walk_pass" = ["hit-count"]
+
+[[points]]
+operation = "operators.walk_runner"
+point = "ryo_operators::walk_runner::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "operators.walk_runner.walk_pass"
+point = "ryo_operators::walk_runner::concepts::walk_pass::service"
+calls = 1
+counts = {}

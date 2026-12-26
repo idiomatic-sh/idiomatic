@@ -1,0 +1,55 @@
+//! External contract tests for `walk_runner` screening and pass orchestration.
+
+use crate::composition::{self, FixtureProvider, PublishPolicy};
+use instrumentation::Off;
+use ryo_language::Flag;
+use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
+use ryo_operators::direct_match::concepts::{
+    compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+};
+use ryo_operators::direct_match::schema::{FileContext, SourceBytes};
+use ryo_operators::walk_runner;
+use ryo_operators::walk_runner::interface::WalkRunnerServicePort as _;
+
+#[test]
+fn walk_runner_screens_matching_and_non_matching_sources() {
+    let source = include_str!("../../fixtures/walk_runner/screen_and_walk/input.txt").trim();
+    let (grammar, plans) = composition::build_sample_pack(source);
+    let program = compiler::factory::new(Off)
+        .compile(&grammar, &plans)
+        .expect("sample pack compiles");
+    let provider = FixtureProvider::for_source(source.as_bytes());
+    let policy = PublishPolicy;
+    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let pass = walk_runner::concepts::walk_pass::factory::new(
+        screener::factory::new(sc_eval, Off),
+        token_roots::factory::new(Off),
+        Off,
+    );
+    let mut runner = walk_runner::factory::new(
+        pass,
+        matcher::factory::new(Off),
+        trie_dispatch::factory::new(Off),
+        eval,
+        Off,
+    );
+
+    assert_eq!(
+        runner.screen_file(
+            &program,
+            FileContext::from("sample.rs"),
+            SourceBytes::from(source.as_bytes()),
+        ),
+        Flag::Raised
+    );
+    assert_eq!(
+        runner.screen_file(
+            &program,
+            FileContext::from("sample.rs"),
+            SourceBytes::from(b"unrelated".as_slice()),
+        ),
+        Flag::Lowered
+    );
+    assert_eq!(provider.parses.get(), 0);
+}

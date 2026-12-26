@@ -30,10 +30,9 @@ use crate::connection::types::{
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_operators::operator_catalog::errors::RenderReason;
-use ryo_operators::prepare::types::Demand;
-use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::{
+    Demand, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
+};
 use ryo_relations::catalog::types::{CatalogMembership, Relation};
 use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::terms::types::AbsenceCause;

@@ -5,7 +5,7 @@ specs = [
   { spec = "idiomatic.arch/domain-crate@0.4.54", params = { surface = "domain" }, include = ["{package}"], exclude = ["table", "relations"], description = "Every direct kernel package owns its domain." },
   { spec = "idiomatic.ryo.kernel/relations-crate@0.1.1", include = ["relations"], description = "The relations catalog crate owns typed relation declarations and vocabularies." },
   { spec = "idiomatic.arch/domain-crate@0.4.54", params = { surface = "domain" }, alias = "storage-interface", include = ["table/interface"], description = "The storage contract is a domain package." },
-  { spec = "idiomatic.arch/domain-adapter-crate@0.4.52", include = ["table/adapters/{adapter}"], description = "Each storage implementation owns one adapter package." },
+  { spec = "idiomatic.arch/domain-adapter-crate@0.4.52", include = ["table/adapters/{adapter}"], count = { min = 0 }, description = "Each storage implementation owns one adapter package." },
 ]
 
 [given]

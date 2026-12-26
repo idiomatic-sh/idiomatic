@@ -1,24 +1,4 @@
-//! Native contract suite module registration.
+//! Registered contract suites for `idiomatic-sh-ryo-engine`.
 
-#[path = "answers/contracts_suite.rs"]
-mod answers;
-#[path = "completeness/contracts_suite.rs"]
-mod completeness;
-#[path = "cross_file/contracts_suite.rs"]
-mod cross_file;
-#[path = "demand/contracts_suite.rs"]
-mod demand;
-#[path = "direct_walk/contracts_suite.rs"]
-mod direct_walk;
-#[path = "file_lend/contracts_suite.rs"]
-mod file_lend;
-#[path = "file_visit/contracts_suite.rs"]
-mod file_visit;
-#[path = "rule_budget/contracts_suite.rs"]
-mod rule_budget;
-#[path = "scan/contracts_suite.rs"]
-mod scan;
-#[path = "screen/contracts_suite.rs"]
-mod screen;
-#[path = "shard_spread/contracts_suite.rs"]
-mod shard_spread;
+#[path = "execute/contracts_suite.rs"]
+mod execute;

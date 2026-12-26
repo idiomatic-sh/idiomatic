@@ -1,0 +1,64 @@
+description = "Require active `Instruments` profiling implementation in every `*ServicePort` service (high and granular levels), forbid unused `_instruments`, and forbid raw `std::time::Instant`."
+why = "Exposing profiling only on an interface is not enough: every concrete service implementation must actively record high-level and granular telemetry through `Instruments` without dropping `_instruments` or bypassing via `std::time::Instant`."
+
+query = '''
+let files = select path as file from "filesystem.file";
+let service_files = select file from files where glob_any(file, "**/src/**/service.rs");
+let impls = select id, file from "syntax-tree" where kind = "impl";
+let for_kws = select id, file from "syntax-tree" where kind = "for-kw";
+let trait_impls = select l.parent as id, r.file as file from "syntax-child" as l join for_kws as r on l.child = r.id;
+let idents = select id, file, span, text from "syntax-tree" where kind = "ident";
+let port_idents = select id, file from idents where ends_with(text, "ServicePort");
+let port_impls = axis(from=trait_impls, relation="syntax-child", direction=descendant, domain=port_idents);
+let port_service_files = select l.file as file from service_files as l join port_impls as r on l.file = r.file;
+let field_exprs = select id, file from "syntax-tree" where kind = "field-expr";
+let inst_idents = select id, file, span from idents where text = "instruments";
+let active_inst = axis(from=field_exprs, relation="syntax-child", direction=descendant, domain=inst_idents);
+let instrumented_files = select l.file as file from port_service_files as l join active_inst as r on l.file = r.file;
+let uninstrumented = antijoin(left=port_service_files, right=instrumented_files, left-on=["file"], right-on=["file"]);
+let unused_inst = select file from idents where text = "_instruments";
+let bad_all = union(left=uninstrumented, right=unused_inst);
+emit bad_all subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "Every `*ServicePort` service implementation must actively record profiling via `.instruments` and never leave `_instruments` unused"
+help = "Hold `instruments: I` on the service and actively record high-level and granular timings via `self.instruments` (for example `.measure(...)`, `.enter(...)`, or `.now_ns()`)."
+
+[given]
+include = ["src/**"]
+
+[[scenarios]]
+id = "instrumented-service-passes"
+scenario = "A `*ServicePort` service that actively records through `self.instruments` passes."
+given.files."src/walk/service.rs" = '''
+pub struct WalkService<I> { instruments: I }
+impl<I: Instruments> WalkServicePort for WalkService<I> {
+    fn walk(&mut self) {
+        self.instruments.measure("walk".into(), || {});
+    }
+}
+'''
+
+[[scenarios]]
+id = "uninstrumented-service-rejected"
+scenario = "A `*ServicePort` service that omits `.instruments` usage fails."
+given.files."src/walk/service.rs" = '''
+pub struct WalkService;
+impl WalkServicePort for WalkService {
+    fn walk(&mut self) {}
+}
+'''
+then.findings = [{ path = "src/walk/service.rs" }]
+
+[[scenarios]]
+id = "unused-instruments-rejected"
+scenario = "Silencing `_instruments` fails the profiling implementation contract."
+given.files."src/walk/service.rs" = '''
+pub struct WalkService<I> { _instruments: I }
+impl<I> WalkServicePort for WalkService<I> {
+    fn walk(&mut self) {}
+}
+'''
+then.findings = [{ path = "src/walk/service.rs" }]

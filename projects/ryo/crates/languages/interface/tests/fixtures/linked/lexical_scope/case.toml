@@ -1,0 +1,34 @@
+format = 1
+corpus = "One nested lexical scope with shadowing"
+corpus_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+engine_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+workload = "Build a nested lexical scope with a shadowed variable and query binding depth and semantic edge."
+producer = "Handwritten two-scope binding fixture: root scope 0 plus child scope 1."
+
+[components]
+"language.walk.lexical_scope" = "src/walk/concepts/lexical_scope/service.rs"
+
+[entry_clocks]
+"language.walk.lexical_scope" = "ryo_language::walk::concepts::lexical_scope::service::LexicalScopeService.query"
+
+[operations]
+"language.walk.lexical_scope" = 1
+
+[expected_outputs]
+"language.walk.lexical_scope" = ["scope-count"]
+
+[[points]]
+operation = "language.walk.lexical_scope"
+point = "ryo_language::walk::concepts::lexical_scope::service::LexicalScopeService.query"
+calls = 1
+counts = {}
+
+[[files]]
+path = "input.txt"
+roles = ["input"]
+sha256 = "dd4034215dcc7fb19c8cc9436b754da1b72279f823a7e6dc352b231d876093dd"
+
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"

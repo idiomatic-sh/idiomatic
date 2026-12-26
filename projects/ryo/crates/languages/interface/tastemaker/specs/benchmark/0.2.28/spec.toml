@@ -9,7 +9,7 @@ rules = [
   { rule = "comparative-shared-inputs", include = ["benchmark.toml", "patches/**", "linters/*/bench.rs"], description = "A comparative linter runner requires the shared project profile and at least two pinned edit patches; a provider-only workload does not invent them." },
 ]
 templates = [
-  { template = "language-bench-provider", file = "provider/bench.rs", params = { lang = { param = "lang" } }, description = "Each provider binds a visit session before timing the generated all-relations workload, growth check and corpus replay." },
+  { template = "language-bench-provider", file = "provider/bench.rs", count = { min = 0, max = 1 }, params = { lang = { param = "lang" } }, description = "Each legacy provider binds a visit session before timing the generated all-relations workload, growth check and corpus replay; canonical DirectTree providers run linter packs under `linters/`." },
   { template = "provider-support", alias = "performance-root", file = "provider/performance.rs", count = { min = 0, max = 1 }, description = "Declare workload modules on the provider runner." },
   { template = "workload-module", file = "provider/performance/{workload}.rs", count = { min = 0 }, description = "Declare one benchmark for each workload." },
   { template = "provider-support", file = "provider/performance/{workload}/bench.rs", count = { min = 0 }, description = "Each split workload has one benchmark entry below the provider runner." },

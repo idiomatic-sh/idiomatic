@@ -4,9 +4,13 @@ content = '''
 //! The {{ lang }} domain: its kinds, its files and the readers of its relations.
 
 pub(crate) mod extras;
+{% if "syntax_tree" not in (captures.port | default([])) -%}
 pub(crate) mod language;
+{% endif -%}
 pub(crate) mod nodes;
+{% if "syntax_tree" not in (captures.port | default([])) -%}
 pub(crate) mod relations;
+{% endif -%}
 pub(crate) mod syntax;
 pub(crate) mod tokens;
 '''

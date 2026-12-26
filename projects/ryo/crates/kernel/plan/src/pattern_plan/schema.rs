@@ -1,9 +1,9 @@
 //! Compile-time value domains and pure schema conversions for structural planning.
 use super::constants as words;
 use super::types::{
-    CaptureMode, Comparison, EdgeKey, EmissionPolicy, MatchCondition, MatchElement, MatchPlan,
-    MatchProperty, MatchValue, Navigation, OrBranches, PatternFault, PlanProfile, PolicyRequest,
-    PolicyScope, Seal, StructuralEdge, StructuralMatch, StructuralTest,
+    CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, MatchCondition, MatchElement,
+    MatchProperty, MatchValue, Navigation, OrBranches, PatternFault, PolicyRequest, PolicyScope,
+    Seal, Series, StructuralEdge, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::{KindVocabulary, SuppressionKind, SyntaxProperty};
 use ryo_ryoql::pattern::types::{PathQuery, WrittenSuppression};
@@ -25,11 +25,13 @@ impl From<&StructuralMatch> for BoundSlots {
                 CaptureMode::Operand(index) => out.push(index),
                 CaptureMode::Local => {}
             }
-            for edge in &current.edges {
-                if edge.seal != Seal::Absent {
-                    stack.push(&edge.target);
-                }
-            }
+            stack.extend(
+                current
+                    .edges
+                    .iter()
+                    .filter(|edge| edge.seal != Seal::Absent)
+                    .map(|edge| &edge.target),
+            );
         }
         Self(out)
     }
@@ -45,9 +47,65 @@ impl From<(&StructuralEdge, &[MatchCondition], &HashSet<Count>)> for InferredEdg
     fn from(
         (edge, conditions, available_owners): (&StructuralEdge, &[MatchCondition], &HashSet<Count>),
     ) -> Self {
-        if !matches!(edge.navigation, Navigation::After | Navigation::Before)
-            || edge.seal != Seal::Exists
-        {
+        let eligible_nav = matches!(edge.navigation, Navigation::After | Navigation::Before)
+            || (matches!(edge.navigation, Navigation::Field(_) | Navigation::Child)
+                && matches!(edge.through, EdgePath::Direct)
+                && edge.target.element == MatchElement::Node
+                && !conditions.iter().any(|cond| {
+                    let reads_fi = |val: &MatchValue| {
+                        let mut found = false;
+                        let mut stack = vec![val];
+                        while let Some(cur) = stack.pop() {
+                            match cur {
+                                MatchValue::Read(slot, MatchProperty::FieldIndex)
+                                    if SlotPresence::from((&edge.target, *slot))
+                                        == SlotPresence::Bound =>
+                                {
+                                    found = true;
+                                    break;
+                                }
+                                MatchValue::Add(lhs, rhs)
+                                | MatchValue::Subtract(lhs, rhs)
+                                | MatchValue::Concat(lhs, rhs) => {
+                                    stack.push(lhs);
+                                    stack.push(rhs);
+                                }
+                                MatchValue::StripPrefix(inner, _)
+                                | MatchValue::StripSuffix(inner, _)
+                                | MatchValue::Lower(inner)
+                                | MatchValue::NaturalKey(inner)
+                                | MatchValue::CharLen(inner)
+                                | MatchValue::CountMatches(inner, _)
+                                | MatchValue::DistinctMatches(inner, _)
+                                | MatchValue::FirstInFile(inner)
+                                | MatchValue::PrevInFile(inner)
+                                | MatchValue::PriorCountInFile(inner)
+                                | MatchValue::CountInFile(inner) => stack.push(inner),
+                                MatchValue::Tuple(items) => stack.extend(items.iter()),
+                                MatchValue::Maximum(Series::Value(inner))
+                                | MatchValue::DistinctCount(Series::Value(inner)) => {
+                                    stack.push(inner);
+                                }
+                                MatchValue::Path(_)
+                                | MatchValue::Bytes(_)
+                                | MatchValue::ByteSet(_)
+                                | MatchValue::TupleSet(_)
+                                | MatchValue::Number(_)
+                                | MatchValue::Read(..)
+                                | MatchValue::Between(..)
+                                | MatchValue::LeadingGap(_)
+                                | MatchValue::TrailingGap(_)
+                                | MatchValue::AncestorCount(..)
+                                | MatchValue::ChildCount(..)
+                                | MatchValue::Maximum(_)
+                                | MatchValue::DistinctCount(_) => {}
+                            }
+                        }
+                        found
+                    };
+                    reads_fi(&cond.left) || reads_fi(&cond.right)
+                }));
+        if !eligible_nav || edge.seal != Seal::Exists {
             return Self(EdgeKey::Unkeyed);
         }
         for cond in conditions {
@@ -169,9 +227,14 @@ impl From<MatchProperty> for KeyIndexability {
                 | SyntaxProperty::ScopeId
                 | SyntaxProperty::StringDecoded
                 | SyntaxProperty::DecorationTarget
-                | SyntaxProperty::ExpressionKey,
+                | SyntaxProperty::ExpressionKey
+                | SyntaxProperty::NumericOrder,
             ) => Self::Indexable,
             MatchProperty::File
+            | MatchProperty::FileLines
+            | MatchProperty::FileExecutable
+            | MatchProperty::FileModule
+            | MatchProperty::FileReadable
             | MatchProperty::Line
             | MatchProperty::EndLine
             | MatchProperty::Column
@@ -285,6 +348,8 @@ pub(super) enum ScalarDomain {
     Text,
     /// Integer coordinates and arithmetic.
     Number,
+    /// Fixed-arity tuple of scalar values.
+    Tuple(Count),
 }
 
 impl From<&MatchValue> for ScalarDomain {
@@ -300,6 +365,7 @@ impl From<&MatchValue> for ScalarDomain {
                 MatchProperty::Text
                 | MatchProperty::Op
                 | MatchProperty::File
+                | MatchProperty::FileModule
                 | MatchProperty::Fact(
                     SyntaxProperty::NumericOrder
                     | SyntaxProperty::NumericDigits
@@ -325,18 +391,32 @@ impl From<&MatchValue> for ScalarDomain {
                 ),
             )
             | MatchValue::Between(_, _)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
             | MatchValue::StripSuffix(_, _)
-            | MatchValue::StripPrefix(_, _) => ScalarDomain::Text,
-            MatchValue::BitLength(..)
-            | MatchValue::CharLen(..)
-            | MatchValue::SameSet(..)
-            | MatchValue::Path(_)
-            | MatchValue::Maximum(_)
-            | MatchValue::DistinctCount(_)
-            | MatchValue::Number(_)
-            | MatchValue::Read(_, _)
-            | MatchValue::Add(_, _)
-            | MatchValue::Subtract(_, _) => ScalarDomain::Number,
+            | MatchValue::StripPrefix(_, _)
+            | MatchValue::Concat(_, _)
+            | MatchValue::Lower(_)
+            | MatchValue::NaturalKey(_) => ScalarDomain::Text,
+            MatchValue::Tuple(items) => ScalarDomain::Tuple(Count(items.len())),
+            MatchValue::TupleSet(rows) => {
+                ScalarDomain::Tuple(Count(rows.first().map_or(0, Vec::len)))
+            }
+            MatchValue::FirstInFile(inner) | MatchValue::PrevInFile(inner) => {
+                Self::from(inner.as_ref())
+            }
+            MatchValue::Maximum(series) => match series {
+                Series::Value(expr) => Self::from(expr.as_ref()),
+                Series::Start(_)
+                | Series::Column(..)
+                | Series::Difference(..)
+                | Series::PriorMax(..) => ScalarDomain::Number,
+            },
+            MatchValue::CharLen(..) | MatchValue::CountMatches(..) | MatchValue::DistinctMatches(..)
+            | MatchValue::AncestorCount(..) | MatchValue::ChildCount(..)
+            | MatchValue::Path(_) | MatchValue::DistinctCount(_) | MatchValue::PriorCountInFile(_)
+            | MatchValue::CountInFile(_) | MatchValue::Number(_) | MatchValue::Read(_, _)
+            | MatchValue::Add(_, _) | MatchValue::Subtract(_, _) => ScalarDomain::Number,
         }
     }
 }
@@ -362,22 +442,9 @@ impl TryFrom<&WordText> for BoundProperty {
             words::NUMERIC_DIGITS => MatchProperty::Fact(SyntaxProperty::NumericDigits),
             words::NUMERIC_SUFFIX => MatchProperty::Fact(SyntaxProperty::NumericSuffix),
             words::NUMERIC_FLOAT => MatchProperty::Fact(SyntaxProperty::NumericFloat),
-            words::NUMERIC_INTEGER_GROUP => {
-                MatchProperty::Fact(SyntaxProperty::NumericIntegerGroup)
-            }
-            words::NUMERIC_FRACTION_GROUP => {
-                MatchProperty::Fact(SyntaxProperty::NumericFractionGroup)
-            }
-            words::NUMERIC_INTEGER_LENGTH => {
-                MatchProperty::Fact(SyntaxProperty::NumericIntegerLength)
-            }
-            words::NUMERIC_FRACTION_LENGTH => {
-                MatchProperty::Fact(SyntaxProperty::NumericFractionLength)
-            }
             words::RANGE_END => MatchProperty::Fact(SyntaxProperty::RangeEnd),
             words::NUMERIC_ORDER => MatchProperty::Fact(SyntaxProperty::NumericOrder),
             words::RANGE_START => MatchProperty::Fact(SyntaxProperty::RangeStart),
-            words::NUMERIC_WIDTH => MatchProperty::Fact(SyntaxProperty::NumericWidth),
             words::STATIC_NAME => MatchProperty::Fact(SyntaxProperty::StaticName),
             words::QUALIFIED_NAME => MatchProperty::Fact(SyntaxProperty::QualifiedName),
             words::NUMERIC_EXACT => MatchProperty::Fact(SyntaxProperty::NumericExact),
@@ -385,6 +452,10 @@ impl TryFrom<&WordText> for BoundProperty {
             words::STRING_RAW => MatchProperty::Fact(SyntaxProperty::StringRaw),
             words::STRING_ESCAPED => MatchProperty::Fact(SyntaxProperty::StringEscaped),
             words::FILE => MatchProperty::File,
+            words::FILE_LINES => MatchProperty::FileLines,
+            words::FILE_EXECUTABLE => MatchProperty::FileExecutable,
+            words::FILE_MODULE => MatchProperty::FileModule,
+            words::FILE_READABLE => MatchProperty::FileReadable,
             words::OP => MatchProperty::Op,
             words::BINDING_ID => MatchProperty::Fact(SyntaxProperty::BindingId),
             words::BINDING_KIND => MatchProperty::Fact(SyntaxProperty::BindingKind),
@@ -437,45 +508,132 @@ impl From<(&StructuralMatch, Count)> for BindingElement {
     }
 }
 
+/// Whether a syntax property produces bounded leaf strings eligible for regex predicates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::pattern_plan) enum FactRegexEligibility {
+    /// Bounded leaf string fact eligible for `matches` / `excludes`.
+    Allowed,
+    /// Non-string, closed-enum, or unbounded fact refused for regex predicates.
+    Refused,
+}
+
+impl From<SyntaxProperty> for FactRegexEligibility {
+    fn from(property: SyntaxProperty) -> Self {
+        match property {
+            SyntaxProperty::StringDecoded | SyntaxProperty::StaticName
+            | SyntaxProperty::QualifiedName | SyntaxProperty::BindingTarget
+            | SyntaxProperty::PatternFlags | SyntaxProperty::PatternCharacter
+            | SyntaxProperty::DecorationItem | SyntaxProperty::DecorationTarget
+            | SyntaxProperty::NumericDigits | SyntaxProperty::NumericSuffix => Self::Allowed,
+            SyntaxProperty::ExpressionKey | SyntaxProperty::ExpressionPure
+            | SyntaxProperty::NumericRadix | SyntaxProperty::NumericValue
+            | SyntaxProperty::NumericFloat | SyntaxProperty::RangeStart
+            | SyntaxProperty::NumericOrder | SyntaxProperty::RangeEnd
+            | SyntaxProperty::NumericExact | SyntaxProperty::StringRaw
+            | SyntaxProperty::StringEscaped | SyntaxProperty::DecorationArguments
+            | SyntaxProperty::BindingId | SyntaxProperty::BindingKind
+            | SyntaxProperty::BindingState | SyntaxProperty::BindingAccess
+            | SyntaxProperty::BindingReads | SyntaxProperty::BindingWrites
+            | SyntaxProperty::ScopeId | SyntaxProperty::FlowReachable
+            | SyntaxProperty::FlowImplicitReturn | SyntaxProperty::PatternStatus
+            | SyntaxProperty::PatternClass | SyntaxProperty::BindingDepth
+            | SyntaxProperty::BindingValueReads | SyntaxProperty::BindingDeclaration
+            | SyntaxProperty::FlowPath | SyntaxProperty::PatternSequence
+            | SyntaxProperty::PatternIssue | SyntaxProperty::PatternReference => Self::Refused,
+        }
+    }
+}
+
 /// Proof that a regex comparison only targets lexical tokens or bounded string facts.
 pub(super) struct CheckedRegexGuard;
+
+/// Classification of whether a value is a bounded regex target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RegexTarget {
+    /// Bounded fact or lexical token/line text.
+    Allowed,
+    /// Unbounded composite syntax subtree text.
+    Refused,
+}
 
 impl TryFrom<(&StructuralMatch, &MatchCondition)> for CheckedRegexGuard {
     type Error = PatternFault;
     fn try_from((root, guard): (&StructuralMatch, &MatchCondition)) -> Result<Self, Self::Error> {
-        if !matches!(guard.comparison, Comparison::Matches | Comparison::Excludes) {
-            return Ok(Self);
+        let classify_regex_target = |mut value: &MatchValue| -> RegexTarget {
+            while let MatchValue::Lower(inner)
+            | MatchValue::NaturalKey(inner)
+            | MatchValue::FirstInFile(inner)
+            | MatchValue::PrevInFile(inner) = value
+            {
+                value = inner;
+            }
+            let allowed_fact = matches!(
+                value,
+                MatchValue::Between(_, _)
+                    | MatchValue::LeadingGap(_)
+                    | MatchValue::TrailingGap(_)
+                    | MatchValue::Read(_, MatchProperty::File | MatchProperty::FileModule)
+            ) || matches!(
+                value,
+                MatchValue::Read(_, MatchProperty::Fact(prop))
+                    if FactRegexEligibility::from(*prop) == FactRegexEligibility::Allowed
+            );
+            let allowed_lexical = matches!(
+                value,
+                MatchValue::Read(slot, MatchProperty::Text)
+                    if matches!(
+                        BindingElement::from((root, *slot)).0,
+                        ControlFlow::Break(MatchElement::Token | MatchElement::Line | MatchElement::File)
+                    )
+            );
+            if allowed_fact || allowed_lexical {
+                RegexTarget::Allowed
+            } else {
+                RegexTarget::Refused
+            }
+        };
+        if matches!(guard.comparison, Comparison::Matches | Comparison::Excludes)
+            && classify_regex_target(&guard.left) == RegexTarget::Refused
+        {
+            return Err(PatternFault::Element);
         }
-        let allowed_fact = matches!(
-            &guard.left,
-            MatchValue::Between(_, _)
-                | MatchValue::Read(
-                    _,
-                    MatchProperty::File
-                        | MatchProperty::Fact(
-                            SyntaxProperty::StringDecoded
-                                | SyntaxProperty::StaticName
-                                | SyntaxProperty::QualifiedName
-                                | SyntaxProperty::BindingTarget
-                                | SyntaxProperty::PatternFlags
-                                | SyntaxProperty::PatternCharacter
-                                | SyntaxProperty::DecorationItem
-                                | SyntaxProperty::DecorationTarget
-                                | SyntaxProperty::NumericDigits
-                                | SyntaxProperty::NumericSuffix,
-                        ),
-                )
-        );
-        let allowed_token = matches!(
-            &guard.left,
-            MatchValue::Read(slot, MatchProperty::Text)
-                if BindingElement::from((root, *slot)).0 == ControlFlow::Break(MatchElement::Token)
-        );
-        if allowed_fact || allowed_token {
-            Ok(Self)
-        } else {
-            Err(PatternFault::Element)
+        let mut stack = vec![&guard.left, &guard.right];
+        while let Some(val) = stack.pop() {
+            match val {
+                MatchValue::CountMatches(inner, _) | MatchValue::DistinctMatches(inner, _) => {
+                    if classify_regex_target(inner) == RegexTarget::Refused {
+                        return Err(PatternFault::Element);
+                    }
+                    stack.push(inner);
+                }
+                MatchValue::Tuple(items) => stack.extend(items.iter()),
+                MatchValue::Add(lhs, rhs)
+                | MatchValue::Subtract(lhs, rhs)
+                | MatchValue::Concat(lhs, rhs) => {
+                    stack.push(lhs);
+                    stack.push(rhs);
+                }
+                MatchValue::StripPrefix(inner, _)
+                | MatchValue::StripSuffix(inner, _)
+                | MatchValue::Lower(inner)
+                | MatchValue::NaturalKey(inner)
+                | MatchValue::CharLen(inner)
+                | MatchValue::FirstInFile(inner)
+                | MatchValue::PrevInFile(inner)
+                | MatchValue::PriorCountInFile(inner)
+                | MatchValue::CountInFile(inner)
+                | MatchValue::Maximum(Series::Value(inner))
+                | MatchValue::DistinctCount(Series::Value(inner)) => {
+                    stack.push(inner);
+                }
+                MatchValue::Read(_, _) | MatchValue::Bytes(_) | MatchValue::ByteSet(_)
+                | MatchValue::TupleSet(_) | MatchValue::Number(_) | MatchValue::Between(_, _)
+                | MatchValue::LeadingGap(_) | MatchValue::TrailingGap(_)
+                | MatchValue::AncestorCount(_, _) | MatchValue::ChildCount(_, _)
+                | MatchValue::Path(_) | MatchValue::Maximum(_) | MatchValue::DistinctCount(_) => {}
+            }
         }
+        Ok(Self)
     }
 }
 
@@ -542,7 +700,6 @@ impl TryFrom<&OrBranches> for CheckedOrGroup {
             match value {
                 MatchValue::Maximum(_)
                 | MatchValue::DistinctCount(_)
-                | MatchValue::SameSet(_, _)
                 | MatchValue::Path(_) => {
                     return Err(PatternFault::Element);
                 }
@@ -562,24 +719,30 @@ impl TryFrom<&OrBranches> for CheckedOrGroup {
                         | SyntaxProperty::DecorationArguments,
                     ),
                 ) => return Err(PatternFault::Element),
-                MatchValue::Add(lhs, rhs) | MatchValue::Subtract(lhs, rhs) => {
+                MatchValue::Add(lhs, rhs)
+                | MatchValue::Subtract(lhs, rhs)
+                | MatchValue::Concat(lhs, rhs) => {
                     stack.push(lhs);
                     stack.push(rhs);
                 }
-                MatchValue::BitLength(src, base) => {
-                    stack.push(src);
-                    stack.push(base);
-                }
                 MatchValue::StripPrefix(src, _)
                 | MatchValue::StripSuffix(src, _)
-                | MatchValue::CharLen(src) => {
+                | MatchValue::Lower(src)
+                | MatchValue::NaturalKey(src)
+                | MatchValue::CharLen(src)
+                | MatchValue::CountMatches(src, _)
+                | MatchValue::DistinctMatches(src, _)
+                | MatchValue::FirstInFile(src)
+                | MatchValue::PrevInFile(src)
+                | MatchValue::PriorCountInFile(src)
+                | MatchValue::CountInFile(src) => {
                     stack.push(src);
                 }
-                MatchValue::Read(_, _)
-                | MatchValue::Bytes(_)
-                | MatchValue::ByteSet(_)
-                | MatchValue::Number(_)
-                | MatchValue::Between(_, _) => {}
+                MatchValue::Tuple(items) => stack.extend(items.iter()),
+                MatchValue::Read(_, _) | MatchValue::Bytes(_) | MatchValue::ByteSet(_)
+                | MatchValue::TupleSet(_) | MatchValue::Number(_) | MatchValue::Between(_, _)
+                | MatchValue::LeadingGap(_) | MatchValue::TrailingGap(_)
+                | MatchValue::AncestorCount(_, _) | MatchValue::ChildCount(_, _) => {}
             }
         }
         Ok(Self)
@@ -597,11 +760,20 @@ impl TryFrom<(&WrittenSuppression, PolicyScope)> for BoundSuppression {
         Ok(Self(match suppression {
             WrittenSuppression::Unconditional => EmissionPolicy::Unconditional,
             WrittenSuppression::Comments {
-                rule,
+                rules,
                 directive,
                 entry,
             } => EmissionPolicy::Comments {
-                rule: rule.clone(),
+                rules: rules.clone(),
+                directive: directive.clone(),
+                entry: entry.clone(),
+            },
+            WrittenSuppression::AuditComments {
+                rules,
+                directive,
+                entry,
+            } => EmissionPolicy::AuditComments {
+                rules: rules.clone(),
                 directive: directive.clone(),
                 entry: entry.clone(),
             },
@@ -614,190 +786,5 @@ impl TryFrom<(&WrittenSuppression, PolicyScope)> for BoundSuppression {
                 owner,
             }),
         }))
-    }
-}
-
-/// Structural edge/test counts rolled up from one `StructuralMatch` tree.
-struct ShapeProfile(PlanProfile);
-
-impl From<&StructuralMatch> for ShapeProfile {
-    fn from(root: &StructuralMatch) -> Self {
-        let mut out = PlanProfile::default();
-        let mut shapes = vec![root];
-        while let Some(shape) = shapes.pop() {
-            for test in &shape.tests {
-                if matches!(
-                    test,
-                    StructuralTest::Matches(_)
-                        | StructuralTest::Excludes(_)
-                        | StructuralTest::Capture(_)
-                ) {
-                    out.regex_predicates.0 += 1;
-                }
-            }
-            for edge in &shape.edges {
-                match edge.navigation {
-                    Navigation::Descendant => out.descendant_edges.0 += 1,
-                    Navigation::Ancestor | Navigation::Nearest => out.ancestor_edges.0 += 1,
-                    Navigation::After | Navigation::Before => {
-                        if edge.key == EdgeKey::Unkeyed {
-                            out.unkeyed_sibling_edges.0 += 1;
-                        } else {
-                            out.keyed_sibling_edges.0 += 1;
-                        }
-                    }
-                    Navigation::Prev
-                    | Navigation::Prior
-                    | Navigation::Next
-                    | Navigation::Leading => out.token_edges.0 += 1,
-                    Navigation::Field(_) | Navigation::Child | Navigation::Parent => {
-                        if edge.target.element != MatchElement::Node {
-                            out.token_edges.0 += 1;
-                        }
-                    }
-                }
-                shapes.push(&edge.target);
-            }
-        }
-        Self(out)
-    }
-}
-
-/// Condition-level semantic/flow/window/regex flags for one `MatchCondition`.
-struct ConditionProfile {
-    /// Whether the condition reads semantic, binding, scope, or qualified facts.
-    semantic: usize,
-    /// Whether the condition reads control-flow facts or path reachability.
-    flow: usize,
-    /// Whether the condition reads a window aggregate.
-    window: usize,
-    /// Whether the condition compares via regex.
-    regex: usize,
-}
-
-impl From<&MatchCondition> for ConditionProfile {
-    fn from(cond: &MatchCondition) -> Self {
-        let regex = usize::from(matches!(
-            cond.comparison,
-            Comparison::Matches | Comparison::Excludes
-        ));
-        let mut stack = vec![&cond.left, &cond.right];
-        let mut semantic = 0_usize;
-        let mut flow = 0_usize;
-        let mut window = 0_usize;
-        while let Some(val) = stack.pop() {
-            match val {
-                MatchValue::Path(_) => flow = 1,
-                MatchValue::Maximum(_) | MatchValue::DistinctCount(_) | MatchValue::SameSet(..) => {
-                    window = 1;
-                }
-                MatchValue::Read(_, MatchProperty::Fact(prop)) => match prop {
-                    SyntaxProperty::FlowPath
-                    | SyntaxProperty::FlowReachable
-                    | SyntaxProperty::FlowImplicitReturn => flow = 1,
-                    SyntaxProperty::QualifiedName
-                    | SyntaxProperty::BindingId
-                    | SyntaxProperty::BindingKind
-                    | SyntaxProperty::BindingState
-                    | SyntaxProperty::BindingAccess
-                    | SyntaxProperty::BindingReads
-                    | SyntaxProperty::BindingValueReads
-                    | SyntaxProperty::BindingDepth
-                    | SyntaxProperty::BindingWrites
-                    | SyntaxProperty::BindingDeclaration
-                    | SyntaxProperty::BindingTarget
-                    | SyntaxProperty::ScopeId => semantic = 1,
-                    SyntaxProperty::StaticName
-                    | SyntaxProperty::ExpressionPure
-                    | SyntaxProperty::ExpressionKey
-                    | SyntaxProperty::StringDecoded
-                    | SyntaxProperty::StringRaw
-                    | SyntaxProperty::StringEscaped
-                    | SyntaxProperty::NumericValue
-                    | SyntaxProperty::NumericFloat
-                    | SyntaxProperty::NumericRadix
-                    | SyntaxProperty::NumericDigits
-                    | SyntaxProperty::NumericSuffix
-                    | SyntaxProperty::NumericWidth
-                    | SyntaxProperty::NumericExact
-                    | SyntaxProperty::NumericOrder
-                    | SyntaxProperty::NumericIntegerGroup
-                    | SyntaxProperty::NumericFractionGroup
-                    | SyntaxProperty::NumericIntegerLength
-                    | SyntaxProperty::NumericFractionLength
-                    | SyntaxProperty::RangeStart
-                    | SyntaxProperty::RangeEnd
-                    | SyntaxProperty::DecorationTarget
-                    | SyntaxProperty::DecorationArguments
-                    | SyntaxProperty::DecorationItem
-                    | SyntaxProperty::PatternStatus
-                    | SyntaxProperty::PatternFlags
-                    | SyntaxProperty::PatternCharacter
-                    | SyntaxProperty::PatternClass
-                    | SyntaxProperty::PatternReference
-                    | SyntaxProperty::PatternSequence
-                    | SyntaxProperty::PatternIssue => {}
-                },
-                MatchValue::Add(lhs, rhs) | MatchValue::Subtract(lhs, rhs) => {
-                    stack.push(lhs);
-                    stack.push(rhs);
-                }
-                MatchValue::BitLength(src, base) => {
-                    stack.push(src);
-                    stack.push(base);
-                }
-                MatchValue::StripPrefix(src, _)
-                | MatchValue::StripSuffix(src, _)
-                | MatchValue::CharLen(src) => {
-                    stack.push(src);
-                }
-                MatchValue::Read(_, _)
-                | MatchValue::Bytes(_)
-                | MatchValue::ByteSet(_)
-                | MatchValue::Number(_)
-                | MatchValue::Between(_, _) => {}
-            }
-        }
-        Self {
-            semantic,
-            flow,
-            window,
-            regex,
-        }
-    }
-}
-
-impl From<&MatchPlan> for PlanProfile {
-    fn from(plan: &MatchPlan) -> Self {
-        let mut out = Self::default();
-        for clause in std::iter::once(&plan.first).chain(&plan.alternatives) {
-            out.clauses.0 += 1;
-            if clause.root.element != MatchElement::Node {
-                out.token_root_clauses.0 += 1;
-            }
-            out.or_groups.0 += clause.or_groups.len();
-            let ShapeProfile(shape) = ShapeProfile::from(&clause.root);
-            out.descendant_edges.0 += shape.descendant_edges.0;
-            out.ancestor_edges.0 += shape.ancestor_edges.0;
-            out.unkeyed_sibling_edges.0 += shape.unkeyed_sibling_edges.0;
-            out.keyed_sibling_edges.0 += shape.keyed_sibling_edges.0;
-            out.token_edges.0 += shape.token_edges.0;
-            out.regex_predicates.0 += shape.regex_predicates.0;
-
-            let all_conds = clause.conditions.iter().chain(
-                clause
-                    .or_groups
-                    .iter()
-                    .flat_map(|group| group.0.iter().flat_map(|branch| branch.iter())),
-            );
-            for cond in all_conds {
-                let cp = ConditionProfile::from(cond);
-                out.semantic_conditions.0 += cp.semantic;
-                out.flow_conditions.0 += cp.flow;
-                out.window_conditions.0 += cp.window;
-                out.regex_predicates.0 += cp.regex;
-            }
-        }
-        out
     }
 }

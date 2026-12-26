@@ -9,7 +9,7 @@ use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::types::{
     Coverage, FileCompleteness, FileRows, Fill, FillCompleteness,
 };
-use ryo_operators::run::types::TextCarriage;
+use ryo_language::TextCarriage;
 use ryo_relations::catalog::schema::TokenLinkRow;
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::AbsenceCause;
@@ -23,7 +23,7 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort a
 use ryo_language::connection::concepts::languages::types::Languages;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as WalkEngine;
 use ryo_language::connection::types::{FactAnswer, FillExtent};
-use ryo_operators::prepare::types::{ColumnSet, Demand};
+use ryo_language::{ColumnSet, Demand};
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells;
 use ryo_relations::cells::types::FileId;

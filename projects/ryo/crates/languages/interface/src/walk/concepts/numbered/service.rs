@@ -45,7 +45,7 @@ use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::{
     Expansions, OptionalCapability, Provenance, Relation, RelationPromise,

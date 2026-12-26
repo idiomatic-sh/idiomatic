@@ -49,7 +49,7 @@ use crate::walk::concepts::walk_provider::interface::WalkServicePort;
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::service_test::WalkLeafLog;
 use instrumentation::{Instruments, Off, PointName};
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};

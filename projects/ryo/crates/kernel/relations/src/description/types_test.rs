@@ -24,14 +24,9 @@ fn syntax_property_surface_is_frozen() {
         SyntaxProperty::NumericDigits,
         SyntaxProperty::NumericSuffix,
         SyntaxProperty::NumericFloat,
-        SyntaxProperty::NumericWidth,
         SyntaxProperty::RangeStart,
         SyntaxProperty::NumericOrder,
         SyntaxProperty::RangeEnd,
-        SyntaxProperty::NumericFractionLength,
-        SyntaxProperty::NumericIntegerLength,
-        SyntaxProperty::NumericFractionGroup,
-        SyntaxProperty::NumericIntegerGroup,
         SyntaxProperty::StaticName,
         SyntaxProperty::QualifiedName,
         SyntaxProperty::NumericExact,
@@ -63,7 +58,7 @@ fn syntax_property_surface_is_frozen() {
         SyntaxProperty::PatternReference,
         SyntaxProperty::BindingTarget,
     ];
-    assert_eq!(SyntaxProperty::COUNT, 45);
+    assert_eq!(SyntaxProperty::COUNT, 40);
     assert_eq!(SyntaxProperty::iter().collect::<Vec<_>>(), properties);
     assert_eq!(size_of_val(&properties), properties.len());
     assert_eq!(size_of_val(&SuppressionKind::Attributes), 0);

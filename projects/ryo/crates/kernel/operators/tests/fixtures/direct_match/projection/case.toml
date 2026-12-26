@@ -1,0 +1,116 @@
+format = 1
+corpus = "Direct match pack compilation and execution contract"
+corpus_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+engine_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+workload = "Node-root and token-root matching plus CFG reachability over a frozen 2-node fixture."
+producer = "Deterministic synthetic fixture matching both node and token root clauses."
+
+[[files]]
+path = "input.txt"
+roles = ["input"]
+sha256 = "c97ecfda4d205190b973232dcfdb0c29748521c2534dd866bcc782f30b086738"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+
+[components]
+"operators.direct_match" = "src/direct_match/service.rs"
+"operators.direct_match.compiler" = "src/direct_match/concepts/compiler/service.rs"
+"operators.direct_match.screener" = "src/direct_match/concepts/screener/service.rs"
+"operators.direct_match.trie_dispatch" = "src/direct_match/concepts/trie_dispatch/service.rs"
+"operators.direct_match.token_roots" = "src/direct_match/concepts/token_roots/service.rs"
+"operators.direct_match.matcher" = "src/direct_match/concepts/matcher/service.rs"
+"operators.direct_match.evaluator" = "src/direct_match/concepts/evaluator/service.rs"
+"operators.direct_match.flow_reachability" = "src/direct_match/concepts/flow_reachability/service.rs"
+
+[operations]
+"operators.direct_match" = 1
+"operators.direct_match.compiler" = 1
+"operators.direct_match.screener" = 1
+"operators.direct_match.trie_dispatch" = 1
+"operators.direct_match.token_roots" = 2
+"operators.direct_match.matcher" = 2
+"operators.direct_match.evaluator" = 1
+"operators.direct_match.flow_reachability" = 1
+
+[batch_clocks]
+"operators.direct_match.token_roots" = "ryo_operators::direct_match::concepts::token_roots::service"
+"operators.direct_match.matcher" = "ryo_operators::direct_match::concepts::matcher::service"
+
+[expected_outputs]
+"operators.direct_match" = ["hit-count"]
+"operators.direct_match.compiler" = ["clause-count"]
+"operators.direct_match.screener" = ["hit-count"]
+"operators.direct_match.trie_dispatch" = ["hit-count"]
+"operators.direct_match.token_roots" = ["hit-count"]
+"operators.direct_match.matcher" = ["hit-count"]
+"operators.direct_match.evaluator" = ["hit-count"]
+"operators.direct_match.flow_reachability" = ["witness-count"]
+
+[[points]]
+operation = "operators.direct_match"
+point = "ryo_operators::direct_match::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "operators.direct_match.compiler"
+point = "ryo_operators::direct_match::concepts::compiler::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "operators.direct_match.screener"
+point = "ryo_operators::direct_match::concepts::screener::service.file_guards"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "operators.direct_match.screener"
+point = "ryo_operators::direct_match::concepts::screener::service.literal"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "operators.direct_match.screener"
+point = "ryo_operators::direct_match::concepts::screener::service.admit"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "operators.direct_match.screener"
+point = "ryo_operators::direct_match::concepts::screener::service.prepare"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "operators.direct_match.trie_dispatch"
+point = "ryo_operators::direct_match::concepts::trie_dispatch::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "operators.direct_match.token_roots"
+point = "ryo_operators::direct_match::concepts::token_roots::service"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "operators.direct_match.matcher"
+point = "ryo_operators::direct_match::concepts::matcher::service"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "operators.direct_match.evaluator"
+point = "ryo_operators::direct_match::concepts::evaluator::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "operators.direct_match.flow_reachability"
+point = "ryo_operators::direct_match::concepts::flow_reachability::service"
+calls = 1
+counts = {}

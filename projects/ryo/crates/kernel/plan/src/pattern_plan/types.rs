@@ -86,6 +86,10 @@ pub enum Navigation {
     Leading,
     /// Immediately following sibling.
     Next,
+    /// Primary lexical declaration production bound to the current node.
+    Declaration,
+    /// Nearest enclosing-scope binding shadowed by the current node's lexical binding.
+    Shadowed,
 }
 
 /// Zero or more iterations of one named wrapper.
@@ -97,6 +101,26 @@ pub struct Wrapper {
     pub field: FieldCode,
 }
 
+/// Target child role followed by one wrapper step branch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WrapperField {
+    /// Follow only children with this exact field role.
+    Field(FieldCode),
+    /// Follow any direct child regardless of field role (`Kind._`).
+    Any,
+}
+
+/// One branch of a multi-branch, unfielded, or predicated wrapper step.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct WrapperBranch {
+    /// Wrapper production kind.
+    pub kind: KindBits,
+    /// Child role followed on each iteration.
+    pub field: WrapperField,
+    /// Optional node-local predicates gating this wrapper step.
+    pub tests: Vec<StructuralTest>,
+}
+
 /// Repeated transitions between this node and a child.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum EdgePath {
@@ -104,6 +128,8 @@ pub enum EdgePath {
     Direct,
     /// Follow the indicated role through zero or more wrappers.
     Through(Wrapper),
+    /// Follow any matching wrapper branch through zero or more wrappers.
+    ThroughAny(Vec<WrapperBranch>),
     /// Stop descending at these kinds.
     Outside(Vec<KindBits>),
 }
@@ -192,6 +218,17 @@ pub enum StructuralTest {
         /// Literal value compared against the property.
         value: StructuralFactValue,
     },
+    /// Correlated comparison against an already-bound enclosing capture slot.
+    Join {
+        /// Outer or earlier-sibling capture slot index.
+        other_slot: Count,
+        /// Property read on `other_slot`.
+        other_prop: MatchProperty,
+        /// Property read on this nested element.
+        self_prop: MatchProperty,
+        /// Comparison operator (`=`, `!=`, `<`, `<=`, `>`, `>=`).
+        comparison: Comparison,
+    },
 }
 
 /// Input events selected by a compiled transition.
@@ -203,6 +240,22 @@ pub enum MatchElement {
     Token,
     /// A union of grammar nodes and lexical leaves.
     Element,
+    /// Language-agnostic file root anchor.
+    File,
+    /// One source line delimited by newline boundaries.
+    Line,
+}
+
+/// Spatial AST-kind containment filter attached to a `line` root (`outside(...)` / `inside(...)`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LineSpatialFilter {
+    /// Unfiltered source lines.
+    #[default]
+    Any,
+    /// Skip lines contained within or overlapping any AST node of these kinds.
+    Outside(Vec<KindBits>),
+    /// Keep only lines contained within an AST node of these kinds.
+    Inside(Vec<KindBits>),
 }
 
 /// One first-class structural plan node.
@@ -212,6 +265,8 @@ pub struct StructuralMatch {
     pub element: MatchElement,
     /// Allowed provider kinds.
     pub kinds: Vec<KindBits>,
+    /// Optional spatial containment filter on a `line` root.
+    pub line_spatial: LineSpatialFilter,
     /// Binding-local property tests.
     pub tests: Vec<StructuralTest>,
     /// Scoped child and ancestor requirements.
@@ -249,8 +304,17 @@ pub enum EmissionPolicy {
     Suppress(PolicyRequest),
     /// Pack-defined comment grammar.
     Comments {
-        /// Rule identifier to match in the list.
-        rule: WordText,
+        /// Rule identifiers to match in the list (any match suppresses the finding).
+        rules: Box<[WordText]>,
+        /// Anchored action and list captures over the comment body.
+        directive: WordText,
+        /// Extract a name from each entry.
+        entry: WordText,
+    },
+    /// Audit unused or duplicate directives in the pack-defined comment grammar.
+    AuditComments {
+        /// Rule identifiers that self-suppress this audit rule.
+        rules: Box<[WordText]>,
         /// Anchored action and list captures over the comment body.
         directive: WordText,
         /// Extract a name from each entry.
@@ -286,6 +350,19 @@ pub struct MatchClause {
     pub suppression: EmissionPolicy,
 }
 
+/// Endpoint coordinate derived from one captured binding slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SpanBound {
+    /// Start byte offset of the captured binding.
+    Start(Count),
+    /// Exclusive end byte offset of the captured binding.
+    End(Count),
+    /// Byte offset of the beginning of the line containing the binding's start.
+    LineStart(Count),
+    /// Byte offset immediately following the line terminator after the binding's end.
+    NextLine(Count),
+}
+
 /// Output range relative to the primary binding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MatchExtent {
@@ -297,22 +374,14 @@ pub enum MatchExtent {
     First,
     /// Preserve the first binding unchanged.
     Single,
+    /// Full source line containing the primary binding (excluding trailing line break).
+    Line,
     /// Include both endpoints.
     Span(Count),
-    /// Begin at the start of the first line, end at the second binding.
-    FromLine(Count),
-    /// Include the line terminator after the second binding.
-    ThroughLine(Count),
-    /// Exclude both endpoints.
-    Gap(Count),
     /// Use the witness identity while retaining the projected span.
     Keyed(Count),
-    /// Half-open projection using the `LineUntil` boundary.
-    LineUntil(Count),
-    /// Half-open projection using the Since boundary.
-    Since(Count),
-    /// Half-open projection using the Until boundary.
-    Until(Count),
+    /// Projected range between two composable binding bounds.
+    Bounds(SpanBound, SpanBound),
 }
 
 /// A scalar derived from a captured range.
@@ -322,6 +391,14 @@ pub enum MatchProperty {
     Fact(SyntaxProperty),
     /// Logical file name.
     File,
+    /// Total line count of the current file.
+    FileLines,
+    /// Whether the current file is marked executable (`0` or `1`).
+    FileExecutable,
+    /// Logical module path of the current file, or empty if absent.
+    FileModule,
+    /// Whether the current file could be read (`0` or `1`).
+    FileReadable,
     /// Original source.
     Text,
     /// Direct operator token spelling (`tree.operator(node)`).
@@ -351,6 +428,8 @@ pub enum Series {
     Difference(Box<Self>, Box<Self>),
     /// Maximum in preceding rows by ascending key. The first row seeds itself.
     PriorMax(Box<Self>, Box<Self>),
+    /// Arbitrary scalar expression evaluated per row (numeric or text).
+    Value(Box<MatchValue>),
 }
 
 /// Typed scalar expression over a candidate.
@@ -362,26 +441,52 @@ pub enum MatchValue {
     Bytes(WordText),
     /// Exact set of constant byte spellings (`["a", "b"]`).
     ByteSet(Vec<WordText>),
+    /// Parenthesized tuple of 2 or more scalar expressions (`(a, b, ...)`).
+    Tuple(Vec<Self>),
+    /// Fixed-arity constant tuple lookup table (`[("a", "b"), ...]`).
+    TupleSet(Vec<Vec<WordText>>),
     /// Constant signed integer.
     Number(Integer),
     /// Indexed capture.
     Read(Count, MatchProperty),
     /// Text between ordered captures.
     Between(Count, Count),
+    /// ASCII whitespace gap immediately preceding a captured binding.
+    LeadingGap(Count),
+    /// ASCII whitespace gap immediately following a captured binding.
+    TrailingGap(Count),
     /// Remove one exact prefix.
     StripPrefix(Box<Self>, WordText),
     /// Remove an exact suffix.
     StripSuffix(Box<Self>, WordText),
+    /// Concatenate two text expressions.
+    Concat(Box<Self>, Box<Self>),
+    /// Lowercase text transform.
+    Lower(Box<Self>),
+    /// Natural sort key encoding embedded ASCII digit runs numerically.
+    NaturalKey(Box<Self>),
     /// Unicode character count (or byte length for non-UTF-8) of a text expression.
     CharLen(Box<Self>),
-    /// Significant bits of an unsigned string in the supplied radix.
-    BitLength(Box<Self>, Box<Self>),
+    /// Non-overlapping regex match count inside a text expression.
+    CountMatches(Box<Self>, WordText),
+    /// Distinct non-overlapping regex match count inside a text expression.
+    DistinctMatches(Box<Self>, WordText),
+    /// Count of ancestors of a captured binding whose kind is in the resolved kind list.
+    AncestorCount(Count, Vec<KindBits>),
+    /// Count of direct children of a captured binding whose kind is in the resolved kind list.
+    ChildCount(Count, Vec<KindBits>),
     /// Largest value across witnesses for a projected binding.
     Maximum(Series),
-    /// Number of distinct numeric values across correlated witnesses.
+    /// Number of distinct values across correlated witnesses.
     DistinctCount(Series),
-    /// Whether two columns contain the same distinct source spellings.
-    SameSet(Count, Count),
+    /// Value of the inner expression on the first surviving hit of this clause in file preorder.
+    FirstInFile(Box<Self>),
+    /// Value of the inner expression on the immediately preceding hit of this clause in file preorder.
+    PrevInFile(Box<Self>),
+    /// Count of strictly earlier hits of this clause in file preorder with an equal inner value.
+    PriorCountInFile(Box<Self>),
+    /// Total count of all hits of this clause in the file with an equal inner value.
+    CountInFile(Box<Self>),
     /// Checked sum.
     Add(Box<Self>, Box<Self>),
     /// Checked difference.
@@ -409,7 +514,7 @@ pub struct PlanProfile {
     pub semantic_conditions: Count,
     /// Total `where` conditions reading control-flow (`Flow*`) properties.
     pub flow_conditions: Count,
-    /// Total `where` conditions using window aggregates (`Maximum`, `DistinctCount`, `SameSet`).
+    /// Total `where` conditions using window aggregates (`Maximum`, `DistinctCount`).
     pub window_conditions: Count,
     /// Total parenthesized `where (... or ...)` disjunction groups.
     pub or_groups: Count,
@@ -448,6 +553,10 @@ pub enum Comparison {
     EndsWith,
     /// Negated exact byte suffix match.
     NotEndsWith,
+    /// Wildcard glob match (`*`, `**`, `?`, `{a,b}`).
+    Glob,
+    /// Negated wildcard glob match.
+    NotGlob,
 }
 
 /// Comparison with both operands resolved before opening a file.

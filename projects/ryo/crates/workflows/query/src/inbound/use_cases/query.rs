@@ -1,4 +1,4 @@
-//! The `query` use case: executes batches of query requests over repository corpora.
+//! Batch structural query execution use case.
 
 pub(crate) mod constants;
 pub mod errors;

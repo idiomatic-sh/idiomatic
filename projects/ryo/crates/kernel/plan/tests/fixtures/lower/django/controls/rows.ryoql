@@ -1,2 +1,0 @@
-let data = rows(from=[{key: "first", word: "module"}, ["other", "second"]], columns=["word", "key"]);
-emit data subject word key(key);

@@ -1,3 +1,0 @@
-param wanted: string;
-let hits = select d.id, d.file, d.span from "syntax-tree" as d where d.kind = $wanted;
-emit hits subject file key(span);

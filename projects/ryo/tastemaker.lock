@@ -74,7 +74,6 @@ fixtures-only-in-tests = "0.4.1"
 fixtures-reach = "0.1.1"
 foreign-fixtures = "0.4.1"
 format-names-in-adapters = "0.1.0"
-grammar-lists-every-parser = "0.1.0"
 hollow-artifacts = "0.1.0"
 hollow-services = "0.1.0"
 hollow-types = "0.1.0"
@@ -107,7 +106,6 @@ no-adapter-dependencies = "0.1.1"
 no-any-in-ports = "0.1.0"
 no-automatically-derived = "0.1.0"
 no-bare-bool = "0.1.0"
-no-cell-copies = "0.1.9"
 no-collaborator-params = "0.1.8"
 no-concrete-collaborator-in-core = "0.2.1"
 no-conditional-contract-test = "0.1.0"
@@ -159,7 +157,6 @@ no-whole-state-ports = "0.1.0"
 nonblank-ignore-reason = "0.1.1"
 one-cache-one-engine = "0.1.0"
 one-type-per-name = "0.2.3"
-operator-meaning-once = "0.2.0"
 ordered-output = "0.1.0"
 orphan-rust-files = "0.1.0"
 parallel-members = "0.3.1"
@@ -313,21 +310,19 @@ path = "crates/engine/tastemaker"
 dependencies = ["idiomatic.arch"]
 
 [packages."idiomatic.ryo.engine".rules]
-derived-view-acquisition = "0.3.1"
 direct-match-profiling-contract = "0.1.0"
-fact-reads-through-lookup = "0.1.0"
 
 [packages."idiomatic.ryo.kernel"]
 path = "crates/kernel/tastemaker"
 dependencies = ["idiomatic.arch"]
 
 [packages."idiomatic.ryo.kernel".rules]
-hot-operator-replays = "0.1.1"
+no-mode-flags = "0.1.0"
+no-underscore-discard = "0.1.0"
 plan-port-exposes-explain = "0.1.0"
-program-implementation-boundary = "0.5.1"
+profiling-implementation-required = "0.1.0"
 registered-relation-trait = "0.1.2"
 relation-columns-by-name = "0.1.0"
-runtime-authority = "0.3.1"
 
 [packages."idiomatic.ryo.kernel".specs]
 kernel = "0.1.42"

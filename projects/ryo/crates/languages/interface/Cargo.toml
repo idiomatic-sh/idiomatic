@@ -20,7 +20,6 @@ testing = []
 compact_str.workspace = true
 hashbrown.workspace = true
 idiomatic-instrumentation = { path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
-idiomatic-sh-ryo-operators = { path = "../../kernel/operators", version = "0.4.0" }
 idiomatic-sh-ryo-relations = { path = "../../kernel/relations", version = "0.4.0" }
 idiomatic-sh-ryo-symbols = { path = "../../kernel/symbols", version = "0.4.0" }
 idiomatic-sh-ryo-table = { path = "../../kernel/table/interface", version = "0.4.0" }

@@ -7,7 +7,7 @@ use ryo_language::connection::concepts::fillers::interface::{
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::types::{Coverage, FileCompleteness, FillCompleteness};
-use ryo_operators::run::types::TextCarriage;
+use ryo_language::TextCarriage;
 use ryo_relations::catalog::schema::{Function, ScopeRow};
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::{FileId, NodeId};

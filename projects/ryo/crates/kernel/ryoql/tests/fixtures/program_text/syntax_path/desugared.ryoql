@@ -1,3 +1,0 @@
-let roots = select id, file, span from "syntax-tree" where kind = "function";
-let hits = syntax_path(from=roots, kinds=["path-type", "path", "path-type"]);
-emit hits subject "file" key("span");

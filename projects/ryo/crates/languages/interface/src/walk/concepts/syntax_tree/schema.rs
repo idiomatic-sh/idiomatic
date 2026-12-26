@@ -1,6 +1,7 @@
 //! Pure language-fact data returned by a native syntax tree view.
 
 use crate::{ByteSpan, FieldCode, Flag, KindBits};
+use core::ops::Index;
 
 /// Fixed 1,024-bit vocabulary kind membership set (matching the kernel vocabulary limit).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
@@ -9,71 +10,52 @@ pub struct KindMask {
     words: [u64; 16],
 }
 
-impl KindMask {
-    /// Empty kind mask with no bits set.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self { words: [0_u64; 16] }
-    }
-
-    /// Record `kind` in this mask.
-    pub fn insert(&mut self, kind: KindBits) {
-        let id = usize::from(u16::from(kind));
-        debug_assert!(id < 1024, "KindMask supports kind codes 0..1024, got {id}");
-        if let Some(word) = self.words.get_mut(id >> 6_u32) {
-            *word |= 1_u64 << (id & 63);
+impl Extend<KindBits> for KindMask {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = KindBits>,
+    {
+        for kind in iter {
+            let id = usize::from(u16::from(kind));
+            debug_assert!(id < 1024, "KindMask supports kind codes 0..1024, got {id}");
+            if let Some(word) = self.words.get_mut(id >> 6_u32) {
+                *word |= 1_u64 << (id & 63);
+            }
         }
     }
+}
 
-    /// Whether `kind` is set in this mask.
-    #[must_use]
-    pub fn contains(&self, kind: KindBits) -> Flag {
-        let id = usize::from(u16::from(kind));
+impl FromIterator<KindBits> for KindMask {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = KindBits>,
+    {
+        let mut mask = Self::default();
+        mask.extend(iter);
+        mask
+    }
+}
+
+impl Index<KindBits> for KindMask {
+    type Output = Flag;
+
+    fn index(&self, index: KindBits) -> &Self::Output {
+        let id = usize::from(u16::from(index));
         if self
             .words
             .get(id >> 6_u32)
             .is_some_and(|word| (word & (1_u64 << (id & 63))) != 0)
         {
-            Flag::Raised
+            &Flag::Raised
         } else {
-            Flag::Lowered
+            &Flag::Lowered
         }
     }
+}
 
-    /// Whether `self` and `other` share at least one set kind bit.
-    #[must_use]
-    pub fn intersects(&self, other: &Self) -> Flag {
-        self.intersects_words(other, self.words.len())
-    }
-
-    /// Whether `self` and `other` share at least one set kind bit within the first `word_count` words.
-    #[must_use]
-    #[inline]
-    pub fn intersects_words(&self, other: &Self, word_count: usize) -> Flag {
-        let n = word_count.min(self.words.len());
-        let mut i = 0;
-        while i < n {
-            if (self.words[i] & other.words[i]) != 0 {
-                return Flag::Raised;
-            }
-            i += 1;
-        }
-        Flag::Lowered
-    }
-
-    /// Whether `self` contains zero bits outside `allowed`.
-    #[must_use]
-    pub fn is_subset_of(&self, allowed: &Self) -> Flag {
-        if self
-            .words
-            .iter()
-            .zip(&allowed.words)
-            .all(|(&lhs, &rhs)| (lhs & !rhs) == 0)
-        {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
+impl AsRef<[u64; 16]> for KindMask {
+    fn as_ref(&self) -> &[u64; 16] {
+        &self.words
     }
 }
 
@@ -104,6 +86,25 @@ pub enum FieldChild<Node> {
     Multiple,
 }
 
+/// Pure language-neutral semantic node-to-node edge resolved lazily in O(1).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum SemanticEdge {
+    /// Primary lexical declaration production bound to `node` (use -> def).
+    Declaration,
+    /// Nearest enclosing-scope binding shadowed by `node`'s lexical binding (inner -> outer).
+    Shadowed,
+}
+
+/// Result of resolving an O(1) single-target semantic node-to-node link.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub enum NodeLookup<Node> {
+    /// No target node exists for this semantic link.
+    #[default]
+    Absent,
+    /// Resolved target production in this file's syntax tree.
+    Found(Node),
+}
+
 /// Engine-owned traversal decision returned after visiting one AST production.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum WalkDecision {
@@ -120,6 +121,8 @@ pub enum NodeInterest {
     SkipSubtree,
     /// This kind itself needs no callback, but descendants may; recurse directly into children.
     DescendOnly,
+    /// This kind cannot match, but non-leaf nodes may be needed as ancestors; skip leaves completely.
+    AncestorsOnly,
     /// Materialize `NodeFacts` and invoke `PreorderVisitor::enter` (and `leave` when descending).
     Visit,
 }
@@ -129,6 +132,8 @@ pub enum NodeInterest {
 pub enum TokenSelection {
     /// Return every direct lexical token and trivia slice owned by the node.
     All,
+    /// Return every direct significant lexical token owned by the node, omitting trivia.
+    SignificantOnly,
     /// Return only direct tokens/trivia whose vocabulary kind is set in the mask.
     Only(KindMask),
 }
@@ -139,7 +144,7 @@ pub enum FlowDemand {
     /// No active clause on this file reads control-flow properties.
     #[default]
     Dormant,
-    /// At least one active clause on this file may request `flow_graph()` or `Flow*` facts.
+    /// At least one active clause on this file may request `flow_region()` or `Flow*` facts.
     Active,
 }
 

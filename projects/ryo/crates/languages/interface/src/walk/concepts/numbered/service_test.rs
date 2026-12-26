@@ -51,7 +51,7 @@ use crate::walk::concepts::walk_provider::interface::WalkServicePort;
 use crate::walk::constants::NO_CONFIGURATION;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};

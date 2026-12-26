@@ -1,0 +1,528 @@
+//! Independent component replays for `direct_match` and its 8 executable subconcepts.
+
+use crate::composition::{self, FixtureProvider, PublishPolicy};
+use instrumentation::{Instruments, Off};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::{Count, Flag, NameText};
+use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort;
+use ryo_operators::direct_match::concepts::evaluator::interface::EvaluatorServicePort;
+use ryo_operators::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
+use ryo_operators::direct_match::concepts::screener::interface::ScreenerServicePort;
+use ryo_operators::direct_match::concepts::{
+    compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+};
+use ryo_operators::direct_match::interface::DirectMatchServicePort;
+use ryo_operators::direct_match::schema::{DirectProgram, ExecutionProfile, FileContext, SourceBytes};
+use ryo_operators::direct_walk::schema::WalkAction;
+use ryo_operators::walk_runner;
+use ryo_replay::{
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
+};
+
+/// Shared prepared state for executing a compiled `DirectProgram` against the frozen fixture.
+pub(crate) struct CompiledFixture {
+    pub(crate) source: String,
+    pub(crate) program: DirectProgram,
+    pub(crate) kit: RecordingKit,
+}
+
+/// Decode the frozen input text and expected numeric count from a capture directory.
+pub(crate) fn load_text_and_count(capture: &Capture) -> Result<(String, usize), ReplayError> {
+    let source = str::from_utf8(capture.file("input.txt")?)
+        .map_err(|error| ReplayError::new(error.to_string()))?
+        .trim()
+        .to_owned();
+    let expected = str::from_utf8(capture.file("expected.txt")?)
+        .map_err(|error| ReplayError::new(error.to_string()))?
+        .trim()
+        .parse::<usize>()
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    Ok((source, expected))
+}
+
+/// Compile the sample pack once during `prepare` so timed `run` measures only execution.
+pub(crate) fn prepare_compiled(
+    capture: &Capture,
+    kit: RecordingKit,
+) -> Result<Preparation<CompiledFixture, usize>, ReplayError> {
+    let (source, expected) = load_text_and_count(capture)?;
+    let (grammar, plans) = composition::build_sample_pack(&source);
+    let comp = compiler::factory::new(Off);
+    let program = CompilerServicePort::compile(&comp, &grammar, &plans)
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    Ok(Preparation {
+        prepared: CompiledFixture {
+            source,
+            program,
+            kit,
+        },
+        expected,
+    })
+}
+
+/// Record one exact numeric count verdict under `label`.
+pub(crate) fn verify_count(
+    checks: &mut OracleChecks,
+    label: &str,
+    expected: usize,
+    actual: Result<usize, ReplayError>,
+) {
+    let verdict = match actual {
+        Ok(got) if got == expected => Ok(()),
+        Ok(got) => Err(ReplayError::new(format!("expected {expected}, got {got}"))),
+        Err(err) => Err(err),
+    };
+    checks.check(label, verdict);
+}
+
+/// Exercise all remaining `direct_match`, `screener`, and `evaluator` contract entry points.
+pub(crate) fn verify_surface() -> Result<(), ReplayError> {
+    let source = "target";
+    let (grammar, plans) = composition::build_sample_pack(source);
+    let comp = compiler::factory::new(Off);
+    let program = CompilerServicePort::compile(&comp, &grammar, &plans)
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    let provider = FixtureProvider::for_source(source.as_bytes());
+    let policy = PublishPolicy;
+
+    let eval_guard = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let held = EvaluatorServicePort::file_guards_hold(
+        &eval_guard,
+        &[],
+        &[],
+        FileContext::from("sample.rs"),
+    );
+    if held != Flag::Raised {
+        return Err(ReplayError::new("expected empty file guards to hold"));
+    }
+
+    let mut scr = screener::factory::new(eval_guard, Off);
+    let admitted = ScreenerServicePort::screen_file(
+        &mut scr,
+        &program,
+        FileContext::from("sample.rs"),
+        SourceBytes::from(source.as_bytes()),
+    );
+    if admitted != Flag::Raised {
+        return Err(ReplayError::new("expected screener admission"));
+    }
+    let flags = ScreenerServicePort::file_flags(&scr);
+    if flags.has_token_roots != Flag::Raised {
+        return Err(ReplayError::new("expected token-root demand flag"));
+    }
+    let has_ex = ScreenerServicePort::mark_hit_rules(&mut scr, &program, &[]);
+    if has_ex != Flag::Lowered {
+        return Err(ReplayError::new("expected no exclude rules for empty hits"));
+    }
+
+    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let pass = walk_runner::concepts::walk_pass::factory::new(
+        screener::factory::new(sc_eval, Off),
+        token_roots::factory::new(Off),
+        Off,
+    );
+    let runner = walk_runner::factory::new(
+        pass,
+        matcher::factory::new(Off),
+        trie_dispatch::factory::new(Off),
+        eval,
+        Off,
+    );
+    let mut exec = ryo_operators::factory::new(&provider, runner, Off);
+
+    let dir_action = DirectMatchServicePort::enter_directory(&exec, &program, NameText::from("src"))
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    if dir_action != WalkAction::Descend {
+        return Err(ReplayError::new("expected directory descent"));
+    }
+    let mut profile = ExecutionProfile::from(&program);
+    let profiled = DirectMatchServicePort::execute_profiled(
+        &mut exec,
+        &program,
+        FileContext::from("sample.rs"),
+        ByteSlice::from(source.as_bytes()),
+        &mut profile,
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    let mut diagnostics = Vec::new();
+    let diagnosed = DirectMatchServicePort::execute_diagnosed(
+        &mut exec,
+        &program,
+        FileContext::from("sample.rs"),
+        ByteSlice::from(source.as_bytes()),
+        &mut diagnostics,
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    if profiled.len() != 2 || diagnosed.len() != 2 || !diagnostics.is_empty() {
+        return Err(ReplayError::new("unexpected direct_match surface result"));
+    }
+    Ok(())
+}
+
+/// Per-component instrumentation slots for `direct_match` replays.
+struct DirectKits<D, S, T, K, M, E> {
+    direct: D,
+    screener: S,
+    trie: T,
+    token: K,
+    matcher: M,
+    eval: E,
+}
+
+/// Execute `program` on `FixtureProvider` with per-component instrumentation slots.
+fn execute_with_kits<D, S, T, K, M, E>(
+    source: &str,
+    program: &DirectProgram,
+    kits: DirectKits<D, S, T, K, M, E>,
+) -> Result<usize, ReplayError>
+where
+    D: Instruments,
+    S: Instruments,
+    T: Instruments,
+    K: Instruments,
+    M: Instruments,
+    E: Instruments,
+{
+    let provider = FixtureProvider::for_source(source.as_bytes());
+    let policy = PublishPolicy;
+    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), kits.eval);
+    let pass = walk_runner::concepts::walk_pass::factory::new(
+        screener::factory::new(sc_eval, kits.screener),
+        token_roots::factory::new(kits.token),
+        Off,
+    );
+    let runner = walk_runner::factory::new(
+        pass,
+        matcher::factory::new(kits.matcher),
+        trie_dispatch::factory::new(kits.trie),
+        eval,
+        Off,
+    );
+    let mut exec = ryo_operators::factory::new(&provider, runner, kits.direct);
+    let hits = DirectMatchServicePort::execute(
+        &mut exec,
+        program,
+        FileContext::from("sample.rs"),
+        ByteSlice::from(source.as_bytes()),
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    Ok(hits.len())
+}
+
+/// Replay for `src/direct_match/service.rs`.
+pub(crate) struct DirectMatchReplay;
+
+impl ReplayCase<RecordingKit> for DirectMatchReplay {
+    const OPERATION: OperationId = OperationId::new("operators.direct_match");
+    type Prepared = CompiledFixture;
+    type Expected = usize;
+    type Output<'a> = Result<usize, ReplayError>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_compiled(capture, kit)
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        execute_with_kits(
+            &state.source,
+            &state.program,
+            DirectKits {
+                direct: state.kit.clone(),
+                screener: Off,
+                trie: Off,
+                token: Off,
+                matcher: Off,
+                eval: Off,
+            },
+        )
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_count(checks, "hit-count", *expected, actual);
+    }
+}
+
+/// Replay for `src/direct_match/concepts/compiler/service.rs`.
+pub(crate) struct CompilerReplay;
+
+impl ReplayCase<RecordingKit> for CompilerReplay {
+    const OPERATION: OperationId = OperationId::new("operators.direct_match.compiler");
+    type Prepared = (String, RecordingKit);
+    type Expected = usize;
+    type Output<'a> = Result<usize, ReplayError>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (source, expected) = load_text_and_count(capture)?;
+        Ok(Preparation {
+            prepared: (source, kit),
+            expected,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let (grammar, plans) = composition::build_sample_pack(&state.0);
+        let comp = compiler::factory::new(state.1.clone());
+        let program = CompilerServicePort::compile(&comp, &grammar, &plans)
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        Ok(program.profile.clauses.0)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_count(checks, "clause-count", *expected, actual);
+    }
+}
+
+/// Replay for `src/direct_match/concepts/screener/service.rs`.
+pub(crate) struct ScreenerReplay;
+
+impl ReplayCase<RecordingKit> for ScreenerReplay {
+    const OPERATION: OperationId = OperationId::new("operators.direct_match.screener");
+    type Prepared = CompiledFixture;
+    type Expected = usize;
+    type Output<'a> = Result<usize, ReplayError>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_compiled(capture, kit)
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        execute_with_kits(
+            &state.source,
+            &state.program,
+            DirectKits {
+                direct: Off,
+                screener: state.kit.clone(),
+                trie: Off,
+                token: Off,
+                matcher: Off,
+                eval: Off,
+            },
+        )
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_count(checks, "hit-count", *expected, actual);
+    }
+}
+
+/// Replay for `src/direct_match/concepts/trie_dispatch/service.rs`.
+pub(crate) struct TrieDispatchReplay;
+
+impl ReplayCase<RecordingKit> for TrieDispatchReplay {
+    const OPERATION: OperationId = OperationId::new("operators.direct_match.trie_dispatch");
+    type Prepared = CompiledFixture;
+    type Expected = usize;
+    type Output<'a> = Result<usize, ReplayError>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_compiled(capture, kit)
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        execute_with_kits(
+            &state.source,
+            &state.program,
+            DirectKits {
+                direct: Off,
+                screener: Off,
+                trie: state.kit.clone(),
+                token: Off,
+                matcher: Off,
+                eval: Off,
+            },
+        )
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_count(checks, "hit-count", *expected, actual);
+    }
+}
+
+/// Replay for `src/direct_match/concepts/token_roots/service.rs`.
+pub(crate) struct TokenRootsReplay;
+
+impl ReplayCase<RecordingKit> for TokenRootsReplay {
+    const OPERATION: OperationId = OperationId::new("operators.direct_match.token_roots");
+    type Prepared = CompiledFixture;
+    type Expected = usize;
+    type Output<'a> = Result<usize, ReplayError>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_compiled(capture, kit)
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        execute_with_kits(
+            &state.source,
+            &state.program,
+            DirectKits {
+                direct: Off,
+                screener: Off,
+                trie: Off,
+                token: state
+                    .kit
+                    .at_batch_point("ryo_operators::direct_match::concepts::token_roots::service"),
+                matcher: Off,
+                eval: Off,
+            },
+        )
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_count(checks, "hit-count", *expected, actual);
+    }
+}
+
+/// Replay for `src/direct_match/concepts/matcher/service.rs`.
+pub(crate) struct MatcherReplay;
+
+impl ReplayCase<RecordingKit> for MatcherReplay {
+    const OPERATION: OperationId = OperationId::new("operators.direct_match.matcher");
+    type Prepared = CompiledFixture;
+    type Expected = usize;
+    type Output<'a> = Result<usize, ReplayError>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_compiled(capture, kit)
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        execute_with_kits(
+            &state.source,
+            &state.program,
+            DirectKits {
+                direct: Off,
+                screener: Off,
+                trie: Off,
+                token: Off,
+                matcher: state
+                    .kit
+                    .at_batch_point("ryo_operators::direct_match::concepts::matcher::service"),
+                eval: Off,
+            },
+        )
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_count(checks, "hit-count", *expected, actual);
+    }
+}
+
+/// Replay for `src/direct_match/concepts/evaluator/service.rs`.
+pub(crate) struct EvaluatorReplay;
+
+impl ReplayCase<RecordingKit> for EvaluatorReplay {
+    const OPERATION: OperationId = OperationId::new("operators.direct_match.evaluator");
+    type Prepared = CompiledFixture;
+    type Expected = usize;
+    type Output<'a> = Result<usize, ReplayError>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_compiled(capture, kit)
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        execute_with_kits(
+            &state.source,
+            &state.program,
+            DirectKits {
+                direct: Off,
+                screener: Off,
+                trie: Off,
+                token: Off,
+                matcher: Off,
+                eval: state.kit.clone(),
+            },
+        )
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_count(checks, "hit-count", *expected, actual);
+    }
+}
+
+/// Replay for `src/direct_match/concepts/flow_reachability/service.rs`.
+pub(crate) struct FlowReachabilityReplay;
+
+impl ReplayCase<RecordingKit> for FlowReachabilityReplay {
+    const OPERATION: OperationId = OperationId::new("operators.direct_match.flow_reachability");
+    type Prepared = RecordingKit;
+    type Expected = usize;
+    type Output<'a> = Result<usize, ReplayError>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (source, expected_total) = load_text_and_count(capture)?;
+        if source.is_empty() || expected_total == 0 {
+            return Err(ReplayError::new("empty fixture input"));
+        }
+        Ok(Preparation {
+            prepared: kit,
+            expected: 1,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let (flow, query, owner) = composition::build_sample_flow();
+        let reach = flow_reachability::factory::new(
+            state
+                .at_point("ryo_operators::direct_match::concepts::flow_reachability::service"),
+        );
+        let spans = FlowReachabilityServicePort::paths(&reach, &flow, Count(0), &query, owner)
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        Ok(spans.len())
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_count(checks, "witness-count", *expected, actual);
+    }
+}

@@ -3,6 +3,7 @@ use crate::MeasurementCount;
 use crate::{ByteSpan, Integer, NameText, SuppressionKind};
 use crate::{Count, Flag};
 use compact_str::CompactString;
+use std::rc::Rc;
 
 /// Byte ranges of a grammar annotation and the production it governs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +221,15 @@ pub struct FileFlow {
     pub blocks: Vec<FlowBlock>,
     /// Members in evaluation traversal order.
     pub sites: Vec<FlowSite>,
+}
+
+/// Control-flow region reachable from a single entry node.
+#[derive(Clone, Debug, Default)]
+pub struct FlowRegion {
+    /// Projected blocks and sites for the reachable region only.
+    pub graph: Rc<FileFlow>,
+    /// Local entry block index inside `graph.blocks`.
+    pub entry: Count,
 }
 
 /// Terminal effect of a block.

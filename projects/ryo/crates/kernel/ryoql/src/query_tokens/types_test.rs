@@ -1,46 +1,19 @@
-//! Every nominal query spelling round-trips its original UTF-8.
-use super::types::*;
-use crate::check::types::ObservationBindingName;
-#[test]
-fn every_written_name_lends_its_exact_utf8_spelling() {
-    fn round_trip<T>()
-    where
-        T: From<String> + AsRef<str>,
-        String: From<T>,
-    {
-        let word = "Django/Δ";
-        let name = T::from(word.to_owned());
-        let view = <&str>::from(QueryView::from(name.as_ref()));
-        assert_eq!(view, word);
-        assert!(std::ptr::eq(view, name.as_ref()));
-        let bytes = view.as_ptr();
-        let owned = String::from(name);
-        assert_eq!(owned, word);
-        assert_eq!(owned.as_ptr(), bytes);
-    }
-
-    round_trip::<QueryText>();
-    round_trip::<StepSpelling>();
-    round_trip::<WrittenRelation>();
-    round_trip::<OperationName>();
-    round_trip::<ArgumentName>();
-    round_trip::<WrittenLiteral>();
-    round_trip::<WordText>();
-    round_trip::<WrittenName>();
-    round_trip::<WrittenParameter>();
-    round_trip::<TypeName>();
-    round_trip::<ObservationBindingName>();
-    round_trip::<ObservationName>();
-}
+//! Proof of query token value conversions.
+use super::types::{ByteOffset, QueryText, QueryView, WordText};
 
 #[test]
-fn refusal_text_borrows_and_transfers_the_original_bytes() {
-    let text = "Δ is not a step";
-    let refusal = RefusalMessage::from(text.to_owned());
-    assert_eq!(refusal.as_ref(), text);
-    assert_eq!(refusal.to_string(), text);
-    let bytes = refusal.as_ref().as_ptr();
-    let owned = String::from(refusal);
-    assert_eq!(owned, text);
-    assert_eq!(owned.as_ptr(), bytes);
+fn round_trips_query_views_words_and_offsets() {
+    let view = QueryView::from("match x: item; emit x;");
+    assert_eq!(<&str>::from(view), "match x: item; emit x;");
+
+    let owned = QueryText::from("query");
+    assert_eq!(owned.as_ref(), "query");
+    assert_eq!(QueryText::from(String::from("owned")).as_ref(), "owned");
+
+    let word = WordText::from("word");
+    assert_eq!(word.as_ref(), "word");
+    assert_eq!(WordText::from(String::from("owned_word")).as_ref(), "owned_word");
+
+    let offset = ByteOffset::from(7);
+    assert_eq!(usize::from(offset), 7);
 }

@@ -8,8 +8,7 @@ use crate::connection::types::{
     Coverage, FileCompleteness, FileRows, FillCompleteness, NamedRequest,
 };
 use instrumentation::Instruments;
-use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::{RenderOutcome, RenderRequest, TextCarriage};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;

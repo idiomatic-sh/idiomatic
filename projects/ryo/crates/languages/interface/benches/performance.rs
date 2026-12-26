@@ -43,6 +43,8 @@ use connection_requests::{
     ColumnReplay, FillReplay, FixedReplay, LinkedVocabularyReplay, RegistrationReplay,
 };
 use ryo_language::author::concepts::builders::interface::BuildersServicePort as _;
+use ryo_language::walk::concepts::lexical_scope;
+use ryo_language::ByteSpan;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as _;
 use ryo_language::author::concepts::decoded::types::{FloatBits, FloatBuffer};
 use ryo_language::author::concepts::element_reads::types::Elements;
@@ -64,6 +66,7 @@ use std::process::{Command, Stdio};
 use std::{hint, io};
 use suites::author::{PrefixReplay, ShapeReplay};
 use suites::connection::ConnectionReplay;
+use suites::lexical_scope::LexicalScopeReplay;
 use suites::project::{
     AppendReplay, CandidateReplay, DeliveryReplay, EntriesReplay, FileRowsReplay, ProjectReplay,
 };
@@ -244,6 +247,14 @@ fn replay() -> Result<(), ReplayError> {
     suite.finish()
 }
 
+/// Exercise the shared arena-indexed lexical scope service replay.
+fn replay_lexical_scope(suite: &mut Suite, linked: &Path) -> Result<(), ReplayError> {
+    let span = ByteSpan { start: Offset::from(0_u32), end: Offset::from(100_u32) };
+    suite.run_with::<LexicalScopeReplay, _>(linked.join("lexical_scope/case.toml"), |kit| {
+        lexical_scope::factory::new(kit.at_point("ryo_language::walk::concepts::lexical_scope::service::LexicalScopeService.query"), span)
+    })
+}
+
 /// Exercise linked workers, demand dispatch and single-file visits with their own recording kits.
 fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError> {
     let linked = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked");
@@ -252,6 +263,7 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
             kit.at_point("ryo_language::connection::concepts::fixed::service::FixedService.fixed"),
         )
     })?;
+    replay_lexical_scope(suite, &linked)?;
     let registration = |kit: ComponentKit| {
         let (kit, dictionaries, trees) = bindings(kit);
         let project_kit = kit.clone();
@@ -778,20 +790,8 @@ impl ScratchReplay {
 }
 
 /// Compose a measured registration for each heap trace.
-fn memory_language(
-    kit: ComponentKit,
-    walk: BatchWalkFactory<ComponentKit>,
-) -> Result<LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>, FixedNamesError>
-{
-    let recorder = kit.clone();
-    let description = numbering::description(kit);
+fn memory_language(kit: ComponentKit, walk: BatchWalkFactory<ComponentKit>) -> Result<LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>, FixedNamesError> {
+    let (recorder, description) = (kit.clone(), numbering::description(kit));
     let cells = ryo_relations::cells::factory::new(recorder.clone());
-    ryo_language::link!(
-        "bench-lang",
-        walk: walk.with_cells(cells.clone()),
-        project: connection_fake::ConnProject,
-        dictionaries: fixture_symbols::new(recorder.clone()),
-        cells:cells.clone(),catalog:fixture_terms::catalog(recorder.clone()),description:description,instruments: recorder.clone(),
-        register: &mut ryo_language::walk::concepts::registrar::factory::new(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),recorder.clone()),fixture_trees::new(recorder.clone()),recorder.clone()),
-    )
+    ryo_language::link!("bench-lang", walk: walk.with_cells(cells.clone()), project: connection_fake::ConnProject, dictionaries: fixture_symbols::new(recorder.clone()), cells: cells.clone(), catalog: fixture_terms::catalog(recorder.clone()), description: description, instruments: recorder.clone(), register: &mut ryo_language::walk::concepts::registrar::factory::new(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), recorder.clone()), fixture_trees::new(recorder.clone()), recorder.clone()),)
 }

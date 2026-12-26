@@ -5,6 +5,8 @@ templates = [
   { alias = "adapter-data", template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "adapter" }, description = "Only adapters needing internal records define them." },
   { alias = "adapter-schemas", template = "idiomatic.arch/schemas@0.1.0", file = "schemas.rs", count = { min = 0 }, params = { kind = "adapter" }, description = "Adapters that convert wire data own the schema. Scheduling has none." },
   { alias = "adapter-schema-tests", template = "idiomatic.arch/schemas-test@0.1.0", file = "schemas_test.rs", count = { min = 0 }, params = { kind = "adapter" }, description = "Every schema needs a proof beside it. Scheduling has no schema." },
+  { template = "passes-module", file = "passes.rs", count = { min = 0, max = 1 }, description = "Optional module declaring private multi-pass helpers for a native parser adapter." },
+  { template = "pass", file = "passes/{pass}.rs", count = { min = 0 }, description = "Optional private traversal or lowering pass of a multi-pass adapter." },
   { alias = "component-construction", template = "idiomatic.arch/component-constructor@0.1.3", file = "factory.rs", description = "Bind the adapter once at construction." },
   { template = "implementation", file = "adapter.rs", description = "Implement the owning port with collaborators supplied by its adapter factory." },
   { template = "proof", file = "adapter_test.rs", description = "Pass the constructed adapter to its own port's shared checker." },

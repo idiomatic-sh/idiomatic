@@ -1,13 +1,9 @@
-//! Bind the supplied query workflow for SDK tabular rows dispatch.
+//! Edge composition for `query run`.
 
 use super::interface::RunEntryServicePort;
-use instrumentation::Instruments;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 
-/// Bind a reusable rows entry.
-pub(crate) fn build(
-    workflow: impl QueryUseCase,
-    instruments: impl Instruments,
-) -> impl RunEntryServicePort {
-    super::factory::new(workflow, instruments)
+/// Wire a caller-selected query workflow into the `query run` SDK entry.
+pub(crate) const fn build(operation: impl QueryUseCase) -> impl RunEntryServicePort {
+    super::factory::new(operation)
 }

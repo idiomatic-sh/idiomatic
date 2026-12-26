@@ -30,7 +30,7 @@ pub const STAGES: [&str; 11] = [
 /// Assign each point to one stage, including direct-walk and direct-match stages.
 #[must_use]
 pub fn classify_stage(point: &str) -> &'static str {
-    if point.contains("::direct_walk::") {
+    if point.contains("::direct_walk::") || point.contains("::walk_runner::") {
         "walk_ms"
     } else if point.contains("::direct_match::concepts::compiler::") {
         "compile_ms"
@@ -252,6 +252,8 @@ impl Snapshot {
 struct Frame {
     child_wall_ns: u128,
     child_cpu_ns: u128,
+    child_overhead_wall_ns: u128,
+    child_overhead_cpu_ns: u128,
     // Only the binding and its rule-owned spans contribute to the rule view.
     rule: Totals,
 }
@@ -268,16 +270,57 @@ struct Local {
     stack: Vec<Frame>,
     pending: ThreadStats,
     published: Arc<Mutex<ThreadStats>>,
+    leaf_depth: usize,
+    leaf_counter: u64,
+    leaf_sampling: bool,
+    leaf_scale: u128,
+}
+
+struct LeafScale {
+    self_scale: u128,
+    parent_scale: u128,
+    own_overhead_wall: u128,
+    own_overhead_cpu: u128,
+    is_outer_sampled: bool,
 }
 
 impl Local {
     fn finish(&mut self, point: &'static str, wall: u128, cpu: u128, counts: &[MeasurementCount]) {
+        self.finish_scaled(
+            point,
+            wall,
+            cpu,
+            counts,
+            LeafScale {
+                self_scale: 1,
+                parent_scale: 1,
+                own_overhead_wall: 0,
+                own_overhead_cpu: 0,
+                is_outer_sampled: false,
+            },
+        );
+    }
+
+    fn finish_scaled(
+        &mut self,
+        point: &'static str,
+        wall: u128,
+        cpu: u128,
+        counts: &[MeasurementCount],
+        scale: LeafScale,
+    ) {
         let Some(mut frame) = self.stack.pop() else {
             return;
         };
+        let self_wall_net = wall
+            .saturating_sub(frame.child_wall_ns)
+            .saturating_sub(scale.own_overhead_wall);
+        let self_cpu_net = cpu
+            .saturating_sub(frame.child_cpu_ns)
+            .saturating_sub(scale.own_overhead_cpu);
         let mut span = Totals {
-            self_wall_ns: wall.saturating_sub(frame.child_wall_ns),
-            self_cpu_ns: cpu.saturating_sub(frame.child_cpu_ns),
+            self_wall_ns: self_wall_net.saturating_mul(scale.self_scale),
+            self_cpu_ns: self_cpu_net.saturating_mul(scale.self_scale),
             calls: 1,
             rows_out: 0,
         };
@@ -312,9 +355,28 @@ impl Local {
             parent.rule.add(span);
             parent.rule.add(frame.rule);
         }
+        let total_overhead_wall = frame
+            .child_overhead_wall_ns
+            .saturating_add(scale.own_overhead_wall);
+        let total_overhead_cpu = frame
+            .child_overhead_cpu_ns
+            .saturating_add(scale.own_overhead_cpu);
         if let Some(parent) = self.stack.last_mut() {
-            parent.child_wall_ns += wall;
-            parent.child_cpu_ns += cpu;
+            if scale.is_outer_sampled {
+                let net_wall = wall.saturating_sub(total_overhead_wall);
+                let net_cpu = cpu.saturating_sub(total_overhead_cpu);
+                parent.child_wall_ns += net_wall
+                    .saturating_mul(scale.parent_scale)
+                    .saturating_add(total_overhead_wall);
+                parent.child_cpu_ns += net_cpu
+                    .saturating_mul(scale.parent_scale)
+                    .saturating_add(total_overhead_cpu);
+            } else if scale.parent_scale > 0 {
+                parent.child_wall_ns += wall.saturating_mul(scale.parent_scale);
+                parent.child_cpu_ns += cpu.saturating_mul(scale.parent_scale);
+                parent.child_overhead_wall_ns += total_overhead_wall;
+                parent.child_overhead_cpu_ns += total_overhead_cpu;
+            }
         } else {
             let mut shared = self
                 .published
@@ -328,6 +390,31 @@ impl Local {
             }
             for (ordinal, total) in self.pending.rules.drain() {
                 shared.rules.entry(ordinal).or_default().add(total);
+            }
+        }
+    }
+
+    fn record_unsampled_leaf(&mut self, point: &'static str, counts: &[MeasurementCount]) {
+        let entry = self.pending.points.entry(point).or_default();
+        entry.calls += 1;
+        for count in counts {
+            let name = <&str>::from(count.name);
+            *self.pending.counts.entry((point, name)).or_default() +=
+                u128::from(u64::from(count.value));
+            if name == "rows_out" {
+                entry.rows_out += u128::from(u64::from(count.value));
+            }
+        }
+        if self.stack.is_empty() {
+            let mut shared = self
+                .published
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (key, total) in self.pending.counts.drain() {
+                *shared.counts.entry(key).or_default() += total;
+            }
+            for (name, total) in self.pending.points.drain() {
+                shared.points.entry(name).or_default().add(total);
             }
         }
     }
@@ -357,18 +444,52 @@ impl std::error::Error for ExclusiveError {}
 struct Registry {
     owner_id: u64,
     epoch: Instant,
+    leaf_stride: u64,
+    leaf_overhead_wall_ns: u128,
+    leaf_overhead_cpu_ns: u128,
     open_roots: AtomicUsize,
     abandoned_roots: AtomicUsize,
     locals: ThreadLocal<RefCell<Local>>,
     threads: Mutex<Vec<Arc<Mutex<ThreadStats>>>>,
 }
 
-impl Default for Registry {
-    fn default() -> Self {
+fn calibrate_clock_overhead() -> (u128, u128) {
+    let mut walls = [0_u128; 16];
+    let mut cpus = [0_u128; 16];
+    for i in 0..16 {
+        let mut w_acc = 0_u128;
+        let mut c_acc = 0_u128;
+        for _ in 0..64 {
+            let w0 = Instant::now();
+            let c0 = ThreadTime::now();
+            let c1 = c0.try_elapsed().map_or(0, |d| d.as_nanos());
+            let w1 = w0.elapsed().as_nanos();
+            w_acc += w1;
+            c_acc += c1;
+        }
+        walls[i] = w_acc / 64;
+        cpus[i] = c_acc / 64;
+    }
+    walls.sort_unstable();
+    cpus.sort_unstable();
+    (walls[4], cpus[4])
+}
+
+impl Registry {
+    fn with_leaf_stride(leaf_stride: u64) -> Self {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        let stride = leaf_stride.max(1);
+        let (leaf_overhead_wall_ns, leaf_overhead_cpu_ns) = if stride > 1 {
+            calibrate_clock_overhead()
+        } else {
+            (0, 0)
+        };
         Self {
             owner_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             epoch: Instant::now(),
+            leaf_stride: stride,
+            leaf_overhead_wall_ns,
+            leaf_overhead_cpu_ns,
             open_roots: AtomicUsize::new(0),
             abandoned_roots: AtomicUsize::new(0),
             locals: ThreadLocal::new(),
@@ -377,11 +498,23 @@ impl Default for Registry {
     }
 }
 
+impl Default for Registry {
+    fn default() -> Self {
+        Self::with_leaf_stride(1)
+    }
+}
+
 /// Clones share an invocation. Each thread owns its open stack and pending totals.
 #[derive(Clone, Default)]
 pub struct ExclusiveProfiler(Arc<Registry>);
 
 impl ExclusiveProfiler {
+    /// Construct a profiler that times one out of every `stride` outer `measure_leaf`
+    /// subtrees (scaling its wall/CPU time by `stride`) while counting every call exactly.
+    #[must_use]
+    pub fn with_leaf_stride(stride: u64) -> Self {
+        Self(Arc::new(Registry::with_leaf_stride(stride)))
+    }
     fn local(&self) -> &RefCell<Local> {
         self.0.locals.get_or(|| {
             let local = Local::default();
@@ -503,6 +636,85 @@ impl Drop for Guard<'_> {
     }
 }
 
+struct LeafGuard<'a> {
+    profiler: &'a ExclusiveProfiler,
+    start: Option<Start>,
+    outer_wall: Option<Instant>,
+    outer_cpu: Option<ThreadTime>,
+    counts: &'a [MeasurementCount],
+    self_scale: u128,
+    parent_scale: u128,
+    is_outer_sampled: bool,
+}
+
+impl Drop for LeafGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(start) = self.start.take() {
+            let abandon = || {
+                self.profiler
+                    .0
+                    .abandoned_roots
+                    .fetch_add(1, Ordering::Release);
+            };
+            let cpu = start.cpu.try_elapsed();
+            let wall = start.wall.elapsed().as_nanos();
+            let nested = self.outer_wall.is_some();
+            if let Ok(mut local) = self.profiler.local().try_borrow_mut() {
+                local.leaf_depth = local.leaf_depth.saturating_sub(1);
+                if local.leaf_depth == 0 {
+                    local.leaf_sampling = false;
+                    local.leaf_scale = 0;
+                }
+                if local.stack.len() == start.depth
+                    && let Ok(cpu) = cpu
+                {
+                    local.finish_scaled(
+                        start.point,
+                        wall,
+                        cpu.as_nanos(),
+                        self.counts,
+                        LeafScale {
+                            self_scale: self.self_scale,
+                            parent_scale: if nested { 0 } else { self.parent_scale },
+                            own_overhead_wall: self.profiler.0.leaf_overhead_wall_ns,
+                            own_overhead_cpu: self.profiler.0.leaf_overhead_cpu_ns,
+                            is_outer_sampled: self.is_outer_sampled,
+                        },
+                    );
+                    if nested
+                        && let (Some(ow), Some(oc)) = (self.outer_wall, self.outer_cpu)
+                        && let Some(parent) = local.stack.last_mut()
+                    {
+                        let outer_cpu_ns = oc.try_elapsed().map_or(0, |d| d.as_nanos());
+                        let outer_wall_ns = ow.elapsed().as_nanos();
+                        parent.child_wall_ns += outer_wall_ns;
+                        parent.child_cpu_ns += outer_cpu_ns;
+                    }
+                } else {
+                    abandon();
+                    if local.stack.len() >= start.depth {
+                        local.stack.truncate(start.depth - 1);
+                    }
+                    if local.stack.is_empty() {
+                        local.pending = ThreadStats::default();
+                    }
+                }
+                if local.stack.is_empty() {
+                    self.profiler.0.open_roots.fetch_sub(1, Ordering::Release);
+                }
+            } else {
+                abandon();
+            }
+        } else if let Ok(mut local) = self.profiler.local().try_borrow_mut() {
+            local.leaf_depth = local.leaf_depth.saturating_sub(1);
+            if local.leaf_depth == 0 {
+                local.leaf_sampling = false;
+                local.leaf_scale = 0;
+            }
+        }
+    }
+}
+
 impl Instruments for ExclusiveProfiler {
     type Start = Start;
 
@@ -573,7 +785,7 @@ impl Instruments for ExclusiveProfiler {
     }
 
     fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
-        self.measure(point, operation)
+        self.measure_leaf_with_counts(point, &[], operation)
     }
 
     fn measure_leaf_with_counts<T>(
@@ -582,7 +794,45 @@ impl Instruments for ExclusiveProfiler {
         counts: &[MeasurementCount],
         operation: impl FnOnce() -> T,
     ) -> T {
-        self.measure_with_counts(point, counts, operation)
+        let stride = self.0.leaf_stride;
+        if stride <= 1 {
+            return self.measure_with_counts(point, counts, operation);
+        }
+        let (sample, self_scale, parent_scale, is_outer, outer_wall, outer_cpu) = {
+            let mut local = self.local().borrow_mut();
+            let is_outer = local.leaf_depth == 0;
+            let (ow, oc) = if !is_outer && local.leaf_sampling {
+                (Some(Instant::now()), Some(ThreadTime::now()))
+            } else {
+                (None, None)
+            };
+            if is_outer {
+                let c = local.leaf_counter;
+                local.leaf_counter = c.wrapping_add(1);
+                let hit = (c % stride) == 0;
+                local.leaf_sampling = hit;
+                local.leaf_scale = if hit { u128::from(stride) } else { 0 };
+            }
+            local.leaf_depth += 1;
+            let s = local.leaf_sampling;
+            let scale = local.leaf_scale;
+            if !s {
+                local.record_unsampled_leaf(point.into(), counts);
+            }
+            (s, scale, if is_outer { scale } else { 1 }, is_outer, ow, oc)
+        };
+        let start = sample.then(|| self.enter(point));
+        let _guard = LeafGuard {
+            profiler: self,
+            start,
+            outer_wall,
+            outer_cpu,
+            counts,
+            self_scale,
+            parent_scale,
+            is_outer_sampled: sample && is_outer,
+        };
+        operation()
     }
 
     fn outcome(&self, _: PointName, _: OutcomeName) {}

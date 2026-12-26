@@ -1,58 +1,41 @@
 [package]
 name = "idiomatic-sh-ryo-engine"
-description = "Pure in-memory query execution VM combining file screening, per-file scanning, and cross-file evaluation for Ryo."
+description = "Stateless zero-copy file-walk execution engine composing ryo_operators over native syntax trees."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+autotests = false
 autobenches = false
-keywords = ["ryo", "engine", "query", "static-analysis", "vm"]
+keywords = ["ryo", "engine", "query", "static-analysis"]
 categories = ["development-tools"]
 
 [lib]
 name = "ryo_engine"
 
 [dependencies]
-aho-corasick.workspace = true
-compact_str.workspace = true
-hashbrown.workspace = true
-memchr.workspace = true
-idiomatic-instrumentation = { path = "../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
-idiomatic-sh-ryo-language = { path = "../languages/interface", version = "0.4.0" }
-idiomatic-sh-ryo-operators = { path = "../kernel/operators", version = "0.4.0" }
-idiomatic-sh-ryo-plan = { path = "../kernel/plan", version = "0.4.0" }
-idiomatic-sh-ryo-programs = { path = "../kernel/programs", version = "0.4.0" }
-idiomatic-sh-ryo-relations = { path = "../kernel/relations", version = "0.4.0" }
-idiomatic-sh-ryo-symbols = { path = "../kernel/symbols", version = "0.4.0" }
-idiomatic-sh-ryo-table = { path = "../kernel/table/interface", version = "0.4.0" }
-idiomatic-sh-ryo-tree = { path = "../kernel/tree", version = "0.4.0" }
-regex.workspace = true
-regex-syntax.workspace = true
-rustc-hash.workspace = true
-thiserror.workspace = true
-
-idiomatic-sh-ryo-ryoql = { path = "../kernel/ryoql", version = "0.4.0" }
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../languages/interface", version = "0.4.0" }
+ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../kernel/operators", version = "0.4.0" }
 
 [dev-dependencies]
-bumpalo.workspace = true
 dhat.workspace = true
-divan.workspace = true
-idiomatic-sh-ryo-replay = { path = "../../../../tools/perf/runners/replay" }
-
-[[test]]
-name = "contracts"
-path = "tests/contracts.rs"
-harness = true
-
-[[test]]
-name = "allocations"
-path = "tests/allocations.rs"
-harness = true
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../tools/perf/instrumentation/interface", version = "0.1.0", features = ["recording"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../tools/perf/runners/replay" }
 
 [[bench]]
 name = "performance"
 path = "benches/performance.rs"
+harness = false
+
+[[test]]
+name = "contracts"
+path = "tests/contracts.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
 harness = false
 
 [lints]

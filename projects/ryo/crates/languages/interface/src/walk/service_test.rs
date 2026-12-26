@@ -58,8 +58,7 @@ use crate::walk::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
 
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_operators::prepare::types::Demand;
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::{Demand, TextCarriage};
 
 use ryo_relations::catalog::schema::SyntaxErrorRow;
 use ryo_relations::catalog::schema::TokenLinkColumn;

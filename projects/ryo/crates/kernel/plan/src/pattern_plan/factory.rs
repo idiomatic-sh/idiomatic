@@ -5,7 +5,7 @@ use instrumentation::Instruments;
 use ryo_ryoql::pattern::interface::PatternServicePort;
 
 /// Construct the structural planner.
-pub fn new(
+pub(crate) fn new(
     parser: impl PatternServicePort,
     instruments: impl Instruments,
 ) -> impl PatternPlanServicePort {

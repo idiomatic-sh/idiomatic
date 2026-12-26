@@ -5,42 +5,43 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Typed relational operators and worker-local query evaluation for Ryo"
-keywords = ["static-analysis", "query", "ryo"]
+description = "Zero-copy file-walk operators, fused DispatchTrie, and flat register VM for Ryo"
+keywords = ["static-analysis", "query", "ryo", "operators"]
 categories = ["development-tools"]
+autotests = false
 autobenches = false
 
 [lib]
 name = "ryo_operators"
 
 [dependencies]
-thiserror.workspace = true
-hashbrown.workspace = true
-rustc-hash.workspace = true
-ryo_tree = { package = "idiomatic-sh-ryo-tree", version = "0.4.0", path = "../tree" }
-ryo_relations = { package = "idiomatic-sh-ryo-relations", version = "0.4.0", path = "../relations" }
-ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../symbols", version = "0.4.0" }
-regex.workspace = true
-heck.workspace = true
-unicode-width.workspace = true
+aho-corasick.workspace = true
+compact_str.workspace = true
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
-ryo_table = { package = "idiomatic-sh-ryo-table", version = "0.4.0", path = "../table/interface" }
+memchr.workspace = true
+regex.workspace = true
+regex-syntax.workspace = true
+rustc-hash.workspace = true
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/interface", version = "0.4.0" }
+ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../plan", version = "0.4.0" }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../relations", version = "0.4.0" }
+ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../ryoql", version = "0.4.0" }
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../table/interface", version = "0.4.0" }
+thiserror.workspace = true
 
 [dev-dependencies]
 dhat.workspace = true
-serde.workspace = true
 divan.workspace = true
-ryo_replay = { package="idiomatic-sh-ryo-replay", path="../../../../../tools/perf/runners/replay", features=["paired-inputs"] }
-cucumber.workspace = true
-tokio.workspace = true
-num-bigint.workspace = true
-serde_json.workspace = true
-
-[lints]
-workspace = true
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0", features = ["recording"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }
 
 [[test]]
-name = "bdd"
+name = "contracts"
+path = "tests/contracts.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
 harness = false
 
 [[bench]]
@@ -48,10 +49,5 @@ name = "performance"
 path = "benches/performance.rs"
 harness = false
 
-[[test]]
-name = "allocations"
-path = "tests/allocations.rs"
-
-[[test]]
-name = "contracts"
-path = "tests/contracts.rs"
+[lints]
+workspace = true

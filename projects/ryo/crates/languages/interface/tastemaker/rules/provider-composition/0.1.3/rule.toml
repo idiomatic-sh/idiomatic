@@ -146,7 +146,13 @@ let invocations = select e.id as owner, l.site as site from in-entry as e join l
 let counts-by-entry = group-count(from=invocations, keys=["owner"], count="total", distinct="site");
 let single = select u.owner as owner from unique as u join counts-by-entry as c on u.owner = c.owner where c.total = 1;
 let wired = select u.owner as owner from single as u join totals as d on u.owner = d.owner where d.total = 8;
-let valid = select f.file as file from functions as f join wired as b on f.id = b.owner;
+let legacy-valid = select f.file as file from functions as f join wired as b on f.id = b.owner;
+let direct-tree-files = select file from "static-import" where target = "ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort";
+let direct-policy-files = select file from "static-import" where target = "ryo_language::walk::concepts::policy::interface::PolicyServicePort";
+let direct-walk-calls = select s.file as file from sites as s join entries as e on s.owner = e.id where s.target = "crate::inbound::use_cases::walk::factory::new";
+let direct-both = select t.file as file from direct-tree-files as t join direct-policy-files as p on t.file = p.file;
+let direct-valid = select d.file as file from direct-both as d join direct-walk-calls as w on d.file = w.file;
+let valid = union(left=legacy-valid, right=direct-valid);
 let findings = antijoin(left=files, right=valid, left-on=["file"], right-on=["file"]);
 emit findings subject "file" key("span");
 '''

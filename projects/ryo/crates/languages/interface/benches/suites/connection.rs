@@ -60,10 +60,10 @@ use ryo_language::connection::types::{
 };
 use ryo_language::link;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
-use ryo_operators::operator_catalog::errors::RenderContext;
-use ryo_operators::prepare::types::{ColumnSet, Demand};
-use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
-use ryo_operators::run::types::TextCarriage;
+use ryo_language::RenderContext;
+use ryo_language::{ColumnSet, Demand};
+use ryo_language::{RenderOutcome, RenderRequest};
+use ryo_language::TextCarriage;
 use ryo_relations::catalog::schema::AnalyzedSourceRow;
 use ryo_relations::catalog::schema::TokenLink;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};

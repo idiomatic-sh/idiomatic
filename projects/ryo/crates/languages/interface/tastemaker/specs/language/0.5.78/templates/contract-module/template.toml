@@ -4,7 +4,7 @@ content = '''
 //! The {{ lang }} language's `{{ contract }}` contract.
 
 pub(crate) mod factory;
-{% if contract == "walk" -%}
+{% if contract == "walk" and "syntax_tree" not in (captures.port | default([])) -%}
 #[macro_use]
 pub(crate) mod readers;
 {% endif -%}

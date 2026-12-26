@@ -33,10 +33,9 @@ use crate::connection::types_test::test_tables;
 use core::marker::PhantomData;
 use instrumentation::CountAmount;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName, point_literal};
-use ryo_operators::operator_catalog::errors::{RenderContext, RenderReason};
-use ryo_operators::prepare::types::{ColumnSet, Demand};
-use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::{
+    ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
+};
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::schema::{SyntaxErrorRow, TokenLink, TokenLinkColumn, TokenLinkRow};
 use ryo_relations::catalog::types::CatalogMembership;

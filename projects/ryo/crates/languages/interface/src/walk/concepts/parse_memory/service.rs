@@ -32,8 +32,7 @@ use crate::connection::types::{
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use core::hint;
 use instrumentation::{Instruments, PointName};
-use ryo_operators::operator_catalog::errors::RenderContext;
-use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
+use ryo_relations::rows::types::{RenderContext, RenderOutcome, RenderRequest};
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::{Missing, ReportText};

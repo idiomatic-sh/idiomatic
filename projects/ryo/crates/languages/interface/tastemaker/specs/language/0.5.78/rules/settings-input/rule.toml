@@ -61,8 +61,16 @@ let registrations = select f.directory as directory,f.file as file,f.span as spa
 let walks = select f.directory as directory from builders as f join bound as b on f.id=b.owner;
 let supplied = select r.directory as directory,r.file as file,r.span as span from registrations as r join walks as w on r.directory=w.directory;
 let extras = select c.directory as directory,c.file as file,c.span as span from constructors as c join "parameter" as p on c.id=p.owner where p.ordinal=6;
+let direct-factory-files = select file from "static-import" where target = "ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort";
+let direct-constructors = select c.directory as directory, c.file as file, c.span as span, c.id as id from constructors as c join direct-factory-files as d on c.file = d.file;
+let direct-params = select c.directory as directory, c.file as file, c.span as span, p.id as param_id from direct-constructors as c join "parameter" as p on c.id = p.owner;
+let direct-settings-ann = select p.directory as directory, p.file as file, p.span as span from direct-params as p join "annotates" as a on p.param_id = a.owner where a.annotation = "Settings" or a.annotation = "crate::settings::Settings";
+let direct-supplied = select d.directory as directory, d.file as file, d.span as span from direct-settings-ann as d join settings-files as sf on d.file = sf.file;
+let direct-full-supplied = select p.directory as directory, p.file as file, p.span as span from direct-params as p join "annotates" as a on p.param_id = a.owner where a.annotation = "crate::settings::Settings";
+let direct-ok = union(left=direct-supplied, right=direct-full-supplied);
+let all-supplied = union(left=supplied, right=direct-ok);
 let unpublished = antijoin(left=records, right=modules, left-on=["directory"], right-on=["directory"]);
-let unbound = antijoin(left=records, right=supplied, left-on=["directory"], right-on=["directory"]);
+let unbound = antijoin(left=records, right=all-supplied, left-on=["directory"], right-on=["directory"]);
 let dangling = antijoin(left=modules, right=records, left-on=["directory"], right-on=["directory"]);
 let uses = select f.directory as directory,f.file as file,f.span as span from functions as f join bound as b on f.id=b.owner;
 let unresolved = antijoin(left=uses, right=records, left-on=["directory"], right-on=["directory"]);

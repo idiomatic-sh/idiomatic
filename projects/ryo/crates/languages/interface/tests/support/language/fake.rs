@@ -24,8 +24,8 @@ use ryo_language::{
     SyntaxAcceptance, TreeImpact,
 };
 use ryo_language::{FieldCode, FileColumns, FileSummary};
-use ryo_operators::prepare::types::Demand;
-use ryo_operators::run::types::TextCarriage;
+use ryo_language::Demand;
+use ryo_language::TextCarriage;
 use ryo_relations::catalog::schema::{Function, FunctionRow};
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::interface::CellsServicePort as _;

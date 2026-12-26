@@ -25,7 +25,7 @@ use ryo_language::connection::concepts::facts::interface::CatalogFillServicePort
 use ryo_language::connection::concepts::facts::interface::NamedFillServicePort as _;
 use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
 use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
-use ryo_operators::prepare::types::Demand;
+use ryo_language::Demand;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::{FileId, Value};

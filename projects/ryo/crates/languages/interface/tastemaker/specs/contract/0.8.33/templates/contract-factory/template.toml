@@ -1,7 +1,9 @@
 description = "Bind the selected worker parts to the private use case."
 why = "The walk binds the selected parser, path recognizer and typed relation readers to one worker. The project constructor binds the caller's classifier and observation context."
 content = '''
-{% if trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" -%}
+{% if trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" and not (present["fills-module"] | default(true)) -%}
+pub(crate) fn new() -> impl SyntaxTreeProviderServicePort + PolicyServicePort {}
+{% elif trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" -%}
 pub(crate) fn new<I, S, L, V>(
     instruments: I,
     parts: (S, L, V),

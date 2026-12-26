@@ -1,4 +1,0 @@
-let roots = select x.id as root_id, x.file from "syntax-tree" as x where x.kind = "bin-expr";
-let spans = select y.id, y.file, y.span from "syntax-tree" as y where y.kind = "bin-expr";
-let joined = select r.file, r.span from roots as l join spans as r on l.root_id = r.id;
-emit joined subject file key(span);

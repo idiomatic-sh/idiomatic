@@ -1,5 +1,0 @@
-input nodes: relation<id: node, kind: symbol, file: file, span: span>;
-param wanted: string;
-output relation<id: node, file: file, span: span>;
-let hits = select d.id, d.file, d.span from nodes as d where d.kind = $wanted;
-return hits;

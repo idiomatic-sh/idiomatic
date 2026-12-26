@@ -39,8 +39,8 @@ use ryo_language::{
     DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FieldCode, KindBits, TreeImpact,
 };
 use ryo_language::{TextBytes, TextId, TextLookup};
-use ryo_operators::prepare::types::Demand;
-use ryo_operators::run::types::TextCarriage;
+use ryo_language::Demand;
+use ryo_language::TextCarriage;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::schema::{TokenLink, TokenLinkRow};
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};

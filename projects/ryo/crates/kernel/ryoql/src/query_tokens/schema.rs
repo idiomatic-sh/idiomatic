@@ -1,5 +1,5 @@
 //! Checked movement through a source document.
-use super::types::{ByteOffset, GrammarFault, QueryView};
+use super::types::{ByteOffset, GrammarFault, QueryText, QueryView, WordText};
 /// A position within the original source. The suffix always ends at the end of the source.
 #[derive(Clone, Copy, Debug)]
 pub struct QueryCursor<'i> {
@@ -23,5 +23,29 @@ impl<'i> TryFrom<(QueryCursor<'i>, ByteOffset)> for QueryCursor<'i> {
             position: position.into(),
             ..cursor
         })
+    }
+}
+
+impl From<String> for QueryText {
+    fn from(value: String) -> Self {
+        Self(value.into_boxed_str())
+    }
+}
+
+impl From<&str> for QueryText {
+    fn from(value: &str) -> Self {
+        Self(Box::from(value))
+    }
+}
+
+impl From<String> for WordText {
+    fn from(value: String) -> Self {
+        Self(value.into_boxed_str())
+    }
+}
+
+impl From<&str> for WordText {
+    fn from(value: &str) -> Self {
+        Self(Box::from(value))
     }
 }

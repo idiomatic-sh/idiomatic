@@ -1,0 +1,60 @@
+description = "Forbid mode-switching flags (`Flag` parameters on trait `ServicePort` methods and `const ...: bool` mode generics) across production Rust."
+why = "Mode flags split behavior with runtime or const-generic branches instead of composing static trait adapters. Configuration belongs in distinct static adapters, never flags."
+
+query = '''
+let traits = select id, file from "syntax-tree" where kind = "trait";
+let fns = select id, file from "syntax-tree" where kind = "fn";
+let trait_fns = axis(from=traits, relation="syntax-child", direction=descendant, domain=fns);
+let fn_nodes = select related as id, file from trait_fns;
+let params = select id, file from "syntax-tree" where kind = "param-list";
+let fn_params = axis(from=fn_nodes, relation="syntax-child", direction=child, domain=params);
+let param_nodes = select related as id, file from fn_params;
+let flag_ids = select id, file, span from "syntax-tree" where kind = "ident" and text = "Flag";
+let flag_in_params = axis(from=param_nodes, relation="syntax-child", direction=descendant, domain=flag_ids);
+let bad_flags = select r.file as file, r.span as span from flag_in_params as l join flag_ids as r on l.related = r.id;
+let const_params = select id, file, span from "syntax-tree" where kind = "const-param";
+let bool_ids = select id, file, span from "syntax-tree" where kind = "ident" and text = "bool";
+let bool_const_params = axis(from=const_params, relation="syntax-child", direction=descendant, domain=bool_ids);
+let bad_consts = select r.file as file, r.span as span from bool_const_params as l join bool_ids as r on l.related = r.id;
+let all_bad = union(left=bad_flags, right=bad_consts);
+emit all_bad subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Mode flags (`Flag` trait parameters or `const ...: bool` mode generics) are forbidden; use static trait adapters instead"
+help = "Replace boolean or `Flag` mode parameters with zero-cost static trait adapters (for example `QuietObserver` vs `ProfiledObserver`)."
+
+[given]
+include = ["src/**"]
+
+[[scenarios]]
+id = "static-adapters-pass"
+scenario = "Distinct static trait adapters with zero mode flags pass."
+given.files."src/interface.rs" = '''
+pub trait WalkObserver {
+    fn on_node(&mut self);
+}
+pub trait ExecutorServicePort {
+    fn execute(&mut self);
+    fn execute_profiled(&mut self);
+}
+'''
+
+[[scenarios]]
+id = "trait-flag-param-rejected"
+scenario = "Passing a `Flag` mode switch into a trait method fails."
+given.files."src/interface.rs" = '''
+pub trait ExecutorServicePort {
+    fn execute(&mut self, diagnose: Flag);
+}
+'''
+then.findings = [{ path = "src/interface.rs", line = 2 }]
+
+[[scenarios]]
+id = "const-bool-generic-rejected"
+scenario = "Using a `const PROFILED: bool` mode generic fails."
+given.files."src/service.rs" = '''
+pub struct Runner<const PROFILED: bool>;
+'''
+then.findings = [{ path = "src/service.rs", line = 1 }]

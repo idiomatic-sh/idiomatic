@@ -1,18 +1,18 @@
 //! Pure read-only language facts for one parsed file.
 
 use super::schema::{
-    AnnotationKind, FieldChild, NodeFacts, NodeInterest, NodeOperator, SiblingEdges, SyntaxToken,
-    TokenSelection, WalkDecision,
+    AnnotationKind, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge,
+    SiblingEdges, SyntaxToken, TokenSelection, WalkDecision,
 };
 use crate::connection::errors::WalkError;
-use crate::walk::concepts::syntax_stream::schema::{FileFlow, RawComment, SyntaxValue};
-use crate::{FieldCode, Flag, KindBits, SyntaxProperty};
+use crate::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
+use crate::{ByteSpan, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
 
-/// Engine-supplied zero-copy preorder callback honored by `SyntaxTreeServicePort::walk_preorder`.
+/// Engine-supplied zero-copy preorder callback honored by `SyntaxTreeServicePort::Preorder`.
 ///
 /// The engine owns all demand, reachability, and pruning decisions; adapters only iterate their
 /// native syntax tree in preorder and obey `NodeInterest` and `WalkDecision`.
-pub trait PreorderVisitor<Node: Copy + Eq> {
+pub trait PreorderVisitorServicePort<Node: Copy + Eq> {
     /// Classify engine interest for `kind` before materializing `NodeFacts` or invoking `enter`.
     fn interest(&self, kind: KindBits) -> NodeInterest;
 
@@ -23,7 +23,7 @@ pub trait PreorderVisitor<Node: Copy + Eq> {
     fn enter(&mut self, node: Node, facts: NodeFacts) -> Result<WalkDecision, WalkError>;
 
     /// Notify the visitor after finishing all descendants of a visited node where `enter` returned `Descend`.
-    fn leave(&mut self, _node: Node) {}
+    fn leave(&mut self, node: Node);
 
     /// Fast-path callback for leaf productions guaranteed to have zero child productions.
     ///
@@ -31,13 +31,16 @@ pub trait PreorderVisitor<Node: Copy + Eq> {
     ///
     /// # Errors
     /// Propagates engine or tree failure to abort traversal immediately.
-    #[inline]
-    fn visit_leaf(&mut self, node: Node, facts: NodeFacts) -> Result<(), WalkError> {
-        if self.enter(node, facts)? == WalkDecision::Descend {
-            self.leave(node);
-        }
-        Ok(())
-    }
+    fn visit_leaf(&mut self, node: Node, facts: NodeFacts) -> Result<(), WalkError>;
+}
+
+/// Bound single-file preorder traversal over an already-bound native syntax tree and visitor.
+pub trait PreorderWalkServicePort {
+    /// Walk all grammar productions in preorder, honoring engine-owned `NodeInterest` and `WalkDecision`.
+    ///
+    /// # Errors
+    /// Propagates visitor or tree traversal errors.
+    fn run(self) -> Result<(), WalkError>;
 }
 
 /// Read-only view of a native syntax tree.
@@ -47,6 +50,12 @@ pub trait PreorderVisitor<Node: Copy + Eq> {
 pub trait SyntaxTreeServicePort {
     /// Opaque zero-copy handle into the live native syntax tree.
     type Node: Copy + Eq;
+
+    /// Bound preorder traversal session pairing this tree with one engine-owned visitor.
+    type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>: PreorderWalkServicePort
+        + From<(&'a Self, &'a mut V)>
+    where
+        Self: 'a;
 
     /// Outermost grammar production of this file.
     fn root(&self) -> Self::Node;
@@ -58,18 +67,10 @@ pub trait SyntaxTreeServicePort {
     ///
     /// Returning `Flag::Lowered` is always sound; returning `Flag::Raised` lets
     /// walkers skip child enumeration completely on terminal productions.
-    #[inline]
-    fn is_leaf(&self, _node: Self::Node) -> Flag {
-        Flag::Lowered
-    }
+    fn is_leaf(&self, node: Self::Node) -> Flag;
 
     /// Sibling boundary edges of `node` within its parent's direct child list when known in O(1).
-    ///
-    /// Defaults to `SiblingEdges::Both` (conservative: neither boundary is ruled out).
-    #[inline]
-    fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
-        SiblingEdges::Both
-    }
+    fn sibling_edges(&self, node: Self::Node) -> SiblingEdges;
 
     /// Direct operator token of `node` resolved lazily in O(1) without scanning child tokens.
     fn operator(&self, node: Self::Node) -> NodeOperator;
@@ -84,61 +85,7 @@ pub trait SyntaxTreeServicePort {
     ///
     /// Returns `FieldChild::Multiple` when `field` may yield multiple children and the caller
     /// should read via `field_children`.
-    #[inline]
-    fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
-        FieldChild::Multiple
-    }
-
-    /// Walk all grammar productions in preorder, honoring engine-owned `NodeInterest` and `WalkDecision`.
-    ///
-    /// Adapters override this to walk their native AST directly in registers without copying
-    /// children into intermediate vectors.
-    ///
-    /// # Errors
-    /// Propagates visitor or tree traversal errors.
-    fn walk_preorder<V: PreorderVisitor<Self::Node>>(
-        &self,
-        visitor: &mut V,
-    ) -> Result<(), WalkError> {
-        enum Frame<N> {
-            Enter(N),
-            Leave(N),
-        }
-        let mut stack = Vec::with_capacity(64);
-        let mut kids = Vec::with_capacity(16);
-        stack.push(Frame::Enter(self.root()));
-        while let Some(frame) = stack.pop() {
-            match frame {
-                Frame::Leave(node) => visitor.leave(node),
-                Frame::Enter(node) => {
-                    let facts = self.node(node);
-                    let descend = match visitor.interest(facts.kind) {
-                        NodeInterest::SkipSubtree => false,
-                        NodeInterest::DescendOnly => true,
-                        NodeInterest::Visit => {
-                            let ok = visitor.enter(node, facts)? == WalkDecision::Descend;
-                            if ok {
-                                if self.is_leaf(node) == Flag::Lowered {
-                                    stack.push(Frame::Leave(node));
-                                } else {
-                                    visitor.leave(node);
-                                }
-                            }
-                            ok
-                        }
-                    };
-                    if descend && self.is_leaf(node) == Flag::Lowered {
-                        kids.clear();
-                        self.children(node, &mut kids);
-                        for &ch in kids.iter().rev() {
-                            stack.push(Frame::Enter(ch));
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
+    fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node>;
 
     /// Append direct lexical tokens and trivia owned by `node` (excluding tokens inside
     /// direct child productions) matching `selection` in byte order into `out`.
@@ -162,7 +109,7 @@ pub trait SyntaxTreeServicePort {
     ) -> Result<SyntaxValue, WalkError>;
 
     /// Collect semantic syntax-error spans when diagnostic verification is explicitly requested.
-    fn semantic_diagnostics(&self, out: &mut Vec<crate::ByteSpan>);
+    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>);
 
     /// Whether the parsed file may contain at least one lexical token of `kind`.
     ///
@@ -172,12 +119,29 @@ pub trait SyntaxTreeServicePort {
     /// Raw source comments in byte order, materialized lazily.
     fn comments(&self) -> &[RawComment];
 
+    /// Logical-line end offset for a construct starting at `offset` (for example, following
+    /// multiline string tokens or explicit line continuations).
+    fn logical_line_end(&self, offset: Offset) -> Offset;
+
     /// Optional vocabulary kind of scoped suppression annotations in this grammar.
     fn annotation_kind(&self) -> AnnotationKind;
 
-    /// Control-flow graph for this file, materialized lazily.
+    /// Control-flow region reachable from `entry`, materialized lazily per region.
     ///
     /// # Errors
     /// Reports graph construction failure or an unavailable language capability.
-    fn flow_graph(&self) -> Result<&FileFlow, WalkError>;
+    fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError>;
+
+    /// Resolve a pure language-neutral semantic node-to-node link (`Declaration` or `Shadowed`)
+    /// lazily in O(1).
+    ///
+    /// When `track_ancestors == Flag::Raised`, appends the target node's enclosing ancestor
+    /// chain from file root to immediate parent into `ancestors`.
+    fn semantic_edge(
+        &self,
+        node: Self::Node,
+        edge: SemanticEdge,
+        track_ancestors: Flag,
+        ancestors: &mut Vec<Self::Node>,
+    ) -> NodeLookup<Self::Node>;
 }

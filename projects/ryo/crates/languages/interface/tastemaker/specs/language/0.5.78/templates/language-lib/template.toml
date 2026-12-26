@@ -8,7 +8,9 @@ pub(crate) mod inbound;
 pub(crate) mod outbound;
 
 mod domain;
+{% if "syntax_tree" not in (captures.port | default([])) -%}
 mod types;
+{% endif -%}
 
 #[cfg(test)]
 mod lib_test;

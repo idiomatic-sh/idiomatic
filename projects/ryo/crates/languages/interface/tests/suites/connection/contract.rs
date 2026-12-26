@@ -51,7 +51,7 @@ use crate::{store_table, walk_fixture};
 use instrumentation::PointName;
 use instrumentation::{Off, outcome_literal};
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort as _;
-use ryo_operators::prepare::types::Demand;
+use ryo_language::Demand;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;

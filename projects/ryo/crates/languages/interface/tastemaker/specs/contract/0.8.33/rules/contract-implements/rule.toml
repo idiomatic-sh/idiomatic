@@ -10,8 +10,11 @@ let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file",
 let files = project(from=listed-files, columns=["file"]);
 let item-files = capture(from=files, path="file", pattern="{*dir}/use_case.rs", captures=["dir"]);
 let item-paths = project(from=item-files, columns=["file"]);
-let imported = select * from "static-import" where target = $trait;
-let walk-owner = replace(from=imported, text="target", pattern="^ryo_language::walk::concepts::walk_provider::interface::WalkServicePort$", replacement="WalkUseCase", output="walk");
+let exact-imported = select * from "static-import" where target = $trait;
+let direct-imported = select * from "static-import" where $trait = "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" and target = "ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort";
+let imported = union(left=exact-imported, right=direct-imported);
+let walk-owner-v1 = replace(from=imported, text="target", pattern="^ryo_language::walk::concepts::walk_provider::interface::WalkServicePort$", replacement="WalkUseCase", output="walk_v1");
+let walk-owner = replace(from=walk-owner-v1, text="walk_v1", pattern="^ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort$", replacement="WalkUseCase", output="walk");
 let owner-path = replace(from=walk-owner, text="walk", pattern="^ryo_language::project::concepts::provider::interface::ProviderServicePort$", replacement="ProjectUseCase", output="contract-owner");
 let imports = replace(from=owner-path, text="contract-owner", pattern="^.*::", replacement="", output="leaf");
 let token-edges = select l."parent" as "parent", r."id" as "token", r."kind" as "kind", r."text" as "text" from "syntax-child" as l join tree-tokens as r on l."child" = r."id";
@@ -178,3 +181,13 @@ struct GatherUseCaseImpl<P>(P);
 impl<P> GatherUseCase for GatherUseCaseImpl<P> {}
 '''
 then.findings = [{ path = 'src/inbound/use_cases/gather/use_case.rs' }]
+
+[[scenarios]]
+id = 'direct-tree-service-implements-syntax-tree-provider'
+scenario = 'A canonical DirectTree provider imports SyntaxTreeProviderServicePort and implements it on WalkUseCaseImpl.'
+given.params.trait = 'ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort'
+given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
+pub(super) struct WalkUseCaseImpl;
+impl SyntaxTreeProviderServicePort for WalkUseCaseImpl {}
+'''

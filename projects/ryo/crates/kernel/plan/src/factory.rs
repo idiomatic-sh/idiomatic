@@ -1,19 +1,13 @@
-//! Bind the selected catalog, vocabularies and statement sessions.
-use crate::typing::interface::TypingServicePort;
-
-use crate::typing_sessions::interface::TypingSessionsServicePort;
+//! Bind the selected structural grammar to the planner.
+use crate::pattern_plan::interface::PatternPlanServicePort;
 use instrumentation::Instruments;
-use ryo_relations::catalog::interface::CatalogServicePort;
-use ryo_relations::description::interface::DescriptionServicePort;
-use ryo_relations::terms::interface::TermsServicePort;
+use ryo_ryoql::pattern::interface::PatternServicePort;
 
-/// Build the checker with caller-selected query preparation and session dependencies.
+/// Construct the structural planner.
+#[must_use = "Use the planner to lower structural RyoQL rules into MatchPlans."]
 pub fn new(
-    catalog: impl CatalogServicePort + Send + Sync,
-    description: impl DescriptionServicePort + Send + Sync,
-    terms: impl TermsServicePort + Send + Sync,
-    sessions: impl TypingSessionsServicePort,
+    parser: impl PatternServicePort,
     instruments: impl Instruments,
-) -> impl TypingServicePort {
-    crate::typing::factory::new(catalog, description, terms, sessions, instruments)
+) -> impl PatternPlanServicePort {
+    crate::pattern_plan::factory::new(parser, instruments)
 }

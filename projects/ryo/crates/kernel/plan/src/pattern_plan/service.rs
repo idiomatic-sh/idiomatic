@@ -1,30 +1,37 @@
 //! Bind structural patterns to a single provider's closed vocabulary.
+use super::concepts::conditions::schema::{
+    AssignedSlot, BoundCondition, BoundOrGroups, ConditionEnv,
+};
+use super::concepts::expand::schema::{
+    ExpandedAxis, ExpandedEdge, ExpandedHead, ExpandedPattern, ExpandedShapes,
+    MAX_EXPANDED_BRANCHES, SelfAliasMap,
+};
+use super::concepts::properties::schema::{AppliedProperties, PropertyEnv};
 use super::constants as words;
 use super::interface::PatternPlanServicePort;
 use super::schema::{
-    BoundProperty, BoundSlots, BoundSuppression, CheckedOpSpellings, CheckedOrGroup,
-    CheckedPathQuery, CheckedRegexGuard, DescendantScans, EnclosingSeal, InferredEdgeKey,
-    ScalarDomain,
+    BoundProperty, BoundSlots, BoundSuppression, CheckedOrGroup, CheckedPathQuery,
+    CheckedRegexGuard, DescendantScans, EnclosingSeal, InferredEdgeKey, KeyIndexability,
 };
 use super::types::{
-    CaptureMode, Comparison, EdgeKey, EdgePath, MatchClause, MatchCondition, MatchElement,
-    MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, OrBranches, PatternFault,
-    PlanProfile, PolicyScope, Seal, Series, StructuralEdge, StructuralFactValue, StructuralMatch,
-    StructuralTest, Wrapper,
+    CaptureMode, EdgeKey, EdgePath, LineSpatialFilter, MatchClause, MatchCondition, MatchElement,
+    MatchExtent, MatchPlan, MatchValue, Navigation, PatternFault, PlanProfile, PolicyScope, Seal,
+    SpanBound, StructuralEdge, StructuralMatch, StructuralTest, Wrapper, WrapperBranch,
+    WrapperField as PlanWrapperField,
 };
 use instrumentation::Instruments;
 use ryo_relations::cells::types::Integer;
-use ryo_relations::description::types::{KindVocabulary, SyntaxProperty};
+use ryo_relations::description::types::KindVocabulary;
 use ryo_ryoql::pattern::interface::PatternServicePort;
 use ryo_ryoql::pattern::types::{
-    CaptureName, ElementClass, InlineFactValue, MatchRule, NodeProperty, PatternAxis, PatternEdge,
-    PatternHead, PatternPath, Quantifier, WrittenClause, WrittenComparison, WrittenExtent,
-    WrittenOrBranches, WrittenPattern, WrittenSuppression, WrittenValue,
+    CaptureName, ConstValue, EdgeKeySpec, ElementClass, MatchRule, NodeProperty, PatternPath,
+    Quantifier, WrittenClause, WrittenExtent, WrittenSpatialFilter, WrittenSuppression,
+    WrittenWrapperField,
 };
 use ryo_ryoql::query_tokens::types::{QueryView, WordText};
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::{FieldCode, KindBits};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
 
 /// Structural compiler with a selected lexical front end.
@@ -47,7 +54,7 @@ where
     }
 }
 
-/// Resolution state for one rule.
+/// Resolution state for one concrete expanded clause.
 struct Resolution<'a> {
     /// Original parsed definitions.
     rule: &'a MatchRule,
@@ -55,12 +62,14 @@ struct Resolution<'a> {
     vocabulary: &'a KindVocabulary,
     /// Beginning of the token range.
     node_count: Count,
-    /// Captures read by the terminal.
+    /// Captures read by the terminal or correlated inline joins.
     names: Vec<WordText>,
+    /// Self-match alias map (`alias -> canonical`).
+    aliases: &'a BTreeMap<WordText, WordText>,
     /// Captured variables.
     bound: HashSet<WordText>,
-    /// Pattern definitions currently being resolved.
-    active: HashSet<WordText>,
+    /// Enclosing and earlier positive sibling captures currently visible to nested inline joins.
+    visible: HashSet<WordText>,
 }
 
 impl<P, I> PatternPlanServicePort for PatternPlanService<P, I>
@@ -74,33 +83,53 @@ where
         vocabulary: &KindVocabulary,
         node_count: Count,
     ) -> Result<MatchPlan, PatternFault> {
-        let _span = self.instruments.span(module_path!().into());
-        let rule = self.parser.parse(source).map_err(PatternFault::Syntax)?;
-        let mut declarations = HashSet::new();
-        for name in rule
-            .patterns
-            .iter()
-            .map(|def| &def.name)
-            .chain(rule.steps.iter().map(|def| &def.name))
-        {
-            if !declarations.insert(name) {
-                return Err(PatternFault::Duplicate(name.clone()));
+        self.instruments.measure(module_path!().into(), || {
+            let rule = self.parser.parse(source).map_err(PatternFault::Syntax)?;
+            let mut declarations = HashSet::new();
+            for name in rule
+                .patterns
+                .iter()
+                .map(|def| &def.name)
+                .chain(rule.steps.iter().map(|def| &def.name))
+                .chain(rule.consts.iter().map(|def| &def.name))
+            {
+                if !declarations.insert(name) {
+                    return Err(PatternFault::Duplicate(name.clone()));
+                }
             }
-        }
-        let first = bind_clause(&rule, &rule.first, vocabulary, node_count)?;
-        let alternatives = rule
-            .alternatives
-            .iter()
-            .map(|written| bind_clause(&rule, written, vocabulary, node_count))
-            .collect::<Result<Vec<_>, _>>()?;
-        let plan = MatchPlan {
-            first,
-            alternatives,
-        };
-        for clause in std::iter::once(&plan.first).chain(&plan.alternatives) {
-            let _scans = DescendantScans::try_from((&clause.root, vocabulary))?;
-        }
-        Ok(plan)
+            for constant in &rule.consts {
+                let valid = match &constant.value {
+                    ConstValue::Words(words) => !words.is_empty(),
+                    ConstValue::Tuples(rows) => {
+                        rows.first().is_some_and(|first| {
+                            first.len() >= 2 && rows.iter().all(|row| row.len() == first.len())
+                        })
+                    }
+                };
+                if !valid {
+                    return Err(PatternFault::Element);
+                }
+            }
+            let mut clauses = Vec::new();
+            for written in std::iter::once(&rule.first).chain(&rule.alternatives) {
+                let lowered = bind_clause(&rule, written, vocabulary, node_count)?;
+                if clauses.len() + lowered.len() > MAX_EXPANDED_BRANCHES {
+                    return Err(PatternFault::Range);
+                }
+                clauses.extend(lowered);
+            }
+            let mut iter = clauses.into_iter();
+            let first = iter.next().ok_or(PatternFault::Element)?;
+            let alternatives = iter.collect();
+            let plan = MatchPlan {
+                first,
+                alternatives,
+            };
+            for clause in std::iter::once(&plan.first).chain(&plan.alternatives) {
+                let DescendantScans { .. } = DescendantScans::try_from((&clause.root, vocabulary))?;
+            }
+            Ok(plan)
+        })
     }
 
     fn explain(&self, plan: &MatchPlan) -> PlanProfile {
@@ -109,78 +138,123 @@ where
     }
 }
 
-/// Lower parenthesized `or` condition groups into typed `OrBranches`.
-fn lower_or_groups(
-    groups: &[WrittenOrBranches],
-    names: &mut Vec<WordText>,
-) -> Result<Vec<OrBranches>, PatternFault> {
-    groups
-        .iter()
-        .map(|group| {
-            group
-                .0
-                .iter()
-                .map(|branch| {
-                    branch
-                        .iter()
-                        .map(|test| condition(test, names))
-                        .collect::<Result<Vec<_>, _>>()
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map(OrBranches)
-        })
-        .collect()
-}
-
-/// Bind each alternative independently to the same lexical definitions.
+/// Expand disjunctive patterns/`contains_self` and bind every resulting concrete clause.
 fn bind_clause(
     rule: &MatchRule,
     clause: &WrittenClause,
     vocabulary: &KindVocabulary,
     node_count: Count,
-) -> Result<MatchClause, PatternFault> {
-    let mut names = vec![clause.emit.clone()];
-    let extent = match &clause.extent {
-        WrittenExtent::FromLine(other) => MatchExtent::FromLine(slot(&mut names, other)),
-        WrittenExtent::ThroughLine(other) => MatchExtent::ThroughLine(slot(&mut names, other)),
-        WrittenExtent::Until(other) => MatchExtent::Until(slot(&mut names, other)),
-        WrittenExtent::Since(other) => MatchExtent::Since(slot(&mut names, other)),
-        WrittenExtent::LineUntil(other) => MatchExtent::LineUntil(slot(&mut names, other)),
+) -> Result<Vec<MatchClause>, PatternFault> {
+    let mut active = HashSet::new();
+    let ExpandedShapes(expanded_roots) =
+        ExpandedShapes::try_from((&clause.root, rule, vocabulary, node_count, &mut active))?;
+    let mut bound_clauses = Vec::with_capacity(expanded_roots.len());
+    for expanded_root in &expanded_roots {
+        bound_clauses.push(bind_expanded_clause(
+            rule,
+            clause,
+            expanded_root,
+            vocabulary,
+            node_count,
+        )?);
+    }
+    Ok(bound_clauses)
+}
+
+/// Lower a written clause extent into indexed capture slots.
+fn resolve_extent(
+    extent: &WrittenExtent,
+    names: &mut Vec<WordText>,
+    aliases: &BTreeMap<WordText, WordText>,
+) -> MatchExtent {
+    let mut slot = |other: &WordText| AssignedSlot::from((&mut *names, aliases, other)).0;
+    let (s0, e0) = (SpanBound::Start(Count(0)), SpanBound::End(Count(0)));
+    match extent {
+        WrittenExtent::ThroughLine(other) => MatchExtent::Bounds(s0, SpanBound::NextLine(slot(other))),
+        WrittenExtent::Until(other) => MatchExtent::Bounds(s0, SpanBound::Start(slot(other))),
+        WrittenExtent::Since(other) => MatchExtent::Bounds(e0, SpanBound::End(slot(other))),
+        WrittenExtent::LineUntil(other) => {
+            MatchExtent::Bounds(SpanBound::LineStart(Count(0)), SpanBound::Start(slot(other)))
+        }
+        WrittenExtent::Gap(other) => MatchExtent::Bounds(e0, SpanBound::Start(slot(other))),
         WrittenExtent::First => MatchExtent::First,
         WrittenExtent::Exclude(CaptureName::Anonymous) => MatchExtent::Exclude(0_usize.into()),
-        WrittenExtent::Exclude(CaptureName::Named(key)) => {
-            MatchExtent::Exclude(slot(&mut names, key))
-        }
-        WrittenExtent::ExcludeSpan(other) => MatchExtent::ExcludeSpan(slot(&mut names, other)),
+        WrittenExtent::Exclude(CaptureName::Named(key)) => MatchExtent::Exclude(slot(key)),
+        WrittenExtent::ExcludeSpan(other) => MatchExtent::ExcludeSpan(slot(other)),
         WrittenExtent::Single => MatchExtent::Single,
-        WrittenExtent::Span(other) => MatchExtent::Span(slot(&mut names, other)),
-        WrittenExtent::Gap(other) => MatchExtent::Gap(slot(&mut names, other)),
-        WrittenExtent::Keyed(other) => MatchExtent::Keyed(slot(&mut names, other)),
+        WrittenExtent::Line => MatchExtent::Line,
+        WrittenExtent::Span(other) => MatchExtent::Span(slot(other)),
+        WrittenExtent::Keyed(other) => MatchExtent::Keyed(slot(other)),
+    }
+}
+
+/// Pre-allocate dense capture slots for outer/sibling bindings referenced by inline joins.
+fn collect_join_slots(
+    tree: &ExpandedPattern,
+    names: &mut Vec<WordText>,
+    aliases: &BTreeMap<WordText, WordText>,
+) {
+    for prop in &tree.properties {
+        if let NodeProperty::Join { other, .. } = prop {
+            let AssignedSlot(_) = AssignedSlot::from((&mut *names, aliases, other));
+        }
+    }
+    for edge in &tree.edges {
+        collect_join_slots(&edge.target, names, aliases);
+    }
+}
+
+/// Bind one concrete non-disjunctive clause to dense capture slots and provider coordinates.
+fn bind_expanded_clause(
+    rule: &MatchRule,
+    clause: &WrittenClause,
+    expanded_root: &ExpandedPattern,
+    vocabulary: &KindVocabulary,
+    node_count: Count,
+) -> Result<MatchClause, PatternFault> {
+    let SelfAliasMap(aliases) = SelfAliasMap::from(expanded_root);
+    let primary_emit = aliases.get(&clause.emit).unwrap_or(&clause.emit).clone();
+    let mut names = vec![primary_emit];
+    let extent = resolve_extent(&clause.extent, &mut names, &aliases);
+    let mut cond_env = ConditionEnv {
+        names: &mut names,
+        aliases: &aliases,
+        consts: rule.consts.as_slice(),
+        vocabulary,
+        node_count,
     };
     let conditions = clause
         .conditions
         .iter()
-        .map(|test| condition(test, &mut names))
+        .map(|test| BoundCondition::try_from((test, &mut cond_env)).map(|bound| bound.0))
         .collect::<Result<Vec<_>, _>>()?;
-    let or_groups = lower_or_groups(&clause.or_groups, &mut names)?;
+    let BoundOrGroups(or_groups) =
+        BoundOrGroups::try_from((clause.or_groups.as_slice(), &mut cond_env))?;
     let owner = match &clause.suppression {
         WrittenSuppression::Call(call) => match &call.owner {
             CaptureName::Anonymous => PolicyScope::Finding,
-            CaptureName::Named(name) => PolicyScope::Binding(slot(&mut names, name)),
+            CaptureName::Named(name) => {
+                PolicyScope::Binding(AssignedSlot::from((&mut names, &aliases, name)).0)
+            }
         },
-        WrittenSuppression::Unconditional | WrittenSuppression::Comments { .. } => {
-            PolicyScope::Finding
-        }
+        WrittenSuppression::Unconditional
+        | WrittenSuppression::Comments { .. }
+        | WrittenSuppression::AuditComments { .. } => PolicyScope::Finding,
     };
+    collect_join_slots(expanded_root, &mut names, &aliases);
     let mut scope = Resolution {
         names,
+        aliases: &aliases,
         rule,
         vocabulary,
         node_count,
         bound: HashSet::new(),
-        active: HashSet::new(),
+        visible: HashSet::new(),
     };
-    let mut root = resolve_shape(&mut scope, &clause.root)?;
+    let mut root = resolve_shape(&mut scope, expanded_root)?;
+    if matches!(root.element, MatchElement::Node | MatchElement::Element) && root.kinds.is_empty() {
+        return Err(PatternFault::Element);
+    }
     if let Some(missing) = scope.names.iter().find(|name| !scope.bound.contains(*name)) {
         return Err(PatternFault::Binding(missing.clone()));
     }
@@ -191,7 +265,7 @@ fn bind_clause(
         EnclosingSeal::ExistsOnly,
     );
     for group in &or_groups {
-        let _checked = CheckedOrGroup::try_from(group)?;
+        let CheckedOrGroup = CheckedOrGroup::try_from(group)?;
     }
     let all_guards = conditions.iter().chain(
         or_groups
@@ -200,9 +274,10 @@ fn bind_clause(
     );
     for guard in all_guards {
         if let MatchValue::Path(query) = &guard.right {
-            let _checked = CheckedPathQuery::try_from((query, scope.vocabulary, scope.node_count))?;
+            let CheckedPathQuery =
+                CheckedPathQuery::try_from((query, scope.vocabulary, scope.node_count))?;
         }
-        let _checked = CheckedRegexGuard::try_from((&root, guard))?;
+        let CheckedRegexGuard = CheckedRegexGuard::try_from((&root, guard))?;
     }
     let BoundSuppression(suppression) = BoundSuppression::try_from((&clause.suppression, owner))?;
     Ok(MatchClause {
@@ -216,9 +291,10 @@ fn bind_clause(
 
 /// Reject negative values and architecture-dependent overflow.
 fn count(value: Integer) -> Result<Count, PatternFault> {
-    usize::try_from(i64::from(value))
-        .map(Count::from)
-        .map_err(|_error| PatternFault::Range)
+    match usize::try_from(i64::from(value)) {
+        Ok(parsed) => Ok(Count::from(parsed)),
+        Err(..) => Err(PatternFault::Range),
+    }
 }
 
 /// Resolve exact spelling without interning.
@@ -229,9 +305,19 @@ fn resolve_kind(scope: &Resolution<'_>, word: &WordText) -> Result<KindBits, Pat
         .iter()
         .position(|item| item.as_ref() == word.as_ref())
         .ok_or_else(|| PatternFault::Kind(word.clone()))?;
-    Ok(KindBits::from(
-        u16::try_from(index).map_err(|_error| PatternFault::Range)?,
-    ))
+    match u16::try_from(index) {
+        Ok(code) => Ok(KindBits::from(code)),
+        Err(..) => Err(PatternFault::Range),
+    }
+}
+
+/// Resolve a kind that must belong to the grammar `Node` partition.
+fn resolve_node_kind(scope: &Resolution<'_>, word: &WordText) -> Result<KindBits, PatternFault> {
+    let kind = resolve_kind(scope, word)?;
+    if usize::from(u16::from(kind)) >= usize::from(scope.node_count) {
+        return Err(PatternFault::Element);
+    }
+    Ok(kind)
 }
 
 /// Resolve only edge-role spellings.
@@ -242,43 +328,103 @@ fn resolve_field(scope: &Resolution<'_>, word: &WordText) -> Result<FieldCode, P
         .iter()
         .position(|item| item.as_ref() == word.as_ref())
         .ok_or_else(|| PatternFault::Field(word.clone()))?;
-    Ok(FieldCode::from(
-        u16::try_from(index).map_err(|_error| PatternFault::Range)?,
-    ))
+    match u16::try_from(index) {
+        Ok(code) => Ok(FieldCode::from(code)),
+        Err(..) => Err(PatternFault::Range),
+    }
 }
 
-/// Resolve an independently reusable step.
-fn resolve_wrapper(scope: &Resolution<'_>, name: &WordText) -> Result<Wrapper, PatternFault> {
+/// Resolve an independently reusable wrapper step (single, multi-branch, unfielded, or predicated).
+fn resolve_wrapper(scope: &Resolution<'_>, name: &WordText) -> Result<EdgePath, PatternFault> {
     let step = scope
         .rule
         .steps
         .iter()
         .find(|def| def.name == *name)
         .ok_or_else(|| PatternFault::Definition(name.clone()))?;
-    Ok(Wrapper {
-        kind: resolve_kind(scope, &step.body.kind)?,
-        field: resolve_field(scope, &step.body.field)?,
-    })
+    if step.alternatives.is_empty()
+        && step.first_branch.properties.is_empty()
+        && let WrittenWrapperField::Named(field) = &step.first_branch.field
+    {
+        return Ok(EdgePath::Through(Wrapper {
+            kind: resolve_node_kind(scope, &step.first_branch.kind)?,
+            field: resolve_field(scope, field)?,
+        }));
+    }
+    let empty_aliases = BTreeMap::new();
+    let empty_visible = HashSet::new();
+    let prop_env = PropertyEnv {
+        vocabulary: scope.vocabulary,
+        node_count: scope.node_count,
+        consts: scope.rule.consts.as_slice(),
+        names: &[],
+        aliases: &empty_aliases,
+        visible: &empty_visible,
+    };
+    let mut branches = Vec::with_capacity(1 + step.alternatives.len());
+    for branch in std::iter::once(&step.first_branch).chain(&step.alternatives) {
+        let kind = resolve_node_kind(scope, &branch.kind)?;
+        let field = match &branch.field {
+            WrittenWrapperField::Named(word) => PlanWrapperField::Field(resolve_field(scope, word)?),
+            WrittenWrapperField::Any => PlanWrapperField::Any,
+        };
+        let mut guard_shape = StructuralMatch {
+            element: MatchElement::Node,
+            kinds: vec![kind],
+            line_spatial: LineSpatialFilter::Any,
+            tests: Vec::new(),
+            edges: Vec::new(),
+            capture: CaptureMode::Local,
+        };
+        let AppliedProperties =
+            AppliedProperties::try_from((&prop_env, branch.properties.as_slice(), &mut guard_shape))?;
+        branches.push(WrapperBranch {
+            kind,
+            field,
+            tests: guard_shape.tests,
+        });
+    }
+    Ok(EdgePath::ThroughAny(branches))
+}
+
+/// Allocate an internal operand slot when an anonymous node participates in an explicit `by <prop>` key.
+fn ensure_key_slot(scope: &mut Resolution<'_>, capture: &mut CaptureMode) -> Count {
+    match *capture {
+        CaptureMode::Project => Count(0),
+        CaptureMode::Operand(index) => index,
+        CaptureMode::Local => {
+            let index = Count::from(scope.names.len());
+            let synthetic = WordText::from(format!("__key_slot_{}", usize::from(index)));
+            scope.names.push(synthetic.clone());
+            scope.bound.extend([synthetic]);
+            *capture = CaptureMode::Operand(index);
+            index
+        }
+    }
 }
 
 /// Seal the subquery in its parent's scope.
 fn resolve_edge(
     scope: &mut Resolution<'_>,
-    edge: &PatternEdge,
+    parent_element: MatchElement,
+    parent_capture: &mut CaptureMode,
+    edge: &ExpandedEdge,
 ) -> Result<StructuralEdge, PatternFault> {
     let navigation = match &edge.axis {
-        PatternAxis::Field(name) => Navigation::Field(resolve_field(scope, name)?),
-        PatternAxis::Has => Navigation::Child,
-        PatternAxis::Contains => Navigation::Descendant,
-        PatternAxis::Parent => Navigation::Parent,
-        PatternAxis::Nearest => Navigation::Nearest,
-        PatternAxis::After => Navigation::After,
-        PatternAxis::Ancestor => Navigation::Ancestor,
-        PatternAxis::Before => Navigation::Before,
-        PatternAxis::Next => Navigation::Next,
-        PatternAxis::Leading => Navigation::Leading,
-        PatternAxis::Prior => Navigation::Prior,
-        PatternAxis::Prev => Navigation::Prev,
+        ExpandedAxis::Field(name) => Navigation::Field(resolve_field(scope, name)?),
+        ExpandedAxis::Has => Navigation::Child,
+        ExpandedAxis::Contains => Navigation::Descendant,
+        ExpandedAxis::Parent => Navigation::Parent,
+        ExpandedAxis::Nearest => Navigation::Nearest,
+        ExpandedAxis::After => Navigation::After,
+        ExpandedAxis::Ancestor => Navigation::Ancestor,
+        ExpandedAxis::Before => Navigation::Before,
+        ExpandedAxis::Next => Navigation::Next,
+        ExpandedAxis::Leading => Navigation::Leading,
+        ExpandedAxis::Prior => Navigation::Prior,
+        ExpandedAxis::Prev => Navigation::Prev,
+        ExpandedAxis::Declaration => Navigation::Declaration,
+        ExpandedAxis::Shadowed => Navigation::Shadowed,
     };
     let seal = match edge.seal {
         Quantifier::First => Seal::First,
@@ -293,9 +439,24 @@ fn resolve_edge(
             EdgePath::Outside(resolve_kinds(scope, ElementClass::Node, stops)?)
         }
         PatternPath::Direct => EdgePath::Direct,
-        PatternPath::Through(name) => EdgePath::Through(resolve_wrapper(scope, name)?),
+        PatternPath::Through(name) => resolve_wrapper(scope, name)?,
     };
-    let target = resolve_shape(scope, &edge.target)?;
+    let mut target = resolve_shape(scope, &edge.target)?;
+    if target.element == MatchElement::File
+        || (parent_element == MatchElement::Line
+            && (target.element != MatchElement::Line
+                || !matches!(navigation, Navigation::Prev | Navigation::Next)
+                || !matches!(through, EdgePath::Direct)
+                || target.line_spatial != LineSpatialFilter::Any))
+        || (parent_element != MatchElement::Line && target.element == MatchElement::Line)
+    {
+        return Err(PatternFault::Element);
+    }
+    if matches!(navigation, Navigation::Declaration | Navigation::Shadowed)
+        && (target.element != MatchElement::Node || !matches!(through, EdgePath::Direct))
+    {
+        return Err(PatternFault::Element);
+    }
     if matches!(seal, Seal::Absent | Seal::Count(_) | Seal::MoreThan(_))
         && let ControlFlow::Break(index) = first_capture(&target)
     {
@@ -307,11 +468,30 @@ fn resolve_edge(
                 .clone(),
         ));
     }
+    let key = match &edge.key {
+        EdgeKeySpec::Unkeyed => EdgeKey::Unkeyed,
+        EdgeKeySpec::By(prop_word) => {
+            if !matches!(navigation, Navigation::After | Navigation::Before) {
+                return Err(PatternFault::Element);
+            }
+            let BoundProperty(property) = BoundProperty::try_from(prop_word)?;
+            if KeyIndexability::from(property) != KeyIndexability::Indexable {
+                return Err(PatternFault::Element);
+            }
+            let owner = ensure_key_slot(scope, parent_capture);
+            let sibling = ensure_key_slot(scope, &mut target.capture);
+            EdgeKey::Equal {
+                sibling,
+                owner,
+                property,
+            }
+        }
+    };
     Ok(StructuralEdge {
         navigation,
         through,
         seal,
-        key: EdgeKey::Unkeyed,
+        key,
         target,
     })
 }
@@ -333,17 +513,41 @@ fn infer_edge_keys(
         (EnclosingSeal::ExistsOnly, Seal::Exists) => EnclosingSeal::ExistsOnly,
         _ => EnclosingSeal::Bounded,
     };
+    let mut sibling_field_slots: Vec<(Navigation, HashSet<Count>)> = Vec::new();
     for edge in &mut shape.edges {
         if !matches!(edge.navigation, Navigation::After | Navigation::Before) {
+            if matches!(edge.navigation, Navigation::Field(_) | Navigation::Child)
+                && edge.key == EdgeKey::Unkeyed
+                && enclosing == EnclosingSeal::ExistsOnly
+                && let Some((_, prior_slots)) = sibling_field_slots
+                    .iter()
+                    .find(|(nav, _)| *nav == edge.navigation)
+            {
+                edge.key = InferredEdgeKey::from((&*edge, conditions, prior_slots)).0;
+            }
             infer_edge_keys(&mut edge.target, conditions, &available, next(edge.seal));
             if edge.seal != Seal::Absent {
-                available.extend(BoundSlots::from(&edge.target).0);
+                let bound = BoundSlots::from(&edge.target).0;
+                if matches!(edge.navigation, Navigation::Field(_) | Navigation::Child)
+                    && edge.seal == Seal::Exists
+                {
+                    if let Some((_, entry)) = sibling_field_slots
+                        .iter_mut()
+                        .find(|(nav, _)| *nav == edge.navigation)
+                    {
+                        entry.extend(bound.iter().copied());
+                    } else {
+                        sibling_field_slots
+                            .push((edge.navigation, bound.iter().copied().collect()));
+                    }
+                }
+                available.extend(bound);
             }
         }
     }
     for edge in &mut shape.edges {
         if matches!(edge.navigation, Navigation::After | Navigation::Before) {
-            if enclosing == EnclosingSeal::ExistsOnly {
+            if edge.key == EdgeKey::Unkeyed && enclosing == EnclosingSeal::ExistsOnly {
                 edge.key = InferredEdgeKey::from((&*edge, conditions, &available)).0;
             }
             infer_edge_keys(&mut edge.target, conditions, &available, next(edge.seal));
@@ -377,11 +581,13 @@ fn resolve_kinds(
                 ElementClass::Element => 0..scope.vocabulary.kinds.len(),
                 ElementClass::Node => 0..boundary,
                 ElementClass::Token => boundary..scope.vocabulary.kinds.len(),
+                ElementClass::File | ElementClass::Line => return Err(PatternFault::Element),
             };
             for index in range {
-                kinds.push(KindBits::from(
-                    u16::try_from(index).map_err(|_error| PatternFault::Range)?,
-                ));
+                let Ok(code) = u16::try_from(index) else {
+                    return Err(PatternFault::Range);
+                };
+                kinds.push(KindBits::from(code));
             }
             continue;
         }
@@ -411,24 +617,22 @@ fn refine_tag(tests: &mut Vec<StructuralTest>, wanted: &[KindBits]) {
     }
 }
 
-/// Resolve a typed structural pattern without creating relational operators.
+/// Resolve a concrete expanded pattern and specialize operator tags.
 fn resolve_shape(
     scope: &mut Resolution<'_>,
-    tree: &WrittenPattern,
+    tree: &ExpandedPattern,
 ) -> Result<StructuralMatch, PatternFault> {
-    let mut shape = expand(scope, tree)?;
-    // Refine the complete pattern, including all properties at reference sites.
+    let mut shape = lower_expanded(scope, tree)?;
     if let Some(index) = scope
         .vocabulary
         .fields
         .iter()
         .position(|field| field.as_ref() == words::OP)
     {
-        let op = Navigation::Field(
-            u16::try_from(index)
-                .map_err(|_err| PatternFault::Element)?
-                .into(),
-        );
+        let Ok(code) = u16::try_from(index) else {
+            return Err(PatternFault::Element);
+        };
+        let op = Navigation::Field(code.into());
         shape.edges.retain(|edge| {
             if edge.navigation != op
                 || edge.through != EdgePath::Direct
@@ -455,55 +659,80 @@ fn resolve_shape(
     Ok(shape)
 }
 
-/// Expand references before specializing any operator constraints.
-fn expand(
-    scope: &mut Resolution<'_>,
-    tree: &WrittenPattern,
-) -> Result<StructuralMatch, PatternFault> {
-    let mut shape = match &tree.head {
-        PatternHead::Reference(name) => {
-            if !scope.active.insert(name.clone()) {
-                return Err(PatternFault::Definition(name.clone()));
+/// Resolve optional spatial `outside(...)` / `inside(...)` containment filter on a `line` shape.
+fn resolve_line_spatial(
+    scope: &Resolution<'_>,
+    class: ElementClass,
+    spatial: &WrittenSpatialFilter,
+) -> Result<LineSpatialFilter, PatternFault> {
+    match spatial {
+        WrittenSpatialFilter::Any => Ok(LineSpatialFilter::Any),
+        WrittenSpatialFilter::Outside(words) | WrittenSpatialFilter::Inside(words) => {
+            if class != ElementClass::Line || words.is_empty() {
+                return Err(PatternFault::Element);
             }
-            let definition = scope
-                .rule
-                .patterns
+            let mut resolved = words
                 .iter()
-                .find(|def| def.name == *name)
-                .ok_or_else(|| PatternFault::Definition(name.clone()))?;
-            let body = expand(scope, &definition.body)?;
-            let _removed = scope.active.remove(name);
-            body
+                .map(|word| resolve_node_kind(scope, word))
+                .collect::<Result<Vec<_>, _>>()?;
+            resolved.sort_unstable();
+            resolved.dedup();
+            Ok(if matches!(spatial, WrittenSpatialFilter::Outside(_)) {
+                LineSpatialFilter::Outside(resolved)
+            } else {
+                LineSpatialFilter::Inside(resolved)
+            })
         }
-        PatternHead::Kinds(words) | PatternHead::Except(words) => {
-            let mut kinds = resolve_kinds(scope, tree.class, words)?;
-            if matches!(tree.head, PatternHead::Kinds(_))
-                && words.iter().any(|word| word.as_ref() == words::WILDCARD)
-            {
-                kinds.clear();
-            } else if matches!(tree.head, PatternHead::Except(_)) {
-                let excluded = kinds;
-                kinds = resolve_kinds(
-                    scope,
-                    tree.class,
-                    &[WordText::from(words::WILDCARD.to_owned())],
-                )?;
-                kinds.retain(|kind| !excluded.contains(kind));
+    }
+}
+
+/// Resolve an `ExpandedHead` into sorted vocabulary kind codes (empty for wildcard).
+fn resolve_expanded_kinds(
+    scope: &Resolution<'_>,
+    class: ElementClass,
+    head: &ExpandedHead,
+) -> Result<Vec<KindBits>, PatternFault> {
+    match head {
+        ExpandedHead::Resolved(codes) => Ok(codes.clone()),
+        ExpandedHead::Kinds(words) => {
+            let mut resolved = resolve_kinds(scope, class, words)?;
+            if words.iter().any(|word| word.as_ref() == words::WILDCARD) {
+                resolved.clear();
             }
-            StructuralMatch {
-                element: match tree.class {
-                    ElementClass::Element => MatchElement::Element,
-                    ElementClass::Node => MatchElement::Node,
-                    ElementClass::Token => MatchElement::Token,
-                },
-                kinds,
-                tests: Vec::new(),
-                edges: Vec::new(),
-                capture: CaptureMode::Local,
-            }
+            Ok(resolved)
         }
+        ExpandedHead::Except(words) => {
+            let excluded = resolve_kinds(scope, class, words)?;
+            let mut all =
+                resolve_kinds(scope, class, &[WordText::from(words::WILDCARD.to_owned())])?;
+            all.retain(|kind| !excluded.contains(kind));
+            Ok(all)
+        }
+    }
+}
+
+/// Lower one concrete expanded node into a `StructuralMatch`.
+fn lower_expanded(
+    scope: &mut Resolution<'_>,
+    tree: &ExpandedPattern,
+) -> Result<StructuralMatch, PatternFault> {
+    let kinds = resolve_expanded_kinds(scope, tree.class, &tree.head)?;
+    let line_spatial = resolve_line_spatial(scope, tree.class, &tree.spatial)?;
+    let mut shape = StructuralMatch {
+        element: match tree.class {
+            ElementClass::Element => MatchElement::Element,
+            ElementClass::Node => MatchElement::Node,
+            ElementClass::Token => MatchElement::Token,
+            ElementClass::File => MatchElement::File,
+            ElementClass::Line => MatchElement::Line,
+        },
+        kinds,
+        line_spatial,
+        tests: Vec::new(),
+        edges: Vec::new(),
+        capture: CaptureMode::Local,
     };
-    if let CaptureName::Named(name) = &tree.bind {
+    for name in &tree.binds {
         if !scope.bound.insert(name.clone()) {
             return Err(PatternFault::Duplicate(name.clone()));
         }
@@ -511,399 +740,55 @@ fn expand(
             if shape.capture != CaptureMode::Local {
                 return Err(PatternFault::Duplicate(name.clone()));
             }
-            shape.capture = if index == 0 {
-                CaptureMode::Project
-            } else {
-                CaptureMode::Operand(index.into())
-            };
+            shape.capture = if index == 0 { CaptureMode::Project } else { CaptureMode::Operand(index.into()) };
         }
     }
-    lower_properties(scope, &tree.properties, &mut shape)?;
-    let token = shape.element == MatchElement::Token
-        || (!shape.kinds.is_empty()
-            && shape
-                .kinds
-                .iter()
-                .all(|kind| usize::from(u16::from(*kind)) >= usize::from(scope.node_count)));
+    for alias in &tree.self_aliases {
+        if !scope.bound.insert(alias.clone()) {
+            return Err(PatternFault::Duplicate(alias.clone()));
+        }
+    }
+    let prop_env = PropertyEnv {
+        vocabulary: scope.vocabulary,
+        node_count: scope.node_count,
+        consts: scope.rule.consts.as_slice(),
+        names: scope.names.as_slice(),
+        aliases: scope.aliases,
+        visible: &scope.visible,
+    };
+    let AppliedProperties =
+        AppliedProperties::try_from((&prop_env, tree.properties.as_slice(), &mut shape))?;
+    scope.visible.extend(tree.binds.iter().chain(&tree.self_aliases).cloned());
+    let token = matches!(shape.element, MatchElement::Token | MatchElement::Line);
     for edge in &tree.edges {
+        if shape.element == MatchElement::Line
+            && !matches!(edge.axis, ExpandedAxis::Prev | ExpandedAxis::Next)
+        {
+            return Err(PatternFault::Element);
+        }
         if token
             && matches!(
                 edge.axis,
-                PatternAxis::Field(_) | PatternAxis::Has | PatternAxis::Contains
+                ExpandedAxis::Field(_) | ExpandedAxis::Has | ExpandedAxis::Contains
             )
         {
             return Err(PatternFault::Element);
         }
-        shape.edges.push(resolve_edge(scope, edge)?);
+        let scoped = matches!(
+            edge.seal,
+            Quantifier::Absent | Quantifier::Count(_) | Quantifier::MoreThan(_)
+        );
+        let saved_visible = if scoped {
+            scope.visible.clone()
+        } else {
+            HashSet::new()
+        };
+        shape
+            .edges
+            .push(resolve_edge(scope, shape.element, &mut shape.capture, edge)?);
+        if scoped {
+            scope.visible = saved_visible;
+        }
     }
     Ok(shape)
-}
-
-/// Lower local `NodeProperty` predicates with strict vocabulary and token-only regex validation.
-fn lower_properties(
-    scope: &Resolution<'_>,
-    properties: &[NodeProperty],
-    shape: &mut StructuralMatch,
-) -> Result<(), PatternFault> {
-    let token = shape.element == MatchElement::Token
-        || (!shape.kinds.is_empty()
-            && shape
-                .kinds
-                .iter()
-                .all(|kind| usize::from(u16::from(*kind)) >= usize::from(scope.node_count)));
-    for test in properties {
-        if shape.element != MatchElement::Token
-            && matches!(
-                test,
-                NodeProperty::Matches(_) | NodeProperty::Excludes(_) | NodeProperty::Capture(_)
-            )
-        {
-            return Err(PatternFault::Element);
-        }
-        let predicate = match test {
-            NodeProperty::Matches(word) => StructuralTest::Matches(word.clone()),
-            NodeProperty::Excludes(word) => StructuralTest::Excludes(word.clone()),
-            NodeProperty::Capture(word) if shape.capture != CaptureMode::Local => {
-                StructuralTest::Capture(word.clone())
-            }
-            NodeProperty::Source(bytes) | NodeProperty::Text(bytes) => {
-                StructuralTest::Source(bytes.clone())
-            }
-            NodeProperty::SourceIn(words) if !words.is_empty() => {
-                StructuralTest::SourceOneOf(words.clone())
-            }
-            NodeProperty::SourceNotIn(words) if !words.is_empty() => {
-                StructuralTest::ExcludeSourceOneOf(words.clone())
-            }
-            NodeProperty::StartsWith(word) => StructuralTest::StartsWith(word.clone()),
-            NodeProperty::NotStartsWith(word) => StructuralTest::NotStartsWith(word.clone()),
-            NodeProperty::EndsWith(word) => StructuralTest::EndsWith(word.clone()),
-            NodeProperty::NotEndsWith(word) => StructuralTest::NotEndsWith(word.clone()),
-            NodeProperty::Op(word) if !token => {
-                if let Ok(kind) = resolve_kind(scope, word) {
-                    refine_tag(&mut shape.tests, &[kind]);
-                } else {
-                    let CheckedOpSpellings(spellings) = CheckedOpSpellings::try_from((
-                        scope.vocabulary,
-                        std::slice::from_ref(word),
-                    ))?;
-                    shape.tests.push(StructuralTest::OpSpelling(spellings));
-                }
-                continue;
-            }
-            NodeProperty::OpIn(words) if !token && !words.is_empty() => {
-                let resolved_kinds: Result<Vec<_>, _> = words
-                    .iter()
-                    .map(|word| resolve_kind(scope, word))
-                    .collect();
-                if let Ok(kinds) = resolved_kinds {
-                    refine_tag(&mut shape.tests, &kinds);
-                    continue;
-                }
-                let CheckedOpSpellings(spellings) =
-                    CheckedOpSpellings::try_from((scope.vocabulary, words.as_slice()))?;
-                StructuralTest::OpSpelling(spellings)
-            }
-            NodeProperty::OpNotIn(words) if !token => {
-                let CheckedOpSpellings(spellings) =
-                    CheckedOpSpellings::try_from((scope.vocabulary, words.as_slice()))?;
-                StructuralTest::ExcludeOpSpelling(spellings)
-            }
-            NodeProperty::LineHead => StructuralTest::LineHead,
-            NodeProperty::StartLine(value) => StructuralTest::Line(count(*value)?),
-            NodeProperty::Fact {
-                property,
-                operator,
-                value,
-            } => {
-                let BoundProperty(MatchProperty::Fact(prop)) = BoundProperty::try_from(property)?
-                else {
-                    return Err(PatternFault::Element);
-                };
-                if matches!(
-                    prop,
-                    SyntaxProperty::FlowPath
-                        | SyntaxProperty::ExpressionKey
-                        | SyntaxProperty::NumericOrder
-                        | SyntaxProperty::PatternCharacter
-                        | SyntaxProperty::PatternClass
-                        | SyntaxProperty::PatternReference
-                        | SyntaxProperty::PatternSequence
-                        | SyntaxProperty::PatternIssue
-                        | SyntaxProperty::DecorationItem
-                        | SyntaxProperty::BindingDeclaration
-                ) {
-                    return Err(PatternFault::Element);
-                }
-                let lhs_domain = ScalarDomain::from(&MatchValue::Read(
-                    0_usize.into(),
-                    MatchProperty::Fact(prop),
-                ));
-                let (comparison, fact_val) = match value {
-                    InlineFactValue::Number(n) if lhs_domain == ScalarDomain::Number => {
-                        let cmp = match operator.as_ref() {
-                            words::EQUAL => Comparison::Equal,
-                            words::UNEQUAL => Comparison::Unequal,
-                            words::LESS => Comparison::Less,
-                            words::AT_MOST => Comparison::AtMost,
-                            words::GREATER => Comparison::Greater,
-                            words::AT_LEAST => Comparison::AtLeast,
-                            _ => return Err(PatternFault::Element),
-                        };
-                        (cmp, StructuralFactValue::Number(*n))
-                    }
-                    InlineFactValue::Bytes(w) if lhs_domain == ScalarDomain::Text => {
-                        let cmp = match operator.as_ref() {
-                            words::EQUAL => Comparison::Equal,
-                            words::UNEQUAL => Comparison::Unequal,
-                            words::LESS => Comparison::Less,
-                            words::AT_MOST => Comparison::AtMost,
-                            words::GREATER => Comparison::Greater,
-                            words::AT_LEAST => Comparison::AtLeast,
-                            _ => return Err(PatternFault::Element),
-                        };
-                        (cmp, StructuralFactValue::Bytes(w.clone()))
-                    }
-                    InlineFactValue::ByteSet(ws)
-                        if lhs_domain == ScalarDomain::Text && !ws.is_empty() =>
-                    {
-                        let cmp = match operator.as_ref() {
-                            words::IN => Comparison::In,
-                            op if op
-                                .strip_prefix(words::NOT)
-                                .is_some_and(|rest| rest.trim() == words::IN) =>
-                            {
-                                Comparison::NotIn
-                            }
-                            _ => return Err(PatternFault::Element),
-                        };
-                        (cmp, StructuralFactValue::ByteSet(ws.clone()))
-                    }
-                    _ => return Err(PatternFault::Element),
-                };
-                StructuralTest::Fact {
-                    property: prop,
-                    comparison,
-                    value: fact_val,
-                }
-            }
-            NodeProperty::Capture(_)
-            | NodeProperty::Op(_)
-            | NodeProperty::OpIn(_)
-            | NodeProperty::OpNotIn(_)
-            | NodeProperty::SourceIn(_)
-            | NodeProperty::SourceNotIn(_) => {
-                return Err(PatternFault::Element);
-            }
-        };
-        shape.tests.push(predicate);
-    }
-    Ok(())
-}
-
-/// Assign dense slots only to values live at the projection.
-fn slot(names: &mut Vec<WordText>, name: &WordText) -> Count {
-    if let Some(index) = names.iter().position(|other| other == name) {
-        return index.into();
-    }
-    names.push(name.clone());
-    (names.len() - 1).into()
-}
-
-/// Bind and type-check a scalar expression.
-fn scalar(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<MatchValue, PatternFault> {
-    Ok(match value {
-        WrittenValue::Path(_) => return Err(PatternFault::Element),
-        WrittenValue::Bytes(text) => MatchValue::Bytes(text.clone()),
-        WrittenValue::ByteSet(values) => {
-            if values.is_empty() {
-                return Err(PatternFault::Element);
-            }
-            MatchValue::ByteSet(values.clone())
-        }
-        WrittenValue::Number(number) => MatchValue::Number(*number),
-        WrittenValue::Property(name, word) => {
-            let BoundProperty(prop) = BoundProperty::try_from(word)?;
-            MatchValue::Read(slot(names, name), prop)
-        }
-        WrittenValue::Add(lhs, rhs) | WrittenValue::Subtract(lhs, rhs) => {
-            let left = Box::new(scalar(lhs, names)?);
-            let right = Box::new(scalar(rhs, names)?);
-            if ScalarDomain::from(left.as_ref()) != ScalarDomain::Number
-                || ScalarDomain::from(right.as_ref()) != ScalarDomain::Number
-            {
-                return Err(PatternFault::Element);
-            }
-            if matches!(value, WrittenValue::Add(..)) {
-                MatchValue::Add(left, right)
-            } else {
-                MatchValue::Subtract(left, right)
-            }
-        }
-        WrittenValue::Call(function, args) => match (function.as_ref(), args.as_slice()) {
-            (
-                words::BETWEEN,
-                [
-                    WrittenValue::Property(lhs, first),
-                    WrittenValue::Property(rhs, last),
-                ],
-            ) if first.as_ref() == words::TEXT && last.as_ref() == words::TEXT => {
-                MatchValue::Between(slot(names, lhs), slot(names, rhs))
-            }
-
-            (words::BIT_LENGTH, [source, base]) => {
-                let input = scalar(source, names)?;
-                let radix = scalar(base, names)?;
-                if ScalarDomain::from(&input) != ScalarDomain::Text
-                    || ScalarDomain::from(&radix) != ScalarDomain::Number
-                {
-                    return Err(PatternFault::Element);
-                }
-                MatchValue::BitLength(Box::new(input), Box::new(radix))
-            }
-            (words::STRIP_PREFIX | words::STRIP_SUFFIX, [source, WrittenValue::Bytes(prefix)]) => {
-                let input = scalar(source, names)?;
-                if ScalarDomain::from(&input) != ScalarDomain::Text {
-                    return Err(PatternFault::Element);
-                }
-                if function.as_ref() == words::STRIP_PREFIX {
-                    MatchValue::StripPrefix(Box::new(input), prefix.clone())
-                } else {
-                    MatchValue::StripSuffix(Box::new(input), prefix.clone())
-                }
-            }
-            (words::LEN, [source]) => {
-                let input = scalar(source, names)?;
-                if ScalarDomain::from(&input) != ScalarDomain::Text {
-                    return Err(PatternFault::Element);
-                }
-                MatchValue::CharLen(Box::new(input))
-            }
-            _ => return Err(PatternFault::Element),
-        },
-    })
-}
-
-/// Resolve both operands and reject ill-typed comparisons.
-fn condition(
-    test: &WrittenComparison,
-    names: &mut Vec<WordText>,
-) -> Result<MatchCondition, PatternFault> {
-    if let (WrittenValue::Property(owner, key), WrittenValue::Path(query)) =
-        (&test.left, &test.right)
-        && key.as_ref() == words::FLOW_PATH
-        && test.operator.as_ref() == words::EQUAL
-    {
-        return Ok(MatchCondition {
-            left: MatchValue::Read(
-                slot(names, owner),
-                MatchProperty::Fact(SyntaxProperty::FlowPath),
-            ),
-            comparison: Comparison::Equal,
-            right: MatchValue::Path(query.clone()),
-        });
-    }
-    let left = if let WrittenValue::Call(name, args) = &test.left
-        && matches!(name.as_ref(), words::MAX | words::COUNT_DISTINCT)
-        && let [input] = args.as_slice()
-    {
-        let column = series(input, names)?;
-        if name.as_ref() == words::MAX {
-            MatchValue::Maximum(column)
-        } else {
-            MatchValue::DistinctCount(column)
-        }
-    } else if let WrittenValue::Call(name, args) = &test.left
-        && name.as_ref() == words::SAME_SET
-        && let [
-            WrittenValue::Property(lhs, first),
-            WrittenValue::Property(rhs, last),
-        ] = args.as_slice()
-        && first.as_ref() == words::TEXT
-        && last.as_ref() == words::TEXT
-    {
-        MatchValue::SameSet(slot(names, lhs), slot(names, rhs))
-    } else {
-        scalar(&test.left, names)?
-    };
-    let right = scalar(&test.right, names)?;
-    if ScalarDomain::from(&left) != ScalarDomain::from(&right) {
-        return Err(PatternFault::Element);
-    }
-    let comparison = match test.operator.as_ref() {
-        words::EQUAL => Comparison::Equal,
-        words::UNEQUAL => Comparison::Unequal,
-        words::LESS => Comparison::Less,
-        words::AT_MOST => Comparison::AtMost,
-        words::GREATER => Comparison::Greater,
-        words::AT_LEAST => Comparison::AtLeast,
-        words::MATCHES if matches!(right, MatchValue::Bytes(_)) => Comparison::Matches,
-        words::EXCLUDES if matches!(right, MatchValue::Bytes(_)) => Comparison::Excludes,
-        words::IN if matches!(right, MatchValue::ByteSet(_)) => Comparison::In,
-        op if matches!(right, MatchValue::ByteSet(_))
-            && op
-                .strip_prefix(words::NOT)
-                .is_some_and(|rest| rest.trim() == words::IN) =>
-        {
-            Comparison::NotIn
-        }
-        words::STARTS_WITH if matches!(right, MatchValue::Bytes(_)) => Comparison::StartsWith,
-        op if matches!(right, MatchValue::Bytes(_))
-            && op
-                .strip_prefix(words::NOT)
-                .is_some_and(|rest| rest.trim() == words::STARTS_WITH) =>
-        {
-            Comparison::NotStartsWith
-        }
-        words::ENDS_WITH if matches!(right, MatchValue::Bytes(_)) => Comparison::EndsWith,
-        op if matches!(right, MatchValue::Bytes(_))
-            && op
-                .strip_prefix(words::NOT)
-                .is_some_and(|rest| rest.trim() == words::ENDS_WITH) =>
-        {
-            Comparison::NotEndsWith
-        }
-        _ => return Err(PatternFault::Element),
-    };
-    if ScalarDomain::from(&left) == ScalarDomain::Expression
-        && !matches!(comparison, Comparison::Equal | Comparison::Unequal)
-    {
-        return Err(PatternFault::Element);
-    }
-    Ok(MatchCondition {
-        left,
-        comparison,
-        right,
-    })
-}
-
-/// Only numeric provider columns can enter window arithmetic.
-fn series(value: &WrittenValue, names: &mut Vec<WordText>) -> Result<Series, PatternFault> {
-    if let WrittenValue::Subtract(lhs, rhs) = value {
-        return Ok(Series::Difference(
-            Box::new(series(lhs, names)?),
-            Box::new(series(rhs, names)?),
-        ));
-    }
-    if let WrittenValue::Call(name, args) = value
-        && name.as_ref() == words::PRIOR_MAX
-        && let [values, keys] = args.as_slice()
-    {
-        return Ok(Series::PriorMax(
-            Box::new(series(values, names)?),
-            Box::new(series(keys, names)?),
-        ));
-    }
-    if let WrittenValue::Property(..) = value {
-        let column = scalar(value, names)?;
-        if let MatchValue::Read(slot, MatchProperty::Start) = column {
-            return Ok(Series::Start(slot));
-        }
-        if ScalarDomain::from(&column) == ScalarDomain::Number
-            && let MatchValue::Read(slot, MatchProperty::Fact(field)) = column
-        {
-            return Ok(Series::Column(slot, field));
-        }
-    }
-    Err(PatternFault::Element)
 }

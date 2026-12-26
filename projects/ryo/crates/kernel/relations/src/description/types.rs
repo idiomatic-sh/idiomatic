@@ -268,22 +268,12 @@ pub enum SyntaxProperty {
     NumericSuffix,
     /// Floating-point form.
     NumericFloat,
-    /// Explicit numeric type width.
-    NumericWidth,
     /// Inclusive lower bound of an integer or range.
     RangeStart,
     /// Sortable key for a signed numeric constant.
     NumericOrder,
     /// Inclusive upper bound of an integer or range.
     RangeEnd,
-    /// Numeric fraction length.
-    NumericFractionLength,
-    /// Numeric integer length.
-    NumericIntegerLength,
-    /// Numeric fraction group.
-    NumericFractionGroup,
-    /// Numeric integer group.
-    NumericIntegerGroup,
     /// Static spelling of a name or constant key.
     StaticName,
     /// Import-resolved dotted or path-qualified symbol name (e.g. `asyncio.timeout`, `std::mem::drop`).

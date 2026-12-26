@@ -1,3 +1,0 @@
-let hits = select d.id, d.file, d.span from "syntax-tree" as d where d.kind = "call";
-let kept = project(columns=["id"], from=hits, columns=["span", "file"]);
-emit kept subject file key(span);

@@ -20,7 +20,7 @@ use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
 use ryo_language::connection::concepts::fillers::interface::{FileNotes, NamedFills};
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
-use ryo_operators::run::types::TextCarriage;
+use ryo_language::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::terms::types::{AbsenceCause, ReasonName, UnknownName, UnknownReason};
 use ryo_table::table::types::{Count, NameText, Offset};

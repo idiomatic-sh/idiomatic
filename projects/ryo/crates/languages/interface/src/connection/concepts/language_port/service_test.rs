@@ -44,7 +44,7 @@ use crate::connection::types::{
 use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::run::types::TextCarriage;
+use ryo_relations::rows::types::TextCarriage;
 use ryo_relations::catalog::schema::WorkspaceMemberRow;
 use ryo_relations::{
     catalog::types::{Expansions, Relation},

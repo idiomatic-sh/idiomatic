@@ -8,24 +8,33 @@ producer = "Handwritten contract and expected projection on the base revision."
 [[files]]
 path = "rule.txt"
 roles = ["input"]
-sha256 = "41b6d7948df486a44d8909537ce0fcedfbce05196657120a2807fa4704e19dd9"
+sha256 = "5903413de75987fd5675aad8356d9f3181eb54064aeff0d8400ea9f146ea1308"
 
 [[files]]
 path = "expected.txt"
 roles = ["expected"]
-sha256 = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+sha256 = "73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac"
 
 [components]
 "ryoql.pattern" = "src/pattern/service.rs"
+"ryoql.query_tokens" = "src/query_tokens/service.rs"
 
 [operations]
 "ryoql.pattern" = 1
+"ryoql.query_tokens" = 1
 
 [expected_outputs]
 "ryoql.pattern" = ["projection"]
+"ryoql.query_tokens" = ["leading-word"]
 
 [[points]]
 operation = "ryoql.pattern"
 point = "ryo_ryoql::pattern::service"
 calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::query_tokens::service"
+calls = 2
 counts = {}

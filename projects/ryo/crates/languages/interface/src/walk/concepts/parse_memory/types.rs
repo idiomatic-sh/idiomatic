@@ -2,8 +2,7 @@
 use crate::author::types::{ByteSlice, SourcePath};
 use crate::connection::errors::WalkError;
 use crate::connection::types::{FileCompleteness, FillCompleteness, LanguageConnection};
-use ryo_operators::operator_catalog::errors::RenderContext;
-use ryo_operators::render_rows::types::RenderOutcome;
+use ryo_relations::rows::types::{RenderContext, RenderOutcome};
 use ryo_table::table::types::Count;
 
 /// Publication state of a visitor probe.

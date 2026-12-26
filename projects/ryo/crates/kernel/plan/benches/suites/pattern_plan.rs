@@ -8,22 +8,28 @@ use ryo_relations::description::types::{KindVocabulary, KindWord, LanguageName};
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
+use ryo_ryoql::pattern::types::PatternLibrary;
+
 /// One independently selected service replay.
 pub(crate) struct PatternPlanReplay;
+
 impl ReplayCase<RecordingKit> for PatternPlanReplay {
     const OPERATION: OperationId = OperationId::new("plan.pattern_plan");
     type Prepared = (String, KindVocabulary, RecordingKit);
     type Expected = usize;
     type Output<'a> = Result<MatchPlan, PatternFault>;
+
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let source = str::from_utf8(capture.file("rule.txt")?)
             .map_err(|error| ReplayError::new(error.to_string()))?
+            .trim()
             .to_owned();
         let oracle = str::from_utf8(capture.file("expected.txt")?)
-            .map_err(|error| ReplayError::new(error.to_string()))?;
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .trim();
         Ok(Preparation {
             prepared: (
                 source,
@@ -42,22 +48,33 @@ impl ReplayCase<RecordingKit> for PatternPlanReplay {
                 .map_err(|error| ReplayError::new(error.to_string()))?,
         })
     }
+
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let service = crate::graph::patterns(state.2.clone(), Off);
+        let tokens = ryo_ryoql::query_tokens::factory::new(Off);
+        let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::default(), Off);
+        let planner = ryo_plan::factory::new(parser, state.2.clone());
         let plan = PatternPlanServicePort::lower(
-            &service,
+            &planner,
             state.0.as_str().into(),
             &state.1,
             1_usize.into(),
         )?;
-        let _profile = PatternPlanServicePort::explain(&service, &plan);
+        let profile = PatternPlanServicePort::explain(&planner, &plan);
+        debug_assert_eq!(usize::from(profile.clauses), 1, "expected one compiled clause");
         Ok(plan)
     }
+
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        let correct=actual.is_ok_and(|plan|plan.first.root.capture==CaptureMode::Project && matches!(plan.first.root.kinds.as_slice(),[kind] if usize::from(u16::from(*kind))==*expected));
+        let correct = actual.is_ok_and(|plan| {
+            plan.first.root.capture == CaptureMode::Project
+                && matches!(
+                    plan.first.root.kinds.as_slice(),
+                    [kind] if usize::from(u16::from(*kind)) == *expected
+                )
+        });
         checks.check(
             "projection",
             if correct {

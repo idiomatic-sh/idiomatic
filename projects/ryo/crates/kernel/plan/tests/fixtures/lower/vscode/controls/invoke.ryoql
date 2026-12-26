@@ -1,3 +1,0 @@
-import keep from "shared/filter";
-let hits = keep(nodes="syntax-tree", wanted="identifier-token");
-emit hits subject file key(span);
