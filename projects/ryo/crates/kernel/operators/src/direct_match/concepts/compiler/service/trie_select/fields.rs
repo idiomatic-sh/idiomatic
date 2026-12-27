@@ -334,6 +334,9 @@ fn target_has_exact_split(target: &CompiledShape) -> Flag {
         || matches!(exact_op_set(target), TextSet::Set(_))
         || has_fact_zero(target, SyntaxProperty::BindingReads) == Flag::Raised
         || has_fact_zero(target, SyntaxProperty::BindingValueReads) == Flag::Raised
+        || has_fact_zero(target, SyntaxProperty::NumericExact) == Flag::Raised
+        || has_fact_zero(target, SyntaxProperty::StringEscaped) == Flag::Raised
+        || has_fact_zero(target, SyntaxProperty::ExpressionPure) == Flag::Raised
     {
         Flag::Raised
     } else {
@@ -426,6 +429,15 @@ const fn pending_fact_zero_split(prop: SyntaxProperty) -> ChildSingleTest {
         SyntaxProperty::BindingValueReads => {
             ChildSingleTest::One(PendingChildSplit::BindingValueReadsZero)
         }
+        SyntaxProperty::NumericExact => ChildSingleTest::One(PendingChildSplit::NumericExactZero),
+        SyntaxProperty::StringEscaped => ChildSingleTest::One(PendingChildSplit::StringEscapedZero),
+        SyntaxProperty::ExpressionPure => {
+            ChildSingleTest::One(PendingChildSplit::ExpressionPureZero)
+        }
+        SyntaxProperty::FlowReachable => ChildSingleTest::One(PendingChildSplit::FlowReachableZero),
+        SyntaxProperty::FlowImplicitReturn => {
+            ChildSingleTest::One(PendingChildSplit::FlowImplicitReturnZero)
+        }
         SyntaxProperty::StaticName
         | SyntaxProperty::QualifiedName
         | SyntaxProperty::BindingState
@@ -433,7 +445,6 @@ const fn pending_fact_zero_split(prop: SyntaxProperty) -> ChildSingleTest {
         | SyntaxProperty::BindingKind
         | SyntaxProperty::BindingTarget
         | SyntaxProperty::ExpressionKey
-        | SyntaxProperty::ExpressionPure
         | SyntaxProperty::NumericRadix
         | SyntaxProperty::NumericValue
         | SyntaxProperty::NumericDigits
@@ -442,18 +453,14 @@ const fn pending_fact_zero_split(prop: SyntaxProperty) -> ChildSingleTest {
         | SyntaxProperty::RangeStart
         | SyntaxProperty::NumericOrder
         | SyntaxProperty::RangeEnd
-        | SyntaxProperty::NumericExact
         | SyntaxProperty::StringDecoded
         | SyntaxProperty::StringRaw
-        | SyntaxProperty::StringEscaped
         | SyntaxProperty::DecorationTarget
         | SyntaxProperty::DecorationArguments
         | SyntaxProperty::DecorationItem
         | SyntaxProperty::BindingId
         | SyntaxProperty::BindingWrites
         | SyntaxProperty::ScopeId
-        | SyntaxProperty::FlowReachable
-        | SyntaxProperty::FlowImplicitReturn
         | SyntaxProperty::PatternStatus
         | SyntaxProperty::PatternFlags
         | SyntaxProperty::PatternCharacter

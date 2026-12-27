@@ -12,9 +12,29 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Compatibility, ExpressionKey, SyntaxItemKey, SyntaxValue,
 };
-use ryo_language::{ByteSpan, Count, Flag, KindBits, NameText};
+use ryo_language::{ByteSpan, Count, Flag, KindBits, NameText, SyntaxProperty};
 use ryo_plan::pattern_plan::types::Comparison;
 use std::cmp::Ordering;
+
+/// Return `Flag::Raised` for single-valued textual properties that support zero-alloc `with_fact_bytes`.
+#[inline]
+pub(super) const fn is_borrowed_text_fact(prop: SyntaxProperty) -> Flag {
+    if matches!(
+        prop,
+        SyntaxProperty::StaticName
+            | SyntaxProperty::QualifiedName
+            | SyntaxProperty::BindingKind
+            | SyntaxProperty::StringDecoded
+            | SyntaxProperty::StringRaw
+            | SyntaxProperty::NumericDigits
+            | SyntaxProperty::NumericSuffix
+            | SyntaxProperty::DecorationTarget
+    ) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
 
 /// Test whether an ASCII byte bit is set in a 2-word 128-bit ASCII bitmap.
 #[inline]

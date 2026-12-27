@@ -18,16 +18,20 @@ const MAX_TRIE_BYTE_SCAN: usize = 4096;
 
 /// Test whether an ASCII byte is present in a 128-bit ASCII bitset.
 #[inline]
-pub(super) fn ascii_mask_contains(mask: &[u64; 2], byte: u8) -> Flag {
-    if byte < 128 {
-        let word_idx = usize::from(byte >> 6_u8);
-        if let Some(&word) = mask.get(word_idx)
-            && (word & (1_u64 << (byte & 63_u8))) != 0
-        {
-            return Flag::Raised;
-        }
+pub(super) const fn ascii_mask_contains(mask: &[u64; 2], byte: u8) -> Flag {
+    if byte >= 128 {
+        return Flag::Lowered;
     }
-    Flag::Lowered
+    let word = if (byte >> 6_u8) == 0 {
+        mask[0]
+    } else {
+        mask[1]
+    };
+    if (word & (1_u64 << (byte & 63_u8))) != 0 {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
 }
 
 /// Slice a byte span out of `src`, returning `WalkError::Library` if out of bounds.
@@ -307,8 +311,7 @@ where
                             .unwrap_or(TRIE_EMPTY)
                     }
                 }
-                Some(_) => first_byte.non_ascii,
-                None => TRIE_EMPTY,
+                Some(_) | None => first_byte.non_ascii,
             }
         }
         SplitKey::FactZero { property, next } => match tree.fact(cur, *property)? {

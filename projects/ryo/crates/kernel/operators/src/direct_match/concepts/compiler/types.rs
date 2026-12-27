@@ -419,7 +419,7 @@ pub(super) struct ChunkItem<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ProvenFacts(
     /// Bitset of `PROVEN_*` constants.
-    pub(super) u8,
+    pub(super) u16,
 );
 
 /// Bitset of root edge indices already proven along all dispatch-trie paths.
@@ -455,6 +455,16 @@ pub(super) enum PendingChildSplit {
     BindingReadsZero,
     /// Zero binding-value-reads fact test on the field target.
     BindingValueReadsZero,
+    /// Zero numeric-exactness fact test on the field target.
+    NumericExactZero,
+    /// Zero string-escaped fact test on the field target.
+    StringEscapedZero,
+    /// Zero expression-purity fact test on the field target.
+    ExpressionPureZero,
+    /// Zero flow-reachability fact test on the field target.
+    FlowReachableZero,
+    /// Zero flow-implicit-return fact test on the field target.
+    FlowImplicitReturnZero,
 }
 
 /// Tracks a field edge currently opened in the dispatch trie awaiting discharge.

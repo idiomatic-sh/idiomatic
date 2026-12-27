@@ -593,9 +593,7 @@ pub(super) fn run_admit_merge(scratch: &mut ScreenWorkerScratch, program: &Direc
         .rule_has_emit
         .extend_from_slice(&base.base_rule_has_emit);
     scratch.admitted_bits.clear();
-    scratch
-        .admitted_bits
-        .extend(base.admitted_bits.iter().copied().map(BitWord));
+    scratch.admitted_bits.extend_from_slice(&base.admitted_bits);
     scratch.file_descend = base.descend_bits;
     scratch.descend_unknown = base.descend_unknown;
     scratch.has_token_roots = base.has_token_roots;

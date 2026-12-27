@@ -8,7 +8,7 @@ use super::super::concepts::vm_ir::schema::{
 use super::super::concepts::vm_ir::search::{
     CompiledByteFinder, CompiledByteRegex, CompiledMultiNeedle,
 };
-use super::{BitWord, ClauseId, DescendBits, RequiredAdjacentToken};
+use super::{BitWord, ClauseId, DescendBits, KindFlagBits, KindTokCount, RequiredAdjacentToken};
 use rustc_hash::FxHashSet;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, TokenSelection};
 use ryo_language::{Flag, KindBits, Offset, SyntaxProperty};
@@ -135,6 +135,17 @@ pub(crate) enum CompiledPolicy {
     AuditComments(Box<[Box<str>]>),
 }
 
+/// Adjacency scope required by a token-root clause on a preceding same-kind token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AdjacentSameKind {
+    /// No immediately adjacent same-kind token requirement.
+    None,
+    /// Immediately preceding significant token must share the same kind (`prior`).
+    Prior,
+    /// Immediately preceding lexical or trivia token must share the same kind (`prev`).
+    Prev,
+}
+
 /// Compact runtime metadata retained only for token-root clauses.
 #[derive(Clone, Debug)]
 pub(crate) struct TokenRootMeta {
@@ -148,8 +159,8 @@ pub(crate) struct TokenRootMeta {
     pub(crate) require_line_head: Flag,
     /// Raised when an earlier token of the same kind must exist.
     pub(crate) require_prior_same_kind: Flag,
-    /// Raised when an immediately adjacent token of the same kind must exist.
-    pub(crate) require_adjacent_same_kind: Flag,
+    /// Adjacency scope required for an immediately preceding same-kind token.
+    pub(crate) require_adjacent_same_kind: AdjacentSameKind,
     /// Raised when `owner_kinds` restricts the immediately owning AST node.
     pub(crate) has_owner_kinds: Flag,
     /// Allowed owning AST node kind mask.
@@ -306,14 +317,23 @@ pub(crate) struct FlatRegexClause {
     pub(crate) id_len: u16,
 }
 
+/// One 64-node bitmask word activated inside `trie_live` by a screened clause delta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TrieWordMask {
+    /// Zero-based word index into `trie_live`.
+    pub(crate) word: u32,
+    /// Bitmask merged with bitwise OR into `trie_live[word]`.
+    pub(crate) mask: u64,
+}
+
 /// Precomputed trie and kind-flag activation deltas for one screened clause.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ScreenedClauseDelta {
     /// Zero-based clause ordinal.
     pub(crate) clause: ClauseId,
-    /// Starting index in `BaseAdmitState::delta_trie_nodes`.
+    /// Starting index in `BaseAdmitState::delta_trie_words`.
     pub(crate) trie_start: u32,
-    /// Number of trie nodes activated by this clause.
+    /// Number of word-packed trie masks activated by this clause.
     pub(crate) trie_len: u32,
     /// Starting index in `BaseAdmitState::delta_kinds`.
     pub(crate) kind_start: u32,
@@ -353,7 +373,7 @@ pub(crate) struct CompactTokenScreen {
 #[derive(Clone, Debug)]
 pub(crate) struct BaseAdmitState {
     /// Baseline admitted-clause bitmask words (unscreened clauses pre-set).
-    pub(crate) admitted_bits: Box<[u64]>,
+    pub(crate) admitted_bits: Box<[BitWord]>,
     /// Per-rule baseline flag indicating whether an unscreened emit clause is active.
     pub(crate) base_rule_has_emit: Box<[Flag]>,
     /// Baseline AST descend-kind bitset from unscreened clauses.
@@ -375,9 +395,9 @@ pub(crate) struct BaseAdmitState {
     /// Baseline live trie-node bitset words.
     pub(crate) trie_live: Box<[BitWord]>,
     /// Baseline per-kind active/descend/token-cache flags.
-    pub(crate) kind_flags: Box<[u8]>,
+    pub(crate) kind_flags: Box<[KindFlagBits]>,
     /// Baseline per-kind active root-token clause counts.
-    pub(crate) kind_tok_counts: Box<[u16]>,
+    pub(crate) kind_tok_counts: Box<[KindTokCount]>,
     /// Deduplicated pool of per-clause `DescendBits` masks.
     pub(crate) descend_pool: Box<[DescendBits]>,
     /// Screened emit clause metadata.
@@ -396,14 +416,26 @@ pub(crate) struct BaseAdmitState {
     pub(crate) flat_regex_ids: Box<[u32]>,
     /// Compact post-parse node-kind presence screens.
     pub(crate) node_tree_screens: Box<[CompactNodeScreen]>,
+    /// Bitset of clauses having an entry in `node_tree_screens`.
+    pub(crate) node_screen_bits: Box<[u64]>,
+    /// Dense map from clause ordinal to index in `node_tree_screens` (`u16::MAX` if absent).
+    pub(crate) node_screen_slot: Box<[u16]>,
     /// Compact post-parse token-kind presence screens.
     pub(crate) token_tree_screens: Box<[CompactTokenScreen]>,
-    /// Flat pool of trie node ordinals referenced by `ScreenedClauseDelta`.
-    pub(crate) delta_trie_nodes: Box<[u32]>,
+    /// Bitset of clauses having an entry in `token_tree_screens`.
+    pub(crate) token_screen_bits: Box<[u64]>,
+    /// Dense map from clause ordinal to index in `token_tree_screens` (`u16::MAX` if absent).
+    pub(crate) token_screen_slot: Box<[u16]>,
+    /// Flat pool of word-packed trie masks referenced by `ScreenedClauseDelta`.
+    pub(crate) delta_trie_words: Box<[TrieWordMask]>,
     /// Flat pool of kind codes referenced by `ScreenedClauseDelta`.
     pub(crate) delta_kinds: Box<[u16]>,
     /// Per-screened-emit-clause activation deltas.
     pub(crate) screened_deltas: Box<[ScreenedClauseDelta]>,
+    /// Bitset of clauses having an entry in `screened_deltas`.
+    pub(crate) screened_delta_bits: Box<[u64]>,
+    /// Dense map from clause ordinal to index in `screened_deltas` (`u16::MAX` if absent).
+    pub(crate) screened_delta_slot: Box<[u16]>,
     /// Per-screened-exclude-clause activation deltas.
     pub(crate) exclude_deltas: Box<[ScreenedClauseDelta]>,
 }

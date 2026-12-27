@@ -2,8 +2,9 @@
 
 use super::super::constants::{
     PROVEN_BINDING_ACCESS, PROVEN_BINDING_KIND, PROVEN_BINDING_READS_ZERO, PROVEN_BINDING_STATE,
-    PROVEN_BINDING_TARGET, PROVEN_BINDING_VALUE_READS_ZERO, PROVEN_QUALIFIED_NAME,
-    PROVEN_STATIC_NAME, VM_INIT_CAP,
+    PROVEN_BINDING_TARGET, PROVEN_BINDING_VALUE_READS_ZERO, PROVEN_EXPRESSION_PURE_ZERO,
+    PROVEN_FLOW_IMPLICIT_RETURN_ZERO, PROVEN_FLOW_REACHABLE_ZERO, PROVEN_NUMERIC_EXACT_ZERO,
+    PROVEN_QUALIFIED_NAME, PROVEN_STATIC_NAME, PROVEN_STRING_ESCAPED_ZERO, VM_INIT_CAP,
 };
 use super::super::types::{ExportCaps, ProvenEdges, ProvenFacts, VmBuilder, VmReg, VmRootStep};
 use super::{classify, vm_analysis, vm_edge};
@@ -77,8 +78,12 @@ const fn fact_proven_bit(prop: SyntaxProperty) -> ProvenFacts {
         SyntaxProperty::BindingTarget => PROVEN_BINDING_TARGET,
         SyntaxProperty::BindingReads => PROVEN_BINDING_READS_ZERO,
         SyntaxProperty::BindingValueReads => PROVEN_BINDING_VALUE_READS_ZERO,
+        SyntaxProperty::NumericExact => PROVEN_NUMERIC_EXACT_ZERO,
+        SyntaxProperty::StringEscaped => PROVEN_STRING_ESCAPED_ZERO,
+        SyntaxProperty::ExpressionPure => PROVEN_EXPRESSION_PURE_ZERO,
+        SyntaxProperty::FlowReachable => PROVEN_FLOW_REACHABLE_ZERO,
+        SyntaxProperty::FlowImplicitReturn => PROVEN_FLOW_IMPLICIT_RETURN_ZERO,
         SyntaxProperty::ExpressionKey
-        | SyntaxProperty::ExpressionPure
         | SyntaxProperty::NumericRadix
         | SyntaxProperty::NumericValue
         | SyntaxProperty::NumericDigits
@@ -87,18 +92,14 @@ const fn fact_proven_bit(prop: SyntaxProperty) -> ProvenFacts {
         | SyntaxProperty::RangeStart
         | SyntaxProperty::NumericOrder
         | SyntaxProperty::RangeEnd
-        | SyntaxProperty::NumericExact
         | SyntaxProperty::StringDecoded
         | SyntaxProperty::StringRaw
-        | SyntaxProperty::StringEscaped
         | SyntaxProperty::DecorationTarget
         | SyntaxProperty::DecorationArguments
         | SyntaxProperty::DecorationItem
         | SyntaxProperty::BindingId
         | SyntaxProperty::BindingWrites
         | SyntaxProperty::ScopeId
-        | SyntaxProperty::FlowReachable
-        | SyntaxProperty::FlowImplicitReturn
         | SyntaxProperty::PatternStatus
         | SyntaxProperty::PatternFlags
         | SyntaxProperty::PatternCharacter
@@ -129,7 +130,13 @@ fn is_fact_proven(
         && match (fact_test.operator, &fact_test.expected) {
             (Comparison::Equal, CompiledFactConst::Number(0)) => matches!(
                 fact_test.property,
-                SyntaxProperty::BindingReads | SyntaxProperty::BindingValueReads
+                SyntaxProperty::BindingReads
+                    | SyntaxProperty::BindingValueReads
+                    | SyntaxProperty::NumericExact
+                    | SyntaxProperty::StringEscaped
+                    | SyntaxProperty::ExpressionPure
+                    | SyntaxProperty::FlowReachable
+                    | SyntaxProperty::FlowImplicitReturn
             ),
             (Comparison::Equal, CompiledFactConst::Bytes(bytes)) => !bytes.is_empty(),
             (Comparison::In, CompiledFactConst::ByteSet(byte_set)) => {

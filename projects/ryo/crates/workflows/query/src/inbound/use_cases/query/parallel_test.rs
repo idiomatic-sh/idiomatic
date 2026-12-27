@@ -119,8 +119,8 @@ fn in_flight_byte_budget_bounds_concurrent_in_flight_bytes_across_workers() {
     );
     assert_eq!(
         MAX_INFLIGHT_BYTES,
-        32_usize * 1024_usize * 1024_usize,
-        "production default cap must be 32 MiB"
+        192_usize * 1024_usize * 1024_usize,
+        "production default cap must be 192 MiB"
     );
 }
 

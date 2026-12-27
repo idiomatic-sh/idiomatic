@@ -100,16 +100,33 @@ fn intersect_regex_first_bytes(fb: &mut [u64; 2], matches: &[CompiledRegex]) {
     }
 }
 
-/// Computes the 128-bit ASCII first-byte allow-mask implied by `shape`'s local tests.
-pub(super) fn shape_first_byte(shape: &CompiledShape) -> FirstByteMask {
+/// First-byte allow-mask paired with whether non-ASCII or empty source slices remain possible.
+#[derive(Clone, Copy)]
+pub(super) struct FirstByteInfo {
+    /// 128-bit ASCII first-byte allow mask.
+    pub(super) mask: FirstByteMask,
+    /// Raised when restriction came only from negative ASCII prefixes (`not starts_with`).
+    pub(super) allows_non_ascii_or_empty: Flag,
+}
+
+/// Computes the 128-bit ASCII first-byte allow-mask and non-ASCII/empty eligibility of `shape`.
+pub(super) fn shape_first_byte_info(shape: &CompiledShape) -> FirstByteInfo {
     let mut fb = [u64::MAX; 2];
     for set in &shape.source_one_of {
         if set.is_empty() {
-            return FirstByteMask([0, 0]);
+            return FirstByteInfo {
+                mask: FirstByteMask([0, 0]),
+                allows_non_ascii_or_empty: Flag::Lowered,
+            };
         }
         intersect_word_set_first_bytes(&mut fb, set);
     }
     intersect_regex_first_bytes(&mut fb, &shape.matches);
+    let allows_non_ascii_or_empty = if fb == [u64::MAX; 2] {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
     for re in &shape.excludes {
         if let CompiledRegex::StartsWith(prefix) = re
             && let [byte] = prefix.as_ref()
@@ -118,7 +135,15 @@ pub(super) fn shape_first_byte(shape: &CompiledShape) -> FirstByteMask {
             clear_ascii_bit(&mut fb, *byte);
         }
     }
-    FirstByteMask(fb)
+    FirstByteInfo {
+        mask: FirstByteMask(fb),
+        allows_non_ascii_or_empty,
+    }
+}
+
+/// Computes the 128-bit ASCII first-byte allow-mask implied by `shape`'s local tests.
+pub(super) fn shape_first_byte(shape: &CompiledShape) -> FirstByteMask {
+    shape_first_byte_info(shape).mask
 }
 
 /// Reverses an ordered comparison operator when swapping its left and right operands.

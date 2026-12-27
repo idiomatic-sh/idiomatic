@@ -5,15 +5,12 @@ use super::super::super::constants::{
     USED_PARENT_ASCEND, WORD_MASK, WORD_SHIFT,
 };
 use super::super::super::types::{
-    ActiveFieldEdge, BuildCtx, ClauseIdSet, CompilerByte, EdgeRef, Entry, FirstByteMask,
-    KindBucket, KindCodeKey, ParentTarget, RarityScore, TrieAscent, TrieBuildState, TrieChoice,
-    TrieDepth, TrieMask,
+    ActiveFieldEdge, BuildCtx, ClauseIdSet, CompilerByte, EdgeRef, Entry, KindBucket, KindCodeKey,
+    ParentTarget, RarityScore, TrieAscent, TrieBuildState, TrieChoice, TrieDepth, TrieMask,
 };
 use super::super::{classify, gates, trie_select};
 use super::{compile_kind_lut, push_entry_for_kinds};
-use crate::direct_match::concepts::vm_ir::schema::{
-    CompiledNeedle, RequiredNeedle, TRIE_EMPTY, TrieId,
-};
+use crate::direct_match::concepts::vm_ir::schema::{CompiledNeedle, RequiredNeedle, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::{FirstByteSplit, KindLut, SplitKey, TrieNode};
 use crate::direct_match::schema::internal::CompiledShape;
 use rustc_hash::FxHashMap;
@@ -140,14 +137,14 @@ pub(in super::super) fn build_first_byte_split(
     if (ctx.used_mask.0 & USED_FIRST_BYTE) != 0 {
         return TrieChoice::Unbuilt;
     }
-    let mut restricted: Vec<(usize, Entry<'_>, FirstByteMask)> = Vec::new();
+    let mut restricted: Vec<(usize, Entry<'_>, gates::FirstByteInfo)> = Vec::new();
     let mut wildcard = Vec::new();
     for (idx, &entry) in entries.iter().enumerate() {
-        let fb = gates::shape_first_byte(entry.shape);
-        if fb.0[0].count_ones() + fb.0[1].count_ones() < 64 {
-            restricted.push((idx, entry, fb));
-        } else {
+        let info = gates::shape_first_byte_info(entry.shape);
+        if info.mask.0 == [u64::MAX; 2] {
             wildcard.push(entry);
+        } else {
+            restricted.push((idx, entry, info));
         }
     }
     if restricted.is_empty() {
@@ -155,9 +152,13 @@ pub(in super::super) fn build_first_byte_split(
     }
     restricted.sort_unstable_by_key(|(idx, entry, _)| (entry.cid.0, *idx));
     let mut by_byte: Vec<Vec<Entry<'_>>> = vec![Vec::new(); usize::from(ASCII_LIMIT)];
-    for &(_, entry, fb) in &restricted {
-        push_entry_first_byte_word(&mut by_byte, 0, fb.0[0], entry);
-        push_entry_first_byte_word(&mut by_byte, 64, fb.0[1], entry);
+    let mut non_ascii_entries: Vec<Entry<'_>> = Vec::new();
+    for &(_, entry, info) in &restricted {
+        push_entry_first_byte_word(&mut by_byte, 0, info.mask.0[0], entry);
+        push_entry_first_byte_word(&mut by_byte, 64, info.mask.0[1], entry);
+        if info.allows_non_ascii_or_empty == Flag::Raised {
+            non_ascii_entries.push(entry);
+        }
     }
     let mut lut = [u8::MAX; 128];
     let mut key_to_slot: FxHashMap<ClauseIdSet, u8> = FxHashMap::default();
@@ -197,13 +198,14 @@ pub(in super::super) fn build_first_byte_split(
         .into_iter()
         .map(|sub| state.build_node(&sub, next_ctx))
         .collect();
+    let non_ascii = state.build_node(&non_ascii_entries, next_ctx);
     let wild_id = state.build_node(&wildcard, next_ctx);
     TrieChoice::Built(state.alloc(
         TrieNode::Split {
             key: SplitKey::FirstByte(Box::new(FirstByteSplit {
                 lut,
                 buckets: buckets.into_boxed_slice(),
-                non_ascii: TRIE_EMPTY,
+                non_ascii,
             })),
             wildcard: wild_id,
         },

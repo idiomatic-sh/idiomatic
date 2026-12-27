@@ -352,6 +352,7 @@ where
 }
 
 /// Finalize `sess` after axis iteration finishes, flushing snapshots and invoking continuations.
+#[inline]
 pub(super) fn finish_axis<Owner, T>(
     session: &mut MatcherSessionService<'_, Owner, T>,
     run: &mut VmRun<'_, '_, T::Node>,

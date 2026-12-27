@@ -1,5 +1,7 @@
 //! Precomputed file-guard deduplication groups and base-admit bitsets + trie/kind deltas.
 
+mod deltas;
+
 use super::super::constants::{KF_ACTIVE, KF_CACHE_TOKS, WORD_BITS, WORD_MASK, WORD_SHIFT};
 use super::super::types::AdmitTables;
 use crate::direct_match::concepts::vm_ir::trie::ClauseSet;
@@ -7,12 +9,11 @@ use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::internal::{
     BaseAdmitState, CompactNodeScreen, CompactTokenScreen, FileGuardGroup, FlatLitClause,
     FlatRegexClause, SC_DESCEND_UNKNOWN, SC_HAS_TOKEN_ROOT, SC_IS_EXCLUDE, SC_NEEDS_ANCESTORS,
-    SC_NEEDS_CFG, SC_NEEDS_TOKENS, ScreenId, ScreenedClauseDelta, ScreenedClauseMeta,
-    TokenRootPresence,
+    SC_NEEDS_CFG, SC_NEEDS_TOKENS, ScreenId, ScreenedClauseMeta, TokenRootPresence,
 };
 use crate::direct_match::schema::{
     AdmittedMask, BitWord, ClauseId, CompiledClause, CompiledCondition, CompiledOrGroup,
-    DescendBits, RequiredAdjacentToken,
+    DescendBits, KindFlagBits, KindTokCount, RequiredAdjacentToken,
 };
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::MatchExtent;
@@ -107,29 +108,18 @@ fn for_each_clause_in_set(set: &ClauseSet, mut visit: impl FnMut(usize)) {
 
 /// Tests whether `set` intersects the `admitted` bitmask.
 fn clause_set_intersects(set: &ClauseSet, admitted: AdmittedMask<'_>) -> Flag {
-    if set.mask0 == 0 {
-        return Flag::Lowered;
-    }
-    if admitted
-        .0
-        .get(usize::from(set.word0))
-        .is_some_and(|&word| (word & set.mask0) != 0)
-    {
-        return Flag::Raised;
-    }
-    if set.extra.is_empty() {
-        return Flag::Lowered;
-    }
-    if set.extra.iter().any(|&(word_idx, mask)| {
-        admitted
+    let hit = set.mask0 != 0
+        && (admitted
             .0
-            .get(usize::from(word_idx))
-            .is_some_and(|&word| (word & mask) != 0)
-    }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
+            .get(usize::from(set.word0))
+            .is_some_and(|&word| (word & set.mask0) != 0)
+            || set.extra.iter().any(|&(word_idx, mask)| {
+                admitted
+                    .0
+                    .get(usize::from(word_idx))
+                    .is_some_and(|&word| (word & mask) != 0)
+            }));
+    if hit { Flag::Raised } else { Flag::Lowered }
 }
 
 /// Counts how many clauses in `set` are set in `admitted`.
@@ -153,43 +143,47 @@ fn clause_set_count_live(set: &ClauseSet, admitted: AdmittedMask<'_>) -> Count {
 
 /// Returns [`Flag::Raised`] if two condition slices have identical underlying conditions in order.
 fn same_condition_slice(left: &[CompiledCondition], right: &[CompiledCondition]) -> Flag {
-    if left.len() != right.len() {
-        return Flag::Lowered;
+    if left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(lhs, rhs)| lhs.condition == rhs.condition)
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
     }
-    for (lhs, rhs) in left.iter().zip(right) {
-        if lhs.condition != rhs.condition {
-            return Flag::Lowered;
-        }
-    }
-    Flag::Raised
 }
 
 /// Returns [`Flag::Raised`] if two file-OR groups have identical branches in order.
 fn same_file_or_group(left: &CompiledOrGroup, right: &CompiledOrGroup) -> Flag {
-    if left.0.len() != right.0.len() {
-        return Flag::Lowered;
+    if left.0.len() == right.0.len()
+        && left
+            .0
+            .iter()
+            .zip(&right.0)
+            .all(|(lhs, rhs)| same_condition_slice(lhs, rhs) == Flag::Raised)
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
     }
-    for (lhs_alt, rhs_alt) in left.0.iter().zip(&right.0) {
-        if same_condition_slice(lhs_alt, rhs_alt) == Flag::Lowered {
-            return Flag::Lowered;
-        }
-    }
-    Flag::Raised
 }
 
 /// Returns whether two clauses have identical file guards and file-OR groups.
 fn same_file_guards(left: &CompiledClause, right: &CompiledClause) -> Flag {
-    if left.file_or_groups.len() != right.file_or_groups.len()
-        || same_condition_slice(&left.file_guards, &right.file_guards) == Flag::Lowered
+    if left.file_or_groups.len() == right.file_or_groups.len()
+        && same_condition_slice(&left.file_guards, &right.file_guards) == Flag::Raised
+        && left
+            .file_or_groups
+            .iter()
+            .zip(&right.file_or_groups)
+            .all(|(lhs, rhs)| same_file_or_group(lhs, rhs) == Flag::Raised)
     {
-        return Flag::Lowered;
+        Flag::Raised
+    } else {
+        Flag::Lowered
     }
-    for (lhs_group, rhs_group) in left.file_or_groups.iter().zip(&right.file_or_groups) {
-        if same_file_or_group(lhs_group, rhs_group) == Flag::Lowered {
-            return Flag::Lowered;
-        }
-    }
-    Flag::Raised
 }
 
 /// Inserts `cid` into an existing matching file-guard group or creates a new group.
@@ -516,142 +510,6 @@ fn partition_clauses(
     Ok(state)
 }
 
-/// Appends `k16` into every clause bucket listed in `bucket`.
-fn push_kind_for_bucket(k16: u16, bucket: &[ClauseId], clause_kinds: &mut [Vec<u16>]) {
-    for &cid in bucket {
-        if let Some(list) = clause_kinds.get_mut(cid.0) {
-            list.push(k16);
-        }
-    }
-}
-
-/// Inverts a kind-to-clauses table into a clause-to-kinds table.
-fn invert_kind_buckets(
-    clause_count: Count,
-    by_kind: &[Vec<ClauseId>],
-) -> Result<Vec<Vec<u16>>, DirectCompileError> {
-    let mut clause_kinds: Vec<Vec<u16>> = vec![Vec::new(); clause_count.0];
-    for (kidx, bucket) in by_kind.iter().enumerate() {
-        if bucket.is_empty() {
-            continue;
-        }
-        let k16 = u16::try_from(kidx)
-            .ok()
-            .ok_or(DirectCompileError::InvalidCapture)?;
-        push_kind_for_bucket(k16, bucket, &mut clause_kinds);
-    }
-    Ok(clause_kinds)
-}
-
-/// Precomputed delta lists emitted when dynamically admitting screened clauses.
-struct DeltaTables {
-    /// Concatenated trie node IDs activated by screened clauses.
-    delta_trie_nodes: Vec<u32>,
-    /// Concatenated root syntax kinds activated by screened clauses.
-    delta_kinds: Vec<u16>,
-    /// Per-clause delta headers for screened emit clauses.
-    screened_deltas: Vec<ScreenedClauseDelta>,
-    /// Per-clause delta headers for screened exclude clauses.
-    exclude_deltas: Vec<ScreenedClauseDelta>,
-}
-
-/// Builds per-screened-clause trie-node and root-kind delta tables via a linear reverse incidence index.
-fn build_delta_tables(
-    inputs: &AdmitTableInputs<'_>,
-    screened_clauses: &[ClauseId],
-    base_trie_live: &[BitWord],
-) -> Result<DeltaTables, DirectCompileError> {
-    let clause_count = Count(inputs.clauses.len());
-    let emit_clause_kinds = invert_kind_buckets(clause_count, inputs.emit_by_kind)?;
-    let exclude_clause_kinds = invert_kind_buckets(clause_count, inputs.exclude_by_kind)?;
-    let mut is_screened = vec![Flag::Lowered; clause_count.0];
-    let mut is_exclude_flag = vec![Flag::Lowered; clause_count.0];
-    for &cid in screened_clauses {
-        if let Some(slot) = is_screened.get_mut(cid.0) {
-            *slot = Flag::Raised;
-        }
-        if let Some(clause) = inputs.clauses.get(cid.0)
-            && matches!(
-                clause.extent,
-                MatchExtent::Exclude(_) | MatchExtent::ExcludeSpan(_)
-            )
-            && let Some(slot) = is_exclude_flag.get_mut(cid.0)
-        {
-            *slot = Flag::Raised;
-        }
-    }
-    let mut clause_trie_nodes: Vec<Vec<u32>> = vec![Vec::new(); clause_count.0];
-    for (nid, set) in inputs.node_live.iter().enumerate() {
-        let n32 = u32::try_from(nid)
-            .ok()
-            .ok_or(DirectCompileError::InvalidCapture)?;
-        let base_live = base_trie_live
-            .get(nid >> u32::from(WORD_SHIFT))
-            .is_some_and(|word| (word.0 & (1_u64 << (nid & usize::from(WORD_MASK)))) != 0);
-        for_each_clause_in_set(set, |cidx| {
-            if is_screened.get(cidx).copied() == Some(Flag::Raised)
-                && (!base_live || is_exclude_flag.get(cidx).copied() == Some(Flag::Raised))
-                && let Some(list) = clause_trie_nodes.get_mut(cidx)
-            {
-                list.push(n32);
-            }
-        });
-    }
-
-    let mut delta_trie_nodes = Vec::new();
-    let mut delta_kinds = Vec::new();
-    let mut screened_deltas = Vec::with_capacity(screened_clauses.len());
-    let mut exclude_deltas = Vec::new();
-
-    for &cid in screened_clauses {
-        let Some(clause) = inputs.clauses.get(cid.0) else {
-            continue;
-        };
-        let is_exclude = is_exclude_flag.get(cid.0).copied() == Some(Flag::Raised);
-        let trie_start = u32::try_from(delta_trie_nodes.len())
-            .ok()
-            .ok_or(DirectCompileError::InvalidCapture)?;
-        let nodes = clause_trie_nodes.get(cid.0).map_or(&[][..], Vec::as_slice);
-        delta_trie_nodes.extend_from_slice(nodes);
-        let trie_len = u32::try_from(nodes.len())
-            .ok()
-            .ok_or(DirectCompileError::InvalidCapture)?;
-        let kind_start = u32::try_from(delta_kinds.len())
-            .ok()
-            .ok_or(DirectCompileError::InvalidCapture)?;
-        let src_kinds: &[u16] = if is_exclude {
-            exclude_clause_kinds.get(cid.0).map_or(&[], Vec::as_slice)
-        } else {
-            emit_clause_kinds.get(cid.0).map_or(&[], Vec::as_slice)
-        };
-        delta_kinds.extend_from_slice(src_kinds);
-        let kind_len = u16::try_from(src_kinds.len())
-            .ok()
-            .ok_or(DirectCompileError::InvalidCapture)?;
-        let delta = ScreenedClauseDelta {
-            clause: cid,
-            trie_start,
-            trie_len,
-            kind_start,
-            kind_len,
-            root_needs_tokens: clause.root_needs_tokens,
-            reuses_root_tokens: clause.reuses_root_tokens,
-        };
-        if is_exclude {
-            exclude_deltas.push(delta);
-        } else {
-            screened_deltas.push(delta);
-        }
-    }
-
-    Ok(DeltaTables {
-        delta_trie_nodes,
-        delta_kinds,
-        screened_deltas,
-        exclude_deltas,
-    })
-}
-
 /// Builds deduplicated file-guard groups, base-admit bitsets, and per-clause screening deltas.
 pub(super) fn build_admit_tables(
     inputs: &AdmitTableInputs<'_>,
@@ -677,7 +535,7 @@ pub(super) fn build_admit_tables(
         let tok_u16 = u16::try_from(tok_count.0)
             .ok()
             .ok_or(DirectCompileError::InvalidCapture)?;
-        base_kind_tok_counts.push(tok_u16);
+        base_kind_tok_counts.push(KindTokCount(tok_u16));
         let mut kf = 0_u8;
         if clause_set_intersects(cset, AdmittedMask(&state.base_admitted_bits)) == Flag::Raised {
             kf |= KF_ACTIVE;
@@ -688,13 +546,37 @@ pub(super) fn build_admit_tables(
                 kf |= KF_CACHE_TOKS;
             }
         }
-        base_kind_flags.push(kf);
+        base_kind_flags.push(KindFlagBits(kf));
     }
 
-    let deltas = build_delta_tables(inputs, &state.screened_clauses, &base_trie_live)?;
+    let deltas = deltas::build_delta_tables(inputs, &state.screened_clauses, &base_trie_live)?;
+    let clause_count = inputs.clauses.len();
+    let word_count = state.base_admitted_bits.len();
+    let node_idx = deltas::build_clause_slot_index(
+        clause_count,
+        word_count,
+        state
+            .node_tree_screens
+            .iter()
+            .map(|entry| usize::from(entry.cid)),
+    )?;
+    let token_idx = deltas::build_clause_slot_index(
+        clause_count,
+        word_count,
+        state
+            .token_tree_screens
+            .iter()
+            .map(|entry| usize::from(entry.cid)),
+    )?;
+    let delta_idx = deltas::build_clause_slot_index(
+        clause_count,
+        word_count,
+        deltas.screened_deltas.iter().map(|delta| delta.clause.0),
+    )?;
+    let admitted_bits: Box<[BitWord]> = state.base_admitted_bits.into_iter().map(BitWord).collect();
 
     let base_admit = BaseAdmitState {
-        admitted_bits: state.base_admitted_bits.into_boxed_slice(),
+        admitted_bits,
         base_rule_has_emit: state.base_rule_has_emit.into_boxed_slice(),
         descend_bits: state.base_descend,
         descend_words,
@@ -716,10 +598,16 @@ pub(super) fn build_admit_tables(
         flat_regex_clauses: state.flat_regex_clauses.into_boxed_slice(),
         flat_regex_ids: state.flat_regex_ids.into_boxed_slice(),
         node_tree_screens: state.node_tree_screens.into_boxed_slice(),
+        node_screen_bits: node_idx.bits,
+        node_screen_slot: node_idx.slots,
         token_tree_screens: state.token_tree_screens.into_boxed_slice(),
-        delta_trie_nodes: deltas.delta_trie_nodes.into_boxed_slice(),
+        token_screen_bits: token_idx.bits,
+        token_screen_slot: token_idx.slots,
+        delta_trie_words: deltas.delta_trie_words.into_boxed_slice(),
         delta_kinds: deltas.delta_kinds.into_boxed_slice(),
         screened_deltas: deltas.screened_deltas.into_boxed_slice(),
+        screened_delta_bits: delta_idx.bits,
+        screened_delta_slot: delta_idx.slots,
         exclude_deltas: deltas.exclude_deltas.into_boxed_slice(),
     };
     Ok(AdmitTables {

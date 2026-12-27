@@ -3,7 +3,7 @@
 use super::super::{classify, gates, trie_select};
 use crate::direct_match::concepts::vm_ir::schema::{CompiledRegex, KeyOrderGuard};
 use crate::direct_match::schema::internal::{
-    CompiledEdge, CompiledPolicy, CompiledShape, TokenRootMeta, TokenRootPresence,
+    AdjacentSameKind, CompiledEdge, CompiledPolicy, CompiledShape, TokenRootMeta, TokenRootPresence,
 };
 use crate::direct_match::schema::{CompiledCondition, CompiledOrGroup, RequiredAdjacentToken};
 use rustc_hash::FxHashSet;
@@ -616,8 +616,10 @@ fn collect_token_root_anc_masks(
 enum SameKindNavScope {
     /// Any prior, previous, or after sibling edge.
     PriorPrevOrAfter,
-    /// Only immediately preceding sibling edges (`Prior` or `Prev`).
-    PriorOrPrev,
+    /// Only immediately preceding significant sibling edges (`Prior`).
+    PriorOnly,
+    /// Only immediately preceding lexical/trivia sibling edges (`Prev`).
+    PrevOnly,
 }
 
 /// Returns [`Flag::Raised`] if a single-kind token root requires a same-kind sibling along `scope`.
@@ -629,9 +631,8 @@ fn requires_same_kind_token_edge(root: &CompiledShape, scope: SameKindNavScope) 
                     edge.navigation,
                     Navigation::Prior | Navigation::Prev | Navigation::After
                 ),
-                SameKindNavScope::PriorOrPrev => {
-                    matches!(edge.navigation, Navigation::Prior | Navigation::Prev)
-                }
+                SameKindNavScope::PriorOnly => edge.navigation == Navigation::Prior,
+                SameKindNavScope::PrevOnly => edge.navigation == Navigation::Prev,
             };
             if classify::pos_seal(edge.seal) == Flag::Raised
                 && nav_matches
@@ -688,7 +689,13 @@ pub(super) fn build_token_root_presence(inputs: &TokenRootInputs<'_>) -> TokenRo
     let require_prior_same_kind =
         requires_same_kind_token_edge(root, SameKindNavScope::PriorPrevOrAfter);
     let require_adjacent_same_kind =
-        requires_same_kind_token_edge(root, SameKindNavScope::PriorOrPrev);
+        if requires_same_kind_token_edge(root, SameKindNavScope::PrevOnly) == Flag::Raised {
+            AdjacentSameKind::Prev
+        } else if requires_same_kind_token_edge(root, SameKindNavScope::PriorOnly) == Flag::Raised {
+            AdjacentSameKind::Prior
+        } else {
+            AdjacentSameKind::None
+        };
     let flat_scope = if root.element == MatchElement::Token
         && root.edges.is_empty()
         && root.field_index_tests.is_empty()

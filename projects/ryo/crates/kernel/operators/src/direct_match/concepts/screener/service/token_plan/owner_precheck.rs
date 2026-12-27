@@ -4,15 +4,162 @@ use super::{ObservedToken, is_line_head};
 use crate::direct_match::concepts::screener::types::{
     OwnerBucketPrecheck, PrecheckChunkRange, PrecheckState, ScreenWorkerScratch,
 };
-use crate::direct_match::concepts::vm_ir::trie::FusedBucket;
-use crate::direct_match::schema::internal::{FG_HAS_FIRST_BYTE, FG_HAS_MAX_END, TokenRootPresence};
+use crate::direct_match::concepts::vm_ir::fused::{
+    LineNumberQuery, LiveChunkList, OwnerKindQuery, dispatch_fused_bucket,
+};
+use crate::direct_match::concepts::vm_ir::trie::{FusedBucket, FusedRegexChunk};
+use crate::direct_match::schema::internal::{
+    AdjacentSameKind, FG_HAS_FIRST_BYTE, FG_HAS_MAX_END, TokenRootPresence,
+};
 use crate::direct_match::schema::{DirectProgram, SourceBytes};
 use ryo_language::Flag;
+
+/// Whether a prechecked file token matched at least one candidate AST-owned token-root clause.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TokenHitState {
+    /// No candidate clause has matched this token yet.
+    Unmatched,
+    /// At least one candidate clause matched this token.
+    Matched,
+}
+
+/// Borrowed per-token precheck context keeping `dispatch_prechecked_bucket` compact.
+pub(super) struct PrecheckTokenCtx<'a> {
+    /// Streamed token and adjacency metadata currently under precheck.
+    pub(super) observed: ObservedToken,
+    /// Raw bytes of `observed.tok`.
+    pub(super) tbytes: &'a [u8],
+    /// Full file source bytes.
+    pub(super) source: SourceBytes<'a>,
+    /// Compiled pack program.
+    pub(super) program: &'a DirectProgram,
+}
+
+/// Mutable split-borrowed precheck tables passed to `dispatch_prechecked_bucket` (zero clone).
+pub(super) struct PrecheckDispatchState<'a> {
+    /// Per-clause eligibility state for active AST-owned token roots.
+    pub(super) clause_precheck: &'a [PrecheckState],
+    /// Per-clause survival flags updated when a candidate token matches.
+    pub(super) clause_survived: &'a mut [Flag],
+}
 
 /// Retained capacity cap for reusable flat precheck chunk-index scratch buffers.
 const PRECHECK_CHUNKS_RETAIN_CAP: usize = 256;
 /// Retained capacity cap for reusable precheck line-start buffers.
 const PRECHECK_LINES_RETAIN_CAP: usize = 512;
+
+/// Test whether a candidate precheck token satisfies a token-root clause's fast gate, adjacency, and regexes.
+#[inline]
+pub(super) fn precheck_token_matches(
+    source: SourceBytes<'_>,
+    observed: ObservedToken,
+    tbytes: &[u8],
+    clause: &crate::direct_match::schema::CompiledClause,
+    meta: &crate::direct_match::schema::internal::TokenRootMeta,
+    gate: crate::direct_match::concepts::vm_ir::schema::ClauseFastGate,
+) -> Flag {
+    if meta.require_adjacent_same_kind != AdjacentSameKind::None
+        && observed.adjacent_same_kind == Flag::Lowered
+    {
+        return Flag::Lowered;
+    }
+    if (gate.flags & FG_HAS_MAX_END) != 0 && observed.tok.span.end.0 > gate.max_end {
+        return Flag::Lowered;
+    }
+    if tbytes.len() < usize::from(gate.min_len) {
+        return Flag::Lowered;
+    }
+    if gate.needle_a != 0 {
+        let found = if gate.needle_b != 0 {
+            memchr::memchr2(gate.needle_a, gate.needle_b, tbytes).is_some()
+        } else {
+            memchr::memchr(gate.needle_a, tbytes).is_some()
+        };
+        if !found {
+            return Flag::Lowered;
+        }
+    }
+    if (gate.flags & FG_HAS_FIRST_BYTE) != 0
+        && let Some(&byte) = tbytes.first()
+        && byte < 128
+        && super::super::bytes::ascii_mask_contains(&clause.first_byte, byte) == Flag::Lowered
+    {
+        return Flag::Lowered;
+    }
+    if meta.require_line_head == Flag::Raised
+        && is_line_head(source, observed.tok.span.start) == Flag::Lowered
+    {
+        return Flag::Lowered;
+    }
+    if meta.root_matches.iter().all(|regex| {
+        super::super::bytes::compiled_regex_matches(regex, SourceBytes(tbytes)) == Flag::Raised
+    }) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Test whether any clause in `chunk` is active in `precheck_states`.
+#[inline]
+fn chunk_has_precheck(chunk: &FusedRegexChunk, precheck_states: &[PrecheckState]) -> Flag {
+    if chunk
+        .clauses
+        .iter()
+        .any(|cid| precheck_states.get(cid.0) == Some(&PrecheckState::Active))
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Append live regex chunk indices for `bucket` into `out`.
+pub(super) fn append_precheck_live_chunks(
+    bucket: &FusedBucket,
+    precheck_states: &[PrecheckState],
+    out: &mut Vec<usize>,
+) {
+    for (ci, chunk) in bucket.regex_chunks.iter().enumerate() {
+        if chunk_has_precheck(chunk, precheck_states) == Flag::Raised {
+            out.push(ci);
+        }
+    }
+}
+
+/// Test whether `bucket.exact_line` contains at least one active precheck clause.
+#[inline]
+pub(super) fn bucket_has_active_line_exact(
+    bucket: &FusedBucket,
+    precheck_states: &[PrecheckState],
+) -> Flag {
+    if bucket.exact_line.is_empty() == Flag::Lowered
+        && bucket
+            .exact_line
+            .clauses()
+            .any(|cid| precheck_states.get(cid.0) == Some(&PrecheckState::Active))
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Collect live regex chunk indices for `bucket` into flat `out`, returning `(start, len)`.
+pub(super) fn collect_precheck_live_chunks(
+    bucket: &FusedBucket,
+    precheck_states: &[PrecheckState],
+    out: &mut Vec<usize>,
+) -> PrecheckChunkRange {
+    let start = out.len();
+    append_precheck_live_chunks(bucket, precheck_states, out);
+    PrecheckChunkRange {
+        scanned: Flag::Raised,
+        has_active_line_exact: bucket_has_active_line_exact(bucket, precheck_states),
+        start: u32::try_from(start).unwrap_or(0),
+        len: u16::try_from(out.len().saturating_sub(start)).unwrap_or(0),
+    }
+}
 
 /// Ensure reusable flat precheck scratch arrays on `scratch` are sized to `kind_buckets` and clean.
 pub(super) fn reset_precheck_scratch(scratch: &mut ScreenWorkerScratch, kind_buckets: usize) {
@@ -101,7 +248,12 @@ pub(super) fn init_owner_precheck(
         } else {
             u32::MAX
         };
-        match (meta.require_adjacent_same_kind, meta.require_line_head) {
+        let needs_adj = if meta.require_adjacent_same_kind == AdjacentSameKind::None {
+            Flag::Lowered
+        } else {
+            Flag::Raised
+        };
+        match (needs_adj, meta.require_line_head) {
             (Flag::Lowered, Flag::Lowered) => {
                 if state.has_any == Flag::Lowered || max_end > state.max_any_end {
                     state.max_any_end = max_end;
@@ -217,7 +369,12 @@ pub(super) fn mark_surviving_owner_clauses(
         } else {
             u32::MAX
         };
-        let survived = match (meta.require_adjacent_same_kind, meta.require_line_head) {
+        let needs_adj = if meta.require_adjacent_same_kind == AdjacentSameKind::None {
+            Flag::Lowered
+        } else {
+            Flag::Raised
+        };
+        let survived = match (needs_adj, meta.require_line_head) {
             (Flag::Lowered, Flag::Lowered) => state.min_any_end <= max_end,
             (Flag::Lowered, Flag::Raised) => {
                 state.seen_line_head == Flag::Raised && state.min_line_head_end <= max_end
@@ -232,5 +389,53 @@ pub(super) fn mark_surviving_owner_clauses(
         if survived && let Some(slot) = scratch.tok_clause_survived.get_mut(cid.0) {
             *slot = Flag::Raised;
         }
+    }
+}
+
+/// Dispatch one prechecked file token against a single `FusedBucket` and record surviving clauses.
+pub(super) fn dispatch_prechecked_bucket(
+    bucket: &FusedBucket,
+    ctx: &PrecheckTokenCtx<'_>,
+    live_idxs: &[usize],
+    line_query: LineNumberQuery,
+    state: &mut PrecheckDispatchState<'_>,
+    tok_matched: &mut TokenHitState,
+) {
+    if let Ok(()) = dispatch_fused_bucket::<()>(
+        bucket,
+        LiveChunkList::Precomputed(live_idxs),
+        ctx.tbytes,
+        line_query,
+        OwnerKindQuery::None,
+        |cid| {
+            if state.clause_precheck.get(cid.0) != Some(&PrecheckState::Active) {
+                return Ok(());
+            }
+            if *tok_matched == TokenHitState::Matched
+                && state.clause_survived.get(cid.0) == Some(&Flag::Raised)
+            {
+                return Ok(());
+            }
+            let Some(clause) = ctx.program.body.clauses.get(cid.0) else {
+                return Ok(());
+            };
+            let TokenRootPresence::Token(meta) = &clause.token_root else {
+                return Ok(());
+            };
+            let Some(&gate) = ctx.program.body.fast_gates.get(cid.0) else {
+                return Ok(());
+            };
+            if precheck_token_matches(ctx.source, ctx.observed, ctx.tbytes, clause, meta, gate)
+                == Flag::Raised
+            {
+                if let Some(slot) = state.clause_survived.get_mut(cid.0) {
+                    *slot = Flag::Raised;
+                }
+                *tok_matched = TokenHitState::Matched;
+            }
+            Ok(())
+        },
+    ) {
+        // Dispatched into bucket with exact lexical and line-number indices (owner_kind handled in O(R + T)).
     }
 }

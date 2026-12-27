@@ -523,12 +523,7 @@ where
     T: SyntaxTreeServicePort,
 {
     if let DirectBoundNode::Node(node) = bound.node
-        && matches!(
-            prop,
-            SyntaxProperty::StaticName
-                | SyntaxProperty::QualifiedName
-                | SyntaxProperty::BindingKind
-        )
+        && local::is_borrowed_text_fact(prop) == Flag::Raised
     {
         let mut status: Result<(), WalkError> = Ok(());
         let found = session.tree.with_fact_bytes(node, prop, |bytes| {

@@ -78,11 +78,15 @@ where
     /// Pop the top deferred trie branch frame from the stack.
     #[inline]
     pub(super) fn pop(&mut self) -> PoppedFrame<Node> {
+        if self.inline_len == 0 {
+            debug_assert!(
+                self.overflow.is_empty(),
+                "overflow stack must be empty when inline stack is empty"
+            );
+            return PoppedFrame::Empty;
+        }
         if let Some(frame) = self.overflow.pop() {
             return PoppedFrame::Frame(frame);
-        }
-        if self.inline_len == 0 {
-            return PoppedFrame::Empty;
         }
         self.inline_len -= 1;
         match self.inline.get(self.inline_len).copied() {

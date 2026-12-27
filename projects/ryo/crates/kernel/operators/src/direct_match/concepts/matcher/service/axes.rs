@@ -163,6 +163,130 @@ pub(super) fn collect_direct_into<Owner, T>(
     session_svc.state.toks_buf.truncate(tok_base);
 }
 
+/// Bundled inputs for executing a pre-resolved field-child axis.
+#[derive(Clone, Copy)]
+pub(super) struct FieldNodeResolved<'a, Node> {
+    /// Owning AST node.
+    pub(super) owner_node: Node,
+    /// Kind of `owner_node`.
+    pub(super) owner_kind: ryo_language::KindBits,
+    /// Field code being navigated.
+    pub(super) field: FieldCode,
+    /// Pre-resolved field child cardinality/handle.
+    pub(super) resolved: FieldChild<Node>,
+    /// Target kind filter.
+    pub(super) kinds: KindSpec<'a>,
+    /// Ancestor tracking policy.
+    pub(super) anc: AncScope,
+}
+
+/// Execute a pre-resolved field-child axis starting from `req.owner_node`.
+#[inline]
+pub(super) fn exec_field_node_resolved<Owner, T>(
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
+    run: &mut VmRun<'_, '_, T::Node>,
+    req: FieldNodeResolved<'_, T::Node>,
+    mut sess: AxisSession,
+) -> Result<MatchFlow, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let step_res = match req.resolved {
+        FieldChild::Absent => Ok(AxisStep::More),
+        FieldChild::Single(child) => {
+            let child_kind = session_svc.tree.node_kind(child);
+            if local::kind_spec_matches(req.kinds, child_kind) == Flag::Raised {
+                if req.anc == AncScope::Track {
+                    sess.anc_delta = AncDelta::Pushed {
+                        saved_extra_len: Count(run.step.extra_ancestors.len()),
+                    };
+                    run.step.extra_ancestors.push(AncestorFrame {
+                        node: req.owner_node,
+                        kind: req.owner_kind,
+                    });
+                }
+                let child_facts = session_svc.tree.node(child);
+                let res = session::step_cand(
+                    session_svc,
+                    run,
+                    &mut sess,
+                    Cand::Node {
+                        node: child,
+                        facts: child_facts,
+                        fi: Count(0),
+                    },
+                );
+                if req.anc == AncScope::Track {
+                    run.step
+                        .extra_ancestors
+                        .truncate(run.step.extra_ancestors.len().saturating_sub(1));
+                }
+                res
+            } else {
+                Ok(AxisStep::More)
+            }
+        }
+        FieldChild::Multiple => {
+            let node_base = session_svc.state.nodes_buf.len();
+            session_svc.tree.field_children(
+                req.owner_node,
+                req.field,
+                &mut session_svc.state.nodes_buf,
+            );
+            let node_end = session_svc.state.nodes_buf.len();
+            if node_base == node_end {
+                Ok(AxisStep::More)
+            } else {
+                if req.anc == AncScope::Track {
+                    sess.anc_delta = AncDelta::Pushed {
+                        saved_extra_len: Count(run.step.extra_ancestors.len()),
+                    };
+                    run.step.extra_ancestors.push(AncestorFrame {
+                        node: req.owner_node,
+                        kind: req.owner_kind,
+                    });
+                }
+                let mut res = Ok(AxisStep::More);
+                for idx in node_base..node_end {
+                    let Some(&child) = session_svc.state.nodes_buf.get(idx) else {
+                        break;
+                    };
+                    let child_kind = session_svc.tree.node_kind(child);
+                    if local::kind_spec_matches(req.kinds, child_kind) == Flag::Lowered {
+                        continue;
+                    }
+                    let child_facts = session_svc.tree.node(child);
+                    match session::step_cand(
+                        session_svc,
+                        run,
+                        &mut sess,
+                        Cand::Node {
+                            node: child,
+                            facts: child_facts,
+                            fi: Count(idx - node_base),
+                        },
+                    ) {
+                        Ok(AxisStep::More) => {}
+                        other => {
+                            res = other;
+                            break;
+                        }
+                    }
+                }
+                session_svc.state.nodes_buf.truncate(node_base);
+                if req.anc == AncScope::Track {
+                    run.step
+                        .extra_ancestors
+                        .truncate(run.step.extra_ancestors.len().saturating_sub(1));
+                }
+                res
+            }
+        }
+    };
+    session::finish_axis(session_svc, run, &sess, step_res?)
+}
+
 /// Execute a field-child axis starting from `owner` through one canonical resolved path
 /// covering candidate cardinality, `AncScope`, and continuation.
 #[inline]
@@ -173,7 +297,7 @@ pub(super) fn exec_field_node<Owner, T>(
     field: FieldCode,
     kinds: KindSpec<'_>,
     anc: AncScope,
-    mut sess: AxisSession,
+    sess: AxisSession,
 ) -> Result<MatchFlow, WalkError>
 where
     Owner: MatcherServicePort,
@@ -188,79 +312,19 @@ where
         return session::finish_axis(session_svc, run, &sess, AxisStep::More);
     };
     let resolved = session_svc.tree.field_child(owner_node, field);
-    if anc == AncScope::Track {
-        sess.anc_delta = AncDelta::Pushed {
-            saved_extra_len: Count(run.step.extra_ancestors.len()),
-        };
-        run.step.extra_ancestors.push(AncestorFrame {
-            node: owner_node,
-            kind: owner_facts.kind,
-        });
-    }
-    let step_res = (|| -> Result<AxisStep, WalkError> {
-        match resolved {
-            FieldChild::Absent => Ok(AxisStep::More),
-            FieldChild::Single(child) => {
-                let child_kind = session_svc.tree.node_kind(child);
-                if local::kind_spec_matches(kinds, child_kind) == Flag::Raised {
-                    let child_facts = session_svc.tree.node(child);
-                    session::step_cand(
-                        session_svc,
-                        run,
-                        &mut sess,
-                        Cand::Node {
-                            node: child,
-                            facts: child_facts,
-                            fi: Count(0),
-                        },
-                    )
-                } else {
-                    Ok(AxisStep::More)
-                }
-            }
-            FieldChild::Multiple => {
-                let node_base = session_svc.state.nodes_buf.len();
-                session_svc.tree.field_children(
-                    owner_node,
-                    field,
-                    &mut session_svc.state.nodes_buf,
-                );
-                let node_end = session_svc.state.nodes_buf.len();
-                let mut res = AxisStep::More;
-                for idx in node_base..node_end {
-                    let Some(&child) = session_svc.state.nodes_buf.get(idx) else {
-                        break;
-                    };
-                    let child_kind = session_svc.tree.node_kind(child);
-                    if local::kind_spec_matches(kinds, child_kind) == Flag::Lowered {
-                        continue;
-                    }
-                    let child_facts = session_svc.tree.node(child);
-                    res = session::step_cand(
-                        session_svc,
-                        run,
-                        &mut sess,
-                        Cand::Node {
-                            node: child,
-                            facts: child_facts,
-                            fi: Count(idx - node_base),
-                        },
-                    )?;
-                    if res != AxisStep::More {
-                        break;
-                    }
-                }
-                session_svc.state.nodes_buf.truncate(node_base);
-                Ok(res)
-            }
-        }
-    })();
-    if anc == AncScope::Track {
-        run.step
-            .extra_ancestors
-            .truncate(run.step.extra_ancestors.len().saturating_sub(1));
-    }
-    session::finish_axis(session_svc, run, &sess, step_res?)
+    exec_field_node_resolved(
+        session_svc,
+        run,
+        FieldNodeResolved {
+            owner_node,
+            owner_kind: owner_facts.kind,
+            field,
+            resolved,
+            kinds,
+            anc,
+        },
+        sess,
+    )
 }
 
 /// Evaluate a semantic-edge target while replacing and restoring the tracked ancestor stack.

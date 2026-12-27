@@ -6,7 +6,7 @@ use super::profile::{
 };
 use super::{
     PassClock, PassNodeSession, PassStamp, WalkPassReader, WalkPassService, slice_span,
-    span_contains_any_rule_hit, trie_is_empty, trie_is_live,
+    span_contains_any_rule_hit, trie_is_empty,
 };
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
 use crate::direct_match::concepts::matcher::types::{NodeStep, RootTokenCache, TokenRootAnchor};
@@ -20,7 +20,7 @@ use crate::direct_match::concepts::trie_dispatch::interface::{
 };
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
 use crate::direct_match::schema::{
-    BitWord, ClauseId, DirectProgram, KindFlagBits, MatcherTiming, Nanos, SourceBytes,
+    ClauseId, DirectProgram, KindFlagBits, MatcherTiming, Nanos, SourceBytes,
 };
 use crate::walk_runner::types::{ActiveDispatch, WalkPhase, WalkProfile};
 use instrumentation::Instruments;
@@ -59,25 +59,14 @@ struct ActiveNodeCtx<Node> {
     cache_mode: RootTokenCache,
 }
 
-/// Return the root `TrieId` for `kidx` when non-empty and live in `trie_live`, else `TRIE_EMPTY`.
+/// Return the root `TrieId` for `kidx` when present in `kind_tries`, else `TRIE_EMPTY`.
 #[inline]
-fn live_root_trie(
-    program: &DirectProgram,
-    phase: WalkPhase,
-    trie_live: &[BitWord],
-    kidx: Count,
-) -> TrieId {
+fn root_trie_id(program: &DirectProgram, phase: WalkPhase, kidx: Count) -> TrieId {
     let kind_tries = match phase {
         WalkPhase::Emit => &program.body.kind_tries,
         WalkPhase::Exclude => &program.body.exclude_kind_tries,
     };
-    let Some(&trie_id) = kind_tries.get(kidx.0) else {
-        return TRIE_EMPTY;
-    };
-    if trie_is_empty(trie_id) == Flag::Raised || trie_is_live(trie_live, trie_id) == Flag::Lowered {
-        return TRIE_EMPTY;
-    }
-    trie_id
+    kind_tries.get(kidx.0).copied().unwrap_or(TRIE_EMPTY)
 }
 
 /// Dispatch an active node on the unprofiled hot path.
@@ -469,8 +458,7 @@ where
     let has_n = matches!(dispatch, ActiveDispatch::NodeOnly | ActiveDispatch::Both);
     let chk_t = matches!(dispatch, ActiveDispatch::TokenOnly | ActiveDispatch::Both);
     let trie_id = if has_n {
-        let active = reader.owner.screener.active_view();
-        live_root_trie(reader.input.program, reader.phase, active.trie_live, kidx)
+        root_trie_id(reader.input.program, reader.phase, kidx)
     } else {
         TRIE_EMPTY
     };

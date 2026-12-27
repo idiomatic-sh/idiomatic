@@ -1,5 +1,10 @@
 //! Per-file trie-liveness and kind-flag table preparation for `ScreenerService`.
 
+mod screens;
+
+use self::screens::{
+    TreeKindMasks, apply_node_tree_screens, apply_token_tree_screens, clause_passes_tree_kinds,
+};
 use super::screen::or_descend_bits;
 use super::token_plan::build_token_root_plan;
 use super::{ScreenPoint, ScreenerReader, ScreenerService};
@@ -10,136 +15,29 @@ use crate::direct_match::concepts::screener::types::{
     ExcludePlan, ScreenWorkerScratch, TokenRootPlan,
 };
 use crate::direct_match::schema::internal::{
-    BaseAdmitState, ScreenedClauseDelta, TokenRootPresence,
+    BaseAdmitState, ScreenedClauseDelta, TokenRootPresence, TrieWordMask,
 };
 use crate::direct_match::schema::{
-    BitWord, ClauseId, CompiledClause, DescendBits, DirectProgram, KindFlagBits, KindTokCount,
-    RequiredAdjacentToken, SourceBytes,
+    BitWord, DescendBits, DirectProgram, KindFlagBits, KindTokCount, SourceBytes,
 };
 use instrumentation::Instruments;
+use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, MaskAvailability, TokenKindMasks,
 };
-use ryo_language::{Flag, KindBits};
 
 /// Minimum retained capacity floor for per-program scratch tables on a worker.
 const TABLE_RETAIN_FLOOR: usize = 512;
 
-/// Test whether every kind in `group` is absent from `absent_nodes`.
+/// OR a slice of word-packed trie masks into `trie_live`.
 #[inline]
-fn group_all_absent(group: &[KindBits], absent_nodes: KindMask) -> Flag {
-    if group.iter().all(|&kind| absent_nodes[kind] == Flag::Raised) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Test whether any kind in `group` is present in `present_tokens`.
-#[inline]
-fn group_any_present(group: &[KindBits], present_tokens: KindMask) -> Flag {
-    if group
-        .iter()
-        .any(|&kind| present_tokens[kind] == Flag::Raised)
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Test whether any kind in `group` exists in `tree` via direct token lookup.
-#[inline]
-fn group_any_tree_token<T>(tree: &T, group: &[KindBits]) -> Flag
-where
-    T: SyntaxTreeServicePort,
-{
-    if group
-        .iter()
-        .any(|&kind| tree.has_token_kind(kind) == Flag::Raised)
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Test whether every token kind bit set in `word` (at `word_idx`) is present in `tree`.
-#[inline]
-fn word_tokens_present<T>(tree: &T, word_idx: usize, mut bits: u64) -> Flag
-where
-    T: SyntaxTreeServicePort,
-{
-    while bits != 0 {
-        let Ok(bit) = usize::try_from(bits.trailing_zeros()) else {
-            break;
-        };
-        bits &= bits - 1;
-        let kind = KindBits(u16::try_from((word_idx << 6_u32) | bit).unwrap_or(0));
-        if tree.has_token_kind(kind) == Flag::Lowered {
-            return Flag::Lowered;
-        }
-    }
-    Flag::Raised
-}
-
-/// Check upper-word (`>= 4`) node-mask intersections and disjunction groups for `clause`.
-#[inline]
-fn extra_node_screen_failed(clause: &CompiledClause, absent_nodes: KindMask) -> Flag {
-    let clause_words = clause.req_node_mask.as_ref();
-    let absent_words = absent_nodes.as_ref();
-    if clause_words
-        .get(4..)
-        .zip(absent_words.get(4..))
-        .is_some_and(|(lhs, rhs)| {
-            lhs.iter()
-                .zip(rhs)
-                .any(|(&left, &right)| (left & right) != 0)
-        })
-    {
-        return Flag::Raised;
-    }
-    for group in &clause.required_node_kinds {
-        if group_all_absent(group, absent_nodes) == Flag::Raised {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
-/// Check upper-word (`>= 4`) token-mask gaps and disjunction groups for `clause`.
-#[inline]
-fn extra_token_screen_failed(clause: &CompiledClause, present_tokens: KindMask) -> Flag {
-    let clause_words = clause.req_token_mask.as_ref();
-    let present_words = present_tokens.as_ref();
-    if clause_words
-        .get(4..)
-        .zip(present_words.get(4..))
-        .is_some_and(|(lhs, rhs)| {
-            lhs.iter()
-                .zip(rhs)
-                .any(|(&left, &right)| (left & !right) != 0)
-        })
-    {
-        return Flag::Raised;
-    }
-    for group in &clause.required_token_kinds {
-        if group_any_present(group, present_tokens) == Flag::Lowered {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
-/// Mark a slice of trie node IDs as live in `trie_live`.
-#[inline]
-fn mark_delta_trie_nodes(trie_live: &mut [BitWord], nodes: &[u32]) {
-    for &nid in nodes {
-        if let Ok(idx) = usize::try_from(nid)
-            && let Some(word) = trie_live.get_mut(idx >> 6_u32)
+fn mark_delta_trie_words(trie_live: &mut [BitWord], words: &[TrieWordMask]) {
+    for &entry in words {
+        if let Ok(word_idx) = usize::try_from(entry.word)
+            && let Some(word) = trie_live.get_mut(word_idx)
         {
-            word.0 |= 1_u64 << (idx & 63);
+            word.0 |= entry.mask;
         }
     }
 }
@@ -171,233 +69,6 @@ fn mark_delta_kinds(
     }
 }
 
-/// Test whether two `KindMask` bitsets share any set bit.
-#[inline]
-fn masks_intersect(lhs: KindMask, rhs: KindMask) -> Flag {
-    if lhs
-        .as_ref()
-        .iter()
-        .zip(rhs.as_ref())
-        .take(16)
-        .any(|(&left, &right)| (left & right) != 0)
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Test whether every bit set in `req` is also set in `present`.
-#[inline]
-fn mask_subset(req: KindMask, present: KindMask) -> Flag {
-    if req
-        .as_ref()
-        .iter()
-        .zip(present.as_ref())
-        .take(16)
-        .any(|(&required, &avail)| (required & !avail) != 0)
-    {
-        Flag::Lowered
-    } else {
-        Flag::Raised
-    }
-}
-
-/// Snapshot of syntax-tree node and token kind presence masks for clause filtering.
-struct TreeKindMasks {
-    /// Raised when the syntax tree supports absent-node kind masks.
-    check_nodes: Flag,
-    /// Mask of syntax node kinds absent from the parsed tree.
-    absent_nodes: KindMask,
-    /// Raised when token kind filtering is enabled for this file.
-    check_tokens: Flag,
-    /// Raised when the syntax tree provides bulk token kind masks.
-    has_token_mask: Flag,
-    /// Mask of token kinds present in the parsed tree.
-    present_tokens: KindMask,
-    /// Mask of token kinds with adjacent duplicates in the parsed tree.
-    adjacent_tokens: KindMask,
-}
-
-/// Test whether `clause`'s required node and token kinds are satisfied by `tree` and `masks`.
-#[inline]
-fn clause_passes_tree_kinds<T>(tree: &T, clause: &CompiledClause, masks: &TreeKindMasks) -> Flag
-where
-    T: SyntaxTreeServicePort,
-{
-    if masks.check_nodes == Flag::Raised {
-        if clause.req_node_mask_any == Flag::Raised
-            && masks_intersect(clause.req_node_mask, masks.absent_nodes) == Flag::Raised
-        {
-            return Flag::Lowered;
-        }
-        for group in &clause.required_node_kinds {
-            if group_all_absent(group, masks.absent_nodes) == Flag::Raised {
-                return Flag::Lowered;
-            }
-        }
-    }
-    if masks.check_tokens == Flag::Raised {
-        if masks.has_token_mask == Flag::Raised {
-            if clause.req_token_mask_any == Flag::Raised
-                && mask_subset(clause.req_token_mask, masks.present_tokens) == Flag::Lowered
-            {
-                return Flag::Lowered;
-            }
-            for group in &clause.required_token_kinds {
-                if group_any_present(group, masks.present_tokens) == Flag::Lowered {
-                    return Flag::Lowered;
-                }
-            }
-            if let RequiredAdjacentToken::Kind(adj_kind) = clause.required_adj_token_kind
-                && masks.adjacent_tokens[adj_kind] == Flag::Lowered
-            {
-                return Flag::Lowered;
-            }
-        } else {
-            if clause.req_token_mask_any == Flag::Raised {
-                for (word_idx, &word) in clause.req_token_mask.as_ref().iter().enumerate() {
-                    if word != 0 && word_tokens_present(tree, word_idx, word) == Flag::Lowered {
-                        return Flag::Lowered;
-                    }
-                }
-            }
-            for group in &clause.required_token_kinds {
-                if group_any_tree_token(tree, group) == Flag::Lowered {
-                    return Flag::Lowered;
-                }
-            }
-            if let RequiredAdjacentToken::Kind(adj_kind) = clause.required_adj_token_kind
-                && tree.has_token_kind(adj_kind) == Flag::Lowered
-            {
-                return Flag::Lowered;
-            }
-        }
-    }
-    Flag::Raised
-}
-
-/// Clear a clause's admission bit and flag in `scratch`.
-#[inline]
-fn reject_clause(scratch: &mut ScreenWorkerScratch, cid: ClauseId) {
-    if let Some(word) = scratch.admitted_bits.get_mut(cid.0 >> 6_u32) {
-        word.0 &= !(1_u64 << (cid.0 & 63));
-    }
-    if let Some(slot) = scratch.admitted.get_mut(cid.0) {
-        *slot = Flag::Lowered;
-    }
-}
-
-/// Filter admitted clauses against the syntax tree's absent-node kind mask.
-fn apply_node_tree_screens<T>(tree: &T, scratch: &mut ScreenWorkerScratch, program: &DirectProgram)
-where
-    T: SyntaxTreeServicePort,
-{
-    let base = &program.body.base_admit;
-    if base.node_tree_screens.is_empty() {
-        return;
-    }
-    let ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask::Supported(absent_nodes) =
-        tree.absent_node_mask()
-    else {
-        return;
-    };
-    let absent_words = absent_nodes.as_ref();
-    let (a0, a1, a2, a3) = (
-        absent_words.first().copied().unwrap_or(0),
-        absent_words.get(1).copied().unwrap_or(0),
-        absent_words.get(2).copied().unwrap_or(0),
-        absent_words.get(3).copied().unwrap_or(0),
-    );
-    for entry in &base.node_tree_screens {
-        let cid = ClauseId(usize::from(entry.cid));
-        if scratch.bit_is_set(cid) == Flag::Lowered {
-            continue;
-        }
-        let [m0, m1, m2, m3] = entry.mask;
-        let failed = ((m0 & a0) | (m1 & a1) | (m2 & a2) | (m3 & a3)) != 0
-            || (entry.has_extra == Flag::Raised
-                && program.body.clauses.get(cid.0).is_some_and(|clause| {
-                    extra_node_screen_failed(clause, absent_nodes) == Flag::Raised
-                }));
-        if failed {
-            reject_clause(scratch, cid);
-        }
-    }
-}
-
-/// Filter admitted clauses against the syntax tree's present and adjacent token kind masks,
-/// returning the queried `TokenKindMasks` snapshot for reuse by `build_token_root_plan`.
-fn apply_token_tree_screens<T>(
-    tree: &T,
-    scratch: &mut ScreenWorkerScratch,
-    program: &DirectProgram,
-) -> TokenKindMasks
-where
-    T: SyntaxTreeServicePort,
-{
-    let base = &program.body.base_admit;
-    if scratch.needs_tokens == Flag::Lowered {
-        return TokenKindMasks::UNSUPPORTED;
-    }
-    let token_masks = tree.token_kind_masks();
-    if base.token_tree_screens.is_empty() {
-        return token_masks;
-    }
-    if token_masks.availability == MaskAvailability::Supported {
-        let present_tokens = token_masks.present;
-        let adjacent_tokens = token_masks.adjacent;
-        let present_words = present_tokens.as_ref();
-        let (p0, p1, p2, p3) = (
-            !present_words.first().copied().unwrap_or(0),
-            !present_words.get(1).copied().unwrap_or(0),
-            !present_words.get(2).copied().unwrap_or(0),
-            !present_words.get(3).copied().unwrap_or(0),
-        );
-        for entry in &base.token_tree_screens {
-            let cid = ClauseId(usize::from(entry.cid));
-            if scratch.bit_is_set(cid) == Flag::Lowered {
-                continue;
-            }
-            let [m0, m1, m2, m3] = entry.mask;
-            let failed = ((m0 & p0) | (m1 & p1) | (m2 & p2) | (m3 & p3)) != 0
-                || matches!(
-                    entry.adj_tok,
-                    RequiredAdjacentToken::Kind(adj_kind)
-                        if adjacent_tokens[adj_kind] == Flag::Lowered
-                )
-                || (entry.has_extra == Flag::Raised
-                    && program.body.clauses.get(cid.0).is_some_and(|clause| {
-                        extra_token_screen_failed(clause, present_tokens) == Flag::Raised
-                    }));
-            if failed {
-                reject_clause(scratch, cid);
-            }
-        }
-    } else {
-        let tree_masks = TreeKindMasks {
-            check_nodes: Flag::Lowered,
-            absent_nodes: KindMask::EMPTY,
-            check_tokens: Flag::Raised,
-            has_token_mask: Flag::Lowered,
-            present_tokens: KindMask::EMPTY,
-            adjacent_tokens: KindMask::EMPTY,
-        };
-        for entry in &base.token_tree_screens {
-            let cid = ClauseId(usize::from(entry.cid));
-            if scratch.bit_is_set(cid) == Flag::Lowered {
-                continue;
-            }
-            if program.body.clauses.get(cid.0).is_some_and(|clause| {
-                clause_passes_tree_kinds(tree, clause, &tree_masks) == Flag::Lowered
-            }) {
-                reject_clause(scratch, cid);
-            }
-        }
-    }
-    token_masks
-}
-
 /// Set `KF_DESCEND` on `kind_flags` for every set bit in one 64-bit `file_descend` word.
 #[inline]
 fn mark_descend_word(kind_flags: &mut [KindFlagBits], word_idx: usize, mut bits: u64) {
@@ -413,35 +84,36 @@ fn mark_descend_word(kind_flags: &mut [KindFlagBits], word_idx: usize, mut bits:
     }
 }
 
-/// Apply live clause deltas into `trie_live` and `kind_flags`, then merge `KF_DESCEND` bits.
-fn apply_deltas_and_descend(
+/// Apply one admitted `ScreenedClauseDelta` into `trie_live` and `kind_flags`.
+#[inline]
+fn apply_one_delta(
     scratch: &mut ScreenWorkerScratch,
     base: &BaseAdmitState,
-    deltas: &[ScreenedClauseDelta],
+    delta: &ScreenedClauseDelta,
 ) {
-    for delta in deltas {
-        if scratch.bit_is_set(delta.clause) == Flag::Lowered {
-            continue;
-        }
-        if let Ok(tstart) = usize::try_from(delta.trie_start)
-            && let Ok(tlen) = usize::try_from(delta.trie_len)
-            && let Some(nodes) = base.delta_trie_nodes.get(tstart..tstart + tlen)
-        {
-            mark_delta_trie_nodes(&mut scratch.trie_live, nodes);
-        }
-        if let Ok(kstart) = usize::try_from(delta.kind_start)
-            && let Some(kinds) = base
-                .delta_kinds
-                .get(kstart..kstart + usize::from(delta.kind_len))
-        {
-            mark_delta_kinds(
-                &mut scratch.kind_flags,
-                &mut scratch.kind_tok_scratch,
-                kinds,
-                delta,
-            );
-        }
+    if let Ok(tstart) = usize::try_from(delta.trie_start)
+        && let Ok(tlen) = usize::try_from(delta.trie_len)
+        && let Some(words) = base.delta_trie_words.get(tstart..tstart + tlen)
+    {
+        mark_delta_trie_words(&mut scratch.trie_live, words);
     }
+    if let Ok(kstart) = usize::try_from(delta.kind_start)
+        && let Some(kinds) = base
+            .delta_kinds
+            .get(kstart..kstart + usize::from(delta.kind_len))
+    {
+        mark_delta_kinds(
+            &mut scratch.kind_flags,
+            &mut scratch.kind_tok_scratch,
+            kinds,
+            delta,
+        );
+    }
+}
+
+/// Merge `file_descend` bits into `scratch.kind_flags`.
+#[inline]
+fn merge_descend_flags(scratch: &mut ScreenWorkerScratch) {
     for (word_idx, &word) in scratch.file_descend.0.iter().enumerate() {
         if word != 0 {
             mark_descend_word(&mut scratch.kind_flags, word_idx, word);
@@ -454,6 +126,58 @@ fn apply_deltas_and_descend(
             kf.0 |= KF_DESCEND;
         }
     }
+}
+
+/// Apply all live screened emit deltas set in one 64-bit word.
+#[inline]
+fn apply_screened_delta_word(
+    scratch: &mut ScreenWorkerScratch,
+    base: &BaseAdmitState,
+    word_idx: usize,
+    mut live: u64,
+) {
+    let base_cid = word_idx << 6_u32;
+    while live != 0 {
+        let Ok(bit) = usize::try_from(live.trailing_zeros()) else {
+            break;
+        };
+        live &= live - 1;
+        let cid_idx = base_cid | bit;
+        if let Some(&slot) = base.screened_delta_slot.get(cid_idx)
+            && let Some(delta) = base.screened_deltas.get(usize::from(slot))
+        {
+            apply_one_delta(scratch, base, delta);
+        }
+    }
+}
+
+/// Apply live Phase-1 screened emit deltas via bitset intersection, then merge `KF_DESCEND` bits.
+fn apply_screened_deltas_and_descend(scratch: &mut ScreenWorkerScratch, base: &BaseAdmitState) {
+    for (word_idx, &delta_mask) in base.screened_delta_bits.iter().enumerate() {
+        let Some(admit_word) = scratch.admitted_bits.get(word_idx) else {
+            break;
+        };
+        let live = admit_word.0 & delta_mask;
+        if live != 0 {
+            apply_screened_delta_word(scratch, base, word_idx, live);
+        }
+    }
+    merge_descend_flags(scratch);
+}
+
+/// Apply live Phase-2 exclude deltas into `trie_live` and `kind_flags`, then merge `KF_DESCEND` bits.
+fn apply_deltas_and_descend(
+    scratch: &mut ScreenWorkerScratch,
+    base: &BaseAdmitState,
+    deltas: &[ScreenedClauseDelta],
+) {
+    for delta in deltas {
+        if scratch.bit_is_set(delta.clause) == Flag::Lowered {
+            continue;
+        }
+        apply_one_delta(scratch, base, delta);
+    }
+    merge_descend_flags(scratch);
 }
 
 /// Snapshot node-only kind masks from `tree` for Phase-2 exclude filtering.
@@ -543,7 +267,7 @@ impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
         self.owner
             .scratch
             .kind_flags
-            .extend(base.kind_flags.iter().copied().map(KindFlagBits));
+            .extend_from_slice(&base.kind_flags);
         let tok_cap = TABLE_RETAIN_FLOOR.max(base.kind_tok_counts.len());
         self.owner.scratch.kind_tok_scratch.clear();
         if self.owner.scratch.kind_tok_scratch.capacity() > tok_cap {
@@ -552,8 +276,8 @@ impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
         self.owner
             .scratch
             .kind_tok_scratch
-            .extend(base.kind_tok_counts.iter().copied().map(KindTokCount));
-        apply_deltas_and_descend(&mut self.owner.scratch, base, &base.screened_deltas);
+            .extend_from_slice(&base.kind_tok_counts);
+        apply_screened_deltas_and_descend(&mut self.owner.scratch, base);
         self.owner.instruments.leave(started, &[]);
         token_plan
     }

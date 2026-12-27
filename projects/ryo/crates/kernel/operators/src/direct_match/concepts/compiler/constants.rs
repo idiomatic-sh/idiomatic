@@ -34,23 +34,43 @@ pub(super) const USED_FACT_CMP_SPAN: u32 = 1 << 14;
 pub(super) const USED_PARENT_ASCEND: u32 = 1 << 15;
 /// Trie split bit for shadowed-binding presence tests.
 pub(super) const USED_HAS_SHADOWED: u32 = 1 << 16;
+/// Trie split bit for zero numeric-exactness fact tests.
+pub(super) const USED_NUMERIC_EXACT_ZERO: u32 = 1 << 17;
+/// Trie split bit for zero string-escaped fact tests.
+pub(super) const USED_STRING_ESCAPED_ZERO: u32 = 1 << 18;
+/// Trie split bit for zero expression-purity fact tests.
+pub(super) const USED_EXPRESSION_PURE_ZERO: u32 = 1 << 19;
+/// Trie split bit for zero flow-reachability fact tests.
+pub(super) const USED_FLOW_REACHABLE_ZERO: u32 = 1 << 20;
+/// Trie split bit for zero flow-implicit-return fact tests.
+pub(super) const USED_FLOW_IMPLICIT_RETURN_ZERO: u32 = 1 << 21;
 
 /// Proven-fact bit indicating static name was already checked by the trie.
-pub(super) const PROVEN_STATIC_NAME: u8 = 1 << 0;
+pub(super) const PROVEN_STATIC_NAME: u16 = 1 << 0;
 /// Proven-fact bit indicating qualified name was already checked by the trie.
-pub(super) const PROVEN_QUALIFIED_NAME: u8 = 1 << 1;
+pub(super) const PROVEN_QUALIFIED_NAME: u16 = 1 << 1;
 /// Proven-fact bit indicating binding state was already checked by the trie.
-pub(super) const PROVEN_BINDING_STATE: u8 = 1 << 2;
+pub(super) const PROVEN_BINDING_STATE: u16 = 1 << 2;
 /// Proven-fact bit indicating binding access was already checked by the trie.
-pub(super) const PROVEN_BINDING_ACCESS: u8 = 1 << 3;
+pub(super) const PROVEN_BINDING_ACCESS: u16 = 1 << 3;
 /// Proven-fact bit indicating binding kind was already checked by the trie.
-pub(super) const PROVEN_BINDING_KIND: u8 = 1 << 4;
+pub(super) const PROVEN_BINDING_KIND: u16 = 1 << 4;
 /// Proven-fact bit indicating zero binding reads was already checked by the trie.
-pub(super) const PROVEN_BINDING_READS_ZERO: u8 = 1 << 5;
+pub(super) const PROVEN_BINDING_READS_ZERO: u16 = 1 << 5;
 /// Proven-fact bit indicating zero binding value reads was already checked by the trie.
-pub(super) const PROVEN_BINDING_VALUE_READS_ZERO: u8 = 1 << 6;
+pub(super) const PROVEN_BINDING_VALUE_READS_ZERO: u16 = 1 << 6;
 /// Proven-fact bit indicating binding target was already checked by the trie.
-pub(super) const PROVEN_BINDING_TARGET: u8 = 1 << 7;
+pub(super) const PROVEN_BINDING_TARGET: u16 = 1 << 7;
+/// Proven-fact bit indicating zero numeric exactness was already checked by the trie.
+pub(super) const PROVEN_NUMERIC_EXACT_ZERO: u16 = 1 << 8;
+/// Proven-fact bit indicating zero string escapedness was already checked by the trie.
+pub(super) const PROVEN_STRING_ESCAPED_ZERO: u16 = 1 << 9;
+/// Proven-fact bit indicating zero expression purity was already checked by the trie.
+pub(super) const PROVEN_EXPRESSION_PURE_ZERO: u16 = 1 << 10;
+/// Proven-fact bit indicating zero flow reachability was already checked by the trie.
+pub(super) const PROVEN_FLOW_REACHABLE_ZERO: u16 = 1 << 11;
+/// Proven-fact bit indicating zero flow implicit return was already checked by the trie.
+pub(super) const PROVEN_FLOW_IMPLICIT_RETURN_ZERO: u16 = 1 << 12;
 
 /// Maximum nested field depth considered for trie splitting.
 pub(super) const MAX_FIELD_DEPTH: u8 = 3;

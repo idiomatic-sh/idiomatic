@@ -129,9 +129,9 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TrieDispatchSessionServicePort<T:
                 let Ok(root_idx) = usize::try_from(input.trie_id.0) else {
                     return Err(WalkError::Library);
                 };
-                if root_idx >= input.program.body.trie_arena.len() {
+                let Some(root_node) = input.program.body.trie_arena.get(root_idx) else {
                     return Err(WalkError::Library);
-                }
+                };
                 if trie_is_live(active.trie_live, input.trie_id) == Flag::Lowered {
                     return Ok(());
                 }
@@ -145,7 +145,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TrieDispatchSessionServicePort<T:
                     field_buf,
                     stack,
                 };
-                run_cursor_loop(tree, active, &input, &mut cursor, out)
+                run_cursor_loop(tree, active, &input, root_node, &mut cursor, out)
             })
     }
 }

@@ -3,7 +3,7 @@
 use std::sync::{Condvar, Mutex, PoisonError};
 
 /// Maximum concurrent source bytes admitted across parallel workers before throttling large files.
-pub(crate) const MAX_INFLIGHT_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_INFLIGHT_BYTES: usize = 192 * 1024 * 1024;
 
 /// Synchronized counters tracking concurrent source bytes and waiting worker count.
 struct BudgetState {

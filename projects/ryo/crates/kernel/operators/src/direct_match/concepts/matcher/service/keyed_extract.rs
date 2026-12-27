@@ -18,7 +18,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, NodeOperator};
-use ryo_language::{ByteSpan, Count, Flag, SyntaxProperty};
+use ryo_language::{ByteSpan, Count, Flag};
 use ryo_plan::pattern_plan::types::MatchProperty;
 use std::hash::{Hash as _, Hasher as _};
 
@@ -214,12 +214,7 @@ where
             })
         }
         (MatchProperty::Fact(fact_prop), EdgeKeyOwned::Text(wanted_text))
-            if matches!(
-                fact_prop,
-                SyntaxProperty::StaticName
-                    | SyntaxProperty::QualifiedName
-                    | SyntaxProperty::BindingKind
-            ) =>
+            if local::is_borrowed_text_fact(fact_prop) == Flag::Raised =>
         {
             if let DirectBoundNode::Node(node) = slot.node {
                 return Ok(

@@ -623,7 +623,7 @@ where
     Ok(())
 }
 
-/// Drive the single canonical explicit-stack cursor loop starting from a verified-live `cursor.cur_id`.
+/// Drive the single canonical explicit-stack cursor loop starting from a verified-live `first_node`.
 ///
 /// Straight-line single-branch steps stay in local cursor variables without touching `cursor.stack`;
 /// pending sibling branches are pushed only when branching. Invalid or out-of-bounds `TrieId` arena
@@ -633,24 +633,46 @@ pub(super) fn run_cursor_loop<T>(
     tree: &T,
     active: ActiveScreenView<'_>,
     input: &TrieDispatchInput<'_, T::Node>,
+    first_node: &TrieNode,
     cursor: &mut DispatchCursor<'_, T::Node>,
     out: &mut Vec<ClauseId>,
 ) -> Result<(), WalkError>
 where
     T: SyntaxTreeServicePort,
 {
+    let arena = &input.program.body.trie_arena;
+    let mut node = first_node;
     loop {
-        let Ok(node_idx) = usize::try_from(cursor.cur_id.0) else {
-            cursor.stack.clear();
-            return Err(WalkError::Library);
-        };
-        let Some(node) = input.program.body.trie_arena.get(node_idx) else {
-            cursor.stack.clear();
-            return Err(WalkError::Library);
-        };
-        if let Err(err) = step_trie_node(tree, active, input, cursor, node, out) {
+        if let TrieNode::Split { key, wildcard } = node {
+            let sub = match lookup_split(tree, input, key, cursor.cur, cursor.cur_facts) {
+                Ok(id) => id,
+                Err(err) => {
+                    cursor.stack.clear();
+                    return Err(err);
+                }
+            };
+            if trie_is_empty(sub) == Flag::Lowered
+                && trie_is_live(active.trie_live, sub) == Flag::Raised
+            {
+                if trie_is_empty(*wildcard) == Flag::Lowered {
+                    push_if_live(
+                        cursor.stack,
+                        active.trie_live,
+                        cursor.cur,
+                        cursor.cur_facts,
+                        *wildcard,
+                        cursor.dedup_gen,
+                    );
+                }
+                cursor.cur_id = sub;
+            } else {
+                cursor.cur_id = live_or_empty(active.trie_live, *wildcard);
+            }
+        } else if let Err(err) = step_trie_node(tree, active, input, cursor, node, out) {
             cursor.stack.clear();
             return Err(err);
+        } else {
+            // `step_trie_node` updated `cursor.cur_id`.
         }
         if trie_is_empty(cursor.cur_id) == Flag::Raised {
             let PoppedFrame::Frame(frame) = cursor.stack.pop() else {
@@ -661,5 +683,14 @@ where
             cursor.cur_id = frame.id;
             cursor.dedup_gen = frame.dedup_gen;
         }
+        let Ok(node_idx) = usize::try_from(cursor.cur_id.0) else {
+            cursor.stack.clear();
+            return Err(WalkError::Library);
+        };
+        let Some(next_node) = arena.get(node_idx) else {
+            cursor.stack.clear();
+            return Err(WalkError::Library);
+        };
+        node = next_node;
     }
 }

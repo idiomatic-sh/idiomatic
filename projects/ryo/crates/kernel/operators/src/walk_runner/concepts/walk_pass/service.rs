@@ -19,7 +19,7 @@ use crate::direct_match::concepts::token_roots::interface::{TokenRootHit, TokenR
 use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchSessionServicePort;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
 use crate::direct_match::schema::{
-    BitWord, ClauseId, DirectHit, DirectProgram, FileContext, FileScreenFlags, KindFlagBits,
+    ClauseId, DirectHit, DirectProgram, FileContext, FileScreenFlags, KindFlagBits,
     MatcherBreakdown, Nanos, RuleOrdinal, SourceBytes, StructuralHit,
 };
 use crate::direct_walk::schema::AncestorFrame;
@@ -110,22 +110,6 @@ fn slice_span(src: SourceBytes<'_>, span: ByteSpan) -> Result<SourceBytes<'_>, W
 #[inline]
 const fn trie_is_empty(id: TrieId) -> Flag {
     if id.0 == TRIE_EMPTY.0 {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Test whether a trie node has any admitted clause reachable in `trie_live`.
-#[inline]
-fn trie_is_live(trie_live: &[BitWord], id: TrieId) -> Flag {
-    let Ok(idx) = usize::try_from(id.0) else {
-        return Flag::Lowered;
-    };
-    let Some(word) = trie_live.get(idx >> 6_u32) else {
-        return Flag::Lowered;
-    };
-    if (word.0 & (1_u64 << (idx & 63))) != 0 {
         Flag::Raised
     } else {
         Flag::Lowered

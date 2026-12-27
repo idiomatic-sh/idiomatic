@@ -2,8 +2,12 @@
 
 use super::super::constants::{
     ARENA_INIT_CAP, PROVEN_BINDING_READS_ZERO, PROVEN_BINDING_VALUE_READS_ZERO,
-    USED_BINDING_READS_ZERO, USED_BINDING_VALUE_READS_ZERO, USED_FIRST_BYTE, USED_HAS_SHADOWED,
-    USED_OP, USED_PARENT, USED_TAG, USED_TEXT, WORD_MASK, WORD_SHIFT,
+    PROVEN_EXPRESSION_PURE_ZERO, PROVEN_FLOW_IMPLICIT_RETURN_ZERO, PROVEN_FLOW_REACHABLE_ZERO,
+    PROVEN_NUMERIC_EXACT_ZERO, PROVEN_STRING_ESCAPED_ZERO, USED_BINDING_READS_ZERO,
+    USED_BINDING_VALUE_READS_ZERO, USED_EXPRESSION_PURE_ZERO, USED_FIRST_BYTE,
+    USED_FLOW_IMPLICIT_RETURN_ZERO, USED_FLOW_REACHABLE_ZERO, USED_HAS_SHADOWED,
+    USED_NUMERIC_EXACT_ZERO, USED_OP, USED_PARENT, USED_STRING_ESCAPED_ZERO, USED_TAG, USED_TEXT,
+    WORD_MASK, WORD_SHIFT,
 };
 use super::super::types::{
     ActiveFieldEdge, BuildCtx, BuiltTries, ClauseU16, DraftClause, Entry, FieldPick, KindBucket,
@@ -113,7 +117,77 @@ pub(super) fn build_all_tries(
     })
 }
 
+/// Pure syntactic zero-valued fact split specifications tried before semantic splits.
+const SYNTAX_FACT_ZERO_SPECS: [trie_splits::FactZeroSpec; 3] = [
+    trie_splits::FactZeroSpec {
+        property: SyntaxProperty::NumericExact,
+        used_bit: TrieMask(USED_NUMERIC_EXACT_ZERO),
+        proven_bit: ProvenFacts(PROVEN_NUMERIC_EXACT_ZERO),
+        pending: PendingChildSplit::NumericExactZero,
+    },
+    trie_splits::FactZeroSpec {
+        property: SyntaxProperty::StringEscaped,
+        used_bit: TrieMask(USED_STRING_ESCAPED_ZERO),
+        proven_bit: ProvenFacts(PROVEN_STRING_ESCAPED_ZERO),
+        pending: PendingChildSplit::StringEscapedZero,
+    },
+    trie_splits::FactZeroSpec {
+        property: SyntaxProperty::ExpressionPure,
+        used_bit: TrieMask(USED_EXPRESSION_PURE_ZERO),
+        proven_bit: ProvenFacts(PROVEN_EXPRESSION_PURE_ZERO),
+        pending: PendingChildSplit::ExpressionPureZero,
+    },
+];
+
+/// Semantic zero-valued fact split specifications.
+const SEMANTIC_FACT_ZERO_SPECS: [trie_splits::FactZeroSpec; 2] = [
+    trie_splits::FactZeroSpec {
+        property: SyntaxProperty::BindingReads,
+        used_bit: TrieMask(USED_BINDING_READS_ZERO),
+        proven_bit: ProvenFacts(PROVEN_BINDING_READS_ZERO),
+        pending: PendingChildSplit::BindingReadsZero,
+    },
+    trie_splits::FactZeroSpec {
+        property: SyntaxProperty::BindingValueReads,
+        used_bit: TrieMask(USED_BINDING_VALUE_READS_ZERO),
+        proven_bit: ProvenFacts(PROVEN_BINDING_VALUE_READS_ZERO),
+        pending: PendingChildSplit::BindingValueReadsZero,
+    },
+];
+
+/// Flow-analysis zero-valued fact split specifications tried only after all cheaper splits.
+const FLOW_FACT_ZERO_SPECS: [trie_splits::FactZeroSpec; 2] = [
+    trie_splits::FactZeroSpec {
+        property: SyntaxProperty::FlowReachable,
+        used_bit: TrieMask(USED_FLOW_REACHABLE_ZERO),
+        proven_bit: ProvenFacts(PROVEN_FLOW_REACHABLE_ZERO),
+        pending: PendingChildSplit::FlowReachableZero,
+    },
+    trie_splits::FactZeroSpec {
+        property: SyntaxProperty::FlowImplicitReturn,
+        used_bit: TrieMask(USED_FLOW_IMPLICIT_RETURN_ZERO),
+        proven_bit: ProvenFacts(PROVEN_FLOW_IMPLICIT_RETURN_ZERO),
+        pending: PendingChildSplit::FlowImplicitReturnZero,
+    },
+];
+
 impl TrieBuildState {
+    /// Tries each `FactZeroSpec` in `specs` in order, returning the first built split.
+    fn build_fact_zero_group(
+        &mut self,
+        entries: &[Entry<'_>],
+        ctx: BuildCtx<'_>,
+        specs: &[trie_splits::FactZeroSpec],
+    ) -> TrieChoice {
+        for &spec in specs {
+            if let TrieChoice::Built(id) =
+                trie_splits::build_fact_zero_split(self, entries, ctx, spec)
+            {
+                return TrieChoice::Built(id);
+            }
+        }
+        TrieChoice::Unbuilt
+    }
     /// Appends a trie node and its live clause set to the arena and returns its `TrieId`.
     pub(super) fn alloc(&mut self, node: TrieNode, live: ClauseSet) -> TrieId {
         let Ok(id) = u32::try_from(self.arena.len()) else {
@@ -427,6 +501,11 @@ impl TrieBuildState {
         {
             return id;
         }
+        if let TrieChoice::Built(id) =
+            self.build_fact_zero_group(entries, ctx, &SYNTAX_FACT_ZERO_SPECS)
+        {
+            return id;
+        }
         if let TrieChoice::Built(id) = trie_splits::build_has_semantic_edge_split(
             self,
             entries,
@@ -436,25 +515,10 @@ impl TrieBuildState {
         ) {
             return id;
         }
-        for spec in [
-            trie_splits::FactZeroSpec {
-                property: SyntaxProperty::BindingReads,
-                used_bit: TrieMask(USED_BINDING_READS_ZERO),
-                proven_bit: ProvenFacts(PROVEN_BINDING_READS_ZERO),
-                pending: PendingChildSplit::BindingReadsZero,
-            },
-            trie_splits::FactZeroSpec {
-                property: SyntaxProperty::BindingValueReads,
-                used_bit: TrieMask(USED_BINDING_VALUE_READS_ZERO),
-                proven_bit: ProvenFacts(PROVEN_BINDING_VALUE_READS_ZERO),
-                pending: PendingChildSplit::BindingValueReadsZero,
-            },
-        ] {
-            if let TrieChoice::Built(id) =
-                trie_splits::build_fact_zero_split(self, entries, ctx, spec)
-            {
-                return id;
-            }
+        if let TrieChoice::Built(id) =
+            self.build_fact_zero_group(entries, ctx, &SEMANTIC_FACT_ZERO_SPECS)
+        {
+            return id;
         }
         if let TrieChoice::Built(id) = trie_splits::build_fact_cmp_span_split(self, entries, ctx) {
             return id;
@@ -482,6 +546,11 @@ impl TrieBuildState {
             Count(2),
             RarityScore(1),
         ) {
+            return id;
+        }
+        if let TrieChoice::Built(id) =
+            self.build_fact_zero_group(entries, ctx, &FLOW_FACT_ZERO_SPECS)
+        {
             return id;
         }
         if let TrieChoice::Built(id) = self.build_reset_to_root(entries, ctx) {

@@ -95,6 +95,8 @@ pub struct ActiveScreenView<'a> {
 pub(super) struct PrecheckChunkRange {
     /// Raised once this token kind's live regex chunks have been computed for the current file.
     pub(super) scanned: Flag,
+    /// Raised when at least one active precheck clause is indexed in `bucket.exact_line`.
+    pub(super) has_active_line_exact: Flag,
     /// Inclusive start index inside `precheck_live_chunks`.
     pub(super) start: u32,
     /// Number of live chunk indices belonging to this token kind.
@@ -106,6 +108,7 @@ impl PrecheckChunkRange {
     pub(super) const fn unscanned() -> Self {
         Self {
             scanned: Flag::Lowered,
+            has_active_line_exact: Flag::Lowered,
             start: 0,
             len: 0,
         }

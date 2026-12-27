@@ -240,9 +240,9 @@ fn real_compiler_builds_and_dispatches_over_65535_activation_deltas() -> Result<
         .collect();
     let program = compiler.compile_with_capabilities(&[], super::harness::test_caps(), &plans)?;
     assert!(
-        program.body.base_admit.delta_trie_nodes.len() > 65_535,
+        program.body.base_admit.delta_trie_words.len() > 65_535,
         "compiler must produce > 65,535 activation entries, got {}",
-        program.body.base_admit.delta_trie_nodes.len()
+        program.body.base_admit.delta_trie_words.len()
     );
     let src = b"TOK_0519";
     let provider = FixtureProvider {

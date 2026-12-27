@@ -370,10 +370,20 @@ fn build_large_delta_program() -> Result<DirectProgram, DirectTestError> {
     program.body.base_admit.trie_live =
         vec![BitWord(0); total_nodes.div_ceil(64)].into_boxed_slice();
 
-    let mut delta_nodes = Vec::with_capacity(65_535 + 65_536);
-    delta_nodes.extend(1_u32..=65_535_u32);
-    delta_nodes.extend(1_u32..=65_536_u32);
-    program.body.base_admit.delta_trie_nodes = delta_nodes.into_boxed_slice();
+    let mut delta_words = Vec::with_capacity(65_535 + 65_536);
+    for nid in 1_u32..=65_535_u32 {
+        delta_words.push(crate::direct_match::schema::internal::TrieWordMask {
+            word: nid >> 6_u32,
+            mask: 1_u64 << (nid & 63_u32),
+        });
+    }
+    for nid in 1_u32..=65_536_u32 {
+        delta_words.push(crate::direct_match::schema::internal::TrieWordMask {
+            word: nid >> 6_u32,
+            mask: 1_u64 << (nid & 63_u32),
+        });
+    }
+    program.body.base_admit.delta_trie_words = delta_words.into_boxed_slice();
     let d0 = program.body.base_admit.screened_deltas[0];
     let d1 = program.body.base_admit.screened_deltas[1];
     program.body.base_admit.screened_deltas = Box::new([
