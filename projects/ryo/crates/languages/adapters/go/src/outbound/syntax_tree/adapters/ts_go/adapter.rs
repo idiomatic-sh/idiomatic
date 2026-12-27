@@ -550,6 +550,7 @@ where
             | SyntaxProperty::DecorationArguments
             | SyntaxProperty::DecorationItem
             | SyntaxProperty::BindingTarget
+            | SyntaxProperty::ConstantKey
             | SyntaxProperty::FlowReachable
             | SyntaxProperty::FlowImplicitReturn
             | SyntaxProperty::FlowPath

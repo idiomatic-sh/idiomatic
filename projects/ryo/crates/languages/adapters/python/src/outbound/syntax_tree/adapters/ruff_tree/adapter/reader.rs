@@ -381,15 +381,16 @@ where
                 &mut buf,
             );
             let outcome = match rendered {
-                Flag::Raised => FactBytesMatch::Found(inspect(&buf)),
-                Flag::Lowered => FactBytesMatch::Absent,
+                Ok(Flag::Raised) => Ok(FactBytesMatch::Found(inspect(&buf))),
+                Ok(Flag::Lowered) => Ok(FactBytesMatch::Absent),
+                Err(err) => Err(err),
             };
             buf.clear();
             if buf.capacity() > TARGET_RENDER_BUF_SOFT_CAP {
                 buf.shrink_to(TARGET_RENDER_BUF_SOFT_CAP);
             }
             **self.target_render_buf.borrow_mut() = buf;
-            return Ok(outcome);
+            return outcome;
         }
         match self.fact(node, property)? {
             SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
@@ -565,10 +566,10 @@ where
                 let sem = self.semantic.borrow();
                 binding_target::build_lazy_targets(self.parsed.syntax(), self.annotations, &sem)
             });
-            return Ok(self
+            return self
                 .semantic
                 .borrow()
-                .query_binding_target(self.node_target(node), targets));
+                .query_binding_target(self.node_target(node), targets);
         }
         if matches!(
             property,

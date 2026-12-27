@@ -687,6 +687,12 @@ impl WarmCache {
         self.loaded_from_disk
     }
 
+    /// Drop in-memory snapshot entries once worker replay references have been collected, so
+    /// replayed `Arc` payloads can be freed during publication before `try_flush` reloads disk.
+    pub(crate) fn release_snapshot(&mut self) {
+        self.entries.clear();
+    }
+
     #[inline]
     pub(crate) fn len(&self) -> usize {
         self.entries.len().saturating_add(self.pending.len())

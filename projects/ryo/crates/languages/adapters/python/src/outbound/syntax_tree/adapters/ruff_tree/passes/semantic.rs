@@ -225,6 +225,76 @@ impl PySemantic {
         self.last_occ.set(LastOccCache::Empty);
     }
 
+    /// Measure retained heap capacity bytes across all reusable semantic tables (telemetry tests).
+    #[cfg(test)]
+    pub(in super::super) fn retained_capacity_bytes(&self) -> usize {
+        self.scope_depths
+            .capacity()
+            .saturating_mul(size_of::<ScopeDepth>())
+            .saturating_add(
+                self.scope_regions
+                    .capacity()
+                    .saturating_mul(size_of::<ScopeRegion>()),
+            )
+            .saturating_add(
+                self.symbols
+                    .capacity()
+                    .saturating_mul(size_of::<SymbolSummary>()),
+            )
+            .saturating_add(
+                self.additional_decls
+                    .capacity()
+                    .saturating_mul(size_of::<ByteSpan>()),
+            )
+            .saturating_add(
+                self.site_reads
+                    .capacity()
+                    .saturating_mul(size_of::<AccessCount>()),
+            )
+            .saturating_add(
+                self.site_value_reads
+                    .capacity()
+                    .saturating_mul(size_of::<AccessCount>()),
+            )
+            .saturating_add(
+                self.binding_nodes
+                    .capacity()
+                    .saturating_mul(size_of::<SemanticAnchor>()),
+            )
+            .saturating_add(
+                self.occurrences
+                    .capacity()
+                    .saturating_mul(size_of::<(SemanticTarget, FinalOcc)>()),
+            )
+            .saturating_add(
+                self.module_prefixes
+                    .capacity()
+                    .saturating_mul(size_of::<Box<str>>()),
+            )
+            .saturating_add(
+                self.import_prefixes
+                    .capacity()
+                    .saturating_mul(size_of::<ImportPrefixEntry>()),
+            )
+    }
+
+    /// Upper bound on retained semantic table bytes derived from soft caps (telemetry tests).
+    #[cfg(test)]
+    pub(in super::super) const fn soft_cap_bytes() -> usize {
+        let map_cap = SEMANTIC_OCC_SOFT_CAP.saturating_mul(2_usize);
+        SEMANTIC_SCOPES_SOFT_CAP
+            .saturating_mul(size_of::<ScopeDepth>())
+            .saturating_add(SEMANTIC_SCOPES_SOFT_CAP.saturating_mul(size_of::<ScopeRegion>()))
+            .saturating_add(SEMANTIC_SYMBOLS_SOFT_CAP.saturating_mul(size_of::<SymbolSummary>()))
+            .saturating_add(SEMANTIC_AUX_SOFT_CAP.saturating_mul(size_of::<ByteSpan>()))
+            .saturating_add(SEMANTIC_BINDINGS_SOFT_CAP.saturating_mul(size_of::<AccessCount>()))
+            .saturating_add(SEMANTIC_BINDINGS_SOFT_CAP.saturating_mul(size_of::<AccessCount>()))
+            .saturating_add(SEMANTIC_BINDINGS_SOFT_CAP.saturating_mul(size_of::<SemanticAnchor>()))
+            .saturating_add(map_cap.saturating_mul(size_of::<(SemanticTarget, FinalOcc)>()))
+            .saturating_add(SEMANTIC_AUX_SOFT_CAP.saturating_mul(size_of::<Box<str>>()))
+            .saturating_add(SEMANTIC_AUX_SOFT_CAP.saturating_mul(size_of::<ImportPrefixEntry>()))
+    }
+
     /// Populate `out` in place with unified semantic, binding, scope, and qualified-name tables.
     pub(in super::super) fn build_into(
         module: &Mod,
@@ -419,18 +489,18 @@ impl PySemantic {
         key: SemanticTarget,
         targets: &BindingTargetTable,
         out: &mut Vec<u8>,
-    ) -> Flag {
+    ) -> Result<Flag, WalkError> {
         let OccLookup::Found(occ) = self.lookup_occ(key) else {
-            return Flag::Lowered;
+            return Ok(Flag::Lowered);
         };
         if occ.res_kind != FinalResKind::Symbol {
-            return Flag::Lowered;
+            return Ok(Flag::Lowered);
         }
         let Some(&target) = targets
             .per_symbol
             .get(usize::try_from(occ.symbol).unwrap_or(usize::MAX))
         else {
-            return Flag::Lowered;
+            return Err(WalkError::Library);
         };
         binding_target::render_target_into(
             target,
@@ -446,25 +516,25 @@ impl PySemantic {
         &self,
         key: SemanticTarget,
         targets: &BindingTargetTable,
-    ) -> SyntaxValue {
+    ) -> Result<SyntaxValue, WalkError> {
         let OccLookup::Found(occ) = self.lookup_occ(key) else {
-            return SyntaxValue::Absent;
+            return Ok(SyntaxValue::Absent);
         };
         if occ.res_kind != FinalResKind::Symbol {
-            return SyntaxValue::Absent;
+            return Ok(SyntaxValue::Absent);
         }
-        targets
+        let Some(&target) = targets
             .per_symbol
             .get(usize::try_from(occ.symbol).unwrap_or(usize::MAX))
-            .copied()
-            .map_or(SyntaxValue::Absent, |target| {
-                binding_target::to_syntax_value(
-                    target,
-                    &targets.texts,
-                    &self.module_prefixes,
-                    &self.import_prefixes,
-                )
-            })
+        else {
+            return Err(WalkError::Library);
+        };
+        binding_target::to_syntax_value(
+            target,
+            &targets.texts,
+            &self.module_prefixes,
+            &self.import_prefixes,
+        )
     }
 
     /// Answer a `Binding*` or `ScopeId` property for `key`.

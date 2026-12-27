@@ -346,3 +346,9 @@ name = "statement-shape-with-async-True"
 comparison = "full"
 files = { "case.py" = "if a:\n with a():\n  pass\nelif b:\n with a():\n  pass\n" }
 expected = [{ rule = "SIM114", file = "case.py", start = 0, end = 49 }]
+
+[[cases]]
+name = "tuple-bool-vs-int-distinct"
+comparison = "full"
+files = { "case.py" = "def f(x, y):\n    if x:\n        return (True,)\n    elif y:\n        return (1,)\n" }
+expected = []

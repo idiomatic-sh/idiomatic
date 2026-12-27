@@ -241,7 +241,8 @@ impl<I: Instruments> LexicalScopeService<I> {
             | SyntaxProperty::PatternSequence
             | SyntaxProperty::PatternIssue
             | SyntaxProperty::PatternReference
-            | SyntaxProperty::BindingTarget => SyntaxValue::Absent,
+            | SyntaxProperty::BindingTarget
+            | SyntaxProperty::ConstantKey => SyntaxValue::Absent,
         }
     }
 }

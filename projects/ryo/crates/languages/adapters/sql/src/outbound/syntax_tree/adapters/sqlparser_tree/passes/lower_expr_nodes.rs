@@ -1,8 +1,8 @@
 //! Non-recursive leaf and post-order node builders for SQL expression lowering.
 
 use super::super::constants::{
-    CAST_DOUBLE_COLON, CAST_SAFE, CAST_TRY, DOT_SEP, EMPTY_TEXT, KW_CAST, KW_ELSE, KW_OVER,
-    KW_WHEN, LIT_FALSE, LIT_NULL, LIT_TRUE, STAR_TEXT,
+    CAST_DOUBLE_COLON, CAST_SAFE, CAST_TRY, DOT_SEP, EMPTY_TEXT, KW_CAST, KW_ELSE, KW_EXISTS,
+    KW_NOT, KW_OVER, KW_SAFE_CAST, KW_TRY_CAST, KW_WHEN, LIT_FALSE, LIT_NULL, LIT_TRUE, STAR_TEXT,
 };
 use super::super::schemas;
 use super::super::types::{
@@ -11,17 +11,16 @@ use super::super::types::{
 };
 use super::builder::LowerCtx;
 use super::lower_driver::LowerDriver;
-use super::lower_expr::OrderByPresence;
+use super::lower_expr::{Negation, OrderByPresence};
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as SqlToken;
 use core::fmt::Write as _;
-use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, TokenSignificance};
 use ryo_language::{ByteSpan, FieldCode, Offset};
 use sqlparser::ast::{
-    BinaryOperator, CastKind, DataType, Expr, FunctionArg, FunctionArgExpr, Ident, Spanned as _,
-    UnaryOperator, Value, ValueWithSpan,
+    BinaryOperator, CastKind, DataType, FunctionArgExpr, Ident, UnaryOperator, Value, ValueWithSpan,
 };
 
 /// Lower an unqualified `Expr::Identifier`.
@@ -146,12 +145,12 @@ pub(super) fn finish_unary(
 pub(super) fn finish_is_null(
     ctx: &mut LowerCtx<'_>,
     driver: &mut LowerDriver<'_>,
-    expr: &Expr,
     role: Role,
     label: SqlLabel,
+    tail_keywords: &[SqlLabel],
 ) -> Result<(), LowerError> {
     let operand = driver.pop_node()?;
-    let span = LowerCtx::union_spans(ctx.raw_span(expr.span()), ctx.node_span(operand));
+    let span = ctx.extend_span_keywords(ctx.node_span(operand), tail_keywords);
     let tag_name = ctx.intern_label(label);
     let node = ctx.alloc_node(
         Node::IsNullExpr,
@@ -199,7 +198,8 @@ pub(super) fn finish_in_subquery(
     role: Role,
 ) -> Result<(), LowerError> {
     let query_node = driver.pop_node()?;
-    let span = LowerCtx::union_spans(ctx.node_span(target_node), ctx.node_span(query_node));
+    let query_span = ctx.wrap_parens(ctx.node_span(query_node));
+    let span = LowerCtx::union_spans(ctx.node_span(target_node), query_span);
     let node = ctx.alloc_node(
         Node::InSubqueryExpr,
         role,
@@ -237,15 +237,26 @@ pub(super) fn finish_in_unnest(
     Ok(())
 }
 
-/// Finalize `EXISTS (SELECT ...)` from its lowered subquery on `driver.results`.
+/// Finalize `[NOT] EXISTS (SELECT ...)` from its lowered subquery on `driver.results`.
 pub(super) fn finish_exists(
     ctx: &mut LowerCtx<'_>,
     driver: &mut LowerDriver<'_>,
-    expr: &Expr,
     role: Role,
+    negation: Negation,
 ) -> Result<(), LowerError> {
     let query_node = driver.pop_node()?;
-    let span = LowerCtx::union_spans(ctx.raw_span(expr.span()), ctx.node_span(query_node));
+    let mut span = ctx.wrap_parens(ctx.node_span(query_node));
+    if let SpanLookup::Found(exists_kw) =
+        ctx.scan_prev_keyword(span.start, SqlLabel(KW_EXISTS), TokenLookback(2_usize))
+    {
+        span = LowerCtx::union_spans(exists_kw, span);
+        if negation == Negation::Negated
+            && let SpanLookup::Found(not_kw) =
+                ctx.scan_prev_keyword(span.start, SqlLabel(KW_NOT), TokenLookback(2_usize))
+        {
+            span = LowerCtx::union_spans(not_kw, span);
+        }
+    }
     let node = ctx.alloc_node(
         Node::ExistsExpr,
         role,
@@ -330,11 +341,25 @@ pub(super) fn finish_else_branch(
     Ok(())
 }
 
+/// Find the immediately following significant token after `after` (for `expr::type` tail spans).
+fn find_next_sig_span(ctx: &LowerCtx<'_>, after: Offset) -> SpanLookup {
+    let idx = ctx
+        .storage
+        .lexemes
+        .partition_point(|lex| lex.span.start < after);
+    for lex in ctx.storage.lexemes.get(idx..).unwrap_or_default() {
+        if lex.significance == TokenSignificance::Trivia {
+            continue;
+        }
+        return SpanLookup::Found(lex.span);
+    }
+    SpanLookup::Absent
+}
+
 /// Finalize `CAST(expr AS type)` and `expr::type` from the lowered operand on `driver.results`.
 pub(super) fn finish_cast(
     ctx: &mut LowerCtx<'_>,
     driver: &mut LowerDriver<'_>,
-    expr: &Expr,
     kind: &CastKind,
     data_type: &DataType,
     role: Role,
@@ -354,22 +379,38 @@ pub(super) fn finish_cast(
         type_name,
         DecodedRange::Absent,
     );
-    let mut span = LowerCtx::union_spans(ctx.raw_span(expr.span()), op_span);
+    let mut span = op_span;
     let dc_kind = syntax_types::kind_bits(Kind::Token(SqlToken::DoubleColon));
     let operator = if matches!(kind, CastKind::DoubleColon) {
         match ctx.find_next_token(op_span.end, dc_kind) {
-            SpanLookup::Found(colon_span) => NodeOperator::Present {
-                kind: dc_kind,
-                field: FieldCode::NO_FIELD,
-                span: colon_span,
-            },
+            SpanLookup::Found(colon_span) => {
+                span = LowerCtx::union_spans(span, colon_span);
+                if let SpanLookup::Found(type_tok) = find_next_sig_span(ctx, colon_span.end) {
+                    span = LowerCtx::union_spans(span, type_tok);
+                }
+                NodeOperator::Present {
+                    kind: dc_kind,
+                    field: FieldCode::NO_FIELD,
+                    span: colon_span,
+                }
+            }
             SpanLookup::Absent => NodeOperator::Absent,
         }
     } else {
-        if let SpanLookup::Found(cast_kw) =
-            ctx.scan_prev_keyword(op_span.start, SqlLabel(KW_CAST), TokenLookback(2_usize))
+        let cast_kw = match kind {
+            CastKind::TryCast => SqlLabel(KW_TRY_CAST),
+            CastKind::SafeCast => SqlLabel(KW_SAFE_CAST),
+            CastKind::Cast | CastKind::DoubleColon => SqlLabel(KW_CAST),
+        };
+        if let SpanLookup::Found(kw_span) =
+            ctx.scan_prev_keyword(op_span.start, cast_kw, TokenLookback(3_usize))
         {
-            span = LowerCtx::union_spans(cast_kw, span);
+            span = LowerCtx::union_spans(kw_span, span);
+        }
+        if let SpanLookup::Found(close_paren) =
+            ctx.find_closing_rparen(op_span.end, TokenLookback(16_usize))
+        {
+            span = LowerCtx::union_spans(span, close_paren);
         }
         NodeOperator::Absent
     };
@@ -431,12 +472,12 @@ pub(super) fn finish_nested(
     Ok(())
 }
 
-/// Expand a `FunctionCall` node's span to include its closing `)` token when present.
-pub(super) fn finish_function_rparen(ctx: &mut LowerCtx<'_>, func_node: SqlNode) {
-    let span = ctx.node_span(func_node);
+/// Expand `node`'s span to include its closing `)` token when present.
+pub(super) fn finish_rparen(ctx: &mut LowerCtx<'_>, node: SqlNode) {
+    let span = ctx.node_span(node);
     let rparen = syntax_types::kind_bits(Kind::Token(SqlToken::RParen));
     if let SpanLookup::Found(close_paren) = ctx.find_next_token(span.end, rparen) {
-        ctx.set_span(func_node, LowerCtx::union_spans(span, close_paren));
+        ctx.set_span(node, LowerCtx::union_spans(span, close_paren));
     }
 }
 
@@ -444,21 +485,18 @@ pub(super) fn finish_function_rparen(ctx: &mut LowerCtx<'_>, func_node: SqlNode)
 pub(super) fn lower_wildcard_arg(
     ctx: &mut LowerCtx<'_>,
     func_node: SqlNode,
-    arg: &FunctionArg,
     arg_expr: &FunctionArgExpr,
 ) {
     let func_span = ctx.node_span(func_node);
     let child = match arg_expr {
-        FunctionArgExpr::Wildcard | FunctionArgExpr::WildcardWithOptions(_) => {
-            let raw_arg_span = ctx.raw_span(arg.span());
-            let arg_span = if raw_arg_span.end > raw_arg_span.start {
-                raw_arg_span
-            } else {
-                let mul = syntax_types::kind_bits(Kind::Token(SqlToken::Mul));
-                match ctx.find_next_token(func_span.end, mul) {
-                    SpanLookup::Found(star_span) => star_span,
-                    SpanLookup::Absent => raw_arg_span,
-                }
+        FunctionArgExpr::Wildcard => {
+            let mul = syntax_types::kind_bits(Kind::Token(SqlToken::Mul));
+            let arg_span = match ctx.find_next_token(func_span.end, mul) {
+                SpanLookup::Found(star_span) => star_span,
+                SpanLookup::Absent => ByteSpan {
+                    start: func_span.end,
+                    end: func_span.end,
+                },
             };
             let star = ctx.intern_label(SqlLabel(STAR_TEXT));
             ctx.alloc_node(
@@ -470,8 +508,20 @@ pub(super) fn lower_wildcard_arg(
                 DecodedRange::Absent,
             )
         }
+        FunctionArgExpr::WildcardWithOptions(opts) => {
+            let arg_span = ctx.raw_span(opts.wildcard_token.0.span);
+            let star = ctx.intern_label(SqlLabel(STAR_TEXT));
+            ctx.alloc_node(
+                Node::Wildcard,
+                Role::Argument,
+                arg_span,
+                NodeOperator::Absent,
+                star,
+                DecodedRange::Absent,
+            )
+        }
         FunctionArgExpr::QualifiedWildcard(obj) => {
-            let arg_span = ctx.raw_span(obj.span());
+            let arg_span = ctx.object_name_span(obj);
             let star = ctx.intern_label(SqlLabel(STAR_TEXT));
             let qual = ctx.intern_qualified_wildcard(obj);
             ctx.alloc_node(

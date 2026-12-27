@@ -782,6 +782,7 @@ struct ExplainMetrics {
     clauses: usize,
     screened: usize,
     unscreened: usize,
+    compiled_rules: Vec<String>,
     unscreened_rules: Vec<String>,
     unkeyed_sib_rules: Vec<String>,
     error: Option<String>,
@@ -795,6 +796,7 @@ fn parse_explain_stderr(stderr: &str) -> ExplainMetrics {
     let mut screened: Option<usize> = None;
     let mut unscreened: Option<usize> = None;
     let mut unkeyed_sibs: Option<usize> = None;
+    let mut saw_compiled_list = false;
     let mut saw_unscreened_list = false;
     let mut saw_unkeyed_sib_list = false;
 
@@ -833,7 +835,10 @@ fn parse_explain_stderr(stderr: &str) -> ExplainMetrics {
         {
             let trimmed_list = raw_list.trim();
             let key = key.trim();
-            if matches!(key, "unscreened_rules" | "unkeyed_sib_rules") {
+            if matches!(
+                key,
+                "compiled_rules" | "unscreened_rules" | "unkeyed_sib_rules"
+            ) {
                 let Ok(declared_count) = raw_count.trim().parse::<usize>() else {
                     metrics.error = Some(format!(
                         "malformed [RYOQL EXPLAIN] {key} declared count ({raw_count:?})"
@@ -850,6 +855,10 @@ fn parse_explain_stderr(stderr: &str) -> ExplainMetrics {
                             return metrics;
                         }
                         match key {
+                            "compiled_rules" => {
+                                saw_compiled_list = true;
+                                metrics.compiled_rules = parsed;
+                            }
                             "unscreened_rules" => {
                                 saw_unscreened_list = true;
                                 metrics.unscreened_rules = parsed;
@@ -890,15 +899,28 @@ fn parse_explain_stderr(stderr: &str) -> ExplainMetrics {
         metrics.error = Some(format!("[RYOQL EXPLAIN] reported rules={r} with clauses=0"));
         return metrics;
     }
+    if c < r {
+        metrics.error = Some(format!(
+            "[RYOQL EXPLAIN] reported clauses={c} < rules={r} (every compiled rule must have >= 1 clause)"
+        ));
+        return metrics;
+    }
     if s.saturating_add(u) != c {
         metrics.error = Some(format!(
             "[RYOQL EXPLAIN] clause sum mismatch: screened({s}) + unscreened({u}) != clauses({c})"
         ));
         return metrics;
     }
-    if !saw_unscreened_list || !saw_unkeyed_sib_list {
+    if !saw_compiled_list || !saw_unscreened_list || !saw_unkeyed_sib_list {
         metrics.error = Some(String::from(
-            "missing required [RYOQL EXPLAIN] unscreened_rules/unkeyed_sib_rules list",
+            "missing required [RYOQL EXPLAIN] compiled_rules/unscreened_rules/unkeyed_sib_rules list",
+        ));
+        return metrics;
+    }
+    if metrics.compiled_rules.len() != r {
+        metrics.error = Some(format!(
+            "[RYOQL EXPLAIN] compiled_rules len {} != rules={r}",
+            metrics.compiled_rules.len()
         ));
         return metrics;
     }
@@ -950,11 +972,59 @@ fn build_explain_probe_args(
     args
 }
 
-fn reconcile_explain_inventory(metrics: &mut ExplainMetrics, discovered_rules: usize) {
-    if metrics.error.is_none() && metrics.rules != discovered_rules {
+fn reconcile_explain_inventory(metrics: &mut ExplainMetrics, discovered_rules: &[String]) {
+    if metrics.error.is_some() {
+        return;
+    }
+    if metrics.rules != discovered_rules.len() {
         metrics.error = Some(format!(
-            "[RYOQL EXPLAIN] rule inventory mismatch: probed rules={} != discovered .ryoql files={discovered_rules}",
-            metrics.rules
+            "[RYOQL EXPLAIN] rule inventory mismatch: probed rules={} != discovered .ryoql files={}",
+            metrics.rules,
+            discovered_rules.len()
+        ));
+        return;
+    }
+    let expected: BTreeSet<&str> = discovered_rules.iter().map(String::as_str).collect();
+    let actual: BTreeSet<&str> = metrics.compiled_rules.iter().map(String::as_str).collect();
+    if actual.len() != metrics.compiled_rules.len() {
+        metrics.error = Some(format!(
+            "[RYOQL EXPLAIN] duplicate rule names in compiled_rules ({} unique of {})",
+            actual.len(),
+            metrics.compiled_rules.len()
+        ));
+        return;
+    }
+    if actual != expected {
+        let missing: Vec<&str> = expected.difference(&actual).copied().take(8).collect();
+        let extra: Vec<&str> = actual.difference(&expected).copied().take(8).collect();
+        metrics.error = Some(format!(
+            "[RYOQL EXPLAIN] compiled_rules name mismatch: missing={missing:?} extra={extra:?}"
+        ));
+        return;
+    }
+    let unknown_unscreened: Vec<&str> = metrics
+        .unscreened_rules
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !expected.contains(*name))
+        .take(8)
+        .collect();
+    if !unknown_unscreened.is_empty() {
+        metrics.error = Some(format!(
+            "[RYOQL EXPLAIN] unscreened_rules contains unknown rule(s): {unknown_unscreened:?}"
+        ));
+        return;
+    }
+    let unknown_unkeyed: Vec<&str> = metrics
+        .unkeyed_sib_rules
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !expected.contains(*name))
+        .take(8)
+        .collect();
+    if !unknown_unkeyed.is_empty() {
+        metrics.error = Some(format!(
+            "[RYOQL EXPLAIN] unkeyed_sib_rules contains unknown rule(s): {unknown_unkeyed:?}"
         ));
     }
 }
@@ -1151,8 +1221,9 @@ fn audit_pack(
 
     let mut explain = binary
         .map(|bin| run_explain_probe(bin, &mode, pack_dir, smoke_ext, smoke_content, timeout));
+    let discovered_names: Vec<String> = rule_files.iter().map(|(name, _)| name.clone()).collect();
     if let Some(ex) = explain.as_mut() {
-        reconcile_explain_inventory(ex, rule_files.len());
+        reconcile_explain_inventory(ex, &discovered_names);
     }
 
     let unscreened_leaf_rules: Vec<String> = if let Some(ex) = &explain
@@ -1562,16 +1633,18 @@ mod tests {
     #[test]
     fn parses_ryoql_explain_stderr_output() {
         let stderr = concat!(
-            "[RYOQL EXPLAIN] rules=42 clauses=88 screened=70 unscreened=18 token_roots=2 keyed_sibs=5 unkeyed_sibs=1 descendants=3 ancestors=4 cfg=1 max_anchor_fanout=12\n",
+            "[RYOQL EXPLAIN] rules=3 clauses=5 screened=3 unscreened=2 token_roots=1 keyed_sibs=2 unkeyed_sibs=1 descendants=1 ancestors=1 cfg=0 max_anchor_fanout=3\n",
+            "[RYOQL EXPLAIN] compiled_rules(3): [\"R001\", \"R002\", \"R003\"]\n",
             "[RYOQL EXPLAIN] unscreened_rules(2): [\"R001\", \"R002\"]\n",
             "[RYOQL EXPLAIN] unkeyed_sib_rules(1): [\"R003\"]\n"
         );
         let m = parse_explain_stderr(stderr);
-        assert!(m.error.is_none());
-        assert_eq!(m.rules, 42);
-        assert_eq!(m.clauses, 88);
-        assert_eq!(m.screened, 70);
-        assert_eq!(m.unscreened, 18);
+        assert!(m.error.is_none(), "{:?}", m.error);
+        assert_eq!(m.rules, 3);
+        assert_eq!(m.clauses, 5);
+        assert_eq!(m.screened, 3);
+        assert_eq!(m.unscreened, 2);
+        assert_eq!(m.compiled_rules, vec!["R001", "R002", "R003"]);
         assert_eq!(m.unscreened_rules, vec!["R001", "R002"]);
         assert_eq!(m.unkeyed_sib_rules, vec!["R003"]);
     }
@@ -1579,7 +1652,8 @@ mod tests {
     #[test]
     fn rejects_malformed_explain_rule_lists() {
         let stderr = concat!(
-            "[RYOQL EXPLAIN] rules=42 clauses=88 screened=70 unscreened=18\n",
+            "[RYOQL EXPLAIN] rules=2 clauses=4 screened=3 unscreened=1\n",
+            "[RYOQL EXPLAIN] compiled_rules(2): [\"R001\", \"R002\"]\n",
             "[RYOQL EXPLAIN] unscreened_rules(1): [\"R001\"]\n",
             "[RYOQL EXPLAIN] unkeyed_sib_rules(1): [not valid json\n"
         );
@@ -1597,6 +1671,7 @@ mod tests {
     fn rejects_malformed_summary_tokens_missing_keys_and_count_mismatches() {
         let bad_rules = concat!(
             "[RYOQL EXPLAIN] rules=bad clauses=88 screened=70 unscreened=18\n",
+            "[RYOQL EXPLAIN] compiled_rules(1): [\"R001\"]\n",
             "[RYOQL EXPLAIN] unscreened_rules(1): [\"R001\"]\n",
             "[RYOQL EXPLAIN] unkeyed_sib_rules(0): []\n"
         );
@@ -1610,6 +1685,7 @@ mod tests {
 
         let bad_clauses = concat!(
             "[RYOQL EXPLAIN] rules=10 clauses=bad screened=10 unscreened=0\n",
+            "[RYOQL EXPLAIN] compiled_rules(1): [\"R001\"]\n",
             "[RYOQL EXPLAIN] unscreened_rules(0): []\n",
             "[RYOQL EXPLAIN] unkeyed_sib_rules(0): []\n"
         );
@@ -1622,7 +1698,8 @@ mod tests {
         );
 
         let missing_key = concat!(
-            "[RYOQL EXPLAIN] rules=10 clauses=10 screened=10\n",
+            "[RYOQL EXPLAIN] rules=1 clauses=1 screened=1\n",
+            "[RYOQL EXPLAIN] compiled_rules(1): [\"R001\"]\n",
             "[RYOQL EXPLAIN] unscreened_rules(0): []\n",
             "[RYOQL EXPLAIN] unkeyed_sib_rules(0): []\n"
         );
@@ -1635,7 +1712,8 @@ mod tests {
         );
 
         let count_mismatch = concat!(
-            "[RYOQL EXPLAIN] rules=10 clauses=10 screened=8 unscreened=2\n",
+            "[RYOQL EXPLAIN] rules=2 clauses=4 screened=2 unscreened=2\n",
+            "[RYOQL EXPLAIN] compiled_rules(2): [\"R001\", \"R002\"]\n",
             "[RYOQL EXPLAIN] unscreened_rules(2): [\"R001\"]\n",
             "[RYOQL EXPLAIN] unkeyed_sib_rules(0): []\n"
         );
@@ -1647,7 +1725,7 @@ mod tests {
             "declared list count mismatch must fail"
         );
 
-        let missing_list = "[RYOQL EXPLAIN] rules=10 clauses=10 screened=10 unscreened=0\n";
+        let missing_list = "[RYOQL EXPLAIN] rules=1 clauses=1 screened=1 unscreened=0\n";
         assert!(
             parse_explain_stderr(missing_list)
                 .error
@@ -1658,6 +1736,7 @@ mod tests {
 
         let zero_clauses = concat!(
             "[RYOQL EXPLAIN] rules=10 clauses=0 screened=0 unscreened=0\n",
+            "[RYOQL EXPLAIN] compiled_rules(0): []\n",
             "[RYOQL EXPLAIN] unscreened_rules(0): []\n",
             "[RYOQL EXPLAIN] unkeyed_sib_rules(0): []\n"
         );
@@ -1667,6 +1746,21 @@ mod tests {
                 .as_deref()
                 .is_some_and(|e| e.contains("clauses=0")),
             "rules > 0 with clauses == 0 must fail closed"
+        );
+
+        // Codex R4.05 counterexample: rules=418, clauses=1, screened=1, unscreened=0.
+        let clauses_lt_rules = concat!(
+            "[RYOQL EXPLAIN] rules=418 clauses=1 screened=1 unscreened=0\n",
+            "[RYOQL EXPLAIN] compiled_rules(0): []\n",
+            "[RYOQL EXPLAIN] unscreened_rules(0): []\n",
+            "[RYOQL EXPLAIN] unkeyed_sib_rules(0): []\n"
+        );
+        assert!(
+            parse_explain_stderr(clauses_lt_rules)
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("clauses=1 < rules=418")),
+            "clauses < rules must fail closed"
         );
     }
 
@@ -1691,22 +1785,39 @@ mod tests {
         assert!(!rs_args.iter().any(|arg| arg == "--include-ruf100"));
 
         let stderr = concat!(
-            "[RYOQL EXPLAIN] rules=417 clauses=500 screened=400 unscreened=100\n",
+            "[RYOQL EXPLAIN] rules=2 clauses=3 screened=2 unscreened=1\n",
+            "[RYOQL EXPLAIN] compiled_rules(2): [\"R001\", \"R002\"]\n",
             "[RYOQL EXPLAIN] unscreened_rules(1): [\"R001\"]\n",
             "[RYOQL EXPLAIN] unkeyed_sib_rules(0): []\n"
         );
         let mut metrics = parse_explain_stderr(stderr);
-        assert!(metrics.error.is_none());
-        reconcile_explain_inventory(&mut metrics, 418);
+        assert!(metrics.error.is_none(), "{:?}", metrics.error);
+        let discovered_three = vec!["R001".to_owned(), "R002".to_owned(), "R003".to_owned()];
+        reconcile_explain_inventory(&mut metrics, &discovered_three);
         assert!(
             metrics
                 .error
                 .as_deref()
                 .is_some_and(|e| e.contains("rule inventory mismatch")
-                    && e.contains("417")
-                    && e.contains("418")),
-            "inventory mismatch must fail closed: {:?}",
+                    && e.contains("2")
+                    && e.contains("3")),
+            "inventory count mismatch must fail closed: {:?}",
             metrics.error
+        );
+
+        // Same rule count (2), but different rule name (`R999` instead of `R002`).
+        let mut metrics_swap = parse_explain_stderr(stderr);
+        let discovered_swapped = vec!["R001".to_owned(), "R999".to_owned()];
+        reconcile_explain_inventory(&mut metrics_swap, &discovered_swapped);
+        assert!(
+            metrics_swap
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("compiled_rules name mismatch")
+                    && e.contains("R999")
+                    && e.contains("R002")),
+            "rule name substitution with same count must fail closed: {:?}",
+            metrics_swap.error
         );
     }
 }

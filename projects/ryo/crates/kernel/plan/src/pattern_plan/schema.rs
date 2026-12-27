@@ -291,7 +291,8 @@ impl From<MatchProperty> for KeyIndexability {
                 | SyntaxProperty::StringDecoded
                 | SyntaxProperty::DecorationTarget
                 | SyntaxProperty::ExpressionKey
-                | SyntaxProperty::NumericOrder,
+                | SyntaxProperty::NumericOrder
+                | SyntaxProperty::ConstantKey,
             ) => Self::Indexable,
             MatchProperty::File
             | MatchProperty::FileLines
@@ -337,6 +338,7 @@ impl From<&MatchValue> for ScalarDomain {
                     | MatchProperty::FileModule
                     | MatchProperty::Fact(
                         SyntaxProperty::NumericOrder
+                        | SyntaxProperty::ConstantKey
                         | SyntaxProperty::NumericDigits
                         | SyntaxProperty::NumericSuffix
                         | SyntaxProperty::StringDecoded
@@ -414,6 +416,7 @@ impl TryFrom<&WordText> for BoundProperty {
             words::COLUMN => MatchProperty::Column,
             words::FIELD_INDEX => MatchProperty::FieldIndex,
             words::EXPRESSION_KEY => MatchProperty::Fact(SyntaxProperty::ExpressionKey),
+            words::CONSTANT_KEY => MatchProperty::Fact(SyntaxProperty::ConstantKey),
             words::EXPRESSION_PURE => MatchProperty::Fact(SyntaxProperty::ExpressionPure),
             words::NUMERIC_RADIX => MatchProperty::Fact(SyntaxProperty::NumericRadix),
             words::NUMERIC_VALUE => MatchProperty::Fact(SyntaxProperty::NumericValue),
@@ -492,6 +495,7 @@ impl From<SyntaxProperty> for FactRegexEligibility {
             | SyntaxProperty::NumericFloat
             | SyntaxProperty::RangeStart
             | SyntaxProperty::NumericOrder
+            | SyntaxProperty::ConstantKey
             | SyntaxProperty::RangeEnd
             | SyntaxProperty::NumericExact
             | SyntaxProperty::StringRaw

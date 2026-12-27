@@ -2,8 +2,9 @@
 
 use super::schema::{
     AncScope, AxisExec, CapturePattern, CompiledFactTest, CompiledFieldIndexTest, CompiledJoinTest,
-    CompiledRegex, EdgeId, FieldScope, InlineKinds, KeyOrderGuard, KindFilter, LineExact,
-    NeedleSlot, OpSpellingFilter, RequiredNeedle, SibKeyMode, SibPosFilter, SlotTarget, TokScope,
+    CompiledRegex, DescAncDepth, DynNeedleTarget, EdgeId, FieldScope, InlineKinds, KeyOrderGuard,
+    KindFilter, LineExact, NeedleSlot, OpSpellingFilter, RequiredNeedle, SibKeyMode, SibPosFilter,
+    SlotTarget, TokScope,
 };
 use rustc_hash::FxHashSet;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticEdge};
@@ -202,8 +203,8 @@ pub(crate) struct DescAxisData {
     pub(crate) key_mode: SibKeyMode,
     /// Optional pre-filter needle table index in `VmProgram::needles`.
     pub(crate) needles_idx: NeedleSlot,
-    /// Optional dynamic needle slot whose text must appear in the subtree.
-    pub(crate) dyn_needle_slot: SlotTarget,
+    /// Optional dynamic needle slot whose text must appear in the target or subtree.
+    pub(crate) dyn_needle: DynNeedleTarget,
     /// Lower byte-offset pruning bound relative to a previously bound slot.
     pub(crate) min_bound: DescLowerBound,
     /// Upper byte-offset pruning bound relative to a previously bound slot.
@@ -214,6 +215,8 @@ pub(crate) struct DescAxisData {
     pub(crate) exec: AxisExec,
     /// Ancestor tracking discipline for the sub-program.
     pub(crate) anc: AncScope,
+    /// Compile-time ancestor-chain reconstruction depth for keyed descendant candidates.
+    pub(crate) anc_depth: DescAncDepth,
 }
 
 /// Boxed payload for `VmOp::SiblingAxis`.

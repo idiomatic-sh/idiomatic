@@ -5,6 +5,7 @@ pub(super) mod annotations_calls;
 pub(super) mod binding_target;
 pub(super) mod children;
 pub(super) mod children_expr;
+pub(super) mod dismantle;
 pub(super) mod expr_key;
 pub(super) mod facts;
 pub(super) mod field_child;

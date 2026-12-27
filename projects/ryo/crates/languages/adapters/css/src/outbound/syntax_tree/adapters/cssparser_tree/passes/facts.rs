@@ -65,6 +65,7 @@ pub(in super::super) fn node_fact(
         | SyntaxProperty::BindingValueReads
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn
@@ -122,6 +123,7 @@ pub(in super::super) fn borrowed_node_text<'a>(
         | SyntaxProperty::BindingValueReads
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn
@@ -229,6 +231,7 @@ pub(in super::super) fn token_fact(
         | SyntaxProperty::BindingValueReads
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn
@@ -538,6 +541,7 @@ fn token_numeric_fact(
         | SyntaxProperty::BindingValueReads
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn

@@ -201,6 +201,16 @@ where
     }
 }
 
+/// Convert a condition evaluation outcome into `Flag`, surfacing `EvalReject::LibraryFault` loudly.
+#[inline]
+pub(super) const fn eval_result_to_flag(res: Result<(), EvalReject>) -> Result<Flag, WalkError> {
+    match res {
+        Ok(()) => Ok(Flag::Raised),
+        Err(EvalReject::Undefined | EvalReject::Mismatch) => Ok(Flag::Lowered),
+        Err(EvalReject::LibraryFault) => Err(WalkError::Library),
+    }
+}
+
 /// Evaluate one non-expanding condition against `bindings`, materializing required facts lazily.
 fn eval_simple<T>(
     tree: &T,
@@ -258,11 +268,7 @@ where
         child_counts: &child_counts,
         window: Err(EvalReject::Undefined),
     };
-    Ok(if condition::eval_cond(cond, &ctx).is_ok() {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    })
+    eval_result_to_flag(condition::eval_cond(cond, &ctx))
 }
 
 /// Evaluate one conjunctive branch inside an `or` group against `bindings`.
@@ -455,11 +461,11 @@ where
         child_counts: &child_counts,
         window: Err(EvalReject::Undefined),
     };
-    Ok(if condition::eval_cond(cond, &ctx).is_ok() {
-        RowStep::Keep(row)
+    if eval_result_to_flag(condition::eval_cond(cond, &ctx))? == Flag::Raised {
+        Ok(RowStep::Keep(row))
     } else {
-        RowStep::Done
-    })
+        Ok(RowStep::Done)
+    }
 }
 
 /// Evaluate all precomputed group-window conditions against one grouped `row`.
@@ -471,7 +477,7 @@ pub(super) fn eval_window_row<T>(
     file: FileContext<'_>,
     source: SourceBytes<'_>,
     starts: &[Count],
-) -> Flag
+) -> Result<Flag, WalkError>
 where
     T: SyntaxTreeServicePort,
 {
@@ -499,7 +505,7 @@ where
                     child_counts: &child_counts,
                     window: win_val.value,
                 };
-                condition::eval_cond(win_val.cond, &ctx).is_ok()
+                eval_result_to_flag(condition::eval_cond(win_val.cond, &ctx))?
             }
             GroupWinResult::Scalars { cond, values } => {
                 collect_ops(tree, cond, &row.bindings, &mut ops);
@@ -521,14 +527,14 @@ where
                     child_counts: &child_counts,
                     window: Err(EvalReject::Undefined),
                 };
-                condition::eval_cond_with_windows(cond, &ctx, values).is_ok()
+                eval_result_to_flag(condition::eval_cond_with_windows(cond, &ctx, values))?
             }
         };
-        if !matched {
-            return Flag::Lowered;
+        if matched == Flag::Lowered {
+            return Ok(Flag::Lowered);
         }
     }
-    Flag::Raised
+    Ok(Flag::Raised)
 }
 
 /// Preload lazy syntax facts needed by a single condition inside a stream `or` branch.

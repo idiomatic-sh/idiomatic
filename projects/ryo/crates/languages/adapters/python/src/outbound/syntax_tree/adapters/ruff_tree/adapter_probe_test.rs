@@ -1,0 +1,298 @@
+//! Deterministic laziness and bounded-storage telemetry probe test for `ruff_tree`.
+
+use super::adapter::SyntaxTreeRuffTreeAdapter;
+use super::constants::{
+    CHILD_SPANS_SOFT_CAP, TARGET_RENDER_BUF_SOFT_CAP, TOKEN_CSR_SOFT_CAP, TOKEN_MERGED_SOFT_CAP,
+};
+use super::passes::semantic::PySemantic;
+use super::types::{MaskedTokenSpan, RuffTreeStorage};
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::settings::Settings;
+use core::sync::atomic::{AtomicUsize, Ordering};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::contract::{
+    ProviderContractSpec, ProviderTelemetryProbe, StorageTelemetry,
+    check_provider_invariants_with_probe,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort,
+};
+use ryo_language::{
+    ByteSpan, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
+    SyntaxProperty,
+};
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+#[derive(Clone)]
+struct LazyCountingKit {
+    lazy_total: Arc<AtomicUsize>,
+    semantic_runs: Arc<AtomicUsize>,
+    comment_scans: Arc<AtomicUsize>,
+}
+
+impl LazyCountingKit {
+    fn new() -> Self {
+        Self {
+            lazy_total: Arc::new(AtomicUsize::new(0_usize)),
+            semantic_runs: Arc::new(AtomicUsize::new(0_usize)),
+            comment_scans: Arc::new(AtomicUsize::new(0_usize)),
+        }
+    }
+}
+
+impl Instruments for LazyCountingKit {
+    type Start = ();
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        let leaf = <&str>::from(point).rsplit('.').next();
+        match leaf {
+            Some("comments") => {
+                let prev_c = self.comment_scans.fetch_add(1_usize, Ordering::Relaxed);
+                let prev_l = self.lazy_total.fetch_add(1_usize, Ordering::Relaxed);
+                assert!(prev_c < usize::MAX && prev_l < usize::MAX);
+            }
+            Some("semantic") => {
+                let prev_s = self.semantic_runs.fetch_add(1_usize, Ordering::Relaxed);
+                let prev_l = self.lazy_total.fetch_add(1_usize, Ordering::Relaxed);
+                assert!(prev_s < usize::MAX && prev_l < usize::MAX);
+            }
+            _ => {}
+        }
+    }
+
+    fn leave(&self, (): Self::Start, _: &[MeasurementCount]) {}
+
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
+}
+
+struct PythonAdapterProvider<P>(P);
+
+struct PythonProbeSession<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>(
+    P::Session<'a, C>,
+);
+
+impl<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>
+    From<(&'a PythonAdapterProvider<P>, &'a mut C, &'a mut P::Storage)>
+    for PythonProbeSession<'a, P, C>
+{
+    fn from(
+        (provider, consumer, storage): (
+            &'a PythonAdapterProvider<P>,
+            &'a mut C,
+            &'a mut P::Storage,
+        ),
+    ) -> Self {
+        Self(P::Session::from((&provider.0, consumer, storage)))
+    }
+}
+
+impl<P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort> SyntaxTreeSessionServicePort
+    for PythonProbeSession<'_, P, C>
+{
+    fn open_tree(
+        &mut self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        self.0.open_tree(file, source)
+    }
+}
+
+impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for PythonAdapterProvider<P> {
+    type Storage = P::Storage;
+
+    fn storage(&self) -> Self::Storage {
+        self.0.storage()
+    }
+
+    fn grammar(&self) -> WalkVocabulary {
+        let mut vocab = WalkVocabulary::empty();
+        vocab.kinds.0.push(NameText::from("module"));
+        vocab
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.0.capabilities()
+    }
+
+    fn provider_identity(&self) -> String {
+        self.0.provider_identity()
+    }
+
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = PythonProbeSession<'a, P, C>
+    where
+        Self: 'a;
+}
+
+/// Measure retained heap capacity across all reusable buffers in [`RuffTreeStorage`].
+fn measure_storage_bytes(storage: &RuffTreeStorage) -> usize {
+    let tok = &storage.token_scratch;
+    tok.child_spans
+        .capacity()
+        .saturating_mul(size_of::<ByteSpan>())
+        .saturating_add(
+            tok.merged_spans
+                .capacity()
+                .saturating_mul(size_of::<MaskedTokenSpan>()),
+        )
+        .saturating_add(tok.csr_offsets.capacity().saturating_mul(size_of::<u32>()))
+        .saturating_add(
+            tok.csr_spans
+                .capacity()
+                .saturating_mul(size_of::<MaskedTokenSpan>()),
+        )
+        .saturating_add(storage.semantic.retained_capacity_bytes())
+        .saturating_add(storage.target_render_buf.capacity())
+}
+
+/// Upper bound on retained [`RuffTreeStorage`] bytes derived directly from the adapter's soft caps.
+const fn storage_cap_bytes() -> usize {
+    CHILD_SPANS_SOFT_CAP
+        .saturating_mul(size_of::<ByteSpan>())
+        .saturating_add(TOKEN_MERGED_SOFT_CAP.saturating_mul(size_of::<MaskedTokenSpan>()))
+        .saturating_add(257_usize.saturating_mul(size_of::<u32>()))
+        .saturating_add(TOKEN_CSR_SOFT_CAP.saturating_mul(size_of::<MaskedTokenSpan>()))
+        .saturating_add(PySemantic::soft_cap_bytes())
+        .saturating_add(TARGET_RENDER_BUF_SOFT_CAP)
+}
+
+struct PythonStorageProbe {
+    lazy_calls: Arc<AtomicUsize>,
+    cap_bytes: usize,
+}
+
+impl ProviderTelemetryProbe<RuffTreeStorage> for PythonStorageProbe {
+    fn sample(&self, storage: &RuffTreeStorage) -> StorageTelemetry {
+        StorageTelemetry {
+            retained_bytes: measure_storage_bytes(storage),
+            lazy_pass_calls: self.lazy_calls.load(Ordering::Relaxed),
+        }
+    }
+
+    fn max_retained_after_tiny(&self) -> usize {
+        self.cap_bytes
+    }
+}
+
+struct SemanticQueryConsumer {
+    hits: usize,
+}
+
+struct SemanticQueryWalk<'a, T>(&'a mut SemanticQueryConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut SemanticQueryConsumer, &'a T)> for SemanticQueryWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut SemanticQueryConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for SemanticQueryConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = SemanticQueryWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for SemanticQueryWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let mut stack = vec![self.1.root()];
+        let mut kids = Vec::new();
+        while let Some(node) = stack.pop() {
+            let val = self.1.fact(node, SyntaxProperty::BindingState)?;
+            if !matches!(
+                val,
+                ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue::Absent
+            ) {
+                self.0.hits += 1_usize;
+            }
+            kids.clear();
+            self.1.children(node, &mut kids);
+            for &ch in kids.iter().rev() {
+                stack.push(ch);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn provider_invariants_with_probe() {
+    let kit = LazyCountingKit::new();
+    let lazy_calls = Arc::clone(&kit.lazy_total);
+    let semantic_calls = Arc::clone(&kit.semantic_runs);
+    let nodes = crate::domain::node::factory::new(kit.clone());
+    let adapter = SyntaxTreeRuffTreeAdapter::new(Settings::latest(), kit, nodes);
+    let provider = PythonAdapterProvider(adapter);
+    let cap_bytes = storage_cap_bytes();
+    let probe = PythonStorageProbe {
+        lazy_calls,
+        cap_bytes,
+    };
+    check_provider_invariants_with_probe(
+        &provider,
+        ProviderContractSpec {
+            file: "app.py",
+            tiny: "x = 1\n",
+            prefix: "",
+            unit: "# note\nx = [1, 2, 3]\ny = len(x)\n",
+            separator: "\n",
+            suffix: "",
+        },
+        &probe,
+    );
+    // The standard contract walks structure, tokens, comments, and StaticName — semantic tables
+    // MUST stay 100% dormant throughout!
+    assert_eq!(
+        semantic_calls.load(Ordering::Relaxed),
+        0_usize,
+        "ruff_tree semantic pass must stay dormant when only structure/tokens/comments/StaticName are queried"
+    );
+
+    // Now trigger semantic analysis on a large file (~6,000 bindings), then reuse storage on a tiny
+    // file and verify lazy materialization + bounded shrink-back.
+    let mut big_src = String::with_capacity(64_000_usize);
+    for idx in 0_usize..2_000_usize {
+        writeln!(big_src, "v{idx} = {idx}").expect("write assignment");
+        writeln!(big_src, "u{idx} = v{idx}").expect("write read");
+    }
+    let mut storage = provider.storage();
+    let mut sem_consumer = SemanticQueryConsumer { hits: 0_usize };
+    let big_status = PythonProbeSession::from((&provider, &mut sem_consumer, &mut storage))
+        .open_tree(
+            NameText::from("big.py"),
+            ByteSlice::from(big_src.as_bytes()),
+        );
+    assert_eq!(big_status, Ok(SyntaxAcceptance::Accepted));
+    assert!(sem_consumer.hits >= 6_000_usize);
+    assert_eq!(semantic_calls.load(Ordering::Relaxed), 1_usize);
+    let peak_retained = probe.sample(&storage).retained_bytes;
+    assert!(
+        peak_retained > cap_bytes,
+        "expected large semantic file to exceed soft cap before shrink (peak={peak_retained}, cap={cap_bytes})"
+    );
+
+    // Reusing the same storage on a tiny file must reset and shrink retained capacity back <= cap.
+    let mut tiny_consumer = SemanticQueryConsumer { hits: 0_usize };
+    let tiny_status = PythonProbeSession::from((&provider, &mut tiny_consumer, &mut storage))
+        .open_tree(
+            NameText::from("tiny.py"),
+            ByteSlice::from(b"x = 1\n".as_slice()),
+        );
+    assert_eq!(tiny_status, Ok(SyntaxAcceptance::Accepted));
+    assert_eq!(semantic_calls.load(Ordering::Relaxed), 2_usize);
+    let after_tiny = probe.sample(&storage).retained_bytes;
+    assert!(
+        after_tiny <= cap_bytes,
+        "ruff_tree retained {after_tiny} bytes after large->tiny semantic reuse, exceeding cap {cap_bytes}"
+    );
+}

@@ -257,6 +257,8 @@ pub(super) enum EvalReject {
     Undefined,
     /// Operands evaluated cleanly, but the predicate did not hold.
     Mismatch,
+    /// Compiled contract invariant failed (e.g. missing `AncCountQuery` evidence); must surface `WalkError::Library`.
+    LibraryFault,
 }
 
 /// Evaluated scalar value in a `where` condition.

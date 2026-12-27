@@ -1,6 +1,7 @@
 //! Packed content-addressed per-file warm cache with locked read-modify-publish concurrency.
 
 mod codec;
+mod stream_merge;
 
 use self::codec::HashingReader;
 use super::cache_lock::{CacheLockGuard, remove_file_quiet};
@@ -273,6 +274,27 @@ pub(super) fn decode_table(
     decode_table_from_reader(raw, expected_fp, domain, limits)
 }
 
+/// Validate exact serialized byte size of one `(CacheKey, CachedOutcome)` entry.
+pub(super) fn encoded_entry_bytes(
+    key: &CacheKey,
+    outcome: &CachedOutcome,
+    limits: CacheLimits,
+) -> Result<usize, CacheError> {
+    if key.path.len() > limits.path_bytes {
+        return Err(CacheError::LimitExceeded);
+    }
+    let (_, hits, diagnostics) = outcome.parts();
+    if hits.len() > limits.hits_per_file || diagnostics.len() > limits.hits_per_file {
+        return Err(CacheError::LimitExceeded);
+    }
+    key.path
+        .len()
+        .checked_add(53_usize)
+        .and_then(|val| val.checked_add(hits.len().checked_mul(HIT_BYTES)?))
+        .and_then(|val| val.checked_add(diagnostics.len().checked_mul(DIAG_BYTES)?))
+        .ok_or(CacheError::EncodingOverflow)
+}
+
 /// Validate exact serialized byte size and entry/path/hit bounds of `entries` before writing.
 fn validate_encoded_bounds(
     entries: &BTreeMap<CacheKey, CachedOutcome>,
@@ -283,20 +305,7 @@ fn validate_encoded_bounds(
     }
     let mut exact_bytes = CACHE_MAGIC.len() + 32_usize + 8_usize + CHECKSUM_BYTES;
     for (key, outcome) in entries {
-        if key.path.len() > limits.path_bytes {
-            return Err(CacheError::LimitExceeded);
-        }
-        let (_, hits, diagnostics) = outcome.parts();
-        if hits.len() > limits.hits_per_file || diagnostics.len() > limits.hits_per_file {
-            return Err(CacheError::LimitExceeded);
-        }
-        let entry_bytes = key
-            .path
-            .len()
-            .checked_add(53_usize)
-            .and_then(|val| val.checked_add(hits.len().checked_mul(HIT_BYTES)?))
-            .and_then(|val| val.checked_add(diagnostics.len().checked_mul(DIAG_BYTES)?))
-            .ok_or(CacheError::EncodingOverflow)?;
+        let entry_bytes = encoded_entry_bytes(key, outcome, limits)?;
         exact_bytes = exact_bytes
             .checked_add(entry_bytes)
             .ok_or(CacheError::EncodingOverflow)?;
@@ -308,15 +317,15 @@ fn validate_encoded_bounds(
 }
 
 /// Streaming writer folding all body bytes into a running `Sha256` while enforcing a byte cap.
-struct HashingWriter<W> {
+pub(super) struct HashingWriter<W> {
     /// Underlying output sink (typically `BufWriter<File>`).
-    inner: W,
+    pub(super) inner: W,
     /// Running SHA-256 digest covering all payload body bytes written so far.
-    hasher: Sha256,
+    pub(super) hasher: Sha256,
     /// Total body bytes written so far.
-    written: usize,
+    pub(super) written: usize,
     /// Maximum body bytes permitted before the trailing 32-byte checksum.
-    max_body_bytes: usize,
+    pub(super) max_body_bytes: usize,
 }
 
 impl<W> HashingWriter<W>
@@ -324,7 +333,7 @@ where
     W: Write,
 {
     /// Write `bytes` to `inner` while folding them into the running SHA-256 digest.
-    fn write_all(&mut self, bytes: &[u8]) -> Result<(), CacheError> {
+    pub(super) fn write_all(&mut self, bytes: &[u8]) -> Result<(), CacheError> {
         let next = self
             .written
             .checked_add(bytes.len())
@@ -338,12 +347,12 @@ where
     }
 
     /// Write a `usize` count as a little-endian `u32`.
-    fn write_u32_len(&mut self, len: usize) -> Result<(), CacheError> {
+    pub(super) fn write_u32_len(&mut self, len: usize) -> Result<(), CacheError> {
         self.write_all(&map_err(u32::try_from(len), CacheError::EncodingOverflow)?.to_le_bytes())
     }
 
     /// Stream little-endian encoded `DirectHit` and diagnostic `ByteSpan` records.
-    fn write_outcome(&mut self, outcome: &CachedOutcome) -> Result<(), CacheError> {
+    pub(super) fn write_outcome(&mut self, outcome: &CachedOutcome) -> Result<(), CacheError> {
         let (tag, hits, diagnostics) = outcome.parts();
         self.write_all(&[tag])?;
         self.write_u32_len(hits.len())?;
@@ -364,7 +373,7 @@ where
     }
 
     /// Finalize the body digest, append the trailing 32-byte checksum, and flush `inner`.
-    fn finish(mut self) -> Result<(), CacheError> {
+    pub(super) fn finish(mut self) -> Result<(), CacheError> {
         let checksum: [u8; 32] = self.hasher.finalize().into();
         let res = self
             .inner
@@ -445,7 +454,7 @@ fn load_entries_from_file(
 }
 
 /// Stream `entries` atomically into `dir`/`file` via a unique temp file, `BufWriter`, and rename.
-fn write_table_atomic(
+pub(super) fn write_table_atomic(
     dir: &Path,
     file: &Path,
     entries: &BTreeMap<CacheKey, CachedOutcome>,
@@ -488,50 +497,6 @@ fn pop_oldest(entries: &mut BTreeMap<CacheKey, CachedOutcome>, mut excess: usize
         excess = excess.saturating_sub(1_usize);
     }
     excess
-}
-
-/// Whether an existing cache entry path is superseded by a newly inserted batch.
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum PathStatus {
-    /// Entry path is not present in the pending batch.
-    Current,
-    /// Entry path is replaced by a newer entry in the pending batch.
-    Superseded,
-}
-
-/// Classify whether `path` is present in the O(log M) `updated_paths` set.
-#[inline]
-fn path_status(updated_paths: &BTreeSet<&str>, path: &str) -> PathStatus {
-    if updated_paths.contains(path) {
-        PathStatus::Superseded
-    } else {
-        PathStatus::Current
-    }
-}
-
-/// Merge already-validated `pending` entries into `entries`, pruning superseded paths and limits.
-fn merge_pending(
-    entries: &mut BTreeMap<CacheKey, CachedOutcome>,
-    mut pending: BTreeMap<CacheKey, CachedOutcome>,
-    limits: CacheLimits,
-) -> Result<(), CacheError> {
-    if pending.is_empty() {
-        return Ok(());
-    }
-    let updated_paths: BTreeSet<&str> = pending.keys().map(|key| key.path.as_ref()).collect();
-    entries.retain(|existing_key, _| {
-        path_status(&updated_paths, existing_key.path.as_ref()) == PathStatus::Current
-    });
-    drop(updated_paths);
-    let excess = entries
-        .len()
-        .saturating_add(pending.len())
-        .saturating_sub(limits.entries);
-    if pop_oldest(entries, excess) > 0_usize {
-        return Err(CacheError::LimitExceeded);
-    }
-    entries.append(&mut pending);
-    Ok(())
 }
 
 impl CacheTable {
@@ -627,20 +592,28 @@ impl CacheTable {
         Ok(())
     }
 
-    /// Acquire the exclusive cache lock, release the prior in-memory snapshot before reloading the
-    /// latest on-disk table, move pending deltas in without cloning, encode, publish, and release.
-    pub(super) fn flush(mut self, fingerprint: ProgramFingerprint) -> Result<(), CacheError> {
-        if self.pending.is_empty() {
-            drop(self.entries);
+    /// Release the loaded in-memory snapshot entries once workers have finished reading them.
+    pub(super) fn release_entries(&mut self) {
+        self.entries = BTreeMap::new();
+    }
+
+    /// Acquire the exclusive cache lock, release any remaining snapshot entries, and stream-merge
+    /// pending deltas with unchanged on-disk entries without decoding unchanged hit payloads.
+    pub(super) fn flush(self, fingerprint: ProgramFingerprint) -> Result<(), CacheError> {
+        let Self {
+            entries,
+            pending,
+            path,
+            domain,
+            limits,
+        } = self;
+        drop(entries);
+        if pending.is_empty() {
             return Ok(());
         }
-        if let CacheFileTarget::File { dir, file } = &self.path {
+        if let CacheFileTarget::File { dir, file } = &path {
             let lock = CacheLockGuard::acquire(dir, file)?;
-            drop(self.entries);
-            let mut latest = load_entries_from_file(file, fingerprint, self.domain, self.limits)?;
-            merge_pending(&mut latest, std::mem::take(&mut self.pending), self.limits)?;
-            write_table_atomic(dir, file, &latest, fingerprint, self.limits)?;
-            drop(latest);
+            stream_merge::flush_streaming_merge(dir, file, pending, fingerprint, domain, limits)?;
             drop(lock);
         }
         Ok(())

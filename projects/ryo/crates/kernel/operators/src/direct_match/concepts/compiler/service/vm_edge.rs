@@ -7,8 +7,8 @@ use crate::direct_match::concepts::vm_ir::ops::{
     ChildAxisData, DescAxisData, NodeAxisData, SemanticEdgeData, SibAxisData, VmOp,
 };
 use crate::direct_match::concepts::vm_ir::schema::{
-    AncScope, AxisExec, CapturePattern, EdgeId, FieldScope, InlineKindsMatch, KeyOrigin,
-    KindFilter, NeedleSlot, SibPosFilter, SlotTarget, TokScope,
+    AncScope, AxisExec, CapturePattern, DynNeedleTarget, EdgeId, FieldScope, InlineKindsMatch,
+    KeyOrigin, KindFilter, NeedleSlot, SibPosFilter, SlotTarget, TokScope,
 };
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape, MAX_VM_REGS};
@@ -167,11 +167,12 @@ fn build_descendant_op(
             .push(target.required_needles.iter().cloned().collect());
         NeedleSlot::At(idx)
     };
-    let dyn_needle_slot = if is_keyed || matches!(edge.seal, Seal::Absent | Seal::Count(Count(0))) {
-        SlotTarget::Absent
+    let dyn_needle = if is_keyed || matches!(edge.seal, Seal::Absent | Seal::Count(Count(0))) {
+        DynNeedleTarget::Absent
     } else {
         vm_analysis::find_dyn_text_needle(target)
     };
+    let anc_depth = vm_analysis::desc_anc_depth(target);
     let (min_bound, max_bound) = vm_analysis::find_desc_bounds(target);
     let export_slot_ok = match spec.sub_export {
         ExportCaps::Probe => true,
@@ -215,12 +216,13 @@ fn build_descendant_op(
         skip_mask: Box::new(edge.skip_descend_mask),
         key_mode,
         needles_idx,
-        dyn_needle_slot,
+        dyn_needle,
         min_bound,
         max_bound,
         flat_tokens,
         exec: spec.exec,
         anc: spec.push_anc,
+        anc_depth,
     })))
 }
 

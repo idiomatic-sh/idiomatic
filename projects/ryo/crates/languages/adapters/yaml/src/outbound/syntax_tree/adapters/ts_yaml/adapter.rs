@@ -559,6 +559,7 @@ impl<'tree, I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'tree, I
             | SyntaxProperty::BindingValueReads
             | SyntaxProperty::BindingDeclaration
             | SyntaxProperty::BindingTarget
+            | SyntaxProperty::ConstantKey
             | SyntaxProperty::ScopeId
             | SyntaxProperty::FlowReachable
             | SyntaxProperty::FlowImplicitReturn

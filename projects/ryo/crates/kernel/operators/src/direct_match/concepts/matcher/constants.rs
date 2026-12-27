@@ -11,9 +11,6 @@ pub(super) const DIRECT_ITEMS_SLOTS: usize = 8;
 /// Number of LRU slots in `SiblingKeyCache`.
 pub(super) const SIBLING_INDEX_SLOTS: usize = 8;
 
-/// Maximum per-file LRU slots retained in `DescKeyCache` before evicting unpinned entries.
-pub(super) const DESC_INDEX_MAX_SLOTS: usize = 128;
-
 /// Hash domain tag for byte-slice sibling keys.
 pub(super) const KEY_TAG_BYTES: u8 = 0;
 

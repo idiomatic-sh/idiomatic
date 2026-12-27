@@ -23,7 +23,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
-use ryo_language::{ByteSpan, Count, Flag, KindBits, NameText, Offset, SyntaxProperty};
+use ryo_language::{ByteSpan, Count, Flag, NameText, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::MatchProperty;
 
 /// Project span, identity, and field ordinal metadata from a VM register candidate.
@@ -409,40 +409,11 @@ where
     local_join::check_join(session, run, cand, join_test)
 }
 
-/// Count enclosing ancestors matching sorted `kinds` for `cand` without heap allocation.
-fn count_matching_ancestors<Node>(
-    step: &NodeStep<'_, Node>,
-    cand: Cand<Node>,
-    kinds: &[KindBits],
-) -> u32
-where
-    Node: Copy + PartialEq,
-{
-    let mut count = 0_u32;
-    for frame in step.base_ancestors {
-        if kinds.binary_search(&frame.kind).is_ok() {
-            count = count.saturating_add(1);
-        }
-    }
-    for frame in step.extra_ancestors.iter() {
-        if kinds.binary_search(&frame.kind).is_ok() {
-            count = count.saturating_add(1);
-        }
-    }
-    if let Cand::Token { owner, .. } = cand {
-        let last_node = step
-            .extra_ancestors
-            .last()
-            .or_else(|| step.base_ancestors.last())
-            .map(|frame| frame.node);
-        if last_node != Some(owner.node) && kinds.binary_search(&owner.kind).is_ok() {
-            count = count.saturating_add(1);
-        }
-    }
-    count
-}
-
 /// Record O(1) precomputed `ancestor_count` results for `slot` into the flat `anc_pool`.
+///
+/// Reads live incremental counts maintained in `session.state.anc_query_counts` in O(Q) (zero
+/// ancestor-chain rescanning) and fails loudly with `WalkError::Library` on any representation
+/// overflow or missing counter invariant.
 #[inline(never)]
 pub(super) fn capture_anc_kinds<Owner, T>(
     session: &mut MatcherSessionService<'_, Owner, T>,
@@ -450,23 +421,49 @@ pub(super) fn capture_anc_kinds<Owner, T>(
     cand: Cand<T::Node>,
     slot: Count,
     queries: &[AncCountQuery],
-) -> AncKindsRef
+) -> Result<AncKindsRef, WalkError>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
     let start_usize = session.state.anc_pool.len();
     let Ok(start) = u32::try_from(start_usize) else {
-        return AncKindsRef::None;
+        return Err(WalkError::Library);
+    };
+    let extra_token_owner_kind = if let Cand::Token { owner, .. } = cand {
+        let last_node = step
+            .extra_ancestors
+            .last()
+            .or_else(|| step.base_ancestors.last())
+            .map(|frame| frame.node);
+        if last_node == Some(owner.node) {
+            None
+        } else {
+            Some(owner.kind)
+        }
+    } else {
+        None
     };
     for (idx, query) in queries.iter().enumerate() {
         if query.slot != slot {
             continue;
         }
         let Ok(query_idx) = u16::try_from(idx) else {
-            break;
+            return Err(WalkError::Library);
         };
-        let count = count_matching_ancestors(step, cand, &query.kinds);
+        let base_count = session
+            .state
+            .anc_query_counts
+            .get(idx)
+            .copied()
+            .ok_or(WalkError::Library)?;
+        let count = if let Some(owner_kind) = extra_token_owner_kind
+            && query.kinds.binary_search(&owner_kind).is_ok()
+        {
+            base_count.checked_add(1).ok_or(WalkError::Library)?
+        } else {
+            base_count
+        };
         session.state.anc_pool.push(SlotAncCount {
             slot,
             query_idx,
@@ -478,29 +475,31 @@ where
         session.state.anc_pool_peak = session.state.anc_pool.len();
     }
     if added == 0 {
-        return AncKindsRef::None;
+        return Ok(AncKindsRef::None);
     }
     let Ok(len) = u16::try_from(added) else {
-        return AncKindsRef::None;
+        return Err(WalkError::Library);
     };
-    AncKindsRef::Range { start, len }
+    Ok(AncKindsRef::Range { start, len })
 }
 
 /// Collect precomputed O(1) `SlotAncCount` entries for active bound slots from the flat `anc_pool`.
 pub(super) fn collect_hit_anc_counts<Node>(
     slots: &[BoundSlot<Node>],
     anc_pool: &[SlotAncCount],
-) -> Vec<SlotAncCount> {
+) -> Result<Vec<SlotAncCount>, WalkError> {
     let mut out = Vec::new();
     for bound in slots {
-        if let AncKindsRef::Range { start, len } = bound.anc_ref
-            && let Ok(lo) = usize::try_from(start)
-            && let Some(slice) = anc_pool.get(lo..lo + usize::from(len))
-        {
+        if let AncKindsRef::Range { start, len } = bound.anc_ref {
+            let Ok(lo) = usize::try_from(start) else {
+                return Err(WalkError::Library);
+            };
+            let hi = lo.checked_add(usize::from(len)).ok_or(WalkError::Library)?;
+            let slice = anc_pool.get(lo..hi).ok_or(WalkError::Library)?;
             out.extend_from_slice(slice);
         }
     }
-    out
+    Ok(out)
 }
 
 /// Return `Flag::Raised` when `queries` contains at least one `ancestor_count` query for `slot`.
@@ -537,6 +536,8 @@ where
     T: SyntaxTreeServicePort,
 {
     let saved = session.state.slots.len();
+    let saved_anc = session.state.anc_pool.len();
+    let snap_before = session.state.snap_slots.len();
     let SlotTarget::Slot(slot_id) = slot else {
         let ok = match pattern {
             CapturePattern::Whole => Flag::Raised,
@@ -552,7 +553,7 @@ where
     let anc_ref = if !run.anc_count_queries.is_empty()
         && slot_needs_anc_count(run.anc_count_queries, slot_id) == Flag::Raised
     {
-        capture_anc_kinds(session, run.step, cand, slot_id, run.anc_count_queries)
+        capture_anc_kinds(session, run.step, cand, slot_id, run.anc_count_queries)?
     } else {
         AncKindsRef::None
     };
@@ -561,9 +562,12 @@ where
             let mut bound = local::make_bound_slot(slot_id, cand);
             bound.anc_ref = anc_ref;
             session.state.slots.push(bound);
-            let flow = dispatch::exec_ops(session, run, Count(pc.0 + 1))?;
+            let flow_res = dispatch::exec_ops(session, run, Count(pc.0 + 1));
             session.state.slots.truncate(saved);
-            Ok(flow)
+            if session.state.snap_slots.len() == snap_before {
+                session.state.anc_pool.truncate(saved_anc);
+            }
+            flow_res
         }
         CapturePattern::Group(regex) => {
             let meta = cand_meta(cand);
@@ -593,11 +597,17 @@ where
                     node: DirectBoundNode::Leaf,
                     anc_ref,
                 });
-                let flow = dispatch::exec_ops(session, run, Count(pc.0 + 1))?;
+                let flow_res = dispatch::exec_ops(session, run, Count(pc.0 + 1));
                 session.state.slots.truncate(saved);
-                if flow == MatchFlow::Stop {
+                if flow_res? == MatchFlow::Stop {
+                    if session.state.snap_slots.len() == snap_before {
+                        session.state.anc_pool.truncate(saved_anc);
+                    }
                     return Ok(MatchFlow::Stop);
                 }
+            }
+            if session.state.snap_slots.len() == snap_before {
+                session.state.anc_pool.truncate(saved_anc);
             }
             Ok(MatchFlow::Continue)
         }

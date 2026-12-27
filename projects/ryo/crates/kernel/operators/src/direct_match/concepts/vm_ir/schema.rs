@@ -388,6 +388,28 @@ pub(crate) enum SlotTarget {
     Slot(Count),
 }
 
+/// Dynamic outer-slot text needle discovered for descendant pre-filtering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DynNeedleTarget {
+    /// No dynamic text needle discovered.
+    Absent,
+    /// Exact `.text` equality on the target node itself (`target.start <= max_start` bounds `target.end`).
+    Root(Count),
+    /// Exact `.text` equality on a nested descendant inside `target`'s subtree (unbounded by `target.start`).
+    Nested(Count),
+}
+
+/// Compile-time ancestor-chain reconstruction depth required for keyed descendant candidates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DescAncDepth {
+    /// No `extra_ancestors` frames need to be pushed (O(1) `cand_anc_counts` only when active).
+    None,
+    /// Push at most `u16` immediate ancestor frames from `anc_pool` (O(1) bounded by query depth).
+    Bounded(u16),
+    /// Push the full relative ancestor chain (`nearest`, `ancestor`, or semantic edge present).
+    Full,
+}
+
 /// Ancestor stack discipline for a child/parent/ancestor axis (resolved at compile time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AncScope {

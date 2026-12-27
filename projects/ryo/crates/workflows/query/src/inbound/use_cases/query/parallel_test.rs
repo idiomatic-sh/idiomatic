@@ -195,3 +195,104 @@ fn in_flight_byte_budget_blocks_new_small_acquisitions_while_oversized_waiter_is
     assert!(small_entered.load(Ordering::SeqCst));
     assert_eq!(budget.current_in_flight(), 0_usize);
 }
+
+#[test]
+fn streaming_merge_flush_preserves_unchanged_files_and_replaces_edited_file() {
+    use super::cache::{self, CacheLimits, decode_table, encode_table, file_key};
+    use super::fixtures::{self, MockSyntaxProvider};
+    use super::interface::QueryUseCase as _;
+    use super::types::{
+        BatchBytes, BatchCache, BatchPath, ExecutionWorkers, ProfileRecording, QueryRequest,
+        SourceFile,
+    };
+    use instrumentation::Off;
+    use std::fs;
+
+    let sealed = fixtures::compile_sealed_query(
+        MockSyntaxProvider::default(),
+        "demo-stream-merge",
+        &[("r0", "match f: fn_def; emit f;")],
+        &[],
+    );
+    let fp = sealed.fingerprint();
+    let domain = sealed.domain();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut runner = crate::factory::new_parallel(
+        sealed,
+        ExecutionWorkers::Single,
+        BatchCache::Directory(temp.path().to_path_buf()),
+        Off,
+    );
+
+    // 1. Cold run populates cache with two files.
+    let cold = runner
+        .query(QueryRequest {
+            files: vec![
+                SourceFile {
+                    path: BatchPath(String::from("a.demo")),
+                    source: BatchBytes(b"fn alpha { 1 }".to_vec()),
+                },
+                SourceFile {
+                    path: BatchPath(String::from("b.demo")),
+                    source: BatchBytes(b"fn beta { 2 }".to_vec()),
+                },
+            ],
+            recording: ProfileRecording::Off,
+        })
+        .expect("cold run");
+    assert_eq!(cold.stats.files_executed, 2_usize);
+    assert_eq!(cold.stats.files_from_cache, 0_usize);
+
+    // 2. Mixed incremental run: a.demo replays from cache, b.demo is edited and stream-merged.
+    let mixed = runner
+        .query(QueryRequest {
+            files: vec![
+                SourceFile {
+                    path: BatchPath(String::from("a.demo")),
+                    source: BatchBytes(b"fn alpha { 1 }".to_vec()),
+                },
+                SourceFile {
+                    path: BatchPath(String::from("b.demo")),
+                    source: BatchBytes(b"fn beta_edited { 3 }".to_vec()),
+                },
+            ],
+            recording: ProfileRecording::Off,
+        })
+        .expect("mixed run");
+    assert_eq!(mixed.stats.files_executed, 1_usize);
+    assert_eq!(mixed.stats.files_from_cache, 1_usize);
+
+    // Verify on-disk `.ryocache` matches canonical `encode_table` byte-for-byte.
+    let cache_file = temp
+        .path()
+        .join(format!("{}.ryocache", cache::hex_digest(fp.as_bytes())));
+    let raw = fs::read(&cache_file).expect("read merged cache file");
+    let decoded = decode_table(&raw, fp, domain, CacheLimits::DEFAULT).expect("decode merged");
+    assert_eq!(decoded.len(), 2_usize);
+    assert!(decoded.contains_key(&file_key("a.demo", b"fn alpha { 1 }").expect("key a")));
+    assert!(decoded.contains_key(&file_key("b.demo", b"fn beta_edited { 3 }").expect("key b")));
+    let canonical = encode_table(&decoded, fp, CacheLimits::DEFAULT).expect("encode canonical");
+    assert_eq!(
+        raw, canonical,
+        "streaming merge output must match canonical encode_table byte-for-byte"
+    );
+
+    // 3. Full warm replay hits both entries without executing either file.
+    let warm = runner
+        .query(QueryRequest {
+            files: vec![
+                SourceFile {
+                    path: BatchPath(String::from("a.demo")),
+                    source: BatchBytes(b"fn alpha { 1 }".to_vec()),
+                },
+                SourceFile {
+                    path: BatchPath(String::from("b.demo")),
+                    source: BatchBytes(b"fn beta_edited { 3 }".to_vec()),
+                },
+            ],
+            recording: ProfileRecording::Off,
+        })
+        .expect("warm run");
+    assert_eq!(warm.stats.files_executed, 0_usize);
+    assert_eq!(warm.stats.files_from_cache, 2_usize);
+}

@@ -68,6 +68,7 @@ const fn fact_regex_eligible(property: SyntaxProperty) -> ExtractRegexTarget {
         | SyntaxProperty::NumericFloat
         | SyntaxProperty::RangeStart
         | SyntaxProperty::NumericOrder
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::RangeEnd
         | SyntaxProperty::NumericExact
         | SyntaxProperty::StringRaw
@@ -114,6 +115,7 @@ const fn classify_collection_prop(property: SyntaxProperty) -> CollectionPropKin
         | SyntaxProperty::NumericFloat
         | SyntaxProperty::RangeStart
         | SyntaxProperty::NumericOrder
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::RangeEnd
         | SyntaxProperty::StaticName
         | SyntaxProperty::QualifiedName

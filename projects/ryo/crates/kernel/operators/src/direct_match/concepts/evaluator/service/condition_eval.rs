@@ -320,19 +320,17 @@ where
             scalars::trailing_gap_scalar(ctx.source, bound.end)
         }
         MatchValue::AncestorCount(slot, kinds) => {
-            let count = ctx
+            let query_idx = ctx
                 .anc_count_queries
                 .iter()
                 .position(|query| query.slot == *slot && query.kinds.as_ref() == kinds.as_slice())
-                .and_then(|query_idx| {
-                    ctx.anc_counts
-                        .iter()
-                        .find(|entry| {
-                            entry.slot == *slot && usize::from(entry.query_idx) == query_idx
-                        })
-                        .map(|entry| entry.count)
-                })
-                .unwrap_or(0);
+                .ok_or(EvalReject::LibraryFault)?;
+            let count = ctx
+                .anc_counts
+                .iter()
+                .find(|entry| entry.slot == *slot && usize::from(entry.query_idx) == query_idx)
+                .map(|entry| entry.count)
+                .ok_or(EvalReject::LibraryFault)?;
             Ok(Scalar::Number(EvalInt(i64::from(count))))
         }
         MatchValue::ChildCount(..) => {

@@ -18,10 +18,10 @@ cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --feat
 # hosted GHA runners, and writes structured report.json / report.md / bmf.json artifacts):
 cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --nightly --report-dir target/benchmark/e2e-gate
 
-# 1-file incremental edit gate (polars, typescript, dagster, vscode, tastemaker-on-ryo; non-mutating beside overlay + warm .ryopack):
+# 1-file incremental edit gate (polars, typescript, dagster, vscode, tastemaker-on-ryo; non-mutating beside overlay + per-file .ryocache outcome-cache persistence):
 cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --incremental
 
-# Full-corpus 1-file edit mode (invalidates whole-scope findings.bin while reusing .ryopack):
+# Full-corpus 1-file edit mode (replays unchanged files from .ryocache while re-evaluating the edited file with stable cache fingerprint):
 cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --incremental --incremental-scope full --target polars
 
 # Emit Asymptote Bencher Metric Format (BMF) JSON to stdout:

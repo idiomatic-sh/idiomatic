@@ -85,6 +85,8 @@ pub(super) const COUNT_IN_FILE: &str = "count_in_file";
 pub(super) const ATTRIBUTES: &str = "attributes";
 /// The `expression_key` terminal.
 pub(super) const EXPRESSION_KEY: &str = "expression_key";
+/// The `constant_key` terminal.
+pub(super) const CONSTANT_KEY: &str = "constant_key";
 /// The `expression_pure` terminal.
 pub(super) const EXPRESSION_PURE: &str = "expression_pure";
 /// The `numeric_radix` terminal.

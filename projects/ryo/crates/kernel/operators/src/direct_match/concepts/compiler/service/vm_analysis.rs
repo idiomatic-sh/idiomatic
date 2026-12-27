@@ -4,13 +4,13 @@ use super::super::types::{ExportCaps, FactRank, TokenScopeNeed};
 use super::classify;
 use crate::direct_match::concepts::vm_ir::ops::{DescLowerBound, DescUpperBound};
 use crate::direct_match::concepts::vm_ir::schema::{
-    AxisExec, CompiledJoinTest, JoinAffix, JoinTarget, SlotTarget,
+    AxisExec, CompiledJoinTest, DescAncDepth, DynNeedleTarget, JoinAffix, JoinTarget,
 };
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape};
 use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, Comparison, EdgeKey, MatchProperty, Navigation, Seal,
+    CaptureMode, Comparison, EdgeKey, MatchElement, MatchProperty, Navigation, Seal,
 };
 use std::collections::BTreeSet;
 
@@ -114,17 +114,25 @@ enum CacheScanItem<'a> {
     Join(&'a CompiledJoinTest, Flag),
 }
 
-/// Reports whether `root` has any outer-slot dependency that cannot be soundly skipped during `CollectKeys`.
-///
-/// Outside bounded quantifiers (`First`/`Last`/`CollectCount`/`CollectMoreThan`), outer-slot `CheckJoin`s,
-/// non-binding cardinality probes (`ProbeAbsent`/`ProbeCount`/`ProbeMoreThan`), and outer-keyed edges that do
-/// not bind `sibling` are skipped during `CollectKeys` to build an invariant superset index ONCE per owner.
-fn target_has_uncacheable_outer_dep(
-    root: &CompiledShape,
+/// Outcome of one transitive skipped-producer scan pass over a `KeyedNested` target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CacheScanPass {
+    /// No uncacheable dependency observed in this pass.
+    Clean,
+    /// Found an outer or transitively skipped dependency inside a bounded quantifier or on `sibling`.
+    Uncacheable,
+}
+
+/// Run one pass of the transitive skipped-producer scan, collecting newly skipped slots into `skipped`.
+fn scan_uncacheable_pass<'a>(
+    root: &'a CompiledShape,
     inner: &BTreeSet<Count>,
     sibling: Count,
-) -> Flag {
-    let mut stack = vec![CacheScanItem::Shape(root, Flag::Lowered)];
+    skipped: &mut BTreeSet<Count>,
+    stack: &mut Vec<CacheScanItem<'a>>,
+) -> CacheScanPass {
+    stack.clear();
+    stack.push(CacheScanItem::Shape(root, Flag::Lowered));
     while let Some(item) = stack.pop() {
         match item {
             CacheScanItem::Shape(shape, under_bounded) => {
@@ -145,28 +153,35 @@ fn target_has_uncacheable_outer_dep(
                 let is_probe_cardinality = matches!(edge.seal, Seal::Absent)
                     || (matches!(edge.seal, Seal::Count(_) | Seal::MoreThan(_))
                         && edge.target.has_captures == Flag::Lowered);
+                let owner_unavail = match edge.key {
+                    EdgeKey::Equal { owner, .. }
+                        if !inner.contains(&owner) || skipped.contains(&owner) =>
+                    {
+                        Flag::Raised
+                    }
+                    EdgeKey::Unkeyed | EdgeKey::Equal { .. } => Flag::Lowered,
+                };
                 if is_probe_cardinality {
                     if shape_binds_slot(&edge.target, sibling) == Flag::Raised {
-                        return Flag::Raised;
+                        return CacheScanPass::Uncacheable;
                     }
                     if under_bounded == Flag::Raised {
-                        if let EdgeKey::Equal { owner, .. } = edge.key
-                            && !inner.contains(&owner)
-                        {
-                            return Flag::Raised;
+                        if owner_unavail == Flag::Raised {
+                            return CacheScanPass::Uncacheable;
                         }
                         stack.push(CacheScanItem::Shape(&edge.target, Flag::Raised));
+                    } else {
+                        collect_inner_bound_slots(&edge.target, skipped);
                     }
                     continue;
                 }
-                if let EdgeKey::Equal { owner, .. } = edge.key
-                    && !inner.contains(&owner)
-                {
+                if owner_unavail == Flag::Raised {
                     if under_bounded == Flag::Raised
                         || shape_binds_slot(&edge.target, sibling) == Flag::Raised
                     {
-                        return Flag::Raised;
+                        return CacheScanPass::Uncacheable;
                     }
+                    collect_inner_bound_slots(&edge.target, skipped);
                     continue;
                 }
                 let child_bounded = if under_bounded == Flag::Raised || edge.seal != Seal::Exists {
@@ -179,14 +194,42 @@ fn target_has_uncacheable_outer_dep(
             CacheScanItem::Join(join_test, under_bounded) => {
                 if under_bounded == Flag::Raised
                     && let JoinTarget::Slot(slot) = join_test.other
-                    && !inner.contains(&slot)
+                    && (!inner.contains(&slot) || skipped.contains(&slot))
                 {
-                    return Flag::Raised;
+                    return CacheScanPass::Uncacheable;
                 }
             }
         }
     }
-    Flag::Lowered
+    CacheScanPass::Clean
+}
+
+/// Reports whether `root` has any outer-slot or transitively skipped-producer dependency that
+/// cannot be soundly skipped during `CollectKeys`.
+///
+/// Outside bounded quantifiers (`First`/`Last`/`CollectCount`/`CollectMoreThan`), outer-slot `CheckJoin`s,
+/// non-binding cardinality probes (`ProbeAbsent`/`ProbeCount`/`ProbeMoreThan`), and outer-keyed edges that do
+/// not bind `sibling` are skipped during `CollectKeys` to build an invariant superset index ONCE per owner.
+/// Any slot bound inside a skipped edge is unavailable during `CollectKeys`; this fixed-point closure rejects
+/// any bounded quantifier or `sibling`-binding edge that transitively depends on a skipped slot.
+fn target_has_uncacheable_outer_dep(
+    root: &CompiledShape,
+    inner: &BTreeSet<Count>,
+    sibling: Count,
+) -> Flag {
+    let mut skipped = BTreeSet::new();
+    let mut stack = Vec::new();
+    loop {
+        let prev_skipped = skipped.len();
+        if scan_uncacheable_pass(root, inner, sibling, &mut skipped, &mut stack)
+            == CacheScanPass::Uncacheable
+        {
+            return Flag::Raised;
+        }
+        if skipped.len() == prev_skipped {
+            return Flag::Lowered;
+        }
+    }
 }
 
 /// Reports whether a keyed sibling/child/descendant edge target is safe to cache across distinct owners.
@@ -204,20 +247,29 @@ pub(super) fn edge_target_is_cacheable(target: &CompiledShape, sibling: Count) -
     }
 }
 
+/// Whether a dynamic text needle scan item sits on the target root or a nested descendant.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NeedleOrigin {
+    /// Directly on the target root shape itself.
+    Root,
+    /// Inside a strict descendant of the target root.
+    Nested,
+}
+
 /// Worklist item for iterative dynamic text-needle slot discovery.
 enum NeedleScanItem<'a> {
     /// Inspect join tests and descendant edges on this shape.
-    Shape(&'a CompiledShape),
+    Shape(&'a CompiledShape, NeedleOrigin),
     /// Inspect a single join test for an exact outer-slot text equality.
-    Join(&'a CompiledJoinTest),
+    Join(&'a CompiledJoinTest, NeedleOrigin),
 }
 
-/// Find an outer slot whose exact `.text` bytes are required inside a descendant subtree via `Equal` join.
-pub(super) fn find_dyn_text_needle(root: &CompiledShape) -> SlotTarget {
-    let mut stack = vec![NeedleScanItem::Shape(root)];
+/// Find an outer slot whose exact `.text` bytes are required on `root` or inside its subtree via `Equal` join.
+pub(super) fn find_dyn_text_needle(root: &CompiledShape) -> DynNeedleTarget {
+    let mut stack = vec![NeedleScanItem::Shape(root, NeedleOrigin::Root)];
     while let Some(item) = stack.pop() {
         match item {
-            NeedleScanItem::Shape(shape) => {
+            NeedleScanItem::Shape(shape, origin) => {
                 stack.extend(
                     shape
                         .edges
@@ -229,11 +281,17 @@ pub(super) fn find_dyn_text_needle(root: &CompiledShape) -> SlotTarget {
                                 Navigation::Field(_) | Navigation::Child | Navigation::Descendant
                             ) && !matches!(edge.seal, Seal::Absent | Seal::Count(Count(0)))
                         })
-                        .map(|edge| NeedleScanItem::Shape(&edge.target)),
+                        .map(|edge| NeedleScanItem::Shape(&edge.target, NeedleOrigin::Nested)),
                 );
-                stack.extend(shape.join_tests.iter().rev().map(NeedleScanItem::Join));
+                stack.extend(
+                    shape
+                        .join_tests
+                        .iter()
+                        .rev()
+                        .map(|jt| NeedleScanItem::Join(jt, origin)),
+                );
             }
-            NeedleScanItem::Join(jt) => {
+            NeedleScanItem::Join(jt, origin) => {
                 if jt.operator == Comparison::Equal
                     && jt.self_prop == MatchProperty::Text
                     && jt.other_prop == MatchProperty::Text
@@ -241,12 +299,107 @@ pub(super) fn find_dyn_text_needle(root: &CompiledShape) -> SlotTarget {
                     && matches!(jt.other_affix, JoinAffix::None)
                     && let JoinTarget::Slot(slot) = jt.other
                 {
-                    return SlotTarget::Slot(slot);
+                    return match origin {
+                        NeedleOrigin::Root => DynNeedleTarget::Root(slot),
+                        NeedleOrigin::Nested => DynNeedleTarget::Nested(slot),
+                    };
                 }
             }
         }
     }
-    SlotTarget::Absent
+    DynNeedleTarget::Absent
+}
+
+/// Merge two `DescAncDepth` requirements, taking the maximum depth needed.
+const fn max_anc_depth(lhs: DescAncDepth, rhs: DescAncDepth) -> DescAncDepth {
+    match (lhs, rhs) {
+        (DescAncDepth::Full, _) | (_, DescAncDepth::Full) => DescAncDepth::Full,
+        (DescAncDepth::Bounded(left_depth), DescAncDepth::Bounded(right_depth)) => {
+            DescAncDepth::Bounded(if left_depth >= right_depth {
+                left_depth
+            } else {
+                right_depth
+            })
+        }
+        (DescAncDepth::Bounded(depth), DescAncDepth::None)
+        | (DescAncDepth::None, DescAncDepth::Bounded(depth)) => DescAncDepth::Bounded(depth),
+        (DescAncDepth::None, DescAncDepth::None) => DescAncDepth::None,
+    }
+}
+
+/// Inspect one shape's outgoing edges to update required ancestor depth and enqueue children.
+fn push_desc_anc_edges<'a>(
+    edges: &'a [CompiledEdge],
+    upward_steps: u16,
+    downward_steps: u16,
+    need: &mut DescAncDepth,
+    stack: &mut Vec<(&'a CompiledShape, u16, u16)>,
+) -> DescAncDepth {
+    for edge in edges {
+        match edge.navigation {
+            Navigation::Nearest
+            | Navigation::Ancestor
+            | Navigation::Declaration
+            | Navigation::Shadowed => return DescAncDepth::Full,
+            Navigation::Parent => {
+                let next_up = upward_steps.saturating_add(1);
+                let depth_from_root = next_up.saturating_sub(downward_steps);
+                if depth_from_root > 0 {
+                    *need = max_anc_depth(*need, DescAncDepth::Bounded(depth_from_root));
+                }
+                stack.push((&edge.target, next_up, downward_steps));
+            }
+            Navigation::After
+            | Navigation::Before
+            | Navigation::Prev
+            | Navigation::Prior
+            | Navigation::Next
+            | Navigation::Leading => {
+                let depth_from_root = upward_steps
+                    .saturating_add(1)
+                    .saturating_sub(downward_steps);
+                if depth_from_root > 0 {
+                    *need = max_anc_depth(*need, DescAncDepth::Bounded(depth_from_root));
+                }
+                stack.push((&edge.target, upward_steps, downward_steps));
+            }
+            Navigation::Field(_) | Navigation::Child | Navigation::Descendant => {
+                stack.push((&edge.target, upward_steps, downward_steps.saturating_add(1)));
+            }
+        }
+    }
+    *need
+}
+
+/// Compute the exact ancestor-chain depth required in `extra_ancestors` for a keyed descendant target.
+///
+/// `ancestor_count` queries are served in O(1) from precomputed `cand_anc_counts`, so a target using
+/// only `parent` + `ancestor_count` needs `Bounded(1)` instead of reconstructing the full O(D) chain.
+pub(super) fn desc_anc_depth(root: &CompiledShape) -> DescAncDepth {
+    let mut need = DescAncDepth::None;
+    let mut stack: Vec<(&CompiledShape, u16, u16)> = vec![(root, 0_u16, 0_u16)];
+    while let Some((shape, upward_steps, downward_steps)) = stack.pop() {
+        let local_one = shape.uses_index == Flag::Raised || shape.element != MatchElement::Node;
+        if local_one {
+            let depth_from_root = upward_steps
+                .saturating_add(1)
+                .saturating_sub(downward_steps);
+            if depth_from_root > 0 {
+                need = max_anc_depth(need, DescAncDepth::Bounded(depth_from_root));
+            }
+        }
+        if push_desc_anc_edges(
+            &shape.edges,
+            upward_steps,
+            downward_steps,
+            &mut need,
+            &mut stack,
+        ) == DescAncDepth::Full
+        {
+            return DescAncDepth::Full;
+        }
+    }
+    need
 }
 
 /// Extract compile-time span-order lower and upper bounds from `target.join_tests` for `desc_dfs` pruning.
@@ -319,6 +472,7 @@ pub(super) const fn fact_cost_rank(prop: SyntaxProperty) -> FactRank {
         | SyntaxProperty::NumericDigits
         | SyntaxProperty::NumericSuffix
         | SyntaxProperty::NumericOrder
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::RangeStart
         | SyntaxProperty::RangeEnd
         | SyntaxProperty::StringRaw

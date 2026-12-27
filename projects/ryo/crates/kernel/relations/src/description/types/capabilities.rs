@@ -12,15 +12,15 @@ pub enum PropertySupport {
     Unsupported,
 }
 
-/// 64-bit capability mask over the closed 40-variant [`SyntaxProperty`] catalog.
+/// 64-bit capability mask over the closed 41-variant [`SyntaxProperty`] catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SyntaxPropertyMask(u64);
 
 impl SyntaxPropertyMask {
     /// Empty mask supporting zero syntax properties.
     pub const EMPTY: Self = Self(0);
-    /// Full mask supporting all 40 catalog syntax properties.
-    pub const ALL: Self = Self((1_u64 << 40_u32) - 1_u64);
+    /// Full mask supporting all 41 catalog syntax properties.
+    pub const ALL: Self = Self((1_u64 << 41_u32) - 1_u64);
 
     /// Map one [`SyntaxProperty`] variant to its unique bit position without integer casts.
     #[must_use]
@@ -66,6 +66,7 @@ impl SyntaxPropertyMask {
             SyntaxProperty::PatternIssue => 1_u64 << 37_u32,
             SyntaxProperty::PatternReference => 1_u64 << 38_u32,
             SyntaxProperty::BindingTarget => 1_u64 << 39_u32,
+            SyntaxProperty::ConstantKey => 1_u64 << 40_u32,
         }
     }
 

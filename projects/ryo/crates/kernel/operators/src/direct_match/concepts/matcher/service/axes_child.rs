@@ -4,7 +4,7 @@ use super::super::interface::MatcherServicePort;
 use super::super::types::{
     AncDelta, AxisSession, AxisStep, CachedDirectItem, Cand, MatchFlow, VmRun,
 };
-use super::{MatcherSessionService, axes, local, session, sibling};
+use super::{MatcherSessionService, axes, cache, local, session, sibling};
 use crate::direct_match::concepts::vm_ir::ops::{
     ChildAxisData, CompiledChildThrough, CompiledWrapperBranch,
 };
@@ -280,6 +280,10 @@ where
     T: SyntaxTreeServicePort,
 {
     let saved_anc = run.step.extra_ancestors.len();
+    let saved_counts_pos = cache::anc_counts_save(
+        &session_svc.state.anc_query_counts,
+        &mut session_svc.state.anc_query_save,
+    );
     let mut work = vec![ThroughWorkItem::Visit(root_item)];
     let mut outcome = Ok(AxisStep::More);
     while let Some(step_item) = work.pop() {
@@ -287,13 +291,25 @@ where
             ThroughWorkItem::EnterAnc(frame) => {
                 if ctx.anc == AncScope::Track {
                     run.step.extra_ancestors.push(frame);
+                    if let Err(err) = cache::anc_counts_add_kind(
+                        &mut session_svc.state.anc_query_counts,
+                        run.anc_count_queries,
+                        frame.kind,
+                    ) {
+                        outcome = Err(err);
+                        break;
+                    }
                 }
             }
             ThroughWorkItem::LeaveAnc => {
-                if ctx.anc == AncScope::Track {
-                    run.step
-                        .extra_ancestors
-                        .truncate(run.step.extra_ancestors.len().saturating_sub(1));
+                if ctx.anc == AncScope::Track
+                    && let Some(popped) = run.step.extra_ancestors.pop()
+                {
+                    cache::anc_counts_sub_kind(
+                        &mut session_svc.state.anc_query_counts,
+                        run.anc_count_queries,
+                        popped.kind,
+                    );
                 }
             }
             ThroughWorkItem::Visit(item) => {
@@ -325,6 +341,11 @@ where
     if ctx.anc == AncScope::Track {
         run.step.extra_ancestors.truncate(saved_anc);
     }
+    cache::anc_counts_restore(
+        &mut session_svc.state.anc_query_counts,
+        &mut session_svc.state.anc_query_save,
+        saved_counts_pos,
+    );
     outcome
 }
 
@@ -639,6 +660,11 @@ where
             saved_extra_len: Count(run.step.extra_ancestors.len()),
         };
         run.step.extra_ancestors.push(owner_frame);
+        cache::anc_counts_add_kind(
+            &mut session_svc.state.anc_query_counts,
+            run.anc_count_queries,
+            owner_frame.kind,
+        )?;
     }
     let step_res = match spec.element {
         MatchElement::Element => {
@@ -652,6 +678,11 @@ where
         run.step
             .extra_ancestors
             .truncate(run.step.extra_ancestors.len().saturating_sub(1));
+        cache::anc_counts_sub_kind(
+            &mut session_svc.state.anc_query_counts,
+            run.anc_count_queries,
+            owner_frame.kind,
+        );
     }
     session::finish_axis(session_svc, run, &sess, step_res?)
 }

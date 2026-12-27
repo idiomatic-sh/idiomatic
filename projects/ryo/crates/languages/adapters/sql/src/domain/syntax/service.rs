@@ -173,7 +173,6 @@ fn direct_children(node: Node, all_non_root: &[Node]) -> &[Node] {
         Node::SetOperation => &[Node::Select, Node::SetOperation, Node::Values, Node::Query],
         Node::FromClause => &[Node::TableWithJoins],
         Node::TableWithJoins => &[Node::TableRef, Node::DerivedTable, Node::Join],
-        Node::TableRef => &[Node::TableAlias, Node::OtherExpr],
         Node::DerivedTable => &[Node::Query, Node::TableAlias],
         Node::Join => &[
             Node::TableRef,
@@ -201,7 +200,8 @@ fn direct_children(node: Node, all_non_root: &[Node]) -> &[Node] {
         | Node::ElseBranch
         | Node::NestedExpr
         | Node::OtherExpr => EXPR_NODES,
-        Node::SelectItem
+        Node::TableRef
+        | Node::SelectItem
         | Node::LimitClause
         | Node::CaseExpr
         | Node::CastExpr

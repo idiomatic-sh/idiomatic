@@ -5,9 +5,9 @@ use super::super::interface::MatcherServicePort;
 use super::super::types::{
     AncDelta, AxisSession, AxisStep, Cand, DescCtx, DescWorkItem, MatchFlow, SlotLookup, VmRun,
 };
-use super::{MatcherSessionService, axes, descendant_keyed, local, session};
+use super::{MatcherSessionService, axes, cache, descendant_keyed, local, session};
 use crate::direct_match::concepts::vm_ir::ops::{DescAxisData, DescLowerBound, DescUpperBound};
-use crate::direct_match::concepts::vm_ir::schema::{NeedleSlot, SibKeyMode, SlotTarget};
+use crate::direct_match::concepts::vm_ir::schema::{DynNeedleTarget, NeedleSlot, SibKeyMode};
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -177,6 +177,11 @@ where
         node: child,
         kind: child_facts.kind,
     });
+    cache::anc_counts_add_kind(
+        &mut session_svc.state.anc_query_counts,
+        run.anc_count_queries,
+        child_facts.kind,
+    )?;
     session_svc.state.desc_stack.push(DescWorkItem::Leave);
     push_children_reversed(session_svc, child);
     Ok(AxisStep::More)
@@ -227,6 +232,11 @@ where
         kind: child_facts.kind,
     };
     run.step.extra_ancestors.push(owner_frame);
+    cache::anc_counts_add_kind(
+        &mut session_svc.state.anc_query_counts,
+        run.anc_count_queries,
+        owner_frame.kind,
+    )?;
     session_svc.state.desc_stack.push(DescWorkItem::Leave);
     let tok_step = desc_dfs_tokens(session_svc, run, owner_frame, dctx, sess)?;
     if tok_step != AxisStep::More {
@@ -255,9 +265,13 @@ where
     {
         match item {
             DescWorkItem::Leave => {
-                run.step
-                    .extra_ancestors
-                    .truncate(run.step.extra_ancestors.len().saturating_sub(1));
+                if let Some(popped) = run.step.extra_ancestors.pop() {
+                    cache::anc_counts_sub_kind(
+                        &mut session_svc.state.anc_query_counts,
+                        run.anc_count_queries,
+                        popped.kind,
+                    );
+                }
             }
             DescWorkItem::Visit(child) => {
                 let res = if dctx.element == MatchElement::Node {
@@ -292,6 +306,10 @@ where
         return Ok(AxisStep::More);
     }
     let saved_extra_len = run.step.extra_ancestors.len();
+    let saved_counts_pos = cache::anc_counts_save(
+        &session_svc.state.anc_query_counts,
+        &mut session_svc.state.anc_query_save,
+    );
     let stack_base = session_svc.state.desc_stack.len();
     let owner_frame = AncestorFrame {
         node: root,
@@ -299,6 +317,11 @@ where
     };
     run.step.extra_ancestors.push(owner_frame);
     let res = (|| -> Result<AxisStep, WalkError> {
+        cache::anc_counts_add_kind(
+            &mut session_svc.state.anc_query_counts,
+            run.anc_count_queries,
+            owner_frame.kind,
+        )?;
         if dctx.element != MatchElement::Node {
             let tok_step = desc_dfs_tokens(session_svc, run, owner_frame, dctx, sess)?;
             if tok_step != AxisStep::More {
@@ -312,6 +335,11 @@ where
         desc_dfs_loop(session_svc, run, stack_base, dctx, sess)
     })();
     run.step.extra_ancestors.truncate(saved_extra_len);
+    cache::anc_counts_restore(
+        &mut session_svc.state.anc_query_counts,
+        &mut session_svc.state.anc_query_save,
+        saved_counts_pos,
+    );
     release_desc_stack(&mut session_svc.state.desc_stack, stack_base);
     res
 }
@@ -403,9 +431,12 @@ where
             return Ok(Flag::Lowered);
         }
     }
-    if let SlotTarget::Slot(slot) = spec.dyn_needle_slot
-        && let SlotLookup::Found(bound) = session_svc.state.find_slot_for_pruning(slot)
-    {
+    let (needle_slot, clamp_upper) = match spec.dyn_needle {
+        DynNeedleTarget::Absent => return Ok(Flag::Raised),
+        DynNeedleTarget::Root(slot) => (slot, Flag::Raised),
+        DynNeedleTarget::Nested(slot) => (slot, Flag::Lowered),
+    };
+    if let SlotLookup::Found(bound) = session_svc.state.find_slot_for_pruning(needle_slot) {
         let needle = local::slice_of(
             run.step.source,
             ByteSpan {
@@ -414,13 +445,17 @@ where
             },
         )?;
         if !needle.0.is_empty() {
-            let needle_len = u32::try_from(needle.0.len()).unwrap_or(u32::MAX);
             let lo = facts.span.start.0.max(min_end_req);
-            let hi = facts
-                .span
-                .end
-                .0
-                .min(max_start_allowed.saturating_add(needle_len));
+            let hi = if clamp_upper == Flag::Raised {
+                let needle_len = u32::try_from(needle.0.len()).unwrap_or(u32::MAX);
+                facts
+                    .span
+                    .end
+                    .0
+                    .min(max_start_allowed.saturating_add(needle_len))
+            } else {
+                facts.span.end.0
+            };
             if lo > hi {
                 return Ok(Flag::Lowered);
             }

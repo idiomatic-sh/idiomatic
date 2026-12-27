@@ -55,6 +55,7 @@ const fn fact_regex_eligible(property: SyntaxProperty) -> RegexTargetClass {
         | SyntaxProperty::NumericFloat
         | SyntaxProperty::RangeStart
         | SyntaxProperty::NumericOrder
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::RangeEnd
         | SyntaxProperty::NumericExact
         | SyntaxProperty::StringRaw

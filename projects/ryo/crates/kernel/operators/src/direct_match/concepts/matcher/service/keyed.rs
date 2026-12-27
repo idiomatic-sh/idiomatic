@@ -398,6 +398,7 @@ where
             }
         } else {
             let saved = session_svc.state.slots.len();
+            let saved_anc_pool = session_svc.state.anc_pool.len();
             let depth = session_svc.state.cont_depth.0;
             session_svc.state.set_reg(sess.dst, cand);
             let Some(frame_slot) = session_svc.state.conts.get_mut(depth) else {
@@ -427,6 +428,7 @@ where
             session_svc.state.collect_keys_base = prev_ckb;
             session_svc.state.cont_depth = Count(depth);
             session_svc.state.slots.truncate(saved);
+            session_svc.state.anc_pool.truncate(saved_anc_pool);
             match exec_res {
                 Ok(MatchFlow::Continue | MatchFlow::Stop) => {}
                 Err(err) => {

@@ -72,6 +72,7 @@ pub(in super::super) const fn is_supported_property(property: SyntaxProperty) ->
         | SyntaxProperty::BindingValueReads
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn
@@ -128,6 +129,7 @@ pub(in super::super) fn node_fact(
         | SyntaxProperty::BindingValueReads
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn
@@ -218,6 +220,7 @@ pub(in super::super) fn borrowed_node_fact<'a>(
         | SyntaxProperty::BindingValueReads
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn

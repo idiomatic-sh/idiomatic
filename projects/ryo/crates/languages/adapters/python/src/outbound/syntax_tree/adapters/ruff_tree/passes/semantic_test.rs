@@ -4,6 +4,7 @@ mod hardening;
 mod round2;
 mod round3;
 mod round3_codex;
+mod round4_codex;
 
 use super::super::factory;
 use crate::cases::{self, Case, CaseName, Expect, Word};

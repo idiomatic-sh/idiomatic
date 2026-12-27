@@ -5,6 +5,7 @@ mod round2;
 mod round3;
 mod round3_matrix;
 mod round4_r2;
+mod round4_r4;
 
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::fields::types::Field;

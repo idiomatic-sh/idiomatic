@@ -528,7 +528,8 @@ pub(in super::super) const fn property_supported(property: SyntaxProperty) -> Fl
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingValueReads
         | SyntaxProperty::BindingDepth
-        | SyntaxProperty::BindingTarget => Flag::Raised,
+        | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey => Flag::Raised,
     }
 }
 

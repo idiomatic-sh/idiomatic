@@ -204,6 +204,7 @@ fn validate_edge_key(
                     | SyntaxProperty::DecorationTarget
                     | SyntaxProperty::ExpressionKey
                     | SyntaxProperty::NumericOrder
+                    | SyntaxProperty::ConstantKey
             )
     );
     target_slots.clear();

@@ -13,6 +13,7 @@ use oxc_ast::ast::{
 };
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::Flag;
+use ryo_language::connection::errors::WalkError;
 
 /// Bounded retained capacity for the control stack in `ReachAnalyzer`.
 const CTRL_CAP: usize = 128_usize;
@@ -232,7 +233,7 @@ impl<'a> ReachAnalyzer<'a> {
     }
 
     /// Schedule a `switch`, `try`, or `labeled` statement onto `self.ctrl`.
-    fn schedule_structured_stmt(&mut self, stmt: &'a Statement<'a>) {
+    fn schedule_structured_stmt(&mut self, stmt: &'a Statement<'a>) -> Result<(), WalkError> {
         if let Statement::SwitchStatement(sw) = stmt {
             let labels_start = self.jumps.label_mark();
             self.schedule_switch(sw, labels_start);
@@ -252,7 +253,7 @@ impl<'a> ReachAnalyzer<'a> {
                 .as_ref()
                 .map_or(StmtSlice::Absent, |hdl| StmtSlice::Present(&hdl.body.body));
             let tc_id = if matches!(fin_body, StmtSlice::Present(_)) {
-                self.jumps.open_try_guard()
+                self.jumps.open_try_guard()?
             } else {
                 NO_NODE
             };
@@ -288,10 +289,11 @@ impl<'a> ReachAnalyzer<'a> {
         } else {
             // Unreachable for callers passing only switch/try/labeled statements.
         }
+        Ok(())
     }
 
     /// Schedule one reachable statement on `self.ctrl` or update `self.reachable` directly.
-    fn step_stmt(&mut self, stmt: &'a Statement<'a>) {
+    fn step_stmt(&mut self, stmt: &'a Statement<'a>) -> Result<(), WalkError> {
         match stmt {
             Statement::ReturnStatement(ret) => {
                 if let Some(arg) = &ret.argument {
@@ -308,7 +310,7 @@ impl<'a> ReachAnalyzer<'a> {
                     .label
                     .as_ref()
                     .map_or(TargetLabel::None, |id| TargetLabel::Named(id.name.as_str()));
-                self.jumps.record_break(target);
+                self.jumps.record_break(target)?;
                 self.reachable = Flag::Lowered;
             }
             Statement::ContinueStatement(cont) => {
@@ -316,7 +318,7 @@ impl<'a> ReachAnalyzer<'a> {
                     .label
                     .as_ref()
                     .map_or(TargetLabel::None, |id| TargetLabel::Named(id.name.as_str()));
-                self.jumps.record_continue(target);
+                self.jumps.record_continue(target)?;
                 self.reachable = Flag::Lowered;
             }
             Statement::BlockStatement(block) => self.ctrl.push(EvalStep::Stmts(&block.body)),
@@ -331,7 +333,7 @@ impl<'a> ReachAnalyzer<'a> {
             }
             Statement::SwitchStatement(_)
             | Statement::TryStatement(_)
-            | Statement::LabeledStatement(_) => self.schedule_structured_stmt(stmt),
+            | Statement::LabeledStatement(_) => self.schedule_structured_stmt(stmt)?,
             Statement::WhileStatement(_)
             | Statement::DoWhileStatement(_)
             | Statement::ForStatement(_)
@@ -346,6 +348,9 @@ impl<'a> ReachAnalyzer<'a> {
             }
             Statement::ExpressionStatement(expr) => {
                 self.push_expr(&expr.expression);
+            }
+            Statement::TSExportAssignment(exp) => {
+                self.push_expr(&exp.expression);
             }
             Statement::VariableDeclaration(_)
             | Statement::FunctionDeclaration(_)
@@ -362,13 +367,13 @@ impl<'a> ReachAnalyzer<'a> {
             | Statement::TSImportEqualsDeclaration(_)
             | Statement::ImportDeclaration(_)
             | Statement::ExportAllDeclaration(_)
-            | Statement::TSExportAssignment(_)
             | Statement::TSNamespaceExportDeclaration(_) => {}
         }
+        Ok(())
     }
 
     /// Dispatch one popped `EvalStep` from `self.ctrl`.
-    fn execute_step(&mut self, step: EvalStep<'a>) {
+    fn execute_step(&mut self, step: EvalStep<'a>) -> Result<(), WalkError> {
         match step {
             EvalStep::Stmts(stmts) => {
                 if let Some((first, rest)) = stmts.split_first() {
@@ -382,7 +387,7 @@ impl<'a> ReachAnalyzer<'a> {
                     }
                 }
             }
-            EvalStep::Stmt(stmt) => self.step_stmt(stmt),
+            EvalStep::Stmt(stmt) => self.step_stmt(stmt)?,
             EvalStep::IfRunAlt(alt) => {
                 let then_reach = self.reachable;
                 self.reachable = Flag::Raised;
@@ -396,20 +401,20 @@ impl<'a> ReachAnalyzer<'a> {
             }
             EvalStep::ForceReachable => self.reachable = Flag::Raised,
             EvalStep::LoopEnd(always_true) => {
-                let (broke, _) = self.jumps.pop_target();
+                let outcome = self.jumps.pop_target()?;
                 self.reachable = if always_true == Flag::Raised {
-                    broke
+                    outcome.broke
                 } else {
                     Flag::Raised
                 };
             }
             EvalStep::DoWhileEndInfinite => {
-                let (broke, _) = self.jumps.pop_target();
-                self.reachable = broke;
+                let outcome = self.jumps.pop_target()?;
+                self.reachable = outcome.broke;
             }
             EvalStep::DoWhileEndFinite => {
-                let (broke, continued) = self.jumps.pop_target();
-                if continued == Flag::Raised || broke == Flag::Raised {
+                let outcome = self.jumps.pop_target()?;
+                if outcome.continued == Flag::Raised || outcome.broke == Flag::Raised {
                     self.reachable = Flag::Raised;
                 }
             }
@@ -426,44 +431,50 @@ impl<'a> ReachAnalyzer<'a> {
                 }
             }
             EvalStep::SwitchEnd(has_default) => {
-                let (broke, _) = self.jumps.pop_target();
-                if has_default == Flag::Lowered || broke == Flag::Raised {
+                let outcome = self.jumps.pop_target()?;
+                if has_default == Flag::Lowered || outcome.broke == Flag::Raised {
                     self.reachable = Flag::Raised;
                 }
             }
-            EvalStep::TryAfterBlock(try_step) => self.step_try_after_block(try_step),
-            EvalStep::TryAfterCatch(catch_step) => self.step_try_after_catch(catch_step),
+            EvalStep::TryAfterBlock(try_step) => self.step_try_after_block(try_step)?,
+            EvalStep::TryAfterCatch(catch_step) => self.step_try_after_catch(catch_step)?,
             EvalStep::TryAfterFinally(fin_step) => {
                 if self.reachable == Flag::Raised {
-                    self.jumps.finish_finally_normal(fin_step.tc_id);
+                    self.jumps.finish_finally_normal(fin_step.tc_id)?;
                     self.reachable = fin_step.after_try_catch;
                 } else {
-                    self.jumps.finish_finally_abrupt(fin_step.tc_id);
+                    self.jumps.finish_finally_abrupt(fin_step.tc_id)?;
                 }
             }
             EvalStep::LabelEnd => {
-                let (broke, _) = self.jumps.pop_target();
-                if broke == Flag::Raised {
+                let outcome = self.jumps.pop_target()?;
+                if outcome.broke == Flag::Raised {
                     self.reachable = Flag::Raised;
                 }
             }
         }
+        Ok(())
     }
 
     /// Enter a `finally` block using `self.reachable` as `after_try_catch` in O(1) time.
-    fn enter_finally(&mut self, tc_id: u32, fin_stmts: &'a [Statement<'a>]) {
+    fn enter_finally(
+        &mut self,
+        tc_id: u32,
+        fin_stmts: &'a [Statement<'a>],
+    ) -> Result<(), WalkError> {
         let after_try_catch = self.reachable;
-        self.jumps.enter_finally_guard(tc_id);
+        self.jumps.enter_finally_guard(tc_id)?;
         self.reachable = Flag::Raised;
         self.ctrl.push(EvalStep::TryAfterFinally(TryFinallyStep {
             after_try_catch,
             tc_id,
         }));
         self.ctrl.push(EvalStep::Stmts(fin_stmts));
+        Ok(())
     }
 
     /// Continue a `TryStatement` after its `try` block completes.
-    fn step_try_after_block(&mut self, step: TryBlockStep<'a>) {
+    fn step_try_after_block(&mut self, step: TryBlockStep<'a>) -> Result<(), WalkError> {
         let try_reach = self.reachable;
         match step.catch_body {
             StmtSlice::Present(catch_stmts) => {
@@ -478,15 +489,16 @@ impl<'a> ReachAnalyzer<'a> {
             StmtSlice::Absent => match step.fin_body {
                 StmtSlice::Present(fin_stmts) => {
                     self.reachable = try_reach;
-                    self.enter_finally(step.tc_id, fin_stmts);
+                    self.enter_finally(step.tc_id, fin_stmts)?;
                 }
                 StmtSlice::Absent => self.reachable = try_reach,
             },
         }
+        Ok(())
     }
 
     /// Continue a `TryStatement` after its `catch` block completes.
-    fn step_try_after_catch(&mut self, step: TryCatchStep<'a>) {
+    fn step_try_after_catch(&mut self, step: TryCatchStep<'a>) -> Result<(), WalkError> {
         let after_try_catch = if step.try_reach == Flag::Raised || self.reachable == Flag::Raised {
             Flag::Raised
         } else {
@@ -495,14 +507,15 @@ impl<'a> ReachAnalyzer<'a> {
         match step.fin_body {
             StmtSlice::Present(fin_stmts) => {
                 self.reachable = after_try_catch;
-                self.enter_finally(step.tc_id, fin_stmts);
+                self.enter_finally(step.tc_id, fin_stmts)?;
             }
             StmtSlice::Absent => self.reachable = after_try_catch,
         }
+        Ok(())
     }
 
     /// Execute `self.ctrl` iteratively until the current body slice finishes.
-    fn drain_ctrl(&mut self, root_stmts: &'a [Statement<'a>]) {
+    fn drain_ctrl(&mut self, root_stmts: &'a [Statement<'a>]) -> Result<(), WalkError> {
         self.jumps.reset();
         self.ctrl.clear();
         if self.ctrl.capacity() > CTRL_CAP {
@@ -511,13 +524,14 @@ impl<'a> ReachAnalyzer<'a> {
         self.reachable = Flag::Raised;
         self.ctrl.push(EvalStep::Stmts(root_stmts));
         while let Some(step) = self.ctrl.pop() {
-            self.execute_step(step);
+            self.execute_step(step)?;
         }
+        Ok(())
     }
 }
 
 /// Analyze statement reachability across `program` without building `oxc_semantic` or a CFG.
-pub(in super::super) fn analyze(program: &Program<'_>) -> ReachabilityMap {
+pub(in super::super) fn analyze(program: &Program<'_>) -> Result<ReachabilityMap, WalkError> {
     let mut analyzer = ReachAnalyzer {
         map: ReachabilityMap::empty(),
         jumps: JumpTracker::empty(),
@@ -533,7 +547,7 @@ pub(in super::super) fn analyze(program: &Program<'_>) -> ReachabilityMap {
         match task {
             BodyTask::Stmts(stmts) => {
                 analyzer.in_dead = Flag::Lowered;
-                analyzer.drain_ctrl(stmts);
+                analyzer.drain_ctrl(stmts)?;
             }
             BodyTask::Expr(expr, dead) => {
                 analyzer.in_dead = dead;
@@ -570,5 +584,5 @@ pub(in super::super) fn analyze(program: &Program<'_>) -> ReachabilityMap {
         }
     }
     analyzer.map.finalize();
-    analyzer.map
+    Ok(analyzer.map)
 }

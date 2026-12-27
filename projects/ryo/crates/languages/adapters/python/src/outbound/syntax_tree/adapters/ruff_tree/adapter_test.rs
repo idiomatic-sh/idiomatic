@@ -716,6 +716,7 @@ fn ruff_tree_capabilities_report_dict_multi_valued_fields_and_supported_properti
         SyntaxProperty::QualifiedName,
         SyntaxProperty::StringDecoded,
         SyntaxProperty::NumericOrder,
+        SyntaxProperty::ConstantKey,
         SyntaxProperty::BindingTarget,
         SyntaxProperty::ScopeId,
     ] {

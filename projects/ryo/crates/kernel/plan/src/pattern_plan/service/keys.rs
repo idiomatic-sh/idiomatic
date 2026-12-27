@@ -17,6 +17,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_relations::description::types::{FieldMultiplicity, MultiValuedFields};
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::slice::IterMut;
 
@@ -140,6 +141,8 @@ struct KeyFrame<'a> {
     sibling_field_slots: FxHashMap<Navigation, FxHashSet<Count>>,
     /// Prior positive slots bound under any multi-valued field edge.
     multi_field_slots: FxHashSet<Count>,
+    /// Slots bound by inner edges keyed on an outer/skipped slot relative to this `KeyedNested` frame.
+    skipped_slots: BTreeSet<Count>,
     /// Deferred slot recording to apply once the active direct-edge child completes.
     pending_post: PendingPost,
 }
@@ -417,8 +420,9 @@ fn min_allowed_owner_watermark(stack: &[KeyFrame<'_>], edge: &StructuralEdge) ->
     min_watermark
 }
 
-/// Populate `restricted` with only slots inserted at or after `min_watermark` in `undo_slots`.
+/// Populate `restricted` with only inner slots at or after `min_watermark` not skipped by any active `KeyedNested` frame.
 fn fill_restricted_owners(
+    stack: &[KeyFrame<'_>],
     undo_slots: &[Count],
     min_watermark: usize,
     restricted: &mut FxHashSet<Count>,
@@ -426,6 +430,45 @@ fn fill_restricted_owners(
     restricted.clear();
     if let Some(tail) = undo_slots.get(min_watermark..) {
         restricted.extend(tail.iter().copied());
+    }
+    for frame in stack {
+        if let KeyedNestedScope::Active {
+            outer_watermark, ..
+        } = frame.keyed_nested
+            && outer_watermark <= min_watermark
+        {
+            remove_skipped_from_set(restricted, &frame.skipped_slots);
+        }
+    }
+}
+
+/// Remove every slot in `skipped` from `restricted`.
+fn remove_skipped_from_set(restricted: &mut FxHashSet<Count>, skipped: &BTreeSet<Count>) {
+    for slot in skipped {
+        if restricted.remove(slot) {
+            // Excluded skipped-producer slot from restricted owner set.
+        }
+    }
+}
+
+/// Record `bound` as skipped in every enclosing `KeyedNested` frame for which `owner` is outer or already skipped.
+fn record_skipped_producer_slots(
+    stack: &mut [KeyFrame<'_>],
+    undo_slots: &[Count],
+    owner: Count,
+    bound: &[Count],
+) {
+    let owner_pos = undo_slots.iter().position(|slot| *slot == owner);
+    for frame in stack.iter_mut() {
+        if let KeyedNestedScope::Active {
+            outer_watermark, ..
+        } = frame.keyed_nested
+        {
+            let is_outer = owner_pos.is_some_and(|pos| pos < outer_watermark);
+            if is_outer || frame.skipped_slots.contains(&owner) {
+                frame.skipped_slots.extend(bound.iter().copied());
+            }
+        }
     }
 }
 
@@ -463,6 +506,7 @@ fn enter_shape<'a>(
         deferred: Vec::new(),
         sibling_field_slots: FxHashMap::default(),
         multi_field_slots: FxHashSet::default(),
+        skipped_slots: BTreeSet::new(),
         pending_post: PendingPost::None,
     }
 }
@@ -595,6 +639,7 @@ fn step_direct_phase(stack: &mut Vec<KeyFrame<'_>>, state: &mut KeyInferState<'_
         SeenRef::No
     } else {
         fill_restricted_owners(
+            stack,
             &state.undo_slots,
             min_watermark,
             &mut state.restricted_owners,
@@ -605,15 +650,23 @@ fn step_direct_phase(stack: &mut Vec<KeyFrame<'_>>, state: &mut KeyInferState<'_
         return;
     };
     infer_direct_edge_key(next_edge, top, multiplicity, use_restricted, state);
+    if let EdgeKey::Equal { owner, .. } = next_edge.key
+        && !prior_bound.is_empty()
+    {
+        record_skipped_producer_slots(stack, &state.undo_slots, owner, &prior_bound);
+    }
+    let Some(frame) = stack.last_mut() else {
+        return;
+    };
     if seal_binding(next_edge.seal) == SealBinding::Binds {
-        top.pending_post = PendingPost::Record {
+        frame.pending_post = PendingPost::Record {
             navigation: next_edge.navigation,
             seal: next_edge.seal,
             multiplicity,
             bound: prior_bound,
         };
     }
-    let child_enclosing = next_seal(top.enclosing, next_edge.seal);
+    let child_enclosing = next_seal(frame.enclosing, next_edge.seal);
     let child_keyed_nested = keyed_nested_sibling_of(next_edge);
     if !next_edge.target.edges.is_empty() {
         let child_frame = enter_shape(
@@ -649,6 +702,7 @@ fn step_sibling_phase(stack: &mut Vec<KeyFrame<'_>>, state: &mut KeyInferState<'
             &state.owner_set
         } else {
             fill_restricted_owners(
+                stack,
                 &state.undo_slots,
                 min_watermark,
                 &mut state.restricted_owners,
@@ -656,6 +710,12 @@ fn step_sibling_phase(stack: &mut Vec<KeyFrame<'_>>, state: &mut KeyInferState<'
             &state.restricted_owners
         };
         next_edge.key = InferredEdgeKey::from((&*next_edge, state.conditions, allowed_owners)).0;
+        if let EdgeKey::Equal { owner, .. } = next_edge.key
+            && seal_binding(next_edge.seal) == SealBinding::Binds
+        {
+            let bound = BoundSlots::from(&next_edge.target).0;
+            record_skipped_producer_slots(stack, &state.undo_slots, owner, &bound);
+        }
     }
     let child_enclosing = next_seal(frame_enclosing, next_edge.seal);
     let child_keyed_nested = keyed_nested_sibling_of(next_edge);

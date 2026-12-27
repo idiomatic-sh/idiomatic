@@ -85,10 +85,14 @@ fn insert_one_hash<Node>(index: &mut SiblingKeyIndex<Node>, hash_val: KeyHash, c
     }
 }
 
-/// Insert one concrete hash into a `DescKeyIndex` bucket map.
+/// Insert one concrete hash into a `DescKeyIndex` bucket map, recording multi-entry bucket keys.
 fn insert_one_desc_hash<Node>(index: &mut DescKeyIndex<Node>, hash_val: KeyHash, cand_idx: Count) {
     if let Some(entry) = index.buckets.get_mut(&hash_val) {
+        let was_one = matches!(entry, SiblingBucket::One(_));
         entry.push_dedup(cand_idx);
+        if was_one && matches!(entry, SiblingBucket::Many(_)) {
+            index.multi_bucket_keys.push(hash_val);
+        }
     } else {
         index
             .buckets

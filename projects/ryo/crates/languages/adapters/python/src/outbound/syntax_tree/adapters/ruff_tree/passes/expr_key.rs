@@ -18,8 +18,6 @@ use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 enum KeyWork<'a> {
     /// Serialize this Python expression node preserving distinct numeric/boolean types.
     Expr(ExprRef<'a>),
-    /// Serialize a Python tuple element, canonicalizing numeric/boolean/unary-numeric literals via `NumericOrder`.
-    TupleElt(ExprRef<'a>),
     /// Emit a static delimiter string.
     Str(&'static str),
     /// Emit a single static ASCII delimiter character.
@@ -48,16 +46,6 @@ fn write_bytes_part(part: &[u8], out: &mut KeyBuffer) {
 fn push_expr_list<'a>(exprs: &'a [Expr], stack: &mut Vec<KeyWork<'a>>) {
     for (idx, item) in exprs.iter().enumerate().rev() {
         stack.push(KeyWork::Expr(ExprRef::from(item)));
-        if idx > 0 {
-            stack.push(KeyWork::Char(','));
-        }
-    }
-}
-
-/// Queue a comma-separated sequence of tuple elements onto `stack` in reverse source order.
-fn push_tuple_elts<'a>(exprs: &'a [Expr], stack: &mut Vec<KeyWork<'a>>) {
-    for (idx, item) in exprs.iter().enumerate().rev() {
-        stack.push(KeyWork::TupleElt(ExprRef::from(item)));
         if idx > 0 {
             stack.push(KeyWork::Char(','));
         }
@@ -125,7 +113,6 @@ pub(super) fn expression_key(
             KeyWork::Ident(name) => out.0.push_str(schemas::nfkc_ident(name).as_ref()),
             KeyWork::CmpOp(op) => append_fmt(&mut out, format_args!(",{op:?},")),
             KeyWork::Expr(cur) => expand_expr_key(cur, source, &mut out, &mut stack),
-            KeyWork::TupleElt(cur) => expand_tuple_elt_key(cur, source, &mut out, &mut stack),
         }
     }
     Ok(SyntaxValue::Text(out.0.into()))
@@ -235,7 +222,7 @@ fn expand_compound_expr<'a>(expr: ExprRef<'a>, out: &mut KeyBuffer, stack: &mut 
     } else if let ExprRef::Tuple(node) = expr {
         out.0.push_str(KEY_TUPLE_OPEN);
         stack.push(KeyWork::Char(')'));
-        push_tuple_elts(&node.elts, stack);
+        push_expr_list(&node.elts, stack);
     } else if let ExprRef::List(node) = expr {
         out.0.push_str(KEY_LIST_OPEN);
         stack.push(KeyWork::Char(')'));
@@ -251,24 +238,6 @@ fn expand_compound_expr<'a>(expr: ExprRef<'a>, out: &mut KeyBuffer, stack: &mut 
     } else {
         // Other expression variants are handled by `expand_expr_key`.
     }
-}
-
-/// Expand one tuple element expression, canonicalizing numeric, boolean, and unary-numeric literals.
-fn expand_tuple_elt_key<'a>(
-    expr: ExprRef<'a>,
-    source: SourceText<'_>,
-    out: &mut KeyBuffer,
-    stack: &mut Vec<KeyWork<'a>>,
-) {
-    if matches!(
-        expr,
-        ExprRef::NumberLiteral(_) | ExprRef::BooleanLiteral(_) | ExprRef::UnaryOp(_)
-    ) && let Ok(order) = super::facts::numeric_order_text(AnyNodeRef::from(expr))
-    {
-        append_fmt(out, format_args!("Num({order})"));
-        return;
-    }
-    expand_expr_key(expr, source, out, stack);
 }
 
 /// Expand one Python expression node onto `out` and `stack`.

@@ -1,5 +1,6 @@
 //! Unit proofs for O(N) parent-linked `anc_pool` and O(D) `anc_counts` storage in `DescKeyIndex` (R2.05 / R3.06).
 
+mod r4_08_anc_counts;
 mod scaling;
 
 use super::super::super::interface::MatcherSessionServicePort as _;
@@ -39,6 +40,7 @@ use ryo_relations::description::types::{
     SyntaxPropertyMask,
 };
 
+#[derive(Clone)]
 struct ChainNode {
     facts: NodeFacts,
     children: Vec<usize>,

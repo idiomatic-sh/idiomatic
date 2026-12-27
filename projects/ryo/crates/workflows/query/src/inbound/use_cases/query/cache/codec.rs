@@ -12,6 +12,15 @@ use sha2::{Digest as _, Sha256};
 use std::io::{ErrorKind, Read};
 use std::sync::Arc;
 
+/// Exact byte range of one raw encoded entry inside an on-disk `.ryocache` file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RawEntrySpan {
+    /// Byte offset from the start of the `.ryocache` file.
+    pub(super) offset: u64,
+    /// Exact encoded byte length of the entry (key + outcome).
+    pub(super) len: usize,
+}
+
 /// Streaming reader folding payload body bytes into `Sha256` while enforcing `max_file_bytes`.
 pub(super) struct HashingReader<R> {
     /// Underlying buffered byte stream.
@@ -143,6 +152,73 @@ where
                 source_sha256,
             },
             outcome,
+        ))
+    }
+
+    /// Validate one encoded entry against `(domain, limits)` and return only its `(CacheKey, RawEntrySpan)`
+    /// without allocating `DirectHit` or diagnostic vectors.
+    pub(super) fn read_entry_index(
+        &mut self,
+        path_scratch: &mut Vec<u8>,
+        domain: CacheIdentityDomain,
+        limits: CacheLimits,
+    ) -> Result<(CacheKey, RawEntrySpan), CacheError> {
+        let start_offset = self.total_read;
+        let path_len = self.take_count(limits.path_bytes)?;
+        path_scratch.resize(path_len, 0_u8);
+        self.read_body_exact(path_scratch)?;
+        let path: Arc<str> = Arc::from(map_err(
+            std::str::from_utf8(path_scratch),
+            CacheError::Corrupt,
+        )?);
+        if path_scratch.capacity() > 4096_usize {
+            path_scratch.clear();
+            path_scratch.shrink_to(4096_usize);
+        }
+        let source_len = u64::from_le_bytes(self.take_array::<8>()?);
+        let source_sha256 = self.take_array::<32>()?;
+        let [tag] = self.take_array::<1>()?;
+        if tag != TAG_REJECTED && tag != TAG_ACCEPTED {
+            return Err(CacheError::Corrupt);
+        }
+        let hit_count = self.take_count(limits.hits_per_file)?;
+        for _ in 0_usize..hit_count {
+            let raw = self.take_array::<HIT_BYTES>()?;
+            let rule = map_err(
+                usize::try_from(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]])),
+                CacheError::Corrupt,
+            )?;
+            let hit = DirectHit {
+                rule: RuleOrdinal(rule),
+                id: NodeIdentity {
+                    start: Offset::from(u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]])),
+                    end: Offset::from(u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]])),
+                    kind: KindBits::from(u16::from_le_bytes([raw[12], raw[13]])),
+                },
+                start: Offset::from(u32::from_le_bytes([raw[14], raw[15], raw[16], raw[17]])),
+                end: Offset::from(u32::from_le_bytes([raw[18], raw[19], raw[20], raw[21]])),
+            };
+            validate_hit(&hit, domain, source_len)?;
+        }
+        let diag_count = self.take_count(limits.hits_per_file)?;
+        for _ in 0_usize..diag_count {
+            let raw = self.take_array::<DIAG_BYTES>()?;
+            let start = Offset::from(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]));
+            let end = Offset::from(u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]));
+            validate_span(start, end, source_len)?;
+        }
+        let len = self
+            .total_read
+            .checked_sub(start_offset)
+            .ok_or(CacheError::Corrupt)?;
+        let offset = map_err(u64::try_from(start_offset), CacheError::EncodingOverflow)?;
+        Ok((
+            CacheKey {
+                path,
+                source_len,
+                source_sha256,
+            },
+            RawEntrySpan { offset, len },
         ))
     }
 

@@ -628,6 +628,7 @@ where
         }
         let outputs = self.run_workers::<R>(&work_items, &order, worker_count, &cache_table);
         drop(work_items);
+        cache_table.release_entries();
 
         let mut merged_failure = WorkerFailure::None;
         let mut staged_findings = Vec::new();

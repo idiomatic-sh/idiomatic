@@ -241,6 +241,28 @@ pub(crate) struct CompiledShape {
     pub(crate) needs_parent: Flag,
 }
 
+/// Detach child edge slices from `edges` onto `stack` so dropping `CompiledShape` is non-recursive.
+fn enqueue_child_edges(edges: &mut [CompiledEdge], stack: &mut Vec<Box<[CompiledEdge]>>) {
+    for edge in edges {
+        if !edge.target.edges.is_empty() {
+            stack.push(std::mem::replace(&mut edge.target.edges, Box::new([])));
+        }
+    }
+}
+
+impl Drop for CompiledShape {
+    fn drop(&mut self) {
+        if self.edges.is_empty() {
+            return;
+        }
+        let mut stack: Vec<Box<[CompiledEdge]>> =
+            vec![std::mem::replace(&mut self.edges, Box::new([]))];
+        while let Some(mut edges) = stack.pop() {
+            enqueue_child_edges(&mut edges, &mut stack);
+        }
+    }
+}
+
 /// One compiled structural edge inside `CompiledShape::edges`.
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledEdge {

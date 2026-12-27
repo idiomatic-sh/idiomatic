@@ -86,6 +86,15 @@ pub(super) struct BindingRecord {
     pub(super) span: Span,
 }
 
+/// Outcome of looking up an existing binding record in one scope frame.
+#[derive(Clone, Copy)]
+pub(super) enum BindingLookup {
+    /// No binding exists for that name in this scope.
+    Absent,
+    /// Existing binding record in this scope.
+    Found(BindingRecord),
+}
+
 /// Active non-var lexical binding stack entry for O(1) `var`-hoisting conflict checks.
 #[derive(Clone, Copy)]
 struct ActiveLexEntry {
@@ -251,8 +260,11 @@ impl<'a> RedeclTracker<'a> {
 
     /// Look up an existing binding record in `scope`.
     #[inline]
-    pub(super) fn binding_in(&self, scope: ScopeFrame, name: &'a str) -> Option<BindingRecord> {
-        self.bindings.get(&(scope.enter_seq, name)).copied()
+    pub(super) fn binding_in(&self, scope: ScopeFrame, name: &'a str) -> BindingLookup {
+        match self.bindings.get(&(scope.enter_seq, name)).copied() {
+            Some(record) => BindingLookup::Found(record),
+            None => BindingLookup::Absent,
+        }
     }
 
     /// Current innermost active scope frame.

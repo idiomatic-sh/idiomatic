@@ -55,6 +55,7 @@ pub(in super::super) const fn is_supported_token_property(property: SyntaxProper
         | SyntaxProperty::BindingValueReads
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn
@@ -168,6 +169,7 @@ pub(in super::super) fn borrowed_text_fact<'a>(
         | SyntaxProperty::BindingValueReads
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn
@@ -239,6 +241,7 @@ pub(in super::super) fn node_local_fact(
         | SyntaxProperty::BindingValueReads
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn
@@ -307,6 +310,7 @@ pub(in super::super) fn token_fact(
         | SyntaxProperty::BindingValueReads
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn

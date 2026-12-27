@@ -22,6 +22,7 @@ use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
 use ryo_python::settings::{PythonTargetVersion, Settings as PythonSettings};
 use ryo_relations::description::types::LanguageName;
 use ryo_ryoql::pattern;
+use sha2::{Digest as _, Sha256};
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
@@ -664,6 +665,63 @@ struct PairCase<'a> {
     bytes: &'a [u8],
 }
 
+/// Compute canonical `(raw_count, dedup_count, sha256_all, sha256_dedup)` over `DirectHit`s so
+/// swapping one finding for a duplicate of another (same vector length) fails immediately.
+fn canonical_hits_digest(
+    hits: &[ryo_operators::direct_match::schema::DirectHit],
+) -> (usize, usize, String, String) {
+    let mut keys: Vec<(usize, u32, u32)> = hits
+        .iter()
+        .map(|h| (h.rule.0, h.start.0, h.end.0))
+        .collect();
+    keys.sort_unstable();
+    let mut all_hasher = Sha256::new();
+    let mut dedup_hasher = Sha256::new();
+    let mut prev: Option<(usize, u32, u32)> = None;
+    let mut dedup_count = 0_usize;
+    let mut buf = [0_u8; 16];
+    for (rule, start, end) in keys {
+        buf[0..8].copy_from_slice(&(rule as u64).to_le_bytes());
+        buf[8..12].copy_from_slice(&start.to_le_bytes());
+        buf[12..16].copy_from_slice(&end.to_le_bytes());
+        all_hasher.update(buf);
+        if prev != Some((rule, start, end)) {
+            prev = Some((rule, start, end));
+            dedup_count += 1;
+            dedup_hasher.update(buf);
+        }
+    }
+    (
+        hits.len(),
+        dedup_count,
+        format!("{:x}", all_hasher.finalize()),
+        format!("{:x}", dedup_hasher.finalize()),
+    )
+}
+
+fn verify_hits_digest(
+    file: &str,
+    label: &str,
+    actual: &[ryo_operators::direct_match::schema::DirectHit],
+    expected: &(usize, usize, String, String),
+) -> Result<(), String> {
+    let got = canonical_hits_digest(actual);
+    if &got != expected {
+        return Err(format!(
+            "{file}: {label} canonical finding digest mismatch: got (len={}, dedup={}, all={}, dedup_sha={}) expected (len={}, dedup={}, all={}, dedup_sha={})",
+            got.0,
+            got.1,
+            &got.2[..16],
+            &got.3[..16],
+            expected.0,
+            expected.1,
+            &expected.2[..16],
+            &expected.3[..16],
+        ));
+    }
+    Ok(())
+}
+
 /// Measure interleaved `(small, large)` execution batches in milliseconds using median-of-3
 /// batches to eliminate thermal/scheduling noise while enforcing empirical linearity,
 /// plus exclusive single-execution allocation count and bytes for the `4x` workload.
@@ -674,14 +732,19 @@ fn measure_interleaved_pair<W: SyntaxTreeProviderServicePort + PolicyServicePort
     iters_per_batch: usize,
 ) -> Result<PairMeasurement, String> {
     let mut exec = structural::direct_executor(worker, worker, InstrumentsOff);
-    let hits_a = exec
+    let warmup_hits_a = exec
         .execute(case_a.program, file_ctx(case_a.file), case_a.bytes.into())
-        .map_err(|err| format!("{}: warmup failed: {err:?}", case_a.file))?
-        .len();
-    let hits_b = exec
+        .map_err(|err| format!("{}: warmup failed: {err:?}", case_a.file))?;
+    let digest_a = canonical_hits_digest(&warmup_hits_a);
+    let hits_a = digest_a.0;
+    drop(warmup_hits_a);
+
+    let warmup_hits_b = exec
         .execute(case_b.program, file_ctx(case_b.file), case_b.bytes.into())
-        .map_err(|err| format!("{}: warmup failed: {err:?}", case_b.file))?
-        .len();
+        .map_err(|err| format!("{}: warmup failed: {err:?}", case_b.file))?;
+    let digest_b = canonical_hits_digest(&warmup_hits_b);
+    let hits_b = digest_b.0;
+    drop(warmup_hits_b);
 
     let (alloc_count_b, alloc_bytes_b) = {
         let _guard = AllocTrackingGuard::enable();
@@ -690,52 +753,53 @@ fn measure_interleaved_pair<W: SyntaxTreeProviderServicePort + PolicyServicePort
             exec.execute(case_b.program, file_ctx(case_b.file), case_b.bytes.into())
                 .map_err(|err| format!("{}: alloc probe failed: {err:?}", case_b.file))?,
         );
-        if alloc_hits_b.len() != hits_b {
-            return Err(format!(
-                "{}: alloc probe hit count mismatch: got {}, expected warmup {}",
-                case_b.file,
-                alloc_hits_b.len(),
-                hits_b
-            ));
-        }
         let (c1, b1) = exclusive::thread_alloc_totals();
+        verify_hits_digest(case_b.file, "alloc probe", &alloc_hits_b, &digest_b)?;
         (c1.wrapping_sub(c0), b1.wrapping_sub(b0))
     };
 
     let mut samples_a = Vec::with_capacity(3);
     let mut samples_b = Vec::with_capacity(3);
     for batch_idx in 0..3 {
+        let mut batch_hits_a = Vec::with_capacity(iters_per_batch);
         let t0 = Instant::now();
-        for iter_idx in 0..iters_per_batch {
+        for _ in 0..iters_per_batch {
             let timed_hits_a = std::hint::black_box(
                 exec.execute(case_a.program, file_ctx(case_a.file), case_a.bytes.into())
                     .map_err(|err| format!("{}: execute failed: {err:?}", case_a.file))?,
             );
-            if timed_hits_a.len() != hits_a {
-                return Err(format!(
-                    "{}: timed batch {batch_idx} iter {iter_idx} hit count mismatch: got {}, expected warmup {hits_a}",
-                    case_a.file,
-                    timed_hits_a.len()
-                ));
-            }
+            batch_hits_a.push(timed_hits_a);
         }
         samples_a.push(t0.elapsed().as_secs_f64() * 1_000.0);
+        for (iter_idx, timed_hits_a) in batch_hits_a.iter().enumerate() {
+            verify_hits_digest(
+                case_a.file,
+                &format!("timed batch {batch_idx} iter {iter_idx}"),
+                timed_hits_a,
+                &digest_a,
+            )?;
+        }
+        drop(batch_hits_a);
 
+        let mut batch_hits_b = Vec::with_capacity(iters_per_batch);
         let t1 = Instant::now();
-        for iter_idx in 0..iters_per_batch {
+        for _ in 0..iters_per_batch {
             let timed_hits_b = std::hint::black_box(
                 exec.execute(case_b.program, file_ctx(case_b.file), case_b.bytes.into())
                     .map_err(|err| format!("{}: execute failed: {err:?}", case_b.file))?,
             );
-            if timed_hits_b.len() != hits_b {
-                return Err(format!(
-                    "{}: timed batch {batch_idx} iter {iter_idx} hit count mismatch: got {}, expected warmup {hits_b}",
-                    case_b.file,
-                    timed_hits_b.len()
-                ));
-            }
+            batch_hits_b.push(timed_hits_b);
         }
         samples_b.push(t1.elapsed().as_secs_f64() * 1_000.0);
+        for (iter_idx, timed_hits_b) in batch_hits_b.iter().enumerate() {
+            verify_hits_digest(
+                case_b.file,
+                &format!("timed batch {batch_idx} iter {iter_idx}"),
+                timed_hits_b,
+                &digest_b,
+            )?;
+        }
+        drop(batch_hits_b);
     }
 
     Ok(PairMeasurement {
@@ -1385,5 +1449,30 @@ mod tests {
         assert!(shared_nodes >= 1_500);
         assert_eq!(shared_res.hits_small, 2_000);
         assert_eq!(shared_res.hits_large, 8_000);
+    }
+
+    #[test]
+    fn edge_gate_digest_rejects_duplicate_substitution_preserving_hit_length() {
+        use ryo_language::{KindBits, Offset};
+        use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
+
+        let make_hit = |rule: usize, start: u32, end: u32| DirectHit {
+            rule: RuleOrdinal(rule),
+            id: NodeIdentity {
+                start: Offset::from(start),
+                end: Offset::from(end),
+                kind: KindBits::from(1_u16),
+            },
+            start: Offset::from(start),
+            end: Offset::from(end),
+        };
+        let warmup = vec![make_hit(0, 0, 5), make_hit(1, 10, 15)];
+        let expected = canonical_hits_digest(&warmup);
+
+        // Same vector length (2), but second finding replaced with a duplicate of the first.
+        let substituted = vec![make_hit(0, 0, 5), make_hit(0, 0, 5)];
+        let err = verify_hits_digest("sample.py", "timed batch 0 iter 0", &substituted, &expected)
+            .expect_err("duplicate substitution preserving len must fail");
+        assert!(err.contains("canonical finding digest mismatch"), "{err}");
     }
 }

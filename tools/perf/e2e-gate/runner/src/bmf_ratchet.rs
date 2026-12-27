@@ -25,6 +25,7 @@ use ryo_python::settings::{PythonTargetVersion, Settings as PythonSettings};
 use ryo_relations::description::types::LanguageName;
 use ryo_ryoql::pattern;
 use serde::Serialize;
+use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -41,7 +42,8 @@ pub(crate) struct BmfMeasure {
 struct WorkloadExpectation {
     expected_files: usize,
     expected_rules: usize,
-    min_hits: usize,
+    expected_dedup_hits: usize,
+    expected_sha256_dedup: &'static str,
     min_nodes_visited: u64,
     min_anchor_dispatches: u64,
 }
@@ -49,7 +51,8 @@ struct WorkloadExpectation {
 const PYTHON_EXPECTATION: WorkloadExpectation = WorkloadExpectation {
     expected_files: 1,
     expected_rules: 418,
-    min_hits: 80, // 40 F401 + 40 RUF100 on the 40 unused imports with unused noqa
+    expected_dedup_hits: 80,
+    expected_sha256_dedup: "f574ea16aa11fa63ab78a04edb0109ad59aabb6392e6a53b9791930b9a9235b3",
     min_nodes_visited: 8_000,
     min_anchor_dispatches: 150,
 };
@@ -57,7 +60,8 @@ const PYTHON_EXPECTATION: WorkloadExpectation = WorkloadExpectation {
 const TYPESCRIPT_EXPECTATION: WorkloadExpectation = WorkloadExpectation {
     expected_files: 1,
     expected_rules: 96,
-    min_hits: 15, // 15 unreachable returns (`i % 8 == 1` across 0..120)
+    expected_dedup_hits: 15,
+    expected_sha256_dedup: "405a0b1a47d8b77efb7e3a10ecb0d012fc4b9c83b3ab7afb6840c0c2c9246ccb",
     min_nodes_visited: 2_800,
     min_anchor_dispatches: 500,
 };
@@ -65,7 +69,8 @@ const TYPESCRIPT_EXPECTATION: WorkloadExpectation = WorkloadExpectation {
 const JSON_VACUUM_EXPECTATION: WorkloadExpectation = WorkloadExpectation {
     expected_files: 1,
     expected_rules: 51,
-    min_hits: 300, // 300 unused/component schema findings across 300 schemas
+    expected_dedup_hits: 302,
+    expected_sha256_dedup: "70dff0cdd0ed7406a196c38407338f1ff4fb72f2f6d95009bda725b83dc7d7dc",
     min_nodes_visited: 2_400,
     min_anchor_dispatches: 400,
 };
@@ -73,7 +78,8 @@ const JSON_VACUUM_EXPECTATION: WorkloadExpectation = WorkloadExpectation {
 const YAML_VACUUM_EXPECTATION: WorkloadExpectation = WorkloadExpectation {
     expected_files: 1,
     expected_rules: 64,
-    min_hits: 200, // 200 unused/component schema findings across 200 schemas
+    expected_dedup_hits: 205,
+    expected_sha256_dedup: "bfc68d9f39a63f19624909342bb498fd15d2ff3ede87175d9be32b1f683d3ffd",
     min_nodes_visited: 7_500,
     min_anchor_dispatches: 300,
 };
@@ -215,7 +221,7 @@ fn compile_pack_program<W: SyntaxTreeProviderServicePort + PolicyServicePort>(
     language_name: &str,
     pack: &Path,
     fragment_prefix: &str,
-) -> Result<DirectProgram, String> {
+) -> Result<(DirectProgram, Vec<String>), String> {
     let rules = discover_rule_names(pack)?;
     let mut library = pattern::types::PatternLibrary::empty();
     for (key, rel) in module_paths(pack, None, Some(fragment_prefix))? {
@@ -247,9 +253,10 @@ fn compile_pack_program<W: SyntaxTreeProviderServicePort + PolicyServicePort>(
             .map_err(|err| format!("{fragment_prefix}/{name}: lower error: {err:?}"))?;
         plans.push(plan);
     }
-    structural::direct_compiler(InstrumentsOff)
+    let program = structural::direct_compiler(InstrumentsOff)
         .compile_with_capabilities(&vocab.grammar, capabilities, &plans)
-        .map_err(|err| format!("{fragment_prefix}: compile error: {err:?}"))
+        .map_err(|err| format!("{fragment_prefix}: compile error: {err:?}"))?;
+    Ok((program, rules))
 }
 
 /// Measure all four deterministic synthetic workloads and return their BMF document.
@@ -266,7 +273,7 @@ pub(crate) fn collect_bmf_ratchet()
             InstrumentsOff,
             PythonSettings::new(PythonTargetVersion::Py312),
         );
-        let program = compile_pack_program(
+        let (program, rule_names) = compile_pack_program(
             &compile_worker,
             spec.language_dir,
             &pack,
@@ -276,6 +283,7 @@ pub(crate) fn collect_bmf_ratchet()
         let metrics = measure_with_worker_factory(
             |kit| ryo_python::factory::new(kit, PythonSettings::new(PythonTargetVersion::Py312)),
             &program,
+            &rule_names,
             "ratchet.py",
             b"x = 1\n",
             py_src.as_bytes(),
@@ -292,7 +300,7 @@ pub(crate) fn collect_bmf_ratchet()
         let spec = spec_for(PackLanguage::Typescript);
         let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
         let compile_worker = ryo_typescript::factory::new(InstrumentsOff);
-        let program = compile_pack_program(
+        let (program, rule_names) = compile_pack_program(
             &compile_worker,
             spec.language_dir,
             &pack,
@@ -302,6 +310,7 @@ pub(crate) fn collect_bmf_ratchet()
         let metrics = measure_with_worker_factory(
             ryo_typescript::factory::new,
             &program,
+            &rule_names,
             "ratchet.ts",
             b"export const x = 1;\n",
             ts_src.as_bytes(),
@@ -318,7 +327,7 @@ pub(crate) fn collect_bmf_ratchet()
         let spec = spec_for(PackLanguage::JsonVacuum);
         let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
         let compile_worker = ryo_json::factory::new(InstrumentsOff);
-        let program = compile_pack_program(
+        let (program, rule_names) = compile_pack_program(
             &compile_worker,
             spec.language_dir,
             &pack,
@@ -328,6 +337,7 @@ pub(crate) fn collect_bmf_ratchet()
         let metrics = measure_with_worker_factory(
             ryo_json::factory::new,
             &program,
+            &rule_names,
             "ratchet.json",
             b"{\"openapi\":\"3.0.3\"}\n",
             json_src.as_bytes(),
@@ -344,7 +354,7 @@ pub(crate) fn collect_bmf_ratchet()
         let spec = spec_for(PackLanguage::YamlVacuum);
         let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
         let compile_worker = ryo_yaml::factory::new(InstrumentsOff);
-        let program = compile_pack_program(
+        let (program, rule_names) = compile_pack_program(
             &compile_worker,
             spec.language_dir,
             &pack,
@@ -354,6 +364,7 @@ pub(crate) fn collect_bmf_ratchet()
         let metrics = measure_with_worker_factory(
             ryo_yaml::factory::new,
             &program,
+            &rule_names,
             "ratchet.yaml",
             b"openapi: '3.0.3'\n",
             yaml_src.as_bytes(),
@@ -368,43 +379,86 @@ pub(crate) fn collect_bmf_ratchet()
     Ok(bmf)
 }
 
-fn verify_workload_expectation(
+/// Compute canonical `(dedup_count, sha256_dedup)` over sorted unique canonical JSONL finding lines
+/// so duplicate-flooding a single finding or losing any expected rule/span identity fails closed.
+fn canonical_findings_dedup_digest(
     file_name: &str,
+    rule_names: &[String],
+    hits: &[ryo_operators::direct_match::schema::DirectHit],
+) -> Result<(usize, String), String> {
+    let mut lines: Vec<String> = Vec::with_capacity(hits.len());
+    for hit in hits {
+        let rule = rule_names
+            .get(hit.rule.0)
+            .ok_or_else(|| format!("{file_name}: hit rule ordinal {} out of bounds", hit.rule.0))?;
+        let line = serde_json::json!({
+            "rule": rule,
+            "file": file_name,
+            "start": hit.start.0,
+            "end": hit.end.0,
+        })
+        .to_string();
+        lines.push(line);
+    }
+    lines.sort_unstable();
+    lines.dedup();
+    let mut hasher = Sha256::new();
+    for line in &lines {
+        hasher.update(line.as_bytes());
+        hasher.update(b"\n");
+    }
+    Ok((lines.len(), format!("{:x}", hasher.finalize())))
+}
+
+struct WorkloadObserved<'a> {
+    file_name: &'a str,
     files_evaluated: usize,
     rules_compiled: usize,
-    hits_emitted: usize,
+    dedup_hits: usize,
+    sha256_dedup: &'a str,
     nodes_visited: u64,
     anchor_dispatches: u64,
+}
+
+fn verify_workload_expectation(
+    obs: &WorkloadObserved<'_>,
     expect: WorkloadExpectation,
 ) -> Result<(), String> {
-    if files_evaluated != expect.expected_files {
+    let file_name = obs.file_name;
+    if obs.files_evaluated != expect.expected_files {
         return Err(format!(
-            "{file_name}: BMF ratchet evaluated {files_evaluated} files (expected exact {})",
-            expect.expected_files
+            "{file_name}: BMF ratchet evaluated {} files (expected exact {})",
+            obs.files_evaluated, expect.expected_files
         ));
     }
-    if rules_compiled != expect.expected_rules {
+    if obs.rules_compiled != expect.expected_rules {
         return Err(format!(
-            "{file_name}: BMF ratchet compiled {rules_compiled} rules (expected exact {})",
-            expect.expected_rules
+            "{file_name}: BMF ratchet compiled {} rules (expected exact {})",
+            obs.rules_compiled, expect.expected_rules
         ));
     }
-    if hits_emitted < expect.min_hits {
+    if obs.dedup_hits != expect.expected_dedup_hits {
         return Err(format!(
-            "{file_name}: BMF ratchet produced {hits_emitted} hits (expected >= {})",
-            expect.min_hits
+            "{file_name}: BMF ratchet produced {} unique canonical hits (expected exact {}, sha256_dedup={})",
+            obs.dedup_hits, expect.expected_dedup_hits, obs.sha256_dedup
         ));
     }
-    if nodes_visited < expect.min_nodes_visited {
+    if obs.sha256_dedup != expect.expected_sha256_dedup {
         return Err(format!(
-            "{file_name}: BMF ratchet visited {nodes_visited} AST nodes (expected >= {})",
-            expect.min_nodes_visited
+            "{file_name}: BMF ratchet canonical finding sha256_dedup mismatch: got {}, expected {}",
+            obs.sha256_dedup, expect.expected_sha256_dedup
         ));
     }
-    if anchor_dispatches < expect.min_anchor_dispatches {
+    if obs.nodes_visited < expect.min_nodes_visited {
         return Err(format!(
-            "{file_name}: BMF ratchet recorded {anchor_dispatches} anchor dispatches (expected >= {})",
-            expect.min_anchor_dispatches
+            "{file_name}: BMF ratchet visited {} AST nodes (expected >= {})",
+            obs.nodes_visited, expect.min_nodes_visited
+        ));
+    }
+    if obs.anchor_dispatches < expect.min_anchor_dispatches {
+        return Err(format!(
+            "{file_name}: BMF ratchet recorded {} anchor dispatches (expected >= {})",
+            obs.anchor_dispatches, expect.min_anchor_dispatches
         ));
     }
     Ok(())
@@ -413,6 +467,7 @@ fn verify_workload_expectation(
 fn measure_with_worker_factory<W, F>(
     make_worker: F,
     program: &DirectProgram,
+    rule_names: &[String],
     file_name: &str,
     warmup_content: &[u8],
     content: &[u8],
@@ -468,15 +523,19 @@ where
     let files_evaluated = exec_profile.files_seen.0;
     let rules_compiled = program.profile.rules.0;
     let hits_emitted = hits.len();
+    let (dedup_hits, sha256_dedup) = canonical_findings_dedup_digest(file_name, rule_names, &hits)?;
     let nodes_visited = u64::try_from(exec_profile.nodes_visited.0).unwrap_or(u64::MAX);
     let anchor_dispatches = u64::try_from(exec_profile.anchor_dispatches.0).unwrap_or(u64::MAX);
     verify_workload_expectation(
-        file_name,
-        files_evaluated,
-        rules_compiled,
-        hits_emitted,
-        nodes_visited,
-        anchor_dispatches,
+        &WorkloadObserved {
+            file_name,
+            files_evaluated,
+            rules_compiled,
+            dedup_hits,
+            sha256_dedup: &sha256_dedup,
+            nodes_visited,
+            anchor_dispatches,
+        },
         expect,
     )?;
     let dispatches_per_1k_nodes = ((anchor_dispatches as f64) * 1_000.0) / (nodes_visited as f64);
@@ -602,36 +661,97 @@ mod tests {
     }
 
     #[test]
-    fn workload_expectation_rejects_partial_hits_wrong_files_or_missing_rules() {
-        assert!(
-            verify_workload_expectation("ratchet.py", 1, 418, 80, 8_856, 221, PYTHON_EXPECTATION,)
-                .is_ok()
-        );
+    fn workload_expectation_rejects_partial_hits_duplicates_wrong_files_or_missing_rules() {
+        use ryo_language::{KindBits, Offset};
+        use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
 
-        // Preserving just 1 hit from a much larger workload must fail closed!
-        let err_hits =
-            verify_workload_expectation("ratchet.py", 1, 418, 1, 8_856, 221, PYTHON_EXPECTATION)
-                .expect_err("single hit must fail");
-        assert!(err_hits.contains("hits"), "{err_hits}");
+        let valid = WorkloadObserved {
+            file_name: "ratchet.py",
+            files_evaluated: 1,
+            rules_compiled: 418,
+            dedup_hits: PYTHON_EXPECTATION.expected_dedup_hits,
+            sha256_dedup: PYTHON_EXPECTATION.expected_sha256_dedup,
+            nodes_visited: 8_856,
+            anchor_dispatches: 221,
+        };
+        assert!(verify_workload_expectation(&valid, PYTHON_EXPECTATION).is_ok());
 
-        let err_files =
-            verify_workload_expectation("ratchet.py", 0, 418, 80, 8_856, 221, PYTHON_EXPECTATION)
-                .expect_err("wrong file count must fail");
+        // Codex R4.05 counterexample: emitting 80 copies of 1 valid finding must fail immediately!
+        let dup_hit = DirectHit {
+            rule: RuleOrdinal(0),
+            id: NodeIdentity {
+                start: Offset::from(0_u32),
+                end: Offset::from(9_u32),
+                kind: KindBits::from(1_u16),
+            },
+            start: Offset::from(0_u32),
+            end: Offset::from(9_u32),
+        };
+        let dup_80 = vec![dup_hit; 80];
+        let rule_names = vec![String::from("F401")];
+        let (dedup_count, dup_sha) =
+            canonical_findings_dedup_digest("ratchet.py", &rule_names, &dup_80).expect("digest");
+        assert_eq!(dedup_count, 1);
+        let err_dups = verify_workload_expectation(
+            &WorkloadObserved {
+                dedup_hits: dedup_count,
+                sha256_dedup: &dup_sha,
+                ..valid
+            },
+            PYTHON_EXPECTATION,
+        )
+        .expect_err("80 copies of 1 finding must fail");
+        assert!(err_dups.contains("unique canonical hits"), "{err_dups}");
+
+        // Exact dedup count with wrong canonical digest must also fail closed!
+        let err_sha = verify_workload_expectation(
+            &WorkloadObserved {
+                sha256_dedup: "0000000000000000000000000000000000000000000000000000000000000000",
+                ..valid
+            },
+            PYTHON_EXPECTATION,
+        )
+        .expect_err("wrong canonical finding digest must fail");
+        assert!(err_sha.contains("sha256_dedup mismatch"), "{err_sha}");
+
+        let err_files = verify_workload_expectation(
+            &WorkloadObserved {
+                files_evaluated: 0,
+                ..valid
+            },
+            PYTHON_EXPECTATION,
+        )
+        .expect_err("wrong file count must fail");
         assert!(err_files.contains("files"), "{err_files}");
 
-        let err_rules =
-            verify_workload_expectation("ratchet.py", 1, 417, 80, 8_856, 221, PYTHON_EXPECTATION)
-                .expect_err("missing rule must fail");
+        let err_rules = verify_workload_expectation(
+            &WorkloadObserved {
+                rules_compiled: 417,
+                ..valid
+            },
+            PYTHON_EXPECTATION,
+        )
+        .expect_err("missing rule must fail");
         assert!(err_rules.contains("rules"), "{err_rules}");
 
-        let err_nodes =
-            verify_workload_expectation("ratchet.py", 1, 418, 80, 10, 221, PYTHON_EXPECTATION)
-                .expect_err("truncated node count must fail");
+        let err_nodes = verify_workload_expectation(
+            &WorkloadObserved {
+                nodes_visited: 10,
+                ..valid
+            },
+            PYTHON_EXPECTATION,
+        )
+        .expect_err("truncated node count must fail");
         assert!(err_nodes.contains("AST nodes"), "{err_nodes}");
 
-        let err_disp =
-            verify_workload_expectation("ratchet.py", 1, 418, 80, 8_856, 1, PYTHON_EXPECTATION)
-                .expect_err("truncated dispatches must fail");
+        let err_disp = verify_workload_expectation(
+            &WorkloadObserved {
+                anchor_dispatches: 1,
+                ..valid
+            },
+            PYTHON_EXPECTATION,
+        )
+        .expect_err("truncated dispatches must fail");
         assert!(err_disp.contains("anchor dispatches"), "{err_disp}");
     }
 }

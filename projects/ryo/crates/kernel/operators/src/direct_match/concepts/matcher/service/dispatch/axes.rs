@@ -8,7 +8,8 @@ use super::super::super::types::{
 use super::super::{
     MatcherSessionService, axes, axes_ancestors, axes_child, descendant, local, session, sibling,
 };
-use super::{FieldNodeOp, LocalOpClock, OpStep, ParentNodeOp};
+use super::clock::LocalOpClock;
+use super::{FieldNodeOp, OpStep, ParentNodeOp};
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
 use crate::direct_match::concepts::vm_ir::schema::{
     AncScope, AxisExec, EdgeId, KindSpec, SibKeyMode,

@@ -7,6 +7,7 @@ use super::super::super::factory;
 use super::super::super::types::{PackedOrigin, ScopedSpan, SpanKey};
 use super::super::annotations;
 use super::super::binding_target;
+use super::super::dismantle;
 use super::super::semantic::PySemantic;
 use super::super::semantic_arena::{ArenaBuffers, OptIdent, SemanticArena};
 use super::super::semantic_finalize::{self, FinalizeOut, FinalizeScratch};
@@ -307,8 +308,8 @@ fn numeric_order_and_tuple_expr_key_cover_codex_round3_counterexamples() {
         assert!(left < right, "expected {left:?} < {right:?}");
     }
 
-    // 2. Tuple `ExpressionKey` canonicalizes numeric/bool/signed literals inside tuples,
-    //    while keeping top-level scalar `ExpressionKey` type-distinct (`1 != 1.0 != True`).
+    // 2. Tuple `ConstantKey` canonicalizes numeric/bool/signed literals inside pure constant tuples,
+    //    while `ExpressionKey` stays strictly type-distinct (`(True,) != (1,)`, `(2, 3) != (2.0, 3.0)`).
     for src in [
         b"d = {(2, 3): 1, (2.0, 3.0): 2}\n".as_slice(),
         b"d = {(-2, 18446744073709551616): 1, (-2.0, 18446744073709551616.0): 2}\n".as_slice(),
@@ -316,11 +317,18 @@ fn numeric_order_and_tuple_expr_key_cover_codex_round3_counterexamples() {
         b"d = {(1, 'x'): 1, (True, 'x'): 2}\n".as_slice(),
         b"d = {((2, 3), 4): 1, ((2.0, 3.0), 4.0): 2}\n".as_slice(),
     ] {
-        let tuples = collect_node_prop(Node::Tuple, SyntaxProperty::ExpressionKey, src);
+        let const_tuples = collect_node_prop(Node::Tuple, SyntaxProperty::ConstantKey, src);
         assert_eq!(
-            tuples.first(),
-            tuples.get(tuples.len() / 2_usize),
-            "tuple keys must match for {}",
+            const_tuples.first(),
+            const_tuples.get(const_tuples.len() / 2_usize),
+            "tuple ConstantKeys must match for {}",
+            String::from_utf8_lossy(src)
+        );
+        let expr_tuples = collect_node_prop(Node::Tuple, SyntaxProperty::ExpressionKey, src);
+        assert_ne!(
+            expr_tuples.first(),
+            expr_tuples.get(expr_tuples.len() / 2_usize),
+            "tuple ExpressionKeys must stay type-distinct for {}",
             String::from_utf8_lossy(src)
         );
     }
@@ -333,11 +341,11 @@ fn numeric_order_and_tuple_expr_key_cover_codex_round3_counterexamples() {
     assert_ne!(scalar_keys.first(), scalar_keys.get(2));
     assert_ne!(scalar_keys.get(1), scalar_keys.get(2));
 
-    // 3. `{2 + 9007199254740993: 1, 2.0 + 9007199254740993: 2}` produces distinct `ExpressionKey`s
-    //    and non-complex RHS digits (`9007199254740993` does not end with `j`/`J`).
+    // 3. `{2 + 9007199254740993: 1, 2.0 + 9007199254740993: 2}` produces distinct `ConstantKey`s
+    //    and distinct `ExpressionKey`s.
     let arith_keys = collect_node_prop(
         Node::BinOp,
-        SyntaxProperty::ExpressionKey,
+        SyntaxProperty::ConstantKey,
         b"d = {2 + 9007199254740993: 1, 2.0 + 9007199254740993: 2}\n",
     );
     assert_eq!(arith_keys.len(), 2_usize);
@@ -380,7 +388,7 @@ fn deep_nested_if_collect_globals_runs_iteratively_on_512kib_stack() {
         let handle = std::thread::Builder::new()
             .name(String::from("py-deep-globals"))
             .stack_size(512_usize * 1_024_usize)
-            .spawn_scoped(scope, || {
+            .spawn_scoped(scope, move || {
                 let mut scopes = Vec::new();
                 let mut bindings = Vec::new();
                 let mut module_prefixes = Vec::new();
@@ -425,13 +433,13 @@ fn deep_nested_if_collect_globals_runs_iteratively_on_512kib_stack() {
                     &mut sem,
                 )
                 .expect("full semantic build succeeds on 4000-deep nested if on 512 KiB stack");
+
+                // R4.06: Dismantle and drop the 4,000-deep AST INSIDE the same 512 KiB stack thread.
+                dismantle::dismantle_mod(module);
             })
             .expect("spawn 512 KiB thread");
         handle.join().expect("512 KiB thread completes cleanly");
     });
-
-    // Drop the 4,000-deep AST iteratively via a helper thread if needed (main thread has 8 MiB stack).
-    drop(module);
 }
 
 /// R3.10: `import <10KB_module> as m; t0 = m.a0; ...; t499 = m.a499` (500 distinct suffixes)

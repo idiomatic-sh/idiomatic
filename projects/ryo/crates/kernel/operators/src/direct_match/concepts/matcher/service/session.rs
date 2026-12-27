@@ -5,7 +5,7 @@ use super::super::types::{
     AncDelta, AxisSession, AxisStep, Cand, CollectKeysBase, EndFrame, MatchFlow, PcPos, RegIdx,
     SubLen, VmRun,
 };
-use super::{MatcherSessionService, dispatch};
+use super::{MatcherSessionService, cache, dispatch};
 use crate::direct_match::concepts::vm_ir::schema::AxisExec;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -52,7 +52,7 @@ fn count_equals(count: usize, limit: u32) -> Flag {
 /// Initialize a new `AxisSession` frame at instruction `pc`.
 #[inline]
 pub(super) fn begin_axis<Owner, T>(
-    session: &MatcherSessionService<'_, Owner, T>,
+    session: &mut MatcherSessionService<'_, Owner, T>,
     dst: RegIdx,
     pc: Count,
     sub_len: SubLen,
@@ -63,6 +63,10 @@ where
     T: SyntaxTreeServicePort,
 {
     let cont_pc = pc.0 + usize::from(sub_len.0);
+    let saved_anc_counts = cache::anc_counts_save(
+        &session.state.anc_query_counts,
+        &mut session.state.anc_query_save,
+    );
     AxisSession {
         dst: Count(usize::from(dst.0)),
         sub_pc: Count(pc.0 + 1),
@@ -70,6 +74,8 @@ where
         end_pc: PcPos(u16::try_from(cont_pc.saturating_sub(1)).unwrap_or(u16::MAX)),
         exec,
         saved_slots: Count(session.state.slots.len()),
+        saved_anc_pool: Count(session.state.anc_pool.len()),
+        saved_anc_counts,
         cand_count: Count(0),
         snap_base_slots: Count(session.state.snap_slots.len()),
         snap_base_ends: Count(session.state.snap_ends.len()),
@@ -97,11 +103,13 @@ where
         .ok_or(WalkError::Library)?;
     *frame_slot = EndFrame::Probe { hit: Flag::Lowered };
     session.state.cont_depth = Count(depth + 1);
-    match dispatch::exec_ops(session, run, sess.sub_pc)? {
-        MatchFlow::Continue | MatchFlow::Stop => {}
-    }
+    let exec_res = dispatch::exec_ops(session, run, sess.sub_pc);
     session.state.cont_depth = Count(depth);
     session.state.slots.truncate(sess.saved_slots.0);
+    session.state.anc_pool.truncate(sess.saved_anc_pool.0);
+    match exec_res? {
+        MatchFlow::Continue | MatchFlow::Stop => {}
+    }
     if matches!(
         session.state.conts.get(depth),
         Some(EndFrame::Probe { hit: Flag::Raised })
@@ -144,6 +152,7 @@ where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
+    let snap_before = session.state.snap_slots.len();
     let prev_ckb = session.state.collect_keys_base;
     let restore_ckb = if sess.exec == AxisExec::StreamFirst {
         session.state.collect_keys_base = CollectKeysBase::Inactive;
@@ -161,12 +170,16 @@ where
         anc_delta: sess.anc_delta,
         cand_hit: Flag::Lowered,
         restore_ckb,
+        saved_anc_counts: sess.saved_anc_counts,
     };
     session.state.cont_depth = Count(depth + 1);
     let flow_res = dispatch::exec_ops(session, run, sess.sub_pc);
     session.state.collect_keys_base = prev_ckb;
     session.state.cont_depth = Count(depth);
     session.state.slots.truncate(sess.saved_slots.0);
+    if session.state.snap_slots.len() == snap_before {
+        session.state.anc_pool.truncate(sess.saved_anc_pool.0);
+    }
     let flow = flow_res?;
     if matches!(
         session.state.conts.get(depth),
@@ -204,6 +217,7 @@ where
 {
     let cand_snap_slots = session.state.snap_slots.len();
     let cand_snap_ends = session.state.snap_ends.len();
+    let cand_anc_pool = session.state.anc_pool.len();
     let frame_slot = session
         .state
         .conts
@@ -220,16 +234,20 @@ where
     session.state.collect_keys_base = prev_ckb;
     session.state.cont_depth = Count(depth);
     session.state.slots.truncate(sess.saved_slots.0);
-    match exec_res? {
-        MatchFlow::Continue | MatchFlow::Stop => {}
-    }
-    if matches!(
+    let cand_matched = matches!(
         session.state.conts.get(depth),
         Some(EndFrame::Collect {
             cand_hit: Flag::Raised,
             ..
         })
-    ) {
+    );
+    if !cand_matched {
+        session.state.anc_pool.truncate(cand_anc_pool);
+    }
+    match exec_res? {
+        MatchFlow::Continue | MatchFlow::Stop => {}
+    }
+    if cand_matched {
         sess.cand_count.0 += 1;
         if sess.exec == AxisExec::CollectLast && cand_snap_ends > sess.snap_base_ends.0 {
             let new_slot_end = session.state.snap_slots.len();
@@ -347,6 +365,8 @@ where
                 .copied()
                 .ok_or(WalkError::Library)?
                 .0;
+            let replay_anc_base = session.state.anc_pool.len();
+            let replay_snap_base = session.state.snap_slots.len();
             session.state.slots.truncate(sess.saved_slots.0);
             let slice = session
                 .state
@@ -354,15 +374,25 @@ where
                 .get(lo..hi)
                 .ok_or(WalkError::Library)?;
             session.state.slots.extend_from_slice(slice);
-            flow = dispatch::exec_ops(session, run, sess.cont_pc)?;
+            let replay_res = dispatch::exec_ops(session, run, sess.cont_pc);
             session.state.slots.truncate(sess.saved_slots.0);
+            if session.state.snap_slots.len() == replay_snap_base {
+                session.state.anc_pool.truncate(replay_anc_base);
+            }
+            flow = replay_res?;
             if flow == MatchFlow::Stop {
                 break;
             }
         }
     }
+    let outer_snap_grown = session.state.snap_slots.len() > sess.snap_base_slots.0
+        && session.state.snap_ends.len() > sess.snap_base_ends.0;
+    let outer_had_snaps = sess.snap_base_slots.0 > 0;
     session.state.snap_slots.truncate(sess.snap_base_slots.0);
     session.state.snap_ends.truncate(sess.snap_base_ends.0);
+    if !outer_had_snaps || !outer_snap_grown {
+        session.state.anc_pool.truncate(sess.saved_anc_pool.0);
+    }
     Ok(flow)
 }
 
@@ -378,17 +408,28 @@ where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
+    cache::anc_counts_restore(
+        &mut session.state.anc_query_counts,
+        &mut session.state.anc_query_save,
+        sess.saved_anc_counts,
+    );
     if sess.key_pushed == Flag::Raised {
         drop(session.state.key_stack.pop());
     }
     if step_res == AxisStep::PropagateStop {
         session.state.snap_slots.truncate(sess.snap_base_slots.0);
         session.state.snap_ends.truncate(sess.snap_base_ends.0);
+        if sess.snap_base_slots.0 == 0 {
+            session.state.anc_pool.truncate(sess.saved_anc_pool.0);
+        }
         return Ok(MatchFlow::Stop);
     }
     if step_res == AxisStep::Abort {
         session.state.snap_slots.truncate(sess.snap_base_slots.0);
         session.state.snap_ends.truncate(sess.snap_base_ends.0);
+        if sess.snap_base_slots.0 == 0 {
+            session.state.anc_pool.truncate(sess.saved_anc_pool.0);
+        }
         return Ok(MatchFlow::Continue);
     }
     match sess.exec {

@@ -134,7 +134,7 @@ where
             input.file,
             input.source,
             line_starts,
-        );
+        )?;
         dispatch_stream_kept(clause, cid, kept, groups, line_starts, on_row)?;
     }
     Ok(())
@@ -178,7 +178,7 @@ where
             input.file,
             input.source,
             starts,
-        ) == Flag::Raised
+        )? == Flag::Raised
         {
             on_row(target.clause, target.clause_id, row, line_starts)?;
         }

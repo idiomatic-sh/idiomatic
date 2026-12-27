@@ -202,7 +202,8 @@ fn lower_clauses_to_vm(
             },
             tuple_checks,
         )?;
-        draft.clause.root_needles = draft.root.required_needles;
+        draft.clause.root_needles =
+            std::mem::replace(&mut draft.root.required_needles, Box::new([]));
         clauses.push(draft.clause);
     }
     Ok(clauses)

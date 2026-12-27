@@ -4,6 +4,7 @@ mod reader;
 
 use self::reader::RuffTreeReader;
 use super::constants::{EMPTY_SOURCE, STUB_EXTENSION};
+use super::passes::dismantle::GuardedParsedMod;
 use super::passes::{annotations, facts};
 use super::schemas;
 use super::types::{
@@ -188,10 +189,11 @@ where
         options: ruff_python_parser::ParseOptions,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let manifest_error = schemas::validate_pyproject(SourceText(text));
-        let parsed = ruff_python_parser::parse_unchecked(EMPTY_SOURCE, options);
+        let parsed =
+            GuardedParsedMod::new(ruff_python_parser::parse_unchecked(EMPTY_SOURCE, options));
         let empty_annotations = annotations::empty();
         let tree = self.adapter.view(RuffViewSpec {
-            parsed: &parsed,
+            parsed: parsed.parsed()?,
             annotations: &empty_annotations,
             source: SourceText(text),
             source_len,
@@ -243,37 +245,44 @@ where
         if schemas::classify_manifest_file(file) == ManifestFileKind::PyProject {
             return self.open_manifest(text.as_ref(), source_len, target_version, options);
         }
-        let parsed = kit.measure(TreePoint::Parse.into(), || {
+        let parsed = GuardedParsedMod::new(kit.measure(TreePoint::Parse.into(), || {
             ruff_python_parser::parse_unchecked(&text, options)
-        });
-        for err in parsed.errors() {
+        }));
+        let parsed_ref = parsed.parsed()?;
+        for err in parsed_ref.errors() {
             self.consumer.syntax_diagnostic(ByteSpan {
                 start: Offset::from(err.location.start().to_u32()),
                 end: Offset::from(err.location.end().to_u32()),
             });
         }
-        for err in parsed.unsupported_syntax_errors() {
+        for err in parsed_ref.unsupported_syntax_errors() {
             self.consumer.syntax_diagnostic(ByteSpan {
                 start: Offset::from(err.range.start().to_u32()),
                 end: Offset::from(err.range.end().to_u32()),
             });
         }
-        if utf8_valid == Flag::Lowered || !parsed.errors().is_empty() {
+        if utf8_valid == Flag::Lowered || !parsed_ref.errors().is_empty() {
             return Ok(SyntaxAcceptance::Rejected);
         }
         let (source_type, string_annotations) = if file.0.ends_with(STUB_EXTENSION) {
             (
                 ruff_python_ast::PySourceType::Stub,
-                annotations::collect_stub_annotations(parsed.syntax(), SourceText(text.as_ref())),
+                annotations::collect_stub_annotations(
+                    parsed_ref.syntax(),
+                    SourceText(text.as_ref()),
+                ),
             )
         } else {
             (
                 ruff_python_ast::PySourceType::Python,
-                annotations::collect_module_annotations(parsed.syntax(), SourceText(text.as_ref())),
+                annotations::collect_module_annotations(
+                    parsed_ref.syntax(),
+                    SourceText(text.as_ref()),
+                ),
             )
         };
         let tree = self.adapter.view(RuffViewSpec {
-            parsed: &parsed,
+            parsed: parsed_ref,
             annotations: &string_annotations,
             source: SourceText(text.as_ref()),
             source_len,

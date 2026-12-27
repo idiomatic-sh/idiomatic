@@ -131,6 +131,14 @@ pub(crate) struct StringAnnotations {
     pub(crate) sub_children: Vec<Vec<AnnotationIdx>>,
 }
 
+impl Drop for StringAnnotations {
+    fn drop(&mut self) {
+        for entry in self.entries.drain(..) {
+            super::passes::dismantle::dismantle_mod_expr(entry.parsed.into_syntax());
+        }
+    }
+}
+
 /// Outcome of looking up a parsed PEP 484 stringized annotation for a string literal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AnnotationLookup {

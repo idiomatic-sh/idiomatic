@@ -9,7 +9,7 @@ pub(super) use super::sibling_items::{
     AllTokenItems, DirectItemLookup, NodesOnlyItems, SignificantTokenItems,
     ensure_direct_items_exact, ensure_direct_items_for, fetch_direct_item,
 };
-use super::{MatcherSessionService, keyed, local, session};
+use super::{MatcherSessionService, cache, keyed, local, session};
 use crate::direct_match::concepts::vm_ir::ops::SibAxisData;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, SibKeyMode};
 use crate::direct_walk::schema::AncestorFrame;
@@ -456,11 +456,21 @@ where
     if is_child_nav {
         if spec.anc == AncScope::Track {
             run.step.extra_ancestors.push(parent);
+            cache::anc_counts_add_kind(
+                &mut session_svc.state.anc_query_counts,
+                run.anc_count_queries,
+                parent.kind,
+            )?;
         }
         let res = keyed::eval_keyed(session_svc, run, parent, sidx, Count(0), spec, sess);
         if spec.anc == AncScope::Track {
             let popped = run.step.extra_ancestors.pop();
             debug_assert!(popped.is_some(), "tracked ancestor frame must be popped");
+            cache::anc_counts_sub_kind(
+                &mut session_svc.state.anc_query_counts,
+                run.anc_count_queries,
+                parent.kind,
+            );
         }
         return res;
     }

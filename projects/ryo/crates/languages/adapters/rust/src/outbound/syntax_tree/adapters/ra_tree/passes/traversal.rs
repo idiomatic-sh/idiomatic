@@ -318,6 +318,7 @@ pub(in super::super) fn dispatch_node_fact(
         | SyntaxProperty::BindingWrites
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn

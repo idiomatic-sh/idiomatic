@@ -342,6 +342,8 @@ pub enum SyntaxProperty {
     PatternReference,
     /// Stable target of an unreassigned declaration.
     BindingTarget,
+    /// Canonical runtime-value equality key for a pure compile-time constant expression.
+    ConstantKey,
 }
 
 /// Suppression mechanisms shared by structural plans and providers.

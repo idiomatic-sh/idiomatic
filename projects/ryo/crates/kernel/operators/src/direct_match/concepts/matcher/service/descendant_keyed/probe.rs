@@ -3,13 +3,13 @@
 use super::super::super::constants::UNRESOLVED_FI;
 use super::super::super::interface::MatcherServicePort;
 use super::super::super::types::{
-    ActiveKeyFilter, AncDelta, AxisSession, AxisStep, CachedDescNode, Cand, DescIndexTag,
-    HashedKey, KeyHash, MatchFlow, MatchKeyProbe, NO_ANC_PARENT, SiblingBucket, VmRun,
+    ActiveKeyFilter, AncDelta, AxisSession, AxisStep, CachedDescNode, Cand, HashedKey, KeyHash,
+    MatchFlow, MatchKeyProbe, NO_ANC_PARENT, SiblingBucket, VmRun,
 };
-use super::super::{MatcherSessionService, keyed_extract, session};
+use super::super::{MatcherSessionService, cache, keyed_extract, session};
 use super::{DescKeyedPlan, DescProbeState};
 use crate::direct_match::concepts::vm_ir::ops::DescAxisData;
-use crate::direct_match::concepts::vm_ir::schema::AncScope;
+use crate::direct_match::concepts::vm_ir::schema::{AncScope, DescAncDepth};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
@@ -54,11 +54,11 @@ trait DescBucketOrder {
     /// Advance `range` by one element in this scan direction.
     fn advance(range: &mut DescBucketRange);
 
-    /// Compare two candidate indices in priority order for this scan direction.
-    fn cmp_priority(lhs: Count, rhs: Count) -> Ordering;
+    /// Compare two `(span.start, cand_idx)` keys in priority order for this scan direction.
+    fn cmp_priority(lhs: (u32, Count), rhs: (u32, Count)) -> Ordering;
 }
 
-/// Ascending preorder DFS scan over sorted bucket indices.
+/// Ascending `(span.start, cand_idx)` scan over sorted bucket indices.
 struct ForwardDescScan;
 
 impl DescBucketOrder for ForwardDescScan {
@@ -73,12 +73,12 @@ impl DescBucketOrder for ForwardDescScan {
     }
 
     #[inline]
-    fn cmp_priority(lhs: Count, rhs: Count) -> Ordering {
-        lhs.0.cmp(&rhs.0)
+    fn cmp_priority(lhs: (u32, Count), rhs: (u32, Count)) -> Ordering {
+        (lhs.0, lhs.1.0).cmp(&(rhs.0, rhs.1.0))
     }
 }
 
-/// Descending reverse-preorder scan over sorted bucket indices (`CollectLast`).
+/// Descending `(span.start, cand_idx)` scan over sorted bucket indices (`CollectLast`).
 struct ReverseDescScan;
 
 impl DescBucketOrder for ReverseDescScan {
@@ -93,8 +93,8 @@ impl DescBucketOrder for ReverseDescScan {
     }
 
     #[inline]
-    fn cmp_priority(lhs: Count, rhs: Count) -> Ordering {
-        rhs.0.cmp(&lhs.0)
+    fn cmp_priority(lhs: (u32, Count), rhs: (u32, Count)) -> Ordering {
+        (rhs.0, rhs.1.0).cmp(&(lhs.0, lhs.1.0))
     }
 }
 
@@ -127,9 +127,7 @@ where
         return DescBucketRange { lo: 0, hi: 0 };
     };
     let idxs = bucket_slice(bucket);
-    if idx_slot.sorted_by_start == Flag::Lowered
-        || (min_start_req == 0 && max_start_allowed == u32::MAX)
-    {
+    if min_start_req == 0 && max_start_allowed == u32::MAX {
         return DescBucketRange {
             lo: 0,
             hi: idxs.len(),
@@ -246,7 +244,19 @@ impl DescBucketCursor {
                 PeekDescIdx::Some(idx_b)
             }
             (PeekDescIdx::Some(idx_a), PeekDescIdx::Some(idx_b)) => {
-                match O::cmp_priority(idx_a, idx_b) {
+                let cands = session_svc
+                    .state
+                    .desc_index
+                    .slots
+                    .get(dslot)
+                    .map_or(&[][..], |slot| slot.cands.as_slice());
+                let start_a = cands
+                    .get(idx_a.0)
+                    .map_or(u32::MAX, |cand| cand.facts.span.start.0);
+                let start_b = cands
+                    .get(idx_b.0)
+                    .map_or(u32::MAX, |cand| cand.facts.span.start.0);
+                match O::cmp_priority((start_a, idx_a), (start_b, idx_b)) {
                     Ordering::Less => {
                         O::advance(&mut self.range_a);
                         PeekDescIdx::Some(idx_a)
@@ -266,41 +276,87 @@ impl DescBucketCursor {
     }
 }
 
-/// Reconstruct the parent-linked relative ancestor chain of `cand_node` into `run.step.extra_ancestors` in O(D).
+/// Reconstruct up to `anc_depth` parent-linked relative ancestor frames of `cand_node`
+/// into `run.step.extra_ancestors` (O(1) when bounded by query depth, zero walk when `None`).
 fn push_cand_ancestors<Owner, T>(
-    session_svc: &MatcherSessionService<'_, Owner, T>,
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
     run: &mut VmRun<'_, '_, T::Node>,
     cur_dslot: usize,
     cand_node: CachedDescNode<T::Node>,
+    anc_depth: DescAncDepth,
 ) -> Result<(), WalkError>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    if cand_node.anc_head == NO_ANC_PARENT {
+    let remaining_limit = match anc_depth {
+        DescAncDepth::None => return Ok(()),
+        DescAncDepth::Bounded(limit) => usize::from(limit),
+        DescAncDepth::Full => usize::MAX,
+    };
+    if cand_node.anc_head == NO_ANC_PARENT || remaining_limit == 0 {
         return Ok(());
     }
-    let anc_pool = session_svc
-        .state
-        .desc_index
-        .slots
-        .get(cur_dslot)
-        .map(|slot| slot.anc_pool.as_slice())
-        .ok_or(WalkError::Library)?;
     let start_len = run.step.extra_ancestors.len();
     let mut head = cand_node.anc_head;
-    while head != NO_ANC_PARENT {
+    let mut pushed_count = 0_usize;
+    while head != NO_ANC_PARENT && pushed_count < remaining_limit {
         let Ok(idx) = usize::try_from(head) else {
             return Err(WalkError::Library);
         };
-        let entry = anc_pool.get(idx).copied().ok_or(WalkError::Library)?;
+        let entry = session_svc
+            .state
+            .desc_index
+            .slots
+            .get(cur_dslot)
+            .and_then(|slot| slot.anc_pool.get(idx))
+            .copied()
+            .ok_or(WalkError::Library)?;
         run.step.extra_ancestors.push(entry.frame);
+        session_svc.state.desc_index.anc_walk_steps = session_svc
+            .state
+            .desc_index
+            .anc_walk_steps
+            .saturating_add(1);
+        pushed_count += 1;
         head = entry.parent;
     }
     if let Some(pushed) = run.step.extra_ancestors.get_mut(start_len..) {
         pushed.reverse();
     }
     Ok(())
+}
+
+/// Apply precomputed O(1) relative `AncCountQuery` counts for `cand_idx` onto `anc_query_counts`.
+fn apply_cand_anc_counts<Owner, T>(
+    session_svc: &mut MatcherSessionService<'_, Owner, T>,
+    cur_dslot: usize,
+    cand_idx: Count,
+    query_len: usize,
+) -> Result<(), WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    if query_len == 0 {
+        return Ok(());
+    }
+    let lo = cand_idx
+        .0
+        .checked_mul(query_len)
+        .ok_or(WalkError::Library)?;
+    let hi = lo.checked_add(query_len).ok_or(WalkError::Library)?;
+    let idx_slot = session_svc
+        .state
+        .desc_index
+        .slots
+        .get(cur_dslot)
+        .ok_or(WalkError::Library)?;
+    let delta = idx_slot
+        .cand_anc_counts
+        .get(lo..hi)
+        .ok_or(WalkError::Library)?;
+    cache::anc_counts_add_delta(&mut session_svc.state.anc_query_counts, delta)
 }
 
 /// Build the O(log B) span-bounded `DescBucketCursor` for `probe` and `plan`.
@@ -349,7 +405,6 @@ fn eval_desc_keyed_lazy_with<O, Owner, T>(
     session_svc: &mut MatcherSessionService<'_, Owner, T>,
     run: &mut VmRun<'_, '_, T::Node>,
     probe: DescProbeState,
-    tag: DescIndexTag<T::Node>,
     spec: &DescAxisData,
     plan: &DescKeyedPlan<T::Node>,
     mut sess: AxisSession,
@@ -380,13 +435,14 @@ where
     });
     sess.key_pushed = Flag::Raised;
     let saved_extra_len = run.step.extra_ancestors.len();
-    if spec.anc == AncScope::Track {
+    if spec.anc == AncScope::Track && spec.anc_depth != DescAncDepth::None {
         sess.anc_delta = AncDelta::Pushed {
             saved_extra_len: Count(saved_extra_len),
         };
     }
-    let mut cur_dslot = probe.dslot;
-    let mut expected_gen = probe.expected_gen;
+    let cur_dslot = probe.dslot;
+    let expected_gen = probe.expected_gen;
+    let query_len = run.anc_count_queries.len();
     let mut step_res = AxisStep::More;
     while cursor.is_empty() == Flag::Lowered {
         let slot_stale = session_svc
@@ -396,10 +452,7 @@ where
             .get(cur_dslot)
             .is_none_or(|slot| slot.build_gen != expected_gen);
         if slot_stale {
-            let (rebuilt_slot, rebuilt_gen) =
-                super::rebuild_evicted_desc_index(session_svc, run, tag, spec, plan, &sess)?;
-            cur_dslot = rebuilt_slot;
-            expected_gen = rebuilt_gen;
+            return Err(WalkError::Library);
         }
         let PeekDescIdx::Some(cand_idx) = cursor.pop_next::<O, _, _>(session_svc, cur_dslot) else {
             break;
@@ -422,19 +475,32 @@ where
             continue;
         }
         if spec.anc == AncScope::Track {
-            push_cand_ancestors(session_svc, run, cur_dslot, cand_node)?;
+            push_cand_ancestors(session_svc, run, cur_dslot, cand_node, spec.anc_depth)?;
         }
-        let cand_res = session::step_cand(
-            session_svc,
-            run,
-            &mut sess,
-            Cand::Node {
-                node: cand_node.node,
-                facts: cand_node.facts,
-                fi: UNRESOLVED_FI,
-            },
+        let cand_counts_pos = cache::anc_counts_save(
+            &session_svc.state.anc_query_counts,
+            &mut session_svc.state.anc_query_save,
         );
-        if spec.anc == AncScope::Track {
+        let apply_res = apply_cand_anc_counts(session_svc, cur_dslot, cand_idx, query_len);
+        let cand_res = match apply_res {
+            Ok(()) => session::step_cand(
+                session_svc,
+                run,
+                &mut sess,
+                Cand::Node {
+                    node: cand_node.node,
+                    facts: cand_node.facts,
+                    fi: UNRESOLVED_FI,
+                },
+            ),
+            Err(err) => Err(err),
+        };
+        cache::anc_counts_restore(
+            &mut session_svc.state.anc_query_counts,
+            &mut session_svc.state.anc_query_save,
+            cand_counts_pos,
+        );
+        if spec.anc == AncScope::Track && spec.anc_depth != DescAncDepth::None {
             run.step.extra_ancestors.truncate(saved_extra_len);
         }
         step_res = cand_res?;
@@ -452,7 +518,6 @@ pub(super) fn eval_desc_keyed_lazy<Owner, T>(
     session_svc: &mut MatcherSessionService<'_, Owner, T>,
     run: &mut VmRun<'_, '_, T::Node>,
     probe: DescProbeState,
-    tag: DescIndexTag<T::Node>,
     spec: &DescAxisData,
     plan: &DescKeyedPlan<T::Node>,
     sess: AxisSession,
@@ -466,7 +531,6 @@ where
             session_svc,
             run,
             probe,
-            tag,
             spec,
             plan,
             sess,
@@ -476,7 +540,6 @@ where
             session_svc,
             run,
             probe,
-            tag,
             spec,
             plan,
             sess,

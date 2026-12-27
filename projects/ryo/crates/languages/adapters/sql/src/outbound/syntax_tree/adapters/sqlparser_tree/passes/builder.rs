@@ -15,7 +15,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, NodeOperator, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, KindBits, Offset};
-use sqlparser::ast::ObjectName;
+use sqlparser::ast::{ObjectName, ObjectNamePart, TableAlias};
 use sqlparser::tokenizer::Span;
 
 /// Mutable AST lowering cursor building `SqlStorage::nodes` in preorder.
@@ -309,6 +309,100 @@ impl LowerCtx<'_> {
             SpanLookup::Absent => inner.end,
         };
         ByteSpan { start, end }
+    }
+
+    /// Compute the exact leaf span of an `ObjectName` iteratively without recursive `Spanned::span()`.
+    pub(super) fn object_name_span(&self, name: &ObjectName) -> ByteSpan {
+        let mut span = ByteSpan {
+            start: self.bom,
+            end: self.bom,
+        };
+        for part in &name.0 {
+            let part_span = match part {
+                ObjectNamePart::Identifier(ident) => self.raw_span(ident.span),
+                ObjectNamePart::Function(func) => self.raw_span(func.name.span),
+            };
+            span = Self::union_spans(span, part_span);
+        }
+        span
+    }
+
+    /// Compute the exact leaf span of a `TableAlias` iteratively without recursive `Spanned::span()`.
+    pub(super) fn table_alias_span(&self, alias: &TableAlias) -> ByteSpan {
+        let mut span = self.raw_span(alias.name.span);
+        for col in &alias.columns {
+            span = Self::union_spans(span, self.raw_span(col.name.span));
+        }
+        if let Some(at) = alias.at.as_ref() {
+            span = Self::union_spans(span, self.raw_span(at.span));
+        }
+        span
+    }
+
+    /// Find the immediately following significant lexeme at or after `after` matching `keyword`.
+    fn find_next_keyword(&self, after: Offset, keyword: SqlLabel) -> SpanLookup {
+        let kw_kind = syntax_types::kind_bits(Kind::Token(SqlToken::Keyword));
+        let idx = self
+            .storage
+            .lexemes
+            .partition_point(|lex| lex.span.start < after);
+        for lex in self.storage.lexemes.get(idx..).unwrap_or_default() {
+            if lex.significance == TokenSignificance::Trivia {
+                continue;
+            }
+            if lex.kind == kw_kind && self.raw_text(lex.span).0.eq_ignore_ascii_case(keyword.0) {
+                return SpanLookup::Found(lex.span);
+            }
+            break;
+        }
+        SpanLookup::Absent
+    }
+
+    /// Expand `span` across an ordered sequence of immediately following significant keywords.
+    pub(super) fn extend_span_keywords(
+        &self,
+        mut span: ByteSpan,
+        keywords: &[SqlLabel],
+    ) -> ByteSpan {
+        for &kw in keywords {
+            match self.find_next_keyword(span.end, kw) {
+                SpanLookup::Found(tok_span) => span = Self::union_spans(span, tok_span),
+                SpanLookup::Absent => break,
+            }
+        }
+        span
+    }
+
+    /// Scan forward from `after` for a closing `)` balancing nested `(` / `)` pairs within `limit` tokens.
+    pub(super) fn find_closing_rparen(&self, after: Offset, limit: TokenLookback) -> SpanLookup {
+        let lparen = syntax_types::kind_bits(Kind::Token(SqlToken::LParen));
+        let rparen = syntax_types::kind_bits(Kind::Token(SqlToken::RParen));
+        let idx = self
+            .storage
+            .lexemes
+            .partition_point(|lex| lex.span.start < after);
+        let mut depth = 0_usize;
+        let mut seen = 0_usize;
+        for lex in self.storage.lexemes.get(idx..).unwrap_or_default() {
+            if lex.significance == TokenSignificance::Trivia {
+                continue;
+            }
+            if lex.kind == lparen {
+                depth = depth.saturating_add(1_usize);
+            } else if lex.kind == rparen {
+                if depth == 0_usize {
+                    return SpanLookup::Found(lex.span);
+                }
+                depth = depth.saturating_sub(1_usize);
+            } else {
+                // Non-delimiter token inside parenthesized type/argument tail.
+            }
+            seen = seen.saturating_add(1_usize);
+            if seen >= limit.0 {
+                break;
+            }
+        }
+        SpanLookup::Absent
     }
 
     /// Intern the simple tail name and optional full dotted qualified name of an `ObjectName`.

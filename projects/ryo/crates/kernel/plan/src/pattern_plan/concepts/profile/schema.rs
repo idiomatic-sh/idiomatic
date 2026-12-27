@@ -143,6 +143,7 @@ impl From<SyntaxProperty> for FactProfileKind {
             | SyntaxProperty::NumericSuffix
             | SyntaxProperty::NumericExact
             | SyntaxProperty::NumericOrder
+            | SyntaxProperty::ConstantKey
             | SyntaxProperty::RangeStart
             | SyntaxProperty::RangeEnd
             | SyntaxProperty::DecorationTarget

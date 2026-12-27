@@ -5,7 +5,10 @@ mod wrapper;
 
 pub(super) use self::wrapper::compile_child_through;
 
-use self::wrapper::{compile_fact_const, intersect_op_filter, intersect_tags};
+use self::wrapper::{
+    build_kind_selection, compile_fact_const, compute_shape_edge_flags, intersect_op_filter,
+    intersect_tags,
+};
 use super::super::constants::KIND_MASK_BITS;
 use super::super::types::{CompilerStr, ShapeCtx, SlotCapabilityDomain, WordSlice};
 use super::{classify, regex_opt, screening, screening_policy, shape_validate};
@@ -19,33 +22,31 @@ use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape};
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
 use ryo_language::{Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, Comparison, EdgeKey, EdgePath, MatchElement, MatchProperty, Navigation, Seal,
-    StructuralEdge, StructuralFactValue, StructuralMatch, StructuralTest,
+    Comparison, EdgeKey, EdgePath, MatchElement, MatchProperty, Navigation, Seal, StructuralEdge,
+    StructuralFactValue, StructuralMatch, StructuralTest,
 };
 
-/// Static compile-time screening policy for structural shape lowering.
+/// Compile-time screening policy for iterative structural shape lowering.
 trait ShapeScreenPolicy {
     /// Registers literal screening words into `ctx` when active.
     fn screen_words(words: &[Box<[u8]>], ctx: &mut ShapeCtx<'_>);
-    /// Compiles a positive regex pattern and applies this policy's screening.
+
+    /// Compiles a positive regex pattern and applies this policy's screening rules.
     fn compile_pos_regex(
         pat: CompilerStr<'_>,
         element: MatchElement,
         needles_out: &mut Vec<RequiredNeedle>,
         ctx: &mut ShapeCtx<'_>,
     ) -> Result<CompiledByteRegex, DirectCompileError>;
-    /// Lowers a child edge target with the child screening policy derived from `edge_seal`.
-    fn compile_child(
-        edge_seal: Seal,
-        target: &StructuralMatch,
-        ctx: &mut ShapeCtx<'_>,
-    ) -> Result<CompiledShape, DirectCompileError>;
+
+    /// Builds the child worklist step across an edge with `edge_seal`.
+    fn child_step(target: &StructuralMatch, edge_seal: Seal) -> CompileShapeStep<'_>;
 }
 
 /// Clause-root screening policy (positive literals, CI words, and whole-file regex screens).
-struct RootScreen;
+struct RootScreenPolicy;
 
-impl ShapeScreenPolicy for RootScreen {
+impl ShapeScreenPolicy for RootScreenPolicy {
     fn screen_words(words: &[Box<[u8]>], ctx: &mut ShapeCtx<'_>) {
         screening::screen_words(
             WordSlice(words),
@@ -63,23 +64,19 @@ impl ShapeScreenPolicy for RootScreen {
         screening_policy::compile_pos_regex_root(pat, element, needles_out, ctx)
     }
 
-    fn compile_child(
-        edge_seal: Seal,
-        target: &StructuralMatch,
-        ctx: &mut ShapeCtx<'_>,
-    ) -> Result<CompiledShape, DirectCompileError> {
+    fn child_step(target: &StructuralMatch, edge_seal: Seal) -> CompileShapeStep<'_> {
         if classify::pos_seal(edge_seal) == Flag::Raised {
-            compile_shape_with::<PositiveScreen>(target, ctx)
+            CompileShapeStep::EnterPositive(target)
         } else {
-            compile_shape_with::<NoScreen>(target, ctx)
+            CompileShapeStep::EnterUnscreened(target)
         }
     }
 }
 
 /// Non-root positive branch screening policy (literals and CI words, without whole-file regex screens).
-struct PositiveScreen;
+struct PositiveScreenPolicy;
 
-impl ShapeScreenPolicy for PositiveScreen {
+impl ShapeScreenPolicy for PositiveScreenPolicy {
     fn screen_words(words: &[Box<[u8]>], ctx: &mut ShapeCtx<'_>) {
         screening::screen_words(
             WordSlice(words),
@@ -97,23 +94,19 @@ impl ShapeScreenPolicy for PositiveScreen {
         screening_policy::compile_pos_regex_positive(pat, needles_out, ctx)
     }
 
-    fn compile_child(
-        edge_seal: Seal,
-        target: &StructuralMatch,
-        ctx: &mut ShapeCtx<'_>,
-    ) -> Result<CompiledShape, DirectCompileError> {
+    fn child_step(target: &StructuralMatch, edge_seal: Seal) -> CompileShapeStep<'_> {
         if classify::pos_seal(edge_seal) == Flag::Raised {
-            compile_shape_with::<PositiveScreen>(target, ctx)
+            CompileShapeStep::EnterPositive(target)
         } else {
-            compile_shape_with::<NoScreen>(target, ctx)
+            CompileShapeStep::EnterUnscreened(target)
         }
     }
 }
 
 /// Non-positive branch policy (no pre-parse screening).
-struct NoScreen;
+struct UnscreenedPolicy;
 
-impl ShapeScreenPolicy for NoScreen {
+impl ShapeScreenPolicy for UnscreenedPolicy {
     fn screen_words(_: &[Box<[u8]>], _: &mut ShapeCtx<'_>) {}
 
     fn compile_pos_regex(
@@ -125,12 +118,8 @@ impl ShapeScreenPolicy for NoScreen {
         screening_policy::compile_pos_regex_unscreened(pat, needles_out)
     }
 
-    fn compile_child(
-        _: Seal,
-        target: &StructuralMatch,
-        ctx: &mut ShapeCtx<'_>,
-    ) -> Result<CompiledShape, DirectCompileError> {
-        compile_shape_with::<NoScreen>(target, ctx)
+    fn child_step(target: &StructuralMatch, _: Seal) -> CompileShapeStep<'_> {
+        CompileShapeStep::EnterUnscreened(target)
     }
 }
 
@@ -527,15 +516,12 @@ fn validate_edge_through(
     }
 }
 
-/// Lowers a single outgoing structural edge of `shape`.
-fn compile_one_edge<P>(
+/// Validates one outgoing edge of `shape` before descending into its target.
+fn validate_outgoing_edge(
     shape: &StructuralMatch,
     edge: &StructuralEdge,
     ctx: &mut ShapeCtx<'_>,
-) -> Result<CompiledEdge, DirectCompileError>
-where
-    P: ShapeScreenPolicy,
-{
+) -> Result<(), DirectCompileError> {
     if shape.element != MatchElement::Line
         && matches!(
             edge.navigation,
@@ -545,150 +531,37 @@ where
         ctx.needs_tokens = Flag::Raised;
     }
     validate_edge_key_capabilities(shape, edge, ctx)?;
-    validate_edge_through(&edge.through, ctx)?;
-    let target = P::compile_child(edge.seal, &edge.target, ctx)?;
-    let id = ctx.pack.next_edge;
-    ctx.pack.next_edge = EdgeId(id.0.wrapping_add(1).max(1));
-    Ok(CompiledEdge {
-        id,
-        navigation: edge.navigation,
-        through: edge.through.clone(),
-        seal: edge.seal,
-        key: edge.key,
-        order_guard: KeyOrderGuard::Any,
-        skip_descend_mask: KindMask::EMPTY,
-        row_independent: Flag::Lowered,
-        target,
-    })
+    validate_edge_through(&edge.through, ctx)
 }
 
-/// Lowers and topologically orders all outgoing structural edges of `shape`.
-fn compile_shape_edges<P>(
-    shape: &StructuralMatch,
+/// Deferred assembly frame for iterative `compile_root_shape`.
+struct CompileShapeFrame<'a> {
+    /// Original source shape awaiting assembled child edges.
+    shape: &'a StructuralMatch,
+    /// Pre-validated token selection kind mask.
+    kind_mask: TokenSelection,
+    /// Accumulated local predicates for `shape`.
+    acc: ShapeTestAccum,
+}
+
+/// Worklist item for stack-independent iterative `CompiledShape` lowering.
+enum CompileShapeStep<'a> {
+    /// Lower clause-root `shape` with full root screening.
+    EnterRoot(&'a StructuralMatch),
+    /// Lower positive-branch `shape` with literal/regex screening.
+    EnterPositive(&'a StructuralMatch),
+    /// Lower non-positive `shape` without pre-parse screening.
+    EnterUnscreened(&'a StructuralMatch),
+    /// Assemble `CompiledEdge`s from compiled child results and construct `CompiledShape`.
+    Finish(Box<CompileShapeFrame<'a>>),
+}
+
+/// Lower local predicates on `shape`, validate outgoing edges, and push child steps onto `work`.
+fn enter_compile_shape<'a, P>(
+    shape: &'a StructuralMatch,
     ctx: &mut ShapeCtx<'_>,
-) -> Result<Vec<CompiledEdge>, DirectCompileError>
-where
-    P: ShapeScreenPolicy,
-{
-    let mut edges = Vec::with_capacity(shape.edges.len());
-    for edge in &shape.edges {
-        edges.push(compile_one_edge::<P>(shape, edge, ctx)?);
-    }
-    if ctx.has_window == Flag::Raised {
-        shape_validate::order_edges_with_window(&mut edges)?;
-    } else {
-        shape_validate::order_edges_without_window(&mut edges)?;
-    }
-    Ok(edges)
-}
-
-/// Builds a `TokenSelection` mask from validated in-vocabulary `kinds`.
-fn build_kind_selection(kinds: &[KindBits]) -> Result<TokenSelection, DirectCompileError> {
-    if kinds.is_empty() {
-        return Ok(TokenSelection::All);
-    }
-    let mut mask = KindMask::EMPTY;
-    for &kind in kinds {
-        if usize::from(u16::from(kind)) >= KIND_MASK_BITS {
-            return Err(DirectCompileError::InvalidCapture);
-        }
-        mask.extend([kind]);
-    }
-    Ok(TokenSelection::Only(mask))
-}
-
-/// Summary of capture and navigation flags derived from a shape's lowered edges.
-struct ShapeEdgeFlags {
-    /// Whether the shape or any binding edge exports captures.
-    has_captures: Flag,
-    /// Whether any positive node edge navigates `After`.
-    requires_after: Flag,
-    /// Whether any positive node edge navigates `Before`.
-    requires_before: Flag,
-    /// Whether evaluating this shape requires parent-pointer tracking.
-    needs_parent: Flag,
-}
-
-/// Derives capture, sibling-direction, and parent-tracking flags for a compiled shape.
-fn compute_shape_edge_flags(
-    shape: &StructuralMatch,
-    edges: &[CompiledEdge],
-    ctx: &ShapeCtx<'_>,
-) -> ShapeEdgeFlags {
-    let has_captures = if shape.capture != CaptureMode::Local
-        || edges.iter().any(|edge| {
-            classify::bind_seal(edge.seal) == Flag::Raised
-                && edge.target.has_captures == Flag::Raised
-                && (matches!(edge.key, EdgeKey::Unkeyed)
-                    || shape_validate::shape_has_exported_capture(
-                        &edge.target,
-                        &ctx.key_only_slots,
-                    ) == Flag::Raised)
-        }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-    let requires_after = if edges.iter().any(|edge| {
-        classify::pos_seal(edge.seal) == Flag::Raised
-            && edge.navigation == Navigation::After
-            && edge.target.element == MatchElement::Node
-    }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-    let requires_before = if edges.iter().any(|edge| {
-        classify::pos_seal(edge.seal) == Flag::Raised
-            && edge.navigation == Navigation::Before
-            && edge.target.element == MatchElement::Node
-    }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-    let needs_parent = if ctx.uses_index == Flag::Raised
-        || ctx.needs_anc_capture == Flag::Raised
-        || shape.element != MatchElement::Node
-        || edges.iter().any(|edge| {
-            matches!(
-                edge.navigation,
-                Navigation::Parent
-                    | Navigation::Nearest
-                    | Navigation::Ancestor
-                    | Navigation::After
-                    | Navigation::Before
-                    | Navigation::Prev
-                    | Navigation::Prior
-                    | Navigation::Next
-                    | Navigation::Leading
-            ) || edge.target.needs_parent == Flag::Raised
-        }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-    ShapeEdgeFlags {
-        has_captures,
-        requires_after,
-        requires_before,
-        needs_parent,
-    }
-}
-
-/// Lowers a clause root `StructuralMatch` tree into a `CompiledShape`.
-pub(super) fn compile_root_shape(
-    shape: &StructuralMatch,
-    ctx: &mut ShapeCtx<'_>,
-) -> Result<CompiledShape, DirectCompileError> {
-    compile_shape_with::<RootScreen>(shape, ctx)
-}
-
-/// Lowers a `StructuralMatch` tree into a `CompiledShape` under screening policy `P`.
-fn compile_shape_with<P>(
-    shape: &StructuralMatch,
-    ctx: &mut ShapeCtx<'_>,
-) -> Result<CompiledShape, DirectCompileError>
+    work: &mut Vec<CompileShapeStep<'a>>,
+) -> Result<(), DirectCompileError>
 where
     P: ShapeScreenPolicy,
 {
@@ -730,28 +603,84 @@ where
     for test in &shape.tests {
         apply_structural_test::<P>(test, shape.element, &shape.kinds, ctx, &mut acc)?;
     }
-    let edges = compile_shape_edges::<P>(shape, ctx)?;
+    for edge in &shape.edges {
+        validate_outgoing_edge(shape, edge, ctx)?;
+    }
+    work.push(CompileShapeStep::Finish(Box::new(CompileShapeFrame {
+        shape,
+        kind_mask,
+        acc,
+    })));
+    for edge in shape.edges.iter().rev() {
+        work.push(P::child_step(&edge.target, edge.seal));
+    }
+    Ok(())
+}
+
+/// Construct one `CompiledEdge` from source metadata and its compiled target shape.
+fn build_compiled_edge(
+    edge: &StructuralEdge,
+    target: CompiledShape,
+    ctx: &mut ShapeCtx<'_>,
+) -> CompiledEdge {
+    let id = ctx.pack.next_edge;
+    ctx.pack.next_edge = EdgeId(id.0.wrapping_add(1).max(1));
+    CompiledEdge {
+        id,
+        navigation: edge.navigation,
+        through: edge.through.clone(),
+        seal: edge.seal,
+        key: edge.key,
+        order_guard: KeyOrderGuard::Any,
+        skip_descend_mask: KindMask::EMPTY,
+        row_independent: Flag::Lowered,
+        target,
+    }
+}
+
+/// Assemble one `CompiledShape` from `frame` and its compiled child shapes at the tail of `results`.
+fn finish_compile_shape(
+    frame: CompileShapeFrame<'_>,
+    ctx: &mut ShapeCtx<'_>,
+    results: &mut Vec<CompiledShape>,
+) -> Result<CompiledShape, DirectCompileError> {
+    let shape = frame.shape;
+    let start = results
+        .len()
+        .checked_sub(shape.edges.len())
+        .ok_or(DirectCompileError::InvalidCapture)?;
+    let mut drained = results.drain(start..);
+    let mut edges = Vec::with_capacity(shape.edges.len());
+    for edge in &shape.edges {
+        let target = drained.next().ok_or(DirectCompileError::InvalidCapture)?;
+        edges.push(build_compiled_edge(edge, target, ctx));
+    }
+    if ctx.has_window == Flag::Raised {
+        shape_validate::order_edges_with_window(&mut edges)?;
+    } else {
+        shape_validate::order_edges_without_window(&mut edges)?;
+    }
     let flags = compute_shape_edge_flags(shape, &edges, ctx);
     Ok(CompiledShape {
         element: shape.element,
         kinds: shape.kinds.clone().into_boxed_slice(),
-        kind_mask,
-        tags: acc.tags.into_boxed_slice(),
-        op_spellings: acc.op_spellings,
-        exclude_op_spellings: acc.exclude_op_spellings.into_boxed_slice(),
-        source_one_of: acc.source_one_of.into_boxed_slice(),
-        exclude_source_one_of: acc.exclude_source_one_of.into_boxed_slice(),
+        kind_mask: frame.kind_mask,
+        tags: frame.acc.tags.into_boxed_slice(),
+        op_spellings: frame.acc.op_spellings,
+        exclude_op_spellings: frame.acc.exclude_op_spellings.into_boxed_slice(),
+        source_one_of: frame.acc.source_one_of.into_boxed_slice(),
+        exclude_source_one_of: frame.acc.exclude_source_one_of.into_boxed_slice(),
         field_index_tests: Box::new([]),
-        fact_tests: acc.fact_tests.into_boxed_slice(),
+        fact_tests: frame.acc.fact_tests.into_boxed_slice(),
         fact_or_tests: Box::new([]),
-        join_tests: acc.join_tests.into_boxed_slice(),
-        matches: acc.matches.into_boxed_slice(),
-        excludes: acc.excludes.into_boxed_slice(),
-        required_needles: acc.needles.into_boxed_slice(),
-        line_head: acc.line_head,
-        line_exact: acc.line_exact,
+        join_tests: frame.acc.join_tests.into_boxed_slice(),
+        matches: frame.acc.matches.into_boxed_slice(),
+        excludes: frame.acc.excludes.into_boxed_slice(),
+        required_needles: frame.acc.needles.into_boxed_slice(),
+        line_head: frame.acc.line_head,
+        line_exact: frame.acc.line_exact,
         capture: shape.capture,
-        capture_pattern: acc.capture_pattern,
+        capture_pattern: frame.acc.capture_pattern,
         edges: edges.into_boxed_slice(),
         has_captures: flags.has_captures,
         uses_index: ctx.uses_index,
@@ -759,4 +688,31 @@ where
         requires_before: flags.requires_before,
         needs_parent: flags.needs_parent,
     })
+}
+
+/// Lowers a clause root `StructuralMatch` tree into a `CompiledShape` iteratively (zero recursion).
+pub(super) fn compile_root_shape(
+    shape: &StructuralMatch,
+    ctx: &mut ShapeCtx<'_>,
+) -> Result<CompiledShape, DirectCompileError> {
+    let mut work = vec![CompileShapeStep::EnterRoot(shape)];
+    let mut results = Vec::new();
+    while let Some(step) = work.pop() {
+        match step {
+            CompileShapeStep::EnterRoot(cur) => {
+                enter_compile_shape::<RootScreenPolicy>(cur, ctx, &mut work)?;
+            }
+            CompileShapeStep::EnterPositive(cur) => {
+                enter_compile_shape::<PositiveScreenPolicy>(cur, ctx, &mut work)?;
+            }
+            CompileShapeStep::EnterUnscreened(cur) => {
+                enter_compile_shape::<UnscreenedPolicy>(cur, ctx, &mut work)?;
+            }
+            CompileShapeStep::Finish(frame) => {
+                let compiled = finish_compile_shape(*frame, ctx, &mut results)?;
+                results.push(compiled);
+            }
+        }
+    }
+    results.pop().ok_or(DirectCompileError::InvalidCapture)
 }

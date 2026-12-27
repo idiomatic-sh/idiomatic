@@ -1,23 +1,22 @@
 //! Hot opcode dispatch loop (`exec_ops`) for the flat register VM matcher.
 
+use self::clock::{LocalOpClock, ProfiledLocalClock, QuietLocalClock};
 use super::super::constants::UNRESOLVED_FI;
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    Cand, CollectKeysBase, JoinIdx, KeyNum, MatchFlow, NodeStep, RegIdx, SubLen, TimeStamp, VmRun,
+    Cand, CollectKeysBase, JoinIdx, KeyNum, MatchFlow, NodeStep, RegIdx, SubLen, VmRun,
 };
-use super::{MatcherSessionService, checks, local, session_end_sub};
+use super::{MatcherSessionService, cache, checks, local, session_end_sub};
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, InlineKinds};
-use crate::direct_match::schema::{
-    ClauseId, CompiledClause, MatcherTiming, SourceBytes, StructuralHit,
-};
-use instrumentation::Instruments as _;
+use crate::direct_match::schema::{ClauseId, CompiledClause, SourceBytes, StructuralHit};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::OperatorTag;
 use ryo_language::{Count, FieldCode, Flag};
 
 mod axes;
+mod clock;
 
 /// Dispatch transition returned by inline opcode helpers back to `exec_ops`.
 enum OpStep {
@@ -81,6 +80,8 @@ where
     session_svc.state.collect_keys_base = CollectKeysBase::Inactive;
     session_svc.state.anc_save.clear();
     session_svc.state.anc_pool.clear();
+    session_svc.state.anc_query_counts.clear();
+    session_svc.state.anc_query_save.clear();
 }
 
 /// Reset per-invocation VM state and execute `clause.vm` against `root_cand`.
@@ -127,6 +128,23 @@ where
         0,
         "anc_pool must be cleared after VM runs"
     );
+    debug_assert_eq!(
+        session_svc.state.anc_query_save.len(),
+        0,
+        "anc_query_save must be balanced across VM runs"
+    );
+    if !clause.anc_count_queries.is_empty() {
+        cache::anc_counts_init(
+            &mut session_svc.state.anc_query_counts,
+            &clause.anc_count_queries,
+            step.base_ancestors,
+            step.extra_ancestors,
+        )?;
+    } else if !session_svc.state.anc_query_counts.is_empty() {
+        session_svc.state.anc_query_counts.clear();
+    } else {
+        // Query has no ancestor-count predicates and counter buffer is already empty.
+    }
     let orig_base = step.base_ancestors;
     let mut run = VmRun {
         step,
@@ -138,267 +156,18 @@ where
         hits,
     };
     let res = exec_ops(session_svc, &mut run, Count(0));
-    if !clause.anc_count_queries.is_empty() && !session_svc.state.anc_pool.is_empty() {
-        session_svc.state.anc_pool.clear();
+    if !clause.anc_count_queries.is_empty() {
+        if !session_svc.state.anc_pool.is_empty() {
+            session_svc.state.anc_pool.clear();
+        }
+        session_svc.state.anc_query_counts.clear();
+        session_svc.state.anc_query_save.clear();
     }
     match res {
         Ok(MatchFlow::Continue | MatchFlow::Stop) => Ok(()),
         Err(err) => {
             clear_vm_scratch_on_err(session_svc);
             Err(err)
-        }
-    }
-}
-
-/// Static ZST clock adapter eliminating per-opcode timing branches from `exec_ops`.
-pub(super) trait LocalOpClock {
-    /// Capture a start timestamp before executing a local or axis opcode.
-    fn stamp<Owner, T>(
-        session_svc: &MatcherSessionService<'_, Owner, T>,
-        step: &NodeStep<'_, T::Node>,
-    ) -> TimeStamp
-    where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort;
-
-    /// Accumulate elapsed local-predicate nanoseconds after executing a local fact check.
-    fn record<Owner, T>(
-        session_svc: &MatcherSessionService<'_, Owner, T>,
-        started: TimeStamp,
-        step: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort;
-
-    /// Accumulate elapsed child-axis nanoseconds.
-    fn record_child<Owner, T>(
-        session_svc: &MatcherSessionService<'_, Owner, T>,
-        started: TimeStamp,
-        step: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort;
-
-    /// Accumulate elapsed ancestor-axis nanoseconds.
-    fn record_anc<Owner, T>(
-        session_svc: &MatcherSessionService<'_, Owner, T>,
-        started: TimeStamp,
-        step: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort;
-
-    /// Accumulate elapsed descendant-axis nanoseconds.
-    fn record_desc<Owner, T>(
-        session_svc: &MatcherSessionService<'_, Owner, T>,
-        started: TimeStamp,
-        step: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort;
-
-    /// Accumulate elapsed unkeyed sibling-axis nanoseconds.
-    fn record_sib<Owner, T>(
-        session_svc: &MatcherSessionService<'_, Owner, T>,
-        started: TimeStamp,
-        step: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort;
-
-    /// Accumulate elapsed keyed sibling-axis nanoseconds.
-    fn record_keyed_sib<Owner, T>(
-        session_svc: &MatcherSessionService<'_, Owner, T>,
-        started: TimeStamp,
-        step: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort;
-}
-
-/// Zero-overhead clock adapter used during quiet (non-profiled) matching.
-struct QuietLocalClock;
-
-impl LocalOpClock for QuietLocalClock {
-    #[inline]
-    fn stamp<Owner, T>(
-        _: &MatcherSessionService<'_, Owner, T>,
-        _: &NodeStep<'_, T::Node>,
-    ) -> TimeStamp
-    where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-    {
-        TimeStamp::Unobserved
-    }
-
-    #[inline]
-    fn record<Owner, T>(
-        _: &MatcherSessionService<'_, Owner, T>,
-        _: TimeStamp,
-        _: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-    {
-    }
-
-    #[inline]
-    fn record_child<Owner, T>(
-        _: &MatcherSessionService<'_, Owner, T>,
-        _: TimeStamp,
-        _: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-    {
-    }
-
-    #[inline]
-    fn record_anc<Owner, T>(
-        _: &MatcherSessionService<'_, Owner, T>,
-        _: TimeStamp,
-        _: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-    {
-    }
-
-    #[inline]
-    fn record_desc<Owner, T>(
-        _: &MatcherSessionService<'_, Owner, T>,
-        _: TimeStamp,
-        _: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-    {
-    }
-
-    #[inline]
-    fn record_sib<Owner, T>(
-        _: &MatcherSessionService<'_, Owner, T>,
-        _: TimeStamp,
-        _: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-    {
-    }
-
-    #[inline]
-    fn record_keyed_sib<Owner, T>(
-        _: &MatcherSessionService<'_, Owner, T>,
-        _: TimeStamp,
-        _: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-    {
-    }
-}
-
-/// Active nanosecond clock adapter used during profiled matching.
-struct ProfiledLocalClock;
-
-impl LocalOpClock for ProfiledLocalClock {
-    #[inline]
-    fn stamp<Owner, T>(
-        session_svc: &MatcherSessionService<'_, Owner, T>,
-        step: &NodeStep<'_, T::Node>,
-    ) -> TimeStamp
-    where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-    {
-        session_svc.stamp(step)
-    }
-
-    #[inline]
-    fn record<Owner, T>(
-        session_svc: &MatcherSessionService<'_, Owner, T>,
-        started: TimeStamp,
-        step: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-    {
-        checks::record_local_ns(session_svc, started, step);
-    }
-
-    #[inline]
-    fn record_child<Owner, T>(
-        session_svc: &MatcherSessionService<'_, Owner, T>,
-        started: TimeStamp,
-        step: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-    {
-        if let (TimeStamp::Recorded(start), MatcherTiming::Active(tm)) = (started, &mut step.timing)
-        {
-            tm.child_ns += session_svc.instruments.now_ns().saturating_sub(start.0);
-        }
-    }
-
-    #[inline]
-    fn record_anc<Owner, T>(
-        session_svc: &MatcherSessionService<'_, Owner, T>,
-        started: TimeStamp,
-        step: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-    {
-        if let (TimeStamp::Recorded(start), MatcherTiming::Active(tm)) = (started, &mut step.timing)
-        {
-            tm.anc_ns += session_svc.instruments.now_ns().saturating_sub(start.0);
-        }
-    }
-
-    #[inline]
-    fn record_desc<Owner, T>(
-        session_svc: &MatcherSessionService<'_, Owner, T>,
-        started: TimeStamp,
-        step: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-    {
-        if let (TimeStamp::Recorded(start), MatcherTiming::Active(tm)) = (started, &mut step.timing)
-        {
-            tm.desc_ns += session_svc.instruments.now_ns().saturating_sub(start.0);
-        }
-    }
-
-    #[inline]
-    fn record_sib<Owner, T>(
-        session_svc: &MatcherSessionService<'_, Owner, T>,
-        started: TimeStamp,
-        step: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-    {
-        if let (TimeStamp::Recorded(start), MatcherTiming::Active(tm)) = (started, &mut step.timing)
-        {
-            tm.sib_ns += session_svc.instruments.now_ns().saturating_sub(start.0);
-        }
-    }
-
-    #[inline]
-    fn record_keyed_sib<Owner, T>(
-        session_svc: &MatcherSessionService<'_, Owner, T>,
-        started: TimeStamp,
-        step: &mut NodeStep<'_, T::Node>,
-    ) where
-        Owner: MatcherServicePort,
-        T: SyntaxTreeServicePort,
-    {
-        if let (TimeStamp::Recorded(start), MatcherTiming::Active(tm)) = (started, &mut step.timing)
-        {
-            tm.keyed_sib_ns += session_svc.instruments.now_ns().saturating_sub(start.0);
         }
     }
 }
@@ -498,7 +267,7 @@ where
 fn exec_emit<Owner, T>(
     session_svc: &MatcherSessionService<'_, Owner, T>,
     run: &mut VmRun<'_, '_, T::Node>,
-) -> MatchFlow
+) -> Result<MatchFlow, WalkError>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
@@ -506,14 +275,14 @@ where
     let anc_counts = if session_svc.state.anc_pool.is_empty() {
         Vec::new()
     } else {
-        checks::collect_hit_anc_counts(&session_svc.state.slots, &session_svc.state.anc_pool)
+        checks::collect_hit_anc_counts(&session_svc.state.slots, &session_svc.state.anc_pool)?
     };
     run.hits.push(StructuralHit {
         clause: run.cid,
         bindings: session_svc.state.slots.clone(),
         anc_counts,
     });
-    MatchFlow::Continue
+    Ok(MatchFlow::Continue)
 }
 
 /// Bind a whole candidate from `reg` into capture `slot`, resolving field index and ancestor counts if needed.
@@ -537,7 +306,7 @@ where
         && checks::slot_needs_anc_count(run.anc_count_queries, slot) == Flag::Raised
     {
         bound.anc_ref =
-            checks::capture_anc_kinds(session_svc, run.step, cand, slot, run.anc_count_queries);
+            checks::capture_anc_kinds(session_svc, run.step, cand, slot, run.anc_count_queries)?;
     }
     session_svc.state.slots.push(bound);
     Ok(Flag::Raised)
@@ -745,7 +514,7 @@ where
                     OpStep::Next
                 }
             }
-            VmOp::Emit => OpStep::Return(exec_emit(session_svc, run)),
+            VmOp::Emit => OpStep::Return(exec_emit(session_svc, run)?),
         };
         match step {
             OpStep::Next => pc += 1,

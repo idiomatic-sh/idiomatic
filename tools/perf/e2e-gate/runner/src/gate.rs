@@ -54,10 +54,12 @@ pub struct ChildSummary {
     pub rules_loaded: usize,
     pub files_listed: usize,
     pub files_selected: usize,
+    pub selected_paths_sha256: String,
     pub wall_ms: f64,
     pub cpu_ms: f64,
     pub rows_emitted: usize,
     pub sha256_all: String,
+    pub sha256_dedup: String,
     pub sha256_unsorted: String,
     pub unknowns: usize,
     pub unread: usize,
@@ -73,9 +75,9 @@ pub struct ChildSummary {
     #[serde(default)]
     pub edited_file: Option<String>,
     #[serde(default)]
-    pub ryopack_hits: Option<usize>,
+    pub warm_cache_loaded: Option<usize>,
     #[serde(default)]
-    pub ryopack_misses: Option<usize>,
+    pub warm_cache_created: Option<usize>,
     pub proc_wall_s: f64,
     pub proc_cpu_s: f64,
     pub peak_rss_mb: f64,
@@ -110,10 +112,11 @@ pub struct IncrementalMeta {
     pub tally_reads: usize,
     pub tally_evaluated: usize,
     pub cold_evaluated: usize,
-    pub pack_count: usize,
-    pub ryopack_hits: usize,
-    pub ryopack_misses: usize,
-    pub pack_hit: bool,
+    pub cache_replayed: usize,
+    pub warm_cache_files: usize,
+    pub warm_cache_loaded: usize,
+    pub warm_cache_created: usize,
+    pub warm_cache_reused: bool,
 }
 
 /// One measured row in the gate summary table, JSON report, and BMF output.
@@ -451,7 +454,9 @@ pub fn parse_summary(stdout: &str, label: &str) -> Result<ChildSummary, String> 
             }
             for (field, digest) in [
                 ("sha256_all", &summary.sha256_all),
+                ("sha256_dedup", &summary.sha256_dedup),
                 ("sha256_unsorted", &summary.sha256_unsorted),
+                ("selected_paths_sha256", &summary.selected_paths_sha256),
             ] {
                 if !valid_sha256(digest) {
                     return Err(format!("{label}: invalid {field} digest {digest:?}"));
@@ -1557,7 +1562,7 @@ fn load_expected_oxlint_refused_files(path: &Path) -> Result<BTreeSet<String>, S
     Ok(expected)
 }
 
-fn snapshot_ryopacks(cache_dir: &Path) -> BTreeSet<String> {
+fn snapshot_warm_caches(cache_dir: &Path) -> BTreeSet<String> {
     let mut snap = BTreeSet::new();
     if let Ok(entries) = fs::read_dir(cache_dir) {
         for entry in entries.flatten() {
@@ -1569,18 +1574,50 @@ fn snapshot_ryopacks(cache_dir: &Path) -> BTreeSet<String> {
             }
         }
     }
-    let packs_dir = cache_dir.join("packs");
-    if let Ok(entries) = fs::read_dir(&packs_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) == Some("ryopack")
-                && let Some(name) = path.file_name().and_then(|n| n.to_str())
-            {
-                snap.insert(format!("packs/{name}"));
+    snap
+}
+
+fn pick_fallback_incremental_file(base_args: &[String], repo_root: &Path) -> Option<String> {
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(pair) = base_args.windows(2).find(|p| p[0] == "--files-list")
+        && let Ok(text) = fs::read_to_string(&pair[1])
+    {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                candidates.push(trimmed.to_owned());
             }
         }
     }
-    snap
+    if candidates.is_empty()
+        && let Some(pair) = base_args.windows(2).find(|p| p[0] == "--request-json")
+        && let Ok(text) = fs::read_to_string(&pair[1])
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
+        && let Some(files) = val.get("files").and_then(serde_json::Value::as_array)
+    {
+        for item in files {
+            if let Some(rel) = item.as_str() {
+                candidates.push(rel.to_owned());
+            }
+        }
+    }
+    let mut fallback: Option<String> = None;
+    for rel in candidates {
+        if !COMMENT_SAFE_EXTS.iter().any(|ext| rel.ends_with(ext)) {
+            continue;
+        }
+        let full = repo_root.join(&rel);
+        let Ok(text) = fs::read_to_string(&full) else {
+            continue;
+        };
+        if (1..=16_384).contains(&text.len()) {
+            return Some(rel);
+        }
+        if fallback.is_none() {
+            fallback = Some(rel);
+        }
+    }
+    fallback
 }
 
 fn pick_incremental_file(cold_jsonl: &Path, repo_root: &Path) -> Option<String> {
@@ -1722,11 +1759,18 @@ fn evaluate_target(
         if let Some(ref rel) = cfg.oxlint_input_errors {
             match load_expected_oxlint_refused_files(&gate_dir.join(rel)) {
                 Ok(expected_refused) => {
+                    let actual_set: BTreeSet<&str> =
+                        p_cold.refused_files.iter().map(String::as_str).collect();
                     let unexpected: Vec<&str> = p_cold
                         .refused_files
                         .iter()
                         .map(String::as_str)
                         .filter(|path| !expected_refused.contains(*path))
+                        .collect();
+                    let missing_expected: Vec<&str> = expected_refused
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|path| !actual_set.contains(*path))
                         .collect();
                     let max_total = expected_refused.len().saturating_add(cfg.max_refused_files);
                     if unexpected.len() > cfg.max_refused_files
@@ -1739,6 +1783,12 @@ fn evaluate_target(
                             cfg.max_refused_files,
                             p_cold.tally_refused_files,
                             p_cold.tally_refused,
+                        ));
+                    }
+                    if !missing_expected.is_empty() {
+                        failures.push(format!(
+                            "{name}: missing expected oxlint refusals: count={} (paths={missing_expected:?})",
+                            missing_expected.len(),
                         ));
                     }
                 }
@@ -1880,8 +1930,10 @@ fn evaluate_target(
         let warm_det = p_warm.rules_loaded == p_cold.rules_loaded
             && p_warm.files_listed == p_cold.files_listed
             && p_warm.files_selected == p_cold.files_listed
+            && p_warm.selected_paths_sha256 == p_cold.selected_paths_sha256
             && p_warm.rows_emitted == p_cold.rows_emitted
             && p_warm.sha256_all == p_cold.sha256_all
+            && p_warm.sha256_dedup == p_cold.sha256_dedup
             && p_warm.unknowns == p_cold.unknowns
             && p_warm.unknowns <= cfg.max_unknowns
             && p_warm.unread == 0
@@ -1900,8 +1952,17 @@ fn evaluate_target(
             && p_warm.tally_evaluated == 0
             && p_warm.files_listed == p_cold.files_listed
             && p_warm.files_selected == p_cold.files_listed
+            && p_warm.selected_paths_sha256 == p_cold.selected_paths_sha256
             && p_warm.cache_replayed == p_cold.files_listed;
         let mut warm_ok = warm_order;
+        if p_warm.selected_paths_sha256 != p_cold.selected_paths_sha256 {
+            warm_ok = false;
+            failures.push(format!(
+                "{name} warm {workers}w selected_paths_sha256 mismatch: warm={} cold={}",
+                &p_warm.selected_paths_sha256[..p_warm.selected_paths_sha256.len().min(16)],
+                &p_cold.selected_paths_sha256[..p_cold.selected_paths_sha256.len().min(16)],
+            ));
+        }
         if !warm_det {
             warm_ok = false;
             failures.push(format!(
@@ -1976,9 +2037,10 @@ fn evaluate_target(
 
         // 3. Optional 1-file incremental edit pass.
         if include_incremental {
-            let packs_before = snapshot_ryopacks(&cache_dir);
+            let caches_before = snapshot_warm_caches(&cache_dir);
             let dump_inc = work_dir.join(format!("{name}_inc_{incremental_scope}.jsonl"));
-            let chosen_file = pick_incremental_file(&dump_10w, &repo_path);
+            let chosen_file = pick_incremental_file(&dump_10w, &repo_path)
+                .or_else(|| pick_fallback_incremental_file(&base_args, &repo_path));
             let mut inc_args = base_args.clone();
             inc_args.extend([
                 String::from("--workers"),
@@ -2005,26 +2067,26 @@ fn evaluate_target(
                 return Ok(());
             }
             let p_inc = parse_summary(&r_inc.stdout, &format!("{name} inc {incremental_scope}"))?;
-            let packs_after = snapshot_ryopacks(&cache_dir);
+            let caches_after = snapshot_warm_caches(&cache_dir);
             let inc_wall_s = p_inc.wall_ms / 1000.0;
             let inc_cpu_s = p_inc.cpu_ms / 1000.0;
             let inc_rss_mb = p_inc.peak_rss_mb;
-            let (ryopack_hits, ryopack_misses, pack_counts_present) =
-                match (p_inc.ryopack_hits, p_inc.ryopack_misses) {
-                    (Some(hits), Some(misses)) => (hits, misses, true),
+            let (warm_cache_loaded, warm_cache_created, cache_counts_present) =
+                match (p_inc.warm_cache_loaded, p_inc.warm_cache_created) {
+                    (Some(loaded), Some(created)) => (loaded, created, true),
                     _ => (0, 0, false),
                 };
-            let pack_hit = pack_counts_present
-                && ryopack_hits >= 1
-                && ryopack_misses == 0
-                && !packs_before.is_empty()
-                && packs_after == packs_before;
+            let warm_cache_reused = cache_counts_present
+                && warm_cache_loaded == 1
+                && warm_cache_created == 0
+                && !caches_before.is_empty()
+                && caches_after == caches_before;
 
             let mut inc_ok = true;
-            if !pack_counts_present {
+            if !cache_counts_present {
                 inc_ok = false;
                 failures.push(format!(
-                    "{name} inc {incremental_scope}: missing ryopack_hits/ryopack_misses in summary"
+                    "{name} inc {incremental_scope}: missing warm_cache_loaded/warm_cache_created in summary"
                 ));
             }
             if p_inc.files_listed != p_cold.files_listed {
@@ -2034,14 +2096,27 @@ fn evaluate_target(
                     p_inc.files_listed, p_cold.files_listed
                 ));
             }
+            if let Some(ref expected_edited) = chosen_file {
+                if p_inc.edited_file.as_deref() != Some(expected_edited.as_str()) {
+                    inc_ok = false;
+                    failures.push(format!(
+                        "{name} inc {incremental_scope}: edited_file mismatch: got {:?}, expected pinned {:?}",
+                        p_inc.edited_file, expected_edited
+                    ));
+                }
+            } else if p_inc.edited_file.is_none() {
+                inc_ok = false;
+                failures.push(format!(
+                    "{name} inc {incremental_scope}: missing edited_file in summary"
+                ));
+            }
+            let expected_edited_ref = chosen_file.as_deref().or(p_inc.edited_file.as_deref());
             if incremental_scope == "file" {
-                let selected_was_refused = p_inc
-                    .edited_file
-                    .as_deref()
+                let selected_was_refused = expected_edited_ref
                     .is_some_and(|edited| p_cold.refused_files.iter().any(|r| r == edited));
                 let expected_refused = usize::from(selected_was_refused);
                 let expected_refused_paths: Vec<&str> = if selected_was_refused {
-                    p_inc.edited_file.as_deref().into_iter().collect()
+                    expected_edited_ref.into_iter().collect()
                 } else {
                     Vec::new()
                 };
@@ -2056,7 +2131,7 @@ fn evaluate_target(
                     inc_ok = false;
                     failures.push(format!(
                         "{name} inc file: refusal mismatch for {:?}: inc=({},{},{:?}) expected=({expected_refused},{expected_refused},{expected_refused_paths:?})",
-                        p_inc.edited_file,
+                        expected_edited_ref,
                         p_inc.tally_refused_files,
                         p_inc.tally_refused,
                         p_inc.refused_files,
@@ -2084,12 +2159,6 @@ fn evaluate_target(
                     p_inc.rules_loaded, p_cold.rules_loaded
                 ));
             }
-            if p_inc.edited_file.is_none() {
-                inc_ok = false;
-                failures.push(format!(
-                    "{name} inc {incremental_scope}: missing edited_file in summary"
-                ));
-            }
             if let Some(ref err) = p_inc.refused_error {
                 inc_ok = false;
                 failures.push(format!(
@@ -2110,10 +2179,10 @@ fn evaluate_target(
                     p_inc.unknowns, cfg.max_unknowns
                 ));
             }
-            if !pack_hit {
+            if !warm_cache_reused {
                 inc_ok = false;
                 failures.push(format!(
-                    "{name} inc {incremental_scope}: .ryopack cache did not hit (hits={ryopack_hits}, misses={ryopack_misses})"
+                    "{name} inc {incremental_scope}: .ryocache outcome cache was not reused (loaded={warm_cache_loaded}, created={warm_cache_created}, before={caches_before:?}, after={caches_after:?})"
                 ));
             }
             if p_cold.rows_emitted > 0 && chosen_file.is_none() {
@@ -2133,11 +2202,18 @@ fn evaluate_target(
                             p_inc.tally_files
                         ));
                     }
-                    if !is_cross_file && (p_inc.files_selected != 1 || p_inc.tally_files != 1) {
+                    if !is_cross_file
+                        && (p_inc.files_selected != 1
+                            || p_inc.tally_files != 1
+                            || warm_cache_loaded != 1)
+                    {
                         inc_ok = false;
                         failures.push(format!(
-                            "{name} inc 1f: files_selected={} tally_files={} (expected 1 of {})",
-                            p_inc.files_selected, p_inc.tally_files, p_inc.files_listed
+                            "{name} inc 1f: files_selected={} tally_files={} warm_cache_loaded={} (expected 1 of {})",
+                            p_inc.files_selected,
+                            p_inc.tally_files,
+                            warm_cache_loaded,
+                            p_inc.files_listed
                         ));
                     } else if is_cross_file
                         && p_inc.files_listed > 1
@@ -2148,6 +2224,18 @@ fn evaluate_target(
                             "{name} inc 1f: tally_files={} >= files_listed={}",
                             p_inc.tally_files, p_inc.files_listed
                         ));
+                    }
+                    if !is_cross_file && let Some(pinned) = expected_edited_ref {
+                        let expected_paths_sha = crate::sha256_sorted_paths([pinned]);
+                        if p_inc.selected_paths_sha256 != expected_paths_sha {
+                            inc_ok = false;
+                            failures.push(format!(
+                                "{name} inc 1f: selected_paths_sha256 mismatch for pinned {pinned:?}: got {} expected {}",
+                                &p_inc.selected_paths_sha256
+                                    [..p_inc.selected_paths_sha256.len().min(16)],
+                                &expected_paths_sha[..expected_paths_sha.len().min(16)],
+                            ));
+                        }
                     }
                     if p_cold.tally_evaluated > 1 && p_inc.tally_evaluated >= p_cold.tally_evaluated
                     {
@@ -2163,64 +2251,121 @@ fn evaluate_target(
                             p_inc.tally_evaluated
                         ));
                     }
-                    let cold_lines: Vec<String> = fs::read_to_string(&dump_10w)
-                        .unwrap_or_default()
-                        .lines()
-                        .filter(|l| !l.trim().is_empty())
-                        .map(ToOwned::to_owned)
-                        .collect();
-                    let expected_lines: Vec<String> = cold_lines
-                        .into_iter()
-                        .filter(|line| {
-                            serde_json::from_str::<serde_json::Value>(line)
-                                .ok()
-                                .and_then(|v| v.get("file")?.as_str().map(ToOwned::to_owned))
-                                == p_inc.edited_file
-                        })
-                        .collect();
-                    let inc_lines: Vec<String> = fs::read_to_string(&dump_inc)
-                        .unwrap_or_default()
-                        .lines()
-                        .filter(|l| !l.trim().is_empty())
-                        .map(ToOwned::to_owned)
-                        .collect();
-                    let cmp_inc =
-                        compare_finding_lines(&inc_lines, &expected_lines, cfg.dedup_compare);
-                    if !cmp_inc.exact_match {
-                        inc_ok = false;
-                        failures.push(format!(
-                            "{name} inc 1f finding parity mismatch: actual={} expected={} missing={} extra={}",
-                            cmp_inc.actual_count, cmp_inc.oracle_count, cmp_inc.missing, cmp_inc.extra
-                        ));
-                    }
+                    let cold_dump_res = fs::read_to_string(&dump_10w);
+                    let inc_dump_res = fs::read_to_string(&dump_inc);
+                    let parity_str = match (cold_dump_res, inc_dump_res) {
+                        (Err(err), _) => {
+                            inc_ok = false;
+                            failures.push(format!(
+                                "{name} inc 1f: failed to read cold dump {}: {err}",
+                                dump_10w.display()
+                            ));
+                            String::from("dump-err")
+                        }
+                        (_, Err(err)) => {
+                            inc_ok = false;
+                            failures.push(format!(
+                                "{name} inc 1f: failed to read incremental dump {}: {err}",
+                                dump_inc.display()
+                            ));
+                            String::from("dump-err")
+                        }
+                        (Ok(cold_text), Ok(inc_text)) => {
+                            let mut expected_lines: Vec<String> = Vec::new();
+                            let mut dump_parse_err: Option<String> = None;
+                            for (idx, line) in cold_text.lines().enumerate() {
+                                if line.trim().is_empty() {
+                                    continue;
+                                }
+                                match serde_json::from_str::<serde_json::Value>(line) {
+                                    Ok(v) => {
+                                        match v.get("file").and_then(serde_json::Value::as_str) {
+                                            Some(file) => {
+                                                if expected_edited_ref == Some(file) {
+                                                    expected_lines.push(line.to_owned());
+                                                }
+                                            }
+                                            None => {
+                                                dump_parse_err = Some(format!(
+                                                    "{name} inc 1f: cold dump {} line {} missing \"file\" string",
+                                                    dump_10w.display(),
+                                                    idx + 1
+                                                ));
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    Err(err) => {
+                                        dump_parse_err = Some(format!(
+                                            "{name} inc 1f: malformed JSON in cold dump {} line {}: {err}",
+                                            dump_10w.display(),
+                                            idx + 1
+                                        ));
+                                        break;
+                                    }
+                                }
+                            }
+                            if let Some(err) = dump_parse_err {
+                                inc_ok = false;
+                                failures.push(err);
+                                String::from("dump-err")
+                            } else {
+                                let inc_lines: Vec<String> = inc_text
+                                    .lines()
+                                    .filter(|l| !l.trim().is_empty())
+                                    .map(ToOwned::to_owned)
+                                    .collect();
+                                let cmp_inc = compare_finding_lines(
+                                    &inc_lines,
+                                    &expected_lines,
+                                    cfg.dedup_compare,
+                                );
+                                if !cmp_inc.exact_match {
+                                    inc_ok = false;
+                                    failures.push(format!(
+                                        "{name} inc 1f finding parity mismatch: actual={} expected={} missing={} extra={}",
+                                        cmp_inc.actual_count,
+                                        cmp_inc.oracle_count,
+                                        cmp_inc.missing,
+                                        cmp_inc.extra
+                                    ));
+                                }
+                                format!("{}/{}", cmp_inc.actual_count, cmp_inc.oracle_count)
+                            }
+                        }
+                    };
                     let wb = cfg.max_inc_1f_wall_s.unwrap_or_else(|| {
                         cold_wall_budget.min((warm_wall_budget * 3.0).max(2.50))
                     });
                     let rb = cfg
                         .max_inc_1f_rss_mb
                         .unwrap_or_else(|| cold_rss_budget.min((warm_rss_budget * 3.0).max(300.0)));
-                    let det = if inc_ok && pack_hit {
+                    let det = if inc_ok && warm_cache_reused {
                         if p_inc.tally_files == 1 {
-                            "1f+pack"
+                            "1f+cache"
                         } else {
-                            "inc+pack"
+                            "inc+cache"
                         }
                     } else {
                         "FAIL"
                     };
-                    (
-                        "inc 1f",
-                        format!("{}/{}", cmp_inc.actual_count, cmp_inc.oracle_count),
-                        wb,
-                        rb,
-                        det,
-                    )
+                    ("inc 1f", parity_str, wb, rb, det)
                 } else {
                     if p_inc.files_selected != p_cold.files_listed {
                         inc_ok = false;
                         failures.push(format!(
                             "{name} inc full: files_selected={} != files_listed={}",
                             p_inc.files_selected, p_cold.files_listed
+                        ));
+                    }
+                    if p_inc.selected_paths_sha256 != p_cold.selected_paths_sha256 {
+                        inc_ok = false;
+                        failures.push(format!(
+                            "{name} inc full: selected_paths_sha256 mismatch: inc={} cold={}",
+                            &p_inc.selected_paths_sha256
+                                [..p_inc.selected_paths_sha256.len().min(16)],
+                            &p_cold.selected_paths_sha256
+                                [..p_cold.selected_paths_sha256.len().min(16)],
                         ));
                     }
                     if p_inc.tally_files < 1 {
@@ -2237,8 +2382,21 @@ fn evaluate_target(
                             p_inc.tally_files
                         ));
                     }
+                    if !is_cross_file
+                        && p_inc.files_selected >= 2
+                        && p_inc.cache_replayed != p_inc.files_selected - 1
+                    {
+                        inc_ok = false;
+                        failures.push(format!(
+                            "{name} inc full: cache_replayed={} != expected unchanged files {} (files_selected={})",
+                            p_inc.cache_replayed,
+                            p_inc.files_selected - 1,
+                            p_inc.files_selected,
+                        ));
+                    }
                     let full_ok = p_inc.rows_emitted == p_cold.rows_emitted
-                        && p_inc.sha256_all == p_cold.sha256_all;
+                        && p_inc.sha256_all == p_cold.sha256_all
+                        && p_inc.sha256_dedup == p_cold.sha256_dedup;
                     if !full_ok {
                         inc_ok = false;
                         failures.push(format!(
@@ -2251,8 +2409,8 @@ fn evaluate_target(
                     }
                     let wb = cfg.max_inc_full_wall_s.unwrap_or(cold_wall_budget);
                     let rb = cfg.max_inc_full_rss_mb.unwrap_or(cold_rss_budget);
-                    let det = if inc_ok && pack_hit {
-                        "full+pack"
+                    let det = if inc_ok && warm_cache_reused {
+                        "full+cache"
                     } else {
                         "FAIL"
                     };
@@ -2306,10 +2464,11 @@ fn evaluate_target(
                     tally_reads: p_inc.tally_reads,
                     tally_evaluated: p_inc.tally_evaluated,
                     cold_evaluated: p_cold.tally_evaluated,
-                    pack_count: packs_before.len(),
-                    ryopack_hits,
-                    ryopack_misses,
-                    pack_hit,
+                    cache_replayed: p_inc.cache_replayed,
+                    warm_cache_files: caches_before.len(),
+                    warm_cache_loaded,
+                    warm_cache_created,
+                    warm_cache_reused,
                 }),
                 refused_files: Some(p_inc.tally_refused_files),
                 refused: Some(p_inc.tally_refused),
@@ -2343,8 +2502,10 @@ fn evaluate_target(
             let det_1w = p_1w.rules_loaded == p_cold.rules_loaded
                 && p_1w.files_listed == p_cold.files_listed
                 && p_1w.files_selected == p_cold.files_listed
+                && p_1w.selected_paths_sha256 == p_cold.selected_paths_sha256
                 && p_1w.rows_emitted == p_cold.rows_emitted
                 && p_1w.sha256_all == p_cold.sha256_all
+                && p_1w.sha256_dedup == p_cold.sha256_dedup
                 && p_1w.unknowns == p_cold.unknowns
                 && p_1w.unknowns <= cfg.max_unknowns
                 && p_1w.unread == 0
@@ -3125,15 +3286,20 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
         for row in &all_rows {
             if let Some(ref meta) = row.inc_meta {
                 println!(
-                    "  {:<18} file={} scanned={}/{} reads={} eval={}/{} ryopack={} parity={}",
+                    "  {:<18} file={} scanned={}/{} replayed={} reads={} eval={}/{} ryocache={} parity={}",
                     row.target,
                     meta.edited_file.as_deref().unwrap_or("none"),
                     meta.tally_files,
                     meta.files_listed,
+                    meta.cache_replayed,
                     meta.tally_reads,
                     meta.tally_evaluated,
                     meta.cold_evaluated,
-                    if meta.pack_hit { "HIT" } else { "MISS" },
+                    if meta.warm_cache_reused {
+                        "REUSED"
+                    } else {
+                        "MISS"
+                    },
                     row.parity
                 );
             }
@@ -3154,7 +3320,7 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
         );
     } else if cli.incremental {
         println!(
-            "GATE PASSED: 100% parity, bounded unknowns, 0 errors/unread, 100% warm-cache determinism, 100% 1-file incremental parity & .ryopack reuse, all wall/RSS budgets met."
+            "GATE PASSED: 100% parity, bounded unknowns, 0 errors/unread, 100% warm-cache determinism, 100% 1-file incremental parity & .ryocache outcome-cache persistence/replay, all wall/RSS budgets met."
         );
     } else {
         println!(
@@ -3604,6 +3770,7 @@ mod tests {
             "rules_loaded": 1,
             "files_listed": 1,
             "files_selected": 1,
+            "selected_paths_sha256": crate::sha256_sorted_paths(["src/a.rs"]),
             "rows_emitted": 2,
             "wall_ms": 1.0,
             "cpu_ms": 1.0,
@@ -3620,6 +3787,7 @@ mod tests {
             "tally_refused": 0,
             "refused_files": [],
             "sha256_all": format!("{:x}", Sha256::digest(PUBLICATION)),
+            "sha256_dedup": format!("{:x}", Sha256::digest(PUBLICATION)),
             "sha256_unsorted": format!("{:x}", Sha256::digest(stream)),
         })
     }
@@ -3632,6 +3800,8 @@ mod tests {
     fn summary_rejects_missing_counters_and_refusal_accounting() {
         for required in [
             "files_selected",
+            "selected_paths_sha256",
+            "sha256_dedup",
             "unknowns",
             "unread",
             "tally_reads",
@@ -4166,22 +4336,36 @@ mod tests {
                 "all rows must pass for scope={scope}: {rows:?}"
             );
             let inc_meta = rows[2].inc_meta.as_ref().expect("inc_meta present");
-            assert!(inc_meta.pack_hit, "pack_hit must be true for {scope}");
-            assert_eq!(inc_meta.ryopack_hits, 1);
-            assert_eq!(inc_meta.ryopack_misses, 0);
+            assert!(
+                inc_meta.warm_cache_reused,
+                "warm_cache_reused must be true for {scope}"
+            );
+            assert_eq!(inc_meta.warm_cache_loaded, 1);
+            assert_eq!(inc_meta.warm_cache_created, 0);
             assert_eq!(inc_meta.files_listed, 2);
             assert_eq!(inc_meta.tally_files, 1);
             if scope == "file" {
+                assert_eq!(inc_meta.cache_replayed, 0);
                 assert_eq!(rows[2].refused_files, Some(0));
             } else {
+                assert_eq!(inc_meta.cache_replayed, 1);
                 assert_eq!(rows[2].refused_files, Some(1));
             }
         }
 
-        // 2. Verify `ryopack_hits` / `ryopack_misses` and accounting are identical whether
-        //    profiling is Off or On (`--profile-stages`).
-        let cache_dir = tmp.path().join("profile_parity_cache");
-        let make_args = |extra: &[&str]| -> Vec<String> {
+        // 2. Verify profiling parity from TWO IDENTICAL CLONED COPIES of the cold `.ryocache`
+        //    directory so neither run contaminates the other's cache state.
+        let cold_cache_dir = tmp.path().join("profile_parity_cold_cache");
+        let copy_cache_dir = |src: &Path, dst: &Path| {
+            fs::create_dir_all(dst).unwrap();
+            for entry in fs::read_dir(src).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_file() {
+                    fs::copy(entry.path(), dst.join(entry.file_name())).unwrap();
+                }
+            }
+        };
+        let make_args = |cache_dir: &Path, extra: &[&str]| -> Vec<String> {
             let mut args = vec![
                 String::from("--mode"),
                 String::from("python"),
@@ -4201,39 +4385,246 @@ mod tests {
             }
             args
         };
-        let cold_json = crate::run_cli_args_to_json(&make_args(&[])).unwrap();
+        let cold_json = crate::run_cli_args_to_json(&make_args(&cold_cache_dir, &[])).unwrap();
         let cold_sum = parse_summary(&cold_json[0], "cold-parity").unwrap();
-        assert_eq!(cold_sum.ryopack_hits, Some(0));
-        assert_eq!(cold_sum.ryopack_misses, Some(1));
+        assert_eq!(cold_sum.warm_cache_loaded, Some(0));
+        assert_eq!(cold_sum.warm_cache_created, Some(1));
 
-        let inc_off_json = crate::run_cli_args_to_json(&make_args(&[
-            "--incremental-edit-one-file",
-            "--incremental-scope",
-            "file",
-            "--incremental-file",
-            "clean.py",
-        ]))
+        for scope in ["file", "full"] {
+            let cache_off = tmp.path().join(format!("profile_parity_{scope}_off"));
+            let cache_on = tmp.path().join(format!("profile_parity_{scope}_on"));
+            copy_cache_dir(&cold_cache_dir, &cache_off);
+            copy_cache_dir(&cold_cache_dir, &cache_on);
+
+            let inc_off_json = crate::run_cli_args_to_json(&make_args(
+                &cache_off,
+                &[
+                    "--incremental-edit-one-file",
+                    "--incremental-scope",
+                    scope,
+                    "--incremental-file",
+                    "clean.py",
+                ],
+            ))
+            .unwrap();
+            let inc_off = parse_summary(&inc_off_json[0], &format!("inc-{scope}-off")).unwrap();
+
+            let inc_on_json = crate::run_cli_args_to_json(&make_args(
+                &cache_on,
+                &[
+                    "--incremental-edit-one-file",
+                    "--incremental-scope",
+                    scope,
+                    "--incremental-file",
+                    "clean.py",
+                    "--profile-stages",
+                ],
+            ))
+            .unwrap();
+            let inc_on = parse_summary(&inc_on_json[0], &format!("inc-{scope}-on")).unwrap();
+
+            assert_eq!(inc_off.warm_cache_loaded, Some(1));
+            assert_eq!(inc_off.warm_cache_created, Some(0));
+            assert_eq!(inc_on.warm_cache_loaded, Some(1));
+            assert_eq!(inc_on.warm_cache_created, Some(0));
+            assert_eq!(inc_off.tally_evaluated, inc_on.tally_evaluated);
+            assert_eq!(inc_off.cache_replayed, inc_on.cache_replayed);
+            assert_eq!(inc_off.files_selected, inc_on.files_selected);
+            assert_eq!(inc_off.selected_paths_sha256, inc_on.selected_paths_sha256);
+            assert_eq!(inc_off.sha256_dedup, inc_on.sha256_dedup);
+            if scope == "file" {
+                assert_eq!(inc_off.files_selected, 1);
+                assert_eq!(inc_off.tally_evaluated, 1);
+                assert_eq!(inc_off.cache_replayed, 0);
+            } else {
+                assert_eq!(inc_off.files_selected, 2);
+                assert_eq!(inc_off.tally_evaluated, 1);
+                assert_eq!(inc_off.cache_replayed, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn gate_rejects_warm_path_swap_unpinned_edit_missing_dump_and_disappeared_refusal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(dir.join("a.rs"), "fn a() {}\n").unwrap();
+        fs::write(dir.join("b.rs"), "fn b() {}\n").unwrap();
+        fs::write(
+            dir.join("expected-errors.jsonl"),
+            "{\"file\":\"bad.js\",\"message\":\"syntax error\",\"spans\":[]}\n",
+        )
         .unwrap();
-        let inc_off = parse_summary(&inc_off_json[0], "inc-off").unwrap();
 
-        let inc_on_json = crate::run_cli_args_to_json(&make_args(&[
-            "--incremental-edit-one-file",
-            "--incremental-scope",
-            "file",
-            "--incremental-file",
-            "clean.py",
-            "--profile-stages",
-        ]))
-        .unwrap();
-        let inc_on = parse_summary(&inc_on_json[0], "inc-on").unwrap();
+        let mut budgets: BudgetsFile =
+            toml::from_str(&fs::read_to_string("../budgets.toml").unwrap()).unwrap();
+        let mut cfg = budgets.targets.remove("polars").unwrap();
+        cfg.repo_path_override = Some(dir.to_owned());
+        cfg.expected_rules = Some(1);
+        cfg.sha256_unsorted = None;
+        cfg.unsorted_oracle_rel = None;
 
-        assert_eq!(inc_off.ryopack_hits, Some(1));
-        assert_eq!(inc_off.ryopack_misses, Some(0));
-        assert_eq!(inc_on.ryopack_hits, Some(1));
-        assert_eq!(inc_on.ryopack_misses, Some(0));
-        assert_eq!(inc_off.files_listed, 2);
-        assert_eq!(inc_off.files_selected, 1);
-        assert_eq!(inc_on.files_listed, 2);
-        assert_eq!(inc_on.files_selected, 1);
+        // 1. Warm replay replacing zero-hit file `b.rs` with duplicate `a.rs` fails via `selected_paths_sha256`.
+        let work1 = dir.join("work_warm_swap");
+        fs::create_dir_all(&work1).unwrap();
+        let run1 = GateRun {
+            binary: dir,
+            gate_dir: dir,
+            evidence_root: Some(dir),
+            targets_cache: dir,
+            py_pack: dir,
+            rs_pack: dir,
+            ts_pack: dir,
+            workers: 2,
+            include_1w: false,
+            include_incremental: false,
+            incremental_scope: "file",
+            work_dir: &work1,
+            multiworker_wall_scale: 1.0,
+            single_wall_scale: 1.0,
+        };
+        let child_swap = |_: &Path, args: &[String]| {
+            if let Some(pair) = args
+                .windows(2)
+                .find(|pair| pair[0] == "--dump-unsorted-jsonl")
+            {
+                fs::write(&pair[1], PUBLICATION).unwrap();
+            }
+            let is_warm = args.iter().any(|a| a == "--cache-dir")
+                && !args.iter().any(|a| a == "--dump-unsorted-jsonl");
+            let mut s = child_summary_for_pass(PUBLICATION, is_warm);
+            s["files_listed"] = 2.into();
+            s["files_selected"] = 2.into();
+            if is_warm {
+                s["cache_replayed"] = 2.into();
+                s["selected_paths_sha256"] = crate::sha256_sorted_paths(["a.rs", "a.rs"]).into();
+            } else {
+                s["tally_reads"] = 2.into();
+                s["tally_files"] = 2.into();
+                s["tally_evaluated"] = 2.into();
+                s["selected_paths_sha256"] = crate::sha256_sorted_paths(["a.rs", "b.rs"]).into();
+            }
+            Ok(ChildRun {
+                rc: 0,
+                proc_wall_s: 0.0,
+                stderr: String::new(),
+                stdout: s.to_string(),
+            })
+        };
+        let (rows1, failures1) = evaluate_target("warm-swap", &cfg, &run1, child_swap).unwrap();
+        assert!(!rows1[1].ok);
+        assert!(
+            failures1
+                .iter()
+                .any(|f| f.contains("selected_paths_sha256 mismatch")),
+            "expected selected_paths_sha256 mismatch, got {failures1:?}"
+        );
+
+        // 2. Oxlint refusal fixture fails closed when an expected refusal silently disappears.
+        let mut cfg_ref = cfg.clone();
+        cfg_ref.oxlint_input_errors = Some(String::from("expected-errors.jsonl"));
+        cfg_ref.max_refused_files = 0;
+        let work2 = dir.join("work_missing_ref");
+        fs::create_dir_all(&work2).unwrap();
+        let run2 = GateRun {
+            work_dir: &work2,
+            ..run1
+        };
+        let child_no_refusal = |_: &Path, args: &[String]| {
+            if let Some(pair) = args
+                .windows(2)
+                .find(|pair| pair[0] == "--dump-unsorted-jsonl")
+            {
+                fs::write(&pair[1], PUBLICATION).unwrap();
+            }
+            let is_warm = args.iter().any(|a| a == "--cache-dir")
+                && !args.iter().any(|a| a == "--dump-unsorted-jsonl");
+            let s = child_summary_for_pass(PUBLICATION, is_warm);
+            Ok(ChildRun {
+                rc: 0,
+                proc_wall_s: 0.0,
+                stderr: String::new(),
+                stdout: s.to_string(),
+            })
+        };
+        let (rows2, failures2) =
+            evaluate_target("missing-refusal", &cfg_ref, &run2, child_no_refusal).unwrap();
+        assert!(!rows2[0].ok);
+        assert!(
+            failures2
+                .iter()
+                .any(|f| f.contains("missing expected oxlint refusals") && f.contains("bad.js")),
+            "expected missing oxlint refusal failure, got {failures2:?}"
+        );
+
+        // 3. Incremental 1f child that substitutes an unpinned `edited_file` AND omits dump file fails closed.
+        let work3 = dir.join("work_inc_pin");
+        fs::create_dir_all(&work3).unwrap();
+        let run3 = GateRun {
+            include_incremental: true,
+            incremental_scope: "file",
+            work_dir: &work3,
+            ..run1
+        };
+        let single_hit_a = "{\"rule\":\"R\",\"file\":\"a.rs\",\"start\":0,\"end\":2}\n";
+        let child_inc_cheat = |_: &Path, args: &[String]| {
+            if let Some(pair) = args
+                .windows(2)
+                .find(|pair| pair[0] == "--dump-unsorted-jsonl")
+            {
+                fs::write(&pair[1], single_hit_a).unwrap();
+            }
+            if let Some(pair) = args.windows(2).find(|pair| pair[0] == "--cache-dir") {
+                fs::create_dir_all(&pair[1]).unwrap();
+                fs::write(Path::new(&pair[1]).join("fp.ryocache"), b"stub").unwrap();
+            }
+            let is_inc = args.iter().any(|a| a == "--incremental-edit-one-file");
+            if !is_inc && let Some(pair) = args.windows(2).find(|pair| pair[0] == "--dump-jsonl") {
+                fs::write(&pair[1], single_hit_a).unwrap();
+            }
+            let is_warm = !is_inc
+                && args.iter().any(|a| a == "--cache-dir")
+                && !args.iter().any(|a| a == "--dump-unsorted-jsonl");
+            let mut s = child_summary_for_pass(single_hit_a, is_warm);
+            s["rows_emitted"] = 1.into();
+            s["sha256_all"] = format!("{:x}", Sha256::digest(single_hit_a)).into();
+            s["sha256_dedup"] = format!("{:x}", Sha256::digest(single_hit_a)).into();
+            if is_inc {
+                // Cheat: ignore caller's `--incremental-file a.rs`, report `b.rs`, and skip writing `--dump-jsonl`!
+                s["edited_file"] = "b.rs".into();
+                s["selected_paths_sha256"] = crate::sha256_sorted_paths(["b.rs"]).into();
+                s["warm_cache_loaded"] = 1.into();
+                s["warm_cache_created"] = 0.into();
+            } else {
+                s["selected_paths_sha256"] = crate::sha256_sorted_paths(["a.rs"]).into();
+            }
+            Ok(ChildRun {
+                rc: 0,
+                proc_wall_s: 0.0,
+                stderr: String::new(),
+                stdout: s.to_string(),
+            })
+        };
+        let (rows3, failures3) =
+            evaluate_target("inc-cheat", &cfg, &run3, child_inc_cheat).unwrap();
+        assert!(!rows3[2].ok);
+        assert!(
+            failures3
+                .iter()
+                .any(|f| f.contains("edited_file mismatch") && f.contains("a.rs")),
+            "expected pinned edited_file mismatch, got {failures3:?}"
+        );
+        assert!(
+            failures3
+                .iter()
+                .any(|f| f.contains("selected_paths_sha256 mismatch")),
+            "expected selected_paths_sha256 mismatch, got {failures3:?}"
+        );
+        assert!(
+            failures3
+                .iter()
+                .any(|f| f.contains("failed to read incremental dump")),
+            "expected missing incremental dump failure, got {failures3:?}"
+        );
     }
 }

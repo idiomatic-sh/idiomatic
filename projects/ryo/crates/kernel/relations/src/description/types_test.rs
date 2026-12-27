@@ -62,8 +62,9 @@ fn syntax_property_surface_is_frozen() {
         SyntaxProperty::PatternIssue,
         SyntaxProperty::PatternReference,
         SyntaxProperty::BindingTarget,
+        SyntaxProperty::ConstantKey,
     ];
-    assert_eq!(SyntaxProperty::COUNT, 40);
+    assert_eq!(SyntaxProperty::COUNT, 41);
     assert_eq!(SyntaxProperty::iter().collect::<Vec<_>>(), properties);
     assert_eq!(size_of_val(&properties), properties.len());
     assert_eq!(size_of_val(&SuppressionKind::Attributes), 0);

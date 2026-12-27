@@ -14,16 +14,14 @@ use super::super::types::{
 use super::builder::LowerCtx;
 use super::lower_driver::{LowerDriver, LowerStep};
 use super::lower_expr::ExprStep;
-use super::lower_query::QueryStep;
+use super::lower_from_factors;
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as SqlToken;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, TokenSignificance};
 use ryo_language::{ByteSpan, Flag, Offset};
-use sqlparser::ast::{
-    Join, JoinConstraint, JoinOperator, Spanned as _, TableAlias, TableFactor, TableWithJoins,
-};
+use sqlparser::ast::{Join, JoinConstraint, JoinOperator, TableAlias, TableFactor, TableWithJoins};
 
 /// Extracted SQL join constraint reference.
 enum JoinConstraintRef<'a> {
@@ -124,7 +122,9 @@ pub(super) fn step_from<'a>(
         FromStep::FinishFrom { count } => finish_from(ctx, driver, count)?,
         FromStep::EnterTwj(twj) => enter_twj(driver, twj),
         FromStep::FinishTwj { join_count } => finish_twj(ctx, driver, join_count)?,
-        FromStep::EnterFactor(factor, role) => enter_table_factor(ctx, driver, factor, role),
+        FromStep::EnterFactor(factor, role) => {
+            lower_from_factors::enter_table_factor(ctx, driver, factor, role)?;
+        }
         FromStep::FinishDerived { role, alias } => finish_derived(ctx, driver, role, alias)?,
         FromStep::FinishNestedJoin { role, alias } => {
             finish_nested_join(ctx, driver, role, alias)?;
@@ -218,67 +218,17 @@ fn finish_twj(
     Ok(())
 }
 
-/// Lower one `TableFactor` (`TableRef`, `DerivedTable`, or parenthesized join).
-fn enter_table_factor<'a>(
+/// Attach an optional `TableAlias` directly onto `node` and union its span.
+pub(super) fn attach_optional_alias(
     ctx: &mut LowerCtx<'_>,
-    driver: &mut LowerDriver<'a>,
-    factor: &'a TableFactor,
-    role: Role,
+    node: SqlNode,
+    alias: OptionalTableAlias<'_>,
 ) {
-    if let TableFactor::Table { name, alias, .. } = factor {
-        let mut span = ctx.raw_span(name.span());
-        let ObjectNames { simple, qualified } = ctx.intern_object_name(name);
-        let node = ctx.alloc_node(
-            Node::TableRef,
-            role,
-            span,
-            NodeOperator::Absent,
-            simple,
-            qualified,
-        );
-        if let Some(tbl_alias) = alias.as_ref() {
-            let alias_node = lower_table_alias(ctx, tbl_alias);
-            span = LowerCtx::union_spans(span, ctx.node_span(alias_node));
-            ctx.set_span(node, span);
-            ctx.attach_child(node, alias_node);
-        }
-        driver.push_node(node);
-    } else if let TableFactor::Derived {
-        subquery, alias, ..
-    } = factor
-    {
-        driver.push_step(LowerStep::From(FromStep::FinishDerived {
-            role,
-            alias: alias
-                .as_ref()
-                .map_or(OptionalTableAlias::Absent, OptionalTableAlias::Present),
-        }));
-        driver.push_step(LowerStep::Query(QueryStep::EnterQuery(
-            subquery,
-            Role::Body,
-        )));
-    } else if let TableFactor::NestedJoin {
-        table_with_joins,
-        alias,
-    } = factor
-    {
-        driver.push_step(LowerStep::From(FromStep::FinishNestedJoin {
-            role,
-            alias: alias
-                .as_ref()
-                .map_or(OptionalTableAlias::Absent, OptionalTableAlias::Present),
-        }));
-        driver.push_step(LowerStep::From(FromStep::EnterTwj(table_with_joins)));
-    } else {
-        let span = ctx.raw_span(factor.span());
-        driver.push_node(ctx.alloc_node(
-            Node::TableRef,
-            role,
-            span,
-            NodeOperator::Absent,
-            DecodedRange::Absent,
-            DecodedRange::Absent,
-        ));
+    if let OptionalTableAlias::Present(tbl_alias) = alias {
+        let alias_node = lower_table_alias(ctx, tbl_alias);
+        let span = LowerCtx::union_spans(ctx.node_span(node), ctx.node_span(alias_node));
+        ctx.set_span(node, span);
+        ctx.attach_child(node, alias_node);
     }
 }
 
@@ -290,7 +240,7 @@ fn finish_derived(
     alias: OptionalTableAlias<'_>,
 ) -> Result<(), LowerError> {
     let query_node = driver.pop_node()?;
-    let mut span = ctx.wrap_parens(ctx.node_span(query_node));
+    let span = ctx.wrap_parens(ctx.node_span(query_node));
     let node = ctx.alloc_node(
         Node::DerivedTable,
         role,
@@ -300,12 +250,7 @@ fn finish_derived(
         DecodedRange::Absent,
     );
     ctx.attach_child(node, query_node);
-    if let OptionalTableAlias::Present(tbl_alias) = alias {
-        let alias_node = lower_table_alias(ctx, tbl_alias);
-        span = LowerCtx::union_spans(span, ctx.node_span(alias_node));
-        ctx.set_span(node, span);
-        ctx.attach_child(node, alias_node);
-    }
+    attach_optional_alias(ctx, node, alias);
     driver.push_node(node);
     Ok(())
 }
@@ -319,19 +264,14 @@ fn finish_nested_join(
 ) -> Result<(), LowerError> {
     let inner = driver.pop_node()?;
     ctx.set_field(inner, role);
-    if let OptionalTableAlias::Present(tbl_alias) = alias {
-        let alias_node = lower_table_alias(ctx, tbl_alias);
-        let span = LowerCtx::union_spans(ctx.node_span(inner), ctx.node_span(alias_node));
-        ctx.set_span(inner, span);
-        ctx.attach_child(inner, alias_node);
-    }
+    attach_optional_alias(ctx, inner, alias);
     driver.push_node(inner);
     Ok(())
 }
 
 /// Lower a `TableAlias` (`[AS] name [(cols)]`).
 fn lower_table_alias(ctx: &mut LowerCtx<'_>, alias: &TableAlias) -> SqlNode {
-    let mut span = ctx.raw_span(alias.span());
+    let mut span = ctx.table_alias_span(alias);
     if alias.explicit
         && let SpanLookup::Found(as_kw) = ctx.find_prev_keyword(span.start, SqlLabel(KW_AS))
     {
@@ -450,7 +390,7 @@ fn lower_non_on_join_constraint(
             };
             let mut col_nodes = Vec::with_capacity(cols.len());
             for obj in cols {
-                let col_span = ctx.raw_span(obj.span());
+                let col_span = ctx.object_name_span(obj);
                 let ObjectNames { simple, qualified } = ctx.intern_object_name(obj);
                 let col_node = ctx.alloc_node(
                     Node::ColumnRef,

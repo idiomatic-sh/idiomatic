@@ -5,7 +5,7 @@ use super::super::types::{
     AncDelta, CollectKeysBase, EndFrame, KeyCacheTarget, MatchFlow, MatchKeyProbe, SlotLookup,
     VmRun,
 };
-use super::{MatcherSessionService, dispatch, keyed_extract};
+use super::{MatcherSessionService, cache, dispatch, keyed_extract};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
@@ -41,47 +41,18 @@ where
     )
 }
 
-/// Resume a `Stream` continuation at `cont_pc` while restoring/re-applying `anc_delta`.
-fn exec_end_sub_stream<Owner, T>(
+/// Execute `cont_pc` under the owner's ancestor stack restored from `anc_delta`.
+fn run_stream_with_anc_delta<Owner, T>(
     session: &mut MatcherSessionService<'_, Owner, T>,
     run: &mut VmRun<'_, '_, T::Node>,
-    top: usize,
     cont_pc: Count,
     anc_delta: AncDelta,
-    restore_ckb: CollectKeysBase,
 ) -> Result<MatchFlow, WalkError>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    let saved_end_pc = session
-        .state
-        .cont_end_pc
-        .get(top)
-        .copied()
-        .ok_or(WalkError::Library)?;
-    let updated = EndFrame::Stream {
-        cont_pc,
-        anc_delta,
-        cand_hit: Flag::Raised,
-        restore_ckb,
-    };
-    let saved_ckb = session.state.collect_keys_base;
-    if !matches!(restore_ckb, CollectKeysBase::Inactive) {
-        session.state.collect_keys_base = restore_ckb;
-    }
-    let saved_filter = if session
-        .state
-        .key_stack
-        .last()
-        .is_some_and(|filter| filter.depth.0 == top)
-    {
-        session.state.key_stack.pop()
-    } else {
-        None
-    };
-    session.state.cont_depth = Count(top);
-    let res = match anc_delta {
+    match anc_delta {
         AncDelta::Unchanged => dispatch::exec_ops(session, run, cont_pc),
         AncDelta::Pushed { saved_extra_len } => {
             let save_start = session.state.anc_save.len();
@@ -128,7 +99,66 @@ where
             session.state.anc_save.truncate(save_start);
             flow
         }
+    }
+}
+
+/// Resume a `Stream` continuation at `cont_pc` while restoring/re-applying `anc_delta` and `anc_query_counts`.
+fn exec_end_sub_stream<Owner, T>(
+    session: &mut MatcherSessionService<'_, Owner, T>,
+    run: &mut VmRun<'_, '_, T::Node>,
+    top: usize,
+    cont_pc: Count,
+    anc_delta: AncDelta,
+    restore_ckb: CollectKeysBase,
+    saved_anc_counts: Count,
+) -> Result<MatchFlow, WalkError>
+where
+    Owner: MatcherServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let saved_end_pc = session
+        .state
+        .cont_end_pc
+        .get(top)
+        .copied()
+        .ok_or(WalkError::Library)?;
+    let updated = EndFrame::Stream {
+        cont_pc,
+        anc_delta,
+        cand_hit: Flag::Raised,
+        restore_ckb,
+        saved_anc_counts,
     };
+    let saved_ckb = session.state.collect_keys_base;
+    if !matches!(restore_ckb, CollectKeysBase::Inactive) {
+        session.state.collect_keys_base = restore_ckb;
+    }
+    let saved_filter = if session
+        .state
+        .key_stack
+        .last()
+        .is_some_and(|filter| filter.depth.0 == top)
+    {
+        session.state.key_stack.pop()
+    } else {
+        None
+    };
+    let cand_counts_pos = cache::anc_counts_save(
+        &session.state.anc_query_counts,
+        &mut session.state.anc_query_save,
+    );
+    cache::anc_counts_load_snapshot(
+        &mut session.state.anc_query_counts,
+        &session.state.anc_query_save,
+        saved_anc_counts,
+    )?;
+    session.state.cont_depth = Count(top);
+    let res = run_stream_with_anc_delta(session, run, cont_pc, anc_delta);
+    cache::anc_counts_restore(
+        &mut session.state.anc_query_counts,
+        &mut session.state.anc_query_save,
+        cand_counts_pos,
+    );
     session.state.collect_keys_base = saved_ckb;
     if let Some(filter) = saved_filter {
         session.state.key_stack.push(filter);
@@ -179,8 +209,17 @@ where
             cont_pc,
             anc_delta,
             restore_ckb,
+            saved_anc_counts,
             ..
-        } => exec_end_sub_stream(session, run, top, cont_pc, anc_delta, restore_ckb),
+        } => exec_end_sub_stream(
+            session,
+            run,
+            top,
+            cont_pc,
+            anc_delta,
+            restore_ckb,
+            saved_anc_counts,
+        ),
         EndFrame::Collect { base_slot_len, .. } => {
             if let Some(frame_slot) = session.state.conts.get_mut(top) {
                 *frame_slot = EndFrame::Collect {

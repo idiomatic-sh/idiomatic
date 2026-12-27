@@ -522,6 +522,7 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
             | SyntaxProperty::BindingValueReads
             | SyntaxProperty::BindingDeclaration
             | SyntaxProperty::BindingTarget
+            | SyntaxProperty::ConstantKey
             | SyntaxProperty::ScopeId
             | SyntaxProperty::FlowReachable
             | SyntaxProperty::FlowImplicitReturn

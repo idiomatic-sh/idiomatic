@@ -18,15 +18,15 @@ use std::fmt::Write as _;
 
 /// Minimal consumer recording syntax diagnostics and accepted walk count.
 #[derive(Default)]
-struct RejectProbe {
+pub(super) struct RejectProbe {
     /// Emitted diagnostic spans.
-    spans: Vec<ByteSpan>,
+    pub(super) spans: Vec<ByteSpan>,
     /// Number of accepted walks.
-    walks: usize,
+    pub(super) walks: usize,
 }
 
 /// Bound walk for `RejectProbe`.
-struct RejectProbeWalk<'a, T>(&'a mut RejectProbe, &'a T);
+pub(super) struct RejectProbeWalk<'a, T>(&'a mut RejectProbe, &'a T);
 
 impl<'a, T> From<(&'a mut RejectProbe, &'a T)> for RejectProbeWalk<'a, T> {
     fn from((consumer, tree): (&'a mut RejectProbe, &'a T)) -> Self {
@@ -253,7 +253,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ReentrantBytesWalk<'_, T>
     }
 }
 
-fn collect_call_reach(file: &str, src: &str) -> Vec<(String, i64)> {
+pub(super) fn collect_call_reach(file: &str, src: &str) -> Vec<(String, i64)> {
     let adapter = super::super::factory::new(QuietKit, UnitDecoder);
     let mut storage = adapter.storage();
     let mut consumer = CallReachConsumer { calls: Vec::new() };
@@ -269,7 +269,11 @@ fn collect_call_reach(file: &str, src: &str) -> Vec<(String, i64)> {
     consumer.calls
 }
 
-fn assert_matches_oxc_semantic_early_errors(file: &str, src: &str, expect_rejected: bool) {
+pub(super) fn assert_matches_oxc_semantic_early_errors(
+    file: &str,
+    src: &str,
+    expect_rejected: bool,
+) {
     use super::super::{passes::early_syntax, schemas};
     use oxc_allocator::Allocator;
     use oxc_parser::Parser;

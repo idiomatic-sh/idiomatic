@@ -242,7 +242,25 @@ fn encode_numeric_order(number: &Number, sign: NumericSign) -> Result<String, Fa
             if let Some(value) = int.as_u64() {
                 return Ok(format_u128_order(u128::from(value), sign));
             }
-            let digits = int.to_string();
+            let raw = int.to_string();
+            let digits = if raw.starts_with("0x")
+                || raw.starts_with("0X")
+                || raw.starts_with("0o")
+                || raw.starts_with("0O")
+                || raw.starts_with("0b")
+                || raw.starts_with("0B")
+            {
+                super::bigint::BigInt::parse_python_digits(&raw)?.to_unsigned_decimal()
+            } else if raw.contains('_') {
+                let cleaned: String = raw
+                    .bytes()
+                    .filter(|&byte| byte != b'_')
+                    .map(char::from)
+                    .collect();
+                cleaned.trim_start_matches('0').to_owned()
+            } else {
+                raw
+            };
             encode_bigint_decimal_order(&digits, sign)
         }
         Number::Float(float_val) => {

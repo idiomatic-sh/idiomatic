@@ -14,6 +14,7 @@ use super::semantic_types::{
 use compact_str::CompactString;
 use ruff_python_ast::{Mod, NodeKind as RuffNodeKind};
 use rustc_hash::{FxBuildHasher, FxHashMap};
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{SyntaxItem, SyntaxItemKey, SyntaxValue};
 use ryo_language::{ByteSpan, Flag};
 
@@ -630,12 +631,12 @@ pub(super) fn render_target_into(
     module_prefixes: &[Box<str>],
     import_prefixes: &[ImportPrefixEntry],
     out: &mut Vec<u8>,
-) -> Flag {
+) -> Result<Flag, WalkError> {
     let ResolvedBindingTarget::Text(id) = target else {
-        return Flag::Lowered;
+        return Ok(Flag::Lowered);
     };
     let Some(entry) = usize::try_from(id.0).ok().and_then(|pos| texts.get(pos)) else {
-        return Flag::Lowered;
+        return Err(WalkError::Library);
     };
     semantic_qual::render_prefix_tail_into(
         entry.prefix,
@@ -652,23 +653,25 @@ pub(super) fn to_syntax_value(
     texts: &[TargetTextEntry],
     module_prefixes: &[Box<str>],
     import_prefixes: &[ImportPrefixEntry],
-) -> SyntaxValue {
+) -> Result<SyntaxValue, WalkError> {
     match target {
-        ResolvedBindingTarget::Absent => SyntaxValue::Absent,
-        ResolvedBindingTarget::Text(id) => usize::try_from(id.0)
-            .ok()
-            .and_then(|pos| texts.get(pos))
-            .map_or(SyntaxValue::Absent, |entry| {
-                semantic_qual::format_prefix_tail_value(
-                    entry.prefix,
-                    entry.tail.as_str(),
-                    module_prefixes,
-                    import_prefixes,
-                )
-            }),
-        ResolvedBindingTarget::StringLiteral(span) => SyntaxValue::Items(Box::new([SyntaxItem {
-            span,
-            key: SyntaxItemKey::Text(TARGET_STRING.into()),
-        }])),
+        ResolvedBindingTarget::Absent => Ok(SyntaxValue::Absent),
+        ResolvedBindingTarget::Text(id) => {
+            let Some(entry) = usize::try_from(id.0).ok().and_then(|pos| texts.get(pos)) else {
+                return Err(WalkError::Library);
+            };
+            semantic_qual::format_prefix_tail_value(
+                entry.prefix,
+                entry.tail.as_str(),
+                module_prefixes,
+                import_prefixes,
+            )
+        }
+        ResolvedBindingTarget::StringLiteral(span) => {
+            Ok(SyntaxValue::Items(Box::new([SyntaxItem {
+                span,
+                key: SyntaxItemKey::Text(TARGET_STRING.into()),
+            }])))
+        }
     }
 }

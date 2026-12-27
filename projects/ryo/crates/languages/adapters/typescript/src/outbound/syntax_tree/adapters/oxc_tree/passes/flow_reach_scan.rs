@@ -5,10 +5,11 @@ pub(in super::super) use super::flow_reach_map::ReachabilityMap;
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, AssignmentTarget, AssignmentTargetMaybeDefault,
     AssignmentTargetPattern, AssignmentTargetProperty, BindingPattern, ChainElement, Class,
-    ClassElement, Declaration, ExportDefaultDeclarationKind, Expression, ForStatement,
+    ClassElement, Declaration, Decorator, ExportDefaultDeclarationKind, Expression, ForStatement,
     ForStatementInit, ForStatementLeft, Function, JSXAttributeItem, JSXAttributeValue, JSXChild,
     JSXElement, JSXExpression, JSXFragment, MemberExpression, ObjectPropertyKind,
-    SimpleAssignmentTarget, Statement, TSModuleDeclarationBody, VariableDeclaration,
+    SimpleAssignmentTarget, Statement, TSModuleBlock, TSModuleDeclaration, TSModuleDeclarationBody,
+    VariableDeclaration,
 };
 use oxc_ast::{
     match_assignment_target_pattern, match_expression, match_member_expression,
@@ -149,6 +150,31 @@ fn queue_target_maybe_default<'a>(
     }
 }
 
+/// Queue child expressions inside a `SimpleAssignmentTarget`.
+fn scan_simple_target<'a>(
+    analyzer: &mut ReachAnalyzer<'a>,
+    simple: &'a SimpleAssignmentTarget<'a>,
+) {
+    match simple {
+        SimpleAssignmentTarget::AssignmentTargetIdentifier(_) => {}
+        SimpleAssignmentTarget::TSAsExpression(cast) => {
+            analyzer.push_expr(&cast.expression);
+        }
+        SimpleAssignmentTarget::TSSatisfiesExpression(cast) => {
+            analyzer.push_expr(&cast.expression);
+        }
+        SimpleAssignmentTarget::TSNonNullExpression(non_null) => {
+            analyzer.push_expr(&non_null.expression);
+        }
+        SimpleAssignmentTarget::TSTypeAssertion(cast) => {
+            analyzer.push_expr(&cast.expression);
+        }
+        match_member_expression!(SimpleAssignmentTarget) => {
+            scan_member_target(analyzer, simple.to_member_expression());
+        }
+    }
+}
+
 /// Queue default initializers, computed keys, and member expressions inside an `AssignmentTarget`.
 pub(super) fn scan_assign_target<'a>(
     analyzer: &mut ReachAnalyzer<'a>,
@@ -157,25 +183,7 @@ pub(super) fn scan_assign_target<'a>(
     let dead = analyzer.in_dead;
     match target {
         match_simple_assignment_target!(AssignmentTarget) => {
-            let simple = target.to_simple_assignment_target();
-            match simple {
-                SimpleAssignmentTarget::AssignmentTargetIdentifier(_) => {}
-                SimpleAssignmentTarget::TSAsExpression(cast) => {
-                    analyzer.push_expr(&cast.expression);
-                }
-                SimpleAssignmentTarget::TSSatisfiesExpression(cast) => {
-                    analyzer.push_expr(&cast.expression);
-                }
-                SimpleAssignmentTarget::TSNonNullExpression(non_null) => {
-                    analyzer.push_expr(&non_null.expression);
-                }
-                SimpleAssignmentTarget::TSTypeAssertion(cast) => {
-                    analyzer.push_expr(&cast.expression);
-                }
-                match_member_expression!(SimpleAssignmentTarget) => {
-                    scan_member_target(analyzer, simple.to_member_expression());
-                }
-            }
+            scan_simple_target(analyzer, target.to_simple_assignment_target());
         }
         match_assignment_target_pattern!(AssignmentTarget) => {
             match target.to_assignment_target_pattern() {
@@ -218,13 +226,21 @@ pub(super) fn scan_assign_target<'a>(
     }
 }
 
-/// Queue formal parameter initializers and binding-pattern expressions as fresh reachable roots.
+/// Queue decorator expressions onto `analyzer.work` in the surrounding context.
+fn push_decorators<'a>(analyzer: &mut ReachAnalyzer<'a>, decorators: &'a [Decorator<'a>]) {
+    for dec in decorators {
+        analyzer.push_expr(&dec.expression);
+    }
+}
+
+/// Queue formal parameter decorators, initializers, and binding-pattern expressions.
 fn queue_params<'a>(
     analyzer: &mut ReachAnalyzer<'a>,
     params: &'a oxc_ast::ast::FormalParameters<'a>,
 ) {
     let dead = analyzer.in_dead;
     for param in &params.items {
+        push_decorators(analyzer, &param.decorators);
         if let Some(init) = &param.initializer {
             analyzer.record_fresh_root(init.span());
             analyzer.work.push(BodyTask::Expr(init, Flag::Lowered));
@@ -234,6 +250,7 @@ fn queue_params<'a>(
             .push(BodyTask::FreshBindingPat(&param.pattern, dead));
     }
     if let Some(rest) = &params.rest {
+        push_decorators(analyzer, &rest.decorators);
         analyzer
             .work
             .push(BodyTask::FreshBindingPat(&rest.rest.argument, dead));
@@ -248,14 +265,16 @@ pub(super) fn queue_func<'a>(analyzer: &mut ReachAnalyzer<'a>, func: &'a Functio
     queue_params(analyzer, &func.params);
 }
 
-/// Queue a nested class's methods, computed keys, field initializers, and static blocks.
+/// Queue a nested class's decorators, methods, computed keys, field initializers, and static blocks.
 pub(super) fn queue_class<'a>(analyzer: &mut ReachAnalyzer<'a>, class: &'a Class<'a>) {
+    push_decorators(analyzer, &class.decorators);
     if let Some(super_class) = &class.super_class {
         analyzer.push_expr(super_class);
     }
     for elem in &class.body.body {
         match elem {
             ClassElement::MethodDefinition(method) => {
+                push_decorators(analyzer, &method.decorators);
                 if method.computed
                     && let Some(key_expr) = method.key.as_expression()
                 {
@@ -264,6 +283,7 @@ pub(super) fn queue_class<'a>(analyzer: &mut ReachAnalyzer<'a>, class: &'a Class
                 queue_func(analyzer, &method.value);
             }
             ClassElement::PropertyDefinition(prop) => {
+                push_decorators(analyzer, &prop.decorators);
                 if prop.computed
                     && let Some(key_expr) = prop.key.as_expression()
                 {
@@ -275,6 +295,7 @@ pub(super) fn queue_class<'a>(analyzer: &mut ReachAnalyzer<'a>, class: &'a Class
                 }
             }
             ClassElement::AccessorProperty(prop) => {
+                push_decorators(analyzer, &prop.decorators);
                 if prop.computed
                     && let Some(key_expr) = prop.key.as_expression()
                 {
@@ -344,6 +365,36 @@ pub(super) fn queue_export_default<'a>(
     }
 }
 
+/// Result of iteratively unwrapping a dotted `TSModuleDeclaration` chain to its body block.
+enum ModuleBlockLookup<'a> {
+    /// Ambient module declaration with no body (`declare module "x";`).
+    Absent,
+    /// Innermost `TSModuleBlock` body of the namespace chain.
+    Present(&'a TSModuleBlock<'a>),
+}
+
+/// Iteratively unwrap a dotted `TSModuleDeclaration` chain (`namespace A.B.C { ... }`) to its block.
+fn unwrap_ts_module_block<'a>(mut decl: &'a TSModuleDeclaration<'a>) -> ModuleBlockLookup<'a> {
+    loop {
+        let Some(body) = &decl.body else {
+            return ModuleBlockLookup::Absent;
+        };
+        match body {
+            TSModuleDeclarationBody::TSModuleBlock(block) => {
+                return ModuleBlockLookup::Present(block);
+            }
+            TSModuleDeclarationBody::TSModuleDeclaration(inner) => decl = inner,
+        }
+    }
+}
+
+/// Queue the innermost body block of a `TSModuleDeclaration` (including dotted chains) as fresh statements.
+fn queue_ts_module<'a>(analyzer: &mut ReachAnalyzer<'a>, decl: &'a TSModuleDeclaration<'a>) {
+    if let ModuleBlockLookup::Present(block) = unwrap_ts_module_block(decl) {
+        analyzer.queue_fresh_stmts(block.span, &block.body);
+    }
+}
+
 /// Queue nested roots from a declaration/export/module statement.
 pub(super) fn queue_stmt_decl<'a>(analyzer: &mut ReachAnalyzer<'a>, stmt: &'a Statement<'a>) {
     if let Statement::VariableDeclaration(var_decl) = stmt {
@@ -359,9 +410,7 @@ pub(super) fn queue_stmt_decl<'a>(analyzer: &mut ReachAnalyzer<'a>, stmt: &'a St
             queue_declaration(analyzer, decl);
         }
     } else if let Statement::TSModuleDeclaration(module_decl) = stmt {
-        if let Some(TSModuleDeclarationBody::TSModuleBlock(block)) = &module_decl.body {
-            analyzer.queue_fresh_stmts(block.span, &block.body);
-        }
+        queue_ts_module(analyzer, module_decl);
     } else {
         // Unreachable for callers passing only declaration/export/module statements.
     }
@@ -373,11 +422,7 @@ pub(super) fn queue_declaration<'a>(analyzer: &mut ReachAnalyzer<'a>, decl: &'a 
         Declaration::FunctionDeclaration(func) => queue_func(analyzer, func),
         Declaration::ClassDeclaration(class) => queue_class(analyzer, class),
         Declaration::VariableDeclaration(var_decl) => push_var_decls(analyzer, var_decl),
-        Declaration::TSModuleDeclaration(module_decl) => {
-            if let Some(TSModuleDeclarationBody::TSModuleBlock(block)) = &module_decl.body {
-                analyzer.queue_fresh_stmts(block.span, &block.body);
-            }
-        }
+        Declaration::TSModuleDeclaration(module_decl) => queue_ts_module(analyzer, module_decl),
         Declaration::TSTypeAliasDeclaration(_)
         | Declaration::TSInterfaceDeclaration(_)
         | Declaration::TSEnumDeclaration(_)
@@ -482,10 +527,11 @@ pub(super) fn scan_stmt_for_nested_roots<'a>(
                 }
             }
             Statement::TSModuleDeclaration(module_decl) => {
-                if let Some(TSModuleDeclarationBody::TSModuleBlock(block)) = &module_decl.body {
+                if let ModuleBlockLookup::Present(block) = unwrap_ts_module_block(module_decl) {
                     stmts.extend(block.body.iter());
                 }
             }
+            Statement::TSExportAssignment(exp) => analyzer.push_expr(&exp.expression),
             Statement::BreakStatement(_)
             | Statement::ContinueStatement(_)
             | Statement::DebuggerStatement(_)
@@ -497,18 +543,19 @@ pub(super) fn scan_stmt_for_nested_roots<'a>(
             | Statement::TSImportEqualsDeclaration(_)
             | Statement::ImportDeclaration(_)
             | Statement::ExportAllDeclaration(_)
-            | Statement::TSExportAssignment(_)
             | Statement::TSNamespaceExportDeclaration(_) => {}
         }
     }
 }
 
-/// Push call/new argument expressions onto `analyzer.work`.
+/// Push call/new argument expressions (including spread arguments) onto `analyzer.work`.
 fn push_args<'a>(analyzer: &mut ReachAnalyzer<'a>, args: &'a [Argument<'a>]) {
     for arg in args {
-        if let Some(expr) = arg.as_expression() {
-            analyzer.push_expr(expr);
-        }
+        let expr = match arg {
+            Argument::SpreadElement(spread) => &spread.argument,
+            match_expression!(Argument) => arg.to_expression(),
+        };
+        analyzer.push_expr(expr);
     }
 }
 
@@ -572,12 +619,14 @@ pub(super) fn scan_jsx_fragment<'a>(analyzer: &mut ReachAnalyzer<'a>, frag: &'a 
 fn scan_compound_expr<'a>(analyzer: &mut ReachAnalyzer<'a>, expr: &'a Expression<'a>) {
     if let Expression::ArrayExpression(arr) = expr {
         for elem in &arr.elements {
-            if let ArrayExpressionElement::SpreadElement(spread) = elem {
-                analyzer.push_expr(&spread.argument);
-            } else if let Some(item) = elem.as_expression() {
-                analyzer.push_expr(item);
-            } else {
-                // Array elision hole.
+            match elem {
+                ArrayExpressionElement::SpreadElement(spread) => {
+                    analyzer.push_expr(&spread.argument);
+                }
+                ArrayExpressionElement::Elision(_) => {}
+                match_expression!(ArrayExpressionElement) => {
+                    analyzer.push_expr(elem.to_expression());
+                }
             }
         }
     } else if let Expression::ObjectExpression(obj) = expr {
@@ -694,6 +743,15 @@ pub(super) fn scan_expr<'a>(analyzer: &mut ReachAnalyzer<'a>, expr: &'a Expressi
         Expression::TSTypeAssertion(cast) => analyzer.push_expr(&cast.expression),
         Expression::TSNonNullExpression(non_null) => analyzer.push_expr(&non_null.expression),
         Expression::TSInstantiationExpression(inst) => analyzer.push_expr(&inst.expression),
+        Expression::ImportExpression(imp) => {
+            analyzer.push_expr(&imp.source);
+            if let Some(options) = &imp.options {
+                analyzer.push_expr(options);
+            }
+        }
+        Expression::UpdateExpression(upd) => scan_simple_target(analyzer, &upd.argument),
+        Expression::PrivateInExpression(priv_in) => analyzer.push_expr(&priv_in.right),
+        Expression::V8IntrinsicExpression(v8) => push_args(analyzer, &v8.arguments),
         Expression::BooleanLiteral(_)
         | Expression::NullLiteral(_)
         | Expression::NumericLiteral(_)
@@ -702,12 +760,8 @@ pub(super) fn scan_expr<'a>(analyzer: &mut ReachAnalyzer<'a>, expr: &'a Expressi
         | Expression::StringLiteral(_)
         | Expression::Identifier(_)
         | Expression::Super(_)
-        | Expression::ImportExpression(_)
         | Expression::ThisExpression(_)
-        | Expression::UpdateExpression(_)
-        | Expression::PrivateInExpression(_)
         | Expression::ImportMeta(_)
-        | Expression::NewTarget(_)
-        | Expression::V8IntrinsicExpression(_) => {}
+        | Expression::NewTarget(_) => {}
     }
 }

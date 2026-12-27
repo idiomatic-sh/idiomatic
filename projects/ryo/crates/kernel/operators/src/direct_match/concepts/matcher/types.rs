@@ -334,6 +334,8 @@ pub(super) enum EndFrame {
         cand_hit: Flag,
         /// Enclosing `CollectKeysBase` suspended during `StreamFirst` and restored at `cont_pc`.
         restore_ckb: CollectKeysBase,
+        /// Snapshot position in `anc_query_save` holding the owner's `anc_query_counts`.
+        saved_anc_counts: Count,
     },
     /// Snapshot-collecting continuation frame for `last` and counted quantifiers.
     Collect {
@@ -474,8 +476,18 @@ pub(super) struct SiblingKeyCache<Node> {
 pub(super) struct DescIndexTag<Node> {
     /// Subtree root AST node owning the descendant index.
     pub(super) owner: RootNode<Node>,
+    /// Hashable structural identity `(start, end, kind)` of `owner` for O(1) lookup.
+    pub(super) owner_id: NodeIdentity,
     /// Compiled edge identifier distinguishing stops, `skip_mask`, kinds, property, and ancestor scope.
     pub(super) edge: EdgeId,
+}
+
+/// O(1) lookup entry in `DescKeyCache::slot_lookup` handling rare same-identity wrapper collisions.
+pub(super) enum DescLookupEntry {
+    /// Single cached slot index in `DescKeyCache::slots`.
+    One(usize),
+    /// Multiple distinct `Node` handles sharing the same `(NodeIdentity, EdgeId)`.
+    Many(Vec<usize>),
 }
 
 /// Sentinel parent index indicating the root of a relative ancestor chain in `DescKeyIndex::anc_pool`.
@@ -510,7 +522,7 @@ pub(super) struct CachedDescNode<Node> {
     pub(super) anc_head: u32,
 }
 
-/// One slot in the descendant key hash LRU cache.
+/// One slot in the non-evicting per-file descendant key hash cache.
 pub(super) struct DescKeyIndex<Node> {
     /// Tag identifying which subtree owner and edge built this index.
     pub(super) tag: DescIndexTag<Node>,
@@ -518,25 +530,24 @@ pub(super) struct DescKeyIndex<Node> {
     pub(super) cands: Vec<CachedDescNode<Node>>,
     /// O(N) parent-linked pool of relative ancestor frames when `AncScope::Track`.
     pub(super) anc_pool: Vec<CachedAncNode<Node>>,
-    /// Hash buckets mapping `KeyHash` to ascending indices into `cands`.
+    /// Flat relative `AncCountQuery` counts per candidate (stride = `anc_count_queries.len()`).
+    pub(super) cand_anc_counts: Vec<u32>,
+    /// Hash buckets mapping `KeyHash` to candidate indices sorted ascending by `(span.start, cand_idx)`.
     pub(super) buckets: FxHashMap<KeyHash, SiblingBucket>,
-    /// Raised when `cands` are monotonically non-decreasing by `facts.span.start`.
-    pub(super) sorted_by_start: Flag,
-    /// Monotonic LRU tick of the most recent access.
-    pub(super) last_used: u64,
+    /// Deterministic insertion-ordered list of hash keys whose bucket holds multiple candidates.
+    pub(super) multi_bucket_keys: Vec<KeyHash>,
     /// Monotonic build generation incremented whenever this slot is populated.
     pub(super) build_gen: u64,
-    /// Active `build_desc_index` nesting depth pinning this slot against eviction.
+    /// Active `build_desc_index` nesting depth pinning this slot.
     pub(super) build_depth: u16,
 }
 
-/// Descendant key hash LRU cache owned by `MatcherState` (grows up to `DESC_INDEX_MAX_SLOTS`,
-/// and grows beyond that if all slots are simultaneously pinned by active nested builds).
+/// Growable per-file descendant key hash index map owned by `MatcherState` (zero LRU eviction).
 pub(super) struct DescKeyCache<Node> {
-    /// Reusable slots grown dynamically per file up to `DESC_INDEX_MAX_SLOTS` (or more if all pinned).
+    /// Built descendant hash index slots retained for the duration of one file walk.
     pub(super) slots: Vec<DescKeyIndex<Node>>,
-    /// Monotonic LRU access counter.
-    pub(super) lru_tick: u64,
+    /// O(1) lookup from `(owner_id, edge)` to slot index(es) in `slots`.
+    pub(super) slot_lookup: FxHashMap<(NodeIdentity, EdgeId), DescLookupEntry>,
     /// Monotonic build generation counter assigned when any slot is populated.
     pub(super) next_gen: u64,
     /// Number of slots currently pinned (`build_depth > 0`).
@@ -545,6 +556,8 @@ pub(super) struct DescKeyCache<Node> {
     pub(super) peak_pinned: u16,
     /// Total candidate entries inspected during keyed descendant bucket probes in this session.
     pub(super) probe_visits: u64,
+    /// Total `anc_pool` parent links traversed during keyed descendant ancestor restoration.
+    pub(super) anc_walk_steps: u64,
 }
 
 /// Cached root-token selection state for `MatcherState::root_tokens`.
@@ -604,6 +617,10 @@ pub(super) struct MatcherState<Node> {
     pub(super) anc_pool: Vec<SlotAncCount>,
     /// Peak `anc_pool.len()` observed during this session (for O(D) linear storage verification).
     pub(super) anc_pool_peak: usize,
+    /// Live O(1) incremental ancestor counts for each `AncCountQuery` of the active clause.
+    pub(super) anc_query_counts: Vec<u32>,
+    /// Stack of saved `anc_query_counts` snapshots across axis continuations and DFS walks.
+    pub(super) anc_query_save: Vec<u32>,
     /// Memoization table for ancestor probe outcomes keyed by `(edge_id, node_identity)`.
     pub(super) anc_probe_memo: FxHashMap<(EdgeId, NodeIdentity), (Node, Flag)>,
     /// Memoization table for enclosing ancestor/nearest chain outcomes keyed by `(edge_id, node_identity)`.
@@ -650,6 +667,10 @@ pub(super) struct AxisSession {
     pub(super) exec: AxisExec,
     /// Length of `MatcherState::slots` before starting this axis.
     pub(super) saved_slots: Count,
+    /// Length of `MatcherState::anc_pool` before starting this axis.
+    pub(super) saved_anc_pool: Count,
+    /// Snapshot offset in `MatcherState::anc_query_save` holding the owner's `anc_query_counts`.
+    pub(super) saved_anc_counts: Count,
     /// Number of matching candidates observed so far.
     pub(super) cand_count: Count,
     /// Base offset into `MatcherState::snap_slots` for this session.

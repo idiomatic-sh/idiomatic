@@ -371,6 +371,7 @@ fn query_symbol(
         | SyntaxProperty::DecorationItem
         | SyntaxProperty::BindingAccess
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn

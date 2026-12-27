@@ -13,6 +13,7 @@ mod equivalence_structural;
 mod harness;
 mod joins;
 mod keyed_descendant;
+mod lifecycle_depth;
 mod operators;
 mod round4;
 mod round4_dispatch;

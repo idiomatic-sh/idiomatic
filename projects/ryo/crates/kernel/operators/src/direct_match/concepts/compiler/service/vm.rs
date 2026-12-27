@@ -91,6 +91,7 @@ const fn fact_proven_bit(prop: SyntaxProperty) -> ProvenFacts {
         | SyntaxProperty::NumericFloat
         | SyntaxProperty::RangeStart
         | SyntaxProperty::NumericOrder
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::RangeEnd
         | SyntaxProperty::StringDecoded
         | SyntaxProperty::StringRaw

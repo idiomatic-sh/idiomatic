@@ -6,9 +6,9 @@ use super::early_syntax_redecl::ScriptStrictness;
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, AssignmentTarget, AssignmentTargetMaybeDefault,
     AssignmentTargetPattern, AssignmentTargetProperty, BindingPattern, ChainElement, ClassBody,
-    ClassElement, Declaration, Expression, JSXAttributeItem, JSXAttributeValue, JSXChild,
-    JSXElement, JSXExpression, MemberExpression, MethodDefinitionKind, ObjectPropertyKind,
-    SimpleAssignmentTarget, Statement, TSModuleDeclaration, TSModuleDeclarationBody,
+    ClassElement, Expression, JSXAttributeItem, JSXAttributeValue, JSXChild, JSXElement,
+    JSXExpression, MemberExpression, MethodDefinitionKind, ObjectPropertyKind,
+    SimpleAssignmentTarget,
 };
 use oxc_ast::{
     match_assignment_target_pattern, match_expression, match_member_expression,
@@ -182,132 +182,16 @@ pub(super) fn check_class_body(checker: &mut EarlySyntaxChecker<'_, '_>, body: &
     }
 }
 
-/// Whether `stmt` inside a `TSModuleBlock` contributes no runtime instantiation.
-fn is_stmt_non_instantiated<'a>(
-    stmt: &'a Statement<'a>,
-    nested: &mut Vec<&'a TSModuleDeclaration<'a>>,
-) -> Flag {
-    match stmt {
-        Statement::TSTypeAliasDeclaration(_)
-        | Statement::TSInterfaceDeclaration(_)
-        | Statement::ImportDeclaration(_)
-        | Statement::EmptyStatement(_) => Flag::Raised,
-        Statement::TSEnumDeclaration(en) => {
-            if en.r#const {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            }
-        }
-        Statement::TSModuleDeclaration(inner) => {
-            nested.push(inner);
-            Flag::Raised
-        }
-        Statement::ExportNamedDeclaration(exp) => {
-            if exp.export_kind.is_type() {
-                return Flag::Raised;
-            }
-            let Some(decl) = &exp.declaration else {
-                return Flag::Raised;
-            };
-            match decl {
-                Declaration::TSTypeAliasDeclaration(_) | Declaration::TSInterfaceDeclaration(_) => {
-                    Flag::Raised
-                }
-                Declaration::TSEnumDeclaration(en) => {
-                    if en.r#const {
-                        Flag::Raised
-                    } else {
-                        Flag::Lowered
-                    }
-                }
-                Declaration::TSModuleDeclaration(inner) => {
-                    nested.push(inner);
-                    Flag::Raised
-                }
-                Declaration::VariableDeclaration(_)
-                | Declaration::FunctionDeclaration(_)
-                | Declaration::ClassDeclaration(_)
-                | Declaration::TSGlobalDeclaration(_)
-                | Declaration::TSImportEqualsDeclaration(_) => Flag::Lowered,
-            }
-        }
-        Statement::ExportAllDeclaration(exp) => {
-            if exp.export_kind.is_type() {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            }
-        }
-        Statement::BlockStatement(_)
-        | Statement::BreakStatement(_)
-        | Statement::ContinueStatement(_)
-        | Statement::DebuggerStatement(_)
-        | Statement::DoWhileStatement(_)
-        | Statement::ExpressionStatement(_)
-        | Statement::ForInStatement(_)
-        | Statement::ForOfStatement(_)
-        | Statement::ForStatement(_)
-        | Statement::IfStatement(_)
-        | Statement::LabeledStatement(_)
-        | Statement::ReturnStatement(_)
-        | Statement::SwitchStatement(_)
-        | Statement::ThrowStatement(_)
-        | Statement::TryStatement(_)
-        | Statement::WhileStatement(_)
-        | Statement::WithStatement(_)
-        | Statement::VariableDeclaration(_)
-        | Statement::FunctionDeclaration(_)
-        | Statement::ClassDeclaration(_)
-        | Statement::TSGlobalDeclaration(_)
-        | Statement::TSImportEqualsDeclaration(_)
-        | Statement::ExportDefaultDeclaration(_)
-        | Statement::TSExportAssignment(_)
-        | Statement::TSNamespaceExportDeclaration(_) => Flag::Lowered,
-    }
-}
-
-/// Scan one `TSModuleBlock`'s direct statements for runtime instantiation, queueing nested namespaces.
-fn scan_module_block<'a>(
-    stmts: &'a [Statement<'a>],
-    nested: &mut Vec<&'a TSModuleDeclaration<'a>>,
-) -> Flag {
-    for stmt in stmts {
-        if is_stmt_non_instantiated(stmt, nested) == Flag::Lowered {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
-/// Iteratively determine whether a `TSModuleDeclaration` is value-instantiated matching Oxc's binder.
-pub(super) fn is_module_instantiated(decl: &TSModuleDeclaration<'_>) -> Flag {
-    let mut stack = vec![decl];
-    while let Some(cur) = stack.pop() {
-        let Some(body) = &cur.body else {
-            return Flag::Raised;
-        };
-        match body {
-            TSModuleDeclarationBody::TSModuleDeclaration(inner) => stack.push(inner),
-            TSModuleDeclarationBody::TSModuleBlock(block) => {
-                if scan_module_block(&block.body, &mut stack) == Flag::Raised {
-                    return Flag::Raised;
-                }
-            }
-        }
-    }
-    Flag::Lowered
-}
-
-/// Push call/new argument expressions onto `checker.stack` in reverse source order.
+/// Push call/new argument expressions (including spread arguments) onto `checker.stack` in reverse source order.
 fn push_arguments<'a>(checker: &mut EarlySyntaxChecker<'a, '_>, args: &'a [Argument<'a>]) {
     let strict = checker.strict;
-    checker.stack.extend(
-        args.iter()
-            .rev()
-            .filter_map(Argument::as_expression)
-            .map(|arg_expr| VisitTask::Expr(arg_expr, strict)),
-    );
+    for arg in args.iter().rev() {
+        let expr = match arg {
+            Argument::SpreadElement(spread) => &spread.argument,
+            match_expression!(Argument) => arg.to_expression(),
+        };
+        checker.stack.push(VisitTask::Expr(expr, strict));
+    }
 }
 
 /// Push child expressions of a `ChainElement` onto `checker.stack`.
@@ -341,14 +225,18 @@ fn push_collection_expr<'a>(checker: &mut EarlySyntaxChecker<'a, '_>, expr: &'a 
     let strict = checker.strict;
     if let Expression::ArrayExpression(arr) = expr {
         for elem in arr.elements.iter().rev() {
-            if let ArrayExpressionElement::SpreadElement(spread) = elem {
-                checker
-                    .stack
-                    .push(VisitTask::Expr(&spread.argument, strict));
-            } else if let Some(item) = elem.as_expression() {
-                checker.stack.push(VisitTask::Expr(item, strict));
-            } else {
-                // Array elision hole has no nested expression.
+            match elem {
+                ArrayExpressionElement::SpreadElement(spread) => {
+                    checker
+                        .stack
+                        .push(VisitTask::Expr(&spread.argument, strict));
+                }
+                ArrayExpressionElement::Elision(_) => {}
+                match_expression!(ArrayExpressionElement) => {
+                    checker
+                        .stack
+                        .push(VisitTask::Expr(elem.to_expression(), strict));
+                }
             }
         }
     } else if let Expression::ObjectExpression(obj) = expr {
@@ -495,6 +383,30 @@ fn push_ts_wrapper_expr<'a>(checker: &mut EarlySyntaxChecker<'a, '_>, expr: &'a 
     checker.stack.push(VisitTask::Expr(inner, strict));
 }
 
+/// Push child expressions from call, `new`, dynamic `import()`, or V8 intrinsic expressions.
+fn push_call_or_import_expr<'a>(
+    checker: &mut EarlySyntaxChecker<'a, '_>,
+    expr: &'a Expression<'a>,
+) {
+    let strict = checker.strict;
+    if let Expression::CallExpression(call) = expr {
+        push_arguments(checker, &call.arguments);
+        checker.stack.push(VisitTask::Expr(&call.callee, strict));
+    } else if let Expression::NewExpression(call) = expr {
+        push_arguments(checker, &call.arguments);
+        checker.stack.push(VisitTask::Expr(&call.callee, strict));
+    } else if let Expression::ImportExpression(imp) = expr {
+        if let Some(options) = &imp.options {
+            checker.stack.push(VisitTask::Expr(options, strict));
+        }
+        checker.stack.push(VisitTask::Expr(&imp.source, strict));
+    } else if let Expression::V8IntrinsicExpression(v8) = expr {
+        push_arguments(checker, &v8.arguments);
+    } else {
+        // Unreachable for callers passing only call, new, import, or V8 intrinsic variants.
+    }
+}
+
 /// Push child expressions/statements of `expr` that can contain classes, functions, JSX, or `with`.
 pub(super) fn push_expr_children<'a>(
     checker: &mut EarlySyntaxChecker<'a, '_>,
@@ -558,14 +470,10 @@ pub(super) fn push_expr_children<'a>(
                     .map(|item| VisitTask::Expr(item, strict)),
             );
         }
-        Expression::CallExpression(call) => {
-            push_arguments(checker, &call.arguments);
-            checker.stack.push(VisitTask::Expr(&call.callee, strict));
-        }
-        Expression::NewExpression(call) => {
-            push_arguments(checker, &call.arguments);
-            checker.stack.push(VisitTask::Expr(&call.callee, strict));
-        }
+        Expression::CallExpression(_)
+        | Expression::NewExpression(_)
+        | Expression::ImportExpression(_)
+        | Expression::V8IntrinsicExpression(_) => push_call_or_import_expr(checker, expr),
         Expression::ArrayExpression(_) | Expression::ObjectExpression(_) => {
             push_collection_expr(checker, expr);
         }
@@ -580,6 +488,12 @@ pub(super) fn push_expr_children<'a>(
         | Expression::TSTypeAssertion(_)
         | Expression::TSNonNullExpression(_)
         | Expression::TSInstantiationExpression(_) => push_ts_wrapper_expr(checker, expr),
+        Expression::UpdateExpression(upd) => {
+            push_simple_assignment_target(checker, &upd.argument);
+        }
+        Expression::PrivateInExpression(priv_in) => {
+            checker.stack.push(VisitTask::Expr(&priv_in.right, strict));
+        }
         Expression::BooleanLiteral(_)
         | Expression::NullLiteral(_)
         | Expression::NumericLiteral(_)
@@ -588,13 +502,9 @@ pub(super) fn push_expr_children<'a>(
         | Expression::StringLiteral(_)
         | Expression::Identifier(_)
         | Expression::Super(_)
-        | Expression::ImportExpression(_)
         | Expression::ThisExpression(_)
-        | Expression::UpdateExpression(_)
-        | Expression::PrivateInExpression(_)
         | Expression::ImportMeta(_)
-        | Expression::NewTarget(_)
-        | Expression::V8IntrinsicExpression(_) => {}
+        | Expression::NewTarget(_) => {}
     }
 }
 
@@ -685,6 +595,40 @@ fn push_target_maybe_default<'a>(
     }
 }
 
+/// Push nested expressions from a `SimpleAssignmentTarget`.
+fn push_simple_assignment_target<'a>(
+    checker: &mut EarlySyntaxChecker<'a, '_>,
+    simple: &'a SimpleAssignmentTarget<'a>,
+) {
+    let strict = checker.strict;
+    match simple {
+        SimpleAssignmentTarget::AssignmentTargetIdentifier(_) => {}
+        SimpleAssignmentTarget::TSAsExpression(cast) => {
+            checker
+                .stack
+                .push(VisitTask::Expr(&cast.expression, strict));
+        }
+        SimpleAssignmentTarget::TSSatisfiesExpression(cast) => {
+            checker
+                .stack
+                .push(VisitTask::Expr(&cast.expression, strict));
+        }
+        SimpleAssignmentTarget::TSNonNullExpression(non_null) => {
+            checker
+                .stack
+                .push(VisitTask::Expr(&non_null.expression, strict));
+        }
+        SimpleAssignmentTarget::TSTypeAssertion(cast) => {
+            checker
+                .stack
+                .push(VisitTask::Expr(&cast.expression, strict));
+        }
+        match_member_expression!(SimpleAssignmentTarget) => {
+            push_member_target(checker, simple.to_member_expression());
+        }
+    }
+}
+
 /// Push nested default initializers, computed keys, and member expressions in an `AssignmentTarget`.
 pub(super) fn push_assignment_target_children<'a>(
     checker: &mut EarlySyntaxChecker<'a, '_>,
@@ -693,33 +637,7 @@ pub(super) fn push_assignment_target_children<'a>(
     let strict = checker.strict;
     match target {
         match_simple_assignment_target!(AssignmentTarget) => {
-            let simple = target.to_simple_assignment_target();
-            match simple {
-                SimpleAssignmentTarget::AssignmentTargetIdentifier(_) => {}
-                SimpleAssignmentTarget::TSAsExpression(cast) => {
-                    checker
-                        .stack
-                        .push(VisitTask::Expr(&cast.expression, strict));
-                }
-                SimpleAssignmentTarget::TSSatisfiesExpression(cast) => {
-                    checker
-                        .stack
-                        .push(VisitTask::Expr(&cast.expression, strict));
-                }
-                SimpleAssignmentTarget::TSNonNullExpression(non_null) => {
-                    checker
-                        .stack
-                        .push(VisitTask::Expr(&non_null.expression, strict));
-                }
-                SimpleAssignmentTarget::TSTypeAssertion(cast) => {
-                    checker
-                        .stack
-                        .push(VisitTask::Expr(&cast.expression, strict));
-                }
-                match_member_expression!(SimpleAssignmentTarget) => {
-                    push_member_target(checker, simple.to_member_expression());
-                }
-            }
+            push_simple_assignment_target(checker, target.to_simple_assignment_target());
         }
         match_assignment_target_pattern!(AssignmentTarget) => {
             match target.to_assignment_target_pattern() {

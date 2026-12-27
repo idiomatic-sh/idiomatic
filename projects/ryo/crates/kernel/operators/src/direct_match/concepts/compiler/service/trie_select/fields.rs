@@ -454,6 +454,7 @@ const fn pending_fact_zero_split(prop: SyntaxProperty) -> ChildSingleTest {
         | SyntaxProperty::NumericFloat
         | SyntaxProperty::RangeStart
         | SyntaxProperty::NumericOrder
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::RangeEnd
         | SyntaxProperty::StringDecoded
         | SyntaxProperty::StringRaw
@@ -496,6 +497,7 @@ const fn pending_fact_exact_split(prop: SyntaxProperty) -> ChildSingleTest {
         | SyntaxProperty::NumericFloat
         | SyntaxProperty::RangeStart
         | SyntaxProperty::NumericOrder
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::RangeEnd
         | SyntaxProperty::NumericExact
         | SyntaxProperty::StringDecoded

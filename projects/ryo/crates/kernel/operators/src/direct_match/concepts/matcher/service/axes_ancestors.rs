@@ -5,7 +5,7 @@ use super::super::interface::MatcherServicePort;
 use super::super::types::{
     AncAxisQuery, AncDelta, AncMode, AxisSession, AxisStep, Cand, MatchFlow, VmRun,
 };
-use super::{MatcherSessionService, local, session};
+use super::{MatcherSessionService, cache, local, session};
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec};
 use crate::direct_match::schema::NodeIdentity;
 use crate::direct_walk::schema::AncestorFrame;
@@ -147,6 +147,10 @@ where
     T: SyntaxTreeServicePort,
 {
     let saved_base = run.step.base_ancestors;
+    let saved_counts_pos = cache::anc_counts_save(
+        &session_svc.state.anc_query_counts,
+        &mut session_svc.state.anc_query_save,
+    );
     let tail_start = session_svc.state.anc_save.len();
     let tail_len = run
         .step
@@ -156,8 +160,20 @@ where
     if tail_len > 0 {
         if let Some(tail) = run.step.extra_ancestors.get(target.next_extra_len..) {
             session_svc.state.anc_save.extend_from_slice(tail);
+            cache::anc_counts_sub_slice(
+                &mut session_svc.state.anc_query_counts,
+                run.anc_count_queries,
+                tail,
+            );
         }
         run.step.extra_ancestors.truncate(target.next_extra_len);
+    }
+    if let Some(removed_base) = saved_base.get(target.next_base_len..) {
+        cache::anc_counts_sub_slice(
+            &mut session_svc.state.anc_query_counts,
+            run.anc_count_queries,
+            removed_base,
+        );
     }
     sess.anc_delta = AncDelta::Truncated {
         saved_base_len: Count(saved_base.len()),
@@ -177,6 +193,11 @@ where
             facts: anc_facts,
             fi: UNRESOLVED_FI,
         },
+    );
+    cache::anc_counts_restore(
+        &mut session_svc.state.anc_query_counts,
+        &mut session_svc.state.anc_query_save,
+        saved_counts_pos,
     );
     run.step.base_ancestors = saved_base;
     if tail_len > 0 {

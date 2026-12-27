@@ -108,15 +108,17 @@ name = "unary-large-repeat"
 files = { "case.py" = "values = {-18446744073709551616: 1, -18446744073709551616: 2}\n" }
 expected = [{ rule = "F601", file = "case.py", start = 36, end = 57 }]
 
+# Upstream ruff 0.17.8 misses large cross-radix int equality (`Int::Big` compares raw tokens); CPython collapses both keys into 1 entry.
 [[cases]]
 name = "large-cross-radix"
 files = { "case.py" = "values = {18446744073709551616: 1, 0x10000000000000000: 2}\n" }
-expected = []
+expected = [{ rule = "F601", file = "case.py", start = 35, end = 54 }]
 
+# Upstream ruff 0.17.8 does not evaluate pure constant arithmetic keys; CPython collapses `{1 + 1: 1, 2: 2}` into `{2: 2}`.
 [[cases]]
 name = "nonliteral-addition"
 files = { "case.py" = "values = {1 + 1: 1, 2: 2}\n" }
-expected = []
+expected = [{ rule = "F601", file = "case.py", start = 20, end = 21 }]
 
 # Upstream ruff 0.17.8 misses signed large-int tuple equality; CPython collapses both keys into 1 entry.
 [[cases]]
@@ -199,4 +201,19 @@ expected = [{ rule = "F601", file = "case.py", start = 36, end = 66 }]
 [[cases]]
 name = "arith-precision-distinct"
 files = { "case.py" = "d = {2 + 9007199254740993: 1, 2.0 + 9007199254740993: 2}\n" }
+expected = []
+
+[[cases]]
+name = "arith-mixed-equal"
+files = { "case.py" = "d = {2 + 3: 1, 2.0 + 3: 2}\n" }
+expected = [{ rule = "F601", file = "case.py", start = 15, end = 22 }]
+
+[[cases]]
+name = "nested-tuple-arith-equal"
+files = { "case.py" = "d = {((True,), 2 + 3): 1, ((1,), 2.0 + 3): 2}\n" }
+expected = [{ rule = "F601", file = "case.py", start = 26, end = 41 }]
+
+[[cases]]
+name = "tuple-call-bool-vs-int-distinct"
+files = { "case.py" = "d = {(str((True,)),): 1, (str((1,)),): 2}\n" }
 expected = []

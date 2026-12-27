@@ -1,5 +1,7 @@
 //! Unit and contract tests for `SyntaxTreeSqlparserTreeAdapter`.
 
+use super::passes::{facts, parse};
+use super::types::SqlSource;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
@@ -15,15 +17,24 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge, WalkDecision,
+    AbsentNodeMask, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge,
+    WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxPropertyMask, SyntaxTreeSessionServicePort as _,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{
     ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
 };
+use sqlparser::ast::{
+    BinaryOperator, Expr, SelectItem, SetExpr, Statement, Value as SqlAstValue, ValueWithSpan,
+};
+use sqlparser::dialect::GenericDialect;
+use sqlparser::parser::Parser;
+use sqlparser::tokenizer::Span;
 
 #[derive(Default)]
 struct InspectConsumer {
@@ -267,9 +278,6 @@ fn succeeds() {
 }
 
 fn measure_multibyte_single_line(count: usize) -> (usize, usize) {
-    use super::passes::parse;
-    use super::types::SqlSource;
-
     let mut src = String::with_capacity(count * 3_usize + 16_usize);
     src.push_str("SELECT ");
     for idx in 0_usize..count {
@@ -323,9 +331,6 @@ fn multibyte_single_line_coordinate_conversion_scales_linearly() {
 
 #[test]
 fn sql_capabilities_token_properties_match_token_fact_exactly() {
-    use super::passes::facts;
-    use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxPropertyMask;
-
     let caps = make_adapter().capabilities();
     let supported_state = SyntaxPropertyMask::ALL.support(SyntaxProperty::StaticName);
     let unsupported_state = SyntaxPropertyMask::ALL
@@ -402,6 +407,9 @@ fn sql_capabilities_token_properties_match_token_fact_exactly() {
 struct CountConsumer {
     queries: usize,
     subqueries: usize,
+    exists_exprs: usize,
+    subquery_absent: Option<Flag>,
+    exists_absent: Option<Flag>,
 }
 
 struct CountWalk<'a, T>(&'a mut CountConsumer, &'a T);
@@ -424,6 +432,8 @@ impl<N: Copy + Eq> PreorderVisitorServicePort<N> for CountVisitor<'_> {
             self.0.queries += 1_usize;
         } else if facts.kind == syntax_types::kind_bits(Kind::Node(Node::SubqueryExpr)) {
             self.0.subqueries += 1_usize;
+        } else if facts.kind == syntax_types::kind_bits(Kind::Node(Node::ExistsExpr)) {
+            self.0.exists_exprs += 1_usize;
         } else {
             // Other SQL productions are not tallied here.
         }
@@ -454,6 +464,12 @@ impl TreeConsumerServicePort for CountConsumer {
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CountWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
+        if let AbsentNodeMask::Supported(mask) = self.1.absent_node_mask() {
+            self.0.subquery_absent =
+                Some(mask[syntax_types::kind_bits(Kind::Node(Node::SubqueryExpr))]);
+            self.0.exists_absent =
+                Some(mask[syntax_types::kind_bits(Kind::Node(Node::ExistsExpr))]);
+        }
         let mut visitor = CountVisitor(self.0);
         T::Preorder::from((self.1, &mut visitor)).run()
     }
@@ -476,12 +492,6 @@ where
 }
 
 fn run_deep_scalar_subquery_probe() {
-    use super::passes::lower;
-    use super::types::SqlSource;
-    use sqlparser::ast::{Expr, SelectItem, SetExpr, Statement};
-    use sqlparser::dialect::GenericDialect;
-    use sqlparser::parser::Parser;
-
     // 1. End-to-end `open_tree` with deeply nested scalar subqueries parsed by `sqlparser`.
     let mut max_parsed_depth = 0_usize;
     let adapter = make_adapter();
@@ -508,9 +518,8 @@ fn run_deep_scalar_subquery_probe() {
     );
 
     // 2. Programmatically construct a depth-150 nested scalar-subquery AST
-    //    (`SELECT (SELECT (SELECT ... 1))`) and lower it directly through `lower_script`
-    //    on a 512 KiB stack to prove zero cross-component native recursion
-    //    (`Query -> Select -> SelectItem -> Expr::Subquery -> Query`).
+    //    (`SELECT (SELECT (SELECT ... 1))`) and run production `lower_and_dismantle`
+    //    on a 512 KiB stack to prove zero recursive lowering, span derivation, or Drop.
     let dialect = GenericDialect {};
     let base_stmts = Parser::parse_sql(&dialect, "SELECT 1").expect("parse base SELECT 1");
     let wrap_stmts = Parser::parse_sql(&dialect, "SELECT (SELECT 1)").expect("parse wrapper");
@@ -535,13 +544,13 @@ fn run_deep_scalar_subquery_probe() {
 
     let stmt = Statement::Query(current);
     let mut lower_storage = super::adapter::empty_storage();
-    let present = lower::lower_script(
-        core::slice::from_ref(&stmt),
+    let present = parse::lower_and_dismantle(
+        vec![stmt],
         SqlSource("SELECT 1"),
         Offset::from(0_u32),
         &mut lower_storage,
     )
-    .expect("depth-150 scalar subquery must lower iteratively on 512 KiB stack");
+    .expect("depth-150 scalar subquery must lower and dismantle iteratively on 512 KiB stack");
 
     let query_bits = syntax_types::kind_bits(Kind::Node(Node::Query));
     let subq_bits = syntax_types::kind_bits(Kind::Node(Node::SubqueryExpr));
@@ -559,18 +568,51 @@ fn run_deep_scalar_subquery_probe() {
         .count();
     assert_eq!(query_count, target_depth + 1_usize);
     assert_eq!(subq_count, target_depth);
+    run_deep_binary_chain_probe();
+}
 
-    // Iteratively unwrap before drop so `Drop` on the test AST never recurses on 512 KiB.
-    let Statement::Query(mut cursor) = stmt else {
-        panic!("expected Query");
+fn run_deep_binary_chain_probe() {
+    let dialect = GenericDialect {};
+    let bin_depth = 1_000_usize;
+    let one = || {
+        Expr::Value(ValueWithSpan {
+            value: SqlAstValue::Number("1".to_owned(), false),
+            span: Span::empty(),
+        })
     };
-    while let SetExpr::Select(sel) = &mut *cursor.body {
-        let Some(SelectItem::UnnamedExpr(Expr::Subquery(slot))) = sel.projection.first_mut() else {
-            break;
+    let mut chain = one();
+    for _ in 0_usize..bin_depth {
+        chain = Expr::BinaryOp {
+            left: Box::new(chain),
+            op: BinaryOperator::Plus,
+            right: Box::new(one()),
         };
-        let next = core::mem::replace(slot, template_wrap.clone());
-        cursor = next;
     }
+    let mut bin_stmts = Parser::parse_sql(&dialect, "SELECT 1").expect("parse base SELECT");
+    if let Some(Statement::Query(query)) = bin_stmts.first_mut()
+        && let SetExpr::Select(sel) = &mut *query.body
+        && let Some(SelectItem::UnnamedExpr(slot)) = sel.projection.first_mut()
+    {
+        *slot = chain;
+    }
+    let mut bin_storage = super::adapter::empty_storage();
+    let bin_present = parse::lower_and_dismantle(
+        bin_stmts,
+        SqlSource("SELECT 1"),
+        Offset::from(0_u32),
+        &mut bin_storage,
+    )
+    .expect("depth-1000 binary chain must lower and dismantle iteratively on 512 KiB stack");
+    assert_eq!(
+        bin_present[syntax_types::kind_bits(Kind::Node(Node::BinaryExpr))],
+        Flag::Raised
+    );
+    let bin_count = bin_storage
+        .nodes
+        .iter()
+        .filter(|rec| rec.kind == Node::BinaryExpr)
+        .count();
+    assert_eq!(bin_count, bin_depth);
 }
 
 #[test]
@@ -581,4 +623,47 @@ fn deeply_nested_scalar_subqueries_lower_iteratively_on_small_stack() {
         .spawn(run_deep_scalar_subquery_probe)
         .expect("spawn 512 KiB stack thread");
     handle.join().expect("512 KiB SQL lowering thread panicked");
+}
+
+#[test]
+fn nested_subqueries_inside_predicate_and_string_exprs_are_not_swallowed() {
+    let adapter = make_adapter();
+    let scalar_cases = [
+        "SELECT (SELECT 1) IS TRUE;",
+        "SELECT (SELECT 1) IS NOT FALSE;",
+        "SELECT (SELECT 1) IS NOT TRUE;",
+        "SELECT (SELECT 1) IS UNKNOWN;",
+        "SELECT (SELECT 1) IS DISTINCT FROM 0;",
+        "SELECT SUBSTRING((SELECT 'a') FROM 1);",
+        "SELECT (SELECT 'a') LIKE '%';",
+        "SELECT POSITION((SELECT 'a') IN 'ab');",
+        "SELECT TRIM((SELECT 'a'));",
+        "SELECT ARRAY[(SELECT 1)];",
+    ];
+    for sql in scalar_cases {
+        let mut consumer = CountConsumer::default();
+        let status = open_count(&adapter, &mut consumer, sql).expect("open_tree");
+        assert_eq!(status, SyntaxAcceptance::Accepted, "SQL rejected: {sql}");
+        assert_eq!(
+            consumer.subqueries, 1_usize,
+            "nested SubqueryExpr must not be swallowed in `{sql}`"
+        );
+        assert_eq!(
+            consumer.queries, 2_usize,
+            "outer and inner Query must both be lowered in `{sql}`"
+        );
+        assert_eq!(
+            consumer.subquery_absent,
+            Some(Flag::Lowered),
+            "absent_nodes must certify SubqueryExpr present (not absent) in `{sql}`"
+        );
+    }
+
+    let mut exists_consumer = CountConsumer::default();
+    let exists_status =
+        open_count(&adapter, &mut exists_consumer, "SELECT EXISTS (SELECT 1);").expect("exists");
+    assert_eq!(exists_status, SyntaxAcceptance::Accepted);
+    assert_eq!(exists_consumer.exists_exprs, 1_usize);
+    assert_eq!(exists_consumer.queries, 2_usize);
+    assert_eq!(exists_consumer.exists_absent, Some(Flag::Lowered));
 }

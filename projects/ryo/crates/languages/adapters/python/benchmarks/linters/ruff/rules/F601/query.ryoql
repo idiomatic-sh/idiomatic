@@ -1,29 +1,13 @@
 match dict {
     count(keys: _) > 1,
-    keys: k1: constant | tuple | "joined-str",
-    keys: k2: constant | tuple | "joined-str"
+    keys: k1: constant | "unary-op" | "bin-op" | tuple | "joined-str",
+    keys: k2: constant | "unary-op" | "bin-op" | tuple | "joined-str"
+} where k1.start < k2.start and k1.constant_key = k2.constant_key;
+emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
+
+match dict {
+    count(keys: _) > 1,
+    keys: k1: tuple | "joined-str",
+    keys: k2: tuple | "joined-str"
 } where k1.start < k2.start and k1.expression_key = k2.expression_key;
-emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
-
-match dict {
-    count(keys: _) > 1,
-    keys: k1: constant | "unary-op",
-    keys: k2: constant | "unary-op"
-} where k1.start < k2.start and k1.numeric_order = k2.numeric_order;
-emit k2 suppress comments("F601") from "python/ruff/noqa-directives";
-
-match dict {
-    count(keys: _) > 1,
-    keys: k1: "bin-op" {
-        left: l1: constant | "unary-op",
-        right: r1: constant
-    } where k1.op = "+",
-    keys: k2: "bin-op" {
-        left: l2: constant | "unary-op",
-        right: r2: constant
-    } where k2.op = "+"
-} where k1.start < k2.start
-  and r1.numeric_digits matches "[jJ]$"
-  and r1.expression_key = r2.expression_key
-  and l1.numeric_order = l2.numeric_order;
 emit k2 suppress comments("F601") from "python/ruff/noqa-directives";

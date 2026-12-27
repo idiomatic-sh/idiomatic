@@ -1,5 +1,7 @@
 //! Node-local Python language facts (names, strings, numbers, and purity).
 
+mod bigint;
+mod constant;
 mod numeric;
 
 use super::super::constants::{BIN_LOWER, BIN_UPPER, HEX_LOWER, HEX_UPPER, OCT_LOWER, OCT_UPPER};
@@ -23,6 +25,7 @@ use ryo_language::{FieldCode, Flag, SyntaxProperty};
 /// Immutable capability contract for the Python `ruff_python_parser` adapter.
 pub(in super::super) fn capabilities() -> ProviderCapabilities {
     let supported_properties = SyntaxPropertyMask::ALL
+        .with(SyntaxProperty::ConstantKey)
         .without(SyntaxProperty::NumericSuffix)
         .without(SyntaxProperty::NumericExact)
         .without(SyntaxProperty::RangeStart)
@@ -127,6 +130,9 @@ pub(in super::super) fn node_fact(
         SyntaxProperty::ExpressionPure => Ok(expression_pure(node).unwrap_or(SyntaxValue::Absent)),
         SyntaxProperty::ExpressionKey => {
             Ok(expr_key::expression_key(node, source).unwrap_or(SyntaxValue::Absent))
+        }
+        SyntaxProperty::ConstantKey => {
+            Ok(constant::constant_key(node).unwrap_or(SyntaxValue::Absent))
         }
         SyntaxProperty::QualifiedName
         | SyntaxProperty::NumericSuffix
@@ -322,11 +328,6 @@ fn numeric_fact(
         return Ok(SyntaxValue::Number(value.into()));
     }
     Err(FactMiss::Inapplicable)
-}
-
-/// Return the unified sortable numeric order string for a numeric/boolean/signed literal expression.
-pub(super) fn numeric_order_text(node: AnyNodeRef<'_>) -> Result<String, FactMiss> {
-    numeric::numeric_order_text(node)
 }
 
 /// Whether a single Python expression node itself carries side effects.

@@ -509,3 +509,142 @@ fn r3_05_dense_zero_result_span_bounds_binary_search_in_o_log_n() {
         "R3.05: binary search must jump straight to the single matching tail entry (400 visits, NOT 160,400)"
     );
 }
+
+#[test]
+fn r4_07_140_edge_round_robin_builds_each_desc_index_once() {
+    // R4.07: 140 distinct keyed descendant edges (> old 128-slot LRU cliff!) across N=60 aliases
+    // must build EACH (owner, edge) index AT MOST ONCE (`builds <= 140`, NOT 140 * 60 = 8,400!).
+    const K_MODULE: u16 = 1;
+    const K_ALIAS: u16 = 2;
+    const K_BASE: u16 = 10;
+    const EDGE_COUNT: usize = 140;
+    const ALIAS_COUNT: usize = 60;
+
+    let plan = build_nine_edge_plan(K_MODULE, K_ALIAS, K_BASE, EDGE_COUNT);
+    let prog = compiler::factory::new(Off)
+        .compile_with_capabilities(&[], default_test_caps(), &[plan])
+        .expect("compile 140-edge keyed plan");
+
+    let mut nodes = vec![ChainNode {
+        facts: mk_facts(K_MODULE, 0, 2_000),
+        children: Vec::new(),
+        name: None,
+    }];
+    let mut children = Vec::with_capacity(ALIAS_COUNT + EDGE_COUNT);
+    for idx in 0..ALIAS_COUNT {
+        let pos = u32::try_from(idx).unwrap_or(0);
+        children.push(nodes.len());
+        nodes.push(ChainNode {
+            facts: mk_facts(K_ALIAS, pos, pos + 1),
+            children: Vec::new(),
+            name: Some("shared"),
+        });
+    }
+    for edge_idx in 0..EDGE_COUNT {
+        let kind = K_BASE + u16::try_from(edge_idx).unwrap_or(0);
+        let pos = 500 + u32::try_from(edge_idx).unwrap_or(0);
+        children.push(nodes.len());
+        nodes.push(ChainNode {
+            facts: mk_facts(kind, pos, pos + 1),
+            children: Vec::new(),
+            name: Some("shared"),
+        });
+    }
+    nodes[0].children = children;
+
+    let metrics = run_matcher_root(&prog, &ChainTree { nodes }, 2_000);
+    assert_eq!(metrics.hits, ALIAS_COUNT, "all 60 aliases must match");
+    assert!(
+        metrics.builds <= u64::try_from(EDGE_COUNT).unwrap_or(0),
+        "R4.07: 140-edge round-robin must build each index at most once (expected <= 140, got {})",
+        metrics.builds
+    );
+    assert!(
+        metrics.slots_len >= EDGE_COUNT,
+        "R4.07: per-file DescKeyCache must retain all 140 slots without LRU eviction (got {})",
+        metrics.slots_len
+    );
+}
+
+#[test]
+fn r4_07_out_of_order_descendant_starts_binary_search_with_zero_disjoint_visits() {
+    // R4.07: Even when descendant start offsets arrive out of order (strictly decreasing!),
+    // index sealing sorts multi-entry buckets ascending by `span.start`, so `desc_bucket_range`
+    // uses `partition_point` unconditionally with ZERO full-bucket fallback (`probe_visits == 0`)!
+    const K_MODULE: u16 = 1;
+    const K_ALIAS: u16 = 2;
+    const K_NAME: u16 = 3;
+    const ITEM_COUNT: usize = 300;
+
+    let comp = compiler::factory::new(Off);
+    let gt_prog = comp
+        .compile_with_capabilities(
+            &[],
+            default_test_caps(),
+            &[build_dense_span_plan(
+                K_MODULE,
+                K_ALIAS,
+                K_NAME,
+                Comparison::Greater,
+            )],
+        )
+        .expect("compile d.start > a.start");
+
+    // Build 300 names in strictly DECREASING start order (399, 398, ..., 100), followed by 300 aliases at 500..800.
+    let mut nodes = vec![ChainNode {
+        facts: mk_facts(K_MODULE, 0, 2_000),
+        children: Vec::new(),
+        name: None,
+    }];
+    let mut ch = Vec::with_capacity(ITEM_COUNT * 2 + 1);
+    for idx in (0..ITEM_COUNT).rev() {
+        let pos = 100 + u32::try_from(idx).unwrap_or(0);
+        ch.push(nodes.len());
+        nodes.push(ChainNode {
+            facts: mk_facts(K_NAME, pos, pos + 1),
+            children: Vec::new(),
+            name: Some("x"),
+        });
+    }
+    for idx in 0..ITEM_COUNT {
+        let pos = 500 + u32::try_from(idx).unwrap_or(0);
+        ch.push(nodes.len());
+        nodes.push(ChainNode {
+            facts: mk_facts(K_ALIAS, pos, pos + 1),
+            children: Vec::new(),
+            name: Some("x"),
+        });
+    }
+    nodes[0].children = ch;
+
+    let disjoint_metrics = run_matcher_root(
+        &gt_prog,
+        &ChainTree {
+            nodes: nodes.clone(),
+        },
+        2_000,
+    );
+    assert_eq!(disjoint_metrics.hits, 0);
+    assert_eq!(disjoint_metrics.builds, 1);
+    assert_eq!(
+        disjoint_metrics.probe_visits, 0,
+        "R4.07: out-of-order descendant starts must still binary-search cleanly with 0 disjoint visits"
+    );
+
+    // Add 1 out-of-order later match at the very beginning of the children list (pos 1500)
+    // and verify exact parity + strictly 1 visit per alias (300 total, NOT 300 * 301 = 90,300!).
+    let tail_idx = nodes.len();
+    nodes.push(ChainNode {
+        facts: mk_facts(K_NAME, 1_500, 1_501),
+        children: Vec::new(),
+        name: Some("x"),
+    });
+    nodes[0].children.insert(0, tail_idx);
+    let tail_metrics = run_matcher_root(&gt_prog, &ChainTree { nodes }, 2_000);
+    assert_eq!(tail_metrics.hits, ITEM_COUNT);
+    assert_eq!(
+        tail_metrics.probe_visits,
+        u64::try_from(ITEM_COUNT).unwrap_or(0),
+        "R4.07: out-of-order tail match must be located in O(log N) with 1 visit per alias"
+    );
+}

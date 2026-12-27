@@ -25,6 +25,20 @@ where
     I: Instruments,
     D: DecodedServicePort,
 {
+    /// Borrow or lazily compute the pure-AST reachability map for `SyntaxProperty::FlowReachable`.
+    fn ensure_flow_reach(
+        &self,
+    ) -> Result<&super::super::passes::flow_reach_scan::ReachabilityMap, WalkError> {
+        if let Some(cached) = self.flow_reach.get() {
+            return Ok(cached);
+        }
+        let built = flow_reach::analyze(&self.parsed.program)?;
+        if self.flow_reach.set(built).is_err() {
+            return Err(WalkError::Library);
+        }
+        self.flow_reach.get().ok_or(WalkError::Library)
+    }
+
     /// Borrow or lazily build the pure-AST ES import table without invoking `oxc_semantic`.
     fn ensure_imports(&self) -> &ImportTable<'ast> {
         self.imports
@@ -247,11 +261,9 @@ where
             return Ok(self.pattern_fact(native, property));
         }
         if property == SyntaxProperty::FlowReachable {
-            let reach = self
-                .flow_reach
-                .get_or_init(|| flow_reach::analyze(&self.parsed.program));
+            let reach = self.ensure_flow_reach()?;
             return Ok(SyntaxValue::Number(
-                i64::from(reach.is_reachable(native) == Flag::Raised).into(),
+                i64::from(reach.is_reachable(native)? == Flag::Raised).into(),
             ));
         }
         if matches!(

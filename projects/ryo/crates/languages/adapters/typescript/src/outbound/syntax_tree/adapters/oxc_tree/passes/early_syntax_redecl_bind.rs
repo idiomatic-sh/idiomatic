@@ -1,12 +1,14 @@
 //! Import, TypeScript declaration, formal-parameter, and catch-parameter bindings for `RedeclTracker`.
 
 use super::super::schemas;
-use super::early_syntax_expr;
-use super::early_syntax_redecl::{RedeclTracker, ScopeKind, ScriptStrictness};
+use super::early_syntax_redecl::{BindingLookup, RedeclTracker, ScopeKind, ScriptStrictness};
+use oxc_allocator::{Address, GetAddress as _};
+use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    BindingIdentifier, BindingPattern, CatchParameter, FormalParameterKind, FormalParameters,
-    ImportDeclaration, ImportDeclarationSpecifier, TSEnumDeclaration, TSImportEqualsDeclaration,
-    TSInterfaceDeclaration, TSModuleDeclaration, TSModuleDeclarationName, TSTypeAliasDeclaration,
+    BindingIdentifier, BindingPattern, CatchParameter, Declaration, FormalParameterKind,
+    FormalParameters, ImportDeclaration, ImportDeclarationSpecifier, Statement, TSEnumDeclaration,
+    TSImportEqualsDeclaration, TSInterfaceDeclaration, TSModuleDeclaration,
+    TSModuleDeclarationBody, TSModuleDeclarationName, TSTypeAliasDeclaration,
 };
 use oxc_span::Span;
 use oxc_syntax::symbol::SymbolFlags;
@@ -111,7 +113,7 @@ fn bind_value_import_ident<'a>(
     if tracker.source_type().is_module()
         && !tracker.source_type().is_typescript()
         && scope.kind == ScopeKind::TopModule
-        && let Some(prev) = tracker.binding_in(scope, name)
+        && let BindingLookup::Found(prev) = tracker.binding_in(scope, name)
         && prev
             .flags
             .intersects(SymbolFlags::Variable | SymbolFlags::Class | SymbolFlags::Function)
@@ -243,25 +245,273 @@ pub(super) fn bind_ts_enum<'a>(
     )
 }
 
+/// Runtime value-instantiation classification of a TypeScript `namespace` / `module`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModuleInstantiation {
+    /// Contains only type-level or non-instantiated declarations.
+    TypeOnly,
+    /// Contains at least one runtime-instantiated declaration or statement.
+    Instantiated,
+}
+
+/// Memoized `TSModuleDeclaration` value-instantiation table keyed by arena address (O(N) total).
+pub(super) struct ModuleInstCache {
+    /// Cached instantiation verdict per visited `TSModuleDeclaration` arena address.
+    entries: FxHashMap<Address, ModuleInstantiation>,
+}
+
+impl ModuleInstCache {
+    /// Construct an empty cache with zero heap allocations until a namespace is encountered.
+    pub(super) fn empty() -> Self {
+        Self {
+            entries: FxHashMap::with_hasher(FxBuildHasher),
+        }
+    }
+}
+
+/// Outcome of trying to resolve one `TSModuleDeclaration`'s instantiation immediately.
+enum ModuleResolution {
+    /// Instantiation status is already known and stored in the memo table.
+    Resolved(ModuleInstantiation),
+    /// Deferred until pushed nested `TSModuleDeclaration` children finish.
+    Deferred,
+}
+
+/// Active frame in iterative post-order `TSModuleDeclaration` instantiation evaluation.
+#[derive(Clone, Copy)]
+struct ModuleInstFrame {
+    /// Arena address of the `TSModuleDeclaration` being evaluated.
+    addr: Address,
+    /// Start index in `pending` for this frame's remaining nested namespace children.
+    pending_start: usize,
+}
+
+/// Whether `stmt` inside a `TSModuleBlock` contributes no runtime instantiation.
+fn is_stmt_non_instantiated<'a>(
+    stmt: &'a Statement<'a>,
+    nested: &mut Vec<&'a TSModuleDeclaration<'a>>,
+) -> Flag {
+    match stmt {
+        Statement::TSTypeAliasDeclaration(_)
+        | Statement::TSInterfaceDeclaration(_)
+        | Statement::ImportDeclaration(_)
+        | Statement::EmptyStatement(_) => Flag::Raised,
+        Statement::TSEnumDeclaration(en) => {
+            if en.r#const {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        }
+        Statement::TSModuleDeclaration(inner) => {
+            nested.push(inner);
+            Flag::Raised
+        }
+        Statement::ExportNamedDeclaration(exp) => {
+            if exp.export_kind.is_type() {
+                return Flag::Raised;
+            }
+            let Some(decl) = &exp.declaration else {
+                return Flag::Raised;
+            };
+            match decl {
+                Declaration::TSTypeAliasDeclaration(_) | Declaration::TSInterfaceDeclaration(_) => {
+                    Flag::Raised
+                }
+                Declaration::TSEnumDeclaration(en) => {
+                    if en.r#const {
+                        Flag::Raised
+                    } else {
+                        Flag::Lowered
+                    }
+                }
+                Declaration::TSModuleDeclaration(inner) => {
+                    nested.push(inner);
+                    Flag::Raised
+                }
+                Declaration::VariableDeclaration(_)
+                | Declaration::FunctionDeclaration(_)
+                | Declaration::ClassDeclaration(_)
+                | Declaration::TSGlobalDeclaration(_)
+                | Declaration::TSImportEqualsDeclaration(_) => Flag::Lowered,
+            }
+        }
+        Statement::ExportAllDeclaration(exp) => {
+            if exp.export_kind.is_type() {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        }
+        Statement::BlockStatement(_)
+        | Statement::BreakStatement(_)
+        | Statement::ContinueStatement(_)
+        | Statement::DebuggerStatement(_)
+        | Statement::DoWhileStatement(_)
+        | Statement::ExpressionStatement(_)
+        | Statement::ForInStatement(_)
+        | Statement::ForOfStatement(_)
+        | Statement::ForStatement(_)
+        | Statement::IfStatement(_)
+        | Statement::LabeledStatement(_)
+        | Statement::ReturnStatement(_)
+        | Statement::SwitchStatement(_)
+        | Statement::ThrowStatement(_)
+        | Statement::TryStatement(_)
+        | Statement::WhileStatement(_)
+        | Statement::WithStatement(_)
+        | Statement::VariableDeclaration(_)
+        | Statement::FunctionDeclaration(_)
+        | Statement::ClassDeclaration(_)
+        | Statement::TSGlobalDeclaration(_)
+        | Statement::TSImportEqualsDeclaration(_)
+        | Statement::ExportDefaultDeclaration(_)
+        | Statement::TSExportAssignment(_)
+        | Statement::TSNamespaceExportDeclaration(_) => Flag::Lowered,
+    }
+}
+
+/// Scan one `TSModuleBlock`'s direct statements for runtime instantiation, queueing nested namespaces.
+fn scan_module_block<'a>(
+    stmts: &'a [Statement<'a>],
+    nested: &mut Vec<&'a TSModuleDeclaration<'a>>,
+) -> Flag {
+    for stmt in stmts {
+        if is_stmt_non_instantiated(stmt, nested) == Flag::Lowered {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Return the stable arena address of a `TSModuleDeclaration`.
+#[inline]
+fn module_addr<'a>(decl: &'a TSModuleDeclaration<'a>) -> Address {
+    AstKind::TSModuleDeclaration(decl).address()
+}
+
+/// Resolve one `TSModuleDeclaration` immediately from `cache`/direct body or defer onto `frames`.
+fn try_resolve_module<'a>(
+    decl: &'a TSModuleDeclaration<'a>,
+    frames: &mut Vec<ModuleInstFrame>,
+    pending: &mut Vec<&'a TSModuleDeclaration<'a>>,
+    cache: &mut ModuleInstCache,
+) -> ModuleResolution {
+    let addr = module_addr(decl);
+    if let Some(&cached) = cache.entries.get(&addr) {
+        return ModuleResolution::Resolved(cached);
+    }
+    let Some(body) = &decl.body else {
+        cache
+            .entries
+            .extend([(addr, ModuleInstantiation::Instantiated)]);
+        return ModuleResolution::Resolved(ModuleInstantiation::Instantiated);
+    };
+    match body {
+        TSModuleDeclarationBody::TSModuleDeclaration(inner) => {
+            if let Some(&cached) = cache.entries.get(&module_addr(inner)) {
+                cache.entries.extend([(addr, cached)]);
+                return ModuleResolution::Resolved(cached);
+            }
+            let pending_start = pending.len();
+            pending.push(inner);
+            frames.push(ModuleInstFrame {
+                addr,
+                pending_start,
+            });
+            ModuleResolution::Deferred
+        }
+        TSModuleDeclarationBody::TSModuleBlock(block) => {
+            let pending_start = pending.len();
+            if scan_module_block(&block.body, pending) == Flag::Raised {
+                pending.truncate(pending_start);
+                cache
+                    .entries
+                    .extend([(addr, ModuleInstantiation::Instantiated)]);
+                return ModuleResolution::Resolved(ModuleInstantiation::Instantiated);
+            }
+            if pending.len() == pending_start {
+                cache
+                    .entries
+                    .extend([(addr, ModuleInstantiation::TypeOnly)]);
+                return ModuleResolution::Resolved(ModuleInstantiation::TypeOnly);
+            }
+            frames.push(ModuleInstFrame {
+                addr,
+                pending_start,
+            });
+            ModuleResolution::Deferred
+        }
+    }
+}
+
+/// Mark every active ancestor namespace frame as instantiated when any descendant is instantiated.
+fn mark_ancestors_instantiated(frames: &mut Vec<ModuleInstFrame>, cache: &mut ModuleInstCache) {
+    for frame in frames.drain(..) {
+        cache
+            .entries
+            .extend([(frame.addr, ModuleInstantiation::Instantiated)]);
+    }
+}
+
+/// Iteratively determine and memoize whether a `TSModuleDeclaration` is value-instantiated in O(N) total time.
+fn classify_module_instantiation<'a>(
+    decl: &'a TSModuleDeclaration<'a>,
+    cache: &mut ModuleInstCache,
+) -> ModuleInstantiation {
+    let root_addr = module_addr(decl);
+    if let Some(&cached) = cache.entries.get(&root_addr) {
+        return cached;
+    }
+    let mut frames = Vec::new();
+    let mut pending = Vec::new();
+    match try_resolve_module(decl, &mut frames, &mut pending, cache) {
+        ModuleResolution::Resolved(status) => return status,
+        ModuleResolution::Deferred => {}
+    }
+    while let Some(&top) = frames.last() {
+        if pending.len() == top.pending_start {
+            frames.truncate(frames.len().saturating_sub(1));
+            cache
+                .entries
+                .extend([(top.addr, ModuleInstantiation::TypeOnly)]);
+            continue;
+        }
+        let Some(child) = pending.pop() else {
+            break;
+        };
+        match try_resolve_module(child, &mut frames, &mut pending, cache) {
+            ModuleResolution::Deferred
+            | ModuleResolution::Resolved(ModuleInstantiation::TypeOnly) => {}
+            ModuleResolution::Resolved(ModuleInstantiation::Instantiated) => {
+                mark_ancestors_instantiated(&mut frames, cache);
+                return ModuleInstantiation::Instantiated;
+            }
+        }
+    }
+    ModuleInstantiation::TypeOnly
+}
+
 /// Bind a TypeScript `namespace N { ... }` declaration if named by an identifier.
 pub(super) fn bind_ts_module<'a>(
     tracker: &mut RedeclTracker<'a>,
     decl: &'a TSModuleDeclaration<'a>,
+    cache: &mut ModuleInstCache,
     out: &mut Vec<ByteSpan>,
 ) -> Result<(), WalkError> {
     let TSModuleDeclarationName::Identifier(id) = &decl.id else {
         return Ok(());
     };
     let scope = tracker.current()?;
-    let (mut includes, excludes) =
-        if early_syntax_expr::is_module_instantiated(decl) == Flag::Raised {
+    let (mut includes, excludes) = match classify_module_instantiation(decl, cache) {
+        ModuleInstantiation::Instantiated => {
             (SymbolFlags::ValueModule, SymbolFlags::ValueModuleExcludes)
-        } else {
-            (
-                SymbolFlags::NamespaceModule,
-                SymbolFlags::NamespaceModuleExcludes,
-            )
-        };
+        }
+        ModuleInstantiation::TypeOnly => (
+            SymbolFlags::NamespaceModule,
+            SymbolFlags::NamespaceModuleExcludes,
+        ),
+    };
     if decl.declare {
         includes |= SymbolFlags::Ambient;
     }

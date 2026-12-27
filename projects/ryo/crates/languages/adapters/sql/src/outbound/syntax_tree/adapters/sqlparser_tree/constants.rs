@@ -135,6 +135,34 @@ pub(super) const KW_NULLS: &str = "nulls";
 pub(super) const KW_FIRST: &str = "first";
 /// SQL `LAST` keyword.
 pub(super) const KW_LAST: &str = "last";
+/// SQL `CREATE` keyword.
+pub(super) const KW_CREATE: &str = "create";
+/// SQL `ALTER` keyword.
+pub(super) const KW_ALTER: &str = "alter";
+/// SQL `VALUES` keyword.
+pub(super) const KW_VALUES: &str = "values";
+/// SQL `VALUE` keyword.
+pub(super) const KW_VALUE: &str = "value";
+/// SQL `FETCH` keyword.
+pub(super) const KW_FETCH: &str = "fetch";
+/// SQL `EXISTS` keyword.
+pub(super) const KW_EXISTS: &str = "exists";
+/// SQL `NOT` keyword.
+pub(super) const KW_NOT: &str = "not";
+/// SQL `IS` keyword.
+pub(super) const KW_IS: &str = "is";
+/// SQL `NULL` keyword.
+pub(super) const KW_NULL: &str = "null";
+/// SQL `TRUE` keyword.
+pub(super) const KW_TRUE: &str = "true";
+/// SQL `FALSE` keyword.
+pub(super) const KW_FALSE: &str = "false";
+/// SQL `UNKNOWN` keyword.
+pub(super) const KW_UNKNOWN: &str = "unknown";
+/// SQL `TRY_CAST` keyword.
+pub(super) const KW_TRY_CAST: &str = "try_cast";
+/// SQL `SAFE_CAST` keyword.
+pub(super) const KW_SAFE_CAST: &str = "safe_cast";
 
 /// Canonical SQL set-operation names.
 pub(super) const SET_UNION: &str = "union";

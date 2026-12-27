@@ -160,6 +160,8 @@ pub(super) enum LowerError {
     EmptyValueStack,
     /// Value stack contained leftover nodes after lowering completed.
     StackBalanceMismatch,
+    /// Internal variant-dispatch table routed an unexpected AST node variant.
+    UnexpectedVariant,
 }
 
 /// Failure outcome from parsing or lowering one SQL file.

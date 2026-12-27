@@ -53,6 +53,7 @@ const F_NAMES: u16 = 1;
 const F_TARGETS: u16 = 2;
 
 mod round2_regressions;
+mod round4_regressions;
 
 struct DescTestProvider {
     nodes: Vec<FixtureNode>,

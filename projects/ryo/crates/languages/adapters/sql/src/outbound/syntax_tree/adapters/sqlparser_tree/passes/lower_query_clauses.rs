@@ -14,9 +14,7 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as SqlToken;
 use ryo_language::ByteSpan;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, TokenSignificance};
-use sqlparser::ast::{
-    GroupByExpr, LimitClause, OrderBy, OrderByExpr, OrderByKind, OrderBySort, Spanned as _,
-};
+use sqlparser::ast::{GroupByExpr, LimitClause, OrderBy, OrderByExpr, OrderByKind, OrderBySort};
 
 /// Pending work item for iterative SQL clause lowering on `LowerDriver`.
 #[derive(Clone, Copy)]
@@ -137,7 +135,10 @@ fn enter_group_by<'a>(
 ) {
     match group_by {
         GroupByExpr::All(_) => {
-            let span = ctx.raw_span(group_by.span());
+            let span = ByteSpan {
+                start: ctx.bom,
+                end: ctx.bom,
+            };
             driver.push_node(ctx.alloc_node(
                 Node::GroupByClause,
                 Role::GroupBy,
@@ -198,7 +199,10 @@ fn enter_order_by<'a>(ctx: &mut LowerCtx<'_>, driver: &mut LowerDriver<'a>, orde
     match &order_by.kind {
         OrderByKind::Expressions(exprs) => enter_order_by_list(driver, exprs),
         OrderByKind::All(_) => {
-            let span = ctx.raw_span(order_by.span());
+            let span = ByteSpan {
+                start: ctx.bom,
+                end: ctx.bom,
+            };
             driver.push_node(ctx.alloc_node(
                 Node::OrderByClause,
                 Role::OrderBy,
@@ -312,7 +316,10 @@ fn finish_order_by_list(
 
 /// Allocate `Node::LimitClause` and push its limit/offset expression steps onto `driver`.
 fn enter_limit<'a>(ctx: &mut LowerCtx<'_>, driver: &mut LowerDriver<'a>, clause: &'a LimitClause) {
-    let span = ctx.raw_span(clause.span());
+    let span = ByteSpan {
+        start: ctx.bom,
+        end: ctx.bom,
+    };
     let node = ctx.alloc_node(
         Node::LimitClause,
         Role::Limit,

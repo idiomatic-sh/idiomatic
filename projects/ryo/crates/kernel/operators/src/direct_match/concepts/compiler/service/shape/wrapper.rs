@@ -1,16 +1,20 @@
 //! Wrapper-branch lowering and tag-set intersection helpers for structural shapes.
 
-use super::super::super::types::CompilerStr;
-use super::super::regex_opt;
+use super::super::super::constants::KIND_MASK_BITS;
+use super::super::super::types::{CompilerStr, ShapeCtx};
+use super::super::{classify, regex_opt, shape_validate};
 use crate::direct_match::concepts::vm_ir::ops::{CompiledChildThrough, CompiledWrapperBranch};
 use crate::direct_match::concepts::vm_ir::schema::{
     CompiledFactConst, CompiledFactTest, CompiledRegex, OpSpellingFilter,
 };
 use crate::direct_match::errors::DirectCompileError;
+use crate::direct_match::schema::internal::CompiledEdge;
 use rustc_hash::FxHashSet;
-use ryo_language::KindBits;
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
+use ryo_language::{Flag, KindBits};
 use ryo_plan::pattern_plan::types::{
-    Comparison, EdgePath, StructuralFactValue, StructuralTest, WrapperBranch,
+    CaptureMode, Comparison, EdgeKey, EdgePath, MatchElement, Navigation, StructuralFactValue,
+    StructuralMatch, StructuralTest, WrapperBranch,
 };
 
 /// Intersects `tags` in place with `tag_set` using an O(N) hash set lookup.
@@ -192,5 +196,101 @@ pub(in super::super) fn compile_child_through(
                 compiled.into_boxed_slice(),
             ))
         }
+    }
+}
+
+/// Builds a `TokenSelection` mask from validated in-vocabulary `kinds`.
+pub(super) fn build_kind_selection(
+    kinds: &[KindBits],
+) -> Result<TokenSelection, DirectCompileError> {
+    if kinds.is_empty() {
+        return Ok(TokenSelection::All);
+    }
+    let mut mask = KindMask::EMPTY;
+    for &kind in kinds {
+        if usize::from(u16::from(kind)) >= KIND_MASK_BITS {
+            return Err(DirectCompileError::InvalidCapture);
+        }
+        mask.extend([kind]);
+    }
+    Ok(TokenSelection::Only(mask))
+}
+
+/// Summary of capture and navigation flags derived from a shape's lowered edges.
+pub(super) struct ShapeEdgeFlags {
+    /// Whether the shape or any binding edge exports captures.
+    pub(super) has_captures: Flag,
+    /// Whether any positive node edge navigates `After`.
+    pub(super) requires_after: Flag,
+    /// Whether any positive node edge navigates `Before`.
+    pub(super) requires_before: Flag,
+    /// Whether evaluating this shape requires parent-pointer tracking.
+    pub(super) needs_parent: Flag,
+}
+
+/// Derives capture, sibling-direction, and parent-tracking flags for a compiled shape.
+pub(super) fn compute_shape_edge_flags(
+    shape: &StructuralMatch,
+    edges: &[CompiledEdge],
+    ctx: &ShapeCtx<'_>,
+) -> ShapeEdgeFlags {
+    let has_captures = if shape.capture != CaptureMode::Local
+        || edges.iter().any(|edge| {
+            classify::bind_seal(edge.seal) == Flag::Raised
+                && edge.target.has_captures == Flag::Raised
+                && (matches!(edge.key, EdgeKey::Unkeyed)
+                    || shape_validate::shape_has_exported_capture(
+                        &edge.target,
+                        &ctx.key_only_slots,
+                    ) == Flag::Raised)
+        }) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    let requires_after = if edges.iter().any(|edge| {
+        classify::pos_seal(edge.seal) == Flag::Raised
+            && edge.navigation == Navigation::After
+            && edge.target.element == MatchElement::Node
+    }) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    let requires_before = if edges.iter().any(|edge| {
+        classify::pos_seal(edge.seal) == Flag::Raised
+            && edge.navigation == Navigation::Before
+            && edge.target.element == MatchElement::Node
+    }) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    let needs_parent = if ctx.uses_index == Flag::Raised
+        || ctx.needs_anc_capture == Flag::Raised
+        || shape.element != MatchElement::Node
+        || edges.iter().any(|edge| {
+            matches!(
+                edge.navigation,
+                Navigation::Parent
+                    | Navigation::Nearest
+                    | Navigation::Ancestor
+                    | Navigation::After
+                    | Navigation::Before
+                    | Navigation::Prev
+                    | Navigation::Prior
+                    | Navigation::Next
+                    | Navigation::Leading
+            ) || edge.target.needs_parent == Flag::Raised
+        }) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    ShapeEdgeFlags {
+        has_captures,
+        requires_after,
+        requires_before,
+        needs_parent,
     }
 }

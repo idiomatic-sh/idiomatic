@@ -3,10 +3,11 @@
 use super::super::types::{EvalCtx, EvalInt, EvalReject, FactRow, OpEntry, Scalar};
 use super::window::{CondSlotRange, StreamEnv, StreamKey, StreamSlotState};
 use super::window_eval::{collect_child_counts_for, collect_ops_for, eval_row_inner};
-use super::{condition, extent, scalars, window};
+use super::{condition, extent, row_eval, scalars, window};
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
 use crate::direct_match::schema::{CompiledClause, CompiledCondition, FileContext, SourceBytes};
 use rustc_hash::FxHashMap;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::MatchValue;
@@ -209,7 +210,7 @@ fn eval_stream_cond<T>(
     env: StreamEnv<'_>,
     row_vals: &[Result<Scalar<'static>, EvalReject>],
     ops: &mut Vec<OpEntry>,
-) -> Flag
+) -> Result<Flag, WalkError>
 where
     T: SyntaxTreeServicePort,
 {
@@ -239,11 +240,7 @@ where
         window: Err(EvalReject::Undefined),
     };
     let slice = row_vals.get(range.start.0..range.end.0).unwrap_or(&[]);
-    if condition::eval_cond_with_windows(cond, &ctx, slice).is_ok() {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
+    row_eval::eval_result_to_flag(condition::eval_cond_with_windows(cond, &ctx, slice))
 }
 
 /// Registered file-stream slot state machines and their per-condition ranges for one clause.
@@ -391,16 +388,16 @@ fn stream_conds_hold<T>(
     env: StreamEnv<'_>,
     row_vals: &[Result<Scalar<'static>, EvalReject>],
     ops: &mut Vec<OpEntry>,
-) -> Flag
+) -> Result<Flag, WalkError>
 where
     T: SyntaxTreeServicePort,
 {
     for &(cond, range) in conds {
-        if eval_stream_cond(tree, cond, range, row, env, row_vals, ops) == Flag::Lowered {
-            return Flag::Lowered;
+        if eval_stream_cond(tree, cond, range, row, env, row_vals, ops)? == Flag::Lowered {
+            return Ok(Flag::Lowered);
         }
     }
-    Flag::Raised
+    Ok(Flag::Raised)
 }
 
 /// Return whether at least one branch in a stream `or` group holds for `row`.
@@ -411,16 +408,16 @@ fn stream_or_group_holds<T>(
     env: StreamEnv<'_>,
     row_vals: &[Result<Scalar<'static>, EvalReject>],
     ops: &mut Vec<OpEntry>,
-) -> Flag
+) -> Result<Flag, WalkError>
 where
     T: SyntaxTreeServicePort,
 {
     for branch in group {
-        if stream_conds_hold(tree, branch, row, env, row_vals, ops) == Flag::Raised {
-            return Flag::Raised;
+        if stream_conds_hold(tree, branch, row, env, row_vals, ops)? == Flag::Raised {
+            return Ok(Flag::Raised);
         }
     }
-    Flag::Lowered
+    Ok(Flag::Lowered)
 }
 
 /// Return whether all top-level stream conditions and stream `or` groups hold for `row`.
@@ -431,19 +428,19 @@ fn row_passes_stream_filters<T>(
     env: StreamEnv<'_>,
     row_vals: &[Result<Scalar<'static>, EvalReject>],
     ops: &mut Vec<OpEntry>,
-) -> Flag
+) -> Result<Flag, WalkError>
 where
     T: SyntaxTreeServicePort,
 {
-    if stream_conds_hold(tree, &compiled.cond_ranges, row, env, row_vals, ops) == Flag::Lowered {
-        return Flag::Lowered;
+    if stream_conds_hold(tree, &compiled.cond_ranges, row, env, row_vals, ops)? == Flag::Lowered {
+        return Ok(Flag::Lowered);
     }
     for group in &compiled.og_ranges {
-        if stream_or_group_holds(tree, group, row, env, row_vals, ops) == Flag::Lowered {
-            return Flag::Lowered;
+        if stream_or_group_holds(tree, group, row, env, row_vals, ops)? == Flag::Lowered {
+            return Ok(Flag::Lowered);
         }
     }
-    Flag::Raised
+    Ok(Flag::Raised)
 }
 
 /// Sort `rows` in file preorder and filter them through all file-stream conditions and `or` groups.
@@ -454,12 +451,12 @@ pub(super) fn filter_file_stream_rows<T>(
     file: FileContext<'_>,
     src: SourceBytes<'_>,
     line_starts: &mut Vec<Count>,
-) -> Vec<FactRow<T::Node>>
+) -> Result<Vec<FactRow<T::Node>>, WalkError>
 where
     T: SyntaxTreeServicePort,
 {
     if rows.is_empty() {
-        return rows;
+        return Ok(rows);
     }
     if !rows.is_sorted_by_key(window::row_preorder_key) {
         let mut indexed: Vec<(usize, FactRow<T::Node>)> = rows.into_iter().enumerate().collect();
@@ -505,11 +502,11 @@ where
             &mut ops,
             &mut row_vals,
         );
-        if row_passes_stream_filters(tree, &compiled, &row, env, &row_vals, &mut ops)
+        if row_passes_stream_filters(tree, &compiled, &row, env, &row_vals, &mut ops)?
             == Flag::Raised
         {
             kept.push(row);
         }
     }
-    kept
+    Ok(kept)
 }

@@ -11,6 +11,7 @@ use compact_str::CompactString;
 use ruff_python_ast::{AnyNodeRef, Expr, ExprContext, ExprName, NodeKind as RuffNodeKind};
 use ruff_text_size::Ranged as _;
 use ryo_language::Flag;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 
 /// Check whether `prefix` resolves to a live import or builtin entry without allocating.
@@ -53,11 +54,11 @@ pub(super) fn render_prefix_tail_into(
     module_prefixes: &[Box<str>],
     import_prefixes: &[ImportPrefixEntry],
     out: &mut Vec<u8>,
-) -> Flag {
+) -> Result<Flag, WalkError> {
     match prefix.decode() {
         QualPrefixKind::None => {
             out.extend_from_slice(tail.as_bytes());
-            Flag::Raised
+            Ok(Flag::Raised)
         }
         QualPrefixKind::Builtin => {
             out.reserve(BUILTIN_MODULE.len() + 1_usize + tail.len());
@@ -66,14 +67,14 @@ pub(super) fn render_prefix_tail_into(
                 out.push(b'.');
                 out.extend_from_slice(tail.as_bytes());
             }
-            Flag::Raised
+            Ok(Flag::Raised)
         }
         QualPrefixKind::Import(idx) => {
             let Some(entry) = usize::try_from(idx)
                 .ok()
                 .and_then(|pos| import_prefixes.get(pos))
             else {
-                return Flag::Lowered;
+                return Err(WalkError::Library);
             };
             match entry {
                 ImportPrefixEntry::Module(mod_id) => {
@@ -81,7 +82,7 @@ pub(super) fn render_prefix_tail_into(
                         .ok()
                         .and_then(|pos| module_prefixes.get(pos))
                     else {
-                        return Flag::Lowered;
+                        return Err(WalkError::Library);
                     };
                     out.reserve(base.len() + usize::from(!tail.is_empty()) + tail.len());
                     out.extend_from_slice(base.as_bytes());
@@ -89,14 +90,14 @@ pub(super) fn render_prefix_tail_into(
                         out.push(b'.');
                         out.extend_from_slice(tail.as_bytes());
                     }
-                    Flag::Raised
+                    Ok(Flag::Raised)
                 }
                 ImportPrefixEntry::FromMember { module, member } => {
                     let Some(base) = usize::try_from(module.0)
                         .ok()
                         .and_then(|pos| module_prefixes.get(pos))
                     else {
-                        return Flag::Lowered;
+                        return Err(WalkError::Library);
                     };
                     out.reserve(
                         base.len()
@@ -112,7 +113,7 @@ pub(super) fn render_prefix_tail_into(
                         out.push(b'.');
                         out.extend_from_slice(tail.as_bytes());
                     }
-                    Flag::Raised
+                    Ok(Flag::Raised)
                 }
             }
         }
@@ -125,9 +126,9 @@ pub(super) fn format_prefix_tail_value(
     tail: &str,
     module_prefixes: &[Box<str>],
     import_prefixes: &[ImportPrefixEntry],
-) -> SyntaxValue {
+) -> Result<SyntaxValue, WalkError> {
     match prefix.decode() {
-        QualPrefixKind::None => SyntaxValue::Text(tail.into()),
+        QualPrefixKind::None => Ok(SyntaxValue::Text(tail.into())),
         QualPrefixKind::Builtin => {
             let mut out = CompactString::with_capacity(BUILTIN_MODULE.len() + 1_usize + tail.len());
             out.push_str(BUILTIN_MODULE);
@@ -135,14 +136,14 @@ pub(super) fn format_prefix_tail_value(
                 out.push('.');
                 out.push_str(tail);
             }
-            SyntaxValue::Text(out.as_str().into())
+            Ok(SyntaxValue::Text(out.as_str().into()))
         }
         QualPrefixKind::Import(idx) => {
             let Some(entry) = usize::try_from(idx)
                 .ok()
                 .and_then(|pos| import_prefixes.get(pos))
             else {
-                return SyntaxValue::Absent;
+                return Err(WalkError::Library);
             };
             match entry {
                 ImportPrefixEntry::Module(mod_id) => {
@@ -150,23 +151,23 @@ pub(super) fn format_prefix_tail_value(
                         .ok()
                         .and_then(|pos| module_prefixes.get(pos))
                     else {
-                        return SyntaxValue::Absent;
+                        return Err(WalkError::Library);
                     };
                     if tail.is_empty() {
-                        return SyntaxValue::Text(base.as_ref().into());
+                        return Ok(SyntaxValue::Text(base.as_ref().into()));
                     }
                     let mut out = CompactString::with_capacity(base.len() + 1_usize + tail.len());
                     out.push_str(base);
                     out.push('.');
                     out.push_str(tail);
-                    SyntaxValue::Text(out.as_str().into())
+                    Ok(SyntaxValue::Text(out.as_str().into()))
                 }
                 ImportPrefixEntry::FromMember { module, member } => {
                     let Some(base) = usize::try_from(module.0)
                         .ok()
                         .and_then(|pos| module_prefixes.get(pos))
                     else {
-                        return SyntaxValue::Absent;
+                        return Err(WalkError::Library);
                     };
                     let extra = if tail.is_empty() {
                         0_usize
@@ -182,7 +183,7 @@ pub(super) fn format_prefix_tail_value(
                         out.push('.');
                         out.push_str(tail);
                     }
-                    SyntaxValue::Text(out.as_str().into())
+                    Ok(SyntaxValue::Text(out.as_str().into()))
                 }
             }
         }

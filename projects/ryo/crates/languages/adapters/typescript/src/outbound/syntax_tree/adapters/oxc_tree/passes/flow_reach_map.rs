@@ -5,6 +5,7 @@ use oxc_ast::AstKind;
 use oxc_span::{GetSpan as _, Span};
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::Flag;
+use ryo_language::connection::errors::WalkError;
 
 /// Dense index into `ReachabilityMap::regions` for O(log N) laminar-region lookup.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -273,27 +274,47 @@ impl ReachabilityMap {
 
     /// Reachability flag of `region` (`RegionIdx::None` is always reachable).
     #[inline]
-    fn flag_of(&self, region: RegionIdx) -> Flag {
+    fn flag_of(&self, region: RegionIdx) -> Result<Flag, WalkError> {
         match region {
-            RegionIdx::None => Flag::Raised,
-            RegionIdx::At(raw) => usize::try_from(raw)
-                .ok()
-                .and_then(|idx| self.regions.get(idx))
-                .map_or(Flag::Raised, |reg| reg.reachable),
+            RegionIdx::None => Ok(Flag::Raised),
+            RegionIdx::At(raw) => {
+                let Ok(idx) = usize::try_from(raw) else {
+                    return Err(WalkError::Library);
+                };
+                self.regions
+                    .get(idx)
+                    .map(|reg| reg.reachable)
+                    .ok_or(WalkError::Library)
+            }
         }
+    }
+
+    /// Euler-tour position of region `raw`, failing loudly if the index is invalid.
+    #[inline]
+    fn euler_pos_of(&self, raw: u32) -> Result<usize, WalkError> {
+        let Ok(idx) = usize::try_from(raw) else {
+            return Err(WalkError::Library);
+        };
+        let Some(reg) = self.regions.get(idx) else {
+            return Err(WalkError::Library);
+        };
+        let Ok(pos) = usize::try_from(reg.euler_pos) else {
+            return Err(WalkError::Library);
+        };
+        Ok(pos)
     }
 
     /// Whether `kind` is reachable (`Flag::Raised`) or unreachable (`Flag::Lowered`) in strict O(log N) time.
     #[inline]
-    pub(in super::super) fn is_reachable(&self, kind: AstKind<'_>) -> Flag {
+    pub(in super::super) fn is_reachable(&self, kind: AstKind<'_>) -> Result<Flag, WalkError> {
         if self.segments.is_empty() && self.unreachable_addrs.is_empty() {
-            return Flag::Raised;
+            return Ok(Flag::Raised);
         }
         if self.unreachable_addrs.contains(&kind.address()) {
-            return Flag::Lowered;
+            return Ok(Flag::Lowered);
         }
         if self.segments.is_empty() {
-            return Flag::Raised;
+            return Ok(Flag::Raised);
         }
         let span = kind.span();
         let left_reg = self.region_at_offset(span.start);
@@ -305,20 +326,10 @@ impl ReachabilityMap {
             return self.flag_of(left_reg);
         }
         let (RegionIdx::At(left_id), RegionIdx::At(right_id)) = (left_reg, right_reg) else {
-            return Flag::Raised;
+            return Ok(Flag::Raised);
         };
-        let (Some(pos_a), Some(pos_b)) = (
-            usize::try_from(left_id)
-                .ok()
-                .and_then(|idx| self.regions.get(idx))
-                .and_then(|reg| usize::try_from(reg.euler_pos).ok()),
-            usize::try_from(right_id)
-                .ok()
-                .and_then(|idx| self.regions.get(idx))
-                .and_then(|reg| usize::try_from(reg.euler_pos).ok()),
-        ) else {
-            return Flag::Raised;
-        };
+        let pos_a = self.euler_pos_of(left_id)?;
+        let pos_b = self.euler_pos_of(right_id)?;
         let (lo, hi) = if pos_a <= pos_b {
             (pos_a, pos_b)
         } else {

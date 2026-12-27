@@ -1,14 +1,13 @@
-//! Stack-independent iterative `Drop` and `Clone` implementations for recursive RyoQL AST types.
+//! Stack-independent iterative `Drop` and typed-zipper `Clone` implementations for recursive RyoQL AST types.
 
 use super::{
-    CaptureName, EdgeKeySpec, ElementClass, NodeProperty, PatternAxis, PatternEdge, PatternHead,
-    PatternPath, Quantifier, WrittenCompareBinding, WrittenComparePredicate, WrittenComparison,
-    WrittenDistinctSpec, WrittenOptionalPredicate, WrittenPattern, WrittenSpatialFilter,
-    WrittenValue,
+    EdgeKeySpec, PatternAxis, PatternEdge, PatternPath, Quantifier, WrittenCompareBinding,
+    WrittenComparePredicate, WrittenComparison, WrittenDistinctSpec, WrittenOptionalPredicate,
+    WrittenPattern, WrittenValue,
 };
 use crate::query_tokens::types::WordText;
 use ryo_relations::cells::types::Integer;
-use std::mem;
+use std::{mem, slice};
 
 /// Non-recursive metadata of one `PatternEdge` preserved across iterative cloning.
 struct EdgeHeader {
@@ -22,159 +21,233 @@ struct EdgeHeader {
     key: EdgeKeySpec,
 }
 
-/// Deferred assembly frame for iterative `WrittenPattern::clone`.
-struct PatternBuildFrame {
-    /// Cloned capture binding name.
-    bind: CaptureName,
-    /// Cloned pattern head.
-    head: PatternHead,
-    /// Element class.
-    class: ElementClass,
-    /// Cloned spatial filter.
-    spatial: WrittenSpatialFilter,
-    /// Cloned node properties.
-    properties: Vec<NodeProperty>,
-    /// Cloned non-recursive edge headers for `edges`.
-    edge_headers: Vec<EdgeHeader>,
-    /// Cloned non-recursive edge headers for each alternative block in `edge_alternatives`.
-    alt_headers: Vec<Vec<EdgeHeader>>,
+/// Clone non-recursive metadata of one `PatternEdge`.
+fn clone_edge_header(edge: &PatternEdge) -> EdgeHeader {
+    EdgeHeader {
+        axis: edge.axis.clone(),
+        through: edge.through.clone(),
+        seal: edge.seal,
+        key: edge.key.clone(),
+    }
 }
 
-/// Worklist step for iterative `WrittenPattern::clone`.
-enum PatternCloneStep<'a> {
-    /// Enter `WrittenPattern`, schedule children, and push its assembly frame.
-    Enter(&'a WrittenPattern),
-    /// Pop assembled child targets from `results` and construct the parent `WrittenPattern`.
-    Finish(PatternBuildFrame),
+/// Clone non-recursive fields of `pat`, pre-sizing its edge vectors for iterative population.
+fn clone_pattern_shell(pat: &WrittenPattern) -> WrittenPattern {
+    WrittenPattern {
+        bind: pat.bind.clone(),
+        head: pat.head.clone(),
+        class: pat.class,
+        spatial: pat.spatial.clone(),
+        properties: Vec::from(pat.properties.as_slice()),
+        edges: Vec::with_capacity(pat.edges.len()),
+        edge_alternatives: Vec::with_capacity(pat.edge_alternatives.len()),
+    }
 }
 
-/// Clone non-recursive headers of a single edge slice.
-fn clone_edge_headers(edges: &[PatternEdge]) -> Vec<EdgeHeader> {
-    edges
-        .iter()
-        .map(|edge| EdgeHeader {
-            axis: edge.axis.clone(),
-            through: edge.through.clone(),
-            seal: edge.seal,
-            key: edge.key.clone(),
-        })
-        .collect()
+/// Active destination slot on a parent `WrittenPattern` waiting for its cloned child target.
+enum PatternEdgeSlot<'a> {
+    /// Child target completes one edge in `node.edges`.
+    Main {
+        /// Header for the active child edge.
+        header: EdgeHeader,
+        /// Remaining unvisited edges in `edges`.
+        rest_edges: slice::Iter<'a, PatternEdge>,
+        /// Remaining unvisited alternative blocks in `edge_alternatives`.
+        rest_alts: slice::Iter<'a, Vec<PatternEdge>>,
+    },
+    /// Child target completes one edge in `cur_alt`.
+    Alt {
+        /// Header for the active child edge.
+        header: EdgeHeader,
+        /// Cloned edges accumulated in the active alternative block.
+        cur_alt: Vec<PatternEdge>,
+        /// Remaining unvisited edges in the active alternative block.
+        rest_cur_alt: slice::Iter<'a, PatternEdge>,
+        /// Remaining unvisited alternative blocks in `edge_alternatives`.
+        rest_alts: slice::Iter<'a, Vec<PatternEdge>>,
+    },
 }
 
-/// Clone non-recursive headers for every alternative edge block in `alts`.
-fn clone_alt_headers(alts: &[Vec<PatternEdge>]) -> Vec<Vec<EdgeHeader>> {
-    alts.iter().map(|alt| clone_edge_headers(alt)).collect()
+/// Typed zipper parent frame for iterative `WrittenPattern::clone`.
+struct PatternParentFrame<'a> {
+    /// Partially assembled parent `WrittenPattern`.
+    node: WrittenPattern,
+    /// Exact edge slot awaiting the active child target.
+    slot: PatternEdgeSlot<'a>,
 }
 
-/// Push all child targets of `pat` onto `work` in reverse order so they evaluate left-to-right.
-fn push_pattern_children<'a>(pat: &'a WrittenPattern, work: &mut Vec<PatternCloneStep<'a>>) {
-    work.extend(
-        pat.edge_alternatives
-            .iter()
-            .rev()
-            .flat_map(|alt| alt.iter().rev())
-            .map(|edge| PatternCloneStep::Enter(&edge.target)),
-    );
-    work.extend(
-        pat.edges
-            .iter()
-            .rev()
-            .map(|edge| PatternCloneStep::Enter(&edge.target)),
-    );
+/// Next step while advancing a `WrittenPattern` through its direct and alternative edges.
+enum PatternAdvance<'a> {
+    /// Descend into `target` after pushing `parent` onto the zipper stack.
+    Descend {
+        /// Suspended parent waiting for `target`'s clone.
+        parent: PatternParentFrame<'a>,
+        /// Child pattern to clone next.
+        target: &'a WrittenPattern,
+    },
+    /// All edges of `node` are cloned and attached.
+    Done(WrittenPattern),
 }
 
-/// Reassemble one `PatternEdge` slice from its headers and drained target iterator.
-fn rebuild_edges(
-    headers: Vec<EdgeHeader>,
-    targets: &mut impl Iterator<Item = WrittenPattern>,
-) -> Vec<PatternEdge> {
-    let mut out = Vec::with_capacity(headers.len());
-    for header in headers {
-        if let Some(target) = targets.next() {
-            out.push(PatternEdge {
+/// Whether `advance_pattern_alts` is resuming an in-progress alternative block or starting fresh.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AltResume {
+    /// Start at the next alternative block in `rest_alts`.
+    NextBlock,
+    /// Continue iterating edges inside `cur_alt` before moving to `rest_alts`.
+    CurrentBlock,
+}
+
+/// Advance through remaining alternative blocks starting at `rest_cur_alt` and `rest_alts`.
+fn advance_pattern_alts<'a>(
+    mut node: WrittenPattern,
+    cur_alt: Vec<PatternEdge>,
+    mut rest_cur_alt: slice::Iter<'a, PatternEdge>,
+    mut rest_alts: slice::Iter<'a, Vec<PatternEdge>>,
+    resume: AltResume,
+) -> PatternAdvance<'a> {
+    if resume == AltResume::CurrentBlock {
+        if let Some(edge) = rest_cur_alt.next() {
+            return PatternAdvance::Descend {
+                parent: PatternParentFrame {
+                    node,
+                    slot: PatternEdgeSlot::Alt {
+                        header: clone_edge_header(edge),
+                        cur_alt,
+                        rest_cur_alt,
+                        rest_alts,
+                    },
+                },
+                target: &edge.target,
+            };
+        }
+        node.edge_alternatives.push(cur_alt);
+    }
+    let mut empty_blocks = 0_usize;
+    let mut next_block = None;
+    for alt in &mut rest_alts {
+        if let Some((first, tail)) = alt.split_first() {
+            next_block = Some((first, tail, alt.len()));
+            break;
+        }
+        empty_blocks = empty_blocks.saturating_add(1);
+    }
+    if empty_blocks > 0 {
+        node.edge_alternatives
+            .resize_with(node.edge_alternatives.len() + empty_blocks, Vec::new);
+    }
+    if let Some((edge, tail, alt_len)) = next_block {
+        return PatternAdvance::Descend {
+            parent: PatternParentFrame {
+                node,
+                slot: PatternEdgeSlot::Alt {
+                    header: clone_edge_header(edge),
+                    cur_alt: Vec::with_capacity(alt_len),
+                    rest_cur_alt: tail.iter(),
+                    rest_alts,
+                },
+            },
+            target: &edge.target,
+        };
+    }
+    PatternAdvance::Done(node)
+}
+
+/// Advance a `WrittenPattern` through its remaining main edges and alternative blocks.
+fn advance_pattern_main<'a>(
+    node: WrittenPattern,
+    mut rest_edges: slice::Iter<'a, PatternEdge>,
+    rest_alts: slice::Iter<'a, Vec<PatternEdge>>,
+) -> PatternAdvance<'a> {
+    if let Some(edge) = rest_edges.next() {
+        return PatternAdvance::Descend {
+            parent: PatternParentFrame {
+                node,
+                slot: PatternEdgeSlot::Main {
+                    header: clone_edge_header(edge),
+                    rest_edges,
+                    rest_alts,
+                },
+            },
+            target: &edge.target,
+        };
+    }
+    advance_pattern_alts(node, Vec::new(), [].iter(), rest_alts, AltResume::NextBlock)
+}
+
+/// Attach a completed child `target` into `parent` and advance `parent` to its next child or completion.
+fn attach_pattern_child(
+    mut parent: PatternParentFrame<'_>,
+    target: WrittenPattern,
+) -> PatternAdvance<'_> {
+    match parent.slot {
+        PatternEdgeSlot::Main {
+            header,
+            rest_edges,
+            rest_alts,
+        } => {
+            parent.node.edges.push(PatternEdge {
                 axis: header.axis,
                 through: header.through,
                 seal: header.seal,
                 key: header.key,
                 target,
             });
+            advance_pattern_main(parent.node, rest_edges, rest_alts)
         }
-    }
-    out
-}
-
-/// Reassemble `WrittenPattern` from `frame` and the tail of `results`.
-fn finish_pattern_frame(
-    frame: PatternBuildFrame,
-    results: &mut Vec<WrittenPattern>,
-) -> WrittenPattern {
-    let alt_total: usize = frame.alt_headers.iter().map(Vec::len).sum();
-    let total = frame.edge_headers.len() + alt_total;
-    let start = results.len().saturating_sub(total);
-    let mut drained = results.drain(start..);
-    let edges = rebuild_edges(frame.edge_headers, &mut drained);
-    let mut edge_alternatives = Vec::with_capacity(frame.alt_headers.len());
-    for alt in frame.alt_headers {
-        edge_alternatives.push(rebuild_edges(alt, &mut drained));
-    }
-    WrittenPattern {
-        bind: frame.bind,
-        head: frame.head,
-        class: frame.class,
-        spatial: frame.spatial,
-        properties: frame.properties,
-        edges,
-        edge_alternatives,
-    }
-}
-
-/// Clone non-recursive fields of a leaf `WrittenPattern` with no child edges.
-fn clone_pattern_leaf(pat: &WrittenPattern) -> WrittenPattern {
-    WrittenPattern {
-        bind: pat.bind.clone(),
-        head: pat.head.clone(),
-        class: pat.class,
-        spatial: pat.spatial.clone(),
-        properties: Vec::from(pat.properties.as_slice()),
-        edges: Vec::new(),
-        edge_alternatives: Vec::new(),
-    }
-}
-
-/// Capture non-recursive fields and edge headers of `pat` into a deferred assembly frame.
-fn build_pattern_frame(pat: &WrittenPattern) -> PatternBuildFrame {
-    PatternBuildFrame {
-        bind: pat.bind.clone(),
-        head: pat.head.clone(),
-        class: pat.class,
-        spatial: pat.spatial.clone(),
-        properties: Vec::from(pat.properties.as_slice()),
-        edge_headers: clone_edge_headers(&pat.edges),
-        alt_headers: clone_alt_headers(&pat.edge_alternatives),
+        PatternEdgeSlot::Alt {
+            header,
+            mut cur_alt,
+            rest_cur_alt,
+            rest_alts,
+        } => {
+            cur_alt.push(PatternEdge {
+                axis: header.axis,
+                through: header.through,
+                seal: header.seal,
+                key: header.key,
+                target,
+            });
+            advance_pattern_alts(
+                parent.node,
+                cur_alt,
+                rest_cur_alt,
+                rest_alts,
+                AltResume::CurrentBlock,
+            )
+        }
     }
 }
 
 impl Clone for WrittenPattern {
     fn clone(&self) -> Self {
         if self.edges.is_empty() && self.edge_alternatives.is_empty() {
-            return clone_pattern_leaf(self);
+            return clone_pattern_shell(self);
         }
-        let mut work = vec![PatternCloneStep::Enter(self)];
-        let mut results: Vec<Self> = Vec::new();
-        while let Some(step) = work.pop() {
+        let mut stack: Vec<PatternParentFrame<'_>> = Vec::new();
+        let mut step = advance_pattern_main(
+            clone_pattern_shell(self),
+            self.edges.iter(),
+            self.edge_alternatives.iter(),
+        );
+        loop {
             match step {
-                PatternCloneStep::Enter(pat) => {
-                    let frame = build_pattern_frame(pat);
-                    work.push(PatternCloneStep::Finish(frame));
-                    push_pattern_children(pat, &mut work);
+                PatternAdvance::Descend { parent, target } => {
+                    stack.push(parent);
+                    step = advance_pattern_main(
+                        clone_pattern_shell(target),
+                        target.edges.iter(),
+                        target.edge_alternatives.iter(),
+                    );
                 }
-                PatternCloneStep::Finish(frame) => {
-                    let built = finish_pattern_frame(frame, &mut results);
-                    results.push(built);
+                PatternAdvance::Done(built) => {
+                    let Some(parent) = stack.pop() else {
+                        return built;
+                    };
+                    step = attach_pattern_child(parent, built);
                 }
             }
         }
-        results.pop().unwrap_or_else(|| clone_pattern_leaf(self))
     }
 }
 
@@ -193,143 +266,178 @@ impl Drop for WrittenPattern {
     }
 }
 
-/// Deferred assembly frame for iterative `WrittenValue::clone`.
-enum ValueFinish {
-    /// Reconstruct `WrittenValue::Tuple` from the last `usize` results.
-    Tuple(usize),
-    /// Reconstruct `WrittenValue::Call` from `WordText` and the last `usize` results.
-    Call(WordText, usize),
-    /// Reconstruct `WrittenValue::Add` from the last 2 results.
+/// Binary arithmetic operator kind for `WrittenValue`.
+#[derive(Clone, Copy)]
+enum BinaryValueOp {
+    /// `WrittenValue::Add`.
     Add,
-    /// Reconstruct `WrittenValue::Subtract` from the last 2 results.
+    /// `WrittenValue::Subtract`.
     Subtract,
 }
 
-/// Worklist step for iterative `WrittenValue::clone`.
-enum ValueCloneStep<'a> {
-    /// Inspect and clone a `WrittenValue`.
-    Enter(&'a WrittenValue),
-    /// Assemble a compound `WrittenValue` from cloned children.
-    Finish(ValueFinish),
+/// Typed zipper parent frame for iterative `WrittenValue::clone`.
+enum ValueParentFrame<'a> {
+    /// Cloning elements of `WrittenValue::Tuple`.
+    Tuple {
+        /// Already-cloned leading elements.
+        out: Vec<WrittenValue>,
+        /// Remaining elements after the active child.
+        rest: slice::Iter<'a, WrittenValue>,
+    },
+    /// Cloning arguments of `WrittenValue::Call`.
+    Call {
+        /// Cloned function name.
+        name: WordText,
+        /// Already-cloned leading arguments.
+        out: Vec<WrittenValue>,
+        /// Remaining arguments after the active child.
+        rest: slice::Iter<'a, WrittenValue>,
+    },
+    /// Cloning the left operand of a binary arithmetic `WrittenValue`.
+    BinaryLhs {
+        /// Binary arithmetic operator.
+        op: BinaryValueOp,
+        /// Right operand awaiting cloning after `lhs`.
+        rhs: &'a WrittenValue,
+    },
+    /// Cloning the right operand of a binary arithmetic `WrittenValue`.
+    BinaryRhs {
+        /// Binary arithmetic operator.
+        op: BinaryValueOp,
+        /// Already-cloned left operand.
+        lhs: Box<WrittenValue>,
+    },
 }
 
-/// Result of attempting to clone a `WrittenValue` directly as a leaf without entering the worklist.
-enum LeafWrittenValue {
-    /// Non-recursive leaf cloned directly.
-    Leaf(WrittenValue),
-    /// Compound variant requiring iterative worklist traversal.
-    Compound,
+/// Outcome of entering one `WrittenValue` node in the typed zipper.
+enum ValueEnter<'a> {
+    /// Leaf or empty collection cloned directly.
+    Done(WrittenValue),
+    /// Descend into `child` after pushing `parent` onto the zipper stack.
+    Descend {
+        /// Suspended parent frame awaiting `child`'s clone.
+        parent: ValueParentFrame<'a>,
+        /// Child value to clone next.
+        child: &'a WrittenValue,
+    },
 }
 
-/// Clone a leaf (non-recursive) `WrittenValue` directly.
-fn clone_leaf_value(val: &WrittenValue) -> LeafWrittenValue {
+/// Enter `val`, cloning leaves directly or returning the first child descent frame.
+fn enter_written_value(val: &WrittenValue) -> ValueEnter<'_> {
     match val {
-        WrittenValue::Path(query) => LeafWrittenValue::Leaf(WrittenValue::Path(query.clone())),
-        WrittenValue::Bytes(word) => LeafWrittenValue::Leaf(WrittenValue::Bytes(word.clone())),
-        WrittenValue::ByteSet(set) => LeafWrittenValue::Leaf(WrittenValue::ByteSet(set.clone())),
-        WrittenValue::NumberSet(set) => {
-            LeafWrittenValue::Leaf(WrittenValue::NumberSet(set.clone()))
-        }
-        WrittenValue::Param(word) => LeafWrittenValue::Leaf(WrittenValue::Param(word.clone())),
-        WrittenValue::TupleSet(set) => LeafWrittenValue::Leaf(WrittenValue::TupleSet(set.clone())),
-        WrittenValue::Number(num) => LeafWrittenValue::Leaf(WrittenValue::Number(*num)),
+        WrittenValue::Path(query) => ValueEnter::Done(WrittenValue::Path(query.clone())),
+        WrittenValue::Bytes(word) => ValueEnter::Done(WrittenValue::Bytes(word.clone())),
+        WrittenValue::ByteSet(set) => ValueEnter::Done(WrittenValue::ByteSet(set.clone())),
+        WrittenValue::NumberSet(set) => ValueEnter::Done(WrittenValue::NumberSet(set.clone())),
+        WrittenValue::Param(word) => ValueEnter::Done(WrittenValue::Param(word.clone())),
+        WrittenValue::TupleSet(set) => ValueEnter::Done(WrittenValue::TupleSet(set.clone())),
+        WrittenValue::Number(num) => ValueEnter::Done(WrittenValue::Number(*num)),
         WrittenValue::Property(slot, prop) => {
-            LeafWrittenValue::Leaf(WrittenValue::Property(slot.clone(), prop.clone()))
+            ValueEnter::Done(WrittenValue::Property(slot.clone(), prop.clone()))
         }
-        WrittenValue::Tuple(_)
-        | WrittenValue::Call(..)
-        | WrittenValue::Add(..)
-        | WrittenValue::Subtract(..) => LeafWrittenValue::Compound,
-    }
-}
-
-/// Pop children from `results` to assemble one compound `WrittenValue`.
-fn finish_value_frame(frame: ValueFinish, results: &mut Vec<WrittenValue>) -> WrittenValue {
-    match frame {
-        ValueFinish::Tuple(len) => {
-            let start = results.len().saturating_sub(len);
-            WrittenValue::Tuple(results.drain(start..).collect())
-        }
-        ValueFinish::Call(name, len) => {
-            let start = results.len().saturating_sub(len);
-            WrittenValue::Call(name, results.drain(start..).collect())
-        }
-        ValueFinish::Add => {
-            let rhs = results
-                .pop()
-                .unwrap_or(WrittenValue::Number(Integer::from(0_i64)));
-            let lhs = results
-                .pop()
-                .unwrap_or(WrittenValue::Number(Integer::from(0_i64)));
-            WrittenValue::Add(Box::new(lhs), Box::new(rhs))
-        }
-        ValueFinish::Subtract => {
-            let rhs = results
-                .pop()
-                .unwrap_or(WrittenValue::Number(Integer::from(0_i64)));
-            let lhs = results
-                .pop()
-                .unwrap_or(WrittenValue::Number(Integer::from(0_i64)));
-            WrittenValue::Subtract(Box::new(lhs), Box::new(rhs))
-        }
-    }
-}
-
-/// Schedule child clone steps for a compound `WrittenValue`.
-fn schedule_compound_value<'a>(val: &'a WrittenValue, work: &mut Vec<ValueCloneStep<'a>>) {
-    match val {
         WrittenValue::Tuple(items) => {
-            work.push(ValueCloneStep::Finish(ValueFinish::Tuple(items.len())));
-            work.extend(items.iter().rev().map(ValueCloneStep::Enter));
+            let mut rest = items.iter();
+            match rest.next() {
+                Some(first) => ValueEnter::Descend {
+                    parent: ValueParentFrame::Tuple {
+                        out: Vec::with_capacity(items.len()),
+                        rest,
+                    },
+                    child: first,
+                },
+                None => ValueEnter::Done(WrittenValue::Tuple(Vec::new())),
+            }
         }
         WrittenValue::Call(name, args) => {
-            work.push(ValueCloneStep::Finish(ValueFinish::Call(
-                name.clone(),
-                args.len(),
-            )));
-            work.extend(args.iter().rev().map(ValueCloneStep::Enter));
+            let mut rest = args.iter();
+            match rest.next() {
+                Some(first) => ValueEnter::Descend {
+                    parent: ValueParentFrame::Call {
+                        name: name.clone(),
+                        out: Vec::with_capacity(args.len()),
+                        rest,
+                    },
+                    child: first,
+                },
+                None => ValueEnter::Done(WrittenValue::Call(name.clone(), Vec::new())),
+            }
         }
-        WrittenValue::Add(lhs, rhs) => {
-            work.push(ValueCloneStep::Finish(ValueFinish::Add));
-            work.push(ValueCloneStep::Enter(rhs));
-            work.push(ValueCloneStep::Enter(lhs));
+        WrittenValue::Add(lhs, rhs) => ValueEnter::Descend {
+            parent: ValueParentFrame::BinaryLhs {
+                op: BinaryValueOp::Add,
+                rhs,
+            },
+            child: lhs,
+        },
+        WrittenValue::Subtract(lhs, rhs) => ValueEnter::Descend {
+            parent: ValueParentFrame::BinaryLhs {
+                op: BinaryValueOp::Subtract,
+                rhs,
+            },
+            child: lhs,
+        },
+    }
+}
+
+/// Attach a completed child `built` into `parent` and either descend into the next sibling or finish.
+fn attach_written_value(parent: ValueParentFrame<'_>, built: WrittenValue) -> ValueEnter<'_> {
+    match parent {
+        ValueParentFrame::Tuple { mut out, mut rest } => {
+            out.push(built);
+            match rest.next() {
+                Some(next) => ValueEnter::Descend {
+                    parent: ValueParentFrame::Tuple { out, rest },
+                    child: next,
+                },
+                None => ValueEnter::Done(WrittenValue::Tuple(out)),
+            }
         }
-        WrittenValue::Subtract(lhs, rhs) => {
-            work.push(ValueCloneStep::Finish(ValueFinish::Subtract));
-            work.push(ValueCloneStep::Enter(rhs));
-            work.push(ValueCloneStep::Enter(lhs));
+        ValueParentFrame::Call {
+            name,
+            mut out,
+            mut rest,
+        } => {
+            out.push(built);
+            match rest.next() {
+                Some(next) => ValueEnter::Descend {
+                    parent: ValueParentFrame::Call { name, out, rest },
+                    child: next,
+                },
+                None => ValueEnter::Done(WrittenValue::Call(name, out)),
+            }
         }
-        WrittenValue::Path(_)
-        | WrittenValue::Bytes(_)
-        | WrittenValue::ByteSet(_)
-        | WrittenValue::NumberSet(_)
-        | WrittenValue::Param(_)
-        | WrittenValue::TupleSet(_)
-        | WrittenValue::Number(_)
-        | WrittenValue::Property(..) => {}
+        ValueParentFrame::BinaryLhs { op, rhs } => ValueEnter::Descend {
+            parent: ValueParentFrame::BinaryRhs {
+                op,
+                lhs: Box::new(built),
+            },
+            child: rhs,
+        },
+        ValueParentFrame::BinaryRhs { op, lhs } => ValueEnter::Done(match op {
+            BinaryValueOp::Add => WrittenValue::Add(lhs, Box::new(built)),
+            BinaryValueOp::Subtract => WrittenValue::Subtract(lhs, Box::new(built)),
+        }),
     }
 }
 
 impl Clone for WrittenValue {
     fn clone(&self) -> Self {
-        if let LeafWrittenValue::Leaf(leaf) = clone_leaf_value(self) {
-            return leaf;
-        }
-        let mut work = vec![ValueCloneStep::Enter(self)];
-        let mut results: Vec<Self> = Vec::new();
-        while let Some(step) = work.pop() {
+        let mut stack: Vec<ValueParentFrame<'_>> = Vec::new();
+        let mut step = enter_written_value(self);
+        loop {
             match step {
-                ValueCloneStep::Enter(val) => match clone_leaf_value(val) {
-                    LeafWrittenValue::Leaf(leaf) => results.push(leaf),
-                    LeafWrittenValue::Compound => schedule_compound_value(val, &mut work),
-                },
-                ValueCloneStep::Finish(frame) => {
-                    let built = finish_value_frame(frame, &mut results);
-                    results.push(built);
+                ValueEnter::Descend { parent, child } => {
+                    stack.push(parent);
+                    step = enter_written_value(child);
+                }
+                ValueEnter::Done(built) => {
+                    let Some(parent) = stack.pop() else {
+                        return built;
+                    };
+                    step = attach_written_value(parent, built);
                 }
             }
         }
-        results.pop().unwrap_or(Self::Number(Integer::from(0_i64)))
     }
 }
 
@@ -376,38 +484,65 @@ impl Drop for WrittenValue {
     }
 }
 
-/// Deferred assembly frame for iterative `WrittenComparePredicate::clone`.
-enum PredFinish {
-    /// Assemble `And(lhs, rhs)` from the last 2 results.
+/// Binary logical connective for `WrittenComparePredicate`.
+#[derive(Clone, Copy)]
+enum BinaryPredOp {
+    /// `WrittenComparePredicate::And`.
     And,
-    /// Assemble `Or(lhs, rhs)` from the last 2 results.
+    /// `WrittenComparePredicate::Or`.
     Or,
-    /// Assemble `NotExists` with an explicit child predicate.
+}
+
+/// Boxed non-recursive header of `WrittenComparePredicate::Count` keeping `PredParentFrame` compact.
+struct CountPredHeader {
+    /// Cloned binding.
+    binding: WrittenCompareBinding,
+    /// Cloned distinct spec.
+    distinct: WrittenDistinctSpec,
+    /// Cloned operator.
+    operator: WordText,
+    /// Cloned right-hand value.
+    rhs: WrittenValue,
+}
+
+/// Typed zipper parent frame for iterative `WrittenComparePredicate::clone`.
+enum PredParentFrame<'a> {
+    /// Cloning the left operand of `And` / `Or`.
+    BinaryLhs {
+        /// Logical connective.
+        op: BinaryPredOp,
+        /// Right operand awaiting cloning.
+        rhs: &'a WrittenComparePredicate,
+    },
+    /// Cloning the right operand of `And` / `Or`.
+    BinaryRhs {
+        /// Logical connective.
+        op: BinaryPredOp,
+        /// Already-cloned left operand.
+        lhs: Box<WrittenComparePredicate>,
+    },
+    /// Cloning the child predicate of `NotExists`.
     NotExists(WrittenCompareBinding),
-    /// Assemble `Exists` with an explicit child predicate.
+    /// Cloning the child predicate of `Exists`.
     Exists(WrittenCompareBinding),
-    /// Assemble `Count` with an explicit child predicate.
-    Count {
-        /// Cloned binding.
-        binding: WrittenCompareBinding,
-        /// Cloned distinct spec.
-        distinct: WrittenDistinctSpec,
-        /// Cloned operator.
-        operator: WordText,
-        /// Cloned right-hand value.
-        rhs: WrittenValue,
+    /// Cloning the child predicate of `Count`.
+    Count(Box<CountPredHeader>),
+}
+
+/// Outcome of entering one `WrittenComparePredicate` node in the typed zipper.
+enum PredEnter<'a> {
+    /// Leaf predicate cloned directly.
+    Done(WrittenComparePredicate),
+    /// Descend into `child` after pushing `parent` onto the zipper stack.
+    Descend {
+        /// Suspended parent frame awaiting `child`'s clone.
+        parent: PredParentFrame<'a>,
+        /// Child predicate to clone next.
+        child: &'a WrittenComparePredicate,
     },
 }
 
-/// Worklist step for iterative `WrittenComparePredicate::clone`.
-enum PredCloneStep<'a> {
-    /// Inspect and clone a `WrittenComparePredicate`.
-    Enter(&'a WrittenComparePredicate),
-    /// Assemble a compound `WrittenComparePredicate` from cloned children.
-    Finish(PredFinish),
-}
-
-/// Construct a zero-allocation leaf sentinel predicate used when dismantling compound predicates in `Drop`.
+/// Construct a zero-allocation leaf sentinel predicate used only when dismantling predicates in `Drop`.
 fn empty_compare_pred() -> WrittenComparePredicate {
     WrittenComparePredicate::Compare(WrittenComparison {
         left: WrittenValue::Number(Integer::from(0_i64)),
@@ -416,19 +551,11 @@ fn empty_compare_pred() -> WrittenComparePredicate {
     })
 }
 
-/// Result of attempting to clone a `WrittenComparePredicate` directly as a leaf.
-enum LeafComparePred {
-    /// Non-recursive leaf cloned directly.
-    Leaf(WrittenComparePredicate),
-    /// Compound predicate requiring iterative worklist traversal.
-    Compound,
-}
-
-/// Clone a non-recursive `WrittenComparePredicate` directly if it has no child predicates.
-fn clone_leaf_pred(pred: &WrittenComparePredicate) -> LeafComparePred {
+/// Enter `pred`, cloning leaves directly or returning the first child descent frame.
+fn enter_compare_pred(pred: &WrittenComparePredicate) -> PredEnter<'_> {
     match pred {
         WrittenComparePredicate::Compare(cmp) => {
-            LeafComparePred::Leaf(WrittenComparePredicate::Compare(cmp.clone()))
+            PredEnter::Done(WrittenComparePredicate::Compare(cmp.clone()))
         }
         WrittenComparePredicate::Cyclic {
             edge_relation,
@@ -436,7 +563,7 @@ fn clone_leaf_pred(pred: &WrittenComparePredicate) -> LeafComparePred {
             dst_column,
             from_expr,
             to_expr,
-        } => LeafComparePred::Leaf(WrittenComparePredicate::Cyclic {
+        } => PredEnter::Done(WrittenComparePredicate::Cyclic {
             edge_relation: edge_relation.clone(),
             src_column: src_column.clone(),
             dst_column: dst_column.clone(),
@@ -446,14 +573,14 @@ fn clone_leaf_pred(pred: &WrittenComparePredicate) -> LeafComparePred {
         WrittenComparePredicate::NotExists {
             binding,
             predicate: WrittenOptionalPredicate::Unconditional,
-        } => LeafComparePred::Leaf(WrittenComparePredicate::NotExists {
+        } => PredEnter::Done(WrittenComparePredicate::NotExists {
             binding: binding.clone(),
             predicate: WrittenOptionalPredicate::Unconditional,
         }),
         WrittenComparePredicate::Exists {
             binding,
             predicate: WrittenOptionalPredicate::Unconditional,
-        } => LeafComparePred::Leaf(WrittenComparePredicate::Exists {
+        } => PredEnter::Done(WrittenComparePredicate::Exists {
             binding: binding.clone(),
             predicate: WrittenOptionalPredicate::Unconditional,
         }),
@@ -463,153 +590,114 @@ fn clone_leaf_pred(pred: &WrittenComparePredicate) -> LeafComparePred {
             predicate: WrittenOptionalPredicate::Unconditional,
             operator,
             rhs,
-        } => LeafComparePred::Leaf(WrittenComparePredicate::Count {
+        } => PredEnter::Done(WrittenComparePredicate::Count {
             binding: binding.clone(),
             distinct: distinct.clone(),
             predicate: WrittenOptionalPredicate::Unconditional,
             operator: operator.clone(),
             rhs: rhs.clone(),
         }),
-        WrittenComparePredicate::And(..)
-        | WrittenComparePredicate::Or(..)
-        | WrittenComparePredicate::NotExists { .. }
-        | WrittenComparePredicate::Exists { .. }
-        | WrittenComparePredicate::Count { .. } => LeafComparePred::Compound,
-    }
-}
-
-/// Assemble one compound `WrittenComparePredicate` from `frame` and `results`.
-fn finish_pred_frame(
-    frame: PredFinish,
-    results: &mut Vec<WrittenComparePredicate>,
-) -> WrittenComparePredicate {
-    match frame {
-        PredFinish::And => {
-            let rhs = results.pop().unwrap_or_else(empty_compare_pred);
-            let lhs = results.pop().unwrap_or_else(empty_compare_pred);
-            WrittenComparePredicate::And(Box::new(lhs), Box::new(rhs))
-        }
-        PredFinish::Or => {
-            let rhs = results.pop().unwrap_or_else(empty_compare_pred);
-            let lhs = results.pop().unwrap_or_else(empty_compare_pred);
-            WrittenComparePredicate::Or(Box::new(lhs), Box::new(rhs))
-        }
-        PredFinish::NotExists(binding) => {
-            let child = results.pop().unwrap_or_else(empty_compare_pred);
-            WrittenComparePredicate::NotExists {
-                binding,
-                predicate: WrittenOptionalPredicate::Predicate(Box::new(child)),
-            }
-        }
-        PredFinish::Exists(binding) => {
-            let child = results.pop().unwrap_or_else(empty_compare_pred);
-            WrittenComparePredicate::Exists {
-                binding,
-                predicate: WrittenOptionalPredicate::Predicate(Box::new(child)),
-            }
-        }
-        PredFinish::Count {
-            binding,
-            distinct,
-            operator,
-            rhs,
-        } => {
-            let child = results.pop().unwrap_or_else(empty_compare_pred);
-            WrittenComparePredicate::Count {
-                binding,
-                distinct,
-                predicate: WrittenOptionalPredicate::Predicate(Box::new(child)),
-                operator,
+        WrittenComparePredicate::And(lhs, rhs) => PredEnter::Descend {
+            parent: PredParentFrame::BinaryLhs {
+                op: BinaryPredOp::And,
                 rhs,
-            }
-        }
-    }
-}
-
-/// Schedule child clone steps for a compound `WrittenComparePredicate`.
-fn schedule_compound_pred<'a>(
-    pred: &'a WrittenComparePredicate,
-    work: &mut Vec<PredCloneStep<'a>>,
-) {
-    match pred {
-        WrittenComparePredicate::And(lhs, rhs) => {
-            work.push(PredCloneStep::Finish(PredFinish::And));
-            work.push(PredCloneStep::Enter(rhs));
-            work.push(PredCloneStep::Enter(lhs));
-        }
-        WrittenComparePredicate::Or(lhs, rhs) => {
-            work.push(PredCloneStep::Finish(PredFinish::Or));
-            work.push(PredCloneStep::Enter(rhs));
-            work.push(PredCloneStep::Enter(lhs));
-        }
+            },
+            child: lhs,
+        },
+        WrittenComparePredicate::Or(lhs, rhs) => PredEnter::Descend {
+            parent: PredParentFrame::BinaryLhs {
+                op: BinaryPredOp::Or,
+                rhs,
+            },
+            child: lhs,
+        },
         WrittenComparePredicate::NotExists {
             binding,
             predicate: WrittenOptionalPredicate::Predicate(inner),
-        } => {
-            work.push(PredCloneStep::Finish(PredFinish::NotExists(
-                binding.clone(),
-            )));
-            work.push(PredCloneStep::Enter(inner));
-        }
+        } => PredEnter::Descend {
+            parent: PredParentFrame::NotExists(binding.clone()),
+            child: inner,
+        },
         WrittenComparePredicate::Exists {
             binding,
             predicate: WrittenOptionalPredicate::Predicate(inner),
-        } => {
-            work.push(PredCloneStep::Finish(PredFinish::Exists(binding.clone())));
-            work.push(PredCloneStep::Enter(inner));
-        }
+        } => PredEnter::Descend {
+            parent: PredParentFrame::Exists(binding.clone()),
+            child: inner,
+        },
         WrittenComparePredicate::Count {
             binding,
             distinct,
             predicate: WrittenOptionalPredicate::Predicate(inner),
             operator,
             rhs,
-        } => {
-            work.push(PredCloneStep::Finish(PredFinish::Count {
+        } => PredEnter::Descend {
+            parent: PredParentFrame::Count(Box::new(CountPredHeader {
                 binding: binding.clone(),
                 distinct: distinct.clone(),
                 operator: operator.clone(),
                 rhs: rhs.clone(),
-            }));
-            work.push(PredCloneStep::Enter(inner));
+            })),
+            child: inner,
+        },
+    }
+}
+
+/// Attach a completed child `built` into `parent` and either descend into the right operand or finish.
+fn attach_compare_pred(
+    parent: PredParentFrame<'_>,
+    built: WrittenComparePredicate,
+) -> PredEnter<'_> {
+    match parent {
+        PredParentFrame::BinaryLhs { op, rhs } => PredEnter::Descend {
+            parent: PredParentFrame::BinaryRhs {
+                op,
+                lhs: Box::new(built),
+            },
+            child: rhs,
+        },
+        PredParentFrame::BinaryRhs { op, lhs } => PredEnter::Done(match op {
+            BinaryPredOp::And => WrittenComparePredicate::And(lhs, Box::new(built)),
+            BinaryPredOp::Or => WrittenComparePredicate::Or(lhs, Box::new(built)),
+        }),
+        PredParentFrame::NotExists(binding) => {
+            PredEnter::Done(WrittenComparePredicate::NotExists {
+                binding,
+                predicate: WrittenOptionalPredicate::Predicate(Box::new(built)),
+            })
         }
-        WrittenComparePredicate::Compare(_)
-        | WrittenComparePredicate::Cyclic { .. }
-        | WrittenComparePredicate::NotExists {
-            predicate: WrittenOptionalPredicate::Unconditional,
-            ..
-        }
-        | WrittenComparePredicate::Exists {
-            predicate: WrittenOptionalPredicate::Unconditional,
-            ..
-        }
-        | WrittenComparePredicate::Count {
-            predicate: WrittenOptionalPredicate::Unconditional,
-            ..
-        } => {}
+        PredParentFrame::Exists(binding) => PredEnter::Done(WrittenComparePredicate::Exists {
+            binding,
+            predicate: WrittenOptionalPredicate::Predicate(Box::new(built)),
+        }),
+        PredParentFrame::Count(header) => PredEnter::Done(WrittenComparePredicate::Count {
+            binding: header.binding,
+            distinct: header.distinct,
+            predicate: WrittenOptionalPredicate::Predicate(Box::new(built)),
+            operator: header.operator,
+            rhs: header.rhs,
+        }),
     }
 }
 
 impl Clone for WrittenComparePredicate {
     fn clone(&self) -> Self {
-        if let LeafComparePred::Leaf(leaf) = clone_leaf_pred(self) {
-            return leaf;
-        }
-        let mut work = vec![PredCloneStep::Enter(self)];
-        let mut results: Vec<Self> = Vec::new();
-        while let Some(step) = work.pop() {
+        let mut stack: Vec<PredParentFrame<'_>> = Vec::new();
+        let mut step = enter_compare_pred(self);
+        loop {
             match step {
-                PredCloneStep::Enter(pred) => match clone_leaf_pred(pred) {
-                    LeafComparePred::Leaf(leaf) => results.push(leaf),
-                    LeafComparePred::Compound => schedule_compound_pred(pred, &mut work),
-                },
-                PredCloneStep::Finish(frame) => {
-                    let built = finish_pred_frame(frame, &mut results);
-                    results.push(built);
+                PredEnter::Descend { parent, child } => {
+                    stack.push(parent);
+                    step = enter_compare_pred(child);
+                }
+                PredEnter::Done(built) => {
+                    let Some(parent) = stack.pop() else {
+                        return built;
+                    };
+                    step = attach_compare_pred(parent, built);
                 }
             }
         }
-        results.pop().unwrap_or_else(empty_compare_pred)
     }
 }
 

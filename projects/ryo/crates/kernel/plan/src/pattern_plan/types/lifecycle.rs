@@ -1,14 +1,12 @@
-//! Stack-independent iterative `Drop` and `Clone` implementations for recursive `pattern_plan` types.
+//! Stack-independent iterative `Drop` and typed-zipper `Clone` implementations for recursive `pattern_plan` types.
 
 use super::{
-    CaptureMode, EdgeKey, EdgePath, LineSpatialFilter, MatchElement, MatchValue, Navigation, Seal,
-    Series, StructuralEdge, StructuralMatch, StructuralTest,
+    EdgeKey, EdgePath, MatchValue, Navigation, Seal, Series, StructuralEdge, StructuralMatch,
 };
 use ryo_relations::cells::types::Integer;
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
-use ryo_tree::tree_read::types::KindBits;
-use std::mem;
+use std::{mem, slice};
 
 /// Non-recursive metadata of one `StructuralEdge` preserved across iterative cloning.
 struct StructuralEdgeHeader {
@@ -22,123 +20,97 @@ struct StructuralEdgeHeader {
     key: EdgeKey,
 }
 
-/// Deferred assembly frame for iterative `StructuralMatch::clone`.
-struct MatchBuildFrame {
-    /// Element category.
-    element: MatchElement,
-    /// Cloned allowed kinds.
-    kinds: Vec<KindBits>,
-    /// Cloned line spatial filter.
-    line_spatial: LineSpatialFilter,
-    /// Cloned local tests.
-    tests: Vec<StructuralTest>,
-    /// Capture mode.
-    capture: CaptureMode,
-    /// Cloned non-recursive edge headers.
-    edge_headers: Vec<StructuralEdgeHeader>,
-}
-
-/// Worklist step for iterative `StructuralMatch::clone`.
-enum MatchCloneStep<'a> {
-    /// Enter `StructuralMatch`, schedule children, and push assembly frame.
-    Enter(&'a StructuralMatch),
-    /// Pop child targets and construct `StructuralMatch`.
-    Finish(MatchBuildFrame),
-}
-
-/// Clone non-recursive headers of a `StructuralEdge` slice.
-fn clone_structural_edge_headers(edges: &[StructuralEdge]) -> Vec<StructuralEdgeHeader> {
-    edges
-        .iter()
-        .map(|edge| StructuralEdgeHeader {
-            navigation: edge.navigation,
-            through: edge.through.clone(),
-            seal: edge.seal,
-            key: edge.key,
-        })
-        .collect()
-}
-
-/// Reassemble one `StructuralMatch` from `frame` and the tail of `results`.
-fn finish_match_frame(
-    frame: MatchBuildFrame,
-    results: &mut Vec<StructuralMatch>,
-) -> StructuralMatch {
-    let start = results.len().saturating_sub(frame.edge_headers.len());
-    let mut drained = results.drain(start..);
-    let mut edges = Vec::with_capacity(frame.edge_headers.len());
-    for header in frame.edge_headers {
-        if let Some(target) = drained.next() {
-            edges.push(StructuralEdge {
-                navigation: header.navigation,
-                through: header.through,
-                seal: header.seal,
-                key: header.key,
-                target,
-            });
-        }
-    }
-    StructuralMatch {
-        element: frame.element,
-        kinds: frame.kinds,
-        line_spatial: frame.line_spatial,
-        tests: frame.tests,
-        edges,
-        capture: frame.capture,
+/// Clone non-recursive metadata of one `StructuralEdge`.
+fn clone_structural_edge_header(edge: &StructuralEdge) -> StructuralEdgeHeader {
+    StructuralEdgeHeader {
+        navigation: edge.navigation,
+        through: edge.through.clone(),
+        seal: edge.seal,
+        key: edge.key,
     }
 }
 
-/// Clone non-recursive fields of a leaf `StructuralMatch` with no child edges.
-fn clone_match_leaf(shape: &StructuralMatch) -> StructuralMatch {
+/// Clone non-recursive fields of `shape`, pre-sizing its edge vector for iterative population.
+fn clone_match_shell(shape: &StructuralMatch) -> StructuralMatch {
     StructuralMatch {
         element: shape.element,
         kinds: Vec::from(shape.kinds.as_slice()),
         line_spatial: shape.line_spatial.clone(),
         tests: Vec::from(shape.tests.as_slice()),
-        edges: Vec::new(),
+        edges: Vec::with_capacity(shape.edges.len()),
         capture: shape.capture,
     }
 }
 
-/// Capture non-recursive fields and edge headers of `shape` into a deferred assembly frame.
-fn build_match_frame(shape: &StructuralMatch) -> MatchBuildFrame {
-    MatchBuildFrame {
-        element: shape.element,
-        kinds: Vec::from(shape.kinds.as_slice()),
-        line_spatial: shape.line_spatial.clone(),
-        tests: Vec::from(shape.tests.as_slice()),
-        capture: shape.capture,
-        edge_headers: clone_structural_edge_headers(&shape.edges),
+/// Typed zipper parent frame for iterative `StructuralMatch::clone`.
+struct MatchParentFrame<'a> {
+    /// Partially constructed parent `StructuralMatch`.
+    node: StructuralMatch,
+    /// Metadata of the currently cloning child edge.
+    header: StructuralEdgeHeader,
+    /// Remaining outgoing edges of `node` after the active child.
+    rest_edges: slice::Iter<'a, StructuralEdge>,
+}
+
+/// Next step while advancing a `StructuralMatch` through its outgoing edges.
+enum MatchAdvance<'a> {
+    /// Descend into `target` after pushing `parent` onto the zipper stack.
+    Descend {
+        /// Suspended parent frame awaiting `target`'s clone.
+        parent: MatchParentFrame<'a>,
+        /// Child shape to clone next.
+        target: &'a StructuralMatch,
+    },
+    /// All edges of `node` are cloned and attached.
+    Done(StructuralMatch),
+}
+
+/// Advance `node` to its next unvisited edge or completion.
+fn advance_match(
+    node: StructuralMatch,
+    mut rest_edges: slice::Iter<'_, StructuralEdge>,
+) -> MatchAdvance<'_> {
+    match rest_edges.next() {
+        Some(edge) => MatchAdvance::Descend {
+            parent: MatchParentFrame {
+                node,
+                header: clone_structural_edge_header(edge),
+                rest_edges,
+            },
+            target: &edge.target,
+        },
+        None => MatchAdvance::Done(node),
     }
 }
 
 impl Clone for StructuralMatch {
     fn clone(&self) -> Self {
         if self.edges.is_empty() {
-            return clone_match_leaf(self);
+            return clone_match_shell(self);
         }
-        let mut work = vec![MatchCloneStep::Enter(self)];
-        let mut results: Vec<Self> = Vec::new();
-        while let Some(step) = work.pop() {
+        let mut stack: Vec<MatchParentFrame<'_>> = Vec::new();
+        let mut step = advance_match(clone_match_shell(self), self.edges.iter());
+        loop {
             match step {
-                MatchCloneStep::Enter(shape) => {
-                    let frame = build_match_frame(shape);
-                    work.push(MatchCloneStep::Finish(frame));
-                    work.extend(
-                        shape
-                            .edges
-                            .iter()
-                            .rev()
-                            .map(|edge| MatchCloneStep::Enter(&edge.target)),
-                    );
+                MatchAdvance::Descend { parent, target } => {
+                    stack.push(parent);
+                    step = advance_match(clone_match_shell(target), target.edges.iter());
                 }
-                MatchCloneStep::Finish(frame) => {
-                    let built = finish_match_frame(frame, &mut results);
-                    results.push(built);
+                MatchAdvance::Done(built) => {
+                    let Some(mut parent) = stack.pop() else {
+                        return built;
+                    };
+                    parent.node.edges.push(StructuralEdge {
+                        navigation: parent.header.navigation,
+                        through: parent.header.through,
+                        seal: parent.header.seal,
+                        key: parent.header.key,
+                        target: built,
+                    });
+                    step = advance_match(parent.node, parent.rest_edges);
                 }
             }
         }
-        results.pop().unwrap_or_else(|| clone_match_leaf(self))
     }
 }
 
@@ -285,293 +257,228 @@ impl Drop for Series {
     }
 }
 
-/// Deferred assembly frame for iterative `MatchValue`/`Series` cloning.
-enum ExprFinish {
-    /// Assemble `MatchValue::Tuple`.
-    Tuple(usize),
-    /// Assemble `MatchValue::StripPrefix`.
+/// Unary `MatchValue -> MatchValue` wrapper kind.
+enum UnaryValOp {
+    /// `MatchValue::StripPrefix`.
     StripPrefix(WordText),
-    /// Assemble `MatchValue::StripSuffix`.
+    /// `MatchValue::StripSuffix`.
     StripSuffix(WordText),
-    /// Assemble `MatchValue::Concat`.
-    Concat,
-    /// Assemble `MatchValue::Lower`.
+    /// `MatchValue::Lower`.
     Lower,
-    /// Assemble `MatchValue::NaturalKey`.
+    /// `MatchValue::NaturalKey`.
     NaturalKey,
-    /// Assemble `MatchValue::CharLen`.
+    /// `MatchValue::CharLen`.
     CharLen,
-    /// Assemble `MatchValue::CountMatches`.
+    /// `MatchValue::CountMatches`.
     CountMatches(WordText),
-    /// Assemble `MatchValue::DistinctMatches`.
+    /// `MatchValue::DistinctMatches`.
     DistinctMatches(WordText),
-    /// Assemble `MatchValue::Maximum`.
-    Maximum,
-    /// Assemble `MatchValue::DistinctCount`.
-    DistinctCount,
-    /// Assemble `MatchValue::FirstInFile`.
+    /// `MatchValue::FirstInFile`.
     FirstInFile,
-    /// Assemble `MatchValue::PrevInFile`.
+    /// `MatchValue::PrevInFile`.
     PrevInFile,
-    /// Assemble `MatchValue::PriorCountInFile`.
+    /// `MatchValue::PriorCountInFile`.
     PriorCountInFile,
-    /// Assemble `MatchValue::CountInFile`.
+    /// `MatchValue::CountInFile`.
     CountInFile,
-    /// Assemble `MatchValue::Add`.
+}
+
+/// Binary `(MatchValue, MatchValue) -> MatchValue` operator kind.
+#[derive(Clone, Copy)]
+enum BinaryValOp {
+    /// `MatchValue::Concat`.
+    Concat,
+    /// `MatchValue::Add`.
     Add,
-    /// Assemble `MatchValue::Subtract`.
+    /// `MatchValue::Subtract`.
     Subtract,
-    /// Assemble `Series::Difference`.
-    SeriesDiff,
-    /// Assemble `Series::PriorMax`.
-    SeriesPriorMax,
-    /// Assemble `Series::Value`.
-    SeriesValue,
 }
 
-/// Worklist step for iterative `MatchValue` / `Series` cloning.
-enum ExprCloneStep<'a> {
-    /// Inspect and clone a `MatchValue`.
+/// Wrapper converting a cloned `Series` into a `MatchValue`.
+#[derive(Clone, Copy)]
+enum SeriesToValOp {
+    /// `MatchValue::Maximum`.
+    Maximum,
+    /// `MatchValue::DistinctCount`.
+    DistinctCount,
+}
+
+/// Binary `(Series, Series) -> Series` operator kind.
+#[derive(Clone, Copy)]
+enum BinarySeriesOp {
+    /// `Series::Difference`.
+    Difference,
+    /// `Series::PriorMax`.
+    PriorMax,
+}
+
+/// Binary `(Series, Series) -> Series` parent frame inside one `Series` subtree.
+enum InnerSeriesParent<'a> {
+    /// Cloning the left series operand of `Difference` or `PriorMax`.
+    BinaryLhs {
+        /// Binary series operator kind.
+        op: BinarySeriesOp,
+        /// Right series operand awaiting cloning.
+        rhs: &'a Series,
+    },
+    /// Cloning the right series operand of `Difference` or `PriorMax`.
+    BinaryRhs {
+        /// Binary series operator kind.
+        op: BinarySeriesOp,
+        /// Already-cloned left series operand.
+        lhs: Box<Series>,
+    },
+}
+
+/// Active `Series` subtree owned by a `MatchValue::Maximum` or `MatchValue::DistinctCount` wrapper.
+struct WrappedSeriesFrame<'a> {
+    /// Enclosing `MatchValue` constructor waiting for this `Series` subtree.
+    wrap_op: SeriesToValOp,
+    /// Binary operator frames active within this `Series` subtree.
+    inner_parents: Vec<InnerSeriesParent<'a>>,
+}
+
+/// Typed zipper parent frame awaiting a completed `MatchValue`.
+enum ValParent<'a> {
+    /// Cloning elements of `MatchValue::Tuple`.
+    Tuple {
+        /// Already-cloned leading elements.
+        out: Vec<MatchValue>,
+        /// Remaining elements after the active child.
+        rest: slice::Iter<'a, MatchValue>,
+    },
+    /// Cloning the inner operand of a unary `MatchValue`.
+    Unary(UnaryValOp),
+    /// Cloning the left operand of a binary `MatchValue`.
+    BinaryLhs {
+        /// Binary operator kind.
+        op: BinaryValOp,
+        /// Right operand awaiting cloning.
+        rhs: &'a MatchValue,
+    },
+    /// Cloning the right operand of a binary `MatchValue`.
+    BinaryRhs {
+        /// Binary operator kind.
+        op: BinaryValOp,
+        /// Already-cloned left operand.
+        lhs: Box<MatchValue>,
+    },
+    /// Cloning the inner value of a `Series::Value` nested inside a `WrappedSeriesFrame`.
+    ReturnToSeries(WrappedSeriesFrame<'a>),
+}
+
+/// Active state of a `MatchValue`-rooted typed zipper (zero impossible states, zero fallbacks).
+enum ValZipperStep<'a> {
+    /// Enter and clone a `MatchValue`.
     EnterVal(&'a MatchValue),
-    /// Inspect and clone a `Series`.
-    EnterSeries(&'a Series),
-    /// Assemble one compound `MatchValue` or `Series`.
-    Finish(ExprFinish),
+    /// Deliver a completed `MatchValue` to the top `ValParent` (or return the cloned root).
+    DeliverVal(MatchValue),
+    /// Enter and clone a `Series` owned by `frame`.
+    EnterSeries(&'a Series, WrappedSeriesFrame<'a>),
+    /// Deliver a completed `Series` into `frame` (winding up to `DeliverVal` once `frame` empties).
+    DeliverSeries(Series, WrappedSeriesFrame<'a>),
 }
 
-/// Result of attempting to clone a `MatchValue` directly as a leaf without entering the worklist.
-enum LeafMatchValue {
-    /// Non-recursive leaf cloned directly.
-    Leaf(MatchValue),
-    /// Compound variant requiring iterative worklist traversal.
-    Compound,
-}
-
-/// Clone a leaf `MatchValue` directly without touching the worklist.
-fn clone_leaf_match_value(val: &MatchValue) -> LeafMatchValue {
-    match val {
-        MatchValue::Path(query) => LeafMatchValue::Leaf(MatchValue::Path(query.clone())),
-        MatchValue::Bytes(word) => LeafMatchValue::Leaf(MatchValue::Bytes(word.clone())),
-        MatchValue::ByteSet(set) => LeafMatchValue::Leaf(MatchValue::ByteSet(set.clone())),
-        MatchValue::TupleSet(set) => LeafMatchValue::Leaf(MatchValue::TupleSet(set.clone())),
-        MatchValue::Number(num) => LeafMatchValue::Leaf(MatchValue::Number(*num)),
-        MatchValue::Read(slot, prop) => LeafMatchValue::Leaf(MatchValue::Read(*slot, *prop)),
-        MatchValue::Between(lhs, rhs) => LeafMatchValue::Leaf(MatchValue::Between(*lhs, *rhs)),
-        MatchValue::LeadingGap(slot) => LeafMatchValue::Leaf(MatchValue::LeadingGap(*slot)),
-        MatchValue::TrailingGap(slot) => LeafMatchValue::Leaf(MatchValue::TrailingGap(*slot)),
-        MatchValue::AncestorCount(slot, kinds) => LeafMatchValue::Leaf(MatchValue::AncestorCount(
-            *slot,
-            Vec::from(kinds.as_slice()),
-        )),
-        MatchValue::ChildCount(slot, kinds) => {
-            LeafMatchValue::Leaf(MatchValue::ChildCount(*slot, Vec::from(kinds.as_slice())))
-        }
-        MatchValue::Tuple(_)
-        | MatchValue::StripPrefix(..)
-        | MatchValue::StripSuffix(..)
-        | MatchValue::Concat(..)
-        | MatchValue::Lower(_)
-        | MatchValue::NaturalKey(_)
-        | MatchValue::CharLen(_)
-        | MatchValue::CountMatches(..)
-        | MatchValue::DistinctMatches(..)
-        | MatchValue::Maximum(_)
-        | MatchValue::DistinctCount(_)
-        | MatchValue::FirstInFile(_)
-        | MatchValue::PrevInFile(_)
-        | MatchValue::PriorCountInFile(_)
-        | MatchValue::CountInFile(_)
-        | MatchValue::Add(..)
-        | MatchValue::Subtract(..) => LeafMatchValue::Compound,
+/// Wrap a completed `Series` into its enclosing `MatchValue`.
+const fn wrap_series_to_val(op: SeriesToValOp, series: Series) -> MatchValue {
+    match op {
+        SeriesToValOp::Maximum => MatchValue::Maximum(series),
+        SeriesToValOp::DistinctCount => MatchValue::DistinctCount(series),
     }
 }
 
-/// Pop one `MatchValue` from `val_results`.
-fn pop_val(val_results: &mut Vec<MatchValue>) -> MatchValue {
-    val_results
-        .pop()
-        .unwrap_or(MatchValue::Number(Integer::from(0_i64)))
+/// Push a unary `MatchValue` parent frame and return its `EnterVal` step.
+fn enter_unary_val<'a>(
+    op: UnaryValOp,
+    inner: &'a MatchValue,
+    val_parents: &mut Vec<ValParent<'a>>,
+) -> ValZipperStep<'a> {
+    val_parents.push(ValParent::Unary(op));
+    ValZipperStep::EnterVal(inner)
 }
 
-/// Pop one `Series` from `series_results`.
-fn pop_series(series_results: &mut Vec<Series>) -> Series {
-    series_results.pop().unwrap_or(Series::Start(Count(0)))
+/// Push a binary `MatchValue` parent frame and return its left-operand `EnterVal` step.
+fn enter_binary_val<'a>(
+    op: BinaryValOp,
+    lhs: &'a MatchValue,
+    rhs: &'a MatchValue,
+    val_parents: &mut Vec<ValParent<'a>>,
+) -> ValZipperStep<'a> {
+    val_parents.push(ValParent::BinaryLhs { op, rhs });
+    ValZipperStep::EnterVal(lhs)
 }
 
-/// Assemble one compound `MatchValue` or `Series` from `frame` and push it to its result stack.
-fn finish_expr_frame(
-    frame: ExprFinish,
-    val_results: &mut Vec<MatchValue>,
-    series_results: &mut Vec<Series>,
-) {
-    match frame {
-        ExprFinish::Tuple(len) => {
-            let start = val_results.len().saturating_sub(len);
-            let items = val_results.drain(start..).collect();
-            val_results.push(MatchValue::Tuple(items));
-        }
-        ExprFinish::StripPrefix(word) => {
-            let inner = pop_val(val_results);
-            val_results.push(MatchValue::StripPrefix(Box::new(inner), word));
-        }
-        ExprFinish::StripSuffix(word) => {
-            let inner = pop_val(val_results);
-            val_results.push(MatchValue::StripSuffix(Box::new(inner), word));
-        }
-        ExprFinish::Concat => {
-            let rhs = pop_val(val_results);
-            let lhs = pop_val(val_results);
-            val_results.push(MatchValue::Concat(Box::new(lhs), Box::new(rhs)));
-        }
-        ExprFinish::Lower => {
-            let inner = pop_val(val_results);
-            val_results.push(MatchValue::Lower(Box::new(inner)));
-        }
-        ExprFinish::NaturalKey => {
-            let inner = pop_val(val_results);
-            val_results.push(MatchValue::NaturalKey(Box::new(inner)));
-        }
-        ExprFinish::CharLen => {
-            let inner = pop_val(val_results);
-            val_results.push(MatchValue::CharLen(Box::new(inner)));
-        }
-        ExprFinish::CountMatches(word) => {
-            let inner = pop_val(val_results);
-            val_results.push(MatchValue::CountMatches(Box::new(inner), word));
-        }
-        ExprFinish::DistinctMatches(word) => {
-            let inner = pop_val(val_results);
-            val_results.push(MatchValue::DistinctMatches(Box::new(inner), word));
-        }
-        ExprFinish::Maximum => {
-            let series = pop_series(series_results);
-            val_results.push(MatchValue::Maximum(series));
-        }
-        ExprFinish::DistinctCount => {
-            let series = pop_series(series_results);
-            val_results.push(MatchValue::DistinctCount(series));
-        }
-        ExprFinish::FirstInFile => {
-            let inner = pop_val(val_results);
-            val_results.push(MatchValue::FirstInFile(Box::new(inner)));
-        }
-        ExprFinish::PrevInFile => {
-            let inner = pop_val(val_results);
-            val_results.push(MatchValue::PrevInFile(Box::new(inner)));
-        }
-        ExprFinish::PriorCountInFile => {
-            let inner = pop_val(val_results);
-            val_results.push(MatchValue::PriorCountInFile(Box::new(inner)));
-        }
-        ExprFinish::CountInFile => {
-            let inner = pop_val(val_results);
-            val_results.push(MatchValue::CountInFile(Box::new(inner)));
-        }
-        ExprFinish::Add => {
-            let rhs = pop_val(val_results);
-            let lhs = pop_val(val_results);
-            val_results.push(MatchValue::Add(Box::new(lhs), Box::new(rhs)));
-        }
-        ExprFinish::Subtract => {
-            let rhs = pop_val(val_results);
-            let lhs = pop_val(val_results);
-            val_results.push(MatchValue::Subtract(Box::new(lhs), Box::new(rhs)));
-        }
-        ExprFinish::SeriesDiff => {
-            let rhs = pop_series(series_results);
-            let lhs = pop_series(series_results);
-            series_results.push(Series::Difference(Box::new(lhs), Box::new(rhs)));
-        }
-        ExprFinish::SeriesPriorMax => {
-            let rhs = pop_series(series_results);
-            let lhs = pop_series(series_results);
-            series_results.push(Series::PriorMax(Box::new(lhs), Box::new(rhs)));
-        }
-        ExprFinish::SeriesValue => {
-            let inner = pop_val(val_results);
-            series_results.push(Series::Value(Box::new(inner)));
-        }
-    }
-}
-
-/// Schedule child steps for a compound `MatchValue`.
-fn schedule_compound_val<'a>(val: &'a MatchValue, work: &mut Vec<ExprCloneStep<'a>>) {
+/// Enter a compound `MatchValue`, pushing its typed parent frame and descending into its first child.
+fn step_enter_compound_val<'a>(
+    val: &'a MatchValue,
+    val_parents: &mut Vec<ValParent<'a>>,
+) -> ValZipperStep<'a> {
     match val {
         MatchValue::Tuple(items) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::Tuple(items.len())));
-            work.extend(items.iter().rev().map(ExprCloneStep::EnterVal));
+            let mut rest = items.iter();
+            match rest.next() {
+                Some(first) => {
+                    val_parents.push(ValParent::Tuple {
+                        out: Vec::with_capacity(items.len()),
+                        rest,
+                    });
+                    ValZipperStep::EnterVal(first)
+                }
+                None => ValZipperStep::DeliverVal(MatchValue::Tuple(Vec::new())),
+            }
         }
         MatchValue::StripPrefix(inner, text) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::StripPrefix(text.clone())));
-            work.push(ExprCloneStep::EnterVal(inner));
+            enter_unary_val(UnaryValOp::StripPrefix(text.clone()), inner, val_parents)
         }
         MatchValue::StripSuffix(inner, text) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::StripSuffix(text.clone())));
-            work.push(ExprCloneStep::EnterVal(inner));
+            enter_unary_val(UnaryValOp::StripSuffix(text.clone()), inner, val_parents)
         }
-        MatchValue::Concat(lhs, rhs) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::Concat));
-            work.push(ExprCloneStep::EnterVal(rhs));
-            work.push(ExprCloneStep::EnterVal(lhs));
-        }
-        MatchValue::Lower(inner) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::Lower));
-            work.push(ExprCloneStep::EnterVal(inner));
-        }
+        MatchValue::Lower(inner) => enter_unary_val(UnaryValOp::Lower, inner, val_parents),
         MatchValue::NaturalKey(inner) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::NaturalKey));
-            work.push(ExprCloneStep::EnterVal(inner));
+            enter_unary_val(UnaryValOp::NaturalKey, inner, val_parents)
         }
-        MatchValue::CharLen(inner) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::CharLen));
-            work.push(ExprCloneStep::EnterVal(inner));
-        }
+        MatchValue::CharLen(inner) => enter_unary_val(UnaryValOp::CharLen, inner, val_parents),
         MatchValue::CountMatches(inner, text) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::CountMatches(
-                text.clone(),
-            )));
-            work.push(ExprCloneStep::EnterVal(inner));
+            enter_unary_val(UnaryValOp::CountMatches(text.clone()), inner, val_parents)
         }
-        MatchValue::DistinctMatches(inner, text) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::DistinctMatches(
-                text.clone(),
-            )));
-            work.push(ExprCloneStep::EnterVal(inner));
-        }
-        MatchValue::Maximum(series) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::Maximum));
-            work.push(ExprCloneStep::EnterSeries(series));
-        }
-        MatchValue::DistinctCount(series) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::DistinctCount));
-            work.push(ExprCloneStep::EnterSeries(series));
-        }
+        MatchValue::DistinctMatches(inner, text) => enter_unary_val(
+            UnaryValOp::DistinctMatches(text.clone()),
+            inner,
+            val_parents,
+        ),
         MatchValue::FirstInFile(inner) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::FirstInFile));
-            work.push(ExprCloneStep::EnterVal(inner));
+            enter_unary_val(UnaryValOp::FirstInFile, inner, val_parents)
         }
         MatchValue::PrevInFile(inner) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::PrevInFile));
-            work.push(ExprCloneStep::EnterVal(inner));
+            enter_unary_val(UnaryValOp::PrevInFile, inner, val_parents)
         }
         MatchValue::PriorCountInFile(inner) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::PriorCountInFile));
-            work.push(ExprCloneStep::EnterVal(inner));
+            enter_unary_val(UnaryValOp::PriorCountInFile, inner, val_parents)
         }
         MatchValue::CountInFile(inner) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::CountInFile));
-            work.push(ExprCloneStep::EnterVal(inner));
+            enter_unary_val(UnaryValOp::CountInFile, inner, val_parents)
         }
-        MatchValue::Add(lhs, rhs) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::Add));
-            work.push(ExprCloneStep::EnterVal(rhs));
-            work.push(ExprCloneStep::EnterVal(lhs));
+        MatchValue::Concat(lhs, rhs) => {
+            enter_binary_val(BinaryValOp::Concat, lhs, rhs, val_parents)
         }
+        MatchValue::Add(lhs, rhs) => enter_binary_val(BinaryValOp::Add, lhs, rhs, val_parents),
         MatchValue::Subtract(lhs, rhs) => {
-            work.push(ExprCloneStep::Finish(ExprFinish::Subtract));
-            work.push(ExprCloneStep::EnterVal(rhs));
-            work.push(ExprCloneStep::EnterVal(lhs));
+            enter_binary_val(BinaryValOp::Subtract, lhs, rhs, val_parents)
         }
+        MatchValue::Maximum(series) => ValZipperStep::EnterSeries(
+            series,
+            WrappedSeriesFrame {
+                wrap_op: SeriesToValOp::Maximum,
+                inner_parents: Vec::new(),
+            },
+        ),
+        MatchValue::DistinctCount(series) => ValZipperStep::EnterSeries(
+            series,
+            WrappedSeriesFrame {
+                wrap_op: SeriesToValOp::DistinctCount,
+                inner_parents: Vec::new(),
+            },
+        ),
         MatchValue::Path(_)
         | MatchValue::Bytes(_)
         | MatchValue::ByteSet(_)
@@ -582,78 +489,267 @@ fn schedule_compound_val<'a>(val: &'a MatchValue, work: &mut Vec<ExprCloneStep<'
         | MatchValue::LeadingGap(_)
         | MatchValue::TrailingGap(_)
         | MatchValue::AncestorCount(..)
-        | MatchValue::ChildCount(..) => {}
+        | MatchValue::ChildCount(..) => ValZipperStep::EnterVal(val),
     }
 }
 
-/// Run the shared iterative worklist cloning mutually recursive `MatchValue`/`Series` trees.
-fn run_expr_clone(
-    mut work: Vec<ExprCloneStep<'_>>,
-    val_results: &mut Vec<MatchValue>,
-    series_results: &mut Vec<Series>,
-) {
-    while let Some(step) = work.pop() {
-        match step {
-            ExprCloneStep::EnterVal(val) => match clone_leaf_match_value(val) {
-                LeafMatchValue::Leaf(leaf) => val_results.push(leaf),
-                LeafMatchValue::Compound => schedule_compound_val(val, &mut work),
-            },
-            ExprCloneStep::EnterSeries(series) => match series {
-                Series::Start(slot) => series_results.push(Series::Start(*slot)),
-                Series::Column(slot, prop) => series_results.push(Series::Column(*slot, *prop)),
-                Series::Difference(lhs, rhs) => {
-                    work.push(ExprCloneStep::Finish(ExprFinish::SeriesDiff));
-                    work.push(ExprCloneStep::EnterSeries(rhs));
-                    work.push(ExprCloneStep::EnterSeries(lhs));
-                }
-                Series::PriorMax(lhs, rhs) => {
-                    work.push(ExprCloneStep::Finish(ExprFinish::SeriesPriorMax));
-                    work.push(ExprCloneStep::EnterSeries(rhs));
-                    work.push(ExprCloneStep::EnterSeries(lhs));
-                }
-                Series::Value(inner) => {
-                    work.push(ExprCloneStep::Finish(ExprFinish::SeriesValue));
-                    work.push(ExprCloneStep::EnterVal(inner));
-                }
-            },
-            ExprCloneStep::Finish(frame) => {
-                finish_expr_frame(frame, val_results, series_results);
-            }
+/// Enter `val`, either producing a cloned leaf directly or delegating to `step_enter_compound_val`.
+fn step_enter_val<'a>(
+    val: &'a MatchValue,
+    val_parents: &mut Vec<ValParent<'a>>,
+) -> ValZipperStep<'a> {
+    match val {
+        MatchValue::Path(query) => ValZipperStep::DeliverVal(MatchValue::Path(query.clone())),
+        MatchValue::Bytes(word) => ValZipperStep::DeliverVal(MatchValue::Bytes(word.clone())),
+        MatchValue::ByteSet(set) => ValZipperStep::DeliverVal(MatchValue::ByteSet(set.clone())),
+        MatchValue::TupleSet(set) => ValZipperStep::DeliverVal(MatchValue::TupleSet(set.clone())),
+        MatchValue::Number(num) => ValZipperStep::DeliverVal(MatchValue::Number(*num)),
+        MatchValue::Read(slot, prop) => ValZipperStep::DeliverVal(MatchValue::Read(*slot, *prop)),
+        MatchValue::Between(lhs, rhs) => ValZipperStep::DeliverVal(MatchValue::Between(*lhs, *rhs)),
+        MatchValue::LeadingGap(slot) => ValZipperStep::DeliverVal(MatchValue::LeadingGap(*slot)),
+        MatchValue::TrailingGap(slot) => ValZipperStep::DeliverVal(MatchValue::TrailingGap(*slot)),
+        MatchValue::AncestorCount(slot, kinds) => ValZipperStep::DeliverVal(
+            MatchValue::AncestorCount(*slot, Vec::from(kinds.as_slice())),
+        ),
+        MatchValue::ChildCount(slot, kinds) => {
+            ValZipperStep::DeliverVal(MatchValue::ChildCount(*slot, Vec::from(kinds.as_slice())))
+        }
+        MatchValue::Tuple(_)
+        | MatchValue::StripPrefix(..)
+        | MatchValue::StripSuffix(..)
+        | MatchValue::Lower(_)
+        | MatchValue::NaturalKey(_)
+        | MatchValue::CharLen(_)
+        | MatchValue::CountMatches(..)
+        | MatchValue::DistinctMatches(..)
+        | MatchValue::FirstInFile(_)
+        | MatchValue::PrevInFile(_)
+        | MatchValue::PriorCountInFile(_)
+        | MatchValue::CountInFile(_)
+        | MatchValue::Concat(..)
+        | MatchValue::Add(..)
+        | MatchValue::Subtract(..)
+        | MatchValue::Maximum(_)
+        | MatchValue::DistinctCount(_) => step_enter_compound_val(val, val_parents),
+    }
+}
+
+/// Enter `series` owned by `frame`, pushing onto `frame.inner_parents` or transitioning to `EnterVal`.
+fn step_enter_wrapped_series<'a>(
+    series: &'a Series,
+    mut frame: WrappedSeriesFrame<'a>,
+    val_parents: &mut Vec<ValParent<'a>>,
+) -> ValZipperStep<'a> {
+    match series {
+        Series::Start(slot) => ValZipperStep::DeliverSeries(Series::Start(*slot), frame),
+        Series::Column(slot, prop) => {
+            ValZipperStep::DeliverSeries(Series::Column(*slot, *prop), frame)
+        }
+        Series::Difference(lhs, rhs) => {
+            frame.inner_parents.push(InnerSeriesParent::BinaryLhs {
+                op: BinarySeriesOp::Difference,
+                rhs,
+            });
+            ValZipperStep::EnterSeries(lhs, frame)
+        }
+        Series::PriorMax(lhs, rhs) => {
+            frame.inner_parents.push(InnerSeriesParent::BinaryLhs {
+                op: BinarySeriesOp::PriorMax,
+                rhs,
+            });
+            ValZipperStep::EnterSeries(lhs, frame)
+        }
+        Series::Value(inner) => {
+            val_parents.push(ValParent::ReturnToSeries(frame));
+            ValZipperStep::EnterVal(inner)
         }
     }
+}
+
+/// Apply a unary `MatchValue` constructor to its cloned `inner` operand.
+fn apply_unary_val(op: UnaryValOp, inner: MatchValue) -> MatchValue {
+    match op {
+        UnaryValOp::StripPrefix(word) => MatchValue::StripPrefix(Box::new(inner), word),
+        UnaryValOp::StripSuffix(word) => MatchValue::StripSuffix(Box::new(inner), word),
+        UnaryValOp::Lower => MatchValue::Lower(Box::new(inner)),
+        UnaryValOp::NaturalKey => MatchValue::NaturalKey(Box::new(inner)),
+        UnaryValOp::CharLen => MatchValue::CharLen(Box::new(inner)),
+        UnaryValOp::CountMatches(word) => MatchValue::CountMatches(Box::new(inner), word),
+        UnaryValOp::DistinctMatches(word) => MatchValue::DistinctMatches(Box::new(inner), word),
+        UnaryValOp::FirstInFile => MatchValue::FirstInFile(Box::new(inner)),
+        UnaryValOp::PrevInFile => MatchValue::PrevInFile(Box::new(inner)),
+        UnaryValOp::PriorCountInFile => MatchValue::PriorCountInFile(Box::new(inner)),
+        UnaryValOp::CountInFile => MatchValue::CountInFile(Box::new(inner)),
+    }
+}
+
+/// Deliver a completed `MatchValue` to its `parent` frame.
+fn step_deliver_val<'a>(
+    parent: ValParent<'a>,
+    built: MatchValue,
+    val_parents: &mut Vec<ValParent<'a>>,
+) -> ValZipperStep<'a> {
+    match parent {
+        ValParent::Tuple { mut out, mut rest } => {
+            out.push(built);
+            match rest.next() {
+                Some(next) => {
+                    val_parents.push(ValParent::Tuple { out, rest });
+                    ValZipperStep::EnterVal(next)
+                }
+                None => ValZipperStep::DeliverVal(MatchValue::Tuple(out)),
+            }
+        }
+        ValParent::Unary(op) => ValZipperStep::DeliverVal(apply_unary_val(op, built)),
+        ValParent::BinaryLhs { op, rhs } => {
+            val_parents.push(ValParent::BinaryRhs {
+                op,
+                lhs: Box::new(built),
+            });
+            ValZipperStep::EnterVal(rhs)
+        }
+        ValParent::BinaryRhs { op, lhs } => ValZipperStep::DeliverVal(match op {
+            BinaryValOp::Concat => MatchValue::Concat(lhs, Box::new(built)),
+            BinaryValOp::Add => MatchValue::Add(lhs, Box::new(built)),
+            BinaryValOp::Subtract => MatchValue::Subtract(lhs, Box::new(built)),
+        }),
+        ValParent::ReturnToSeries(frame) => {
+            ValZipperStep::DeliverSeries(Series::Value(Box::new(built)), frame)
+        }
+    }
+}
+
+/// Deliver a completed `Series` into `frame`, winding up to `DeliverVal` once `frame` finishes.
+fn step_deliver_wrapped_series(
+    built: Series,
+    mut frame: WrappedSeriesFrame<'_>,
+) -> ValZipperStep<'_> {
+    match frame.inner_parents.pop() {
+        Some(InnerSeriesParent::BinaryLhs { op, rhs }) => {
+            frame.inner_parents.push(InnerSeriesParent::BinaryRhs {
+                op,
+                lhs: Box::new(built),
+            });
+            ValZipperStep::EnterSeries(rhs, frame)
+        }
+        Some(InnerSeriesParent::BinaryRhs { op, lhs }) => {
+            let combined = match op {
+                BinarySeriesOp::Difference => Series::Difference(lhs, Box::new(built)),
+                BinarySeriesOp::PriorMax => Series::PriorMax(lhs, Box::new(built)),
+            };
+            ValZipperStep::DeliverSeries(combined, frame)
+        }
+        None => ValZipperStep::DeliverVal(wrap_series_to_val(frame.wrap_op, built)),
+    }
+}
+
+/// Advance one step of the `ValZipperStep` machine, returning `Some(root_val)` only when `val_parents` empties.
+fn advance_val_zipper<'a>(
+    step: ValZipperStep<'a>,
+    val_parents: &mut Vec<ValParent<'a>>,
+) -> ValZipperAdvance<'a> {
+    match step {
+        ValZipperStep::EnterVal(val) => ValZipperAdvance::Next(step_enter_val(val, val_parents)),
+        ValZipperStep::EnterSeries(series, frame) => {
+            ValZipperAdvance::Next(step_enter_wrapped_series(series, frame, val_parents))
+        }
+        ValZipperStep::DeliverSeries(built, frame) => {
+            ValZipperAdvance::Next(step_deliver_wrapped_series(built, frame))
+        }
+        ValZipperStep::DeliverVal(built) => match val_parents.pop() {
+            Some(parent) => ValZipperAdvance::Next(step_deliver_val(parent, built, val_parents)),
+            None => ValZipperAdvance::Done(built),
+        },
+    }
+}
+
+/// Single-step outcome of `advance_val_zipper`.
+enum ValZipperAdvance<'a> {
+    /// Continue iterating with the next zipper step.
+    Next(ValZipperStep<'a>),
+    /// The root `MatchValue` has completed.
+    Done(MatchValue),
 }
 
 impl Clone for MatchValue {
     fn clone(&self) -> Self {
-        if let LeafMatchValue::Leaf(leaf) = clone_leaf_match_value(self) {
-            return leaf;
+        let mut val_parents = Vec::new();
+        let mut step = step_enter_val(self, &mut val_parents);
+        loop {
+            match advance_val_zipper(step, &mut val_parents) {
+                ValZipperAdvance::Next(next) => step = next,
+                ValZipperAdvance::Done(built) => return built,
+            }
         }
-        let mut val_results = Vec::new();
-        let mut series_results = Vec::new();
-        run_expr_clone(
-            vec![ExprCloneStep::EnterVal(self)],
-            &mut val_results,
-            &mut series_results,
-        );
-        pop_val(&mut val_results)
     }
+}
+
+/// Active state of a `Series`-rooted typed zipper reusing `ValZipperStep` for any `Series::Value` subtree.
+enum SeriesZipperStep<'a> {
+    /// Enter and clone a node in the root `Series` tree.
+    EnterRoot(&'a Series),
+    /// Deliver a completed `Series` to `root_parents` (or return the cloned root).
+    DeliverRoot(Series),
+    /// Execute a nested `MatchValue` zipper step whose completion delivers `Series::Value` back to `root_parents`.
+    NestedVal(ValZipperStep<'a>),
 }
 
 impl Clone for Series {
     fn clone(&self) -> Self {
-        match self {
-            Self::Start(slot) => Self::Start(*slot),
-            Self::Column(slot, prop) => Self::Column(*slot, *prop),
-            Self::Difference(..) | Self::PriorMax(..) | Self::Value(_) => {
-                let mut val_results = Vec::new();
-                let mut series_results = Vec::new();
-                run_expr_clone(
-                    vec![ExprCloneStep::EnterSeries(self)],
-                    &mut val_results,
-                    &mut series_results,
-                );
-                pop_series(&mut series_results)
-            }
+        let mut root_parents: Vec<InnerSeriesParent<'_>> = Vec::new();
+        let mut val_parents: Vec<ValParent<'_>> = Vec::new();
+        let mut step = SeriesZipperStep::EnterRoot(self);
+        loop {
+            step = match step {
+                SeriesZipperStep::EnterRoot(series) => match series {
+                    Self::Start(slot) => SeriesZipperStep::DeliverRoot(Self::Start(*slot)),
+                    Self::Column(slot, prop) => {
+                        SeriesZipperStep::DeliverRoot(Self::Column(*slot, *prop))
+                    }
+                    Self::Difference(lhs, rhs) => {
+                        root_parents.push(InnerSeriesParent::BinaryLhs {
+                            op: BinarySeriesOp::Difference,
+                            rhs,
+                        });
+                        SeriesZipperStep::EnterRoot(lhs)
+                    }
+                    Self::PriorMax(lhs, rhs) => {
+                        root_parents.push(InnerSeriesParent::BinaryLhs {
+                            op: BinarySeriesOp::PriorMax,
+                            rhs,
+                        });
+                        SeriesZipperStep::EnterRoot(lhs)
+                    }
+                    Self::Value(inner) => {
+                        SeriesZipperStep::NestedVal(ValZipperStep::EnterVal(inner))
+                    }
+                },
+                SeriesZipperStep::DeliverRoot(built) => match root_parents.pop() {
+                    Some(InnerSeriesParent::BinaryLhs { op, rhs }) => {
+                        root_parents.push(InnerSeriesParent::BinaryRhs {
+                            op,
+                            lhs: Box::new(built),
+                        });
+                        SeriesZipperStep::EnterRoot(rhs)
+                    }
+                    Some(InnerSeriesParent::BinaryRhs { op, lhs }) => {
+                        let combined = match op {
+                            BinarySeriesOp::Difference => Self::Difference(lhs, Box::new(built)),
+                            BinarySeriesOp::PriorMax => Self::PriorMax(lhs, Box::new(built)),
+                        };
+                        SeriesZipperStep::DeliverRoot(combined)
+                    }
+                    None => return built,
+                },
+                SeriesZipperStep::NestedVal(val_step) => {
+                    match advance_val_zipper(val_step, &mut val_parents) {
+                        ValZipperAdvance::Next(next) => SeriesZipperStep::NestedVal(next),
+                        ValZipperAdvance::Done(built_val) => {
+                            SeriesZipperStep::DeliverRoot(Self::Value(Box::new(built_val)))
+                        }
+                    }
+                }
+            };
         }
     }
 }

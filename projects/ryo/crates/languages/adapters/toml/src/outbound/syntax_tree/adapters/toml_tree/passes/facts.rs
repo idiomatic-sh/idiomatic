@@ -105,7 +105,8 @@ pub(in super::super) fn borrowed_text_fact<'a>(
         | SyntaxProperty::PatternSequence
         | SyntaxProperty::PatternIssue
         | SyntaxProperty::PatternReference
-        | SyntaxProperty::BindingTarget => Err(FactMiss::Inapplicable),
+        | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey => Err(FactMiss::Inapplicable),
     }
 }
 
@@ -153,6 +154,7 @@ pub(in super::super) fn node_local_fact(
         | SyntaxProperty::BindingValueReads
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn

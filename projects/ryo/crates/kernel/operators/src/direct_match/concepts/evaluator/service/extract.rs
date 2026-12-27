@@ -504,8 +504,12 @@ where
         window: Err(EvalReject::Undefined),
     };
     let mut rx_idx = Count(0_usize);
-    let Ok(scalar) = condition::eval_scalar_owned(expr, &ctx, &col.regexes, &mut rx_idx) else {
-        return Ok(ExtractCellOutcome::Absent);
+    let scalar = match condition::eval_scalar_owned(expr, &ctx, &col.regexes, &mut rx_idx) {
+        Ok(val) => val,
+        Err(EvalReject::Undefined | EvalReject::Mismatch) => {
+            return Ok(ExtractCellOutcome::Absent);
+        }
+        Err(EvalReject::LibraryFault) => return Err(WalkError::Library),
     };
     let cell = match (col.cell_type, scalar) {
         (CompareCellType::Number, Scalar::Number(num)) => CompareCell::Number(num.0),

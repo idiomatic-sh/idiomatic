@@ -96,22 +96,22 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Instant;
 
 #[derive(Clone, Default)]
-struct PackHitInstruments {
+struct WarmCacheInstruments {
     profiler: Option<ExclusiveProfiler>,
-    hits: Arc<AtomicUsize>,
-    misses: Arc<AtomicUsize>,
+    loaded: Arc<AtomicUsize>,
+    created: Arc<AtomicUsize>,
 }
 
-impl PackHitInstruments {
+impl WarmCacheInstruments {
     fn counts(&self) -> (usize, usize) {
         (
-            self.hits.load(Ordering::Relaxed),
-            self.misses.load(Ordering::Relaxed),
+            self.loaded.load(Ordering::Relaxed),
+            self.created.load(Ordering::Relaxed),
         )
     }
 }
 
-impl Instruments for PackHitInstruments {
+impl Instruments for WarmCacheInstruments {
     type Start = Option<exclusive::Start>;
 
     fn enter(&self, point: PointName) -> Self::Start {
@@ -154,11 +154,11 @@ impl Instruments for PackHitInstruments {
 
     #[inline]
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
-        if point == const { point_literal(b"load.group") } {
-            if outcome == const { outcome_literal(b"hit") } {
-                self.hits.fetch_add(1, Ordering::Relaxed);
-            } else if outcome == const { outcome_literal(b"miss") } {
-                self.misses.fetch_add(1, Ordering::Relaxed);
+        if point == const { point_literal(b"warm_cache.load") } {
+            if outcome == const { outcome_literal(b"loaded") } {
+                self.loaded.fetch_add(1, Ordering::Relaxed);
+            } else if outcome == const { outcome_literal(b"created") } {
+                self.created.fetch_add(1, Ordering::Relaxed);
             }
         }
     }
@@ -241,6 +241,7 @@ struct PassSummary {
     rules_loaded: usize,
     files_listed: usize,
     files_selected: usize,
+    selected_paths_sha256: String,
     wall_ms: f64,
     cpu_ms: f64,
     rows_emitted: usize,
@@ -277,9 +278,9 @@ struct PassSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     incremental_scope: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    ryopack_hits: Option<usize>,
+    warm_cache_loaded: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    ryopack_misses: Option<usize>,
+    warm_cache_created: Option<usize>,
     proc_wall_s: f64,
     proc_cpu_s: f64,
     peak_rss_mb: f64,
@@ -683,10 +684,24 @@ struct PassMeta<'a> {
     rules_loaded: usize,
     files_listed: usize,
     files_selected: usize,
+    selected_paths_sha256: &'a str,
     emit_findings_stderr: bool,
     dump_unsorted_jsonl: Option<&'a Path>,
     dump_jsonl: Option<&'a Path>,
     dump_dedup_jsonl: Option<&'a Path>,
+}
+
+/// Deterministic SHA-256 of sorted selected relative file paths (newline-terminated, preserving
+/// multiplicity so substituting a duplicate path for a missing zero-hit file changes the digest).
+pub(crate) fn sha256_sorted_paths<'a>(paths: impl IntoIterator<Item = &'a str>) -> String {
+    let mut sorted: Vec<&'a str> = paths.into_iter().collect();
+    sorted.sort_unstable();
+    let mut hasher = Sha256::new();
+    for path in sorted {
+        hasher.update(path.as_bytes());
+        hasher.update(b"\n");
+    }
+    format!("{:x}", hasher.finalize())
 }
 
 /// Maximum concurrent source bytes admitted across parallel workers before throttling giant files.
@@ -1121,24 +1136,54 @@ fn compute_json_ranks(encoded: &[Vec<u8>]) -> (Vec<u32>, usize) {
     (ranks, (rank as usize) + 1)
 }
 
-/// Compact per-file hit list `(file_idx, Arc<[(rule_idx, start, end)]>)`.
+/// Compact per-file hit list `(file_idx, ChunkHits)`.
 type HitTuple = (u32, u32, u32);
-type FileHitChunk = (u32, Arc<[HitTuple]>);
+
+#[derive(Clone)]
+enum ChunkHits {
+    Owned(Vec<HitTuple>),
+    Shared(Arc<[HitTuple]>),
+}
+
+impl ChunkHits {
+    #[inline]
+    fn as_slice(&self) -> &[HitTuple] {
+        match self {
+            Self::Owned(hits) => hits.as_slice(),
+            Self::Shared(hits) => hits.as_ref(),
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.as_slice().is_empty()
+    }
+}
+
+type FileHitChunk = (u32, ChunkHits);
 
 #[derive(Default)]
 pub(crate) struct NativeBatch {
     rules: Vec<String>,
     files: Vec<String>,
-    /// Per-file hit chunks `(file_idx, Arc<[HitTuple]>)` in exact publication order.
+    /// Per-file hit chunks `(file_idx, ChunkHits)` in exact publication order.
     chunks: Vec<FileHitChunk>,
     workers: usize,
     files_processed: usize,
     cache_replayed: usize,
+    unread: usize,
+    unread_samples: Vec<String>,
     refused: usize,
     live_refused: usize,
     refused_files: Vec<String>,
-    pack_hits: usize,
-    pack_misses: usize,
+    warm_cache_loaded: usize,
+    warm_cache_created: usize,
+    pending_caches: Vec<warm_cache::WarmCache>,
     wall_ms: f64,
     cpu_ms: f64,
 }
@@ -1158,7 +1203,7 @@ impl NativeBatch {
         }
         grouped
             .into_iter()
-            .map(|(file_idx, hits)| (file_idx, Arc::from(hits)))
+            .map(|(file_idx, hits)| (file_idx, ChunkHits::Owned(hits)))
             .collect()
     }
 
@@ -1166,13 +1211,20 @@ impl NativeBatch {
         self.workers = self.workers.max(other.workers);
         self.files_processed += other.files_processed;
         self.cache_replayed += other.cache_replayed;
+        self.unread += other.unread;
+        for sample in other.unread_samples {
+            if self.unread_samples.len() < 16 {
+                self.unread_samples.push(sample);
+            }
+        }
         self.refused += other.refused;
         self.live_refused += other.live_refused;
         self.refused_files.extend(other.refused_files);
         self.refused_files.sort();
         self.refused_files.dedup();
-        self.pack_hits += other.pack_hits;
-        self.pack_misses += other.pack_misses;
+        self.warm_cache_loaded += other.warm_cache_loaded;
+        self.warm_cache_created += other.warm_cache_created;
+        self.pending_caches.extend(other.pending_caches);
         self.wall_ms += other.wall_ms;
         self.cpu_ms += other.cpu_ms;
 
@@ -1226,10 +1278,11 @@ impl NativeBatch {
         for (file_idx, hits) in other.chunks {
             let mapped_file = file_remap[file_idx as usize];
             let remapped: Vec<(u32, u32, u32)> = hits
+                .as_slice()
                 .iter()
                 .map(|&(rule_idx, start, end)| (rule_remap[rule_idx as usize], start, end))
                 .collect();
-            self.chunks.push((mapped_file, Arc::from(remapped)));
+            self.chunks.push((mapped_file, ChunkHits::Owned(remapped)));
         }
     }
 }
@@ -1260,15 +1313,15 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
     let workers = native.workers.max(1);
     let mut line_buf = Vec::with_capacity(256);
 
-    // Single-chunk fast path: stream publication from shared slice then sort in-place.
+    // Single-chunk fast path: stream publication from borrowed slice and avoid `.to_vec()` copies.
     if native.chunks.len() == 1 {
-        let (file_idx, hits_arc) = native.chunks.into_iter().next().expect("len == 1");
-        let rows_emitted = hits_arc.len();
-        let productive = usize::from(!hits_arc.is_empty());
+        let (file_idx, chunk_hits) = native.chunks.into_iter().next().expect("len == 1");
+        let rows_emitted = chunk_hits.len();
+        let productive = usize::from(!chunk_hits.is_empty());
         let json_file = &json_files[file_idx as usize];
 
         let mut publication = FindingStream::new(meta.dump_unsorted_jsonl)?;
-        for &(rule_idx, start, end) in hits_arc.iter() {
+        for &(rule_idx, start, end) in chunk_hits.as_slice() {
             write_canonical_json_parts(
                 &mut line_buf,
                 &json_rules[rule_idx as usize],
@@ -1280,16 +1333,13 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
         }
         let sha256_unsorted = publication.finish()?;
 
-        let mut hits: Vec<(u32, u32, u32)> = hits_arc.to_vec();
-        drop(hits_arc);
-        par_sort_slice(&mut hits, workers, &|a, b| {
+        let cmp_hit = |a: &HitTuple, b: &HitTuple| {
             rule_rank[a.0 as usize]
                 .cmp(&rule_rank[b.0 as usize])
                 .then_with(|| cmp_u32_json_decimal(a.1, b.1, true))
                 .then_with(|| cmp_u32_json_decimal(a.2, b.2, false))
-        });
-
-        let canonical_findings = hits.len();
+        };
+        let canonical_findings = rows_emitted;
         let mut streams = DualFindingStream::new(meta.dump_jsonl, meta.dump_dedup_jsonl)?;
         let mut canonical_dedup_findings = 0_usize;
         let mut prev_rule_rank: Option<u32> = None;
@@ -1300,7 +1350,7 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
             .emit_findings_stderr
             .then(|| BufWriter::new(stderr_handle.lock()));
 
-        for &(rule_idx, start, end) in &hits {
+        let mut emit_sorted_hit = |rule_idx: u32, start: u32, end: u32| -> Result<(), String> {
             let rr = rule_rank[rule_idx as usize];
             let key = (rr, start, end);
             let is_new = prev_key != Some(key);
@@ -1331,8 +1381,41 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
                 err.write_all(&line_buf).map_err(|e| e.to_string())?;
                 err.write_all(b"\n").map_err(|e| e.to_string())?;
             }
+            Ok(())
+        };
+
+        let already_sorted = chunk_hits
+            .as_slice()
+            .windows(2)
+            .all(|pair| cmp_hit(&pair[0], &pair[1]) != std::cmp::Ordering::Greater);
+        if already_sorted {
+            for &(rule_idx, start, end) in chunk_hits.as_slice() {
+                emit_sorted_hit(rule_idx, start, end)?;
+            }
+            drop(chunk_hits);
+        } else {
+            match chunk_hits {
+                ChunkHits::Owned(mut hits) => {
+                    par_sort_slice(&mut hits, workers, &cmp_hit);
+                    for &(rule_idx, start, end) in &hits {
+                        emit_sorted_hit(rule_idx, start, end)?;
+                    }
+                    drop(hits);
+                }
+                ChunkHits::Shared(hits_arc) => {
+                    let slice = hits_arc.as_ref();
+                    let mut order: Vec<usize> = (0..slice.len()).collect();
+                    par_sort_slice(&mut order, workers, &|&lhs, &rhs| {
+                        cmp_hit(&slice[lhs], &slice[rhs])
+                    });
+                    for idx in order {
+                        let (rule_idx, start, end) = slice[idx];
+                        emit_sorted_hit(rule_idx, start, end)?;
+                    }
+                    drop(hits_arc);
+                }
+            }
         }
-        drop(hits);
         if let Some(mut err) = stderr_writer {
             err.flush().map_err(|e| e.to_string())?;
         }
@@ -1344,6 +1427,7 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
             rules_loaded: meta.rules_loaded,
             files_listed: meta.files_listed,
             files_selected: meta.files_selected,
+            selected_paths_sha256: meta.selected_paths_sha256.to_owned(),
             wall_ms: native.wall_ms,
             cpu_ms: native.cpu_ms,
             rows_emitted,
@@ -1352,6 +1436,8 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
             sha256_unsorted,
             sha256_all,
             sha256_dedup,
+            unread: native.unread,
+            unread_samples: native.unread_samples,
             tally_reads: native.files_processed,
             tally_files: native.files_processed,
             tally_evaluated: native.files_processed.saturating_sub(native.live_refused),
@@ -1384,7 +1470,7 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
         }
         rows_emitted += hits.len();
         let json_file = &json_files[file_idx as usize];
-        for &(rule_idx, start, end) in hits.iter() {
+        for &(rule_idx, start, end) in hits.as_slice() {
             write_canonical_json_parts(
                 &mut line_buf,
                 &json_rules[rule_idx as usize],
@@ -1521,6 +1607,7 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
         rules_loaded: meta.rules_loaded,
         files_listed: meta.files_listed,
         files_selected: meta.files_selected,
+        selected_paths_sha256: meta.selected_paths_sha256.to_owned(),
         wall_ms: native.wall_ms,
         cpu_ms: native.cpu_ms,
         rows_emitted,
@@ -1529,6 +1616,8 @@ fn summarize_batch(native: NativeBatch, meta: &PassMeta<'_>) -> Result<PassSumma
         sha256_unsorted,
         sha256_all,
         sha256_dedup,
+        unread: native.unread,
+        unread_samples: native.unread_samples,
         tally_reads: native.files_processed,
         tally_files: native.files_processed,
         tally_evaluated: native.files_processed.saturating_sub(native.live_refused),
@@ -1836,9 +1925,9 @@ fn run_cli_pass(
     write_header: bool,
 ) -> Result<PassSummary, String> {
     let profile = cli.profile_stages || cli.profile_ryoql || tsv.is_some();
-    let kit = PackHitInstruments {
+    let kit = WarmCacheInstruments {
         profiler: profile.then(ExclusiveProfiler::default),
-        ..PackHitInstruments::default()
+        ..WarmCacheInstruments::default()
     };
     let mut combined = NativeBatch::default();
     for (language, request) in requests {
@@ -1849,20 +1938,36 @@ fn run_cli_pass(
         };
         combined.merge(batch);
     }
-    let pack_hits = combined.pack_hits;
-    let pack_misses = combined.pack_misses;
+    let warm_cache_loaded = combined.warm_cache_loaded;
+    let warm_cache_created = combined.warm_cache_created;
     if profile {
-        let (inst_hits, inst_misses) = kit.counts();
-        if (inst_hits, inst_misses) != (pack_hits, pack_misses) {
+        let (inst_loaded, inst_created) = kit.counts();
+        if (inst_loaded, inst_created) != (warm_cache_loaded, warm_cache_created) {
             return Err(format!(
-                "pack cache accounting mismatch: instruments=({inst_hits},{inst_misses}) != batch=({pack_hits},{pack_misses})"
+                "warm cache accounting mismatch: instruments=({inst_loaded},{inst_created}) != batch=({warm_cache_loaded},{warm_cache_created})"
             ));
         }
     }
+    // Extract pending warm-cache flushes BEFORE `summarize_batch` consumes and drops all
+    // replayed/worker hit chunks, ensuring replayed `Arc` payloads are freed before `try_flush`
+    // decodes the on-disk `.ryocache` snapshot.
+    let pending_caches = std::mem::take(&mut combined.pending_caches);
     let mut summary = summarize_batch(combined, meta)?;
+    if !pending_caches.is_empty() {
+        let flush_start = Instant::now();
+        let flush_cpu = ProcessTime::now();
+        for mut cache in pending_caches {
+            cache
+                .try_flush()
+                .map_err(|err| format!("warm cache flush failed: {err}"))?;
+            drop(cache);
+        }
+        summary.wall_ms += flush_start.elapsed().as_secs_f64() * 1000.0;
+        summary.cpu_ms += flush_cpu.elapsed().as_secs_f64() * 1000.0;
+    }
     if cli.incremental_edit_one_file || cli.cache_dir.is_some() {
-        summary.ryopack_hits = Some(pack_hits);
-        summary.ryopack_misses = Some(pack_misses);
+        summary.warm_cache_loaded = Some(warm_cache_loaded);
+        summary.warm_cache_created = Some(warm_cache_created);
     }
     if let Some(profiler) = kit.profiler {
         let report = profiler.snapshot().map_err(|err| err.to_string())?;
@@ -1976,6 +2081,11 @@ pub(crate) fn run_cli_args_to_json(args: &[String]) -> Result<Vec<String>, Strin
         None
     };
     let files_selected: usize = requests.iter().map(|(_, req)| req.files.len()).sum();
+    let selected_paths_sha256 = sha256_sorted_paths(
+        requests
+            .iter()
+            .flat_map(|(_, req)| req.files.iter().map(String::as_str)),
+    );
 
     let pass1_name = if let Some((_, ref scope)) = incremental_info {
         if scope == "file" {
@@ -1994,6 +2104,7 @@ pub(crate) fn run_cli_args_to_json(args: &[String]) -> Result<Vec<String>, Strin
         rules_loaded,
         files_listed,
         files_selected,
+        selected_paths_sha256: &selected_paths_sha256,
         emit_findings_stderr: cli.emit_findings_stderr,
         dump_unsorted_jsonl: cli.dump_unsorted_jsonl.as_deref(),
         dump_jsonl: cli.dump_jsonl.as_deref(),
@@ -2023,6 +2134,7 @@ pub(crate) fn run_cli_args_to_json(args: &[String]) -> Result<Vec<String>, Strin
             rules_loaded,
             files_listed,
             files_selected,
+            selected_paths_sha256: &selected_paths_sha256,
             emit_findings_stderr: false,
             dump_unsorted_jsonl: None,
             dump_jsonl: None,
@@ -2126,11 +2238,11 @@ mod tests {
     }
 
     #[test]
-    fn pack_hit_counted_measurement_closes_on_unwind() {
+    fn warm_cache_counted_measurement_closes_on_unwind() {
         let profiler = ExclusiveProfiler::default();
-        let kit = PackHitInstruments {
+        let kit = WarmCacheInstruments {
             profiler: Some(profiler.clone()),
-            ..PackHitInstruments::default()
+            ..WarmCacheInstruments::default()
         };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             kit.measure_with_counts("guarded".into(), &[], || panic!("operation failed"));
@@ -2188,8 +2300,11 @@ mod tests {
                 refused: 0,
                 live_refused: 0,
                 refused_files: Vec::new(),
-                pack_hits: 0,
-                pack_misses: 0,
+                unread: 0,
+                unread_samples: Vec::new(),
+                warm_cache_loaded: 0,
+                warm_cache_created: 0,
+                pending_caches: Vec::new(),
                 wall_ms: 0.0,
                 cpu_ms: 0.0,
             },
@@ -2198,6 +2313,7 @@ mod tests {
                 rules_loaded: 2,
                 files_listed: 1,
                 files_selected: 1,
+                selected_paths_sha256: &sha256_sorted_paths(["lib.rs"]),
                 emit_findings_stderr: false,
                 dump_unsorted_jsonl: Some(&tmp.path().join("publication")),
                 dump_jsonl: Some(&tmp.path().join("sorted")),
@@ -2347,8 +2463,11 @@ mod tests {
                     refused,
                     live_refused: refused,
                     refused_files: Vec::new(),
-                    pack_hits: 0,
-                    pack_misses: 0,
+                    unread: 0,
+                    unread_samples: Vec::new(),
+                    warm_cache_loaded: 0,
+                    warm_cache_created: 0,
+                    pending_caches: Vec::new(),
                     wall_ms: 1.5,
                     cpu_ms: 1.0,
                 }
@@ -2370,6 +2489,7 @@ mod tests {
                 rules_loaded: 5,
                 files_listed: 18,
                 files_selected: 18,
+                selected_paths_sha256: &sha256_sorted_paths(["a.rs"]),
                 emit_findings_stderr: false,
                 dump_unsorted_jsonl: Some(&dump_unsorted),
                 dump_jsonl: Some(&dump_all),
@@ -2472,7 +2592,7 @@ mod tests {
                 let end = start.saturating_add(1 + (next_u32() % 50));
                 hits.push((r_idx, start, end));
             }
-            multi_chunks.push((f_idx, Arc::from(hits)));
+            multi_chunks.push((f_idx, ChunkHits::Shared(Arc::from(hits))));
         }
 
         let run_case = |chunks: Vec<FileHitChunk>, workers: usize| {
@@ -2484,11 +2604,14 @@ mod tests {
                     workers,
                     files_processed: 6,
                     cache_replayed: 0,
+                    unread: 0,
+                    unread_samples: Vec::new(),
                     refused: 0,
                     live_refused: 0,
                     refused_files: Vec::new(),
-                    pack_hits: 0,
-                    pack_misses: 0,
+                    warm_cache_loaded: 0,
+                    warm_cache_created: 0,
+                    pending_caches: Vec::new(),
                     wall_ms: 1.0,
                     cpu_ms: 1.0,
                 },
@@ -2497,6 +2620,7 @@ mod tests {
                     rules_loaded: rules.len(),
                     files_listed: files.len(),
                     files_selected: files.len(),
+                    selected_paths_sha256: &sha256_sorted_paths(files.iter().map(String::as_str)),
                     emit_findings_stderr: false,
                     dump_unsorted_jsonl: None,
                     dump_jsonl: None,
@@ -2525,8 +2649,8 @@ mod tests {
                 .map(|i| (i % 12, i * 3 + (i % 7), i * 3 + 20))
                 .collect::<Vec<_>>(),
         );
-        let single_1w = run_case(vec![(0, Arc::clone(&single_hits))], 1);
-        let single_4w = run_case(vec![(0, single_hits)], 4);
+        let single_1w = run_case(vec![(0, ChunkHits::Shared(Arc::clone(&single_hits)))], 1);
+        let single_4w = run_case(vec![(0, ChunkHits::Shared(single_hits))], 4);
         assert_eq!(single_1w.sha256_unsorted, single_4w.sha256_unsorted);
         assert_eq!(single_1w.sha256_all, single_4w.sha256_all);
         assert_eq!(single_1w.sha256_dedup, single_4w.sha256_dedup);
@@ -2559,6 +2683,58 @@ mod tests {
         });
         assert_eq!(budget.current_in_flight(), 0);
         assert!(max_seen.load(Ordering::Relaxed) <= 1_000);
+    }
+
+    #[test]
+    fn sha256_sorted_paths_distinguishes_duplicate_substitution() {
+        let ab = sha256_sorted_paths(["a.rs", "b.rs"]);
+        let ba = sha256_sorted_paths(["b.rs", "a.rs"]);
+        let aa = sha256_sorted_paths(["a.rs", "a.rs"]);
+        assert_eq!(ab, ba, "order-independent for identical multiset");
+        assert_ne!(
+            ab, aa,
+            "substituting duplicate a.rs for b.rs must change digest"
+        );
+    }
+
+    #[test]
+    fn missing_python_file_in_files_list_reports_unread_count() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo_dir = tmp.path().join("repo");
+        fs::create_dir_all(&repo_dir).expect("mkdir repo");
+        let list_path = tmp.path().join("files.list");
+        fs::write(&list_path, "missing_input.py\n").expect("write files.list");
+        let pack_root = gate::locate_repo_root()
+            .expect("repo root")
+            .join("projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff");
+        let args = vec![
+            String::from("--mode"),
+            String::from("python"),
+            String::from("--repo-root"),
+            repo_dir.display().to_string(),
+            String::from("--python-pack"),
+            pack_root.display().to_string(),
+            String::from("--files-list"),
+            list_path.display().to_string(),
+            String::from("--workers"),
+            String::from("1"),
+        ];
+        let lines = run_cli_args_to_json(&args).expect("run missing python file");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&lines[0]).expect("parse pass summary");
+        assert_eq!(
+            parsed["unread"].as_u64(),
+            Some(1),
+            "missing Python input must report unread == 1, got {parsed}"
+        );
+        assert_eq!(
+            parsed["unread_samples"],
+            serde_json::json!(["missing_input.py"])
+        );
+        assert!(
+            parsed["rows_emitted"].as_u64().unwrap_or(0) >= 1,
+            "missing Python input should still emit E902, got {parsed}"
+        );
     }
 
     #[test]
@@ -2910,15 +3086,15 @@ pub(crate) mod structural {
         } else {
             warm_cache::WarmCache::disabled(active_rule_count)
         };
-        let pack_hits = usize::from(cli.cache_dir.is_some() && cache.loaded_from_disk());
-        let pack_misses = usize::from(cli.cache_dir.is_some() && !cache.loaded_from_disk());
+        let warm_cache_loaded = usize::from(cli.cache_dir.is_some() && cache.loaded_from_disk());
+        let warm_cache_created = usize::from(cli.cache_dir.is_some() && !cache.loaded_from_disk());
         if cli.cache_dir.is_some() {
-            let outcome = if pack_hits > 0 {
-                const { outcome_literal(b"hit") }
+            let outcome = if warm_cache_loaded > 0 {
+                const { outcome_literal(b"loaded") }
             } else {
-                const { outcome_literal(b"miss") }
+                const { outcome_literal(b"created") }
             };
-            kit.outcome(const { point_literal(b"load.group") }, outcome);
+            kit.outcome(const { point_literal(b"warm_cache.load") }, outcome);
         }
         // LPT (longest-processing-time-first) scheduling on multi-worker runs eliminates tail stragglers.
         let mut order: Vec<(usize, u64)> = (0..paths.len())
@@ -2941,6 +3117,8 @@ pub(crate) mod structural {
             chunks: Vec<FileHitChunk>,
             live_executed: usize,
             cache_replayed: usize,
+            unread: usize,
+            unread_samples: Vec<String>,
             refused: usize,
             live_refused: usize,
             refused_files: Vec<String>,
@@ -2954,6 +3132,8 @@ pub(crate) mod structural {
             mut all_chunks,
             live_executed,
             cache_replayed,
+            unread,
+            unread_samples,
             refused,
             live_refused,
             mut refused_files,
@@ -2973,6 +3153,8 @@ pub(crate) mod structural {
                 let mut init_cache: HashMap<PathBuf, bool> = HashMap::new();
                 let mut live_executed = 0_usize;
                 let mut cache_replayed = 0_usize;
+                let mut unread = 0_usize;
+                let mut unread_samples: Vec<String> = Vec::new();
                 let mut refused = 0_usize;
                 let mut live_refused = 0_usize;
                 let mut refused_files: Vec<String> = Vec::new();
@@ -3032,6 +3214,10 @@ pub(crate) mod structural {
                                 }
                                 Err(_) if prefix == "python/ruff" => {
                                     readable = ryo_language::Flag::Lowered;
+                                    unread += 1;
+                                    if unread_samples.len() < 16 {
+                                        unread_samples.push(file.to_owned());
+                                    }
                                     b""
                                 }
                                 Err(e) => return Err(format!("{file}: {e}")),
@@ -3066,7 +3252,10 @@ pub(crate) mod structural {
                                                 u32::try_from(file_idx).map_err(|_| {
                                                     String::from("file index exceeds u32::MAX")
                                                 })?;
-                                            chunks.push((file_idx_u32, Arc::clone(cached_hits)));
+                                            chunks.push((
+                                                file_idx_u32,
+                                                ChunkHits::Shared(Arc::clone(cached_hits)),
+                                            ));
                                         }
                                     }
                                 }
@@ -3102,10 +3291,9 @@ pub(crate) mod structural {
                         } else {
                             executor.execute(&program, file_ctx, bytes.into())
                         };
-                        // Free raw file bytes and release concurrent byte budget immediately
-                        // after execution before constructing hit vectors or cache updates.
+                        // Free raw file bytes immediately after execution, but keep `budget_permit`
+                        // held until hit conversion and cache-update staging finish.
                         drop(disk);
-                        drop(budget_permit);
                         let hits = match raw {
                             Ok(hits) => hits,
                             Err(ryo_language::connection::errors::WalkError::Rejected) => {
@@ -3115,9 +3303,13 @@ pub(crate) mod structural {
                                 if let Some(key) = cache_key {
                                     cache_updates.push((key, warm_cache::CachedFile::Rejected));
                                 }
+                                drop(budget_permit);
                                 continue;
                             }
-                            Err(error) => return Err(format!("{file}: {error:?}")),
+                            Err(error) => {
+                                drop(budget_permit);
+                                return Err(format!("{file}: {error:?}"));
+                            }
                         };
                         let mut compact: Vec<(u32, u32, u32)> = Vec::with_capacity(hits.len());
                         for hit in hits {
@@ -3125,21 +3317,31 @@ pub(crate) mod structural {
                                 .map_err(|_| String::from("rule index exceeds u32::MAX"))?;
                             compact.push((rule_idx, hit.start.0, hit.end.0));
                         }
-                        let shared_hits: Arc<[(u32, u32, u32)]> = Arc::from(compact);
-                        if !shared_hits.is_empty() {
+                        if let Some(key) = cache_key {
+                            let shared_hits: Arc<[(u32, u32, u32)]> = Arc::from(compact);
+                            if !shared_hits.is_empty() {
+                                let file_idx_u32 = u32::try_from(file_idx)
+                                    .map_err(|_| String::from("file index exceeds u32::MAX"))?;
+                                chunks.push((
+                                    file_idx_u32,
+                                    ChunkHits::Shared(Arc::clone(&shared_hits)),
+                                ));
+                            }
+                            cache_updates.push((key, warm_cache::CachedFile::Hits(shared_hits)));
+                        } else if !compact.is_empty() {
                             let file_idx_u32 = u32::try_from(file_idx)
                                 .map_err(|_| String::from("file index exceeds u32::MAX"))?;
-                            chunks.push((file_idx_u32, Arc::clone(&shared_hits)));
+                            chunks.push((file_idx_u32, ChunkHits::Owned(compact)));
                         }
-                        if let Some(key) = cache_key {
-                            cache_updates.push((key, warm_cache::CachedFile::Hits(shared_hits)));
-                        }
+                        drop(budget_permit);
                     }
                 }
                 Ok(WorkerBatchOutput {
                     chunks,
                     live_executed,
                     cache_replayed,
+                    unread,
+                    unread_samples,
                     refused,
                     live_refused,
                     refused_files,
@@ -3159,6 +3361,8 @@ pub(crate) mod structural {
                     out.chunks,
                     out.live_executed,
                     out.cache_replayed,
+                    out.unread,
+                    out.unread_samples,
                     out.refused,
                     out.live_refused,
                     out.refused_files,
@@ -3178,6 +3382,8 @@ pub(crate) mod structural {
                     let mut all_refused_files = Vec::new();
                     let mut live_executed = 0_usize;
                     let mut cache_replayed = 0_usize;
+                    let mut unread = 0_usize;
+                    let mut unread_samples = Vec::new();
                     let mut refused = 0_usize;
                     let mut live_refused = 0_usize;
                     for job in jobs {
@@ -3187,6 +3393,12 @@ pub(crate) mod structural {
                         all_refused_files.extend(out.refused_files);
                         live_executed += out.live_executed;
                         cache_replayed += out.cache_replayed;
+                        unread += out.unread;
+                        for sample in out.unread_samples {
+                            if unread_samples.len() < 16 {
+                                unread_samples.push(sample);
+                            }
+                        }
                         refused += out.refused;
                         live_refused += out.live_refused;
                         if let (Some(total), Some(part)) =
@@ -3200,6 +3412,8 @@ pub(crate) mod structural {
                         all_chunks,
                         live_executed,
                         cache_replayed,
+                        unread,
+                        unread_samples,
                         refused,
                         live_refused,
                         all_refused_files,
@@ -3208,13 +3422,16 @@ pub(crate) mod structural {
                 })?
             }
         };
+        // Release the cache's prior in-memory snapshot now and defer `try_flush()` until after
+        // `summarize_batch` drops all publication chunks, avoiding 2x decoded-hit memory overlap.
+        let mut pending_caches = Vec::new();
         if !new_cache_updates.is_empty() {
             cache.extend(new_cache_updates);
-            cache
-                .try_flush()
-                .map_err(|err| format!("warm cache flush failed: {err}"))?;
+            cache.release_snapshot();
+            pending_caches.push(cache);
+        } else {
+            drop(cache);
         }
-        drop(cache);
         all_chunks.sort_unstable_by_key(|(idx, _)| *idx);
         refused_files.sort();
         refused_files.dedup();
@@ -3251,6 +3468,11 @@ pub(crate) mod structural {
             let names = |idxs: &[RuleOrdinal]| -> Vec<&str> {
                 idxs.iter().map(|i| owners[i.0].as_str()).collect()
             };
+            eprintln!(
+                "[RYOQL EXPLAIN] compiled_rules({}): {:?}",
+                owners.len(),
+                owners
+            );
             eprintln!(
                 "[RYOQL EXPLAIN] unscreened_rules({}): {:?}",
                 sp.unscreened_rules.len(),
@@ -3457,11 +3679,14 @@ pub(crate) mod structural {
             workers,
             files_processed: live_executed,
             cache_replayed,
+            unread,
+            unread_samples,
             refused,
             live_refused,
             refused_files,
-            pack_hits,
-            pack_misses,
+            warm_cache_loaded,
+            warm_cache_created,
+            pending_caches,
             wall_ms: start.elapsed().as_secs_f64() * 1000.,
             cpu_ms: cpu.elapsed().as_secs_f64() * 1000.,
         })
@@ -5376,11 +5601,13 @@ pub(crate) mod structural {
                 fs::write(&list, inventory).unwrap();
                 let (request, rules_loaded, files_listed) = build_typescript_request(&cli).unwrap();
                 assert_eq!(rules_loaded, 95);
+                let paths_sha = sha256_sorted_paths(request.files.iter().map(String::as_str));
                 let meta = PassMeta {
                     pass_name: "cold",
                     rules_loaded,
                     files_listed,
                     files_selected: files_listed,
+                    selected_paths_sha256: &paths_sha,
                     emit_findings_stderr: false,
                     dump_unsorted_jsonl: cli.dump_unsorted_jsonl.as_deref(),
                     dump_jsonl: None,
@@ -5484,11 +5711,17 @@ pub(crate) mod structural {
                 }
                 requests.push((PackLanguage::Rust, rust));
                 let dump = root.path().join("findings.jsonl");
+                let paths_sha = sha256_sorted_paths(
+                    requests
+                        .iter()
+                        .flat_map(|(_, req)| req.files.iter().map(String::as_str)),
+                );
                 let meta = PassMeta {
                     pass_name: mode,
                     rules_loaded: rules,
                     files_listed: files,
                     files_selected: files,
+                    selected_paths_sha256: &paths_sha,
                     emit_findings_stderr: false,
                     dump_jsonl: Some(&dump),
                     dump_unsorted_jsonl: None,
@@ -5550,11 +5783,13 @@ pub(crate) mod structural {
             assert_eq!(files, 1);
 
             let run_once = |pass_name: &'static str| {
+                let paths_sha = sha256_sorted_paths(req.files.iter().map(String::as_str));
                 let meta = PassMeta {
                     pass_name,
                     rules_loaded: 1,
                     files_listed: 1,
                     files_selected: 1,
+                    selected_paths_sha256: &paths_sha,
                     emit_findings_stderr: false,
                     dump_unsorted_jsonl: None,
                     dump_jsonl: None,

@@ -60,11 +60,12 @@ comparison = "full"
 files = { "case.py" = "for item in {18446744073709551615,0xffffffffffffffff}:\n    pass\n" }
 expected = []
 
+# Upstream ruff 0.16.5/0.17.8 misses large cross-radix Int::Big equality; CPython collapses {18446744073709551616, 0x10000000000000000} to 1 element, so PLC0208 must exclude it.
 [[cases]]
 name = "literal-equality-9"
 comparison = "full"
 files = { "case.py" = "for item in {18446744073709551616,0x10000000000000000}:\n    pass\n" }
-expected = [{ rule = "PLC0208", file = "case.py", start = 12, end = 54 }]
+expected = []
 
 # Upstream ruff 0.16.5/0.17.8 misses Int::Big vs exact binary64 float equality; CPython collapses {18446744073709551616, 18446744073709551616.0} to 1 element, so PLC0208 must exclude it.
 [[cases]]

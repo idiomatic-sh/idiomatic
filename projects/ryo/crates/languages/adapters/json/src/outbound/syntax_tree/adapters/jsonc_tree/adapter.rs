@@ -548,6 +548,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
             | SyntaxProperty::BindingValueReads
             | SyntaxProperty::BindingDeclaration
             | SyntaxProperty::BindingTarget
+            | SyntaxProperty::ConstantKey
             | SyntaxProperty::ScopeId
             | SyntaxProperty::FlowReachable
             | SyntaxProperty::FlowImplicitReturn

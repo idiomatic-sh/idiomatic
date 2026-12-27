@@ -355,6 +355,7 @@ pub(in super::super) fn node_local_fact(
         | SyntaxProperty::BindingValueReads
         | SyntaxProperty::BindingDeclaration
         | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
         | SyntaxProperty::ScopeId
         | SyntaxProperty::FlowReachable
         | SyntaxProperty::FlowImplicitReturn
