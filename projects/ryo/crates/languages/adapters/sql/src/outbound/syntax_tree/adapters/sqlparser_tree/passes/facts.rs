@@ -13,15 +13,22 @@ use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as SqlToken;
+use core::cell::RefCell;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     ExpressionKey, SyntaxValue, encode_float_order, encode_i128_order,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, SyntaxToken};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    FactBytesMatch, NodeOperator, SyntaxToken,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset, SyntaxProperty};
+
+/// Maximum retained capacity for the per-file `ExpressionKey` scratch buffer.
+const EXPR_KEY_SCRATCH_CAP: usize = 4_096_usize;
 
 /// Report whether `property` is supported for lexical token facts in SQL.
 #[inline]
@@ -82,6 +89,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         .without(SyntaxProperty::DecorationArguments)
         .without(SyntaxProperty::DecorationItem)
         .without(SyntaxProperty::BindingTarget)
+        .without(SyntaxProperty::ConstantKey)
         .without(SyntaxProperty::FlowReachable)
         .without(SyntaxProperty::FlowImplicitReturn)
         .without(SyntaxProperty::FlowPath)
@@ -109,6 +117,10 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY.with(FieldCode::from(Role::Argument)),
+        escape_introducers: EscapeIntroducers::DoubledQuote,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     }
 }
 
@@ -525,21 +537,55 @@ enum CanonicalStep {
     CloseParen,
 }
 
-/// Position-independent canonical structural key for SQL expressions and clauses.
-fn expression_key(
+/// Zero-alloc `with_fact_bytes` path for `SyntaxProperty::ExpressionKey` using a reusable scratch buffer.
+pub(in super::super) fn with_expression_key_bytes<R>(
     root: SqlNode,
     nodes: &[SqlNodeRecord],
     decoded_text: SqlSlice<'_>,
     source: SqlSource<'_>,
     bom: Offset,
-) -> SyntaxValue {
-    let mut out = ShapeBuffer(String::with_capacity(32_usize));
+    scratch: &RefCell<ShapeBuffer>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesMatch<R> {
+    if nodes
+        .get(usize::try_from(root.0).unwrap_or(usize::MAX))
+        .is_none()
+    {
+        return FactBytesMatch::Absent;
+    }
+    let mut buf = {
+        let mut slot = scratch.borrow_mut();
+        core::mem::take(&mut slot.0)
+    };
+    buf.clear();
+    write_expression_key(root, nodes, decoded_text, source, bom, &mut buf);
+    let outcome = FactBytesMatch::Found(inspect(buf.as_bytes()));
+    if buf.capacity() > EXPR_KEY_SCRATCH_CAP {
+        buf.clear();
+        buf.shrink_to(EXPR_KEY_SCRATCH_CAP);
+    }
+    let mut slot = scratch.borrow_mut();
+    if buf.capacity() >= slot.0.capacity() {
+        slot.0 = buf;
+    }
+    outcome
+}
+
+/// Format the canonical SQL structural key for `root` into `out`.
+fn write_expression_key(
+    root: SqlNode,
+    nodes: &[SqlNodeRecord],
+    decoded_text: SqlSlice<'_>,
+    source: SqlSource<'_>,
+    bom: Offset,
+    out: &mut String,
+) {
     let mut stack = Vec::with_capacity(16_usize);
     stack.push(CanonicalStep::Node(root));
     while let Some(step) = stack.pop() {
         match step {
-            CanonicalStep::Space => out.0.push(' '),
-            CanonicalStep::CloseParen => out.0.push(')'),
+            CanonicalStep::Space => out.push(' '),
+            CanonicalStep::CloseParen => out.push(')'),
             CanonicalStep::ChildNext(child) => {
                 if let Some(child_rec) = nodes.get(usize::try_from(child.0).unwrap_or(usize::MAX))
                     && let NodeLink::Node(next) = child_rec.next_sibling
@@ -553,27 +599,27 @@ fn expression_key(
                 let Some(record) = nodes.get(usize::try_from(node.0).unwrap_or(usize::MAX)) else {
                     continue;
                 };
-                out.0.push('(');
-                out.0.push_str(<&str>::from(record.kind));
+                out.push('(');
+                out.push_str(<&str>::from(record.kind));
                 if let DecodedLookup::Found(name) = decoded_slice(record.name, decoded_text) {
-                    out.0.push(':');
-                    let start = out.0.len();
-                    out.0.push_str(name.0);
-                    if let Some(appended) = out.0.get_mut(start..) {
+                    out.push(':');
+                    let start = out.len();
+                    out.push_str(name.0);
+                    if let Some(appended) = out.get_mut(start..) {
                         appended.make_ascii_lowercase();
                     }
                 }
                 if let DecodedLookup::Found(qual) = decoded_slice(record.qualified, decoded_text) {
-                    out.0.push('@');
-                    let start = out.0.len();
-                    out.0.push_str(qual.0);
-                    if let Some(appended) = out.0.get_mut(start..) {
+                    out.push('@');
+                    let start = out.len();
+                    out.push_str(qual.0);
+                    if let Some(appended) = out.get_mut(start..) {
                         appended.make_ascii_lowercase();
                     }
                 }
                 if let NodeOperator::Present { span, .. } = record.operator {
-                    out.0.push('#');
-                    out.0.push_str(raw_slice(span, source, bom).0);
+                    out.push('#');
+                    out.push_str(raw_slice(span, source, bom).0);
                 }
                 stack.push(CanonicalStep::CloseParen);
                 if let NodeLink::Node(first) = record.first_child {
@@ -582,6 +628,18 @@ fn expression_key(
             }
         }
     }
+}
+
+/// Position-independent canonical structural key for SQL expressions and clauses.
+fn expression_key(
+    root: SqlNode,
+    nodes: &[SqlNodeRecord],
+    decoded_text: SqlSlice<'_>,
+    source: SqlSource<'_>,
+    bom: Offset,
+) -> SyntaxValue {
+    let mut out = ShapeBuffer(String::with_capacity(32_usize));
+    write_expression_key(root, nodes, decoded_text, source, bom, &mut out.0);
     SyntaxValue::Expression(ExpressionKey {
         shape: out.0.into_boxed_str(),
         literals: Vec::new().into_boxed_slice(),

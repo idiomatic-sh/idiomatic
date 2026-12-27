@@ -4,18 +4,12 @@ use super::interface::EvaluatorServicePort;
 use super::service::EvaluatorService;
 use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use instrumentation::Instruments;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 
-/// Construct a measured `EvaluatorServicePort` bound to `policy`, `reachability`, and `instruments`.
-pub fn new<'a, Pol, G, I>(
-    policy: &'a Pol,
-    reachability: G,
-    instruments: I,
-) -> impl EvaluatorServicePort + 'a
+/// Construct a measured `EvaluatorServicePort` bound to `reachability` and `instruments`.
+pub fn new<G, I>(reachability: G, instruments: I) -> impl EvaluatorServicePort
 where
-    Pol: PolicyServicePort,
-    G: FlowReachabilityServicePort + 'a,
-    I: Instruments + 'a,
+    G: FlowReachabilityServicePort,
+    I: Instruments,
 {
-    EvaluatorService::new(policy, reachability, instruments)
+    EvaluatorService::new(reachability, instruments)
 }

@@ -1,61 +1,68 @@
 //! Pack-wide clause assembly, trie/gate wiring, and `DirectProgram` construction.
 
+mod finalize;
 mod helpers;
 mod slots;
 
 use super::super::types::local::{PruneOutcome, PruneStats};
 use super::super::types::{
-    AdmitTables, BuiltTries, ByteBox, CommentSpec, DraftClause, NeedleInterner, PackState,
-    ProvenEdges, ProvenFacts,
+    BuiltTries, ByteBox, CommentSpec, DraftClause, NeedleInterner, PackState, ProvenEdges,
+    ProvenFacts,
 };
+use super::clause::semantic::{BindingRootMatch, classify_binding_root};
 use super::{
-    clause, fused_dispatch, gates, gates_fast_gate, profile, regex_opt, screening, screening_admit,
+    clause, fused_dispatch, gates, gates_fast_gate, profile, regex_opt, screening,
     screening_policy, trie, vm,
 };
 use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, EdgeId};
 use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, FusedBucket, TrieNode};
 use crate::direct_match::errors::DirectCompileError;
+use crate::direct_match::schema::binding_root::{BindingRootClause, filter_sort_key};
 use crate::direct_match::schema::internal::{RegexScreenEntry, TokenRootPresence};
-use crate::direct_match::schema::{
-    ClauseId, CompiledClause, DirectProgram, DirectProgramBody, RuleOrdinal,
-};
+use crate::direct_match::schema::{ClauseId, CompiledClause, DirectProgram, RuleOrdinal};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Flag, GrammarClosure, KindBits};
 use ryo_plan::pattern_plan::types::{MatchElement, MatchExtent, MatchPlan};
-use ryo_relations::description::types::ProviderCapabilities;
+use ryo_relations::description::types::{BindingRootSupport, ProviderCapabilities};
 use ryo_table::table::types::Count;
 use std::iter;
 
 /// Clause buckets grouped by root element type and root syntax kind.
-struct KindBuckets {
+pub(super) struct KindBuckets {
     /// All node/element clauses indexed by root syntax kind.
     by_kind: Vec<Vec<ClauseId>>,
     /// Emit node/element clauses indexed by root syntax kind.
-    emit_by_kind: Vec<Vec<ClauseId>>,
+    pub(super) emit_by_kind: Vec<Vec<ClauseId>>,
     /// Exclude node/element clauses indexed by root syntax kind.
-    exclude_by_kind: Vec<Vec<ClauseId>>,
+    pub(super) exclude_by_kind: Vec<Vec<ClauseId>>,
     /// Exclude clauses indexed by owning rule ordinal.
-    rule_exclude_clauses: Vec<Vec<ClauseId>>,
+    pub(super) rule_exclude_clauses: Vec<Vec<ClauseId>>,
     /// Non-flat token-root clauses indexed by root syntax kind.
-    tok_by_kind: Vec<Vec<ClauseId>>,
+    pub(super) tok_by_kind: Vec<Vec<ClauseId>>,
     /// Non-flat wildcard token-root clauses.
-    any_tok: Vec<ClauseId>,
+    pub(super) any_tok: Vec<ClauseId>,
     /// File-element clauses.
-    file_clauses: Vec<ClauseId>,
+    pub(super) file_clauses: Vec<ClauseId>,
     /// Line-element clauses.
-    line_clauses: Vec<ClauseId>,
+    pub(super) line_clauses: Vec<ClauseId>,
+    /// Emit clauses routed directly to `SyntaxTreeServicePort::binding_nodes`.
+    pub(super) binding_root_clauses: Vec<BindingRootClause>,
+    /// Per-clause flag raised for entries in `binding_root_clauses`.
+    binding_root_flags: Vec<Flag>,
 }
 
 impl KindBuckets {
     /// Appends `id` to the combined and emit node-kind buckets for every kind in `kinds`.
-    fn push_emit_node_kinds(&mut self, id: ClauseId, kinds: &[KindBits]) {
+    fn push_emit_node_kinds(&mut self, id: ClauseId, kinds: &[KindBits], include_trie: Flag) {
         for &kind in kinds {
             let kidx = usize::from(u16::from(kind));
             if let Some(bucket) = self.by_kind.get_mut(kidx) {
                 bucket.push(id);
             }
-            if let Some(bucket) = self.emit_by_kind.get_mut(kidx) {
+            if include_trie == Flag::Raised
+                && let Some(bucket) = self.emit_by_kind.get_mut(kidx)
+            {
                 bucket.push(id);
             }
         }
@@ -83,11 +90,12 @@ impl KindBuckets {
         }
     }
 
-    /// Partitions sorted draft clauses into kind, token, file, line, and exclude buckets.
+    /// Partitions sorted draft clauses into kind, token, file, line, binding-root, and exclude buckets.
     fn from_drafts(
         drafts: &[DraftClause],
         rule_count: Count,
         max_kind: Count,
+        binding_root_axis: BindingRootSupport,
     ) -> Result<Self, DirectCompileError> {
         let cap = drafts.len();
         let mut buckets = Self {
@@ -99,6 +107,8 @@ impl KindBuckets {
             any_tok: Vec::with_capacity(cap),
             file_clauses: Vec::with_capacity(cap),
             line_clauses: Vec::with_capacity(cap),
+            binding_root_clauses: Vec::new(),
+            binding_root_flags: vec![Flag::Lowered; cap],
         };
 
         for (idx, draft) in drafts.iter().enumerate() {
@@ -138,8 +148,16 @@ impl KindBuckets {
             ) {
                 if is_exclude == Flag::Raised {
                     buckets.push_exclude_node_kinds(id, &draft.root.kinds);
+                } else if binding_root_axis == BindingRootSupport::Supported
+                    && let BindingRootMatch::Matched(br) = classify_binding_root(draft, id)
+                {
+                    buckets.binding_root_clauses.push(br);
+                    if let Some(flag) = buckets.binding_root_flags.get_mut(idx) {
+                        *flag = Flag::Raised;
+                    }
+                    buckets.push_emit_node_kinds(id, &draft.root.kinds, Flag::Lowered);
                 } else {
-                    buckets.push_emit_node_kinds(id, &draft.root.kinds);
+                    buckets.push_emit_node_kinds(id, &draft.root.kinds, Flag::Raised);
                 }
             }
             if matches!(
@@ -153,6 +171,9 @@ impl KindBuckets {
                 }
             }
         }
+        buckets
+            .binding_root_clauses
+            .sort_unstable_by_key(|br| (filter_sort_key(br.filter), br.cid));
 
         Ok(buckets)
     }
@@ -508,6 +529,7 @@ impl PackCompiler {
                     &self.st.needles.items,
                     &eager_needles,
                     &prep.lazy_recovered,
+                    self.st.capabilities.escape_introducers,
                     clauses,
                 )?
             }
@@ -516,6 +538,7 @@ impl PackCompiler {
                     &self.st.needles.items,
                     &eager_needles,
                     &prep.lazy_recovered,
+                    self.st.capabilities.escape_introducers,
                     clauses,
                 )?
             }
@@ -569,17 +592,17 @@ impl FastGatePatcher<'_> {
 }
 
 /// Assembled whole-file screening and comment-policy structures for a compiled pack.
-struct PackScreens {
+pub(super) struct PackScreens {
     /// Directory prefix gate derived from file guards.
-    directory_gate: crate::direct_match::schema::internal::DirectoryGate,
+    pub(super) directory_gate: crate::direct_match::schema::internal::DirectoryGate,
     /// Compacted pre-parse literal Aho-Corasick screen.
-    literal_screen: crate::direct_match::schema::internal::LiteralScreen,
+    pub(super) literal_screen: crate::direct_match::schema::internal::LiteralScreen,
     /// Compacted pre-parse regex screen.
-    regex_screen: crate::direct_match::schema::internal::RegexScreen,
+    pub(super) regex_screen: crate::direct_match::schema::internal::RegexScreen,
     /// Compiled comment-directive grammar.
-    comment_grammar: crate::direct_match::schema::internal::CommentDirectiveGrammar,
+    pub(super) comment_grammar: crate::direct_match::schema::internal::CommentDirectiveGrammar,
     /// Post-pruning screening ROI summary for `ProgramProfile`.
-    screen_summary: crate::direct_match::schema::ScreenSummary,
+    pub(super) screen_summary: crate::direct_match::schema::ScreenSummary,
 }
 
 /// Pack-wide file-screening coverage summary.
@@ -614,17 +637,6 @@ pub(super) fn compile_pack(
     compile_pack_with_exports(grammar, capabilities, plans, &[])
 }
 
-/// Collects ordinals of all clauses whose root element is a token root.
-fn collect_token_root_clauses(clauses: &[CompiledClause]) -> Box<[ClauseId]> {
-    clauses
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, cl)| {
-            matches!(cl.token_root, TokenRootPresence::Token(_)).then_some(ClauseId(idx))
-        })
-        .collect()
-}
-
 /// Compiles a pack of `MatchPlan`s while preserving caller-requested extra exported capture slots
 /// per rule (used by Stage-1 `ExtractProgram` column projections).
 pub(crate) fn compile_pack_with_exports(
@@ -635,8 +647,13 @@ pub(crate) fn compile_pack_with_exports(
 ) -> Result<DirectProgram, DirectCompileError> {
     let mut compiler = PackCompiler::new(capabilities);
     let (mut drafts, node_kind_mask, max_kind) = compiler.compile_drafts(grammar, plans)?;
-    let buckets = KindBuckets::from_drafts(&drafts, Count(plans.len()), max_kind)?;
-    gates::build_descent(grammar, max_kind, &mut drafts);
+    let buckets = KindBuckets::from_drafts(
+        &drafts,
+        Count(plans.len()),
+        max_kind,
+        capabilities.binding_root_axis,
+    )?;
+    gates::build_descent(grammar, max_kind, &buckets.binding_root_flags, &mut drafts);
     let mut built = trie::build_all_tries(
         &drafts,
         &buckets.emit_by_kind,
@@ -644,6 +661,7 @@ pub(crate) fn compile_pack_with_exports(
         max_kind,
         node_kind_mask,
         compiler.st.capabilities.multi_valued_fields,
+        compiler.st.capabilities.binding_target_source,
     )?;
     let mut prog_profile = profile::build_profile(
         plans,
@@ -654,81 +672,20 @@ pub(crate) fn compile_pack_with_exports(
     );
     let fast_gates = FastGatePatcher { built: &mut built }.build_and_patch(&drafts);
     let prep = compiler.prepare_regex_and_prune(&mut drafts, &buckets, &built)?;
-
     let mut clauses = lower_clauses_to_vm(drafts, &built, node_kind_mask, extra_exported)?;
     let screens = compiler.build_screens(prep, &mut clauses)?;
     prog_profile.screen_summary = screens.screen_summary;
-
-    let kind_sets = build_kind_clause_sets(&buckets.emit_by_kind, &clauses);
-    let AdmitTables {
-        file_guard_groups,
-        base_admit,
-    } = screening_admit::build_admit_tables(&screening_admit::AdmitTableInputs {
-        rule_count: Count(plans.len()),
-        clauses: &clauses,
-        node_live: &built.node_live,
-        emit_by_kind: &buckets.emit_by_kind,
-        exclude_by_kind: &buckets.exclude_by_kind,
-        kind_clause_sets: &kind_sets.all,
-        kind_token_sets: &kind_sets.token,
-        kind_reuse_tok_sets: &kind_sets.reuse_tok,
-    })?;
-    let token_root_clauses = collect_token_root_clauses(&clauses);
-    let spatial_sets = slots::intern_spatial_sets(&mut clauses)?;
-    let (node_token_dispatch, node_any_token_dispatch) = build_node_token_dispatch(
-        &clauses,
-        &fast_gates,
-        &buckets.tok_by_kind,
-        &buckets.any_tok,
-    )?;
-    let (flat_token_dispatch, flat_any_token_dispatch) =
-        build_flat_token_dispatch(&clauses, &fast_gates, max_kind)?;
-    let line_buckets =
-        fused_dispatch::build_line_dispatch(&clauses, &fast_gates, &buckets.line_clauses)?;
-    let syntax_independent_rules = super::syntax_indep::compute_syntax_independent_rules(
+    let body = finalize::finalize_program_body(
         plans.len(),
-        &clauses,
-        &buckets.file_clauses,
-        &buckets.line_clauses,
-        &buckets.rule_exclude_clauses,
-    );
-    let has_anc_count_queries = if clauses.iter().any(|cl| !cl.anc_count_queries.is_empty()) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-
+        max_kind,
+        clauses,
+        fast_gates,
+        buckets,
+        built,
+        screens,
+    )?;
     Ok(DirectProgram {
-        body: DirectProgramBody {
-            clauses: clauses.into_boxed_slice(),
-            fast_gates,
-            trie_arena: built.arena.into_boxed_slice(),
-            kind_tries: built.kind_tries,
-            exclude_kind_tries: built.exclude_kind_tries,
-            rule_exclude_clauses: buckets
-                .rule_exclude_clauses
-                .into_iter()
-                .map(Vec::into_boxed_slice)
-                .collect(),
-            node_token_dispatch,
-            node_any_token_dispatch,
-            flat_token_dispatch,
-            flat_any_token_dispatch,
-            token_root_clauses,
-            file_clauses: buckets.file_clauses.into_boxed_slice(),
-            line_dispatch: line_buckets.current,
-            line_prev_dispatch: line_buckets.prev,
-            line_next_dispatch: line_buckets.next,
-            spatial_sets,
-            file_guard_groups,
-            base_admit,
-            directory_gate: screens.directory_gate,
-            literal_screen: screens.literal_screen,
-            regex_screen: screens.regex_screen,
-            comment_grammar: screens.comment_grammar,
-            syntax_independent_rules,
-            has_anc_count_queries,
-        },
+        body,
         profile: prog_profile,
     })
 }

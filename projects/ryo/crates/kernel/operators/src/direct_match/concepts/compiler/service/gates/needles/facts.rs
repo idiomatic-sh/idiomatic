@@ -9,7 +9,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
 use ryo_language::{Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::Comparison;
 use ryo_relations::description::types::{
-    ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    EscapeIntroducers, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
 };
 
 /// Retained scratch capacity cap for reusable needle vectors.
@@ -65,17 +65,34 @@ fn is_case_invariant_affix(bytes: &[u8]) -> Flag {
     has_delim
 }
 
-/// Picks the rarest unescaped ASCII content byte from a decoded string literal.
-fn pick_decoded_rare_byte(bytes: &[u8]) -> CompilerByte {
+/// Appends capability-derived escape sentinel needles for `StringDecoded` screening.
+fn push_escape_sentinels(introducers: EscapeIntroducers, out: &mut Vec<CompiledNeedle>) {
+    match introducers {
+        EscapeIntroducers::None => {}
+        EscapeIntroducers::Backslash | EscapeIntroducers::DoubledQuote => {
+            out.push(CompiledNeedle::Byte(b'\\'));
+        }
+        EscapeIntroducers::BackslashAndAmpersand => {
+            out.push(CompiledNeedle::Byte(b'\\'));
+            out.push(CompiledNeedle::Byte(b'&'));
+        }
+    }
+}
+
+/// Picks the rarest unescaped ASCII content byte from a decoded string literal under `introducers`.
+fn pick_decoded_rare_byte(bytes: &[u8], introducers: EscapeIntroducers) -> CompilerByte {
     let mut best = 0_u8;
     let mut best_rar = 0_u8;
     let mut found = Flag::Lowered;
     for &byte in bytes {
+        let excluded_escape = match introducers {
+            EscapeIntroducers::None => false,
+            EscapeIntroducers::Backslash | EscapeIntroducers::DoubledQuote => byte == b'\\',
+            EscapeIntroducers::BackslashAndAmpersand => matches!(byte, b'\\' | b'&'),
+        };
         if byte < ASCII_LIMIT
-            && !matches!(
-                byte,
-                b' ' | b'\t' | b'\n' | b'\r' | b'\'' | b'"' | b'\\' | b'&'
-            )
+            && !excluded_escape
+            && !matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'\'' | b'"')
         {
             let rar = classify::byte_rarity(CompilerByte(byte)).0;
             if found == Flag::Lowered || rar >= best_rar {
@@ -119,7 +136,11 @@ impl FactNeedleScratch {
         capabilities: ProviderCapabilities,
         out: &mut Vec<RequiredNeedle>,
     ) {
-        let mut sink = FactNeedleSink { out, scratch: self };
+        let mut sink = FactNeedleSink {
+            out,
+            scratch: self,
+            escape_introducers: capabilities.escape_introducers,
+        };
         for ft in fact_tests {
             if ft.property == SyntaxProperty::StaticName
                 && capabilities.static_name_raw_bytes
@@ -143,12 +164,19 @@ struct FactNeedleSink<'a> {
     out: &'a mut Vec<RequiredNeedle>,
     /// Reusable scratch buffers owned by the caller's lifter.
     scratch: &'a mut FactNeedleScratch,
+    /// Sound escape introducer bytes advertised by the language provider.
+    escape_introducers: EscapeIntroducers,
 }
 
 impl FactNeedleSink<'_> {
-    /// Pushes a decoded-string needle disjunction alongside escape sentinels `\\` and `&`.
+    /// Pushes a decoded-string needle disjunction alongside capability-derived escape sentinels.
     fn push_decoded_bytes(&mut self, bytes: &[u8]) {
         if bytes.is_empty() || bytes.len() > 5 {
+            return;
+        }
+        if self.escape_introducers == EscapeIntroducers::DoubledQuote
+            && bytes.iter().any(|&byte| matches!(byte, b'\'' | b'"'))
+        {
             return;
         }
         self.scratch.alts.clear();
@@ -156,8 +184,7 @@ impl FactNeedleSink<'_> {
         for &byte in bytes {
             self.scratch.alts.push(CompiledNeedle::Byte(byte));
         }
-        self.scratch.alts.push(CompiledNeedle::Byte(b'\\'));
-        self.scratch.alts.push(CompiledNeedle::Byte(b'&'));
+        push_escape_sentinels(self.escape_introducers, &mut self.scratch.alts);
         let boxed: Box<[CompiledNeedle]> = self.scratch.alts.drain(..).collect();
         classify::add_needle(self.out, RequiredNeedle::AnyOf(boxed));
     }
@@ -171,7 +198,7 @@ impl FactNeedleSink<'_> {
         self.scratch.rares.shrink_to(MAX_FACT_SCRATCH);
         let mut seen_mask = [0_u64; 2];
         for bytes in slices {
-            let rare = pick_decoded_rare_byte(bytes);
+            let rare = pick_decoded_rare_byte(bytes, self.escape_introducers);
             if rare.0 == 0 {
                 return;
             }
@@ -190,8 +217,7 @@ impl FactNeedleSink<'_> {
             for &byte in &self.scratch.rares {
                 self.scratch.alts.push(CompiledNeedle::Byte(byte));
             }
-            self.scratch.alts.push(CompiledNeedle::Byte(b'\\'));
-            self.scratch.alts.push(CompiledNeedle::Byte(b'&'));
+            push_escape_sentinels(self.escape_introducers, &mut self.scratch.alts);
             let boxed: Box<[CompiledNeedle]> = self.scratch.alts.drain(..).collect();
             classify::add_needle(self.out, RequiredNeedle::AnyOf(boxed));
         }
@@ -221,8 +247,12 @@ impl FactNeedleSink<'_> {
             }
             if let Some(alt) = alts.get(alt_idx) {
                 let rare = match alt {
-                    CompiledNeedle::Byte(byte) => pick_decoded_rare_byte(&[*byte]),
-                    CompiledNeedle::Finder(bytes, _) => pick_decoded_rare_byte(bytes),
+                    CompiledNeedle::Byte(byte) => {
+                        pick_decoded_rare_byte(&[*byte], self.escape_introducers)
+                    }
+                    CompiledNeedle::Finder(bytes, _) => {
+                        pick_decoded_rare_byte(bytes, self.escape_introducers)
+                    }
                     CompiledNeedle::Empty | CompiledNeedle::NonAscii => CompilerByte(0),
                 };
                 if rare.0 == 0 {
@@ -243,45 +273,14 @@ impl FactNeedleSink<'_> {
                     alt_idx += 1;
                 }
             } else {
-                let boxed: Option<Box<[CompiledNeedle]>> = match self.scratch.rares.as_slice() {
-                    [b0] => Some(Box::new([
-                        CompiledNeedle::Byte(*b0),
-                        CompiledNeedle::Byte(b'\\'),
-                        CompiledNeedle::Byte(b'&'),
-                    ])),
-                    [b0, b1] => Some(Box::new([
-                        CompiledNeedle::Byte(*b0),
-                        CompiledNeedle::Byte(*b1),
-                        CompiledNeedle::Byte(b'\\'),
-                        CompiledNeedle::Byte(b'&'),
-                    ])),
-                    [b0, b1, b2] => Some(Box::new([
-                        CompiledNeedle::Byte(*b0),
-                        CompiledNeedle::Byte(*b1),
-                        CompiledNeedle::Byte(*b2),
-                        CompiledNeedle::Byte(b'\\'),
-                        CompiledNeedle::Byte(b'&'),
-                    ])),
-                    [b0, b1, b2, b3] => Some(Box::new([
-                        CompiledNeedle::Byte(*b0),
-                        CompiledNeedle::Byte(*b1),
-                        CompiledNeedle::Byte(*b2),
-                        CompiledNeedle::Byte(*b3),
-                        CompiledNeedle::Byte(b'\\'),
-                        CompiledNeedle::Byte(b'&'),
-                    ])),
-                    [b0, b1, b2, b3, b4] => Some(Box::new([
-                        CompiledNeedle::Byte(*b0),
-                        CompiledNeedle::Byte(*b1),
-                        CompiledNeedle::Byte(*b2),
-                        CompiledNeedle::Byte(*b3),
-                        CompiledNeedle::Byte(*b4),
-                        CompiledNeedle::Byte(b'\\'),
-                        CompiledNeedle::Byte(b'&'),
-                    ])),
-                    _ => None,
-                };
-                if let Some(group) = boxed {
+                if !self.scratch.rares.is_empty() && self.scratch.rares.len() <= 5 {
+                    self.scratch.alts.clear();
+                    self.scratch.alts.shrink_to(MAX_FACT_SCRATCH);
+                    for &byte in &self.scratch.rares {
+                        self.scratch.alts.push(CompiledNeedle::Byte(byte));
+                    }
+                    push_escape_sentinels(self.escape_introducers, &mut self.scratch.alts);
+                    let group: Box<[CompiledNeedle]> = self.scratch.alts.drain(..).collect();
                     classify::add_needle(self.out, RequiredNeedle::AnyOf(group));
                 }
                 group_idx += 1;
@@ -346,7 +345,7 @@ impl FactNeedleSink<'_> {
     fn collect_string_decoded(&mut self, ft: &CompiledFactTest) {
         match (ft.operator, &ft.expected) {
             (Comparison::Equal, CompiledFactConst::Bytes(bytes)) => {
-                let rare = pick_decoded_rare_byte(bytes);
+                let rare = pick_decoded_rare_byte(bytes, self.escape_introducers);
                 if rare.0 != 0 {
                     self.push_decoded_bytes(&[rare.0]);
                 }
@@ -356,7 +355,7 @@ impl FactNeedleSink<'_> {
             }
             (Comparison::Matches, CompiledFactConst::Regex(re)) => match &**re {
                 CompiledRegex::StartsWith(prefix) | CompiledRegex::EndsWith(prefix) => {
-                    let rare = pick_decoded_rare_byte(prefix);
+                    let rare = pick_decoded_rare_byte(prefix, self.escape_introducers);
                     if rare.0 != 0 {
                         self.push_decoded_bytes(&[rare.0]);
                     }

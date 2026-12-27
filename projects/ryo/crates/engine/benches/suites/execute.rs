@@ -2,20 +2,21 @@
 
 use instrumentation::{Instruments, Off};
 use ryo_engine::execute::interface::ExecuteServicePort;
-use ryo_engine::execute::types::{FileHits, FileInput};
+use ryo_engine::execute::types::FileInput;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
-use ryo_language::{ByteSpan, KindBits, NameText, Offset, SyntaxAcceptance};
+use ryo_language::{KindBits, NameText, Offset, SyntaxAcceptance};
 use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
 use ryo_operators::direct_match::schema::{
-    DirectHit, DirectProgram, ExecutionProfile, ExtractPlan, FileContext, FileExecutionOutcome,
-    NodeIdentity, ProfileSink, RuleOrdinal,
+    DirectHit, DirectProgram, ExecutionOptions, ExecutionProfile, ExtractPlan, FileContext,
+    FileExecutionOutcome, NodeIdentity, ProfileSink, RuleOrdinal, ScreenMode,
 };
 use ryo_operators::direct_walk::schema::WalkAction;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -35,6 +36,10 @@ pub(crate) fn empty_program() -> Result<DirectProgram, ReplayError> {
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
         multi_valued_fields: MultiValuedFields::EMPTY,
     };
     compiler
@@ -59,6 +64,10 @@ pub(crate) fn stub_matcher() -> ReplayMatcher {
 }
 
 impl DirectMatchServicePort for ReplayMatcher {
+    type Scratch = ();
+
+    fn new_scratch(&self) -> Self::Scratch {}
+
     fn enter_directory(
         &self,
         _program: &DirectProgram,
@@ -68,46 +77,53 @@ impl DirectMatchServicePort for ReplayMatcher {
     }
 
     fn execute(
-        &mut self,
+        &self,
+        _scratch: &mut Self::Scratch,
         _program: &DirectProgram,
         _file: FileContext<'_>,
         source: ByteSlice<'_>,
-    ) -> Result<Vec<DirectHit>, WalkError> {
+        _mode: ScreenMode,
+    ) -> Result<FileExecutionOutcome, WalkError> {
         if <&[u8]>::from(source).is_empty() {
-            return Err(WalkError::Rejected);
+            return Ok(FileExecutionOutcome {
+                acceptance: SyntaxAcceptance::Rejected,
+                hits: Vec::new(),
+                diagnostics: Vec::new(),
+            });
         }
-        Ok(vec![self.hit])
+        Ok(FileExecutionOutcome {
+            acceptance: SyntaxAcceptance::Accepted,
+            hits: vec![self.hit],
+            diagnostics: Vec::new(),
+        })
     }
 
     fn execute_profiled(
-        &mut self,
+        &self,
+        _scratch: &mut Self::Scratch,
         _program: &DirectProgram,
         _file: FileContext<'_>,
         source: ByteSlice<'_>,
         profile: &mut ExecutionProfile,
-    ) -> Result<Vec<DirectHit>, WalkError> {
+    ) -> Result<FileExecutionOutcome, WalkError> {
         profile.files_seen.0 += 1;
         if <&[u8]>::from(source).is_empty() {
-            return Err(WalkError::Rejected);
+            return Ok(FileExecutionOutcome {
+                acceptance: SyntaxAcceptance::Rejected,
+                hits: Vec::new(),
+                diagnostics: Vec::new(),
+            });
         }
-        Ok(vec![self.hit])
-    }
-
-    fn execute_diagnosed(
-        &mut self,
-        _program: &DirectProgram,
-        _file: FileContext<'_>,
-        source: ByteSlice<'_>,
-        _diagnostics: &mut Vec<ByteSpan>,
-    ) -> Result<Vec<DirectHit>, WalkError> {
-        if <&[u8]>::from(source).is_empty() {
-            return Err(WalkError::Rejected);
-        }
-        Ok(vec![self.hit])
+        Ok(FileExecutionOutcome {
+            acceptance: SyntaxAcceptance::Accepted,
+            hits: vec![self.hit],
+            diagnostics: Vec::new(),
+        })
     }
 
     fn extract_rows(
-        &mut self,
+        &self,
+        _scratch: &mut Self::Scratch,
         _program: &ExtractProgram,
         _file: FileContext<'_>,
         source: ByteSlice<'_>,
@@ -120,15 +136,15 @@ impl DirectMatchServicePort for ReplayMatcher {
     }
 
     fn execute_and_extract(
-        &mut self,
+        &self,
+        _scratch: &mut Self::Scratch,
         _program: &DirectProgram,
         _extract: ExtractPlan<'_>,
         _file: FileContext<'_>,
         source: ByteSlice<'_>,
-        profile: ProfileSink<'_>,
-        _rows_out: &mut Vec<ExtractedRow>,
+        options: ExecutionOptions<'_>,
     ) -> Result<FileExecutionOutcome, WalkError> {
-        if let ProfileSink::Profiled(prof) = profile {
+        if let ProfileSink::Profiled(prof) = options.profile {
             prof.files_seen.0 += 1;
         }
         if <&[u8]>::from(source).is_empty() {
@@ -146,9 +162,11 @@ impl DirectMatchServicePort for ReplayMatcher {
 pub(crate) struct ExecuteReplay;
 
 /// Prepared engine state for replay measurement.
-pub(crate) struct PreparedExecute<W> {
+pub(crate) struct PreparedExecute<W: ExecuteServicePort> {
     /// Engine service under replay.
     worker: W,
+    /// Reusable per-worker scratch buffers.
+    scratch: W::Scratch,
     /// Profile buffer reused by `execute_profiled`.
     profile: ExecutionProfile,
 }
@@ -170,10 +188,12 @@ impl<I: Instruments, W: ExecuteServicePort + 'static> ReplayCase<I, W> for Execu
             .trim()
             .parse()
             .map_err(|err| ReplayError::new(format!("invalid expected count: {err}")))?;
+        let scratch = kit.new_scratch();
         let profile = kit.new_profile();
         Ok(Preparation {
             prepared: PreparedExecute {
                 worker: kit,
+                scratch,
                 profile,
             },
             expected,
@@ -185,12 +205,13 @@ impl<I: Instruments, W: ExecuteServicePort + 'static> ReplayCase<I, W> for Execu
             path: NameText::from("sample.txt"),
             source: ByteSlice::from(b"body".as_slice()),
         };
-        let quiet = state.worker.execute(sample);
-        let profiled = state.worker.execute_profiled(sample, &mut state.profile);
+        let quiet = state.worker.execute(&mut state.scratch, sample);
+        let profiled =
+            state
+                .worker
+                .execute_profiled(&mut state.scratch, sample, &mut state.profile);
         match (quiet, profiled) {
-            (Ok(FileHits { hits: first }), Ok(FileHits { hits: second })) if first == second => {
-                first.len()
-            }
+            (Ok(first), Ok(second)) if first.hits == second.hits => first.hits.len(),
             _ => 0,
         }
     }

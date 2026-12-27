@@ -13,18 +13,17 @@ use instrumentation::Off;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, FlowRegion, RawComment, ScopedAnnotation, SuppressionRequest, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator,
-    OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, WalkDecision,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxToken, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxTreeProviderServicePort,
     SyntaxTreeSessionServicePort,
 };
@@ -83,6 +82,10 @@ fn test_caps() -> ProviderCapabilities {
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::ScopedAttributes,
+        binding_root_axis: BindingRootSupport::Unsupported,
         multi_valued_fields: MultiValuedFields::EMPTY,
     }
 }
@@ -451,6 +454,7 @@ fn directed_cycles_handle_small_cycles_dags_and_thousand_node_chains() {
 /// Minimal synthetic tree provider for verifying end-to-end Stage-1 `extract_rows` -> Stage-2 `compare`.
 struct MiniProvider {
     nodes: Vec<(NodeFacts, Vec<usize>)>,
+    directives: Vec<ScopedDirective>,
 }
 
 struct MiniWalk<'a, T, V>(&'a T, &'a mut V);
@@ -596,9 +600,13 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        out.extend(self.0.directives.iter().cloned());
     }
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
+    }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
     fn flow_region(&self, _node: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -689,22 +697,6 @@ impl SyntaxTreeProviderServicePort for MiniProvider {
         WalkVocabulary::empty()
     }
     fn capabilities(&self) -> ProviderCapabilities {
-        ProviderCapabilities {
-            supported_properties: SyntaxPropertyMask::ALL,
-            token_properties: SyntaxPropertyMask::ALL,
-            static_name_raw_bytes: RawNameNormalization::Normalized,
-            string_decoded_source: StringDecodedSource::LocalSpan,
-            multi_valued_fields: MultiValuedFields::EMPTY,
-        }
-    }
-}
-
-struct AllowAllPolicy;
-
-impl PolicyServicePort for AllowAllPolicy {
-    type Facts = ();
-    fn prepare(&self, _src: ByteSlice<'_>, _anns: &[ScopedAnnotation], _facts: &mut Self::Facts) {}
-    fn decide(&self, _facts: &Self::Facts, _req: SuppressionRequest<'_>) -> Disposition {
-        Disposition::Publish
+        test_caps()
     }
 }

@@ -1,8 +1,8 @@
 //! Instrumented `CountingSyntaxTree` provider, plan builders, and PRNG for bounded-work tests.
 
 use super::super::super::interface::DirectMatchServicePort as _;
-use super::super::super::schema::{DirectHit, DirectProgram, FileContext};
-use super::super::harness::{DirectTestError, FixtureNode, RecordingPolicy, make_exec};
+use super::super::super::schema::{DirectHit, DirectProgram, FileContext, ScreenMode};
+use super::super::harness::{DirectTestError, FixtureNode, make_exec};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
@@ -11,10 +11,12 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator,
-    SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, TokenSignificance, WalkDecision,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken,
+    TokenSelection, TokenSignificance, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxTreeProviderServicePort,
     SyntaxTreeSessionServicePort,
 };
@@ -383,9 +385,13 @@ impl SyntaxTreeServicePort for CountingSyntaxTree<'_> {
         offset
     }
 
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
 
     fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
@@ -488,6 +494,10 @@ impl SyntaxTreeProviderServicePort for CountingProvider {
             static_name_raw_bytes: RawNameNormalization::Normalized,
             string_decoded_source: StringDecodedSource::LocalSpan,
             multi_valued_fields: MultiValuedFields::EMPTY,
+            escape_introducers: EscapeIntroducers::Backslash,
+            binding_target_source: BindingTargetSource::Verbatim,
+            scoped_directives: DirectiveSupport::Unsupported,
+            binding_root_axis: BindingRootSupport::Unsupported,
         }
     }
 }
@@ -500,9 +510,17 @@ pub(super) fn execute_counted(
     source: &[u8],
 ) -> Result<(Vec<DirectHit>, TreeOpCounts), DirectTestError> {
     provider.counters.reset();
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(provider, &policy);
-    let hits = exec.execute(program, FileContext::from(file), ByteSlice::from(source))?;
+    let exec = make_exec(provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            program,
+            FileContext::from(file),
+            ByteSlice::from(source),
+            ScreenMode::Screened,
+        )?
+        .hits;
     Ok((hits, provider.counters.snapshot()))
 }
 

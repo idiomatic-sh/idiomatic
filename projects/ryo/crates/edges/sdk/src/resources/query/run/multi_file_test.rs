@@ -20,6 +20,7 @@ use super::types::{
 use instrumentation::Off;
 use ryo_language::SyntaxProperty;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -61,7 +62,7 @@ fn sdk_multi_file_validates_invalid_requests_at_resource_boundary() {
     let registry = ProviderRegistry::empty()
         .with_provider(compiled.provider_descriptor())
         .expect("register provider");
-    let mut runner = registry
+    let runner = registry
         .build_multi_file_runner(compiled, MultiFileRunConfig::single_worker())
         .expect("build multi-file runner");
 
@@ -127,7 +128,7 @@ fn sdk_multi_file_executes_extract_and_compare_end_to_end() {
 
     let compiled = CompiledMultiFileQuery::compile(provider, &spec).expect("compile multi-file");
     let workers = ExecutionWorkers::Parallel(NonZeroUsize::new(2_usize).expect("2"));
-    let mut runner = crate::factory::new_multi_file(
+    let runner = crate::factory::new_multi_file(
         compiled,
         MultiFileRunConfig::single_worker().with_workers(workers),
     );
@@ -258,9 +259,9 @@ fn sdk_multi_file_retains_distinct_ordinary_stage_one_match_programs_in_one_sess
     assert_eq!(compiled_ident.summary().match_clauses, 1_usize);
     assert_eq!(compiled_block.summary().match_clauses, 1_usize);
 
-    let mut runner_ident =
+    let runner_ident =
         crate::factory::new_multi_file(compiled_ident, MultiFileRunConfig::single_worker());
-    let mut runner_block =
+    let runner_block =
         crate::factory::new_multi_file(compiled_block, MultiFileRunConfig::single_worker());
 
     let request = MultiFileRunRequest {
@@ -367,7 +368,7 @@ fn sdk_warm_cache_isolates_same_rule_name_different_query_bodies_and_different_p
         recording: ProfileRecording::Off,
     };
 
-    let mut runner_a = crate::factory::new(
+    let runner_a = crate::factory::new(
         compiled_a,
         RunConfig::single_worker().with_cache(cache.clone()),
     );
@@ -380,8 +381,7 @@ fn sdk_warm_cache_isolates_same_rule_name_different_query_bodies_and_different_p
     assert_eq!(warm_a.stats.files_from_cache, 1_usize);
     assert_eq!(opens_a.load(Ordering::Relaxed), 1_usize);
 
-    let mut runner_b =
-        crate::factory::new(compiled_b, RunConfig::single_worker().with_cache(cache));
+    let runner_b = crate::factory::new(compiled_b, RunConfig::single_worker().with_cache(cache));
     let cold_b = runner_b.run(req).expect("cold B must miss A's warm cache");
     assert_eq!(
         cold_b.stats.files_executed, 1_usize,
@@ -401,6 +401,10 @@ fn sdk_compile_rejects_unsupported_provider_capabilities_and_reordered_hosted_co
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
         multi_valued_fields: MultiValuedFields::EMPTY,
     };
     let limited_provider = BoundProvider::new(
@@ -463,7 +467,7 @@ fn sdk_compile_rejects_unsupported_provider_capabilities_and_reordered_hosted_co
         },
     )
     .expect("compile hosted schema query");
-    let mut runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
+    let runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
     let mismatch = runner.run_multi(MultiFileRunRequest {
         files: vec![SourceFile {
             path: BatchPath(String::from("src/a.demo")),
@@ -509,7 +513,7 @@ fn sdk_negative_stage_two_excludes_rejected_files_and_preserves_diagnostics() {
         },
     )
     .expect("compile negative compare query");
-    let mut runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
+    let runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
     let batch = vec![
         SourceFile {
             path: BatchPath(String::from("src/with_def.demo")),

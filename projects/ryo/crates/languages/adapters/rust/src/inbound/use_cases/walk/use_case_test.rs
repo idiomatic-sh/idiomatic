@@ -1,21 +1,37 @@
-//! Behavioral tests for the canonical Rust provider: expression facts, vocabulary, and `PolicyServicePort`.
+//! Behavioral tests for the canonical Rust provider: expression facts, vocabulary, and scoped directives.
 
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort as _;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Compatibility, Disposition, ScopedAnnotation, SuppressionRequest, SyntaxValue,
+use ryo_language::walk::concepts::syntax_stream::schema::{Compatibility, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
 };
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    DirectiveEffect, DirectiveTarget, ScopedDirective,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, SuppressionKind, SyntaxAcceptance, SyntaxProperty};
+use ryo_language::{ByteSpan, Offset, SyntaxAcceptance, SyntaxProperty};
+
+struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from((_consumer, _lexical): (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
 
 /// Consumer probing a single `SyntaxProperty` at an exact byte span.
 struct ExprProbe {
@@ -39,6 +55,10 @@ impl TreeConsumerServicePort for ExprProbe {
     }
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = ExprWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -259,51 +279,109 @@ fn verify_expression_structure_and_effects() {
     }
 }
 
-fn verify_warnings_policy() {
+struct DirectiveProbe {
+    directives: Vec<ScopedDirective>,
+}
+
+struct DirectiveWalk<'a, T>(&'a mut DirectiveProbe, &'a T);
+
+impl<'a, T> From<(&'a mut DirectiveProbe, &'a T)> for DirectiveWalk<'a, T> {
+    fn from((probe, tree): (&'a mut DirectiveProbe, &'a T)) -> Self {
+        Self(probe, tree)
+    }
+}
+
+impl TreeConsumerServicePort for DirectiveProbe {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = DirectiveWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DirectiveWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        self.1.scoped_directives(&mut self.0.directives);
+        Ok(())
+    }
+}
+
+fn collect_directives(source: &str) -> Vec<ScopedDirective> {
     let worker = crate::factory::new(QuietKit);
-    for (level, expected) in [
-        ("allow", Disposition::Suppress),
-        ("expect", Disposition::Suppress),
-        ("warn", Disposition::Suppress),
-        ("deny", Disposition::Publish),
-        ("forbid", Disposition::Publish),
+    let mut storage = worker.storage();
+    let mut probe = DirectiveProbe {
+        directives: Vec::new(),
+    };
+    let status = open_tree_session(&worker, &mut probe, &mut storage)
+        .open_tree("case.rs".into(), source.as_bytes().into());
+    assert_eq!(status, Ok(SyntaxAcceptance::Accepted));
+    probe.directives
+}
+
+fn verify_warnings_policy() {
+    for (level, expected_effect) in [
+        ("allow", DirectiveEffect::Suppress),
+        ("expect", DirectiveEffect::Suppress),
+        ("warn", DirectiveEffect::Warn),
+        ("deny", DirectiveEffect::Deny),
+        ("forbid", DirectiveEffect::Deny),
     ] {
         let source = format!("#![allow(warnings)]\n#[{level}(clippy::x)] fn f() {{}}");
-        let mut facts = Default::default();
         let end = u32::try_from(source.len()).expect("small file");
-        let inner = u32::try_from(source.find('\n').expect("two levels")).expect("small file");
-        let outer = u32::try_from(source.find(" fn").expect("owner")).expect("small file");
-        let annotation = |start: u32, stop: u32| ScopedAnnotation {
-            span: ByteSpan {
-                start: start.into(),
-                end: stop.into(),
-            },
-            owner: ByteSpan {
-                start: start.into(),
-                end: end.into(),
-            },
-        };
-        worker.prepare(
-            source.as_bytes().into(),
-            &[annotation(0, inner), annotation(inner + 1, outer)],
-            &mut facts,
-        );
+        let fn_start = u32::try_from(source.find("#[").expect("outer attr")).expect("small file");
+        let directives = collect_directives(&source);
         assert_eq!(
-            worker.decide(
-                &facts,
-                SuppressionRequest {
-                    kind: SuppressionKind::Attributes,
-                    argument: "clippy::x".into(),
-                    span: ByteSpan {
-                        start: (end - 2).into(),
-                        end: end.into(),
+            directives,
+            vec![
+                ScopedDirective {
+                    scope: ByteSpan {
+                        start: Offset::from(0_u32),
+                        end: Offset::from(end),
                     },
+                    target: DirectiveTarget::AllWarnings,
+                    effect: DirectiveEffect::Suppress,
                 },
-            ),
-            expected,
+                ScopedDirective {
+                    scope: ByteSpan {
+                        start: Offset::from(fn_start),
+                        end: Offset::from(end),
+                    },
+                    target: DirectiveTarget::Named(String::from("clippy::x")),
+                    effect: expected_effect,
+                },
+            ],
             "{level}"
         );
     }
+
+    let inner_src = concat!(
+        "mod inner {\n",
+        "    #![expect(dead_code, reason = \"used later\")]\n",
+        "    fn g() {\n",
+        "        #![allow(unused_variables, warnings)]\n",
+        "        let x = 1;\n",
+        "    }\n",
+        "}\n",
+    );
+    let inner_directives = collect_directives(inner_src);
+    assert_eq!(inner_directives.len(), 3_usize);
+    assert_eq!(
+        inner_directives[0].target,
+        DirectiveTarget::Named(String::from("dead_code"))
+    );
+    assert_eq!(inner_directives[0].effect, DirectiveEffect::Suppress);
+    assert_eq!(
+        inner_directives[1].target,
+        DirectiveTarget::Named(String::from("unused_variables"))
+    );
+    assert_eq!(inner_directives[2].target, DirectiveTarget::AllWarnings);
+    assert!(inner_directives[0].scope.start < inner_directives[1].scope.start);
+    assert!(inner_directives[1].scope.end < inner_directives[0].scope.end);
 }
 
 fn subject(given: Input) -> Value {

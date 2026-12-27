@@ -1,12 +1,14 @@
 //! Codex Round 6 adversarial regression tests for `CPython`-exact complex exponentiation (R6.02),
 //! intermediate `NaN` preservation, 1 MiB-bit `Vec<u64>` `BigInt` & structured `ConstantEvalOutcome`
-//! (R6.03), and real `Node::Module` root handling on `RuffLexicalOnlyTree` (R6.08).
+//! (R6.03), and pure `LexicalFileServicePort` handling on `RuffLexicalFile` (R6.08).
 
 use super::super::super::factory;
 use super::super::facts::constant::{ConstantEvalOutcome, EvalFailure, evaluate_constant_key};
+use super::NoopLex;
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
+use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::settings::Settings;
@@ -15,18 +17,16 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
+    LexicalFileServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, NodeFacts, NodeInterest, SyntaxToken, TokenSelection, WalkDecision,
+    MaskAvailability, SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{
-    ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
-};
+use ryo_language::{ByteSpan, FieldCode, Flag, NameText, Offset, SyntaxAcceptance, SyntaxProperty};
 
 struct DictConstantCollector {
     keys: Vec<SyntaxValue>,
@@ -45,6 +45,10 @@ impl TreeConsumerServicePort for DictConstantCollector {
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = DictConstantWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }
@@ -272,134 +276,94 @@ fn codex_round6_intermediate_nan_bigint_and_structured_outcomes() {
     );
 }
 
-struct LexicalAuditVisitor {
-    interest_for_module: NodeInterest,
-    leaf_visits: Vec<NodeFacts>,
-    ancestor_enters: Vec<KindBits>,
-    leaves: usize,
+struct RejectedLexicalAuditConsumer {
+    diagnostics: Vec<ByteSpan>,
+    ast_walks: usize,
+    lexical_walks: usize,
+    tokens: Vec<SyntaxToken>,
+    comment_count: usize,
+    has_comment_token: Flag,
+    masks_supported: bool,
+    unsupported_token_fact_refused: bool,
+    line_end: Offset,
 }
 
-impl<N: Copy + Eq> PreorderVisitorServicePort<N> for LexicalAuditVisitor {
-    fn interest(&self, kind: KindBits) -> NodeInterest {
-        if kind == syntax_types::kind_bits(Kind::Node(Node::Module)) {
-            self.interest_for_module
-        } else {
-            NodeInterest::SkipSubtree
-        }
-    }
+struct RejectedAstWalk<'a>(&'a mut RejectedLexicalAuditConsumer);
 
-    fn enter(&mut self, _: N, _: NodeFacts) -> Result<WalkDecision, WalkError> {
-        Ok(WalkDecision::Descend)
+impl<'a, T> From<(&'a mut RejectedLexicalAuditConsumer, &'a T)> for RejectedAstWalk<'a> {
+    fn from((consumer, _): (&'a mut RejectedLexicalAuditConsumer, &'a T)) -> Self {
+        Self(consumer)
     }
+}
 
-    fn enter_ancestor(&mut self, _: N, kind: KindBits) -> Result<WalkDecision, WalkError> {
-        self.ancestor_enters.push(kind);
-        Ok(WalkDecision::Descend)
-    }
-
-    fn leave(&mut self, _: N) {
-        self.leaves += 1_usize;
-    }
-
-    fn visit_leaf(&mut self, _: N, facts: NodeFacts) -> Result<(), WalkError> {
-        self.leaf_visits.push(facts);
+impl TreeWalkServicePort for RejectedAstWalk<'_> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        self.0.ast_walks += 1_usize;
         Ok(())
     }
 }
 
-struct RejectedTreeAuditConsumer {
-    diagnostics: Vec<ByteSpan>,
-    root_facts: Option<NodeFacts>,
-    root_kind: Option<KindBits>,
-    is_leaf: Flag,
-    child_count: usize,
-    tokens: Vec<SyntaxToken>,
-    comment_count: usize,
-    module_absent: Flag,
-    dict_absent: Flag,
-    visit_leaf_count: usize,
-    ancestor_enter_count: usize,
-    ancestor_leave_count: usize,
-}
+struct RejectedLexWalk<'a, L>(&'a mut RejectedLexicalAuditConsumer, &'a L);
 
-struct RejectedTreeAuditWalk<'a, T>(&'a mut RejectedTreeAuditConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut RejectedTreeAuditConsumer, &'a T)> for RejectedTreeAuditWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut RejectedTreeAuditConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
+impl<'a, L> From<(&'a mut RejectedLexicalAuditConsumer, &'a L)> for RejectedLexWalk<'a, L> {
+    fn from((consumer, lexical): (&'a mut RejectedLexicalAuditConsumer, &'a L)) -> Self {
+        Self(consumer, lexical)
     }
 }
 
-impl TreeConsumerServicePort for RejectedTreeAuditConsumer {
+impl TreeConsumerServicePort for RejectedLexicalAuditConsumer {
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
         self.diagnostics.push(span);
     }
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = RejectedTreeAuditWalk<'a, T>
+        = RejectedAstWalk<'a>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = RejectedLexWalk<'a, L>
     where
         Self: 'a;
 }
 
-impl<T: SyntaxTreeServicePort> TreeWalkServicePort for RejectedTreeAuditWalk<'_, T> {
+impl<L: LexicalFileServicePort> TreeWalkServicePort for RejectedLexWalk<'_, L> {
     fn run(&mut self) -> Result<(), WalkError> {
-        let root = self.1.root();
-        self.0.root_facts = Some(self.1.node(root));
-        self.0.root_kind = Some(self.1.node_kind(root));
-        self.0.is_leaf = self.1.is_leaf(root);
-        let mut children = Vec::new();
-        self.1.children(root, &mut children);
-        self.0.child_count = children.len();
+        self.0.lexical_walks += 1_usize;
         self.1.file_tokens(TokenSelection::All, &mut self.0.tokens);
         self.0.comment_count = self.1.comments().len();
-        if let AbsentNodeMask::Supported(mask) = self.1.absent_node_mask() {
-            self.0.module_absent = mask[syntax_types::kind_bits(Kind::Node(Node::Module))];
-            self.0.dict_absent = mask[syntax_types::kind_bits(Kind::Node(Node::Dict))];
+        let comment_kind = syntax_types::kind_bits(Kind::Token(Token::Comment));
+        self.0.has_comment_token = self.1.has_token_kind(comment_kind);
+        let masks = self.1.token_kind_masks();
+        self.0.masks_supported = masks.availability == MaskAvailability::Supported
+            && masks.present[comment_kind] == Flag::Raised;
+        if let Some(&first_tok) = self.0.tokens.first() {
+            self.0.unsupported_token_fact_refused =
+                self.1.token_fact(first_tok, SyntaxProperty::DecorationItem)
+                    == Err(WalkError::Unsupported);
         }
-
-        let mut leaf_visitor = LexicalAuditVisitor {
-            interest_for_module: NodeInterest::Visit,
-            leaf_visits: Vec::new(),
-            ancestor_enters: Vec::new(),
-            leaves: 0_usize,
-        };
-        T::Preorder::from((self.1, &mut leaf_visitor)).run()?;
-        self.0.visit_leaf_count = leaf_visitor.leaf_visits.len();
-
-        let mut anc_visitor = LexicalAuditVisitor {
-            interest_for_module: NodeInterest::AncestorsOnly,
-            leaf_visits: Vec::new(),
-            ancestor_enters: Vec::new(),
-            leaves: 0_usize,
-        };
-        T::Preorder::from((self.1, &mut anc_visitor)).run()?;
-        self.0.ancestor_enter_count = anc_visitor.ancestor_enters.len();
-        self.0.ancestor_leave_count = anc_visitor.leaves;
+        self.0.line_end = self.1.logical_line_end(Offset::from(0_u32));
         Ok(())
     }
 }
 
-/// R6.08: Rejected Python input exposes a real leaf `Node::Module` root (never `KindBits(u16::MAX)`),
-/// runs real preorder callbacks, preserves tokens/comments/diagnostics, and returns `Rejected`.
+/// R6.08: Rejected Python input invokes `LexicalWalk` over `RuffLexicalFile` (never a fake AST
+/// `Walk`), preserves tokens/comments/masks/diagnostics, and returns `Rejected`.
 #[test]
-fn codex_round6_rejected_lexical_tree_uses_real_module_root() {
+fn codex_round6_rejected_lexical_file_uses_lexical_walk_without_fake_ast() {
     let nodes = crate::domain::node::factory::new(QuietKit);
     let adapter = factory::new(Settings::latest(), QuietKit, nodes);
     let mut storage = adapter.storage();
     let src = b"if True print(1)\n# trailing comment\n";
-    let mut consumer = RejectedTreeAuditConsumer {
+    let mut consumer = RejectedLexicalAuditConsumer {
         diagnostics: Vec::new(),
-        root_facts: None,
-        root_kind: None,
-        is_leaf: Flag::Lowered,
-        child_count: usize::MAX,
+        ast_walks: 0_usize,
+        lexical_walks: 0_usize,
         tokens: Vec::new(),
         comment_count: 0_usize,
-        module_absent: Flag::Raised,
-        dict_absent: Flag::Lowered,
-        visit_leaf_count: 0_usize,
-        ancestor_enter_count: 0_usize,
-        ancestor_leave_count: 0_usize,
+        has_comment_token: Flag::Lowered,
+        masks_supported: false,
+        unsupported_token_fact_refused: false,
+        line_end: Offset::from(0_u32),
     };
     let status = open_session(&adapter, &mut consumer, &mut storage, "broken.py", src)
         .expect("open_tree returns Rejected cleanly");
@@ -408,28 +372,14 @@ fn codex_round6_rejected_lexical_tree_uses_real_module_root() {
         !consumer.diagnostics.is_empty(),
         "syntax diagnostics recorded"
     );
-
-    let expected_module = syntax_types::kind_bits(Kind::Node(Node::Module));
-    assert_ne!(expected_module, KindBits(u16::MAX));
-    assert_eq!(consumer.root_kind, Some(expected_module));
-    let facts = consumer.root_facts.expect("root facts captured");
-    assert_eq!(facts.kind, expected_module);
-    assert_eq!(
-        facts.span,
-        ByteSpan {
-            start: Offset::from(0_u32),
-            end: Offset::from(u32::try_from(src.len()).expect("len fits u32")),
-        }
-    );
-    assert_eq!(consumer.is_leaf, Flag::Raised);
-    assert_eq!(consumer.child_count, 0_usize);
+    assert_eq!(consumer.ast_walks, 0_usize);
+    assert_eq!(consumer.lexical_walks, 1_usize);
     assert!(!consumer.tokens.is_empty(), "real lexed tokens exposed");
     assert_eq!(consumer.comment_count, 1_usize, "real comments exposed");
-    assert_eq!(consumer.module_absent, Flag::Lowered);
-    assert_eq!(consumer.dict_absent, Flag::Raised);
-    assert_eq!(consumer.visit_leaf_count, 1_usize);
-    assert_eq!(consumer.ancestor_enter_count, 1_usize);
-    assert_eq!(consumer.ancestor_leave_count, 1_usize);
+    assert_eq!(consumer.has_comment_token, Flag::Raised);
+    assert!(consumer.masks_supported);
+    assert!(consumer.unsupported_token_fact_refused);
+    assert!(u32::from(consumer.line_end) > 0_u32);
 }
 
 /// R6.02: Live `CPython` 3.13 differential parity matrix (>= 600 finite complex power cases)

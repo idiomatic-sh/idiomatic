@@ -2,7 +2,7 @@
 
 mod facts;
 
-use super::super::constants::{AMPERSAND_BYTES, BACKSLASH_BYTES, CHUNK_SIZE, MAX_LITERAL_GROUPS};
+use super::super::constants::{BACKSLASH_BYTES, CHUNK_SIZE, MAX_LITERAL_GROUPS};
 use super::super::types::{
     ByteBox, ByteSliceRef, ChunkItem, GroupScore, NeedleInterner, RarityScore, RegexScreenSpec,
     ScreenRemap, WordSlice,
@@ -21,7 +21,8 @@ use crate::direct_match::schema::internal::{
 use rustc_hash::FxHashSet;
 use ryo_language::{Flag, SyntaxProperty};
 use ryo_relations::description::types::{
-    ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    BindingTargetSource, EscapeIntroducers, ProviderCapabilities, RawNameNormalization,
+    StringDecodedSource,
 };
 use ryo_table::table::types::Count;
 
@@ -160,6 +161,7 @@ impl ShapeScreenSink<'_> {
         facts::screen_shape_matches(&shape.matches, self);
         for ft in &shape.fact_tests {
             if ft.property == SyntaxProperty::BindingTarget
+                && capabilities.binding_target_source == BindingTargetSource::Verbatim
                 && capabilities.static_name_raw_bytes
                     == RawNameNormalization::VerbatimOrBackslashEscaped
             {
@@ -167,7 +169,11 @@ impl ShapeScreenSink<'_> {
             } else if ft.property == SyntaxProperty::StringDecoded
                 && capabilities.string_decoded_source == StringDecodedSource::LocalSpan
             {
-                facts::screen_string_decoded_fact(ft, &mut self.literals());
+                facts::screen_string_decoded_fact(
+                    ft,
+                    capabilities.escape_introducers,
+                    &mut self.literals(),
+                );
             } else if ft.property == SyntaxProperty::StaticName
                 && capabilities.static_name_raw_bytes
                     == RawNameNormalization::VerbatimOrBackslashEscaped
@@ -175,7 +181,7 @@ impl ShapeScreenSink<'_> {
                 facts::screen_static_name_fact(ft, self);
             } else {
                 // Other properties (including synthesized QualifiedName, alias-resolved StringDecoded,
-                // or normalized StaticName/BindingTarget providers) do not yield sound raw-source screens.
+                // normalized StaticName, or synthetic BindingTarget providers) do not yield sound raw-source screens.
             }
         }
     }
@@ -329,8 +335,33 @@ pub(super) fn build_ci_chunks(words: &[ByteBox]) -> Result<CiChunks, DirectCompi
     })
 }
 
+/// Returns [`Flag::Raised`] when `word` is an escape sentinel enabled by `introducers`.
+const fn is_escape_sentinel(word: &[u8], introducers: EscapeIntroducers) -> Flag {
+    match introducers {
+        EscapeIntroducers::None => Flag::Lowered,
+        EscapeIntroducers::Backslash | EscapeIntroducers::DoubledQuote => {
+            if matches!(word, b"\\") {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        }
+        EscapeIntroducers::BackslashAndAmpersand => {
+            if matches!(word, b"\\" | b"&") {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        }
+    }
+}
+
 /// Scores a literal screen group by minimum length, escape cleanliness, byte rarity, and size.
-fn score_literal_group(group: &[ScreenId], raw_needles: &[ByteBox]) -> GroupScore {
+fn score_literal_group(
+    group: &[ScreenId],
+    raw_needles: &[ByteBox],
+    introducers: EscapeIntroducers,
+) -> GroupScore {
     let mut min_len = usize::MAX;
     let mut min_rarity = RarityScore(u8::MAX);
     let mut saw_content = false;
@@ -340,7 +371,10 @@ fn score_literal_group(group: &[ScreenId], raw_needles: &[ByteBox]) -> GroupScor
             continue;
         };
         let raw = needle.0.as_ref();
-        if raw == BACKSLASH_BYTES || raw == AMPERSAND_BYTES || raw.is_empty() {
+        if raw == BACKSLASH_BYTES
+            || is_escape_sentinel(raw, introducers) == Flag::Raised
+            || raw.is_empty()
+        {
             has_escape = true;
             continue;
         }
@@ -380,7 +414,11 @@ fn is_short_ascii_lowercase(pat: &[u8]) -> Flag {
 }
 
 /// Returns [`Flag::Raised`] if every needle in `group` is selective enough for an unscreened pack.
-fn is_group_allowed_unscreened(group: &[ScreenId], raw_needles: &[ByteBox]) -> Flag {
+fn is_group_allowed_unscreened(
+    group: &[ScreenId],
+    raw_needles: &[ByteBox],
+    introducers: EscapeIntroducers,
+) -> Flag {
     for id in group {
         let Some(raw) = raw_needles.get(id.0) else {
             return Flag::Lowered;
@@ -388,7 +426,7 @@ fn is_group_allowed_unscreened(group: &[ScreenId], raw_needles: &[ByteBox]) -> F
         let word = raw.0.as_ref();
         let ok = word.is_empty()
             || word == BACKSLASH_BYTES
-            || word == AMPERSAND_BYTES
+            || is_escape_sentinel(word, introducers) == Flag::Raised
             || matches!(word, [byte] if is_rare_decoded_byte(*byte) == Flag::Raised)
             || is_high_value_screen_word(ByteSliceRef(word)) == Flag::Raised;
         if !ok {
@@ -404,7 +442,11 @@ pub(super) trait PackScreenPolicy {
     fn is_short_common_lower(pat: &[u8]) -> Flag;
 
     /// Whether `group` is eligible to remain as a literal screen group.
-    fn group_allowed(group: &[ScreenId], raw_needles: &[ByteBox]) -> Flag;
+    fn group_allowed(
+        group: &[ScreenId],
+        raw_needles: &[ByteBox],
+        introducers: EscapeIntroducers,
+    ) -> Flag;
 
     /// Maximum number of literal groups retained for clause `cidx`.
     fn clause_cap(cidx: usize, lazy_recovered: &FxHashSet<usize>) -> usize;
@@ -418,7 +460,7 @@ impl PackScreenPolicy for AllScreenedPack {
         Flag::Lowered
     }
 
-    fn group_allowed(_: &[ScreenId], _: &[ByteBox]) -> Flag {
+    fn group_allowed(_: &[ScreenId], _: &[ByteBox], _: EscapeIntroducers) -> Flag {
         Flag::Raised
     }
 
@@ -439,8 +481,12 @@ impl PackScreenPolicy for UnscreenedPack {
         is_short_ascii_lowercase(pat)
     }
 
-    fn group_allowed(group: &[ScreenId], raw_needles: &[ByteBox]) -> Flag {
-        is_group_allowed_unscreened(group, raw_needles)
+    fn group_allowed(
+        group: &[ScreenId],
+        raw_needles: &[ByteBox],
+        introducers: EscapeIntroducers,
+    ) -> Flag {
+        is_group_allowed_unscreened(group, raw_needles, introducers)
     }
 
     fn clause_cap(_: usize, _: &FxHashSet<usize>) -> usize {
@@ -475,6 +521,7 @@ enum TopLiteralGroups {
 fn select_top_literal_groups<P>(
     groups: &[Box<[ScreenId]>],
     raw_needles: &[ByteBox],
+    introducers: EscapeIntroducers,
     cap: usize,
 ) -> TopLiteralGroups
 where
@@ -489,10 +536,10 @@ where
     let mut best1 = BestGroupSlot::Empty;
     let mut best2 = BestGroupSlot::Empty;
     for (idx, group) in groups.iter().enumerate() {
-        if P::group_allowed(group, raw_needles) == Flag::Lowered {
+        if P::group_allowed(group, raw_needles, introducers) == Flag::Lowered {
             continue;
         }
-        let score = score_literal_group(group, raw_needles);
+        let score = score_literal_group(group, raw_needles, introducers);
         match best1 {
             BestGroupSlot::Empty => {
                 best1 = BestGroupSlot::At { idx, score };
@@ -638,6 +685,7 @@ pub(super) fn compact_literal_screen<P>(
     raw_needles: &[ByteBox],
     eager_needles: &FxHashSet<usize>,
     lazy_recovered: &FxHashSet<usize>,
+    introducers: EscapeIntroducers,
     clauses: &mut [CompiledClause],
 ) -> Result<LiteralScreen, DirectCompileError>
 where
@@ -675,7 +723,8 @@ where
             continue;
         }
         let cap = P::clause_cap(cidx, lazy_recovered);
-        let picked = select_top_literal_groups::<P>(&clause.literal_groups, raw_needles, cap);
+        let picked =
+            select_top_literal_groups::<P>(&clause.literal_groups, raw_needles, introducers, cap);
         clause.literal_groups = match picked {
             TopLiteralGroups::None => Box::new([]),
             TopLiteralGroups::One(i1) => clause

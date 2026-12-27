@@ -6,6 +6,7 @@ use super::axes_child_through::{ChildNodeItem, ThroughCtx};
 use super::{MatcherSessionService, cache, local, sibling};
 use crate::direct_match::concepts::vm_ir::ops::{ChildAxisData, CompiledChildThrough};
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, FieldScope, SibPosFilter};
+use crate::direct_match::schema::MatcherObserver;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -60,10 +61,11 @@ pub(super) struct AxesChildStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T> AxesChildStage<'_, MatcherSessionService<'_, Owner, T>>
+impl<Owner, T, O> AxesChildStage<'_, MatcherSessionService<'_, Owner, T, O>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     /// Traverse mixed direct child AST nodes and tokens (`MatchElement::Element`).
     fn exec_child_elements(

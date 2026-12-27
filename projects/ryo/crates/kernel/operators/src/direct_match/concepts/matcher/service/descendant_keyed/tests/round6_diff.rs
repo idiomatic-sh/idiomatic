@@ -4,15 +4,17 @@
 //! - Enclosing ancestors above shard roots + `outside(stop)` with same-span nested stops
 //! - `Exists`, `First`, `Last`, `Count(1)`, and `Absent` seals for `KeyedRoot` and `KeyedNested`.
 
-use super::super::super::super::interface::MatcherSessionServicePort as _;
+use super::super::super::super::interface::{
+    MatcherServicePort as _, MatcherSessionServicePort as _,
+};
 use super::super::super::super::types::{MatchTarget, NodeStep, RootTokenCache};
 use super::super::super::MatcherService;
-use super::{AllowAllPolicy, ChainNode, ChainTree, default_test_caps, make_eval_session, mk_facts};
+use super::{ChainNode, ChainTree, default_test_caps, make_eval_session, mk_facts};
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::evaluator;
 use crate::direct_match::concepts::evaluator::interface::EvaluatorSessionServicePort as _;
-use crate::direct_match::schema::{ClauseId, FileContext, MatcherTiming, SourceBytes};
+use crate::direct_match::schema::{ClauseId, FileContext, QuietMatcherObserver, SourceBytes};
 use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::Off;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort as _;
@@ -149,8 +151,14 @@ fn eval_exact_hits(
     let prog = compiler::factory::new(Off)
         .compile_with_capabilities(&[], default_test_caps(), &[plan])
         .expect("compile diff plan");
-    let mut matcher = MatcherService::new(Off);
-    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, tree));
+    let matcher = MatcherService::new(Off);
+    let mut scratch = matcher.new_scratch();
+    let mut session = super::super::super::MatcherSessionService::from((
+        &matcher,
+        &mut scratch,
+        tree,
+        QuietMatcherObserver,
+    ));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
@@ -163,7 +171,6 @@ fn eval_exact_hits(
             base_anc_counts: &[],
             extra_ancestors: &mut extra_ancestors,
             line_tokens: &[],
-            timing: MatcherTiming::Unobserved,
         };
         session.begin_node(*root_id, RootTokenCache::Direct);
         let mut target = MatchTarget {
@@ -180,9 +187,7 @@ fn eval_exact_hits(
             )
             .expect("match_root succeeds");
     }
-    let policy = AllowAllPolicy;
     let eval_svc = evaluator::factory::new(
-        &policy,
         crate::direct_match::concepts::flow_reachability::factory::new(Off),
         Off,
     );

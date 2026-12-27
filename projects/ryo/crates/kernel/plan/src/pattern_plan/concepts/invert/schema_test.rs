@@ -6,11 +6,12 @@ use crate::pattern_plan::types::{
     Navigation, PatternFault, PolicyScope, Seal, StructuralEdge, StructuralMatch,
 };
 use instrumentation::Off;
-use ryo_relations::description::types::{FieldCode, KindBits};
 use ryo_relations::description::types::{
-    FieldWord, GrammarClosure, KindVocabulary, KindWord, LanguageName, MultiValuedFields,
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, FieldWord,
+    GrammarClosure, KindVocabulary, KindWord, LanguageName, MultiValuedFields,
     ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxPropertyMask,
 };
+use ryo_relations::description::types::{FieldCode, KindBits};
 use ryo_ryoql::pattern::types::PatternLibrary;
 use ryo_table::table::types::Count;
 
@@ -31,6 +32,10 @@ fn caps() -> ProviderCapabilities {
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::None,
+        binding_target_source: BindingTargetSource::MayBeSynthetic,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     }
 }
 

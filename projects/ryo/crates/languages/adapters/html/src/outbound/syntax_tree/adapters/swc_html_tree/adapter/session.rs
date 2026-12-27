@@ -46,7 +46,7 @@ where
                 tokens::parse_document(SourceText(body_text))
             });
 
-        let document = match parsed {
+        let mut document = match parsed {
             Ok(doc) => doc,
             Err(err) => {
                 drop(parse_errors);
@@ -77,6 +77,17 @@ where
             C::Walk::from((&mut *self.consumer, &view)).run()
         };
         drop(diagnostics);
+        // Iteratively dismantle the AST before dropping `document` so `swc_html_ast`'s derived
+        // recursive `Drop` cannot overflow a bounded stack on deeply nested HTML.
+        let mut pending = core::mem::take(&mut document.children);
+        while let Some(child) = pending.pop() {
+            if let swc_html_ast::Child::Element(mut elem) = child {
+                pending.append(&mut elem.children);
+                if let Some(mut frag) = elem.content.take() {
+                    pending.append(&mut frag.children);
+                }
+            }
+        }
         drop(document);
         self.storage.tokens.clear_and_trim();
         if bytes.len() >= ATOM_GC_THRESHOLD_BYTES {

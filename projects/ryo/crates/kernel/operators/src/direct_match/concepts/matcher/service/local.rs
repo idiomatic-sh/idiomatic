@@ -7,7 +7,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
     KIND_WILDCARD, KindFilter, KindSpec, RequiredNeedle,
 };
 use crate::direct_match::schema::internal::{AncKindsRef, DirectBoundNode, FactBytes};
-use crate::direct_match::schema::{BoundSlot, MatcherTiming, NodeIdentity, SourceBytes};
+use crate::direct_match::schema::{BoundSlot, NodeIdentity, SourceBytes};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Compatibility, ExpressionKey, SyntaxItemKey, SyntaxValue,
@@ -38,52 +38,20 @@ pub(super) const fn is_borrowed_text_fact(prop: SyntaxProperty) -> Flag {
     }
 }
 
-/// Return `Flag::Raised` if `word` is one of the item-form `BindingTarget` tags (`"string"` or `"template"`).
-#[inline]
-fn is_binding_target_item_tag(word: &[u8]) -> Flag {
-    if word == b"string" || word == b"template" {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
 /// Return `Flag::Raised` when `(prop, op, expected)` can be evaluated directly via zero-alloc `with_fact_bytes`.
 #[inline]
-pub(super) fn is_borrowed_bytes_cmp(prop: SyntaxProperty, op: Comparison, expected: &[u8]) -> Flag {
-    if is_borrowed_text_fact(prop) == Flag::Raised {
-        return Flag::Raised;
-    }
-    if prop == SyntaxProperty::BindingTarget
-        && op == Comparison::Equal
-        && is_binding_target_item_tag(expected) == Flag::Lowered
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
+pub(super) const fn is_borrowed_bytes_cmp(
+    prop: SyntaxProperty,
+    _op: Comparison,
+    _expected: &[u8],
+) -> Flag {
+    is_borrowed_text_fact(prop)
 }
 
 /// Return `Flag::Raised` when `test` can be evaluated directly via zero-alloc `with_fact_bytes`.
 #[inline]
-pub(super) fn is_borrowed_fact_test(test: &CompiledFactTest) -> Flag {
-    if is_borrowed_text_fact(test.property) == Flag::Raised {
-        return Flag::Raised;
-    }
-    if test.property != SyntaxProperty::BindingTarget {
-        return Flag::Lowered;
-    }
-    let ok = match (&test.operator, &test.expected) {
-        (Comparison::Equal, CompiledFactConst::Bytes(word) | CompiledFactConst::BytesCi(word)) => {
-            is_binding_target_item_tag(word.as_ref()) == Flag::Lowered
-        }
-        (Comparison::In, CompiledFactConst::ByteSet(set) | CompiledFactConst::ByteSetCi(set)) => {
-            set.iter()
-                .all(|word| is_binding_target_item_tag(word.as_ref()) == Flag::Lowered)
-        }
-        _ => false,
-    };
-    if ok { Flag::Raised } else { Flag::Lowered }
+pub(super) const fn is_borrowed_fact_test(test: &CompiledFactTest) -> Flag {
+    is_borrowed_text_fact(test.property)
 }
 
 /// Test whether an ASCII byte bit is set in a 2-word 128-bit ASCII bitmap.
@@ -106,7 +74,7 @@ const fn ascii_mask_has(mask: &[u64; 2], byte: u8) -> Flag {
 
 /// Map an ordering comparison outcome according to relational `op`.
 #[inline]
-pub(super) const fn apply_ord(op: Comparison, ord: Ordering) -> Flag {
+pub(crate) const fn apply_ord(op: Comparison, ord: Ordering) -> Flag {
     let matched = match op {
         Comparison::Equal => matches!(ord, Ordering::Equal),
         Comparison::Unequal => !matches!(ord, Ordering::Equal),
@@ -140,15 +108,6 @@ pub(super) fn slice_of(src: SourceBytes<'_>, span: ByteSpan) -> Result<SourceByt
     src.0.get(lo..hi).map(SourceBytes).ok_or(WalkError::Library)
 }
 
-/// Return `Flag::Raised` when granular per-concept matcher timing is active.
-#[inline]
-pub(super) const fn timing_is_active(timing: &MatcherTiming<'_>) -> Flag {
-    match timing {
-        MatcherTiming::Unobserved => Flag::Lowered,
-        MatcherTiming::Active(_) => Flag::Raised,
-    }
-}
-
 /// Test whether `kind` satisfies an inline 0/1/2-kind filter.
 #[inline]
 pub(super) fn inline_kinds_matches(kinds: InlineKinds, kind: KindBits) -> Flag {
@@ -165,7 +124,7 @@ pub(super) fn inline_kinds_matches(kinds: InlineKinds, kind: KindBits) -> Flag {
 
 /// Test whether `kind` satisfies a general compiled `KindFilter`.
 #[inline]
-pub(super) fn kind_filter_matches(filter: &KindFilter, kind: KindBits) -> Flag {
+pub(crate) fn kind_filter_matches(filter: &KindFilter, kind: KindBits) -> Flag {
     let matched = match filter {
         KindFilter::Any => true,
         KindFilter::One(first) => kind == *first,
@@ -210,7 +169,7 @@ pub(super) fn needle_is_in(needle: &CompiledNeedle, hay: SourceBytes<'_>) -> Fla
 
 /// Test whether compiled fast-path or full regex `regex` matches `hay`.
 #[inline]
-pub(super) fn regex_is_match(regex: &CompiledRegex, hay: SourceBytes<'_>) -> Flag {
+pub(crate) fn regex_is_match(regex: &CompiledRegex, hay: SourceBytes<'_>) -> Flag {
     let matched = match regex {
         CompiledRegex::StartsWith(prefix) => hay.0.starts_with(prefix),
         CompiledRegex::EndsWith(suffix) => hay.0.ends_with(suffix),
@@ -266,7 +225,7 @@ pub(super) fn regex_is_match(regex: &CompiledRegex, hay: SourceBytes<'_>) -> Fla
 
 /// Apply a prefix or suffix strip transform to a join comparison byte slice.
 #[inline]
-pub(super) fn apply_join_affix<'a>(affix: &JoinAffix, bytes: SourceBytes<'a>) -> SourceBytes<'a> {
+pub(crate) fn apply_join_affix<'a>(affix: &JoinAffix, bytes: SourceBytes<'a>) -> SourceBytes<'a> {
     match affix {
         JoinAffix::None | JoinAffix::Add(_) => bytes,
         JoinAffix::StripPrefix(prefix) => {
@@ -310,7 +269,7 @@ pub(super) fn compare_expr_keys(lhs: &ExpressionKey, rhs: &ExpressionKey) -> Ord
 
 /// Lazily populate and return the 0-based byte offsets of each source line start.
 #[inline]
-pub(super) fn ensure_line_starts<'a>(
+pub(crate) fn ensure_line_starts<'a>(
     src: SourceBytes<'_>,
     line_starts: &'a mut Vec<Count>,
 ) -> &'a [Count] {
@@ -345,7 +304,7 @@ fn any_needle_in(alts: &[CompiledNeedle], hay: SourceBytes<'_>) -> Flag {
 
 /// Test whether every disjunctive needle group in `needles` matches `hay`.
 #[inline]
-pub(super) fn needles_ok(needles: &[RequiredNeedle], hay: SourceBytes<'_>) -> Flag {
+pub(crate) fn needles_ok(needles: &[RequiredNeedle], hay: SourceBytes<'_>) -> Flag {
     for RequiredNeedle::AnyOf(alts) in needles {
         if any_needle_in(alts, hay) == Flag::Lowered {
             return Flag::Lowered;
@@ -356,7 +315,7 @@ pub(super) fn needles_ok(needles: &[RequiredNeedle], hay: SourceBytes<'_>) -> Fl
 
 /// Evaluate a numeric fact comparison against `val`.
 #[inline]
-pub(super) fn check_fact_num(val: &SyntaxValue, op: Comparison, expected: KeyNum) -> Flag {
+pub(crate) fn check_fact_num(val: &SyntaxValue, op: Comparison, expected: KeyNum) -> Flag {
     match val {
         SyntaxValue::Absent | SyntaxValue::Items(_) => Flag::Lowered,
         SyntaxValue::Number(num) => apply_ord(op, i64::from(*num).cmp(&expected.0)),
@@ -371,7 +330,7 @@ pub(super) fn check_fact_num(val: &SyntaxValue, op: Comparison, expected: KeyNum
 
 /// Evaluate a byte-slice fact comparison against `val`.
 #[inline]
-pub(super) fn check_fact_bytes(
+pub(crate) fn check_fact_bytes(
     val: &SyntaxValue,
     op: Comparison,
     expected: SourceBytes<'_>,
@@ -405,7 +364,7 @@ pub(super) fn check_fact_bytes(
 
 /// Returns [`Flag::Raised`] if `needle` matches any literal in the compile-time `words` slice.
 #[inline]
-pub(super) fn word_list_matches(words: &[Box<[u8]>], needle: &[u8]) -> Flag {
+pub(crate) fn word_list_matches(words: &[Box<[u8]>], needle: &[u8]) -> Flag {
     if words.iter().any(|item| item.as_ref() == needle) {
         Flag::Raised
     } else {
@@ -505,7 +464,7 @@ pub(super) fn check_fact_test_bytes(actual: &[u8], test: &CompiledFactTest) -> F
 }
 
 /// Evaluate a compiled fact predicate against a materialized `SyntaxValue`.
-pub(super) fn check_fact_test(val: &SyntaxValue, test: &CompiledFactTest) -> Flag {
+pub(crate) fn check_fact_test(val: &SyntaxValue, test: &CompiledFactTest) -> Flag {
     match &test.expected {
         CompiledFactConst::Number(expected) => {
             check_fact_num(val, test.operator, KeyNum(*expected))

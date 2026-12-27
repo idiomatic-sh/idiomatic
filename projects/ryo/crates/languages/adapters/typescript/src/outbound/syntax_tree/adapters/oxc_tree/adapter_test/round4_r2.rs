@@ -43,6 +43,7 @@ impl TreeConsumerServicePort for RejectProbe {
         = RejectProbeWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for RejectProbeWalk<'_, T> {
@@ -75,6 +76,7 @@ impl TreeConsumerServicePort for CallReachConsumer {
         = CallReachWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CallReachWalk<'_, T> {
@@ -131,6 +133,7 @@ impl TreeConsumerServicePort for AllNodesReachConsumer {
         = AllNodesReachWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for AllNodesReachWalk<'_, T> {
@@ -183,6 +186,7 @@ impl TreeConsumerServicePort for ReentrantBytesConsumer {
         = ReentrantBytesWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ReentrantBytesWalk<'_, T> {

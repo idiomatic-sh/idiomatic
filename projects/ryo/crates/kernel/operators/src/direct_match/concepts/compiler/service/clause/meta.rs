@@ -713,7 +713,7 @@ pub(super) fn build_token_root_presence(inputs: &TokenRootInputs<'_>) -> TokenRo
         && inputs.uses_index == Flag::Lowered
         && inputs.has_window == Flag::Lowered
         && inputs.has_anc_count_slots == Flag::Lowered
-        && !matches!(inputs.policy, CompiledPolicy::Suppress(_))
+        && !matches!(inputs.policy, CompiledPolicy::SuppressAttributes { .. })
         && inputs
             .conditions
             .iter()

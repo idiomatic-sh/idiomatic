@@ -2,7 +2,7 @@
 
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
 use crate::direct_match::concepts::vm_ir::schema::DynNeedleTarget;
-use crate::direct_match::schema::internal::CompiledPolicy;
+use crate::direct_match::schema::internal::{CompiledPolicy, TokenRootPresence};
 use crate::direct_match::schema::{ClauseId, CompiledClause};
 use ryo_language::Flag;
 use ryo_plan::pattern_plan::types::{
@@ -64,8 +64,12 @@ impl<'a> SyntaxIndepChecker<'a> {
         Flag::Lowered
     }
 
-    /// Return `Flag::Raised` if `clause` depends solely on file/line/lexical-comment information.
-    fn clause_is_syntax_independent(&mut self, clause: &'a CompiledClause) -> Flag {
+    /// Return `Flag::Raised` if `clause` depends solely on file/line/flat-token lexical information.
+    fn clause_is_syntax_independent(
+        &mut self,
+        clause: &'a CompiledClause,
+        is_flat_token: Flag,
+    ) -> Flag {
         if !matches!(clause.line_spatial, LineSpatialFilter::Any)
             || !clause.anc_count_queries.is_empty()
             || !matches!(
@@ -91,13 +95,23 @@ impl<'a> SyntaxIndepChecker<'a> {
                     | VmOp::CheckRegex { .. }
                     | VmOp::EndSub
                     | VmOp::Emit
-            ) || matches!(
-                op,
-                VmOp::DescendantAxis(desc)
-                    if desc.element == MatchElement::Token
-                        && desc.stops.is_empty()
-                        && matches!(desc.dyn_needle, DynNeedleTarget::Absent)
-            );
+            ) || (is_flat_token == Flag::Raised
+                && matches!(
+                    op,
+                    VmOp::CheckFact { .. }
+                        | VmOp::CheckFactNum { .. }
+                        | VmOp::CheckFactBytes { .. }
+                        | VmOp::CheckFactOr { .. }
+                        | VmOp::CheckJoin { .. }
+                        | VmOp::CheckTupleSet { .. }
+                ))
+                || matches!(
+                    op,
+                    VmOp::DescendantAxis(desc)
+                        if desc.element == MatchElement::Token
+                            && desc.stops.is_empty()
+                            && matches!(desc.dyn_needle, DynNeedleTarget::Absent)
+                );
             if !op_ok {
                 return Flag::Lowered;
             }
@@ -109,7 +123,7 @@ impl<'a> SyntaxIndepChecker<'a> {
                 .flat_map(|group| group.0.iter())
                 .flat_map(|branch| branch.iter()),
         ) {
-            if !cond.reads.is_empty()
+            if (is_flat_token == Flag::Lowered && !cond.reads.is_empty())
                 || self.value_uses_syntax_tree(&cond.condition.left) == Flag::Raised
                 || self.value_uses_syntax_tree(&cond.condition.right) == Flag::Raised
             {
@@ -120,7 +134,7 @@ impl<'a> SyntaxIndepChecker<'a> {
     }
 }
 
-/// Compute per-rule syntax-independence flags (`Flag::Raised` iff every emit clause is file/line
+/// Compute per-rule syntax-independence flags (`Flag::Raised` iff every emit clause is file/line/flat-token
 /// syntax-independent and the rule has no exclude clauses).
 pub(super) fn compute_syntax_independent_rules(
     rule_count: usize,
@@ -151,8 +165,23 @@ pub(super) fn compute_syntax_independent_rules(
         if let Some(seen) = has_emit.get_mut(rule_idx) {
             *seen = Flag::Raised;
         }
-        let root_ok = is_file_or_line.get(idx).copied() == Some(Flag::Raised);
-        let indep = root_ok && checker.clause_is_syntax_independent(clause) == Flag::Raised;
+        let is_lexical_token = if matches!(
+            &clause.token_root,
+            TokenRootPresence::Token(tr)
+                if tr.has_owner_kinds == Flag::Lowered
+                    && tr.has_req_anc == Flag::Lowered
+                    && tr.has_req_proper_anc == Flag::Lowered
+                    && clause.needs_ancestors == Flag::Lowered
+                    && clause.uses_index == Flag::Lowered
+        ) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
+        let root_ok = is_file_or_line.get(idx).copied() == Some(Flag::Raised)
+            || is_lexical_token == Flag::Raised;
+        let indep = root_ok
+            && checker.clause_is_syntax_independent(clause, is_lexical_token) == Flag::Raised;
         if !indep && let Some(flag) = all_indep.get_mut(rule_idx) {
             *flag = Flag::Lowered;
         }

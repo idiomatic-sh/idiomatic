@@ -169,7 +169,7 @@ impl<'ast> BindingWalker<'ast, '_> {
                 }
                 self.buf.extra_decls.push((existing_sym, decl_span));
                 match self.buf.occurrences.insert(
-                    decl_span,
+                    ident,
                     GoOccurrence::Symbol {
                         id: existing_sym,
                         access: BindingAccess::Declaration,
@@ -199,7 +199,7 @@ impl<'ast> BindingWalker<'ast, '_> {
                     has_additional: Flag::Lowered,
                 });
                 match self.buf.occurrences.insert(
-                    decl_span,
+                    ident,
                     GoOccurrence::Symbol {
                         id: next_sym,
                         access: BindingAccess::Declaration,
@@ -218,7 +218,6 @@ impl<'ast> BindingWalker<'ast, '_> {
         if name.0.is_empty() || name.0 == BLANK_IDENT {
             return;
         }
-        let span = schemas::node_span(self.nodes, node);
         let occ = match self.active.lookup(name.0) {
             ActiveLookup::Found(binding) => {
                 if let Some(sym) = self.buf.symbols.get_mut(schemas::u32_to_usize(binding.sym)) {
@@ -243,10 +242,13 @@ impl<'ast> BindingWalker<'ast, '_> {
             }
             ActiveLookup::Absent => match bindings_scope::builtin_status(name) {
                 BuiltinStatus::Builtin => GoOccurrence::Builtin(access),
-                BuiltinStatus::User => GoOccurrence::Unbound(access),
+                BuiltinStatus::User => {
+                    self.buf.has_unbound = Flag::Raised;
+                    GoOccurrence::Unbound(access)
+                }
             },
         };
-        match self.buf.occurrences.insert(span, occ) {
+        match self.buf.occurrences.insert(node, occ) {
             Some(_) | None => {}
         }
     }
@@ -427,7 +429,7 @@ impl<'ast> BindingWalker<'ast, '_> {
                     sym.writes = sym.writes.saturating_add(1_u32);
                 }
                 match self.buf.occurrences.insert(
-                    schemas::node_span(nodes, item),
+                    item,
                     GoOccurrence::Symbol {
                         id: binding.sym,
                         access: BindingAccess::Write,

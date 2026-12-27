@@ -230,13 +230,146 @@ pub enum OperatorTag {
     Kind(KindBits),
 }
 
-/// Optional grammar kind identifying scoped suppression annotations (e.g., Rust `#[...]`).
+/// Effect declared by a scoped syntax directive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum AnnotationKind {
-    /// This language carries no scoped AST suppression annotations.
-    Absent,
-    /// Vocabulary kind of scoped annotation productions.
-    Kind(KindBits),
+pub enum DirectiveEffect {
+    /// Suppress diagnostics matching the directive target within scope.
+    Suppress,
+    /// Report warnings for diagnostics matching the directive target within scope.
+    Warn,
+    /// Escalate diagnostics matching the directive target within scope.
+    Deny,
+}
+
+/// Target selected by a scoped syntax directive.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub enum DirectiveTarget {
+    /// Directive targeting one named diagnostic or group.
+    Named(String),
+    /// Directive targeting all warning-level diagnostics within scope.
+    AllWarnings,
+}
+
+/// Pure language-fact scoped directive attached to a syntax range.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct ScopedDirective {
+    /// Half-open UTF-8 byte span governed by this directive.
+    pub scope: ByteSpan,
+    /// Diagnostic identifier or wildcard targeted by this directive.
+    pub target: DirectiveTarget,
+    /// Effect applied across `scope`.
+    pub effect: DirectiveEffect,
+}
+
+/// File-level bitmask summarizing semantic and control-flow facts present in a file.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct SemanticSummaryMask(u32);
+
+impl SemanticSummaryMask {
+    /// Empty summary mask with no semantic flags raised.
+    pub const EMPTY: Self = Self(0_u32);
+    /// File contains at least one binding with zero total reads.
+    pub const HAS_ZERO_READ_BINDING: Self = Self(1_u32 << 0_u32);
+    /// File contains at least one binding with zero value-position reads.
+    pub const HAS_ZERO_VALUE_READ_BINDING: Self = Self(1_u32 << 1_u32);
+    /// File contains at least one binding with a single read.
+    pub const HAS_SINGLE_READ_BINDING: Self = Self(1_u32 << 2_u32);
+    /// File contains at least one unbound identifier reference.
+    pub const HAS_UNBOUND_NAME: Self = Self(1_u32 << 3_u32);
+    /// File contains at least one binding with multiple alternative declarations.
+    pub const HAS_ALT_DECL_BINDING: Self = Self(1_u32 << 4_u32);
+    /// File contains at least one binding shadowing an enclosing-scope binding.
+    pub const HAS_SHADOWED_BINDING: Self = Self(1_u32 << 5_u32);
+    /// File contains at least one unreachable control-flow block.
+    pub const HAS_UNREACHABLE_FLOW: Self = Self(1_u32 << 6_u32);
+    /// File contains at least one control-flow block with an implicit return.
+    pub const HAS_IMPLICIT_RETURN: Self = Self(1_u32 << 7_u32);
+    /// File contains at least one binding write without a corresponding read.
+    pub const HAS_WRITE_WITHOUT_READ: Self = Self(1_u32 << 8_u32);
+
+    /// Return a mask with `flag` added.
+    #[inline]
+    #[must_use]
+    pub const fn with(self, flag: Self) -> Self {
+        Self(self.0 | flag.0)
+    }
+
+    /// Return the bitwise union of `self` and `other`.
+    #[inline]
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Report whether every bit in `required` is raised in `self`.
+    #[inline]
+    #[must_use]
+    pub const fn contains(self, required: Self) -> Flag {
+        if (self.0 & required.0) == required.0 {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Report whether `self` and `other` share at least one raised bit.
+    #[inline]
+    #[must_use]
+    pub const fn intersects(self, other: Self) -> Flag {
+        if (self.0 & other.0) != 0_u32 {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Report whether zero summary bits are raised in `self`.
+    #[inline]
+    #[must_use]
+    pub const fn is_empty(self) -> Flag {
+        if self.0 == 0_u32 {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Return the raw 32-bit representation of this summary mask.
+    #[inline]
+    #[must_use]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+}
+
+/// Availability and value of a file-level semantic summary mask.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum FileSemanticSummary {
+    /// Provider does not compute a file-level semantic summary mask.
+    Unsupported,
+    /// Populated file-level semantic summary mask.
+    Supported(SemanticSummaryMask),
+}
+
+/// Filter selecting indexed semantic binding nodes for `SyntaxTreeServicePort::binding_nodes`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum BindingNodeFilter {
+    /// Bindings with zero total reads.
+    ZeroRead,
+    /// Bindings with zero value-position reads.
+    ZeroValueRead,
+    /// Bindings with a single read.
+    SingleRead,
+    /// Unbound name references.
+    Unbound,
+    /// Bindings with multiple alternative declarations.
+    AlternativeDeclarations,
+    /// Bindings that shadow an enclosing-scope binding.
+    Shadowed,
+    /// Bindings written without a corresponding read.
+    WriteWithoutRead,
+    /// Every indexed binding node in the file.
+    AllBindings,
 }
 
 /// Structural identity and location of one grammar production.

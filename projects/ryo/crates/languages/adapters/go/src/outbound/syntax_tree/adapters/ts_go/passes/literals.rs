@@ -12,6 +12,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     ExpressionKey, SyntaxValue, encode_float_order, encode_int_order,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -30,6 +31,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         .without(SyntaxProperty::DecorationArguments)
         .without(SyntaxProperty::DecorationItem)
         .without(SyntaxProperty::BindingTarget)
+        .without(SyntaxProperty::ConstantKey)
         .without(SyntaxProperty::FlowReachable)
         .without(SyntaxProperty::FlowImplicitReturn)
         .without(SyntaxProperty::FlowPath)
@@ -49,6 +51,10 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Supported,
     }
 }
 
@@ -512,13 +518,15 @@ fn numeric_order_fact(
     Err(FactMiss::Inapplicable)
 }
 
-/// Position-independent structural expression key built directly from pre-lexed non-comment tokens.
-fn expression_key(
+/// Inspect `SyntaxProperty::ExpressionKey` as borrowed UTF-8 bytes (zero-alloc on leaf nodes).
+#[inline]
+pub(in super::super) fn with_expression_key_bytes<R>(
     nodes: &[GoFlatNode],
     tokens: &[GoLexToken],
     node: GoNode,
     source: SourceText<'_>,
-) -> Result<SyntaxValue, FactMiss> {
+    mut visit: impl FnMut(&[u8]) -> R,
+) -> Result<R, FactMiss> {
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
@@ -527,11 +535,18 @@ fn expression_key(
         if leaf.is_empty() {
             return Err(FactMiss::Inapplicable);
         }
-        return Ok(SyntaxValue::Expression(ExpressionKey {
-            shape: leaf.into(),
-            literals: Box::new([]),
-        }));
+        return Ok(visit(leaf.as_bytes()));
     }
+    let shape = build_compound_expression_shape(flat, tokens, source)?;
+    Ok(visit(shape.as_bytes()))
+}
+
+/// Build the space-joined non-comment token shape for a non-leaf Go AST node.
+fn build_compound_expression_shape(
+    flat: GoFlatNode,
+    tokens: &[GoLexToken],
+    source: SourceText<'_>,
+) -> Result<String, FactMiss> {
     let flat_start = u32::from(flat.start());
     let flat_end = u32::from(flat.end());
     let mut shape = String::with_capacity(
@@ -566,6 +581,30 @@ fn expression_key(
     if shape.is_empty() {
         return Err(FactMiss::Inapplicable);
     }
+    Ok(shape)
+}
+
+/// Position-independent structural expression key built directly from pre-lexed non-comment tokens.
+fn expression_key(
+    nodes: &[GoFlatNode],
+    tokens: &[GoLexToken],
+    node: GoNode,
+    source: SourceText<'_>,
+) -> Result<SyntaxValue, FactMiss> {
+    let flat = *nodes
+        .get(schemas::u32_to_usize(node.0))
+        .ok_or(FactMiss::Inapplicable)?;
+    if u32::from(flat.subtree_end()) == node.0.saturating_add(1_u32) {
+        let leaf = schemas::flat_text(flat, source);
+        if leaf.is_empty() {
+            return Err(FactMiss::Inapplicable);
+        }
+        return Ok(SyntaxValue::Expression(ExpressionKey {
+            shape: leaf.into(),
+            literals: Box::new([]),
+        }));
+    }
+    let shape = build_compound_expression_shape(flat, tokens, source)?;
     Ok(SyntaxValue::Expression(ExpressionKey {
         shape: shape.into_boxed_str(),
         literals: Box::new([]),

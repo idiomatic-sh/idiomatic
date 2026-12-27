@@ -1,6 +1,6 @@
 //! External contract tests for `direct_match` compilation, execution, and CFG reachability.
 
-use crate::composition::{self, FixtureProvider, PublishPolicy};
+use crate::composition::{self, FixtureProvider};
 use instrumentation::Off;
 use ryo_language::Count;
 use ryo_language::author::types::ByteSlice;
@@ -11,7 +11,7 @@ use ryo_operators::direct_match::concepts::{
     compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
 };
 use ryo_operators::direct_match::interface::DirectMatchServicePort as _;
-use ryo_operators::direct_match::schema::FileContext;
+use ryo_operators::direct_match::schema::{FileContext, ScreenMode};
 use ryo_operators::walk_runner;
 
 #[test]
@@ -27,9 +27,8 @@ fn direct_match_executes_node_and_token_clauses_end_to_end() {
     let program = comp
         .compile_with_capabilities(&grammar, provider.capabilities(), &plans)
         .expect("sample pack compiles cleanly");
-    let policy = PublishPolicy;
-    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
-    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let pass = walk_runner::concepts::walk_pass::factory::new(
         screener::factory::new(sc_eval, Off),
         token_roots::factory::new(Off),
@@ -42,15 +41,19 @@ fn direct_match_executes_node_and_token_clauses_end_to_end() {
         eval,
         Off,
     );
-    let mut exec = ryo_operators::factory::new(&provider, runner, Off);
+    let exec = ryo_operators::factory::new(&provider, runner, Off);
+    let mut scratch = exec.new_scratch();
 
     let hits = exec
         .execute(
+            &mut scratch,
             &program,
             FileContext::from("sample.rs"),
             ByteSlice::from(source.as_bytes()),
+            ScreenMode::Screened,
         )
-        .expect("direct_match executes");
+        .expect("direct_match executes")
+        .hits;
     assert_eq!(hits.len(), expected);
     assert_eq!(provider.parses.get(), 1);
 }

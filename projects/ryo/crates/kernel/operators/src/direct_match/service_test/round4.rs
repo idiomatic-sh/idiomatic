@@ -4,10 +4,10 @@ use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::errors::DirectCompileError;
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::{ExecutionProfile, ExtractPlan, FileContext, ProfileSink};
-use super::harness::{
-    DirectTestError, FixtureProvider, QuietKit, RecordingPolicy, make_exec, make_node, span,
+use super::super::schema::{
+    ExecutionOptions, ExecutionProfile, ExtractPlan, FileContext, ProfileSink, ScreenMode,
 };
+use super::harness::{DirectTestError, FixtureProvider, QuietKit, make_exec, make_node, span};
 use crate::compare::schema::{
     CompareCell, CompiledExtractColumn, CompiledExtractSpec, ExtractProgram, ExtractRelationHeader,
     ExtractedRow,
@@ -15,9 +15,7 @@ use crate::compare::schema::{
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, SyntaxToken, TokenSignificance,
-};
+use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSignificance};
 use ryo_language::{Count, FieldCode, Flag, KindBits, SyntaxAcceptance};
 use ryo_plan::compare_plan::types::{CompareCellType, ExtractExpr};
 use ryo_plan::pattern_plan::types::{
@@ -111,19 +109,14 @@ fn r4_p0_01_exact_line_token_dispatch_matches_flat_and_ast_owned_tokens()
             },
         )],
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &prog,
-        FileContext::from("tok_line.py"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let hits = super::harness::run_screened(&provider, &prog, "tok_line.py", src)?;
     let got: Vec<(usize, u32, u32)> = hits
         .iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))
@@ -195,15 +188,24 @@ fn r4_p0_02_file_capture_first_emits_only_earliest_and_honors_tree_exclusion()
         nodes: vec![make_node(1, 0, 0, 2, Vec::new())],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(&prog, FileContext::from("xx.py"), ByteSlice::from(&src[..]))?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("xx.py"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let got: Vec<(usize, u32, u32)> = hits
         .iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))
@@ -265,22 +267,29 @@ fn r4_p0_08_screened_invalid_file_during_extract_never_fabricates_accepted()
         nodes: vec![make_node(1, 0, 0, 13, Vec::new())],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Rejected,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&rejected_provider, &policy);
+    let exec = make_exec(&rejected_provider);
+    let mut scratch = exec.new_scratch();
     let mut rows: Vec<ExtractedRow> = Vec::new();
     let outcome = exec.execute_and_extract(
+        &mut scratch,
         &prog,
-        ExtractPlan::Extract(&extract_prog),
+        ExtractPlan::Extract {
+            program: &extract_prog,
+            rows: &mut rows,
+        },
         FileContext::from("invalid.py"),
         ByteSlice::from(&invalid_src[..]),
-        ProfileSink::Quiet,
-        &mut rows,
+        ExecutionOptions {
+            mode: ScreenMode::Screened,
+            profile: ProfileSink::Quiet,
+        },
     )?;
     assert_eq!(rejected_provider.parses.get(), 1);
     assert_eq!(outcome.acceptance, SyntaxAcceptance::Rejected);
@@ -288,6 +297,7 @@ fn r4_p0_08_screened_invalid_file_during_extract_never_fabricates_accepted()
     assert_eq!(rows.len(), 0);
     assert_eq!(
         exec.extract_rows(
+            &mut scratch,
             &extract_prog,
             FileContext::from("invalid.py"),
             ByteSlice::from(&invalid_src[..]),
@@ -325,11 +335,12 @@ fn build_token_stream_fixture(count: usize) -> (Vec<u8>, FixtureProvider) {
         nodes: vec![make_node(1, 0, 0, total_len, Vec::new())],
         tokens,
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     (src, provider)
 }
@@ -363,15 +374,18 @@ fn r2_p0_01_r3_p0_02_same_kind_token_dispatch_bounds_work() -> Result<(), Direct
     assert_eq!(prog.body.flat_token_dispatch[10].kind_only.len(), 0);
 
     let (src, provider) = build_token_stream_fixture(400);
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
     let mut profile = ExecutionProfile::from(&prog);
-    let hits = exec.execute_profiled(
-        &prog,
-        FileContext::from("bounded.rs"),
-        ByteSlice::from(&*src),
-        &mut profile,
-    )?;
+    let hits = exec
+        .execute_profiled(
+            &mut scratch,
+            &prog,
+            FileContext::from("bounded.rs"),
+            ByteSlice::from(&*src),
+            &mut profile,
+        )?
+        .hits;
     assert_eq!(hits.len(), 16);
     assert_eq!(profile.anchor_dispatches.0, 16);
 
@@ -407,11 +421,15 @@ fn r2_p0_01_r3_p0_02_same_kind_token_dispatch_bounds_work() -> Result<(), Direct
     };
     let wild_prog =
         compiler.compile_with_capabilities(&[], super::harness::test_caps(), &[wild_tok_plan])?;
-    let wild_hits = exec.execute(
-        &wild_prog,
-        FileContext::from("wild.rs"),
-        ByteSlice::from(&*src),
-    )?;
+    let wild_hits = exec
+        .execute(
+            &mut scratch,
+            &wild_prog,
+            FileContext::from("wild.rs"),
+            ByteSlice::from(&*src),
+            ScreenMode::Screened,
+        )?
+        .hits;
     assert_eq!(wild_hits.len(), 1);
     assert_eq!((wild_hits[0].start.0, wild_hits[0].end.0), (0, 6));
     Ok(())
@@ -502,21 +520,27 @@ fn r2_p0_14_audit_comments_uses_shared_evaluator_between_execute_and_extract()
             span: span(3, 23),
             body: span(4, 23),
         }],
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &prog,
-        FileContext::from("audit.py"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("audit.py"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let mut rows = Vec::new();
     exec.extract_rows(
+        &mut scratch,
         &extract_prog,
         FileContext::from("audit.py"),
         ByteSlice::from(&src[..]),

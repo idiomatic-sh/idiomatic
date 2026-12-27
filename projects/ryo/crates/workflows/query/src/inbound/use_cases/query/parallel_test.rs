@@ -217,7 +217,7 @@ fn streaming_merge_flush_preserves_unchanged_files_and_replaces_edited_file() {
     let fp = sealed.fingerprint();
     let domain = sealed.domain();
     let temp = tempfile::tempdir().expect("tempdir");
-    let mut runner = crate::factory::new_parallel(
+    let runner = crate::factory::new_parallel(
         sealed,
         ExecutionWorkers::Single,
         BatchCache::Directory(temp.path().to_path_buf()),
@@ -295,4 +295,84 @@ fn streaming_merge_flush_preserves_unchanged_files_and_replaces_edited_file() {
         .expect("warm run");
     assert_eq!(warm.stats.files_executed, 0_usize);
     assert_eq!(warm.stats.files_from_cache, 2_usize);
+}
+
+#[test]
+fn screen_mode_diagnosed_parses_screened_files_and_isolates_warm_cache() {
+    use super::fixtures::{self, MockSyntaxProvider};
+    use super::interface::QueryUseCase as _;
+    use super::types::{
+        BatchBytes, BatchCache, BatchPath, ExecutionWorkers, ProfileRecording, QueryRequest,
+        SourceFile,
+    };
+    use instrumentation::Off;
+    use ryo_operators::direct_match::schema::ScreenMode;
+    use std::sync::atomic::AtomicUsize;
+
+    let temp = tempfile::tempdir().expect("temp cache dir");
+    let cache_dir = BatchCache::Directory(temp.path().to_path_buf());
+    let rule = r#"match i: ident where i.text = "needle_must_exist"; emit i;"#;
+    let empty_rejected = vec![SourceFile {
+        path: BatchPath(String::from("broken.demo")),
+        source: BatchBytes(Vec::new()),
+    }];
+
+    // 1. Screened mode skips parsing when the literal screen rejects the file.
+    let screened_opens = Arc::new(AtomicUsize::new(0_usize));
+    let screened_sealed = fixtures::compile_sealed_query(
+        MockSyntaxProvider::with_counter(Arc::clone(&screened_opens)),
+        "demo-screen-mode",
+        &[("r0", rule)],
+        &[],
+    );
+    let screened_runner = crate::factory::new_configured(
+        screened_sealed,
+        ExecutionWorkers::Single,
+        cache_dir.clone(),
+        ScreenMode::Screened,
+        Off,
+    );
+    let screened_report = screened_runner
+        .query(QueryRequest {
+            files: empty_rejected.clone(),
+            recording: ProfileRecording::Off,
+        })
+        .expect("screened run");
+    assert_eq!(screened_opens.load(Ordering::Relaxed), 0_usize);
+    assert_eq!(screened_report.stats.files_rejected, 0_usize);
+
+    // 2. Diagnosed mode uses an isolated cache fingerprint and always opens the parser.
+    let diag_opens = Arc::new(AtomicUsize::new(0_usize));
+    let diag_sealed = fixtures::compile_sealed_query(
+        MockSyntaxProvider::with_counter(Arc::clone(&diag_opens)),
+        "demo-screen-mode",
+        &[("r0", rule)],
+        &[],
+    );
+    let diag_runner = crate::factory::new_configured(
+        diag_sealed,
+        ExecutionWorkers::Single,
+        cache_dir,
+        ScreenMode::Diagnosed,
+        Off,
+    );
+    let diag_cold = diag_runner
+        .query(QueryRequest {
+            files: empty_rejected.clone(),
+            recording: ProfileRecording::Off,
+        })
+        .expect("diagnosed cold run");
+    assert_eq!(diag_opens.load(Ordering::Relaxed), 1_usize);
+    assert_eq!(diag_cold.stats.files_rejected, 1_usize);
+    assert_eq!(diag_cold.rejected_files.len(), 1_usize);
+
+    let diag_warm = diag_runner
+        .query(QueryRequest {
+            files: empty_rejected,
+            recording: ProfileRecording::Off,
+        })
+        .expect("diagnosed warm run");
+    assert_eq!(diag_opens.load(Ordering::Relaxed), 1_usize);
+    assert_eq!(diag_warm.stats.files_from_cache, 1_usize);
+    assert_eq!(diag_warm.stats.files_rejected, 1_usize);
 }

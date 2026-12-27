@@ -1,21 +1,19 @@
-//! Unit tests for the public `ryo_elixir` factory, grammar vocabulary, syntax facts, and policy port.
+//! Unit tests for the public `ryo_elixir` factory, grammar vocabulary, and syntax facts.
 
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, SuppressionRequest, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
+    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort as _,
+    SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeFacts, NodeInterest, NodeLookup, SemanticEdge, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::contract::{
-    ProviderContractSpec, check_provider_invariants,
+    ProviderContractSpec, check_deep_nesting_probe, check_provider_invariants,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
@@ -23,9 +21,21 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::{
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{
-    ByteSpan, KindBits, NameText, Offset, SuppressionKind, SyntaxAcceptance, SyntaxProperty,
-};
+use ryo_language::{ByteSpan, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
+
+struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from(_: (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
 
 /// Consumer that checks root kind, node visits, comments, qualified names, and semantic edges.
 struct InspectConsumer {
@@ -119,6 +129,11 @@ impl TreeConsumerServicePort for InspectConsumer {
         = InspectWalk<'a, T>
     where
         Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
+    where
+        Self: 'a;
 }
 
 impl<T> TreeWalkServicePort for InspectWalk<'_, T>
@@ -159,25 +174,6 @@ where
     let mut storage = provider.storage();
     let mut session = P::Session::from((provider, consumer, &mut storage));
     session.open_tree(NameText::from(file), ByteSlice::from(source))
-}
-
-fn check_policy<P>(provider: &P) -> Disposition
-where
-    P: PolicyServicePort,
-{
-    let mut facts = P::Facts::default();
-    provider.prepare(ByteSlice::from(b"x = 1\n".as_slice()), &[], &mut facts);
-    provider.decide(
-        &facts,
-        SuppressionRequest {
-            kind: SuppressionKind::Attributes,
-            argument: NameText::from("unused"),
-            span: ByteSpan {
-                start: Offset::from(0_u32),
-                end: Offset::from(5_u32),
-            },
-        },
-    )
 }
 
 fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkError> {
@@ -297,15 +293,6 @@ fn syntax_error_is_rejected() -> Result<(), WalkError> {
     Ok(())
 }
 
-fn policy_publishes_all_attribute_requests() {
-    let provider = crate::factory::new(QuietKit);
-    assert_eq!(
-        check_policy(&provider),
-        Disposition::Publish,
-        "attribute policy must publish"
-    );
-}
-
 fn consumer_error_propagates_through_session() -> Result<(), WalkError> {
     let provider = crate::factory::new(QuietKit);
     let mut consumer = InspectConsumer {
@@ -330,7 +317,6 @@ fn consumer_error_propagates_through_session() -> Result<(), WalkError> {
 enum Input {
     Factory,
     SyntaxError,
-    Policy,
     ConsumerFailure,
 }
 
@@ -351,12 +337,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(()),
     },
     Case {
-        name: CaseName("policy_publishes_all_attribute_requests"),
-        word: Word::Succeeds,
-        input: || Input::Policy,
-        expect: Expect::Value(()),
-    },
-    Case {
         name: CaseName("consumer_error_propagates_through_session"),
         word: Word::Refuses,
         input: || Input::ConsumerFailure,
@@ -368,10 +348,6 @@ fn subject(input: Input) -> Result<Value, Failure> {
     match input {
         Input::Factory => factory_constructs_cloneable_provider_and_parses_module(),
         Input::SyntaxError => syntax_error_is_rejected(),
-        Input::Policy => {
-            policy_publishes_all_attribute_requests();
-            Ok(())
-        }
         Input::ConsumerFailure => consumer_error_propagates_through_session(),
     }
 }
@@ -399,5 +375,21 @@ fn provider_invariants() {
             separator: "\n",
             suffix: "    x\n  end\nend\n",
         },
+    );
+    let depth = 66_000_usize;
+    let mut deep = String::with_capacity(depth.saturating_mul(2_usize).saturating_add(4_usize));
+    for _ in 0..depth {
+        deep.push('(');
+    }
+    deep.push('1');
+    for _ in 0..depth {
+        deep.push(')');
+    }
+    deep.push('\n');
+    assert!(deep.len() >= 128_usize * 1024_usize);
+    check_deep_nesting_probe(
+        &provider,
+        NameText::from("deep.ex"),
+        ByteSlice::from(deep.as_bytes()),
     );
 }

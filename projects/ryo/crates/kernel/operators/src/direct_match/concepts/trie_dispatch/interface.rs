@@ -2,12 +2,35 @@
 
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::concepts::vm_ir::schema::TrieId;
-use crate::direct_match::schema::{ClauseId, DirectProgram, SourceBytes};
+use crate::direct_match::schema::{ClauseId, DedupGen, DirectProgram, SourceBytes};
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::Count;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
+
+/// Reusable per-worker deduplication scratch owned outside stateless [`TrieDispatchServicePort`].
+#[derive(Debug)]
+pub struct TrieDispatchScratch {
+    /// Monotonic generation counter incremented when fan-out requires deduplication.
+    pub(super) node_gen: DedupGen,
+    /// Last generation in which each clause was emitted.
+    pub(super) dispatched_gen: Vec<DedupGen>,
+    /// Current generation epoch used to detect wrap-around.
+    pub(super) gen_epoch: DedupGen,
+}
+
+impl TrieDispatchScratch {
+    /// Allocate fresh empty trie-dispatch deduplication scratch.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            node_gen: DedupGen(0),
+            dispatched_gen: Vec::new(),
+            gen_epoch: DedupGen(0),
+        }
+    }
+}
 
 /// Borrowed inputs for dispatching one AST node through a compiled `DispatchTrie`.
 #[derive(Debug)]
@@ -28,7 +51,7 @@ pub struct TrieDispatchInput<'a, Node> {
     pub trie_id: TrieId,
 }
 
-/// Per-file trie dispatch session borrowing one service and one live syntax tree.
+/// Per-file trie dispatch session borrowing one stateless service, worker scratch, and one live syntax tree.
 pub trait TrieDispatchSessionServicePort<Node> {
     /// Walk `input.trie_id` starting at `input.root` and append admitted clause IDs to `out`.
     ///
@@ -42,14 +65,17 @@ pub trait TrieDispatchSessionServicePort<Node> {
     ) -> Result<(), WalkError>;
 }
 
-/// Evaluates `DispatchTrie` splits/fields/child-kinds and delivers admitted clause IDs directly.
+/// Stateless evaluator of `DispatchTrie` splits/fields/child-kinds delivering admitted clause IDs directly.
 pub trait TrieDispatchServicePort {
-    /// Per-file session borrowing `&'a mut Self` and `&'a T`.
+    /// Per-file session borrowing `&'a Self`, `&'a mut TrieDispatchScratch`, and `&'a T`.
     type Session<'a, T: SyntaxTreeServicePort + 'a>: TrieDispatchSessionServicePort<T::Node>
-        + From<(&'a mut Self, &'a T)>
+        + From<(&'a Self, &'a mut TrieDispatchScratch, &'a T)>
     where
         Self: 'a;
 
-    /// Reset per-file deduplication state before starting a new file walk.
-    fn reset_file(&mut self, clause_count: Count);
+    /// Allocate fresh reusable per-worker trie-dispatch scratch.
+    fn new_scratch(&self) -> TrieDispatchScratch;
+
+    /// Reset per-file deduplication state in `scratch` before starting a new file walk.
+    fn reset_file(&self, scratch: &mut TrieDispatchScratch, clause_count: Count);
 }

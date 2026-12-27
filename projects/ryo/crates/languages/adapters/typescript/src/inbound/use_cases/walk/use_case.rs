@@ -1,19 +1,15 @@
-//! Zero-shadow-tree TypeScript provider implementing `SyntaxTreeProviderServicePort` and `PolicyServicePort`.
+//! Zero-shadow-tree TypeScript provider implementing `SyntaxTreeProviderServicePort`.
 
 use crate::domain::syntax::interface::SyntaxServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, ScopedAnnotation, SuppressionRequest,
-};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
-use ryo_language::{Instruments, NameText, SuppressionKind, SyntaxAcceptance};
+use ryo_language::{Instruments, NameText, SyntaxAcceptance};
 
 /// TypeScript language provider lending live Oxc syntax trees.
 #[derive(Clone)]
@@ -112,31 +108,5 @@ where
     ) -> Result<SyntaxAcceptance, WalkError> {
         Tr::Session::from((&self.worker.tree, &mut *self.consumer, &mut *self.storage))
             .open_tree(file, source)
-    }
-}
-
-/// Comment policies belong to the pack. TypeScript has no attribute-based suppression.
-impl<I, Tr, Sy> PolicyServicePort for WalkUseCaseImpl<I, Tr, Sy> {
-    type Facts = ();
-
-    fn prepare(
-        &self,
-        source: ByteSlice<'_>,
-        annotations: &[ScopedAnnotation],
-        (): &mut Self::Facts,
-    ) {
-        debug_assert!(
-            annotations
-                .iter()
-                .all(|it| usize::try_from(u32::from(it.owner.end))
-                    .is_ok_and(|end| end <= <&[u8]>::from(source).len())),
-            "annotation outside the source"
-        );
-    }
-
-    fn decide(&self, (): &Self::Facts, request: SuppressionRequest<'_>) -> Disposition {
-        match request.kind {
-            SuppressionKind::Attributes => Disposition::Publish,
-        }
     }
 }

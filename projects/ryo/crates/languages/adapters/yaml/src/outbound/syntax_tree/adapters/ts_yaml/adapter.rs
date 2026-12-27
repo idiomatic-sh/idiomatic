@@ -17,9 +17,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
-    TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask,
+    NodeFacts, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeSessionServicePort,
@@ -487,6 +487,21 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
                 Err(FactMiss::Invariant) => Err(WalkError::Library),
             };
         }
+        if property == SyntaxProperty::ExpressionKey {
+            return match expr_key::with_expression_key_bytes(
+                self.nodes,
+                self.node_flags,
+                self.block_scalars,
+                node.0,
+                self.source,
+                &self.expr_scratch,
+                inspect,
+            ) {
+                Ok(matched) => Ok(matched),
+                Err(FactMiss::Inapplicable | FactMiss::Overflow) => Ok(FactBytesMatch::Absent),
+                Err(FactMiss::Invariant) => Err(WalkError::Library),
+            };
+        }
         if property == SyntaxProperty::QualifiedName {
             let table = self.pointer_table()?;
             let Ok(lookup) = table.with_pointer(node, |ptr| inspect(ptr.as_bytes())) else {
@@ -585,8 +600,18 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
     }
 
     #[inline]
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        out.clear();
+    }
+
+    #[inline]
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
+    }
+
+    #[inline]
+    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        out.clear();
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {

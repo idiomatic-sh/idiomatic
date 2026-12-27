@@ -1,12 +1,70 @@
-//! Service port for evaluating token-root clauses on a visited AST node.
+//! Service port for evaluating token-root clauses on a visited AST node or flat lexical stream.
 
 use crate::direct_match::concepts::screener::types::{ActiveScreenView, TokenRootPlan};
 use crate::direct_match::schema::{ClauseId, DirectProgram, SourceBytes};
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::Count;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, SyntaxToken, TokenSelection};
+
+/// Flat range inside `FlatChunkScratch::live_chunks` for one token kind bucket.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct FlatChunkRange {
+    /// Raised once this kind's live chunks were populated for the current file.
+    pub(super) scanned: ryo_language::Flag,
+    /// Inclusive start index inside `live_chunks`.
+    pub(super) start: u32,
+    /// Number of live chunk indices belonging to this kind.
+    pub(super) len: u16,
+}
+
+impl FlatChunkRange {
+    /// Construct an unscanned empty chunk range.
+    pub(super) const fn unscanned() -> Self {
+        Self {
+            scanned: ryo_language::Flag::Lowered,
+            start: 0,
+            len: 0,
+        }
+    }
+}
+
+/// Reusable per-worker scratch buffers owned outside stateless [`TokenRootsServicePort`].
+pub struct TokenRootsScratch {
+    /// Reusable buffer for per-node or per-file syntax tokens.
+    pub(super) scratch_tokens: Vec<SyntaxToken>,
+    /// Reusable flat pool of live regex chunk indices for `eval_flat`.
+    pub(super) live_chunks: Vec<usize>,
+    /// Reusable per-token-kind lazy range table into `live_chunks`.
+    pub(super) kind_range: Vec<FlatChunkRange>,
+    /// Reusable dirty list of token kinds populated in `kind_range`.
+    pub(super) touched_kinds: Vec<usize>,
+    /// Reusable live regex chunk indices for `flat_any_token_dispatch`.
+    pub(super) live_any_chunks: Vec<usize>,
+}
+
+impl std::fmt::Debug for TokenRootsScratch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenRootsScratch").finish_non_exhaustive()
+    }
+}
+
+impl TokenRootsScratch {
+    /// Allocate fresh empty token-root scratch buffers.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            scratch_tokens: Vec::new(),
+            live_chunks: Vec::new(),
+            kind_range: Vec::new(),
+            touched_kinds: Vec::new(),
+            live_any_chunks: Vec::new(),
+        }
+    }
+}
 
 /// Borrowed inputs for evaluating active token-root clauses on one visited AST node.
 #[derive(Debug)]
@@ -53,7 +111,7 @@ pub struct FlatTokenInput<'a> {
     pub selection: TokenSelection,
 }
 
-/// Per-file token-root session borrowing one service and one live syntax tree.
+/// Per-file token-root session borrowing one stateless service, worker scratch, and one live syntax tree.
 pub trait TokenRootsSessionServicePort<Node> {
     /// Scan tokens owned by `input.node` and append fast-gate-admitted hits to `out`.
     ///
@@ -78,14 +136,32 @@ pub trait TokenRootsSessionServicePort<Node> {
     ) -> Result<(), WalkError>;
 }
 
-/// Pre-scans, loads, and fast-gates lexical tokens owned by an AST node for token-root clauses.
+/// Stateless pre-scanner and fast-gater for lexical tokens owned by an AST node or lexical file.
 pub trait TokenRootsServicePort {
-    /// Per-file session borrowing `&'a mut Self` and `&'a T`.
+    /// Per-file session borrowing `&'a Self`, `&'a mut TokenRootsScratch`, and `&'a T`.
     type Session<'a, T: SyntaxTreeServicePort + 'a>: TokenRootsSessionServicePort<T::Node>
-        + From<(&'a mut Self, &'a T)>
+        + From<(&'a Self, &'a mut TokenRootsScratch, &'a T)>
     where
         Self: 'a;
 
-    /// Clear and cap per-file scratch buffers before evaluating a new file.
-    fn reset_file(&mut self);
+    /// Allocate fresh reusable per-worker token-root scratch buffers.
+    fn new_scratch(&self) -> TokenRootsScratch;
+
+    /// Clear and cap per-file scratch buffers in `scratch` before evaluating a new file.
+    fn reset_file(&self, scratch: &mut TokenRootsScratch);
+
+    /// Scan all file-wide lexical tokens on a rejected `LexicalFileServicePort` for flat token-root clauses.
+    ///
+    /// # Errors
+    /// Propagates invalid token byte spans.
+    fn eval_flat_lexical<L>(
+        &self,
+        scratch: &mut TokenRootsScratch,
+        lexical: &L,
+        active: ActiveScreenView<'_>,
+        input: FlatTokenInput<'_>,
+        out: &mut Vec<TokenRootHit>,
+    ) -> Result<(), WalkError>
+    where
+        L: LexicalFileServicePort;
 }

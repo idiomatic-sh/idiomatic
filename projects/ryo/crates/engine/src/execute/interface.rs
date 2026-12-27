@@ -1,39 +1,53 @@
-//! Execution engine contract for running a bound `DirectProgram` over files.
+//! Stateless execution engine contract for running a bound `DirectProgram` over files.
 
-use super::types::{FileHits, FileInput};
+use super::types::FileInput;
 use ryo_language::connection::errors::WalkError;
 use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
 use ryo_operators::direct_match::schema::{
     ExecutionProfile, ExtractPlan, FileExecutionOutcome, ProfileSink,
 };
 
-/// Execute a bound structural `DirectProgram` over individual files.
+/// Execute a bound structural `DirectProgram` over individual files with caller-owned scratch.
 pub trait ExecuteServicePort {
+    /// Reusable per-worker execution scratch buffers.
+    type Scratch;
+
+    /// Allocate fresh reusable per-worker execution scratch buffers.
+    fn new_scratch(&self) -> Self::Scratch;
+
     /// Allocate a fresh `ExecutionProfile` shaped for the bound program.
     fn new_profile(&self) -> ExecutionProfile;
 
     /// Execute the bound program against `file` without profiling counters.
     ///
     /// # Errors
-    /// Propagates parser, tree, or policy failures.
-    fn execute(&mut self, file: FileInput<'_>) -> Result<FileHits, WalkError>;
+    /// Propagates encoding, parser, tree, or evaluator failures; syntax rejection is preserved
+    /// honestly on `FileExecutionOutcome::acceptance`.
+    fn execute(
+        &self,
+        scratch: &mut Self::Scratch,
+        file: FileInput<'_>,
+    ) -> Result<FileExecutionOutcome, WalkError>;
 
     /// Execute the bound program against `file`, accumulating RyoQL execution counters into `profile`.
     ///
     /// # Errors
-    /// Propagates parser, tree, or policy failures.
+    /// Propagates encoding, parser, tree, or evaluator failures; syntax rejection is preserved
+    /// honestly on `FileExecutionOutcome::acceptance`.
     fn execute_profiled(
-        &mut self,
+        &self,
+        scratch: &mut Self::Scratch,
         file: FileInput<'_>,
         profile: &mut ExecutionProfile,
-    ) -> Result<FileHits, WalkError>;
+    ) -> Result<FileExecutionOutcome, WalkError>;
 
     /// Extract Stage-1 summary rows for `extract` against `file`, appending them into `out`.
     ///
     /// # Errors
-    /// Propagates parser, tree, or policy failures.
+    /// Propagates parser, tree, rejection, or evaluator failures.
     fn extract_rows(
-        &mut self,
+        &self,
+        scratch: &mut Self::Scratch,
         extract: &ExtractProgram,
         file: FileInput<'_>,
         out: &mut Vec<ExtractedRow>,
@@ -47,10 +61,10 @@ pub trait ExecuteServicePort {
     /// Propagates encoding, parser, or evaluator failures; syntax rejection is reported honestly
     /// on `FileExecutionOutcome::acceptance` without clearing findings or diagnostics.
     fn execute_and_extract(
-        &mut self,
+        &self,
+        scratch: &mut Self::Scratch,
         extract: ExtractPlan<'_>,
         file: FileInput<'_>,
         profile: ProfileSink<'_>,
-        rows_out: &mut Vec<ExtractedRow>,
     ) -> Result<FileExecutionOutcome, WalkError>;
 }

@@ -11,6 +11,7 @@ use super::{MatcherSessionService, cache, keyed_extract, local};
 use crate::direct_match::concepts::vm_ir::ops::SibAxisData;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, KeyOrderGuard, SibKeyMode};
 use crate::direct_match::schema::BoundSlot;
+use crate::direct_match::schema::MatcherObserver;
 use crate::direct_match::schema::internal::DirectBoundNode;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
@@ -146,8 +147,8 @@ where
 }
 
 /// Decode `spec.key_mode`, locate the owner bound slot, and check trivial empty cases.
-fn decode_keyed_plan<Owner, T>(
-    session_svc: &MatcherSessionService<'_, Owner, T>,
+fn decode_keyed_plan<Owner, T, O>(
+    session_svc: &MatcherSessionService<'_, Owner, T, O>,
     parent: AncestorFrame<T::Node>,
     sidx: Count,
     opos: Count,
@@ -157,6 +158,7 @@ fn decode_keyed_plan<Owner, T>(
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     let (sibling, owner_slot, property, key_is_root, cacheable) = match spec.key_mode {
         SibKeyMode::KeyedRoot {
@@ -246,10 +248,11 @@ pub(super) struct KeyedStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T> KeyedStage<'_, MatcherSessionService<'_, Owner, T>>
+impl<Owner, T, O> KeyedStage<'_, MatcherSessionService<'_, Owner, T, O>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     /// Return `Flag::Raised` when a cached sibling index proves no duplicate keys exist
     /// AND `plan.owner_is_indexed_self` proves the owner itself is a member of that index.

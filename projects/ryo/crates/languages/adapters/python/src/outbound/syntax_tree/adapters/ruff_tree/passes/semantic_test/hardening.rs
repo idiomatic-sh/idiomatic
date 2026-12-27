@@ -9,6 +9,7 @@ use super::super::binding_target;
 use super::super::semantic::PySemantic;
 use super::super::semantic_arena::{ArenaBuffers, SemanticArena};
 use super::super::semantic_types::{ArenaHandleError, ImportPrefixEntry, SemanticScratch};
+use super::NoopLex;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::fixtures::contract::QuietKit;
@@ -20,7 +21,9 @@ use ruff_python_semantic::{BindingId, ScopeId};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingState, SyntaxValue};
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -47,6 +50,10 @@ impl TreeConsumerServicePort for NamePropCollector {
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = NamePropWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }
@@ -132,6 +139,10 @@ impl TreeConsumerServicePort for NodePropCollector {
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = NodePropWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }
@@ -456,6 +467,10 @@ impl TreeConsumerServicePort for ListEltsOrder {
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = ListEltsWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }

@@ -9,14 +9,15 @@ use std::hint;
 
 /// Verify that `ExecuteService` adds zero heap allocations and retains zero bytes per file.
 fn measure_execute() {
-    let mut engine = crate::composition::engine();
+    let engine = crate::composition::engine();
+    let mut scratch = engine.new_scratch();
     let input = FileInput {
         path: NameText::from("empty.txt"),
         source: ByteSlice::from(b"body".as_slice()),
     };
     let profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
-    let result = hint::black_box(engine.execute(hint::black_box(input)));
+    let result = hint::black_box(engine.execute(&mut scratch, hint::black_box(input)));
     let live = HeapStats::get();
     drop(result);
     let after = HeapStats::get();

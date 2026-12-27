@@ -11,6 +11,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 };
 use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -37,6 +38,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         .without(SyntaxProperty::BindingValueReads)
         .without(SyntaxProperty::BindingDeclaration)
         .without(SyntaxProperty::BindingTarget)
+        .without(SyntaxProperty::ConstantKey)
         .without(SyntaxProperty::ScopeId)
         .without(SyntaxProperty::FlowReachable)
         .without(SyntaxProperty::FlowImplicitReturn)
@@ -54,6 +56,10 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     }
 }
 

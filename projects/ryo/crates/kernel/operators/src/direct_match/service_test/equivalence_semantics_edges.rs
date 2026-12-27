@@ -4,10 +4,10 @@
 use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::FileContext;
+use super::super::schema::{FileContext, ScreenMode};
 use super::harness::{
-    DirectTestError, FixtureNode, QuietKit, RecordingPolicy, TestPreorderWalk, make_exec,
-    make_leaf_node, make_node, test_caps, test_fact_bytes,
+    DirectTestError, FixtureNode, QuietKit, TestPreorderWalk, make_exec, make_leaf_node, make_node,
+    test_caps, test_fact_bytes,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -19,9 +19,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup,
-    NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
-    TokenSignificance,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts,
+    NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken,
+    TokenKindMasks, TokenSelection, TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree::service::{
     collect_file_tokens, collect_span_tokens,
@@ -193,9 +193,11 @@ impl SyntaxTreeServicePort for SemanticEdgeCaseTree<'_> {
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<usize>) {}
     fn flow_region(&self, _entry: usize) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -366,15 +368,21 @@ fn collection_rebinding_on_nonzero_root_slot_and_narrowed_token_capture_end_boun
         }],
     );
 
-    let hits = make_exec(&provider, &RecordingPolicy::default()).execute(
-        &compiler::factory::new(QuietKit).compile_with_capabilities(
-            &[],
-            test_caps(),
-            &[rebind_plan, narrowed_tok_plan],
-        )?,
-        FileContext::from("rebind.py"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &compiler::factory::new(QuietKit).compile_with_capabilities(
+                &[],
+                test_caps(),
+                &[rebind_plan, narrowed_tok_plan],
+            )?,
+            FileContext::from("rebind.py"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let got: Vec<(usize, u32, u32)> = hits
         .iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))
@@ -439,15 +447,21 @@ fn normalized_static_name_and_numeric_exact_zero_do_not_falsely_prune_source_spe
         ),
         Vec::new(),
     );
-    let hits = make_exec(&provider, &RecordingPolicy::default()).execute(
-        &compiler::factory::new(QuietKit).compile_with_capabilities(
-            &[],
-            test_caps(),
-            &[hex_static_name_plan, num_zero_plan],
-        )?,
-        FileContext::from("norm.ts"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &compiler::factory::new(QuietKit).compile_with_capabilities(
+                &[],
+                test_caps(),
+                &[hex_static_name_plan, num_zero_plan],
+            )?,
+            FileContext::from("norm.ts"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let got: Vec<_> = hits
         .iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))

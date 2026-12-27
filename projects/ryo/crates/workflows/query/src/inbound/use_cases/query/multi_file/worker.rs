@@ -16,12 +16,11 @@ use ryo_engine::execute::interface::ExecuteServicePort;
 use ryo_engine::execute::types::FileInput;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
-use ryo_language::{ByteSpan, NameText, SyntaxAcceptance};
+use ryo_language::{ByteSpan, Flag, NameText, SyntaxAcceptance};
 use ryo_operators::compare::schema::ExtractedRow;
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
-use ryo_operators::direct_match::schema::{ExtractPlan, FileContext};
+use ryo_operators::direct_match::schema::{ExtractPlan, FileContext, ScreenMode};
 use std::cell::Cell;
 use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -77,11 +76,19 @@ pub(super) struct MergedStageOneOutput {
 }
 
 /// Mutable per-worker state threaded through Stage-1 multi-file execution.
-pub(super) struct MultiWorkerAccum<E, V, R: ProfileRecorder> {
-    /// Thread-local execution engine instantiated internally from the sealed multi-file query.
+pub(super) struct MultiWorkerAccum<
+    E: ExecuteServicePort,
+    V: DirectMatchServicePort,
+    R: ProfileRecorder,
+> {
+    /// Stateless execution engine instantiated internally from the sealed multi-file query.
     engine: E,
+    /// Per-worker reusable execution engine scratch buffers.
+    engine_scratch: E::Scratch,
     /// Canonical diagnostic validator invoked only when pre-parse screening skipped `open_tree` in comparison mode.
     validator: V,
+    /// Per-worker reusable diagnostic validator scratch buffers.
+    validator_scratch: V::Scratch,
     /// Shared worker-local status updated whenever `engine` invoked `open_tree` for the current file.
     opened: Rc<Cell<TreeOpenStatus>>,
     /// Worker-local execution profile state selected statically by `R`.
@@ -125,7 +132,7 @@ pub(super) struct StageOneWorkload<'a, P, I, S, R> {
 
 impl<'a, P, I, S, R> StageOneWorkload<'a, P, I, S, R>
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
     I: Instruments,
 {
     /// Construct a Stage-1 multi-file workload bound to `sealed` and `files`.
@@ -151,16 +158,17 @@ where
         origin: ValidationOrigin,
     ) -> Result<(SyntaxAcceptance, Vec<ByteSpan>), QueryError>
     where
+        E: ExecuteServicePort,
         V: DirectMatchServicePort,
         R: ProfileRecorder,
     {
-        let mut diag_buf = Vec::new();
         let diag_step = catch_unwind(AssertUnwindSafe(|| {
-            accum.validator.execute_diagnosed(
+            accum.validator.execute(
+                &mut accum.validator_scratch,
                 self.sealed.empty_program(),
                 FileContext::from(input.path),
                 input.source,
-                &mut diag_buf,
+                ScreenMode::Diagnosed,
             )
         }));
         let Ok(diag_res) = diag_step else {
@@ -171,8 +179,8 @@ where
             ValidationOrigin::CompareOnly => R::record_compare_only_parse(&mut accum.profile),
         }
         match diag_res {
-            Ok(_) => Ok((SyntaxAcceptance::Accepted, diag_buf)),
-            Err(WalkError::Rejected) => Ok((SyntaxAcceptance::Rejected, diag_buf)),
+            Ok(outcome) => Ok((outcome.acceptance, outcome.diagnostics)),
+            Err(WalkError::Rejected) => Ok((SyntaxAcceptance::Rejected, Vec::new())),
             Err(err) => Err(QueryError::Walk(err)),
         }
     }
@@ -186,6 +194,7 @@ where
         input: FileInput<'_>,
     ) -> Result<(), QueryError>
     where
+        E: ExecuteServicePort,
         V: DirectMatchServicePort,
         R: ProfileRecorder,
     {
@@ -233,7 +242,7 @@ where
         accum: &mut MultiWorkerAccum<E, V, R>,
         file_index: FileIndex,
         file: &SourceFile,
-        extract_plan: ExtractPlan<'_>,
+        run_extract: Flag,
         record_attempt: A,
     ) -> Result<(), QueryError>
     where
@@ -250,9 +259,17 @@ where
         accum.opened.set(TreeOpenStatus::Unopened);
         let step = catch_unwind(AssertUnwindSafe(|| {
             let sink = R::sink(&mut accum.profile);
+            let extract_plan = if run_extract == Flag::Raised {
+                ExtractPlan::Extract {
+                    program: self.sealed.extract(),
+                    rows: &mut accum.row_scratch,
+                }
+            } else {
+                ExtractPlan::None
+            };
             accum
                 .engine
-                .execute_and_extract(extract_plan, input, sink, &mut accum.row_scratch)
+                .execute_and_extract(&mut accum.engine_scratch, extract_plan, input, sink)
         }));
         let Ok(result) = step else {
             return Err(QueryError::WorkerPanicked);
@@ -331,7 +348,7 @@ where
 
 impl<P, I, S, R> ScheduledWorkload for StageOneWorkload<'_, P, I, S, R>
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
     I: Instruments,
     S: StageOneFileExecutor,
     R: ProfileRecorder,
@@ -362,10 +379,14 @@ where
         })) else {
             return MultiWorkerOutput::panicked();
         };
+        let engine_scratch = engine.new_scratch();
+        let validator_scratch = validator.new_scratch();
         let profile = R::new_program_state(self.sealed.worker_match_program());
         let mut accum = MultiWorkerAccum::<_, _, R> {
             engine,
+            engine_scratch,
             validator,
+            validator_scratch,
             opened,
             profile,
             findings: Vec::new(),
@@ -410,7 +431,7 @@ pub(super) trait StageOneFileExecutor: Sized {
         file: &SourceFile,
     ) -> Result<(), QueryError>
     where
-        P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+        P: SyntaxTreeProviderServicePort + Send + Sync,
         I: Instruments,
         E: ExecuteServicePort,
         V: DirectMatchServicePort,
@@ -429,7 +450,7 @@ impl StageOneFileExecutor for CompareOnlyStage {
         file: &SourceFile,
     ) -> Result<(), QueryError>
     where
-        P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+        P: SyntaxTreeProviderServicePort + Send + Sync,
         I: Instruments,
         E: ExecuteServicePort,
         V: DirectMatchServicePort,
@@ -455,14 +476,13 @@ impl StageOneFileExecutor for ExtractOnlyStage {
         file: &SourceFile,
     ) -> Result<(), QueryError>
     where
-        P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+        P: SyntaxTreeProviderServicePort + Send + Sync,
         I: Instruments,
         E: ExecuteServicePort,
         V: DirectMatchServicePort,
         R: ProfileRecorder,
     {
-        let plan = ExtractPlan::Extract(workload.sealed.extract());
-        workload.run_session_file(accum, file_index, file, plan, |stats| {
+        workload.run_session_file(accum, file_index, file, Flag::Raised, |stats| {
             stats.files_extracted = stats.files_extracted.saturating_add(1_usize);
         })
     }
@@ -480,13 +500,13 @@ impl StageOneFileExecutor for MatchOnlyStage {
         file: &SourceFile,
     ) -> Result<(), QueryError>
     where
-        P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+        P: SyntaxTreeProviderServicePort + Send + Sync,
         I: Instruments,
         E: ExecuteServicePort,
         V: DirectMatchServicePort,
         R: ProfileRecorder,
     {
-        workload.run_session_file(accum, file_index, file, ExtractPlan::None, |stats| {
+        workload.run_session_file(accum, file_index, file, Flag::Lowered, |stats| {
             stats.files_executed = stats.files_executed.saturating_add(1_usize);
         })
     }
@@ -504,14 +524,13 @@ impl StageOneFileExecutor for MatchAndExtractStage {
         file: &SourceFile,
     ) -> Result<(), QueryError>
     where
-        P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+        P: SyntaxTreeProviderServicePort + Send + Sync,
         I: Instruments,
         E: ExecuteServicePort,
         V: DirectMatchServicePort,
         R: ProfileRecorder,
     {
-        let plan = ExtractPlan::Extract(workload.sealed.extract());
-        workload.run_session_file(accum, file_index, file, plan, |stats| {
+        workload.run_session_file(accum, file_index, file, Flag::Raised, |stats| {
             stats.files_executed = stats.files_executed.saturating_add(1_usize);
             stats.files_extracted = stats.files_extracted.saturating_add(1_usize);
         })

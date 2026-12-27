@@ -18,7 +18,13 @@ use ryo_language::author::concepts::element_reads::types::Elements;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::FlowRegion;
+use ryo_language::walk::concepts::syntax_stream::schema::{BindingState, FlowRegion, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    BindingNodeFilter, FileSemanticSummary, SemanticEdge, SemanticSummaryMask,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::contract::{
     ProviderContractSpec, ProviderTelemetryProbe, StorageTelemetry,
     check_provider_invariants_with_probe,
@@ -26,10 +32,12 @@ use ryo_language::walk::concepts::syntax_tree_provider::contract::{
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
-use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort,
+};
 use ryo_language::{
-    Flag, Instruments, MeasurementCount, NameText, OutcomeName, PointName, Position, PropertyId,
-    SyntaxAcceptance,
+    ByteSpan, Flag, Instruments, MeasurementCount, NameText, OutcomeName, PointName, Position,
+    PropertyId, SyntaxAcceptance, SyntaxProperty,
 };
 use std::sync::Arc;
 
@@ -248,4 +256,226 @@ fn provider_invariants_with_probe() {
         },
         &probe,
     );
+}
+
+#[derive(Clone)]
+struct CfgCountingKit {
+    cfg_builds: Arc<AtomicUsize>,
+}
+
+impl Instruments for CfgCountingKit {
+    type Start = ();
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        let leaf = <&str>::from(point).rsplit('.').next();
+        if matches!(leaf, Some("cfg" | "flow")) {
+            let prev = self.cfg_builds.fetch_add(1_usize, Ordering::Relaxed);
+            assert!(prev < usize::MAX);
+        }
+    }
+
+    fn leave(&self, (): Self::Start, _: &[MeasurementCount]) {}
+
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
+}
+
+struct BindingAuditConsumer {
+    checked: bool,
+}
+
+struct BindingAuditWalk<'a, T>(&'a mut BindingAuditConsumer, &'a T);
+
+struct NoopLex;
+
+impl<'a, T> From<(&'a mut BindingAuditConsumer, &'a T)> for BindingAuditWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut BindingAuditConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl<'a, L> From<(&'a mut BindingAuditConsumer, &'a L)> for NoopLex {
+    fn from((_, _): (&'a mut BindingAuditConsumer, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLex {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+impl TreeConsumerServicePort for BindingAuditConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = BindingAuditWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
+    where
+        Self: 'a;
+}
+
+fn node_matches_filter<T>(
+    tree: &T,
+    node: T::Node,
+    filter: BindingNodeFilter,
+) -> Result<bool, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    Ok(match filter {
+        BindingNodeFilter::ZeroRead => {
+            tree.fact(node, SyntaxProperty::BindingReads)? == SyntaxValue::Number(0_i64.into())
+        }
+        BindingNodeFilter::ZeroValueRead => {
+            tree.fact(node, SyntaxProperty::BindingValueReads)? == SyntaxValue::Number(0_i64.into())
+        }
+        BindingNodeFilter::SingleRead => {
+            tree.fact(node, SyntaxProperty::BindingReads)? == SyntaxValue::Number(1_i64.into())
+        }
+        BindingNodeFilter::Unbound => {
+            tree.fact(node, SyntaxProperty::BindingState)?
+                == SyntaxValue::BindingState(BindingState::Unbound)
+        }
+        BindingNodeFilter::AlternativeDeclarations => {
+            tree.fact(node, SyntaxProperty::BindingState)?
+                == SyntaxValue::BindingState(BindingState::AlternativeDeclarations)
+        }
+        BindingNodeFilter::Shadowed => {
+            tree.has_semantic_edge(node, SemanticEdge::Shadowed) == Flag::Raised
+        }
+        BindingNodeFilter::WriteWithoutRead => matches!(
+            (
+                tree.fact(node, SyntaxProperty::BindingWrites)?,
+                tree.fact(node, SyntaxProperty::BindingReads)?,
+            ),
+            (SyntaxValue::Number(writes), SyntaxValue::Number(reads))
+                if i64::from(writes) > 0_i64 && i64::from(reads) == 0_i64
+        ),
+        BindingNodeFilter::AllBindings => {
+            tree.fact(node, SyntaxProperty::BindingAccess)? != SyntaxValue::Absent
+        }
+    })
+}
+
+fn assert_ts_summary_bits(summary: SemanticSummaryMask) {
+    for bit in [
+        SemanticSummaryMask::HAS_ZERO_READ_BINDING,
+        SemanticSummaryMask::HAS_ZERO_VALUE_READ_BINDING,
+        SemanticSummaryMask::HAS_SINGLE_READ_BINDING,
+        SemanticSummaryMask::HAS_UNBOUND_NAME,
+        SemanticSummaryMask::HAS_ALT_DECL_BINDING,
+        SemanticSummaryMask::HAS_SHADOWED_BINDING,
+        SemanticSummaryMask::HAS_WRITE_WITHOUT_READ,
+        SemanticSummaryMask::HAS_UNREACHABLE_FLOW,
+        SemanticSummaryMask::HAS_IMPLICIT_RETURN,
+    ] {
+        assert_eq!(summary.contains(bit), Flag::Raised, "expected bit {bit:?}");
+    }
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingAuditWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let mut preorder = Vec::new();
+        let mut stack = vec![self.1.root()];
+        let mut children = Vec::new();
+        while let Some(node) = stack.pop() {
+            preorder.push(node);
+            children.clear();
+            self.1.children(node, &mut children);
+            for child in children.iter().rev().copied() {
+                stack.push(child);
+            }
+        }
+        let filters = [
+            BindingNodeFilter::ZeroRead,
+            BindingNodeFilter::ZeroValueRead,
+            BindingNodeFilter::SingleRead,
+            BindingNodeFilter::Unbound,
+            BindingNodeFilter::AlternativeDeclarations,
+            BindingNodeFilter::Shadowed,
+            BindingNodeFilter::WriteWithoutRead,
+            BindingNodeFilter::AllBindings,
+        ];
+        let mut indexed = Vec::new();
+        let mut expected = Vec::new();
+        for filter in filters {
+            expected.clear();
+            for &node in &preorder {
+                if node_matches_filter(self.1, node, filter)? {
+                    expected.push(node);
+                }
+            }
+            self.1.binding_nodes(filter, &mut indexed);
+            assert!(
+                indexed == expected,
+                "mismatch for filter {filter:?}: got {} nodes, expected {}",
+                indexed.len(),
+                expected.len()
+            );
+        }
+        let FileSemanticSummary::Supported(summary) = self.1.semantic_summary() else {
+            panic!("TypeScript must support semantic_summary");
+        };
+        assert_ts_summary_bits(summary);
+        self.0.checked = true;
+        Ok(())
+    }
+}
+
+#[test]
+fn typescript_binding_nodes_and_semantic_summary_match_full_ast_scan_without_cfg() {
+    let cfg_builds = Arc::new(AtomicUsize::new(0_usize));
+    let kit = CfgCountingKit {
+        cfg_builds: Arc::clone(&cfg_builds),
+    };
+    let provider = crate::factory::new(kit);
+    let src = concat!(
+        "const outer = 1;\n",
+        "const typeOnly = 10;\n",
+        "type T = typeof typeOnly;\n",
+        "export function f(unused: number, single: number): T {\n",
+        "    var alt = 1;\n",
+        "    var alt = 2;\n",
+        "    let writtenOnly = 1;\n",
+        "    writtenOnly = 2;\n",
+        "    const outer = single + alt;\n",
+        "    return outer + unknownGlobal;\n",
+        "}\n",
+    );
+    let mut storage = provider.storage();
+    let mut consumer = BindingAuditConsumer { checked: false };
+    let status = open_audit(
+        &provider,
+        &mut consumer,
+        &mut storage,
+        NameText::from("audit.ts"),
+        ByteSlice::from(src.as_bytes()),
+    )
+    .expect("open audit.ts");
+    assert_eq!(status, SyntaxAcceptance::Accepted);
+    assert!(consumer.checked);
+    assert_eq!(
+        cfg_builds.load(Ordering::Relaxed),
+        0_usize,
+        "semantic_summary and binding_nodes must never eagerly construct oxc_cfg"
+    );
+}
+
+fn open_audit<P, C>(
+    provider: &P,
+    consumer: &mut C,
+    storage: &mut P::Storage,
+    file: NameText<'_>,
+    source: ByteSlice<'_>,
+) -> Result<SyntaxAcceptance, WalkError>
+where
+    P: SyntaxTreeProviderServicePort,
+    C: TreeConsumerServicePort,
+{
+    let mut session = P::Session::from((provider, consumer, storage));
+    session.open_tree(file, source)
 }

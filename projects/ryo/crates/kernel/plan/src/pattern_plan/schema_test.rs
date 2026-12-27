@@ -6,11 +6,25 @@ use super::types::{
 };
 use instrumentation::Off;
 use ryo_relations::description::types::{
-    FieldWord, FixedName, KindVocabulary, KindWord, LanguageName, MultiValuedFields,
-    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxProperty,
-    SyntaxPropertyMask,
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, FieldWord,
+    FixedName, KindVocabulary, KindWord, LanguageName, MultiValuedFields, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource, SyntaxProperty, SyntaxPropertyMask,
 };
 use ryo_ryoql::pattern::types::PatternLibrary;
+
+fn test_caps(multi_valued_fields: MultiValuedFields) -> ProviderCapabilities {
+    ProviderCapabilities {
+        supported_properties: SyntaxPropertyMask::ALL,
+        token_properties: SyntaxPropertyMask::ALL,
+        static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
+        multi_valued_fields,
+        escape_introducers: EscapeIntroducers::None,
+        binding_target_source: BindingTargetSource::MayBeSynthetic,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
+    }
+}
 
 #[test]
 fn disjoint_domains() {
@@ -48,13 +62,7 @@ fn lowers_correlated_not_exists_joins_and_file_stream_or_groups() {
     );
     let planner = crate::factory::new(parser, Off);
 
-    let caps = ProviderCapabilities {
-        supported_properties: SyntaxPropertyMask::ALL,
-        token_properties: SyntaxPropertyMask::ALL,
-        static_name_raw_bytes: RawNameNormalization::Normalized,
-        string_decoded_source: StringDecodedSource::LocalSpan,
-        multi_valued_fields: MultiValuedFields::EMPTY,
-    };
+    let caps = test_caps(MultiValuedFields::EMPTY);
 
     let plan = planner
         .lower_with_capabilities(
@@ -134,10 +142,6 @@ fn lowers_correlated_not_exists_joins_and_file_stream_or_groups() {
 fn stage1_cartesian_guard_rejects_unkeyed_distinct_multi_valued_fields_and_accepts_singleton_or_keyed()
  {
     use ryo_relations::description::types::FieldCode;
-    use ryo_relations::description::types::{
-        MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-        SyntaxPropertyMask,
-    };
 
     let vocabulary = KindVocabulary {
         grammar: Vec::new(),
@@ -156,15 +160,11 @@ fn stage1_cartesian_guard_rejects_unkeyed_distinct_multi_valued_fields_and_accep
         ],
         fixed: vec![FixedName::from("=".to_owned())],
     };
-    let caps = ProviderCapabilities {
-        supported_properties: SyntaxPropertyMask::ALL,
-        token_properties: SyntaxPropertyMask::ALL,
-        static_name_raw_bytes: RawNameNormalization::Normalized,
-        string_decoded_source: StringDecodedSource::LocalSpan,
-        multi_valued_fields: MultiValuedFields::EMPTY
+    let caps = test_caps(
+        MultiValuedFields::EMPTY
             .with(FieldCode::from(2_u16))
             .with(FieldCode::from(3_u16)),
-    };
+    );
     let parser = ryo_ryoql::factory::new(
         ryo_ryoql::query_tokens::factory::new(Off),
         PatternLibrary::empty(),
@@ -210,10 +210,6 @@ fn stage1_cartesian_guard_rejects_unkeyed_distinct_multi_valued_fields_and_accep
 #[test]
 fn stage1_cartesian_guard_rejects_multi_valued_named_wrapper_fanout() {
     use ryo_relations::description::types::FieldCode;
-    use ryo_relations::description::types::{
-        MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-        SyntaxPropertyMask,
-    };
 
     // R4-P0-04: Independent captured traversals through a named multi-valued wrapper field
     // (`list.elts` on `[1, 2, 3] + [4, 5, 6]`) must be rejected by the logical Stage-1 guard.
@@ -236,13 +232,7 @@ fn stage1_cartesian_guard_rejects_multi_valued_named_wrapper_fanout() {
         ],
         fixed: vec![FixedName::from("+".to_owned())],
     };
-    let caps = ProviderCapabilities {
-        supported_properties: SyntaxPropertyMask::ALL,
-        token_properties: SyntaxPropertyMask::ALL,
-        static_name_raw_bytes: RawNameNormalization::Normalized,
-        string_decoded_source: StringDecodedSource::LocalSpan,
-        multi_valued_fields: MultiValuedFields::EMPTY.with(FieldCode::from(3_u16)),
-    };
+    let caps = test_caps(MultiValuedFields::EMPTY.with(FieldCode::from(3_u16)));
     let parser = ryo_ryoql::factory::new(
         ryo_ryoql::query_tokens::factory::new(Off),
         PatternLibrary::empty(),

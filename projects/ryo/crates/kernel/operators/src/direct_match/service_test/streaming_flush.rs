@@ -10,22 +10,22 @@ use super::super::concepts::{
 use super::super::interface::DirectMatchServicePort as _;
 use super::super::schema::hit_slab::HitSlab;
 use super::super::schema::{
-    DirectHit, DirectProgram, FileContext, NodeIdentity, RuleOrdinal, SourceBytes,
+    DirectHit, DirectProgram, FileContext, NodeIdentity, QuietMatcherObserver, QuietObserver,
+    RuleOrdinal, ScreenMode, SourceBytes,
 };
 use super::harness::{
-    DirectTestError, FixtureNode, FixtureProvider, FixtureTree, QuietKit, RecordingPolicy,
-    make_exec, span,
+    DirectTestError, FixtureNode, FixtureProvider, FixtureTree, QuietKit, make_exec, span,
 };
 use crate::walk_runner::concepts::walk_pass;
 use crate::walk_runner::concepts::walk_pass::interface::{
     WalkPassServicePort, WalkPassSessionServicePort as _,
 };
 use crate::walk_runner::concepts::walk_pass::types::WalkPassInput;
-use crate::walk_runner::types::{WalkPhase, WalkProfile};
+use crate::walk_runner::types::WalkPhase;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+    NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, SyntaxAcceptance};
@@ -56,9 +56,9 @@ struct SlabTelemetry {
 }
 
 fn measure_pass_slab<P, M, Td>(
-    pass_svc: &mut P,
-    matcher_svc: &mut M,
-    trie_svc: &mut Td,
+    pass_svc: &P,
+    matcher_svc: &M,
+    trie_svc: &Td,
     program: &DirectProgram,
     tree: &FixtureTree<'_>,
     source: &[u8],
@@ -68,23 +68,37 @@ where
     M: matcher::interface::MatcherServicePort,
     Td: trie_dispatch::interface::TrieDispatchServicePort,
 {
+    let mut pass_scratch = pass_svc.new_scratch();
+    let mut matcher_scratch = matcher_svc.new_scratch();
+    let mut trie_scratch = trie_svc.new_scratch();
     assert_eq!(
-        pass_svc.screen_file(program, FileContext::from("mega.rs"), SourceBytes(source)),
+        pass_svc.screen_file(
+            &mut pass_scratch,
+            program,
+            FileContext::from("mega.rs"),
+            SourceBytes(source)
+        ),
         Flag::Raised
     );
-    trie_svc.reset_file(Count(program.body.clauses.len()));
-    let mut matcher_sess = M::Session::from((matcher_svc, tree));
-    let mut trie_sess = Td::Session::from((trie_svc, tree));
-    let mut profile = WalkProfile::Quiet;
+    trie_svc.reset_file(&mut trie_scratch, Count(program.body.clauses.len()));
+    let mut matcher_sess = M::Session::from((
+        matcher_svc,
+        &mut matcher_scratch,
+        tree,
+        QuietMatcherObserver,
+    ));
+    let mut trie_sess = Td::Session::from((trie_svc, &mut trie_scratch, tree));
+    let mut observer = QuietObserver;
     let mut sess = P::Session::from((
         pass_svc,
+        &mut pass_scratch,
         tree,
         &mut matcher_sess,
         &mut trie_sess,
         WalkPassInput {
             program,
             source: SourceBytes(source),
-            profile: &mut profile,
+            observer: &mut observer,
         },
     ));
     let tok_plan = sess.prepare_emit(program);
@@ -181,11 +195,12 @@ fn build_50k_ast_fixture(total_items: usize) -> (Vec<u8>, FixtureProvider, Vec<B
         nodes,
         tokens: Vec::new(),
         comments,
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     (source, provider, call_spans)
 }
@@ -253,25 +268,16 @@ fn run_slab_probe(
     program: &DirectProgram,
     source: &[u8],
 ) -> Result<SlabTelemetry, DirectTestError> {
-    let policy = RecordingPolicy::default();
-    let sc_eval =
-        evaluator::factory::new(&policy, flow_reachability::factory::new(QuietKit), QuietKit);
-    let mut pass_svc = walk_pass::factory::new(
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(QuietKit), QuietKit);
+    let pass_svc = walk_pass::factory::new(
         screener::factory::new(sc_eval, QuietKit),
         token_roots::factory::new(QuietKit),
         QuietKit,
     );
-    let mut matcher_svc = matcher::factory::new(QuietKit);
-    let mut trie_svc = trie_dispatch::factory::new(QuietKit);
+    let matcher_svc = matcher::factory::new(QuietKit);
+    let trie_svc = trie_dispatch::factory::new(QuietKit);
     let tree = FixtureTree(provider);
-    measure_pass_slab(
-        &mut pass_svc,
-        &mut matcher_svc,
-        &mut trie_svc,
-        program,
-        &tree,
-        source,
-    )
+    measure_pass_slab(&pass_svc, &matcher_svc, &trie_svc, program, &tree, source)
 }
 
 #[test]
@@ -299,13 +305,17 @@ fn streaming_50k_ast_hits_bounded_slab_with_directives_exclusions_dedup_and_wind
         telem.final_headers_cap
     );
 
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let mut actual = exec.execute(
-        &program,
-        FileContext::from("mega.rs"),
-        ByteSlice::from(source.as_slice()),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let mut actual = exec
+        .execute(
+            &mut scratch,
+            &program,
+            FileContext::from("mega.rs"),
+            ByteSlice::from(source.as_slice()),
+            ScreenMode::Screened,
+        )?
+        .hits;
     actual.sort_unstable();
 
     let mut expected = Vec::with_capacity(TOTAL_ITEMS * 2);
@@ -396,11 +406,12 @@ fn build_50k_token_fixture(total_tokens: usize) -> (Vec<u8>, FixtureProvider, Ve
         }],
         tokens,
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     (source, provider, expected)
 }
@@ -447,13 +458,17 @@ fn streaming_50k_flat_tokens_bounded_slab_and_exact_hits() -> Result<(), DirectT
         telem.peak_headers_cap
     );
 
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let mut actual = exec.execute(
-        &program,
-        FileContext::from("tokens.rs"),
-        ByteSlice::from(source.as_slice()),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let mut actual = exec
+        .execute(
+            &mut scratch,
+            &program,
+            FileContext::from("tokens.rs"),
+            ByteSlice::from(source.as_slice()),
+            ScreenMode::Screened,
+        )?
+        .hits;
     actual.sort_unstable();
     expected.sort_unstable();
     assert_eq!(actual, expected);
@@ -515,11 +530,12 @@ fn build_20k_audit_fixture(total_items: usize) -> (Vec<u8>, FixtureProvider, Byt
         nodes,
         tokens: Vec::new(),
         comments,
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     (source, provider, unused_dir_span)
 }
@@ -581,13 +597,17 @@ fn streaming_20k_audit_comments_with_exclusions_exact_across_chunks() -> Result<
         provider.capabilities(),
         &[rule0, audit_rule],
     )?;
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &program,
-        FileContext::from("audit.rs"),
-        ByteSlice::from(source.as_slice()),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &program,
+            FileContext::from("audit.rs"),
+            ByteSlice::from(source.as_slice()),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let rule0_hits = hits.iter().filter(|hit| hit.rule == RuleOrdinal(0)).count();
     let audit_hits: Vec<ByteSpan> = hits
         .iter()

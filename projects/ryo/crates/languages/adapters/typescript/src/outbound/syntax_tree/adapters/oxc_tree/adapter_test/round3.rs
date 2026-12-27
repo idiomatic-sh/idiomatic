@@ -48,6 +48,7 @@ impl<'s> TreeConsumerServicePort for DiffTokenConsumer<'s> {
         = DiffTokenWalk<'a, 's, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiffTokenWalk<'_, '_, T> {
@@ -150,6 +151,7 @@ impl TreeConsumerServicePort for ShorthandFieldConsumer {
         = ShorthandFieldWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ShorthandFieldWalk<'_, T> {
@@ -213,6 +215,7 @@ impl TreeConsumerServicePort for MappedConsumer {
         = MappedWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for MappedWalk<'_, T> {
@@ -271,6 +274,7 @@ impl TreeConsumerServicePort for ChainConsumer {
         = ChainWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ChainWalk<'_, T> {
@@ -330,6 +334,7 @@ impl TreeConsumerServicePort for PurityConsumer {
         = PurityWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for PurityWalk<'_, T> {

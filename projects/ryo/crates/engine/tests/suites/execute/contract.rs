@@ -8,22 +8,23 @@ use ryo_operators::direct_match::schema::{ExtractPlan, ProfileSink};
 
 #[test]
 fn public_engine_factory_delegates_execution_and_profiling() {
-    let mut engine = match crate::composition::engine() {
+    let engine = match crate::composition::engine() {
         Ok(engine) => engine,
         Err(err) => panic!("empty pack failed to compile: {err}"),
     };
+    let mut scratch = engine.new_scratch();
     let input = FileInput {
         path: NameText::from("demo.txt"),
         source: ByteSlice::from(b"abc".as_slice()),
     };
-    let observed = match engine.execute(input) {
+    let observed = match engine.execute(&mut scratch, input) {
         Ok(observed) => observed,
         Err(err) => panic!("expected hit execution to succeed: {err}"),
     };
     assert_eq!(observed.hits.len(), 1);
 
     let mut profile = engine.new_profile();
-    let profiled = match engine.execute_profiled(input, &mut profile) {
+    let profiled = match engine.execute_profiled(&mut scratch, input, &mut profile) {
         Ok(profiled) => profiled,
         Err(err) => panic!("expected profiled execution to succeed: {err}"),
     };
@@ -31,12 +32,11 @@ fn public_engine_factory_delegates_execution_and_profiling() {
     assert_eq!(profile.files_seen.0, 1);
 
     let mut combined_profile = engine.new_profile();
-    let mut rows = Vec::new();
     let combined = match engine.execute_and_extract(
+        &mut scratch,
         ExtractPlan::None,
         input,
         ProfileSink::Profiled(&mut combined_profile),
-        &mut rows,
     ) {
         Ok(outcome) => outcome,
         Err(err) => panic!("expected combined single-session execution to succeed: {err}"),

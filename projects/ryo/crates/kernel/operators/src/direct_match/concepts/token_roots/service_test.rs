@@ -6,6 +6,7 @@ use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _
 use instrumentation::Off;
 use ryo_language::Flag;
 use ryo_relations::description::types::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -16,6 +17,10 @@ const fn test_caps() -> ProviderCapabilities {
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
         multi_valued_fields: MultiValuedFields::EMPTY,
     }
 }

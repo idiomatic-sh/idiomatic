@@ -50,6 +50,13 @@ where
         let lexed = kit.measure(RaTreePoint::Lex.into(), || {
             LexedStr::new(Edition::CURRENT, text)
         });
+        if let traversal::NestingCheck::ExceededAt(span) =
+            traversal::check_delimiter_nesting(&lexed, bom)
+        {
+            self.consumer.syntax_diagnostic(span);
+            traversal::reset_storage(self.storage);
+            return Ok(SyntaxAcceptance::Rejected);
+        }
         let output = kit.measure(RaTreePoint::Parse.into(), || {
             TopEntryPoint::SourceFile.parse(&lexed.to_input(Edition::CURRENT))
         });

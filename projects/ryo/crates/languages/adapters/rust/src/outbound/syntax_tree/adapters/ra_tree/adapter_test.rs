@@ -20,7 +20,9 @@ use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factor
 use ryo_language::walk::concepts::syntax_stream::schema::{
     ExpressionKey, FloatPrecision, LiteralKey, SyntaxItemKey, SyntaxValue,
 };
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeOperator, OperatorTag, TokenSelection,
 };
@@ -83,6 +85,20 @@ impl<'a, F, T> From<(&'a mut InspectConsumer<F>, &'a T)> for InspectWalk<'a, F, 
     }
 }
 
+pub(super) struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from((_consumer, _lexical): (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
 impl<F> TreeConsumerServicePort for InspectConsumer<F>
 where
     F: FnMut(InspectSnapshot),
@@ -95,6 +111,11 @@ where
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = InspectWalk<'a, F, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -154,6 +175,11 @@ impl TreeConsumerServicePort for FactCollector {
         = FactWalk<'a, T>
     where
         Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
+    where
+        Self: 'a;
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FactWalk<'_, T> {
@@ -200,6 +226,11 @@ impl TreeConsumerServicePort for DormancyConsumer {
         = DormancyWalk<'a, T>
     where
         Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
+    where
+        Self: 'a;
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DormancyWalk<'_, T> {
@@ -240,6 +271,11 @@ impl TreeConsumerServicePort for OperatorParityConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = OperatorParityWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }

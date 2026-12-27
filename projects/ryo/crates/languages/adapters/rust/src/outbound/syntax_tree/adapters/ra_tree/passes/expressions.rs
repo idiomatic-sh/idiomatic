@@ -8,6 +8,7 @@ use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::ast::Expr;
 use ra_ap_syntax::{AstNode as _, SyntaxKind};
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, LiteralKey, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
 use ryo_language::{Count, Flag};
 
 /// Active ancestor expression frame recorded while serializing `ExpressionKey`.
@@ -303,8 +304,8 @@ impl KeyState {
     }
 }
 
-/// Serialize `ExpressionKey` directly from `GreenView` without re-lexing or re-parsing.
-pub(in super::super) fn expression_key(root: GreenView<'_>) -> Result<SyntaxValue, FactMiss> {
+/// Build finalized [`KeyState`] directly from `GreenView` without re-lexing or re-parsing.
+fn serialize_expression_key(root: GreenView<'_>) -> Result<KeyState, FactMiss> {
     let root_kind = schemas::raw_kind(root.0.kind().0);
     if !Expr::can_cast(root_kind) || schemas::has_syntax_error(root) == Flag::Raised {
         return Err(FactMiss::Syntax);
@@ -338,8 +339,25 @@ pub(in super::super) fn expression_key(root: GreenView<'_>) -> Result<SyntaxValu
     if !state.frames.is_empty() {
         return Err(FactMiss::Syntax);
     }
+    Ok(state)
+}
+
+/// Serialize `ExpressionKey` directly from `GreenView` without re-lexing or re-parsing.
+pub(in super::super) fn expression_key(root: GreenView<'_>) -> Result<SyntaxValue, FactMiss> {
+    let state = serialize_expression_key(root)?;
     Ok(SyntaxValue::Expression(ExpressionKey {
         shape: state.key.0.into_boxed_str(),
         literals: state.literals.into_boxed_slice(),
     }))
+}
+
+/// Inspect `ExpressionKey` shape bytes directly without allocating boxed `ExpressionKey` slices.
+pub(in super::super) fn with_expression_key_bytes<R>(
+    root: GreenView<'_>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesMatch<R> {
+    match serialize_expression_key(root) {
+        Ok(state) => FactBytesMatch::Found(inspect(state.key.0.as_bytes())),
+        Err(_) => FactBytesMatch::Absent,
+    }
 }

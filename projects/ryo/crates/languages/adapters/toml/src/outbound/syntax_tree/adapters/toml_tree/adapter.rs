@@ -11,7 +11,7 @@ use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind, TomlFileRecognition};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use core::cell::OnceCell;
+use core::cell::{OnceCell, RefCell};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -19,12 +19,13 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
-    TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts,
+    NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
+    SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree::service::slice_tokens_in_span;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask, SyntaxTreeSessionServicePort,
 };
@@ -98,6 +99,7 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeTomlTreeAdapter<I> {
             .without(SyntaxProperty::BindingValueReads)
             .without(SyntaxProperty::BindingDeclaration)
             .without(SyntaxProperty::BindingTarget)
+            .without(SyntaxProperty::ConstantKey)
             .without(SyntaxProperty::ScopeId)
             .without(SyntaxProperty::FlowReachable)
             .without(SyntaxProperty::FlowImplicitReturn)
@@ -115,6 +117,10 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeTomlTreeAdapter<I> {
             static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
             string_decoded_source: StringDecodedSource::LocalSpan,
             multi_valued_fields: MultiValuedFields::EMPTY,
+            escape_introducers: EscapeIntroducers::Backslash,
+            binding_target_source: BindingTargetSource::Verbatim,
+            scoped_directives: DirectiveSupport::Unsupported,
+            binding_root_axis: BindingRootSupport::Unsupported,
         }
     }
 
@@ -249,6 +255,8 @@ pub(super) struct TomlTreeReader<'ast, I> {
     comments: OnceCell<Box<[RawComment]>>,
     /// Lazily materialized canonical dotted `QualifiedName` path table.
     paths: OnceCell<path::PathTable>,
+    /// Reusable per-file scratch buffer for canonical `ExpressionKey` formatting.
+    expr_key_scratch: RefCell<String>,
 }
 
 impl<'ast, I> From<TomlTreeInput<'ast, I>> for TomlTreeReader<'ast, I> {
@@ -261,6 +269,7 @@ impl<'ast, I> From<TomlTreeInput<'ast, I>> for TomlTreeReader<'ast, I> {
             lazy_tokens: OnceCell::new(),
             comments: OnceCell::new(),
             paths: OnceCell::new(),
+            expr_key_scratch: RefCell::new(String::new()),
         }
     }
 }
@@ -482,6 +491,16 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeReader<'_, I> {
         {
             return Ok(FactBytesMatch::Found(inspect(text.as_bytes())));
         }
+        if property == SyntaxProperty::ExpressionKey {
+            return Ok(facts::with_expression_key_bytes(
+                self.arena,
+                node,
+                self.source,
+                self.bom,
+                &self.expr_key_scratch,
+                inspect,
+            ));
+        }
         if property == SyntaxProperty::QualifiedName {
             let table = self.paths.get_or_init(|| {
                 self.instruments
@@ -650,8 +669,18 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeReader<'_, I> {
     }
 
     #[inline]
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        out.clear();
+    }
+
+    #[inline]
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
+    }
+
+    #[inline]
+    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        out.clear();
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {

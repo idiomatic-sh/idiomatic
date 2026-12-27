@@ -8,18 +8,17 @@ use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, WalkKinds, WalkVocabulary,
 };
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, FlowRegion, RawComment, ScopedAnnotation, SuppressionRequest, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator,
-    OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, WalkDecision,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxToken, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
@@ -251,9 +250,13 @@ impl SyntaxTreeServicePort for MockTree {
         Flag::Lowered
     }
 
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
 
     fn token_fact(
         &self,
@@ -389,7 +392,7 @@ pub(crate) enum ProviderFaultMode {
     AlwaysLibraryError,
 }
 
-/// Real `SyntaxTreeProviderServicePort + PolicyServicePort` test provider counting `open_tree` calls.
+/// Real `SyntaxTreeProviderServicePort` test provider counting `open_tree` calls.
 #[derive(Clone, Debug)]
 pub(crate) struct MockSyntaxProvider {
     /// Count of `open_tree` invocations across all threads.
@@ -414,6 +417,10 @@ impl MockSyntaxProvider {
             token_properties: SyntaxPropertyMask::ALL,
             static_name_raw_bytes: RawNameNormalization::Normalized,
             string_decoded_source: StringDecodedSource::LocalSpan,
+            escape_introducers: EscapeIntroducers::Backslash,
+            binding_target_source: BindingTargetSource::Verbatim,
+            scoped_directives: DirectiveSupport::Unsupported,
+            binding_root_axis: BindingRootSupport::Unsupported,
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }
@@ -443,22 +450,6 @@ impl MockSyntaxProvider {
             capabilities: Self::default_capabilities(),
             fault_mode: ProviderFaultMode::AlwaysLibraryError,
         }
-    }
-}
-
-impl PolicyServicePort for MockSyntaxProvider {
-    type Facts = ();
-
-    fn prepare(
-        &self,
-        _source: ByteSlice<'_>,
-        _annotations: &[ScopedAnnotation],
-        _facts: &mut Self::Facts,
-    ) {
-    }
-
-    fn decide(&self, _facts: &Self::Facts, _request: SuppressionRequest<'_>) -> Disposition {
-        Disposition::Publish
     }
 }
 

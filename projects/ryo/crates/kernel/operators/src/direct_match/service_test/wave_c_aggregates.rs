@@ -1,18 +1,15 @@
 //! Wave C (parts 4-6) tests: per-capture filters, tuple stream aggregates, and extended directives.
 
 use super::harness::{
-    FixtureProvider, QuietKit, RecordingPolicy, make_exec, make_leaf_node, make_node,
-    run_fixture_plans, span,
+    FixtureProvider, QuietKit, make_exec, make_leaf_node, make_node, run_fixture_plans, span,
 };
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::interface::DirectMatchServicePort as _;
-use crate::direct_match::schema::FileContext;
+use crate::direct_match::schema::{FileContext, ScreenMode};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, SyntaxToken, TokenSignificance,
-};
+use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSignificance};
 use ryo_language::{FieldCode, KindBits, SyntaxAcceptance, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
@@ -20,6 +17,7 @@ use ryo_plan::pattern_plan::types::{
     Seal, StructuralEdge, StructuralFactValue, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -46,11 +44,12 @@ fn wave_c4_per_capture_negative_filter_and_distinct_matches() {
             },
         )],
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     let cap_rule = MatchPlan {
         first: MatchClause {
@@ -129,11 +128,12 @@ fn wave_c5_provider() -> FixtureProvider {
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 
@@ -256,11 +256,12 @@ fn wave_c6_directives_provider() -> FixtureProvider {
         ],
         tokens: Vec::new(),
         comments,
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 
@@ -295,11 +296,12 @@ fn check_case_folding_static_name() {
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     let compiler = compiler::factory::new(QuietKit);
     let caps = ProviderCapabilities {
@@ -308,19 +310,26 @@ fn check_case_folding_static_name() {
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     };
     let prog = compiler
         .compile_with_capabilities(&[], caps, std::slice::from_ref(&fold_rule))
         .expect("compile case-folding static_name rule");
-    let policy = RecordingPolicy::default();
-    let mut fold_exec = make_exec(&fold_provider, &policy);
+    let fold_exec = make_exec(&fold_provider);
+    let mut fold_scratch = fold_exec.new_scratch();
     let upper_hits = fold_exec
         .execute(
+            &mut fold_scratch,
             &prog,
             FileContext::from("q.txt"),
             ByteSlice::from(&upper_src[..]),
+            ScreenMode::Screened,
         )
-        .expect("uppercase static_name");
+        .expect("uppercase static_name")
+        .hits;
     assert_eq!(upper_hits.len(), 1);
     assert_eq!((upper_hits[0].start.0, upper_hits[0].end.0), (7, 15));
     assert_eq!(fold_provider.parses.get(), 1);
@@ -329,20 +338,25 @@ fn check_case_folding_static_name() {
         nodes: Vec::new(),
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let mut miss_exec = make_exec(&miss_provider, &policy);
+    let miss_exec = make_exec(&miss_provider);
+    let mut miss_scratch = miss_exec.new_scratch();
     let miss_hits = miss_exec
         .execute(
+            &mut miss_scratch,
             &prog,
             FileContext::from("q2.txt"),
             ByteSlice::from(&other_src[..]),
+            ScreenMode::Screened,
         )
-        .expect("screened-out input");
+        .expect("screened-out input")
+        .hits;
     assert_eq!(miss_hits, Vec::new());
     assert_eq!(
         miss_provider.parses.get(),

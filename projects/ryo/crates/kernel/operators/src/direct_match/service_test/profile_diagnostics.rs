@@ -10,20 +10,14 @@ use ryo_plan::pattern_plan::types::{
     MatchElement, MatchExtent, MatchPlan, Navigation, Seal, StructuralEdge, StructuralFactValue,
     StructuralMatch, StructuralTest,
 };
-use ryo_relations::description::types::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-    SyntaxPropertyMask,
-};
+use ryo_relations::description::types::{ProviderCapabilities, RawNameNormalization};
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 
 const fn verbatim_caps() -> ProviderCapabilities {
     ProviderCapabilities {
-        supported_properties: SyntaxPropertyMask::ALL,
-        token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
-        string_decoded_source: StringDecodedSource::LocalSpan,
-        multi_valued_fields: MultiValuedFields::EMPTY,
+        ..super::harness::test_caps()
     }
 }
 

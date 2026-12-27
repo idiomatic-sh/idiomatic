@@ -3,14 +3,14 @@
 use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::FileContext;
+use super::super::schema::{FileContext, ScreenMode};
 use super::harness::{
-    DirectTestError, FixtureNode, FixtureProvider, QuietKit, RecordingPolicy, make_exec,
-    make_leaf_node, make_node, run_fixture_plans, span,
+    DirectTestError, FixtureNode, FixtureProvider, QuietKit, make_exec, make_leaf_node, make_node,
+    run_fixture_plans, span,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+    NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, KindBits, Offset, SyntaxAcceptance, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
@@ -76,11 +76,12 @@ fn first_seal_join_fixture() -> FixtureProvider {
         nodes,
         tokens: vec![],
         comments: vec![],
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 
@@ -153,11 +154,12 @@ fn prefix_major_join_fixture() -> FixtureProvider {
         ],
         tokens: vec![],
         comments: vec![],
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 
@@ -301,11 +303,12 @@ fn keyed_last_after_fixture() -> FixtureProvider {
         ],
         tokens: vec![],
         comments: vec![],
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 
@@ -349,13 +352,17 @@ fn keyed_last_after_selects_nearest_matching_prior_sibling() -> Result<(), Direc
     };
     let compiler = compiler::factory::new(QuietKit);
     let program = compiler.compile_with_capabilities(&[], super::harness::test_caps(), &[plan])?;
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &program,
-        FileContext::from("src/dupe.ts"),
-        ByteSlice::from(source.as_slice()),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &program,
+            FileContext::from("src/dupe.ts"),
+            ByteSlice::from(source.as_slice()),
+            ScreenMode::Screened,
+        )?
+        .hits;
     // Node 3 (4..5) matches nearest prior "a" at 0..1 -> span 0..5.
     // Node 4 (6..7) matches nearest prior "a" at 4..5 (NOT 0..1!) -> span 4..7.
     let spans: Vec<(u32, u32)> = hits.iter().map(|hit| (hit.start.0, hit.end.0)).collect();
@@ -377,11 +384,12 @@ fn through_wrapper_pushes_extra_ancestors_for_not_exists_ancestor() {
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
 
     let rule = MatchPlan {
@@ -461,11 +469,12 @@ fn element_child_edge_matches_token_even_when_multiple_clauses_build_trie() {
             },
         )],
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
 
     let make_rule = || MatchPlan {

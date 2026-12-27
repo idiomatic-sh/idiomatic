@@ -9,7 +9,9 @@ use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -42,6 +44,20 @@ impl<'a, T> From<(&'a mut TreeInspectConsumer, &'a T)> for TreeInspectWalk<'a, T
     }
 }
 
+struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from(_: (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
 impl TreeConsumerServicePort for TreeInspectConsumer {
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -49,6 +65,10 @@ impl TreeConsumerServicePort for TreeInspectConsumer {
     }
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = TreeInspectWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }

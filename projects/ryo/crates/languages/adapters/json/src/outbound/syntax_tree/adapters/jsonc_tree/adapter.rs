@@ -1,7 +1,7 @@
 //! Zero-copy flat-preorder `SyntaxTreeServicePort` and `PreorderWalkServicePort` for JSON/JSONC.
 
 use super::constants::BOM;
-use super::passes::{facts, pointer, tokens};
+use super::passes::{canonical, facts, pointer, tokens};
 use super::schemas;
 use super::types::{
     JsonNode, JsonPoint, JsonTreeInput, JsonTreeStorage, LazyJsonTokens, SourceText,
@@ -17,9 +17,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
-    TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts,
+    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree::service::{
     slice_tokens_in_span, walk_flat_preorder,
@@ -256,6 +256,8 @@ pub(super) struct JsonTreeReader<'ast, I> {
     comments: OnceCell<Box<[RawComment]>>,
     /// Reusable per-file scratch buffer for decoding escaped JSON string facts.
     string_scratch: RefCell<String>,
+    /// Reusable per-file scratch buffer for canonical `ExpressionKey` formatting.
+    expr_key_scratch: RefCell<String>,
     /// Lazily built O(N) parent-link table constructed only when `QualifiedName` is queried.
     parent_table: OnceCell<pointer::ParentTable>,
     /// Reusable per-file scratch buffers for O(depth) RFC 6901 JSON Pointer formatting.
@@ -273,6 +275,7 @@ impl<'ast, I> From<JsonTreeInput<'ast, I>> for JsonTreeReader<'ast, I> {
             lazy_tokens: OnceCell::new(),
             comments: OnceCell::new(),
             string_scratch: RefCell::new(String::new()),
+            expr_key_scratch: RefCell::new(String::new()),
             parent_table: OnceCell::new(),
             pointer_scratch: RefCell::new(pointer::PointerScratch::empty()),
         }
@@ -578,6 +581,15 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
                 inspect,
             ));
         }
+        if property == SyntaxProperty::ExpressionKey {
+            return Ok(canonical::with_expression_key_bytes(
+                self.nodes,
+                node,
+                self.source,
+                &self.expr_key_scratch,
+                inspect,
+            ));
+        }
         if property == SyntaxProperty::QualifiedName {
             return Ok(
                 match pointer::with_pointer(
@@ -696,8 +708,18 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
     }
 
     #[inline]
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        out.clear();
+    }
+
+    #[inline]
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
+    }
+
+    #[inline]
+    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        out.clear();
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {

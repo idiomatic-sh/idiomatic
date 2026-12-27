@@ -71,7 +71,7 @@ impl<U: QueryUseCase> RunEntryService<U> {
 }
 
 impl<U: QueryUseCase> RunEntryServicePort for RunEntryService<U> {
-    fn run(&mut self, request: RunRequest) -> Result<RunReport, RunError> {
+    fn run(&self, request: RunRequest) -> Result<RunReport, RunError> {
         let core_request = schemas::read(request)?;
         let report = self
             .operation
@@ -87,7 +87,7 @@ impl<U: QueryUseCase> RunEntryServicePort for RunEntryService<U> {
 
 impl<U: StreamingQueryUseCase> StreamRunEntryServicePort for RunEntryService<U> {
     fn run_stream<L, S>(
-        &mut self,
+        &self,
         request: StreamRunRequest,
         loader: &L,
         sink: &S,
@@ -127,12 +127,12 @@ impl<U: MultiFileQueryUseCase> MultiFileRunEntryService<U> {
 }
 
 impl<U: MultiFileQueryUseCase> MultiFileRunEntryServicePort for MultiFileRunEntryService<U> {
-    fn run_multi(&mut self, request: MultiFileRunRequest) -> Result<MultiFileRunReport, RunError> {
+    fn run_multi(&self, request: MultiFileRunRequest) -> Result<MultiFileRunReport, RunError> {
         self.run_multi_with_corpus(request, Vec::new())
     }
 
     fn run_multi_with_corpus(
-        &mut self,
+        &self,
         request: MultiFileRunRequest,
         additional_files: Vec<CorpusFileMeta>,
     ) -> Result<MultiFileRunReport, RunError> {

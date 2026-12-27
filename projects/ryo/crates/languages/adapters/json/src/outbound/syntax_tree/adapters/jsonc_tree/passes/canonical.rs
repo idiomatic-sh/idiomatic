@@ -1,11 +1,42 @@
 //! Position-independent canonical JSON structural key (`ExpressionKey`) serialization over flat nodes.
 
+use super::super::constants::SCRATCH_RETAIN_BYTES;
 use super::super::schemas;
 use super::super::types::{FactMiss, JsonNode, SourceText};
 use super::facts;
+use core::cell::RefCell;
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
 use ryo_parser::FlatNode;
 use ryo_parser_json::{JsonEscapeState, JsonField, JsonNodeKind};
+
+/// Zero-alloc `with_fact_bytes` path for `SyntaxProperty::ExpressionKey` using a reusable scratch buffer.
+pub(in super::super) fn with_expression_key_bytes<R>(
+    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    node: JsonNode,
+    source: SourceText<'_>,
+    scratch: &RefCell<String>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesMatch<R> {
+    let mut buf = {
+        let mut slot = scratch.borrow_mut();
+        core::mem::take(&mut *slot)
+    };
+    buf.clear();
+    let outcome = match write_expression_key(nodes, node, source, &mut buf) {
+        Ok(()) => FactBytesMatch::Found(inspect(buf.as_bytes())),
+        Err(_) => FactBytesMatch::Absent,
+    };
+    if buf.capacity() > SCRATCH_RETAIN_BYTES {
+        buf.clear();
+        buf.shrink_to(SCRATCH_RETAIN_BYTES);
+    }
+    let mut slot = scratch.borrow_mut();
+    if buf.capacity() >= slot.capacity() {
+        *slot = buf;
+    }
+    outcome
+}
 
 /// Position-independent canonical JSON structural key for `ExpressionKey` comparison.
 pub(super) fn expression_key(
@@ -13,6 +44,21 @@ pub(super) fn expression_key(
     node: JsonNode,
     source: SourceText<'_>,
 ) -> Result<SyntaxValue, FactMiss> {
+    let mut out = String::with_capacity(32_usize);
+    write_expression_key(nodes, node, source, &mut out)?;
+    Ok(SyntaxValue::Expression(ExpressionKey {
+        shape: out.into_boxed_str(),
+        literals: Vec::new().into_boxed_slice(),
+    }))
+}
+
+/// Format the canonical JSON structural key for `node` into `out`.
+fn write_expression_key(
+    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    node: JsonNode,
+    source: SourceText<'_>,
+    out: &mut String,
+) -> Result<(), FactMiss> {
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(FactMiss::Inapplicable);
     };
@@ -22,7 +68,7 @@ pub(super) fn expression_key(
     let mut writer = CanonicalWriter {
         nodes,
         source,
-        out: String::with_capacity(32_usize),
+        out,
         decode_scratch: String::new(),
         key_arena: String::new(),
         members: Vec::new(),
@@ -86,10 +132,7 @@ pub(super) fn expression_key(
             CanonicalStep::Node(node_idx) => writer.expand_node(node_idx, &mut stack),
         }
     }
-    Ok(SyntaxValue::Expression(ExpressionKey {
-        shape: writer.out.into_boxed_str(),
-        literals: Vec::new().into_boxed_slice(),
-    }))
+    Ok(())
 }
 
 /// One pending work item for single-worklist canonical JSON serialization.
@@ -119,13 +162,13 @@ enum CanonicalStep {
 }
 
 /// Reusable state for two-phase flat canonical JSON expression-key serialization.
-struct CanonicalWriter<'a> {
+struct CanonicalWriter<'a, 'out> {
     /// Borrowed flat preorder JSON nodes.
     nodes: &'a [FlatNode<JsonNodeKind, JsonField>],
     /// Borrowed JSON source text.
     source: SourceText<'a>,
     /// Accumulated canonical JSON key output.
-    out: String,
+    out: &'out mut String,
     /// Scratch buffer decoding one escaped string at a time.
     decode_scratch: String,
     /// Scratch arena holding decoded object member keys for sorting.
@@ -134,7 +177,7 @@ struct CanonicalWriter<'a> {
     members: Vec<(u32, usize, usize, u32, u32, u32)>,
 }
 
-impl CanonicalWriter<'_> {
+impl CanonicalWriter<'_, '_> {
     /// Pre-collect and canonically sort all object members within `[start, end)`.
     fn prepare_sorted_members(&mut self, start: u32, end: u32) {
         let mut open_objects: Vec<(u32, u32)> = Vec::with_capacity(8_usize);

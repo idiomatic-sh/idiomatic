@@ -7,24 +7,21 @@ use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _
 use crate::direct_match::concepts::{
     compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
 };
-use crate::direct_match::schema::{FileContext, SourceBytes};
-use crate::walk_runner::types::{WalkPhase, WalkProfile};
+use crate::direct_match::schema::{FileContext, QuietMatcherObserver, QuietObserver, SourceBytes};
+use crate::walk_runner::types::WalkPhase;
 use instrumentation::Off;
-use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, FlowRegion, RawComment, ScopedAnnotation, SuppressionRequest, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
-    TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts,
+    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -36,19 +33,7 @@ use ryo_plan::pattern_plan::types::{
 };
 use ryo_relations::cells::types::Integer;
 
-struct NoopPolicy;
-
-impl PolicyServicePort for NoopPolicy {
-    type Facts = ();
-
-    fn prepare(&self, _source: ByteSlice<'_>, _annotations: &[ScopedAnnotation], _facts: &mut ()) {}
-
-    fn decide(&self, _facts: &Self::Facts, _request: SuppressionRequest<'_>) -> Disposition {
-        Disposition::Publish
-    }
-}
-
-fn check(mut subject: impl WalkPassServicePort) {
+fn check(subject: &impl WalkPassServicePort) {
     let comp = compiler::factory::new(Off);
     let program = comp
         .compile_with_capabilities(
@@ -59,28 +44,37 @@ fn check(mut subject: impl WalkPassServicePort) {
                 static_name_raw_bytes: RawNameNormalization::Normalized,
                 string_decoded_source: StringDecodedSource::LocalSpan,
                 multi_valued_fields: MultiValuedFields::EMPTY,
+                escape_introducers: EscapeIntroducers::Backslash,
+                binding_target_source: BindingTargetSource::Verbatim,
+                scoped_directives: DirectiveSupport::Unsupported,
+                binding_root_axis: BindingRootSupport::Unsupported,
             },
             &[],
         )
         .expect("empty program compiles");
+    let mut scratch = subject.new_scratch();
     assert_eq!(
-        subject.screen_file(&program, FileContext::from("a.rs"), SourceBytes(b"")),
+        subject.screen_file(
+            &mut scratch,
+            &program,
+            FileContext::from("a.rs"),
+            SourceBytes(b""),
+        ),
         Flag::Lowered
     );
-    assert_eq!(subject.file_flags().needs_tokens, Flag::Lowered);
+    assert_eq!(subject.file_flags(&scratch).needs_tokens, Flag::Lowered);
     assert_eq!(
-        subject.mark_hit_rules_with_spans(&program, &[]),
+        subject.mark_hit_rules_with_spans(&mut scratch, &program, &[]),
         Flag::Lowered
     );
 }
 
 #[test]
 fn walk_pass_screens_empty_program_and_reports_flags() {
-    let policy = NoopPolicy;
-    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let sc = screener::factory::new(eval, Off);
     let tr = token_roots::factory::new(Off);
-    check(factory::new(sc, tr, Off));
+    check(&factory::new(sc, tr, Off));
 }
 
 #[derive(Clone, Copy)]
@@ -210,9 +204,11 @@ impl SyntaxTreeServicePort for FaultyTree {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<usize>) {}
     fn flow_region(&self, _entry: usize) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -233,9 +229,10 @@ impl SyntaxTreeServicePort for FaultyTree {
 }
 
 fn drive_faulty_pass<P, M, Td>(
-    pass_svc: &mut P,
-    matcher_svc: &mut M,
-    trie_svc: &mut Td,
+    pass_svc: &P,
+    pass_scratch: &mut super::types::WalkPassScratch,
+    matcher_svc: &M,
+    trie_svc: &Td,
     program: &crate::direct_match::schema::DirectProgram,
     tree: &FaultyTree,
 ) -> Result<(), WalkError>
@@ -244,18 +241,26 @@ where
     M: matcher::interface::MatcherServicePort,
     Td: trie_dispatch::interface::TrieDispatchServicePort,
 {
-    let mut matcher_sess = M::Session::from((matcher_svc, tree));
-    let mut trie_sess = Td::Session::from((trie_svc, tree));
-    let mut profile = WalkProfile::Quiet;
+    let mut matcher_scratch = matcher_svc.new_scratch();
+    let mut matcher_sess = M::Session::from((
+        matcher_svc,
+        &mut matcher_scratch,
+        tree,
+        QuietMatcherObserver,
+    ));
+    let mut trie_scratch = trie_svc.new_scratch();
+    let mut trie_sess = Td::Session::from((trie_svc, &mut trie_scratch, tree));
+    let mut observer = QuietObserver;
     let mut sess = P::Session::from((
         pass_svc,
+        pass_scratch,
         tree,
         &mut matcher_sess,
         &mut trie_sess,
         WalkPassInput {
             program,
             source: SourceBytes(b"abcd"),
-            profile: &mut profile,
+            observer: &mut observer,
         },
     ));
     let tok_plan = sess.prepare_emit(program);
@@ -312,26 +317,36 @@ fn run_faulty_walk(mode: FaultyWalkMode) -> Result<(), WalkError> {
                 static_name_raw_bytes: RawNameNormalization::Normalized,
                 string_decoded_source: StringDecodedSource::LocalSpan,
                 multi_valued_fields: MultiValuedFields::EMPTY,
+                escape_introducers: EscapeIntroducers::Backslash,
+                binding_target_source: BindingTargetSource::Verbatim,
+                scoped_directives: DirectiveSupport::Unsupported,
+                binding_root_axis: BindingRootSupport::Unsupported,
             },
             &[plan],
         )
         .expect("compile plan");
-    let policy = NoopPolicy;
-    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let sc = screener::factory::new(eval, Off);
     let tr = token_roots::factory::new(Off);
-    let mut pass_svc = factory::new(sc, tr, Off);
+    let pass_svc = factory::new(sc, tr, Off);
+    let mut pass_scratch = pass_svc.new_scratch();
     assert_eq!(
-        pass_svc.screen_file(&program, FileContext::from("f.rs"), SourceBytes(b"abcd")),
+        pass_svc.screen_file(
+            &mut pass_scratch,
+            &program,
+            FileContext::from("f.rs"),
+            SourceBytes(b"abcd"),
+        ),
         Flag::Raised
     );
     let tree = FaultyTree { mode };
-    let mut matcher_svc = matcher::factory::new(Off);
-    let mut trie_svc = trie_dispatch::factory::new(Off);
+    let matcher_svc = matcher::factory::new(Off);
+    let trie_svc = trie_dispatch::factory::new(Off);
     drive_faulty_pass(
-        &mut pass_svc,
-        &mut matcher_svc,
-        &mut trie_svc,
+        &pass_svc,
+        &mut pass_scratch,
+        &matcher_svc,
+        &trie_svc,
         &program,
         &tree,
     )

@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-go
 
-Ryo's canonical zero-copy Go language provider over `idiomatic-sh-ryo-parser-go` (`ryo_parser_go`) lends live 16-byte flat preorder syntax trees through `SyntaxTreeProviderServicePort` and `PolicyServicePort`, exposing pure Go syntax, lexical, import-qualification, and lexical-binding facts lazily on demand.
+Ryo's canonical zero-copy Go language provider over `idiomatic-sh-ryo-parser-go` (`ryo_parser_go`) lends live 16-byte flat preorder syntax trees through `SyntaxTreeProviderServicePort`, exposing pure Go syntax, lexical, import-qualification, and lexical-binding facts lazily on demand.
 
 ## Usage example
 

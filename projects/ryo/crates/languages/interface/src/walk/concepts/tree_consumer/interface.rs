@@ -2,7 +2,9 @@
 
 use crate::ByteSpan;
 use crate::connection::errors::WalkError;
-use crate::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use crate::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 
 /// Engine consumer invoked once per parsed file inside the parser's storage scope.
 pub trait TreeConsumerServicePort: Sized {
@@ -14,6 +16,12 @@ pub trait TreeConsumerServicePort: Sized {
 
     /// Single-file walk session bound to this consumer and one live native tree view.
     type Walk<'a, T: SyntaxTreeServicePort + 'a>: TreeWalkServicePort + From<(&'a mut Self, &'a T)>
+    where
+        Self: 'a;
+
+    /// Single-file lexical walk session for rejected files when the provider still exposes lexical facts.
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>: TreeWalkServicePort
+        + From<(&'a mut Self, &'a L)>
     where
         Self: 'a;
 }

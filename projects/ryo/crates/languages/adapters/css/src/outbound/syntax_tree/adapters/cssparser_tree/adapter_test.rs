@@ -11,7 +11,8 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
+    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort as _,
+    SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     FactBytesMatch, FieldChild, NodeFacts, NodeInterest, NodeOperator, TokenSelection, WalkDecision,
@@ -132,6 +133,20 @@ impl<T: SyntaxTreeServicePort> RecordVisitor<'_, T> {
     }
 }
 
+struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from(_: (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
 impl TreeConsumerServicePort for InspectConsumer {
     fn finish_unreported(&mut self) {}
 
@@ -141,6 +156,11 @@ impl TreeConsumerServicePort for InspectConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = InspectWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -271,6 +291,11 @@ impl TreeConsumerServicePort for ExprKeyReuseConsumer {
     }
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = ExprKeyReuseWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }

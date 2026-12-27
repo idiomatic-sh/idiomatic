@@ -14,7 +14,6 @@ use super::types::{
 };
 use instrumentation::{Instruments, Off};
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_operators::direct_match::schema::ProgramProfile;
 use ryo_plan::compare_plan::interface::ComparePlanServicePort as _;
@@ -113,7 +112,7 @@ pub struct CompiledQuery<P> {
 
 impl<P> CompiledQuery<P>
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
 {
     /// Lower, capability-check, and physically compile `spec` against `provider` with `instrumentation::Off`.
     ///
@@ -292,7 +291,7 @@ pub struct CompiledMultiFileQuery<P> {
 
 impl<P> CompiledMultiFileQuery<P>
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
 {
     /// Parse, validate, capability-check, and physically compile all stages of `spec` against `provider`.
     ///
@@ -503,7 +502,7 @@ pub fn validate_multi_file_query<P, I>(
     instruments: I,
 ) -> Result<ValidatedQuerySummary, RunError>
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Clone + Send + Sync,
     I: Instruments,
 {
     let compiled =

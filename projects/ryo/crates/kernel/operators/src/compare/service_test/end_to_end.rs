@@ -3,10 +3,7 @@
 use super::super::factory as compare_factory;
 use super::super::interface::CompareServicePort as _;
 use super::super::schema::CompareCell;
-use super::{
-    AllowAllPolicy, MiniProvider, file_cell, plan_compare, rel_schema, row, sample_vocab, table,
-    text,
-};
+use super::{MiniProvider, file_cell, plan_compare, rel_schema, row, sample_vocab, table, text};
 use crate::direct_match::concepts::{
     evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
 };
@@ -192,6 +189,7 @@ fn fn_provider(src: &str) -> MiniProvider {
                 vec![],
             ),
         ],
+        directives: Vec::new(),
     }
 }
 
@@ -232,9 +230,8 @@ fn end_to_end_stage_one_extract_rows_feeds_stage_two_compare() {
     let mut extracted = Vec::new();
     for (path, src) in [("src/a.rs", src_a), ("src/b.rs", src_b)] {
         let provider = fn_provider(src);
-        let policy = AllowAllPolicy;
-        let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
-        let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+        let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+        let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
         let pass = walk_runner::concepts::walk_pass::factory::new(
             screener::factory::new(sc_eval, Off),
             token_roots::factory::new(Off),
@@ -247,8 +244,10 @@ fn end_to_end_stage_one_extract_rows_feeds_stage_two_compare() {
             eval,
             Off,
         );
-        let mut dm = direct_factory::new(&provider, runner, Off);
+        let dm = direct_factory::new(&provider, runner, Off);
+        let mut scratch = dm.new_scratch();
         dm.extract_rows(
+            &mut scratch,
             &extract_prog,
             FileContext::from(path),
             ByteSlice::from(src.as_bytes()),

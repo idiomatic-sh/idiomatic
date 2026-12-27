@@ -3,7 +3,7 @@
 mod lexical;
 mod reader;
 
-use self::lexical::RuffLexicalOnlyTree;
+use self::lexical::RuffLexicalFile;
 use self::reader::RuffTreeReader;
 use super::constants::{EMPTY_SOURCE, STUB_EXTENSION};
 use super::passes::dismantle::GuardedParsedMod;
@@ -267,13 +267,13 @@ where
             return Ok(SyntaxAcceptance::Rejected);
         }
         if !parsed_ref.errors().is_empty() {
-            let lexical_tree = RuffLexicalOnlyTree::new(
+            let lexical_file = RuffLexicalFile::new(
                 parsed_ref.tokens(),
                 SourceText(text.as_ref()),
                 source_len,
                 kit,
             );
-            C::Walk::from((&mut *self.consumer, &lexical_tree)).run()?;
+            C::LexicalWalk::from((&mut *self.consumer, &lexical_file)).run()?;
             return Ok(SyntaxAcceptance::Rejected);
         }
         let (source_type, string_annotations) = if file.0.ends_with(STUB_EXTENSION) {

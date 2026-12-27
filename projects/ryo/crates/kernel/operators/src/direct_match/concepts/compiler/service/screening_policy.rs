@@ -344,7 +344,25 @@ pub(super) fn compile_policy(
 ) -> Result<CompiledPolicy, DirectCompileError> {
     match sup {
         EmissionPolicy::Unconditional => Ok(CompiledPolicy::Unconditional),
-        EmissionPolicy::Suppress(req) => Ok(CompiledPolicy::Suppress(req.clone())),
+        EmissionPolicy::Suppress(req) => match st.capabilities.scoped_directives {
+            ryo_relations::description::types::DirectiveSupport::Unsupported => {
+                Ok(CompiledPolicy::Unconditional)
+            }
+            ryo_relations::description::types::DirectiveSupport::ScopedAttributes => {
+                let targets: Box<[Box<str>]> = req
+                    .argument
+                    .as_ref()
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(Box::from)
+                    .collect();
+                Ok(CompiledPolicy::SuppressAttributes {
+                    targets,
+                    owner: req.owner,
+                })
+            }
+        },
         EmissionPolicy::Comments {
             rules,
             directive,

@@ -45,6 +45,7 @@ impl TreeConsumerServicePort for DeclResolveConsumer {
         = DeclResolveWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DeclResolveWalk<'_, T> {
@@ -116,6 +117,7 @@ impl TreeConsumerServicePort for TokenInvariantConsumer {
         = TokenInvariantWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TokenInvariantWalk<'_, T> {
@@ -177,6 +179,7 @@ impl TreeConsumerServicePort for ArrayKeyConsumer {
         = ArrayKeyWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ArrayKeyWalk<'_, T> {
@@ -214,6 +217,7 @@ impl TreeConsumerServicePort for PreorderOracleConsumer {
         = PreorderOracleWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 struct SeqRecorder(Vec<(KindBits, FieldCode, ByteSpan, OperatorTag)>);

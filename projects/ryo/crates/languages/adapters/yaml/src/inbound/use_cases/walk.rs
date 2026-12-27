@@ -1,4 +1,4 @@
-//! Walk use case implementing `SyntaxTreeProviderServicePort` and `PolicyServicePort`.
+//! Walk use case implementing `SyntaxTreeProviderServicePort`.
 
 pub(crate) mod factory;
 mod use_case;

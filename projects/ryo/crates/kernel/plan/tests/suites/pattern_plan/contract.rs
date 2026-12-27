@@ -2,8 +2,9 @@
 use instrumentation::Off;
 use ryo_plan::pattern_plan::{interface::PatternPlanServicePort as _, types::CaptureMode};
 use ryo_relations::description::types::{
-    KindVocabulary, KindWord, LanguageName, MultiValuedFields, ProviderCapabilities,
-    RawNameNormalization, StringDecodedSource, SyntaxPropertyMask,
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, KindVocabulary,
+    KindWord, LanguageName, MultiValuedFields, ProviderCapabilities, RawNameNormalization,
+    StringDecodedSource, SyntaxPropertyMask,
 };
 use ryo_ryoql::pattern::types::PatternLibrary;
 
@@ -26,6 +27,10 @@ fn bound_projection() {
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::None,
+        binding_target_source: BindingTargetSource::MayBeSynthetic,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     };
     let plan = planner
         .lower_with_capabilities(

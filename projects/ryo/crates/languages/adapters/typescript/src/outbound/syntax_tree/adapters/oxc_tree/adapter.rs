@@ -7,7 +7,7 @@ use super::constants::{
     REGEX_CACHE_RETAIN_CAP, TEXT_SCRATCH_RETAIN_BYTES, TOKEN_SCRATCH_RETAIN_CAP,
 };
 use super::passes::{
-    children, early_syntax, expressions, facts, flow, flow_reach_scan, semantics_locate,
+    children, early_syntax, expressions, facts, flow, flow_reach_scan, semantics, semantics_locate,
     single_child, walk::OxcPreorderWalkService,
 };
 use super::schemas;
@@ -30,8 +30,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FieldChild, KindMask, NodeFacts, NodeLookup, NodeOperator,
-    SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
+    NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SemanticSummaryMask, SiblingEdges,
+    SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree::service::{
     collect_file_tokens, collect_span_tokens,
@@ -249,6 +250,12 @@ where
                 return Err(WalkError::Library);
             };
             let source_len = Offset::from(source_bytes);
+            if let facts::NestingCheck::ExceededAt(span) =
+                facts::check_delimiter_nesting(SourceText(text))
+            {
+                self.consumer.syntax_diagnostic(span);
+                return Ok(SyntaxAcceptance::Rejected);
+            }
             let parse_token = self.adapter.instruments.enter(OxcTreePoint::Parse.into());
             let parsed = Parser::new(&self.storage.allocator, text, source_type)
                 .with_options(schemas::parse_options())
@@ -335,6 +342,8 @@ pub(super) struct OxcTreeReader<'ast, I, D> {
     token_scratch: RefCell<TokenScratch<'ast>>,
     /// Per-file memoized target cache for `semantic_edge` span descent.
     locate_cache: RefCell<semantics_locate::LocateCache<'ast>>,
+    /// Lazily computed sound file-level semantic summary bitmask (zero `oxc_cfg` builds).
+    semantic_summary: OnceCell<SemanticSummaryMask>,
 }
 
 impl<'ast, I, D> From<OxcTreeInput<'ast, I, D>> for OxcTreeReader<'ast, I, D> {
@@ -368,6 +377,7 @@ impl<'ast, I, D> From<OxcTreeInput<'ast, I, D>> for OxcTreeReader<'ast, I, D> {
                 trivia: &mut input.scratch.trivia,
             }),
             locate_cache: RefCell::new(semantics_locate::LocateCache::empty()),
+            semantic_summary: OnceCell::new(),
         }
     }
 }
@@ -631,8 +641,39 @@ where
         }
     }
 
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        out.clear();
+    }
+
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        let mask = *self.semantic_summary.get_or_init(|| {
+            self.with_scoping(|scoping_ref| match scoping_ref {
+                ScopingRef::Present(scoping) => semantics::compute_semantic_summary(scoping),
+                ScopingRef::Absent => SemanticSummaryMask::HAS_UNREACHABLE_FLOW
+                    .with(SemanticSummaryMask::HAS_IMPLICIT_RETURN),
+            })
+        });
+        FileSemanticSummary::Supported(mask)
+    }
+
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        out.clear();
+        self.with_scoping(|scoping_ref| {
+            let ScopingRef::Present(scoping) = scoping_ref else {
+                return;
+            };
+            let mut counts = self.access_counts.borrow_mut();
+            let mut locate_cache = self.locate_cache.borrow_mut();
+            semantics::collect_binding_nodes(
+                scoping,
+                self.root(),
+                self.source_len,
+                &mut counts,
+                &mut locate_cache,
+                filter,
+                out,
+            );
+        });
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {

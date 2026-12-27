@@ -14,7 +14,8 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingState, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
+    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort as _,
+    SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge,
@@ -158,6 +159,20 @@ impl<T: SyntaxTreeServicePort> RecordVisitor<'_, T> {
     }
 }
 
+struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from(_: (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
 impl TreeConsumerServicePort for InspectConsumer {
     fn finish_unreported(&mut self) {}
 
@@ -167,6 +182,11 @@ impl TreeConsumerServicePort for InspectConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = InspectWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -337,49 +357,7 @@ fn sql_capabilities_token_properties_match_token_fact_exactly() {
         .without(SyntaxProperty::StaticName)
         .support(SyntaxProperty::StaticName);
 
-    let all_properties = [
-        SyntaxProperty::ExpressionKey,
-        SyntaxProperty::ExpressionPure,
-        SyntaxProperty::NumericRadix,
-        SyntaxProperty::NumericValue,
-        SyntaxProperty::NumericDigits,
-        SyntaxProperty::NumericSuffix,
-        SyntaxProperty::NumericFloat,
-        SyntaxProperty::RangeStart,
-        SyntaxProperty::NumericOrder,
-        SyntaxProperty::RangeEnd,
-        SyntaxProperty::StaticName,
-        SyntaxProperty::QualifiedName,
-        SyntaxProperty::NumericExact,
-        SyntaxProperty::StringDecoded,
-        SyntaxProperty::StringRaw,
-        SyntaxProperty::StringEscaped,
-        SyntaxProperty::DecorationTarget,
-        SyntaxProperty::DecorationArguments,
-        SyntaxProperty::DecorationItem,
-        SyntaxProperty::BindingId,
-        SyntaxProperty::BindingKind,
-        SyntaxProperty::BindingState,
-        SyntaxProperty::BindingAccess,
-        SyntaxProperty::BindingReads,
-        SyntaxProperty::BindingWrites,
-        SyntaxProperty::ScopeId,
-        SyntaxProperty::FlowReachable,
-        SyntaxProperty::FlowImplicitReturn,
-        SyntaxProperty::PatternStatus,
-        SyntaxProperty::PatternFlags,
-        SyntaxProperty::PatternCharacter,
-        SyntaxProperty::PatternClass,
-        SyntaxProperty::BindingDepth,
-        SyntaxProperty::BindingValueReads,
-        SyntaxProperty::BindingDeclaration,
-        SyntaxProperty::FlowPath,
-        SyntaxProperty::PatternSequence,
-        SyntaxProperty::PatternIssue,
-        SyntaxProperty::PatternReference,
-        SyntaxProperty::BindingTarget,
-    ];
-    for prop in all_properties {
+    for prop in SyntaxProperty::ALL {
         let expected = if facts::is_supported_token_property(prop) == Flag::Raised {
             supported_state
         } else {
@@ -458,6 +436,10 @@ impl TreeConsumerServicePort for CountConsumer {
     }
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = CountWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }

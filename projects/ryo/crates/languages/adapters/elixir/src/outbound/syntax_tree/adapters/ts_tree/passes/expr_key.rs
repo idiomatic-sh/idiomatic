@@ -2,11 +2,16 @@
 
 use super::super::schemas;
 use super::super::types::{ExFactMiss, ExKeyBuffer, ExNode, ExSourceText, NodeSlot};
+use core::cell::RefCell;
 use core::fmt::{Arguments, Write as _};
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
 use ryo_parser::FlatNode;
 use ryo_parser_elixir::{ElixirField, ElixirNodeKind, ElixirOperator};
+
+/// Maximum retained capacity for the per-file `ExpressionKey` scratch buffer.
+const EXPR_KEY_SCRATCH_CAP: usize = 4_096_usize;
 
 /// Count of direct AST children inside a parenthesized `Block` wrapper.
 enum SingleChild {
@@ -117,7 +122,7 @@ enum CanonicalStep {
 }
 
 /// Iterative serializer producing canonical Elixir expression keys over `&[FlatNode]`.
-struct CanonicalKeyWriter<'ast> {
+struct CanonicalKeyWriter<'ast, 'out> {
     /// Flat preorder AST nodes.
     nodes: &'ast [FlatNode<ElixirNodeKind, ElixirField>],
     /// Parallel 1-to-1 operator tags.
@@ -125,15 +130,15 @@ struct CanonicalKeyWriter<'ast> {
     /// Borrowed UTF-8 source text.
     source: ExSourceText<'ast>,
     /// Output canonical key buffer.
-    out: ExKeyBuffer,
+    out: &'out mut String,
     /// Explicit traversal stack.
     stack: Vec<CanonicalStep>,
 }
 
-impl CanonicalKeyWriter<'_> {
+impl CanonicalKeyWriter<'_, '_> {
     /// Append formatted text into `self.out` (infallible on `String`).
     fn append_fmt(&mut self, args: Arguments<'_>) {
-        let ok = self.out.0.write_fmt(args).is_ok();
+        let ok = self.out.write_fmt(args).is_ok();
         debug_assert!(ok, "String fmt::Write never fails");
     }
 
@@ -161,12 +166,12 @@ impl CanonicalKeyWriter<'_> {
     fn write_canonical(&mut self) {
         while let Some(step) = self.stack.pop() {
             match step {
-                CanonicalStep::CloseParen => self.out.0.push(')'),
+                CanonicalStep::CloseParen => self.out.push(')'),
                 CanonicalStep::AstChildPrefix { field_name } => {
-                    self.out.0.push(',');
+                    self.out.push(',');
                     if !field_name.is_empty() {
-                        self.out.0.push_str(field_name);
-                        self.out.0.push('=');
+                        self.out.push_str(field_name);
+                        self.out.push('=');
                     }
                 }
                 CanonicalStep::Node(node) => {
@@ -188,8 +193,8 @@ impl CanonicalKeyWriter<'_> {
                         self.append_fmt(format_args!("L({label}:{}:{text})", text.len()));
                         continue;
                     }
-                    self.out.0.push_str("N(");
-                    self.out.0.push_str(label);
+                    self.out.push_str("N(");
+                    self.out.push_str(label);
                     if matches!(
                         kind,
                         ElixirNodeKind::BinaryOperator | ElixirNodeKind::UnaryOperator
@@ -207,6 +212,43 @@ impl CanonicalKeyWriter<'_> {
     }
 }
 
+/// Zero-alloc `with_fact_bytes` path for `SyntaxProperty::ExpressionKey` using a reusable scratch buffer.
+pub(in super::super) fn with_expression_key_bytes<R>(
+    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    operators: &[ElixirOperator],
+    node: ExNode,
+    source: ExSourceText<'_>,
+    scratch: &RefCell<ExKeyBuffer>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesMatch<R> {
+    if nodes.get(schemas::u32_to_usize(node.0)).is_none() {
+        return FactBytesMatch::Absent;
+    }
+    let mut buf = {
+        let mut slot = scratch.borrow_mut();
+        core::mem::take(&mut slot.0)
+    };
+    buf.clear();
+    let mut writer = CanonicalKeyWriter {
+        nodes,
+        operators,
+        source,
+        out: &mut buf,
+        stack: vec![CanonicalStep::Node(node)],
+    };
+    writer.write_canonical();
+    let outcome = FactBytesMatch::Found(inspect(buf.as_bytes()));
+    if buf.capacity() > EXPR_KEY_SCRATCH_CAP {
+        buf.clear();
+        buf.shrink_to(EXPR_KEY_SCRATCH_CAP);
+    }
+    let mut slot = scratch.borrow_mut();
+    if buf.capacity() >= slot.0.capacity() {
+        slot.0 = buf;
+    }
+    outcome
+}
+
 /// Compute `SyntaxProperty::ExpressionKey` for any flat Elixir AST node.
 pub(super) fn expression_key(
     nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
@@ -217,15 +259,16 @@ pub(super) fn expression_key(
     if nodes.get(schemas::u32_to_usize(node.0)).is_none() {
         return Err(ExFactMiss::Inapplicable);
     }
+    let mut out = ExKeyBuffer(String::new());
     let mut writer = CanonicalKeyWriter {
         nodes,
         operators,
         source,
-        out: ExKeyBuffer(String::new()),
+        out: &mut out.0,
         stack: vec![CanonicalStep::Node(node)],
     };
     writer.write_canonical();
-    Ok(SyntaxValue::Text(writer.out.0.into()))
+    Ok(SyntaxValue::Text(out.0.into()))
 }
 
 /// Push all direct child indices of `cur` onto `stack`.

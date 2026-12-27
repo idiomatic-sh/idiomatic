@@ -10,14 +10,13 @@ use crate::resources::query::run::types::{
     MultiFileRunConfig, ProviderDescriptor, ProviderRegistry, RunConfig,
 };
 use instrumentation::Instruments;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 
 /// Construct the SDK query-execution entry from a sealed [`CompiledQuery`] and caller-selected [`RunConfig`].
 #[must_use = "use the query entry to execute structural batches"]
 pub fn new<P, I>(program: CompiledQuery<P>, config: RunConfig<I>) -> impl StreamRunEntryServicePort
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
     I: Instruments,
 {
     run_composition::build_compiled(program, config)
@@ -30,7 +29,7 @@ pub fn new_multi_file<P, I>(
     config: MultiFileRunConfig<I>,
 ) -> impl MultiFileRunEntryServicePort
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
     I: Instruments,
 {
     run_composition::build_compiled_multi_file(program, config)
@@ -127,7 +126,7 @@ impl ProviderRegistry {
         config: RunConfig<I>,
     ) -> Result<impl StreamRunEntryServicePort + use<P, I>, RunError>
     where
-        P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+        P: SyntaxTreeProviderServicePort + Send + Sync,
         I: Instruments,
     {
         self.require_registered(&program.provider_descriptor())?;
@@ -144,7 +143,7 @@ impl ProviderRegistry {
         config: MultiFileRunConfig<I>,
     ) -> Result<impl MultiFileRunEntryServicePort + use<P, I>, RunError>
     where
-        P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+        P: SyntaxTreeProviderServicePort + Send + Sync,
         I: Instruments,
     {
         self.require_registered(&program.provider_descriptor())?;

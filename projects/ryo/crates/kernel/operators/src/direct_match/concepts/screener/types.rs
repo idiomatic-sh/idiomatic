@@ -3,7 +3,9 @@
 use crate::direct_match::schema::{
     BitWord, ClauseId, DescendBits, KindFlagBits, KindTokCount, RuleOrdinal,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, TokenSelection};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    FileSemanticSummary, KindMask, SyntaxToken, TokenSelection,
+};
 use ryo_language::{ByteSpan, Count, Flag};
 
 /// Scan state for a lazy 2-level SIMD Teddy literal chunk or 8-needle sub-chunk.
@@ -81,6 +83,19 @@ pub struct TokenRootPlan {
     pub flat_selection: TokenSelection,
 }
 
+/// Lexical-only scan plan computed for rejected files exposing `LexicalFileServicePort`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LexicalRootPlan {
+    /// Whether any context-free flat token-root clause is active for this rejected file.
+    pub has_flat_tokens: Flag,
+    /// Lexical token selection required across active flat token-root clauses.
+    pub flat_selection: TokenSelection,
+    /// Whether any fact-tested syntax-independent token-root clause is active for this rejected file.
+    pub has_direct_tokens: Flag,
+    /// Lexical token selection required across active direct lexical token-root clauses.
+    pub direct_selection: TokenSelection,
+}
+
 /// Phase-2 exclude walk activation status and token-root scan plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExcludePlan {
@@ -117,6 +132,10 @@ pub struct ActiveScreenView<'a> {
     pub kind_flags: &'a [KindFlagBits],
     /// Packed per-`TrieNode` liveness bitset for the current file (64 nodes per word).
     pub trie_live: &'a [BitWord],
+    /// File-level semantic summary observed during `prepare_tables` (or `Unsupported`).
+    pub last_semantic_summary: FileSemanticSummary,
+    /// Raised when at least one clause remains admitted after post-parse kind and semantic pruning.
+    pub has_any_active_clauses: Flag,
 }
 
 /// Flat range inside `ScreenWorkerScratch::precheck_live_chunks` for one token kind bucket.
@@ -308,4 +327,83 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) rule_has_emit: Vec<Flag>,
     /// Per-rule flags marking whether Phase-1 produced at least one hit.
     pub(super) hit_rules: Vec<Flag>,
+    /// File-level semantic summary queried lazily during `prepare_tables`.
+    pub(super) last_semantic_summary: FileSemanticSummary,
+    /// Raised when at least one clause remains admitted after post-parse kind and semantic pruning.
+    pub(super) has_any_active_clauses: Flag,
+}
+
+/// Reusable per-worker screening scratch owned outside stateless [`ScreenerServicePort`].
+pub struct ScreenerScratch(pub(super) ScreenWorkerScratch);
+
+impl std::fmt::Debug for ScreenerScratch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScreenerScratch").finish_non_exhaustive()
+    }
+}
+
+impl ScreenerScratch {
+    /// Allocate fresh empty per-worker screening scratch buffers.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self(ScreenWorkerScratch {
+            admitted: Vec::new(),
+            admitted_bits: Vec::new(),
+            present_bits: Vec::new(),
+            checked_bits: Vec::new(),
+            lit_chunk_state: Vec::new(),
+            lit_sub_state: Vec::new(),
+            single_byte_cache: Vec::new(),
+            ci_present_bits: Vec::new(),
+            ci_chunk_scanned: Vec::new(),
+            finder_cache: Vec::new(),
+            regex_cache: Vec::new(),
+            non_ascii_verdict: Verdict::Pending,
+            rare_ctrl_mask: CtrlMaskCache::Pending,
+            max_line_len: MaxLineLenCache::Pending,
+            backslash_verdict: Verdict::Pending,
+            file_descend: DescendBits::empty(),
+            descend_unknown: Flag::Lowered,
+            has_token_roots: Flag::Lowered,
+            needs_tokens: Flag::Lowered,
+            needs_cfg: Flag::Lowered,
+            file_needs_ancestors: Flag::Lowered,
+            active_token_roots: Vec::new(),
+            active_flat_token_roots: Vec::new(),
+            active_tok_spans: Vec::new(),
+            has_exact_tok_spans: Flag::Lowered,
+            exclude_hit_spans: Vec::new(),
+            exclude_rule_hits: Vec::new(),
+            exclude_spans_exact: Flag::Lowered,
+            has_exclude_hit_spans: Flag::Lowered,
+            has_exclude_rule_hits: Flag::Lowered,
+            tok_precheck: Vec::new(),
+            tok_clause_survived: Vec::new(),
+            tok_clause_precheck: Vec::new(),
+            precheck_live_chunks: Vec::new(),
+            precheck_kind_range: Vec::new(),
+            precheck_touched_chunks: Vec::new(),
+            precheck_owner_by_kind: Vec::new(),
+            precheck_touched_owners: Vec::new(),
+            precheck_live_any_chunks: Vec::new(),
+            precheck_line_starts: Vec::new(),
+            kind_flags: Vec::new(),
+            kind_tok_scratch: Vec::new(),
+            trie_live: Vec::new(),
+            cached_tables_program: 0,
+            cached_delta_words: Vec::new(),
+            cached_extra_descend: DescendBits::empty(),
+            cached_descend_unknown: Flag::Lowered,
+            rule_has_emit: Vec::new(),
+            hit_rules: Vec::new(),
+            last_semantic_summary: FileSemanticSummary::Unsupported,
+            has_any_active_clauses: Flag::Lowered,
+        })
+    }
+
+    /// Inspect the cached `BaseAdmitState::program_id` stored in worker scratch (unit tests only).
+    #[cfg(test)]
+    pub(crate) const fn cached_tables_program_for_test(&self) -> u64 {
+        self.0.cached_tables_program
+    }
 }

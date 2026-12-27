@@ -5,15 +5,15 @@ mod normalization_and_tokens;
 use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::interface::DirectMatchServicePort;
-use super::super::schema::{ExecutionProfile, FileContext};
+use super::super::schema::{ExecutionProfile, FileContext, ScreenMode};
 use super::harness::{
-    DirectTestError, FixtureNode, FixtureProvider, QuietKit, RecordingPolicy, eval_call_plan,
-    make_exec, run_fixture_plans, sample_provider, sparse_grammar_fixture,
+    DirectTestError, FixtureNode, FixtureProvider, QuietKit, eval_call_plan, make_exec,
+    run_fixture_plans, sample_provider, sparse_grammar_fixture,
 };
 use crate::direct_walk::schema::WalkAction;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+    NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
 };
 use ryo_language::{
     ByteSpan, FieldCode, GrammarClosure, KindBits, NameText, Offset, SyntaxAcceptance,
@@ -37,8 +37,8 @@ fn directory_and_file_gating_and_literal_screen_skip_parsing_completely() {
         .expect("compile");
 
     let provider = sample_provider(SyntaxAcceptance::Accepted);
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
 
     assert_eq!(
         exec.enter_directory(&program, NameText::from("tests/unit")),
@@ -56,35 +56,44 @@ fn directory_and_file_gating_and_literal_screen_skip_parsing_completely() {
     let source = b"// disable-next-line r\neval((x));\n";
     let wrong_path = exec
         .execute(
+            &mut scratch,
             &program,
             FileContext::from("other/foo.ts"),
             ByteSlice::from(source.as_slice()),
+            ScreenMode::Screened,
         )
-        .expect("execute");
+        .expect("execute")
+        .hits;
     assert_eq!(wrong_path, Vec::new());
     assert_eq!(provider.parses.get(), 0);
 
     let missing_literal = exec
         .execute(
+            &mut scratch,
             &program,
             FileContext::from("src/app/foo.ts"),
             ByteSlice::from(b"foo(x);\n".as_slice()),
+            ScreenMode::Screened,
         )
-        .expect("execute");
+        .expect("execute")
+        .hits;
     assert_eq!(missing_literal, Vec::new());
     assert_eq!(provider.parses.get(), 0);
 
     let matched = exec
         .execute(
+            &mut scratch,
             &program,
             FileContext::from("src/app/foo.ts"),
             ByteSlice::from(source.as_slice()),
+            ScreenMode::Screened,
         )
-        .expect("execute");
+        .expect("execute")
+        .hits;
     assert_eq!(provider.parses.get(), 1);
     assert_eq!(provider.fact_calls.get(), 1);
     assert_eq!(provider.comment_calls.get(), 0);
-    assert_eq!(policy.prepare_calls.get(), 0);
+    assert_eq!(provider.directive_calls.get(), 0);
     assert_eq!(matched.len(), 1);
     assert_eq!(
         (matched[0].rule.0, matched[0].start.0, matched[0].end.0),
@@ -175,11 +184,12 @@ fn regex_screen_preserves_word_boundary_and_nested_class_token_matches() {
             },
         )],
         comments: vec![],
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     let plan = MatchPlan {
         first: MatchClause {
@@ -202,15 +212,18 @@ fn regex_screen_preserves_word_boundary_and_nested_class_token_matches() {
     let program = compiler
         .compile_with_capabilities(&[], super::harness::test_caps(), &[plan])
         .expect("compile");
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
     let hits = exec
         .execute(
+            &mut scratch,
             &program,
             FileContext::from("src/a.ts"),
             ByteSlice::from(source.as_slice()),
+            ScreenMode::Screened,
         )
-        .expect("execute");
+        .expect("execute")
+        .hits;
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].start.0, hits[0].end.0), (8, 9));
 }
@@ -235,11 +248,12 @@ fn token_root_prunes_when_has_token_kind_is_lowered() {
         }],
         tokens: vec![],
         comments: vec![],
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     let plan = MatchPlan {
         first: MatchClause {
@@ -262,15 +276,18 @@ fn token_root_prunes_when_has_token_kind_is_lowered() {
     let program = compiler
         .compile_with_capabilities(&[], super::harness::test_caps(), &[plan])
         .expect("compile");
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
     let hits = exec
         .execute(
+            &mut scratch,
             &program,
             FileContext::from("src/b.ts"),
             ByteSlice::from(source.as_slice()),
+            ScreenMode::Screened,
         )
-        .expect("execute");
+        .expect("execute")
+        .hits;
     assert_eq!(hits.len(), 0);
 }
 
@@ -303,11 +320,12 @@ fn single_token_fixture() -> FixtureProvider {
             },
         )],
         comments: vec![],
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 
@@ -449,15 +467,18 @@ fn file_only_or_groups_reject_pre_parse_with_zero_facts() -> Result<(), DirectTe
     assert_eq!(static_profile.screened_clauses, Count(1));
     assert_eq!(static_profile.unscreened_clauses, Count(0));
 
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&dormant_provider, &policy);
+    let exec = make_exec(&dormant_provider);
+    let mut scratch = exec.new_scratch();
     let mut run_profile = ExecutionProfile::from(&program);
-    let hits = exec.execute_profiled(
-        &program,
-        FileContext::from("src/other.ts"),
-        ByteSlice::from(b"abc".as_slice()),
-        &mut run_profile,
-    )?;
+    let hits = exec
+        .execute_profiled(
+            &mut scratch,
+            &program,
+            FileContext::from("src/other.ts"),
+            ByteSlice::from(b"abc".as_slice()),
+            &mut run_profile,
+        )?
+        .hits;
     assert_eq!(hits.len(), 0);
     assert_eq!(run_profile.files_seen, Count(1));
     assert_eq!(run_profile.files_screened_out, Count(1));
@@ -507,46 +528,54 @@ fn ordered_file_or_groups_reject_pre_parse_with_zero_facts() -> Result<(), Direc
     Ok(())
 }
 
-fn check(mut subject: impl DirectMatchServicePort) {
+fn check(subject: &impl DirectMatchServicePort) {
     let comp = compiler::factory::new(QuietKit);
     let program = comp
         .compile_with_capabilities(&[], super::harness::test_caps(), &[])
         .expect("empty program compiles");
+    let mut scratch = subject.new_scratch();
     assert_eq!(
         subject.enter_directory(&program, "src".into()),
         Ok(WalkAction::Descend)
     );
-    assert_eq!(
-        subject.execute(&program, "src/lib.rs".into(), ByteSlice::from(&b""[..])),
-        Ok(Vec::new())
-    );
+    let empty = subject
+        .execute(
+            &mut scratch,
+            &program,
+            "src/lib.rs".into(),
+            ByteSlice::from(&b""[..]),
+            ScreenMode::Screened,
+        )
+        .expect("execute empty");
+    assert_eq!(empty.hits, Vec::new());
     let mut profile = ExecutionProfile::from(&program);
-    assert_eq!(
-        subject.execute_profiled(
+    let profiled = subject
+        .execute_profiled(
+            &mut scratch,
             &program,
             "src/lib.rs".into(),
             ByteSlice::from(&b""[..]),
             &mut profile,
-        ),
-        Ok(Vec::new())
-    );
-    let mut diagnostics = Vec::new();
-    assert_eq!(
-        subject.execute_diagnosed(
+        )
+        .expect("execute_profiled empty");
+    assert_eq!(profiled.hits, Vec::new());
+    let diagnosed = subject
+        .execute(
+            &mut scratch,
             &program,
             "src/lib.rs".into(),
             ByteSlice::from(&b""[..]),
-            &mut diagnostics,
-        ),
-        Ok(Vec::new())
-    );
+            ScreenMode::Diagnosed,
+        )
+        .expect("execute diagnosed empty");
+    assert_eq!(diagnosed.hits, Vec::new());
+    assert_eq!(diagnosed.diagnostics, Vec::new());
 }
 
 #[test]
 fn direct_match_service_contract_handles_empty_program() {
     let provider = sparse_grammar_fixture();
-    let policy = RecordingPolicy::default();
-    check(make_exec(&provider, &policy));
+    check(&make_exec(&provider));
 }
 
 #[test]
@@ -584,17 +613,17 @@ fn two_level_teddy_literal_screen_matches_across_sub_chunks_and_overlaps()
     let prog = comp.compile_with_capabilities(&[], super::harness::test_caps(), &plans)?;
     assert_eq!(prog.profile.screen_summary.literal_chunks, Count(1));
 
-    let policy = RecordingPolicy::default();
-    let eval =
-        evaluator::factory::new(&policy, flow_reachability::factory::new(QuietKit), QuietKit);
-    let mut scr = screener::factory::new(eval, QuietKit);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(QuietKit), QuietKit);
+    let scr = screener::factory::new(eval, QuietKit);
+    let mut scr_scratch = scr.new_scratch();
 
     // Miss file rejects all 20 clauses on chunk-level Teddy.
     assert_eq!(
         scr.screen_file(
+            &mut scr_scratch,
             &prog,
             FileContext::from("miss.py"),
-            SourceBytes(b"plain text")
+            SourceBytes(b"plain text"),
         ),
         ryo_language::Flag::Lowered
     );
@@ -602,10 +631,15 @@ fn two_level_teddy_literal_screen_matches_across_sub_chunks_and_overlaps()
     // Hit in sub-chunk 0 and sub-chunk 2 (sub-chunk 1 completely absent).
     let hay = b"prefix needle_word_01 middle needle_word_18 suffix";
     assert_eq!(
-        scr.screen_file(&prog, FileContext::from("hit.py"), SourceBytes(hay)),
+        scr.screen_file(
+            &mut scr_scratch,
+            &prog,
+            FileContext::from("hit.py"),
+            SourceBytes(hay),
+        ),
         ryo_language::Flag::Raised
     );
-    let admitted = scr.active_view().admitted;
+    let admitted = scr.active_view(&scr_scratch).admitted;
     assert_eq!(admitted.len(), 20);
     for (idx, &flag) in admitted.iter().enumerate() {
         let expected = if idx == 1 || idx == 18 {
@@ -615,5 +649,68 @@ fn two_level_teddy_literal_screen_matches_across_sub_chunks_and_overlaps()
         };
         assert_eq!(flag, expected, "unexpected admission for clause {idx}");
     }
+    Ok(())
+}
+
+#[test]
+fn two_level_teddy_chunk_disjunction_matches_second_needle_after_first_probe()
+-> Result<(), DirectTestError> {
+    use super::super::concepts::screener::interface::ScreenerServicePort as _;
+    use super::super::concepts::{evaluator, flow_reachability, screener};
+    use super::super::schema::SourceBytes;
+
+    // Single clause requiring ANY of ["AddInt32", "AddUint64"] in one Teddy literal chunk.
+    let plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: vec![],
+                capture: CaptureMode::Project,
+                edges: vec![],
+                line_spatial: LineSpatialFilter::Any,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            or_groups: vec![OrBranches(vec![
+                vec![MatchCondition {
+                    left: MatchValue::Read(Count(0), MatchProperty::Text),
+                    comparison: Comparison::Equal,
+                    right: MatchValue::Bytes(WordText::from("AddInt32".to_owned())),
+                }],
+                vec![MatchCondition {
+                    left: MatchValue::Read(Count(0), MatchProperty::Text),
+                    comparison: Comparison::Equal,
+                    right: MatchValue::Bytes(WordText::from("AddUint64".to_owned())),
+                }],
+            ])],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let comp = compiler::factory::new(QuietKit);
+    let prog = comp.compile_with_capabilities(&[], super::harness::test_caps(), &[plan])?;
+    assert_eq!(prog.profile.screen_summary.literal_chunks, Count(1));
+
+    let eval = evaluator::factory::new(flow_reachability::factory::new(QuietKit), QuietKit);
+    let scr = screener::factory::new(eval, QuietKit);
+    let mut scr_scratch = scr.new_scratch();
+
+    // Haystack contains ONLY the second disjunct ("AddUint64"). Checking the first needle
+    // scans the chunk and marks both checked_bits and present_bits for "AddUint64"; probing
+    // the second needle must observe present_bits == 1 rather than returning Lowered.
+    assert_eq!(
+        scr.screen_file(
+            &mut scr_scratch,
+            &prog,
+            FileContext::from("a.go"),
+            SourceBytes(b"u = atomic.AddUint64(&u, 1)\n"),
+        ),
+        ryo_language::Flag::Raised
+    );
+    assert_eq!(
+        scr.active_view(&scr_scratch).admitted,
+        &[ryo_language::Flag::Raised]
+    );
     Ok(())
 }

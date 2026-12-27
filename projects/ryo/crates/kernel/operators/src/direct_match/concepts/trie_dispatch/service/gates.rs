@@ -166,30 +166,28 @@ pub(super) fn check_leaf_gate<Node>(
     Flag::Raised
 }
 
-impl TrieDispatchState {
-    /// Deduplicate and evaluate fast-gate predicates for a candidate leaf clause.
-    #[inline]
-    pub(super) fn admit_leaf_gate<Node>(
-        &mut self,
-        edges: SiblingEdges,
-        input: &TrieDispatchInput<'_, Node>,
-        cid: ClauseId,
-        gate: ClauseFastGate,
-        dedup_gen: DedupGen,
-    ) -> Flag {
-        if dedup_gen.0 != 0 {
-            if dedup_gen.0 < self.gen_epoch.0 {
-                self.dispatched_gen.fill(DedupGen(0));
-            }
-            self.gen_epoch = dedup_gen;
-            let Some(slot) = self.dispatched_gen.get_mut(cid.0) else {
-                return Flag::Lowered;
-            };
-            if *slot == dedup_gen {
-                return Flag::Lowered;
-            }
-            *slot = dedup_gen;
+/// Deduplicate and evaluate fast-gate predicates for a candidate leaf clause.
+#[inline]
+pub(super) fn admit_leaf_gate<Node>(
+    state: &mut TrieDispatchState,
+    edges: SiblingEdges,
+    input: &TrieDispatchInput<'_, Node>,
+    cid: ClauseId,
+    gate: ClauseFastGate,
+    dedup_gen: DedupGen,
+) -> Flag {
+    if dedup_gen.0 != 0 {
+        if dedup_gen.0 < state.gen_epoch.0 {
+            state.dispatched_gen.fill(DedupGen(0));
         }
-        check_leaf_gate(edges, input, cid, gate)
+        state.gen_epoch = dedup_gen;
+        let Some(slot) = state.dispatched_gen.get_mut(cid.0) else {
+            return Flag::Lowered;
+        };
+        if *slot == dedup_gen {
+            return Flag::Lowered;
+        }
+        *slot = dedup_gen;
     }
+    check_leaf_gate(edges, input, cid, gate)
 }

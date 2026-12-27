@@ -1,6 +1,6 @@
 //! Qualified-name and lexical-binding verification helpers for `ra_tree` tests.
 
-use super::{FactCollector, PointSpy, make_adapter, open};
+use super::{FactCollector, NoopLexicalWalk, PointSpy, make_adapter, open};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::fixtures::contract::QuietKit;
@@ -9,7 +9,9 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxValue,
 };
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, NodeLookup, SemanticEdge};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -143,6 +145,11 @@ impl TreeConsumerServicePort for BindingProbeConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = BindingProbeWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -358,6 +365,10 @@ impl TreeConsumerServicePort for DiffFactsConsumer {
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = DiffFactsWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }

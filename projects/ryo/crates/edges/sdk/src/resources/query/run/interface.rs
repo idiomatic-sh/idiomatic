@@ -29,7 +29,7 @@ pub trait RunEntryServicePort {
     ///
     /// # Errors
     /// Returns [`RunError`] when the input batch is empty, any path is blank, or the query workflow fails.
-    fn run(&mut self, request: RunRequest) -> Result<RunReport, RunError>;
+    fn run(&self, request: RunRequest) -> Result<RunReport, RunError>;
 }
 
 /// Execute a batch of source files streaming per-file findings immediately into a caller sink.
@@ -40,7 +40,7 @@ pub trait StreamRunEntryServicePort: RunEntryServicePort {
     /// # Errors
     /// Returns [`RunError`] when the batch is empty, any path is blank, or loading/execution/sink fails.
     fn run_stream<L, S>(
-        &mut self,
+        &self,
         request: StreamRunRequest,
         loader: &L,
         sink: &S,
@@ -56,7 +56,7 @@ pub trait MultiFileRunEntryServicePort {
     ///
     /// # Errors
     /// Returns [`RunError`] when the input request or hosted tables fail validation or execution fails.
-    fn run_multi(&mut self, request: MultiFileRunRequest) -> Result<MultiFileRunReport, RunError>;
+    fn run_multi(&self, request: MultiFileRunRequest) -> Result<MultiFileRunReport, RunError>;
 
     /// Validate `request` and `additional_files` (other-language corpus entries exposed in the
     /// built-in `files` table) and execute Stage-1 + Stage-2 comparison.
@@ -64,7 +64,7 @@ pub trait MultiFileRunEntryServicePort {
     /// # Errors
     /// Returns [`RunError`] when validation, duplicate-path checks, or execution fails.
     fn run_multi_with_corpus(
-        &mut self,
+        &self,
         request: MultiFileRunRequest,
         additional_files: Vec<CorpusFileMeta>,
     ) -> Result<MultiFileRunReport, RunError>;

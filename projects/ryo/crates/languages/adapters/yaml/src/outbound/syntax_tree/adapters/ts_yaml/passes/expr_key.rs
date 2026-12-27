@@ -6,7 +6,7 @@ use super::{facts, scalar_schema};
 use core::cell::RefCell;
 use core::fmt::Write as _;
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
-use ryo_language::walk::concepts::syntax_tree::schema::FieldChild;
+use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, FieldChild};
 use ryo_parser_yaml::{YamlBlockScalarInfo, YamlField, YamlNodeFlagEntry, YamlNodeKind};
 use scalar_schema::{CanonicalMapEntry, CanonicalScratch};
 
@@ -48,6 +48,48 @@ impl ExprKeyScratch {
             self.active_key_start.shrink_to(EXPR_STACK_RETAIN_CAP);
         }
     }
+}
+
+/// Zero-alloc `with_fact_bytes` path for YAML `SyntaxProperty::ExpressionKey` using reusable scratch.
+pub(in super::super) fn with_expression_key_bytes<R>(
+    nodes: &[FlatYamlNode],
+    node_flags: &[YamlNodeFlagEntry],
+    block_scalars: &[YamlBlockScalarInfo],
+    node_idx: u32,
+    source: SourceText<'_>,
+    scratch_cell: &RefCell<ExprKeyScratch>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> Result<FactBytesMatch<R>, FactMiss> {
+    let mut local = {
+        let mut slot = scratch_cell.borrow_mut();
+        core::mem::replace(&mut *slot, ExprKeyScratch::empty())
+    };
+    local.clear_and_cap();
+    let result = {
+        let mut writer = CanonicalWriter {
+            nodes,
+            node_flags,
+            block_scalars,
+            source,
+            scratch: &mut local.canonical,
+            stack: &mut local.stack,
+            active_key_start: &mut local.active_key_start,
+        };
+        writer.stack.push(CanonicalStep::Node(node_idx));
+        match writer.run() {
+            Ok(()) if !writer.scratch.out.is_empty() => Ok(FactBytesMatch::Found(inspect(
+                writer.scratch.out.as_bytes(),
+            ))),
+            Ok(()) | Err(FactMiss::Inapplicable | FactMiss::Overflow) => Ok(FactBytesMatch::Absent),
+            Err(FactMiss::Invariant) => Err(FactMiss::Invariant),
+        }
+    };
+    local.clear_and_cap();
+    let mut slot = scratch_cell.borrow_mut();
+    if local.canonical.out.capacity() >= slot.canonical.out.capacity() {
+        *slot = local;
+    }
+    result
 }
 
 /// Position-independent canonical YAML value key for `ExpressionKey` comparison.

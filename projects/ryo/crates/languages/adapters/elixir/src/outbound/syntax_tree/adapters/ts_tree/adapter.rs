@@ -3,11 +3,11 @@
 use super::passes::bindings::ScopeBuilderServicePort;
 use super::passes::tokens::DirectTokensQuery;
 use super::passes::walk::ExPreorderWalkService;
-use super::passes::{bindings, facts, qualified, tokens};
+use super::passes::{bindings, expr_key, facts, qualified, tokens};
 use super::schemas;
 use super::types::{
-    CommentScratch, ExBindings, ExFactMiss, ExNode, ExQualifiedText, ExSourceText, ExSpanKey,
-    ExTreeInput, ExTreePoint, ExTreeStorage,
+    CommentScratch, ExBindings, ExFactMiss, ExKeyBuffer, ExNode, ExQualifiedText, ExSourceText,
+    ExSpanKey, ExTreeInput, ExTreePoint, ExTreeStorage,
 };
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::cell::{OnceCell, RefCell};
@@ -21,8 +21,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeLookup,
-    NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask,
+    NodeFacts, NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken,
+    TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree::service as syntax_tree_service;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
@@ -163,6 +164,8 @@ where
     qualified: OnceCell<FxHashMap<ExSpanKey, ExQualifiedText>>,
     /// Lazily built Elixir lexical scope and binding table with O(1) anchors.
     bindings: OnceCell<ExBindings<F::Scope>>,
+    /// Reusable per-file scratch buffer for canonical `ExpressionKey` formatting.
+    expr_key_scratch: RefCell<ExKeyBuffer>,
 }
 
 impl<'ast, 'a, I, F> From<ExTreeInput<'ast, 'a, I, F>> for ExTreeReader<'ast, 'a, I, F>
@@ -185,6 +188,7 @@ where
             comments: OnceCell::new(),
             qualified: OnceCell::new(),
             bindings: OnceCell::new(),
+            expr_key_scratch: RefCell::new(ExKeyBuffer(String::new())),
         }
     }
 }
@@ -379,6 +383,16 @@ where
                 },
             );
         }
+        if property == SyntaxProperty::ExpressionKey {
+            return Ok(expr_key::with_expression_key_bytes(
+                self.nodes,
+                self.operators,
+                node,
+                self.source,
+                &self.expr_key_scratch,
+                inspect,
+            ));
+        }
         if property == SyntaxProperty::QualifiedName {
             let flat = self.flat_node(node);
             if !matches!(
@@ -507,8 +521,16 @@ where
         })
     }
 
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        out.clear();
+    }
+
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
+    }
+
+    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        out.clear();
     }
 
     #[inline]

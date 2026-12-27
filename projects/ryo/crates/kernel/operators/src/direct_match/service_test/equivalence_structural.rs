@@ -10,14 +10,14 @@ use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::concepts::vm_ir::schema::TrieId;
 use super::super::concepts::vm_ir::trie::{KindLut, SplitKey, TrieNode};
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::FileContext;
+use super::super::schema::{FileContext, ScreenMode};
 use super::harness::{
-    DirectTestError, FixtureNode, FixtureProvider, QuietKit, RecordingPolicy, make_exec, make_node,
+    DirectTestError, FixtureNode, FixtureProvider, QuietKit, make_exec, make_node,
     run_fixture_plans, span,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+    NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
 };
 use ryo_language::{FieldCode, GrammarClosure, KindBits, SyntaxAcceptance, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
@@ -61,11 +61,12 @@ fn multi_parent_provider() -> FixtureProvider {
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 
@@ -391,19 +392,24 @@ fn overflowing_kind_buckets_work_in_kind_lut_and_end_to_end_program() -> Result<
         nodes,
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &program,
-        FileContext::from("many_kinds.rs"),
-        ByteSlice::from(b"001122334455".as_slice()),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &program,
+            FileContext::from("many_kinds.rs"),
+            ByteSlice::from(b"001122334455".as_slice()),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let got: Vec<(usize, u32, u32)> = hits
         .iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))
@@ -458,11 +464,12 @@ fn mixed_token_node_provider() -> FixtureProvider {
             ),
         ],
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 

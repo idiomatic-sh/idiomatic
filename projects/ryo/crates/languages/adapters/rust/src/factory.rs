@@ -2,14 +2,11 @@
 
 use crate::domain::fields::interface::FieldsServicePort;
 use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_language::{ByteSpan, Instruments};
 
-/// Construct a Rust provider implementing `SyntaxTreeProviderServicePort` and `PolicyServicePort`.
-pub fn new<I>(
-    instruments: I,
-) -> impl SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync
+/// Construct a Rust provider implementing `SyntaxTreeProviderServicePort`.
+pub fn new<I>(instruments: I) -> impl SyntaxTreeProviderServicePort + Clone + Send + Sync
 where
     I: Instruments,
 {

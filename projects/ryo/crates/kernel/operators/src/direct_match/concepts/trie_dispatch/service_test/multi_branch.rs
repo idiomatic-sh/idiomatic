@@ -18,9 +18,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
-    TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts,
+    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree::service::{
     collect_file_tokens, collect_span_tokens,
@@ -36,12 +36,13 @@ struct MultiDispatchReq<'a> {
     src: &'a [u8],
 }
 
-fn run_multi_dispatch<D>(svc: &mut D, req: &MultiDispatchReq<'_>, out: &mut Vec<ClauseId>)
+fn run_multi_dispatch<D>(svc: &D, req: &MultiDispatchReq<'_>, out: &mut Vec<ClauseId>)
 where
     D: TrieDispatchServicePort,
 {
-    svc.reset_file(Count(8));
-    let mut session = D::Session::from((svc, req.tree));
+    let mut scratch = svc.new_scratch();
+    svc.reset_file(&mut scratch, Count(8));
+    let mut session = D::Session::from((svc, &mut scratch, req.tree));
     session
         .dispatch(
             req.view,
@@ -146,6 +147,10 @@ fn compile_multi_branch_program() -> DirectProgram {
         token_properties: ryo_relations::description::types::SyntaxPropertyMask::ALL,
         static_name_raw_bytes: ryo_relations::description::types::RawNameNormalization::Normalized,
         string_decoded_source: ryo_relations::description::types::StringDecodedSource::LocalSpan,
+        escape_introducers: ryo_relations::description::types::EscapeIntroducers::Backslash,
+        binding_target_source: ryo_relations::description::types::BindingTargetSource::Verbatim,
+        scoped_directives: ryo_relations::description::types::DirectiveSupport::Unsupported,
+        binding_root_axis: ryo_relations::description::types::BindingRootSupport::Unsupported,
         multi_valued_fields: ryo_relations::description::types::MultiValuedFields::EMPTY,
     };
     compiler
@@ -164,7 +169,7 @@ fn unified_trie_loop_handles_compiled_multi_branch_shapes_and_repeated_reuse() {
     let admitted_all = vec![BitWord(u64::MAX); words_c];
     let live_all = vec![BitWord(u64::MAX); words_t];
     let admitted_subset = vec![BitWord(0b1001_u64); words_c];
-    let mut svc = factory::new(Off);
+    let svc = factory::new(Off);
     let mut out = Vec::new();
     let span5 = ByteSpan {
         start: Offset::from(0_u32),
@@ -186,7 +191,7 @@ fn unified_trie_loop_handles_compiled_multi_branch_shapes_and_repeated_reuse() {
         kind: KindBits(10),
     }];
     run_multi_dispatch(
-        &mut svc,
+        &svc,
         &MultiDispatchReq {
             program: &program,
             root_trie,
@@ -206,7 +211,7 @@ fn unified_trie_loop_handles_compiled_multi_branch_shapes_and_repeated_reuse() {
         ],
     };
     run_multi_dispatch(
-        &mut svc,
+        &svc,
         &MultiDispatchReq {
             program: &program,
             root_trie,
@@ -220,7 +225,7 @@ fn unified_trie_loop_handles_compiled_multi_branch_shapes_and_repeated_reuse() {
     assert_eq!(out, vec![ClauseId(1), ClauseId(3)]);
 
     run_multi_dispatch(
-        &mut svc,
+        &svc,
         &MultiDispatchReq {
             program: &program,
             root_trie,
@@ -244,7 +249,7 @@ fn unified_trie_loop_handles_compiled_multi_branch_shapes_and_repeated_reuse() {
         kind: KindBits(11),
     }];
     run_multi_dispatch(
-        &mut svc,
+        &svc,
         &MultiDispatchReq {
             program: &program,
             root_trie,
@@ -372,9 +377,11 @@ impl SyntaxTreeServicePort for MultiTree {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
     fn flow_region(&self, _: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Library)
     }
@@ -505,9 +512,11 @@ impl SyntaxTreeServicePort for TargetTree {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
     fn flow_region(&self, _: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Library)
     }
@@ -548,6 +557,10 @@ fn binding_target_text_split_uses_with_fact_bytes_and_skips_fact_alloc() {
         token_properties: ryo_relations::description::types::SyntaxPropertyMask::ALL,
         static_name_raw_bytes: ryo_relations::description::types::RawNameNormalization::Normalized,
         string_decoded_source: ryo_relations::description::types::StringDecodedSource::LocalSpan,
+        escape_introducers: ryo_relations::description::types::EscapeIntroducers::Backslash,
+        binding_target_source: ryo_relations::description::types::BindingTargetSource::Verbatim,
+        scoped_directives: ryo_relations::description::types::DirectiveSupport::Unsupported,
+        binding_root_axis: ryo_relations::description::types::BindingRootSupport::Unsupported,
         multi_valued_fields: ryo_relations::description::types::MultiValuedFields::EMPTY,
     };
     let mut program = comp
@@ -573,11 +586,12 @@ fn binding_target_text_split_uses_with_fact_bytes_and_skips_fact_alloc() {
         fact_calls: Cell::new(0),
         with_bytes_calls: Cell::new(0),
     };
-    let mut svc = super::super::service::TrieDispatchService::new(Off);
-    svc.reset_file(Count(1));
+    let svc = super::super::service::TrieDispatchService::new(Off);
+    let mut scratch = svc.new_scratch();
+    svc.reset_file(&mut scratch, Count(1));
     let mut session =
         <super::super::service::TrieDispatchService<Off> as TrieDispatchServicePort>::Session::from(
-            (&mut svc, &target_tree),
+            (&svc, &mut scratch, &target_tree),
         );
     let mut out = Vec::new();
     let admitted = [BitWord(1_u64)];

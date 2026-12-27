@@ -348,7 +348,7 @@ fn streaming_query_delivers_live_and_replayed_files_with_disjoint_index_tracking
         &[],
     );
     let temp = tempfile::tempdir().expect("tempdir");
-    let mut runner = crate::factory::new_parallel(
+    let runner = crate::factory::new_parallel(
         sealed,
         ExecutionWorkers::Single,
         BatchCache::Directory(temp.path().to_path_buf()),

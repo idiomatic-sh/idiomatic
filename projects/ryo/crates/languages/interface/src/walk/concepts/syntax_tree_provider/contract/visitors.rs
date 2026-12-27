@@ -3,7 +3,8 @@
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_stream::schema::SyntaxValue;
 use crate::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
+    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort as _,
+    SyntaxTreeServicePort,
 };
 use crate::walk::concepts::syntax_tree::schema::{
     FactBytesMatch, NodeFacts, NodeInterest, SyntaxToken, TokenSelection, WalkDecision,
@@ -38,6 +39,21 @@ pub(super) fn checked_span(span: ByteSpan, source_len: u32, label: &str) -> (u32
     (start, end)
 }
 
+/// No-op lexical walk session for contract consumers that only inspect parsed syntax trees.
+pub(super) struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from(_: (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
 /// Minimal consumer touching only `root()` and `node(root)` without querying tokens,
 /// comments, facts, or control-flow regions.
 pub(super) struct MinimalRootConsumer {
@@ -63,6 +79,11 @@ impl TreeConsumerServicePort for MinimalRootConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = MinimalRootWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -107,6 +128,11 @@ impl TreeConsumerServicePort for SkipRootConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = SkipRootWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -193,6 +219,11 @@ impl TreeConsumerServicePort for InterestSkipConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = InterestSkipWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -310,6 +341,11 @@ impl TreeConsumerServicePort for FullWalkConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = FullWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }

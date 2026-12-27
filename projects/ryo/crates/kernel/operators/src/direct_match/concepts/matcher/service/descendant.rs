@@ -8,6 +8,7 @@ use super::super::types::{
 use super::{MatcherSessionService, cache, descendant_keyed, local};
 use crate::direct_match::concepts::vm_ir::ops::{DescAxisData, DescLowerBound, DescUpperBound};
 use crate::direct_match::concepts::vm_ir::schema::{DynNeedleTarget, NeedleSlot, SibKeyMode};
+use crate::direct_match::schema::MatcherObserver;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -41,14 +42,15 @@ pub(super) fn stops_contain(stops: &[KindBits], kind: KindBits) -> Flag {
 }
 
 /// Resolve lower/upper byte-offset pruning bounds from bound capture slots.
-fn resolve_desc_bounds<Owner, T>(
-    session_svc: &MatcherSessionService<'_, Owner, T>,
+fn resolve_desc_bounds<Owner, T, O>(
+    session_svc: &MatcherSessionService<'_, Owner, T, O>,
     facts: NodeFacts,
     spec: &DescAxisData,
 ) -> DescBounds
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     let min_end_req = match spec.min_bound {
         DescLowerBound::Unbounded => 0_u32,
@@ -103,8 +105,8 @@ where
 }
 
 /// Evaluate static and dynamic needle pre-filters before entering descendant DFS.
-pub(super) fn check_desc_needles<Owner, T>(
-    session_svc: &MatcherSessionService<'_, Owner, T>,
+pub(super) fn check_desc_needles<Owner, T, O>(
+    session_svc: &MatcherSessionService<'_, Owner, T, O>,
     run: &VmRun<'_, '_, T::Node>,
     facts: NodeFacts,
     spec: &DescAxisData,
@@ -114,6 +116,7 @@ pub(super) fn check_desc_needles<Owner, T>(
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     if let NeedleSlot::At(idx) = spec.needles_idx {
         let needles = run
@@ -176,10 +179,11 @@ pub(super) struct DescendantStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T> DescendantStage<'_, MatcherSessionService<'_, Owner, T>>
+impl<Owner, T, O> DescendantStage<'_, MatcherSessionService<'_, Owner, T, O>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     /// Push direct children of `node` onto `desc_stack` in reverse order for exact preorder traversal.
     #[inline]

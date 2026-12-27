@@ -73,7 +73,7 @@ fn sdk_warm_cache_isolates_identical_query_across_differently_configured_provide
         recording: ProfileRecording::Off,
     };
 
-    let mut runner_std = crate::factory::new(
+    let runner_std = crate::factory::new(
         compiled_std,
         RunConfig::single_worker().with_cache(cache.clone()),
     );
@@ -88,7 +88,7 @@ fn sdk_warm_cache_isolates_identical_query_across_differently_configured_provide
     assert_eq!(warm_std.stats.files_from_cache, 1_usize);
     assert_eq!(opens_std.load(Ordering::Relaxed), 1_usize);
 
-    let mut runner_strict = crate::factory::new(
+    let runner_strict = crate::factory::new(
         compiled_strict,
         RunConfig::single_worker().with_cache(cache),
     );
@@ -144,7 +144,7 @@ fn make_hosted_meta_runner() -> impl super::interface::MultiFileRunEntryServiceP
 /// R2-P0-13: reject duplicate file identities in `request.files`.
 #[test]
 fn sdk_hosted_validation_rejects_duplicate_file_identities() {
-    let mut runner = make_hosted_meta_runner();
+    let runner = make_hosted_meta_runner();
     let dup_file_err = runner.run_multi(MultiFileRunRequest {
         files: vec![
             SourceFile {
@@ -178,7 +178,7 @@ fn sdk_hosted_validation_rejects_duplicate_file_identities() {
 /// R2-P0-13: reject unknown hosted span sources and mismatched hosted cell types.
 #[test]
 fn sdk_hosted_validation_rejects_unknown_spans_and_mismatched_types() {
-    let mut runner = make_hosted_meta_runner();
+    let runner = make_hosted_meta_runner();
 
     let unknown_span_err = runner.run_multi(MultiFileRunRequest {
         files: vec![SourceFile {
@@ -280,7 +280,7 @@ fn sdk_screened_invalid_file_is_still_rejected_and_excluded_from_compare_and_hos
     )
     .expect("compile screened negative comparison query");
 
-    let mut runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
+    let runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
 
     let files = vec![
         SourceFile {

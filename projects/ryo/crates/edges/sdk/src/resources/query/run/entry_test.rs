@@ -29,7 +29,7 @@ type Failure = RunError;
 struct FailingQueryWorkflow;
 
 impl QueryUseCase for FailingQueryWorkflow {
-    fn query(&mut self, request: QueryRequest) -> Result<QueryReport, QueryError> {
+    fn query(&self, request: QueryRequest) -> Result<QueryReport, QueryError> {
         let file_count = request.files.len();
         if file_count == 0_usize {
             return Err(QueryError::EmptyFiles);
@@ -163,14 +163,14 @@ fn subject(request: Input) -> Result<Value, Failure> {
         let registered = ProviderRegistry::empty()
             .with_provider(compiled.provider_descriptor())?
             .with_connections(|| Ok(Vec::new()))?;
-        let mut entry = registered.build_runner(compiled, RunConfig::single_worker())?;
+        let entry = registered.build_runner(compiled, RunConfig::single_worker())?;
         entry.run(request)
     })
 }
 
 /// Run one request through an internal composition entry backed by a failing workflow.
 fn failing_subject(request: Input) -> Result<Value, Failure> {
-    let mut entry = super::composition::build(FailingQueryWorkflow);
+    let entry = super::composition::build(FailingQueryWorkflow);
     entry.run(request)
 }
 
@@ -218,7 +218,7 @@ fn caller_selected_instrumentation_records_sdk_execution_points() {
     };
     let compiled = CompiledQuery::compile_with_instruments(provider, &spec, recorder.clone())
         .expect("compile with recorder");
-    let mut entry = crate::factory::new(
+    let entry = crate::factory::new(
         compiled,
         RunConfig::single_worker().with_instruments(recorder.clone()),
     );

@@ -4,7 +4,7 @@ use super::super::harness::{
     DirectTestError, FixtureNode, FixtureProvider, make_node, run_fixture_plans, span,
 };
 use super::mixed_token_node_provider;
-use ryo_language::walk::concepts::syntax_tree::schema::{AnnotationKind, NodeFacts, OperatorTag};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag};
 use ryo_language::{FieldCode, GrammarClosure, KindBits, SyntaxAcceptance, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
@@ -114,11 +114,12 @@ fn parent_edge_stripping_preserves_distinct_parent_edges_in_both_orders_against_
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     let make_plan = |edges: Vec<StructuralEdge>| MatchPlan {
         first: MatchClause {

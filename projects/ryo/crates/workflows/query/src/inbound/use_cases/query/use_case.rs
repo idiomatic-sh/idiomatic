@@ -14,13 +14,13 @@ use super::types::{
     ProfileRecorder, ProfileRecording, QueryPoint, QueryReport, QueryRequest, QuietProfileRecorder,
     StreamFileEntry, StreamQueryReport, StreamQueryRequest,
 };
-use super::worker::SingleFileWorkload;
+use super::worker::{CacheRuntime, SingleFileWorkload};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, PointName, outcome_literal,
     point_literal,
 };
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
+use ryo_operators::direct_match::schema::ScreenMode;
 
 /// Canonical single- or multi-worker, warm-cached, streaming batch query use case bound to [`SealedQuery`].
 pub(super) struct QueryUseCaseImpl<P, I> {
@@ -30,13 +30,15 @@ pub(super) struct QueryUseCaseImpl<P, I> {
     workers: ExecutionWorkers,
     /// Content-addressed warm cache configuration.
     cache: BatchCache,
+    /// Pre-parse screening policy (`Screened` or `Diagnosed`).
+    screen_mode: ScreenMode,
     /// Instrumentation recorder selected at composition.
     instruments: I,
 }
 
 impl<P, I> QueryUseCaseImpl<P, I>
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
     I: Instruments,
 {
     /// Construct the canonical batch query use case from a [`SealedQuery`].
@@ -44,12 +46,14 @@ where
         sealed: SealedQuery<P>,
         workers: ExecutionWorkers,
         cache: BatchCache,
+        screen_mode: ScreenMode,
         instruments: I,
     ) -> Self {
         Self {
             sealed,
             workers,
             cache,
+            screen_mode,
             instruments,
         }
     }
@@ -67,7 +71,7 @@ where
         L: FileLoaderPort,
         S: QuerySinkPort,
     {
-        let fingerprint = self.sealed.fingerprint();
+        let fingerprint = self.sealed.fingerprint().for_screen_mode(self.screen_mode);
         let domain = self.sealed.domain();
         let mut cache_table = CacheTable::load(&self.cache, fingerprint, domain)?;
         let cache_load = cache_table.load_outcome();
@@ -94,8 +98,11 @@ where
             entries,
             loader,
             sink,
-            &cache_table,
-            &recorder,
+            CacheRuntime {
+                table: &cache_table,
+                recorder: &recorder,
+            },
+            self.screen_mode,
         );
         let outputs = run_scheduled_pool(&workload, entries.len(), self.workers);
         cache_table.release_entries();
@@ -206,10 +213,10 @@ where
 
 impl<P, I> QueryUseCase for QueryUseCaseImpl<P, I>
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
     I: Instruments,
 {
-    fn query(&mut self, request: QueryRequest) -> Result<QueryReport, QueryError> {
+    fn query(&self, request: QueryRequest) -> Result<QueryReport, QueryError> {
         let start = self.instruments.enter(PointName::from(QueryPoint::Run));
         let rows_in = request.files.len();
         let (entries, loader) = InMemoryFileLoader::from_sources(request.files);
@@ -245,11 +252,11 @@ where
 
 impl<P, I> StreamingQueryUseCase for QueryUseCaseImpl<P, I>
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
     I: Instruments,
 {
     fn query_stream<L, S>(
-        &mut self,
+        &self,
         request: StreamQueryRequest,
         loader: &L,
         sink: &S,

@@ -5,7 +5,9 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -37,6 +39,21 @@ impl<'a, T> From<(&'a mut ProbeConsumer, &'a T)> for ProbeWalk<'a, T> {
     }
 }
 
+/// No-op lexical walk shared across test consumers in this crate.
+pub(crate) struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from((_consumer, _lexical): (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
 impl TreeConsumerServicePort for ProbeConsumer {
     fn finish_unreported(&mut self) {}
 
@@ -46,6 +63,11 @@ impl TreeConsumerServicePort for ProbeConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = ProbeWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }

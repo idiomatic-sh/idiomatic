@@ -1,6 +1,7 @@
 //! Bound provider, consumer, and lazy read-only syntax tree contract test.
 
 use super::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxTreeProviderServicePort,
     SyntaxTreeSessionServicePort,
 };
@@ -9,12 +10,13 @@ use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use crate::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
+    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort,
+    SyntaxTreeServicePort,
 };
 use crate::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeInterest, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
-    TokenSignificance, WalkDecision,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
+    NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
+    SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance, WalkDecision,
 };
 use crate::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -174,9 +176,13 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
         offset
     }
 
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _: &mut Vec<ScopedDirective>) {}
+
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+
+    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut Vec<Self::Node>) {}
 
     fn token_fact(
         &self,
@@ -227,8 +233,8 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
         crate::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
     }
 
-    fn token_kind_masks(&self) -> crate::walk::concepts::syntax_tree::schema::TokenKindMasks {
-        crate::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
     }
 
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
@@ -277,6 +283,10 @@ impl SyntaxTreeProviderServicePort for SampleProvider {
             static_name_raw_bytes: RawNameNormalization::Normalized,
             string_decoded_source: StringDecodedSource::LocalSpan,
             multi_valued_fields: MultiValuedFields::EMPTY,
+            escape_introducers: EscapeIntroducers::None,
+            binding_target_source: BindingTargetSource::MayBeSynthetic,
+            scoped_directives: DirectiveSupport::Unsupported,
+            binding_root_axis: BindingRootSupport::Unsupported,
         }
     }
 
@@ -359,6 +369,24 @@ impl<'a, T> From<(&'a mut RecordingConsumer, &'a T)> for RecordingWalk<'a, T> {
     }
 }
 
+struct RecordingLexicalWalk<'a, L>(&'a mut RecordingConsumer, &'a L);
+
+impl<'a, L> From<(&'a mut RecordingConsumer, &'a L)> for RecordingLexicalWalk<'a, L> {
+    fn from((consumer, lexical): (&'a mut RecordingConsumer, &'a L)) -> Self {
+        Self(consumer, lexical)
+    }
+}
+
+impl<L: LexicalFileServicePort> TreeWalkServicePort for RecordingLexicalWalk<'_, L> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let mut tokens = Vec::new();
+        self.1.file_tokens(TokenSelection::All, &mut tokens);
+        self.0.tokens += tokens.len();
+        self.0.comments += self.1.comments().len();
+        Ok(())
+    }
+}
+
 impl TreeConsumerServicePort for RecordingConsumer {
     fn finish_unreported(&mut self) {}
 
@@ -368,6 +396,11 @@ impl TreeConsumerServicePort for RecordingConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = RecordingWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = RecordingLexicalWalk<'a, L>
     where
         Self: 'a;
 }
@@ -639,10 +672,7 @@ fn semantic_edge_and_node_lookup_contract() {
         tree.absent_node_mask(),
         crate::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
     );
-    assert_eq!(
-        tree.token_kind_masks(),
-        crate::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
-    );
+    assert_eq!(tree.token_kind_masks(), TokenKindMasks::UNSUPPORTED);
     assert_eq!(
         tree.has_semantic_edge(1, SemanticEdge::Declaration),
         Flag::Lowered
@@ -658,4 +688,88 @@ fn semantic_edge_and_node_lookup_contract() {
     assert_ne!(SemanticEdge::Declaration, SemanticEdge::Shadowed);
     assert_eq!(NodeLookup::Found(1_usize), NodeLookup::Found(1_usize));
     assert_ne!(NodeLookup::Found(1_usize), NodeLookup::Absent);
+}
+
+struct SampleLexicalFile {
+    token: SyntaxToken,
+    comments: [RawComment; 1],
+}
+
+impl LexicalFileServicePort for SampleLexicalFile {
+    fn file_tokens(&self, _: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        out.push(self.token);
+    }
+
+    fn token_fact(
+        &self,
+        _: SyntaxToken,
+        property: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        if property == SyntaxProperty::StaticName {
+            Ok(SyntaxValue::Text("tok".into()))
+        } else {
+            Err(WalkError::Unsupported)
+        }
+    }
+
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
+    }
+
+    fn has_token_kind(&self, kind: KindBits) -> Flag {
+        if kind == self.token.kind {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    fn comments(&self) -> &[RawComment] {
+        &self.comments
+    }
+
+    fn logical_line_end(&self, offset: Offset) -> Offset {
+        offset
+    }
+}
+
+#[test]
+fn lexical_file_service_port_runs_via_consumer_lexical_walk() {
+    let span = ByteSpan {
+        start: 0_u32.into(),
+        end: 3_u32.into(),
+    };
+    let lexical = SampleLexicalFile {
+        token: SyntaxToken {
+            kind: KindBits(9_u16),
+            field: FieldCode::NO_FIELD,
+            span,
+            significance: TokenSignificance::Significant,
+        },
+        comments: [RawComment { span, body: span }],
+    };
+    assert_eq!(lexical.has_token_kind(KindBits(9_u16)), Flag::Raised);
+    assert_eq!(lexical.has_token_kind(KindBits(10_u16)), Flag::Lowered);
+    assert_eq!(
+        lexical.logical_line_end(Offset::from(3_u32)),
+        Offset::from(3_u32)
+    );
+    assert_eq!(
+        lexical.token_fact(lexical.token, SyntaxProperty::StaticName),
+        Ok(SyntaxValue::Text("tok".into()))
+    );
+    assert_eq!(
+        lexical.token_fact(lexical.token, SyntaxProperty::NumericRadix),
+        Err(WalkError::Unsupported)
+    );
+    assert_eq!(lexical.token_kind_masks(), TokenKindMasks::UNSUPPORTED);
+
+    let mut consumer = RecordingConsumer::default();
+    let mut walk = <RecordingConsumer as TreeConsumerServicePort>::LexicalWalk::from((
+        &mut consumer,
+        &lexical,
+    ));
+    assert_eq!(walk.run(), Ok(()));
+    assert_eq!(consumer.tokens, 1_usize);
+    assert_eq!(consumer.comments, 1_usize);
 }

@@ -9,9 +9,9 @@ use super::super::super::concepts::compiler;
 use super::super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::super::interface::DirectMatchServicePort as _;
 use super::super::super::schema::{
-    DirectHit, DirectProgram, FileContext, NodeIdentity, RuleOrdinal,
+    DirectHit, DirectProgram, FileContext, NodeIdentity, RuleOrdinal, ScreenMode,
 };
-use super::super::harness::{self, DirectTestError, FixtureProvider, QuietKit, RecordingPolicy};
+use super::super::harness::{self, DirectTestError, FixtureProvider, QuietKit};
 use super::corpus::{self, K_BLOCK, K_CALL, K_IDENT, K_LIT, K_WRAP, SyntheticCase};
 use super::plans;
 use ryo_language::author::types::ByteSlice;
@@ -21,6 +21,7 @@ use ryo_plan::pattern_plan::types::{
     Navigation, Seal,
 };
 use ryo_relations::description::types::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -43,6 +44,10 @@ const fn verbatim_caps() -> ProviderCapabilities {
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     }
 }
 
@@ -53,6 +58,10 @@ const fn normalized_caps() -> ProviderCapabilities {
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     }
 }
 
@@ -60,13 +69,17 @@ fn execute_sorted(
     program: &DirectProgram,
     case: &SyntheticCase,
 ) -> Result<Vec<DirectHit>, DirectTestError> {
-    let policy = RecordingPolicy::default();
-    let mut exec = harness::make_exec(&case.provider, &policy);
-    let mut hits = exec.execute(
-        program,
-        FileContext::from(case.name.as_str()),
-        ByteSlice::from(case.source.as_slice()),
-    )?;
+    let exec = harness::make_exec(&case.provider);
+    let mut scratch = exec.new_scratch();
+    let mut hits = exec
+        .execute(
+            &mut scratch,
+            program,
+            FileContext::from(case.name.as_str()),
+            ByteSlice::from(case.source.as_slice()),
+            ScreenMode::Screened,
+        )?
+        .hits;
     hits.sort_unstable();
     Ok(hits)
 }

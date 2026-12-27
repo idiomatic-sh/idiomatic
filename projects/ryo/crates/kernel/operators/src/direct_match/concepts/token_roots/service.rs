@@ -4,8 +4,8 @@ mod gate;
 
 use self::gate::admit_token_gate;
 use super::interface::{
-    FlatTokenInput, TokenRootHit, TokenRootInput, TokenRootsServicePort,
-    TokenRootsSessionServicePort,
+    FlatChunkRange, FlatTokenInput, TokenRootHit, TokenRootInput, TokenRootsScratch,
+    TokenRootsServicePort, TokenRootsSessionServicePort,
 };
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::concepts::vm_ir::fused::{
@@ -16,7 +16,9 @@ use crate::direct_match::schema::internal::{TokenRootMeta, TokenRootPresence};
 use crate::direct_match::schema::{ClauseId, DirectProgram, SourceBytes};
 use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken};
 use ryo_language::{ByteSpan, Count, Flag, KindBits};
 
@@ -87,28 +89,6 @@ fn token_owner_context_matches(
     Flag::Raised
 }
 
-/// Flat range inside `FlatChunkScratch::live_chunks` for one token kind bucket.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct FlatChunkRange {
-    /// Raised once this kind's live chunks were populated for the current file.
-    scanned: Flag,
-    /// Inclusive start index inside `live_chunks`.
-    start: u32,
-    /// Number of live chunk indices belonging to this kind.
-    len: u16,
-}
-
-impl FlatChunkRange {
-    /// Construct an unscanned empty chunk range.
-    const fn unscanned() -> Self {
-        Self {
-            scanned: Flag::Lowered,
-            start: 0,
-            len: 0,
-        }
-    }
-}
-
 /// Borrowed admission view used for bounded fused-chunk liveness checks (`<= 16` clauses/chunk).
 #[derive(Clone, Copy)]
 struct AdmittedClauses<'a>(&'a [Flag]);
@@ -126,125 +106,141 @@ impl AdmittedClauses<'_> {
     }
 }
 
-/// Reusable flat live-chunk scratch owned by `TokenRootsService` for zero-alloc `eval_flat`.
-struct FlatChunkScratch {
-    /// Reusable flat pool of live regex chunk indices for `eval_flat`.
-    live_chunks: Vec<usize>,
-    /// Reusable per-token-kind lazy range table into `live_chunks`.
-    kind_range: Vec<FlatChunkRange>,
-    /// Reusable dirty list of token kinds populated in `kind_range`.
-    touched_kinds: Vec<usize>,
-    /// Reusable live regex chunk indices for `flat_any_token_dispatch`.
-    live_any_chunks: Vec<usize>,
+/// Reset reusable `eval_flat` live-chunk scratch on `scratch` while capping retained capacities.
+fn reset_flat_scratch(scratch: &mut TokenRootsScratch, kind_count: usize) {
+    for &tk in &scratch.touched_kinds {
+        if let Some(entry) = scratch.kind_range.get_mut(tk) {
+            *entry = FlatChunkRange::unscanned();
+        }
+    }
+    scratch.touched_kinds.clear();
+    if scratch.touched_kinds.capacity() > FLAT_CHUNKS_RETAIN_CAP {
+        scratch.touched_kinds.shrink_to(FLAT_CHUNKS_RETAIN_CAP);
+    }
+    scratch.live_chunks.clear();
+    if scratch.live_chunks.capacity() > FLAT_CHUNKS_RETAIN_CAP {
+        scratch.live_chunks.shrink_to(FLAT_CHUNKS_RETAIN_CAP);
+    }
+    scratch.live_any_chunks.clear();
+    if scratch.live_any_chunks.capacity() > FLAT_CHUNKS_RETAIN_CAP {
+        scratch.live_any_chunks.shrink_to(FLAT_CHUNKS_RETAIN_CAP);
+    }
+    if scratch.kind_range.len() < kind_count {
+        scratch
+            .kind_range
+            .resize(kind_count, FlatChunkRange::unscanned());
+    }
 }
 
-impl FlatChunkScratch {
-    /// Construct empty flat-chunk scratch buffers.
-    const fn new() -> Self {
-        Self {
-            live_chunks: Vec::new(),
-            kind_range: Vec::new(),
-            touched_kinds: Vec::new(),
-            live_any_chunks: Vec::new(),
+/// Populate `live_any_chunks` on `scratch` for `bucket` under `active`.
+fn populate_any_chunks(
+    scratch: &mut TokenRootsScratch,
+    bucket: &FusedBucket,
+    active: ActiveScreenView<'_>,
+) {
+    let admitted = AdmittedClauses(active.admitted);
+    for (ci, chunk) in bucket.regex_chunks.iter().enumerate() {
+        if admitted.any_live(&chunk.clauses) == Flag::Raised {
+            scratch.live_any_chunks.push(ci);
         }
     }
+}
 
-    /// Reset reusable `eval_flat` live-chunk scratch while capping retained capacities.
-    fn reset(&mut self, kind_count: usize) {
-        for &tk in &self.touched_kinds {
-            if let Some(entry) = self.kind_range.get_mut(tk) {
-                *entry = FlatChunkRange::unscanned();
-            }
-        }
-        self.touched_kinds.clear();
-        if self.touched_kinds.capacity() > FLAT_CHUNKS_RETAIN_CAP {
-            self.touched_kinds.shrink_to(FLAT_CHUNKS_RETAIN_CAP);
-        }
-        self.live_chunks.clear();
-        if self.live_chunks.capacity() > FLAT_CHUNKS_RETAIN_CAP {
-            self.live_chunks.shrink_to(FLAT_CHUNKS_RETAIN_CAP);
-        }
-        self.live_any_chunks.clear();
-        if self.live_any_chunks.capacity() > FLAT_CHUNKS_RETAIN_CAP {
-            self.live_any_chunks.shrink_to(FLAT_CHUNKS_RETAIN_CAP);
-        }
-        if self.kind_range.len() < kind_count {
-            self.kind_range
-                .resize(kind_count, FlatChunkRange::unscanned());
-        }
-    }
-
-    /// Populate `live_any_chunks` for `bucket` under `active`.
-    fn populate_any_chunks(&mut self, bucket: &FusedBucket, active: ActiveScreenView<'_>) {
+/// Lazily populate and return the cached live regex chunk indices for token kind `tk`.
+#[inline]
+fn live_chunks_for_kind<'a>(
+    scratch: &'a mut TokenRootsScratch,
+    tk: usize,
+    bucket: &FusedBucket,
+    active: ActiveScreenView<'_>,
+) -> &'a [usize] {
+    let range = if let Some(entry) = scratch.kind_range.get(tk).copied()
+        && entry.scanned == Flag::Raised
+    {
+        entry
+    } else {
+        let start = scratch.live_chunks.len();
         let admitted = AdmittedClauses(active.admitted);
         for (ci, chunk) in bucket.regex_chunks.iter().enumerate() {
             if admitted.any_live(&chunk.clauses) == Flag::Raised {
-                self.live_any_chunks.push(ci);
+                scratch.live_chunks.push(ci);
             }
         }
-    }
-
-    /// Lazily populate and return the cached live regex chunk indices for token kind `tk`.
-    #[inline]
-    fn live_chunks_for_kind(
-        &mut self,
-        tk: usize,
-        bucket: &FusedBucket,
-        active: ActiveScreenView<'_>,
-    ) -> &[usize] {
-        let range = if let Some(entry) = self.kind_range.get(tk).copied()
-            && entry.scanned == Flag::Raised
-        {
-            entry
-        } else {
-            let start = self.live_chunks.len();
-            let admitted = AdmittedClauses(active.admitted);
-            for (ci, chunk) in bucket.regex_chunks.iter().enumerate() {
-                if admitted.any_live(&chunk.clauses) == Flag::Raised {
-                    self.live_chunks.push(ci);
-                }
-            }
-            let computed = FlatChunkRange {
-                scanned: Flag::Raised,
-                start: u32::try_from(start).unwrap_or(0),
-                len: u16::try_from(self.live_chunks.len().saturating_sub(start)).unwrap_or(0),
-            };
-            if let Some(slot) = self.kind_range.get_mut(tk) {
-                *slot = computed;
-                self.touched_kinds.push(tk);
-            }
-            computed
+        let computed = FlatChunkRange {
+            scanned: Flag::Raised,
+            start: u32::try_from(start).unwrap_or(0),
+            len: u16::try_from(scratch.live_chunks.len().saturating_sub(start)).unwrap_or(0),
         };
-        if range.len == 0 {
-            return &[];
+        if let Some(slot) = scratch.kind_range.get_mut(tk) {
+            *slot = computed;
+            scratch.touched_kinds.push(tk);
         }
-        let lo = usize::try_from(range.start).unwrap_or(0);
-        let hi = lo + usize::from(range.len);
-        match self.live_chunks.get(lo..hi) {
-            Some(slice) => slice,
-            None => &[],
-        }
+        computed
+    };
+    if range.len == 0 {
+        return &[];
+    }
+    let lo = usize::try_from(range.start).unwrap_or(0);
+    let hi = lo + usize::from(range.len);
+    match scratch.live_chunks.get(lo..hi) {
+        Some(slice) => slice,
+        None => &[],
     }
 }
 
-/// Stateful token-root evaluator holding reusable scratch buffers and instrumentation.
+/// Stateless token-root evaluator retaining only instrumentation.
 pub(super) struct TokenRootsService<I> {
     /// Performance instrumentation recorder.
     instruments: I,
-    /// Reusable buffer for per-node or per-file syntax tokens.
-    scratch_tokens: Vec<SyntaxToken>,
-    /// Reusable flat live-chunk scratch for `eval_flat`.
-    flat_scratch: FlatChunkScratch,
 }
 
 impl<I: Instruments> TokenRootsService<I> {
-    /// Construct a new token-roots service bound to `instruments`.
-    pub(super) fn new(instruments: I) -> Self {
-        Self {
-            instruments,
-            scratch_tokens: Vec::new(),
-            flat_scratch: FlatChunkScratch::new(),
+    /// Construct a new stateless token-roots service bound to `instruments`.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Evaluate flat token-root clauses across already-collected `scratch.scratch_tokens`.
+    fn run_flat_tokens(
+        scratch: &mut TokenRootsScratch,
+        active: ActiveScreenView<'_>,
+        program: &DirectProgram,
+        source: SourceBytes<'_>,
+        line_starts: &mut Vec<Count>,
+        out: &mut Vec<TokenRootHit>,
+    ) -> Result<(), WalkError> {
+        if scratch.scratch_tokens.is_empty() {
+            return Ok(());
         }
+        let kind_count = program.body.flat_token_dispatch.len();
+        reset_flat_scratch(scratch, kind_count);
+        populate_any_chunks(scratch, &program.body.flat_any_token_dispatch, active);
+        let tokens = std::mem::take(&mut scratch.scratch_tokens);
+        let mut runner = FlatTokenRunner {
+            active,
+            program,
+            source,
+            line_starts,
+            scratch,
+            out,
+        };
+        let mut res = Ok(());
+        for &tok in &tokens {
+            match slice_span(source, tok.span) {
+                Ok(tbytes) => {
+                    if let Err(err) = runner.eval_token(tok, tbytes) {
+                        res = Err(err);
+                        break;
+                    }
+                }
+                Err(err) => {
+                    res = Err(err);
+                    break;
+                }
+            }
+        }
+        scratch.scratch_tokens = tokens;
+        res
     }
 }
 
@@ -254,40 +250,79 @@ impl<I: Instruments> TokenRootsServicePort for TokenRootsService<I> {
     where
         Self: 'a;
 
-    fn reset_file(&mut self) {
-        let scratch_tokens = &mut self.scratch_tokens;
-        let flat_scratch = &mut self.flat_scratch;
+    fn new_scratch(&self) -> TokenRootsScratch {
+        TokenRootsScratch::empty()
+    }
+
+    fn reset_file(&self, scratch: &mut TokenRootsScratch) {
         self.instruments
             .measure_leaf(PointName::from(module_path!()), || {
-                scratch_tokens.clear();
-                if scratch_tokens.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
-                    scratch_tokens.shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
+                scratch.scratch_tokens.clear();
+                if scratch.scratch_tokens.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
+                    scratch.scratch_tokens.shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
                 }
-                flat_scratch.reset(0);
+                reset_flat_scratch(scratch, 0);
             });
+    }
+
+    fn eval_flat_lexical<L>(
+        &self,
+        scratch: &mut TokenRootsScratch,
+        lexical: &L,
+        active: ActiveScreenView<'_>,
+        input: FlatTokenInput<'_>,
+        out: &mut Vec<TokenRootHit>,
+    ) -> Result<(), WalkError>
+    where
+        L: LexicalFileServicePort,
+    {
+        let FlatTokenInput {
+            program,
+            source,
+            line_starts,
+            selection,
+        } = input;
+        self.instruments
+            .measure_leaf(PointName::from(module_path!()), || {
+                out.clear();
+                scratch.scratch_tokens.clear();
+                if scratch.scratch_tokens.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
+                    scratch.scratch_tokens.shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
+                }
+                lexical.file_tokens(selection, &mut scratch.scratch_tokens);
+                Self::run_flat_tokens(scratch, active, program, source, line_starts, out)
+            })
     }
 }
 
-/// Per-file token-root reader borrowing the owning token-roots service and one live syntax tree.
+/// Per-file token-root reader borrowing the stateless service, worker scratch, and one live syntax tree.
 pub(super) struct TokenRootsReader<'a, Owner, T> {
-    /// Mutable borrow of the owning token-roots service.
-    owner: &'a mut Owner,
+    /// Immutable borrow of the owning token-roots service.
+    owner: &'a Owner,
+    /// Reusable per-worker scratch buffers.
+    scratch: &'a mut TokenRootsScratch,
     /// Borrow of the live native syntax tree.
     tree: &'a T,
 }
 
 impl<'a, Owner, T> TokenRootsReader<'a, Owner, T> {
-    /// Bind a token-roots service and syntax tree for one file walk.
+    /// Bind a token-roots service, worker scratch, and syntax tree for one file walk.
     #[inline]
-    pub(super) fn with(owner: &'a mut Owner, tree: &'a T) -> Self {
-        Self { owner, tree }
+    pub(super) fn with(owner: &'a Owner, scratch: &'a mut TokenRootsScratch, tree: &'a T) -> Self {
+        Self {
+            owner,
+            scratch,
+            tree,
+        }
     }
 }
 
-impl<'a, Owner, T> From<(&'a mut Owner, &'a T)> for TokenRootsReader<'a, Owner, T> {
+impl<'a, Owner, T> From<(&'a Owner, &'a mut TokenRootsScratch, &'a T)>
+    for TokenRootsReader<'a, Owner, T>
+{
     #[inline]
-    fn from((owner, tree): (&'a mut Owner, &'a T)) -> Self {
-        Self::with(owner, tree)
+    fn from((owner, scratch, tree): (&'a Owner, &'a mut TokenRootsScratch, &'a T)) -> Self {
+        Self::with(owner, scratch, tree)
     }
 }
 
@@ -408,7 +443,7 @@ struct FlatTokenRunner<'a> {
     /// Lazily populated physical line-start byte offsets.
     line_starts: &'a mut Vec<Count>,
     /// Reusable flat live-chunk scratch.
-    flat_scratch: &'a mut FlatChunkScratch,
+    scratch: &'a mut TokenRootsScratch,
     /// Destination hit buffer.
     out: &'a mut Vec<TokenRootHit>,
 }
@@ -428,9 +463,7 @@ impl FlatTokenRunner<'_> {
         if let Some(bucket) = self.program.body.flat_token_dispatch.get(tk)
             && bucket.is_empty() == Flag::Lowered
         {
-            let live_idxs = self
-                .flat_scratch
-                .live_chunks_for_kind(tk, bucket, self.active);
+            let live_idxs = live_chunks_for_kind(self.scratch, tk, bucket, self.active);
             let line_query =
                 resolve_bucket_line_query(bucket, self.source.0, tok.span.start, self.line_starts);
             let out = &mut *self.out;
@@ -458,7 +491,7 @@ impl FlatTokenRunner<'_> {
             let out = &mut *self.out;
             dispatch_fused_bucket(
                 &self.program.body.flat_any_token_dispatch,
-                LiveChunkList::Precomputed(&self.flat_scratch.live_any_chunks),
+                LiveChunkList::Precomputed(&self.scratch.live_any_chunks),
                 tbytes.0,
                 line_query,
                 OwnerKindQuery::None,
@@ -493,18 +526,18 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                 {
                     return Ok(());
                 }
-                self.owner.scratch_tokens.clear();
-                if self.owner.scratch_tokens.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
-                    self.owner
+                self.scratch.scratch_tokens.clear();
+                if self.scratch.scratch_tokens.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
+                    self.scratch
                         .scratch_tokens
                         .shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
                 }
                 self.tree.tokens(
                     input.node,
                     input.token_plan.selection,
-                    &mut self.owner.scratch_tokens,
+                    &mut self.scratch.scratch_tokens,
                 );
-                if self.owner.scratch_tokens.is_empty() {
+                if self.scratch.scratch_tokens.is_empty() {
                     return Ok(());
                 }
                 let owner_kind = input.facts.kind;
@@ -512,7 +545,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                     input.ancestors.iter().map(|anc| anc.kind).collect();
                 let mut seen_kinds = KindMask::EMPTY;
                 let filter_exact_spans = active.has_exact_tok_spans == Flag::Raised;
-                for (ti, &tok) in self.owner.scratch_tokens.iter().enumerate() {
+                for (ti, &tok) in self.scratch.scratch_tokens.iter().enumerate() {
                     let has_prior_same_kind = seen_kinds[tok.kind];
                     seen_kinds.extend([tok.kind]);
                     if filter_exact_spans
@@ -595,35 +628,22 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
             .instruments
             .measure_leaf(PointName::from(module_path!()), || {
                 out.clear();
-                self.owner.scratch_tokens.clear();
-                if self.owner.scratch_tokens.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
-                    self.owner
+                self.scratch.scratch_tokens.clear();
+                if self.scratch.scratch_tokens.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
+                    self.scratch
                         .scratch_tokens
                         .shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
                 }
                 self.tree
-                    .file_tokens(selection, &mut self.owner.scratch_tokens);
-                if self.owner.scratch_tokens.is_empty() {
-                    return Ok(());
-                }
-                let kind_count = program.body.flat_token_dispatch.len();
-                self.owner.flat_scratch.reset(kind_count);
-                self.owner
-                    .flat_scratch
-                    .populate_any_chunks(&program.body.flat_any_token_dispatch, active);
-                let mut runner = FlatTokenRunner {
+                    .file_tokens(selection, &mut self.scratch.scratch_tokens);
+                TokenRootsService::<I>::run_flat_tokens(
+                    self.scratch,
                     active,
                     program,
                     source,
                     line_starts,
-                    flat_scratch: &mut self.owner.flat_scratch,
                     out,
-                };
-                for &tok in &self.owner.scratch_tokens {
-                    let tbytes = slice_span(source, tok.span)?;
-                    runner.eval_token(tok, tbytes)?;
-                }
-                Ok(())
+                )
             })
     }
 }

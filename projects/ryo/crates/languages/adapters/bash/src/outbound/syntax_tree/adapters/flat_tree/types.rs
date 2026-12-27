@@ -353,6 +353,3 @@ pub(super) enum FactMiss {
     /// Numeric value exceeds the signed 64-bit integer range.
     Overflow,
 }
-
-/// Buffer wrapper for constructing canonical `ExpressionKey` strings.
-pub(super) struct KeyBuffer(pub(super) String);

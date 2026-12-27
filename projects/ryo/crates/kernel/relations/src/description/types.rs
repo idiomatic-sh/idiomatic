@@ -5,6 +5,7 @@ mod flow;
 mod syntax;
 
 pub use self::capabilities::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     FieldMultiplicity, MultiValuedFields, PropertySupport, ProviderCapabilities,
     RawNameNormalization, StringDecodedSource, SyntaxPropertyMask,
 };
@@ -220,9 +221,49 @@ pub enum SyntaxProperty {
     ConstantKey,
 }
 
-/// Suppression mechanisms shared by structural plans and providers.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum SuppressionKind {
-    /// Scoped directives attached to syntax.
-    Attributes,
+impl SyntaxProperty {
+    /// Closed catalog of all 41 syntax properties in canonical `SyntaxPropertyMask::bit` order (`0..41`).
+    pub const ALL: [Self; 41_usize] = [
+        Self::ExpressionKey,
+        Self::ExpressionPure,
+        Self::NumericRadix,
+        Self::NumericValue,
+        Self::NumericDigits,
+        Self::NumericSuffix,
+        Self::NumericFloat,
+        Self::RangeStart,
+        Self::NumericOrder,
+        Self::RangeEnd,
+        Self::StaticName,
+        Self::QualifiedName,
+        Self::NumericExact,
+        Self::StringDecoded,
+        Self::StringRaw,
+        Self::StringEscaped,
+        Self::DecorationTarget,
+        Self::DecorationArguments,
+        Self::DecorationItem,
+        Self::BindingId,
+        Self::BindingKind,
+        Self::BindingState,
+        Self::BindingAccess,
+        Self::BindingReads,
+        Self::BindingWrites,
+        Self::ScopeId,
+        Self::FlowReachable,
+        Self::FlowImplicitReturn,
+        Self::PatternStatus,
+        Self::PatternFlags,
+        Self::PatternCharacter,
+        Self::PatternClass,
+        Self::BindingDepth,
+        Self::BindingValueReads,
+        Self::BindingDeclaration,
+        Self::FlowPath,
+        Self::PatternSequence,
+        Self::PatternIssue,
+        Self::PatternReference,
+        Self::BindingTarget,
+        Self::ConstantKey,
+    ];
 }

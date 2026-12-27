@@ -18,16 +18,16 @@ use super::super::concepts::vm_ir::trie::{ClauseSet, KindLut, SplitKey, TextTrie
 use super::super::concepts::{compiler, evaluator, flow_reachability, screener, trie_dispatch};
 use super::super::interface::DirectMatchServicePort as _;
 use super::super::schema::internal::ScreenedClauseDelta;
-use super::super::schema::{BitWord, ClauseId, DirectProgram, FileContext, SourceBytes};
+use super::super::schema::{
+    BitWord, ClauseId, DirectProgram, FileContext, ScreenMode, SourceBytes,
+};
 use super::harness::{
-    DirectTestError, FixtureProvider, FixtureTree, QuietKit, RecordingPolicy, make_exec, make_node,
+    DirectTestError, FixtureProvider, FixtureTree, QuietKit, make_exec, make_node,
     run_fixture_plans, span,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, SyntaxToken, TokenSignificance,
-};
+use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSignificance};
 use ryo_language::{FieldCode, Flag, KindBits, SyntaxAcceptance};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
@@ -147,19 +147,24 @@ fn kind_lut_255_vs_256_buckets_and_trie_dispatch_across_boundary() -> Result<(),
         nodes,
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &program,
-        FileContext::from("boundary_kinds.rs"),
-        ByteSlice::from(b"0011223344".as_slice()),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &program,
+            FileContext::from("boundary_kinds.rs"),
+            ByteSlice::from(b"0011223344".as_slice()),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let got: Vec<(usize, u32, u32)> = hits
         .iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))
@@ -256,11 +261,12 @@ fn text_trie_and_spans_handle_65535_vs_65536_byte_keys_without_truncation()
             ),
         ],
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
 
     let str_65535 = String::from_utf8(key_65535).expect("ascii");
@@ -310,20 +316,22 @@ fn bit_is_set(words: &[BitWord], idx: usize) -> bool {
 }
 
 fn prepare_screener_tables<S>(
-    scr: &mut S,
+    scr: &S,
+    scratch: &mut screener::types::ScreenerScratch,
     tree: &FixtureTree<'_>,
     program: &DirectProgram,
     source: SourceBytes<'_>,
 ) where
     S: ScreenerServicePort,
 {
-    let mut session = S::TableSession::from((scr, tree));
+    let mut session = S::TableSession::from((scr, scratch, tree));
     let token_plan = session.prepare_tables(program, source);
     assert_eq!(token_plan.check_tokens, Flag::Lowered);
 }
 
 fn dispatch_trie_node<D>(
-    dispatcher: &mut D,
+    dispatcher: &D,
+    scratch: &mut trie_dispatch::interface::TrieDispatchScratch,
     tree: &FixtureTree<'_>,
     active: ActiveScreenView<'_>,
     input: TrieDispatchInput<'_, usize>,
@@ -332,7 +340,7 @@ fn dispatch_trie_node<D>(
 where
     D: TrieDispatchServicePort,
 {
-    let mut session = D::Session::from((dispatcher, tree));
+    let mut session = D::Session::from((dispatcher, scratch, tree));
     session.dispatch(active, input, out)
 }
 
@@ -412,33 +420,46 @@ fn screener_and_trie_dispatch_handle_65535_vs_65536_trie_activation_entries()
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     let tree = FixtureTree(&provider);
-    let policy = RecordingPolicy::default();
-    let eval =
-        evaluator::factory::new(&policy, flow_reachability::factory::new(QuietKit), QuietKit);
-    let mut scr = screener::factory::new(eval, QuietKit);
-    let mut dispatcher = trie_dispatch::factory::new(QuietKit);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(QuietKit), QuietKit);
+    let scr = screener::factory::new(eval, QuietKit);
+    let mut scr_scratch = scr.new_scratch();
+    let dispatcher = trie_dispatch::factory::new(QuietKit);
+    let mut td_scratch = dispatcher.new_scratch();
     let root_facts = provider.nodes[1].facts;
 
     // Case A: Only ALPHA admitted -> 65,535 delta entries activate node 65,535, NOT 65,536.
     assert_eq!(
-        scr.screen_file(&program, FileContext::from("a.rs"), SourceBytes(b"ALPHA")),
+        scr.screen_file(
+            &mut scr_scratch,
+            &program,
+            FileContext::from("a.rs"),
+            SourceBytes(b"ALPHA"),
+        ),
         Flag::Raised
     );
-    prepare_screener_tables(&mut scr, &tree, &program, SourceBytes(b"ALPHA"));
-    let view_a = scr.active_view();
+    prepare_screener_tables(
+        &scr,
+        &mut scr_scratch,
+        &tree,
+        &program,
+        SourceBytes(b"ALPHA"),
+    );
+    let view_a = scr.active_view(&scr_scratch);
     assert!(bit_is_set(view_a.trie_live, 65_535));
     assert!(!bit_is_set(view_a.trie_live, 65_536));
-    dispatcher.reset_file(Count(2));
+    dispatcher.reset_file(&mut td_scratch, Count(2));
     let mut out = Vec::new();
     dispatch_trie_node(
-        &mut dispatcher,
+        &dispatcher,
+        &mut td_scratch,
         &tree,
         view_a,
         TrieDispatchInput {
@@ -456,17 +477,29 @@ fn screener_and_trie_dispatch_handle_65535_vs_65536_trie_activation_entries()
 
     // Case B: Only OMEGA admitted -> 65,536 delta entries starting at 65,535 activate node 65,536.
     assert_eq!(
-        scr.screen_file(&program, FileContext::from("b.rs"), SourceBytes(b"OMEGA")),
+        scr.screen_file(
+            &mut scr_scratch,
+            &program,
+            FileContext::from("b.rs"),
+            SourceBytes(b"OMEGA"),
+        ),
         Flag::Raised
     );
-    prepare_screener_tables(&mut scr, &tree, &program, SourceBytes(b"OMEGA"));
-    let view_b = scr.active_view();
+    prepare_screener_tables(
+        &scr,
+        &mut scr_scratch,
+        &tree,
+        &program,
+        SourceBytes(b"OMEGA"),
+    );
+    let view_b = scr.active_view(&scr_scratch);
     assert!(bit_is_set(view_b.trie_live, 65_535));
     assert!(bit_is_set(view_b.trie_live, 65_536));
-    dispatcher.reset_file(Count(2));
+    dispatcher.reset_file(&mut td_scratch, Count(2));
     out.clear();
     dispatch_trie_node(
-        &mut dispatcher,
+        &dispatcher,
+        &mut td_scratch,
         &tree,
         view_b,
         TrieDispatchInput {
@@ -514,11 +547,12 @@ fn large_offset_fixture() -> (Vec<u8>, u32, FixtureProvider) {
             },
         )],
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     (source, base, provider)
 }
@@ -688,13 +722,17 @@ fn absolute_vm_positions_above_65536_preserve_lines_captures_and_desc_bounds()
                 && matches!(data.max_bound, DescUpperBound::BeforeStart(_))
     )));
 
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &program,
-        FileContext::from("large_pos.rs"),
-        ByteSlice::from(source.as_slice()),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &program,
+            FileContext::from("large_pos.rs"),
+            ByteSlice::from(source.as_slice()),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let got: Vec<(usize, u32, u32)> = hits
         .iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))

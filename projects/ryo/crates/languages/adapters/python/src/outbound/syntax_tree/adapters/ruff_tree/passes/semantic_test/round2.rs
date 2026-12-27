@@ -1,6 +1,7 @@
 //! Round 2 adversarial regression tests for Python qualification, semantic targets, and token ordering.
 
 use super::super::super::factory;
+use super::NoopLex;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
@@ -10,7 +11,9 @@ use crate::settings::Settings;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{
     FactBytesMatch, KindMask, NodeLookup, SemanticEdge, TokenSelection,
 };
@@ -65,6 +68,10 @@ impl TreeConsumerServicePort for DiffFactsConsumer {
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = DiffFactsWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }
@@ -249,6 +256,10 @@ impl<'s> TreeConsumerServicePort for LocateAndTokensConsumer<'s> {
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = LocateAndTokensWalk<'a, 's, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }

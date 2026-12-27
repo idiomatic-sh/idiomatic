@@ -2,6 +2,8 @@
 
 /// Clause metadata derivation helpers (required kinds, order guards, token-root metadata).
 mod meta;
+/// Compile-time `SemanticSummaryMask` extraction and indexed `BindingRootClause` classification.
+pub(super) mod semantic;
 
 use self::meta::{
     RequiredKindCollector, TokenRootInputs, build_token_root_presence, collect_key_only_slots,
@@ -516,6 +518,7 @@ impl DraftAssembly<'_> {
         });
         let exclude_in_root =
             compute_exclude_in_root(clause.extent, &root, &self.cond_list, &self.or_groups);
+        let required_semantic = semantic::extract_required_semantic(&root, &self.cond_list);
         let mut req_kinds = RequiredKindCollector {
             node_mask: KindMask::EMPTY,
             node_mask_any: Flag::Lowered,
@@ -554,6 +557,7 @@ impl DraftAssembly<'_> {
                 reuses_root_tokens: self.reuses_root_tokens,
                 needs_ancestors,
                 exclude_in_root,
+                required_semantic,
                 req_node_mask: req_kinds.node_mask,
                 req_node_mask_any: req_kinds.node_mask_any,
                 req_token_mask: req_kinds.token_mask,

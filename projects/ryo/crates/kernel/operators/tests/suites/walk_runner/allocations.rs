@@ -1,6 +1,6 @@
 //! Bounded heap allocation proof for `walk_runner` pre-parse file screening.
 
-use crate::composition::{self, FixtureProvider, PublishPolicy};
+use crate::composition::{self, FixtureProvider};
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ryo_language::Flag;
@@ -22,25 +22,26 @@ fn measure_walk_runner() {
     let program = compiler::factory::new(Off)
         .compile_with_capabilities(&grammar, caps, &plans)
         .expect("sample pack compiles");
-    let policy = PublishPolicy;
-    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
-    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let pass = walk_runner::concepts::walk_pass::factory::new(
         screener::factory::new(sc_eval, Off),
         token_roots::factory::new(Off),
         Off,
     );
-    let mut runner = walk_runner::factory::new(
+    let runner = walk_runner::factory::new(
         pass,
         matcher::factory::new(Off),
         trie_dispatch::factory::new(Off),
         eval,
         Off,
     );
+    let mut scratch = runner.new_scratch();
 
     // Warm internal screening bitsets once.
     assert_eq!(
         runner.screen_file(
+            &mut scratch,
             &program,
             FileContext::from("sample.rs"),
             SourceBytes::from(source.as_bytes()),
@@ -52,6 +53,7 @@ fn measure_walk_runner() {
     let before = HeapStats::get();
     {
         let admitted = hint::black_box(runner.screen_file(
+            &mut scratch,
             hint::black_box(&program),
             FileContext::from("sample.rs"),
             SourceBytes::from(source.as_bytes()),

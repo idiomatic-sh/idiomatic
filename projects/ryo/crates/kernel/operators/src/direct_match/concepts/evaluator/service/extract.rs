@@ -2,8 +2,9 @@
 
 use super::super::types::{
     EvalCtx, EvalReject, EvalSpanKey, ExcludedKey, FactEntry, FactRow, FactView, GovernedHit,
-    HitAnchor, HitKey, PolicyCache, ProjectedHit, PublishedHit, WinScalar,
+    HitAnchor, HitKey, ProjectedHit, PublishedHit, ScopedDirectivesCache, WinScalar,
 };
+use super::extent::TreeLineSource;
 use super::window_eval::StreamEvalScratch;
 use super::{condition, directives, extent, row_eval};
 use crate::compare::schema::{
@@ -20,7 +21,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{RawComment, SyntaxValu
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag, KindBits};
 use ryo_plan::compare_plan::types::{CompareCellType, ExtractExpr};
-use ryo_plan::pattern_plan::types::{MatchExtent, PolicyRequest};
+use ryo_plan::pattern_plan::types::{MatchExtent, PolicyScope};
 use std::rc::Rc;
 
 /// High-water retain capacity for reusable extraction cell buffers.
@@ -45,7 +46,7 @@ pub(super) struct AcceptedExtractRow<N> {
 }
 
 /// Accumulated extraction state mirroring ordinary `OutState` policy, exclusion, and directive tracking.
-pub(super) struct ExtractOutState<N, F> {
+pub(super) struct ExtractOutState<N> {
     /// Unconditionally or policy-approved surviving rows awaiting exclusion/earliest filtering.
     pub(super) accepted: Vec<AcceptedExtractRow<N>>,
     /// Comment-governed surviving rows awaiting directive suppression filtering.
@@ -58,11 +59,11 @@ pub(super) struct ExtractOutState<N, F> {
     pub(super) excluded: FxHashSet<ExcludedKey>,
     /// Earliest observed span per `HitKey` for `MatchExtent::First`.
     pub(super) earliest: FxHashMap<HitKey, EvalSpanKey>,
-    /// Lazily populated per-file policy suppression facts.
-    pub(super) policy_facts: PolicyCache<F>,
+    /// Lazily populated per-file scoped attribute directives.
+    pub(super) scoped_directives: ScopedDirectivesCache,
 }
 
-impl<N, F> ExtractOutState<N, F> {
+impl<N> ExtractOutState<N> {
     /// Construct an empty per-file extraction state accumulator.
     pub(super) fn new() -> Self {
         Self {
@@ -72,7 +73,7 @@ impl<N, F> ExtractOutState<N, F> {
             audits: Vec::new(),
             excluded: FxHashSet::default(),
             earliest: FxHashMap::default(),
-            policy_facts: PolicyCache::Empty,
+            scoped_directives: ScopedDirectivesCache::Unloaded,
         }
     }
 
@@ -141,7 +142,7 @@ impl<N, F> ExtractOutState<N, F> {
         let governed_rows = std::mem::take(&mut self.governed_rows);
         let audit_clauses: Vec<ClauseId> = audits.iter().map(|item| item.clause).collect();
         let outcome = directives::evaluate_governed_and_audits(
-            tree,
+            &TreeLineSource(tree),
             program,
             source,
             comments,
@@ -196,7 +197,7 @@ impl<N, F> ExtractOutState<N, F> {
         } else if !self.governed_hits.is_empty() {
             let comments = tree.comments();
             let mask = directives::governed_surviving_mask(
-                tree,
+                &TreeLineSource(tree),
                 program,
                 input.source,
                 comments,
@@ -276,27 +277,29 @@ pub(super) struct ExtractFinalizeInput<'a> {
     pub(super) source: SourceBytes<'a>,
 }
 
-/// Decision returned by `record_extract_candidate` when policy suppression must be checked.
+/// Decision returned by `record_extract_candidate` when scoped attribute suppression must be checked.
 pub(super) enum ExtractRecordAction<'a, N> {
     /// Row was already recorded, deferred to comment directives, excluded, or skipped.
     Done,
-    /// Row requires host `PolicyServicePort` suppression check before acceptance.
+    /// Row requires scoped attribute directive evaluation before acceptance.
     CheckSuppress {
-        /// Policy request from the clause.
-        req: &'a PolicyRequest,
+        /// Pre-split trimmed target diagnostic names.
+        targets: &'a [Box<str>],
+        /// Scope anchor (`Finding` or enclosing `Binding(slot)`).
+        owner: PolicyScope,
         /// Candidate accepted row awaiting approval.
         cand: AcceptedExtractRow<N>,
     },
 }
 
 /// Classify one surviving `FactRow` against extent, exclusion, earliest, and policy state.
-pub(super) fn record_extract_candidate<'a, N, F>(
+pub(super) fn record_extract_candidate<'a, N>(
     clause: &'a CompiledClause,
     cid: ClauseId,
     row: FactRow<N>,
     src: SourceBytes<'_>,
     line_starts: &[Count],
-    out: &mut ExtractOutState<N, F>,
+    out: &mut ExtractOutState<N>,
 ) -> ExtractRecordAction<'a, N>
 where
     N: Copy,
@@ -352,14 +355,17 @@ where
             });
             ExtractRecordAction::Done
         }
-        CompiledPolicy::Suppress(req) => ExtractRecordAction::CheckSuppress {
-            req,
-            cand: AcceptedExtractRow {
-                clause: cid,
-                published,
-                row,
-            },
-        },
+        CompiledPolicy::SuppressAttributes { targets, owner } => {
+            ExtractRecordAction::CheckSuppress {
+                targets,
+                owner: *owner,
+                cand: AcceptedExtractRow {
+                    clause: cid,
+                    published,
+                    row,
+                },
+            }
+        }
     }
 }
 

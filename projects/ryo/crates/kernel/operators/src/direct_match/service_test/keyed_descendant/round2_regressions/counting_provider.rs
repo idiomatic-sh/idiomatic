@@ -10,8 +10,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup, NodeOperator, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenSelection,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
+    NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -138,9 +138,11 @@ impl SyntaxTreeServicePort for CountingDescTree<'_> {
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<usize>) {}
     fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
     fn flow_region(&self, _entry: usize) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)

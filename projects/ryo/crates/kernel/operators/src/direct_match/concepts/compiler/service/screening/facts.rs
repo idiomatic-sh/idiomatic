@@ -1,9 +1,6 @@
 //! Nested-shape literal, regex, and syntax-fact pre-parse screening extractors.
 
-use super::super::super::constants::{
-    AMPERSAND_BYTES, BACKSLASH_BYTES, NON_ASCII_MARKER, TARGET_STRING, TARGET_TEMPLATE, WORD_MASK,
-    WORD_SHIFT,
-};
+use super::super::super::constants::{BACKSLASH_BYTES, NON_ASCII_MARKER, WORD_MASK, WORD_SHIFT};
 use super::super::super::types::{
     ByteBox, ByteSliceRef, CiAsciiWords, CompilerByte, CompilerStr, RarityScore, RegexScreenSpec,
     WordSlice,
@@ -16,6 +13,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
 use rustc_hash::FxHashSet;
 use ryo_language::Flag;
 use ryo_plan::pattern_plan::types::Comparison;
+use ryo_relations::description::types::EscapeIntroducers;
 use std::slice;
 
 /// Returns whether `bytes` looks like a selective identifier literal.
@@ -30,22 +28,14 @@ fn ok_ident(bytes: ByteSliceRef<'_>) -> Flag {
     if ok { Flag::Raised } else { Flag::Lowered }
 }
 
-/// Returns whether `bytes` is a selective binding-target identifier (excluding generic placeholders).
-fn ok_target(bytes: ByteSliceRef<'_>) -> Flag {
-    if ok_ident(bytes) == Flag::Raised && bytes.0 != TARGET_STRING && bytes.0 != TARGET_TEMPLATE {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
 /// Extracts literal screen groups from a `BindingTarget` fact test.
 ///
-/// Callers MUST invoke this ONLY when `static_name_raw_bytes == RawNameNormalization::VerbatimOrBackslashEscaped`.
+/// Callers MUST invoke this ONLY when `capabilities.binding_target_source == BindingTargetSource::Verbatim`
+/// and `capabilities.static_name_raw_bytes == RawNameNormalization::VerbatimOrBackslashEscaped`.
 pub(super) fn screen_binding_target_fact(ft: &CompiledFactTest, sink: &mut LiteralScreenSink<'_>) {
     match (ft.operator, &ft.expected) {
         (Comparison::Equal, CompiledFactConst::Bytes(bytes))
-            if ok_target(ByteSliceRef(bytes)) == Flag::Raised =>
+            if ok_ident(ByteSliceRef(bytes)) == Flag::Raised =>
         {
             let words: [Box<[u8]>; 3] = [
                 bytes.clone(),
@@ -59,7 +49,7 @@ pub(super) fn screen_binding_target_fact(ft: &CompiledFactTest, sink: &mut Liter
                 && byte_set.len() <= 6
                 && byte_set
                     .iter()
-                    .all(|bytes| ok_target(ByteSliceRef(bytes)) == Flag::Raised) =>
+                    .all(|bytes| ok_ident(ByteSliceRef(bytes)) == Flag::Raised) =>
         {
             let mut words: Vec<Box<[u8]>> = byte_set.to_vec();
             words.push(BACKSLASH_BYTES.into());
@@ -368,17 +358,30 @@ impl RareDecodedCollector {
         Flag::Raised
     }
 
-    /// Pushes the collected rare bytes alongside `\` and `&` escape sentinels into `sink`.
-    fn push_into(&self, sink: &mut LiteralScreenSink<'_>) {
+    /// Pushes the collected rare bytes alongside capability-derived escape sentinels into `sink`.
+    fn push_into(&self, introducers: EscapeIntroducers, sink: &mut LiteralScreenSink<'_>) {
         if self.rares.is_empty() || self.rares.len() > 4 {
+            return;
+        }
+        if introducers == EscapeIntroducers::DoubledQuote
+            && self.rares.iter().any(|&byte| matches!(byte, b'\'' | b'"'))
+        {
             return;
         }
         let mut words: Vec<Box<[u8]>> = Vec::with_capacity(self.rares.len() + 2);
         for &byte in &self.rares {
             words.push(Box::new([byte]));
         }
-        words.push(BACKSLASH_BYTES.into());
-        words.push(AMPERSAND_BYTES.into());
+        match introducers {
+            EscapeIntroducers::None => {}
+            EscapeIntroducers::Backslash | EscapeIntroducers::DoubledQuote => {
+                words.push(BACKSLASH_BYTES.into());
+            }
+            EscapeIntroducers::BackslashAndAmpersand => {
+                words.push(BACKSLASH_BYTES.into());
+                words.push(Box::new(*b"&"));
+            }
+        }
         sink.push_group(WordSlice(&words));
     }
 }
@@ -386,21 +389,24 @@ impl RareDecodedCollector {
 /// Extracts sound single-rare-byte file-level screen groups from a `StringDecoded` fact test.
 ///
 /// Callers MUST invoke this ONLY when `string_decoded_source == StringDecodedSource::LocalSpan`.
-/// Single non-alphanumeric ASCII punctuation bytes paired with `\\` and `&` remain sound even
-/// under adjacent string concatenation, backslash escapes, and HTML/Markdown character references.
-pub(super) fn screen_string_decoded_fact(ft: &CompiledFactTest, sink: &mut LiteralScreenSink<'_>) {
+/// Escape sentinels are derived purely from `introducers`.
+pub(super) fn screen_string_decoded_fact(
+    ft: &CompiledFactTest,
+    introducers: EscapeIntroducers,
+    sink: &mut LiteralScreenSink<'_>,
+) {
     let mut collector = RareDecodedCollector::new();
     match (ft.operator, &ft.expected) {
         (Comparison::Equal, CompiledFactConst::Bytes(bytes)) => {
             let rare = pick_rare_decoded_byte(bytes);
             if rare.0 != 0 {
                 collector.record_unique(rare.0);
-                collector.push_into(sink);
+                collector.push_into(introducers, sink);
             }
         }
         (Comparison::In, CompiledFactConst::ByteSet(byte_set)) => {
             if collector.collect_set(byte_set) == Flag::Raised {
-                collector.push_into(sink);
+                collector.push_into(introducers, sink);
             }
         }
         (Comparison::Matches, CompiledFactConst::Regex(re)) => match &**re {
@@ -408,17 +414,17 @@ pub(super) fn screen_string_decoded_fact(ft: &CompiledFactTest, sink: &mut Liter
                 let rare = pick_rare_decoded_byte(prefix);
                 if rare.0 != 0 {
                     collector.record_unique(rare.0);
-                    collector.push_into(sink);
+                    collector.push_into(introducers, sink);
                 }
             }
             CompiledRegex::ExactOneOf(alts) => {
                 if collector.collect_set(alts) == Flag::Raised {
-                    collector.push_into(sink);
+                    collector.push_into(introducers, sink);
                 }
             }
             CompiledRegex::AnyAsciiOrWords(data) if data.mask == [0, 0] => {
                 if collector.collect_set(&data.words) == Flag::Raised {
-                    collector.push_into(sink);
+                    collector.push_into(introducers, sink);
                 }
             }
             CompiledRegex::Full(data) => {
@@ -430,7 +436,7 @@ pub(super) fn screen_string_decoded_fact(ft: &CompiledFactTest, sink: &mut Liter
                             continue;
                         }
                         if collector.collect_alts(alts) == Flag::Raised {
-                            collector.push_into(sink);
+                            collector.push_into(introducers, sink);
                         }
                     }
                 }

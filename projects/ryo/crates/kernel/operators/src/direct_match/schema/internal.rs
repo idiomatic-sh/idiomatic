@@ -13,7 +13,7 @@ use rustc_hash::FxHashSet;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, TokenSelection};
 use ryo_language::{Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, EdgeKey, EdgePath, MatchElement, Navigation, PolicyRequest, Seal,
+    CaptureMode, EdgeKey, EdgePath, MatchElement, Navigation, PolicyScope, Seal,
 };
 use ryo_table::table::types::Count;
 
@@ -144,8 +144,13 @@ pub(crate) struct FactRead {
 pub(crate) enum CompiledPolicy {
     /// Always emit matched findings without suppression.
     Unconditional,
-    /// Host-level policy suppression request.
-    Suppress(PolicyRequest),
+    /// Scoped attribute suppression request with pre-split trimmed target names.
+    SuppressAttributes {
+        /// Pre-split trimmed target diagnostic names (zero per-hit splitting).
+        targets: Box<[Box<str>]>,
+        /// Scope anchor (`Finding` or enclosing `Binding(slot)`).
+        owner: PolicyScope,
+    },
     /// Suppress findings covered by matching inline comments for these rule codes.
     Comments(Box<[Box<str>]>),
     /// Audit inline suppression comments matching these rule codes.
@@ -482,6 +487,12 @@ pub(crate) struct BaseAdmitState {
     pub(crate) screened_delta_bits: Box<[u64]>,
     /// Dense map from clause ordinal to index in `screened_deltas` (`u16::MAX` if absent).
     pub(crate) screened_delta_slot: Box<[u16]>,
+    /// Bitset of emit clauses having a non-empty `required_semantic` summary mask.
+    pub(crate) semantic_screen_bits: Box<[u64]>,
+    /// Bitset of emit clauses dispatched through `binding_root_clauses`.
+    pub(crate) binding_root_bits: Box<[u64]>,
+    /// Bitset of emit clauses requiring a preorder AST traversal.
+    pub(crate) ast_clause_bits: Box<[u64]>,
     /// Per-screened-exclude-clause activation deltas.
     pub(crate) exclude_deltas: Box<[ScreenedClauseDelta]>,
 }

@@ -3,11 +3,14 @@
 use crate::compare::schema::{CompiledExtractSpec, ExtractedRow};
 use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::{
-    CompiledCondition, CompiledOrGroup, DirectHit, DirectProgram, FileContext, SourceBytes,
+    CompiledCondition, CompiledOrGroup, DirectHit, DirectProgram, FileContext, LexicalNoNode,
+    SourceBytes,
 };
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 
 /// Incremental per-file streaming evaluator consuming bounded `HitSlab` chunks directly during walk passes.
 pub trait EvalStreamServicePort<Node> {
@@ -157,6 +160,24 @@ pub trait EvaluatorSessionServicePort<Node> {
     ) -> Result<Vec<ExtractedRow>, WalkError>;
 }
 
+/// Incremental per-file streaming evaluator for lexical-only rejected-file hits (`LexicalNoNode`).
+pub trait LexicalEvalStreamServicePort {
+    /// Evaluate one bounded chunk of lexical structural hits before the caller clears `hits`.
+    ///
+    /// # Errors
+    /// Propagates lexical token-fact or span errors.
+    fn push_chunk(&mut self, hits: &mut HitSlab<LexicalNoNode>) -> Result<(), WalkError>;
+
+    /// Report whether zero lexical structural hits were observed across all chunks and `final_hits`.
+    fn is_empty_with(&self, final_hits: &HitSlab<LexicalNoNode>) -> Flag;
+
+    /// Evaluate any remaining hits in `final_hits`, apply comment directives, and emit deduplicated hits.
+    ///
+    /// # Errors
+    /// Propagates lexical token-fact, directive, or span errors.
+    fn finish(self, final_hits: &mut HitSlab<LexicalNoNode>) -> Result<Vec<DirectHit>, WalkError>;
+}
+
 /// Evaluate pre-parse file gates and construct per-file post-structural evaluation sessions.
 pub trait EvaluatorServicePort {
     /// Per-file session handle borrowing `&'a Self` and `&'a T`.
@@ -164,6 +185,22 @@ pub trait EvaluatorServicePort {
         + From<(&'a Self, &'a T)>
     where
         Self: 'a;
+
+    /// Per-file lexical-only streaming evaluator borrowing `&'s Self` and `&'s L`.
+    type LexicalStream<'s, L: LexicalFileServicePort + 's>: LexicalEvalStreamServicePort
+    where
+        Self: 's;
+
+    /// Begin a streaming lexical-only evaluation session over `lexical`, `program`, `file`, and `source`.
+    fn begin_lexical_evaluate<'s, L>(
+        &'s self,
+        lexical: &'s L,
+        program: &'s DirectProgram,
+        file: FileContext<'s>,
+        source: SourceBytes<'s>,
+    ) -> Self::LexicalStream<'s, L>
+    where
+        L: LexicalFileServicePort + 's;
 
     /// Evaluate file-only conditions and file-only `or` groups before parsing a file.
     fn file_guards_hold(

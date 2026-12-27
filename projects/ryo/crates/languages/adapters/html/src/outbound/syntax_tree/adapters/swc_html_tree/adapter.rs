@@ -21,9 +21,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
-    TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask,
+    NodeFacts, NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
+    SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapabilities;
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
@@ -170,6 +170,8 @@ pub(super) struct HtmlTreeReader<'ast, I> {
     comments: OnceCell<Box<[RawComment]>>,
     /// Lazily materialized document-scoped HTML5 `id` binding table.
     bindings: OnceCell<IdBindingTable<'ast>>,
+    /// Reusable per-file scratch buffer for canonical `ExpressionKey` formatting.
+    expr_key_scratch: RefCell<String>,
 }
 
 impl<'ast, I> From<HtmlTreeInput<'ast, I>> for HtmlTreeReader<'ast, I> {
@@ -186,6 +188,7 @@ impl<'ast, I> From<HtmlTreeInput<'ast, I>> for HtmlTreeReader<'ast, I> {
             instruments: input.instruments,
             comments: OnceCell::new(),
             bindings: OnceCell::new(),
+            expr_key_scratch: RefCell::new(String::new()),
         }
     }
 }
@@ -558,6 +561,13 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
                 },
             );
         }
+        if property == SyntaxProperty::ExpressionKey {
+            return Ok(facts::with_expression_key_bytes(
+                node,
+                &self.expr_key_scratch,
+                inspect,
+            ));
+        }
         if let SyntaxValue::Text(text) = self.fact(node, property)? {
             Ok(FactBytesMatch::Found(inspect(text.as_bytes())))
         } else {
@@ -660,8 +670,18 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for HtmlTreeReader<'ast, I> {
     }
 
     #[inline]
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        out.clear();
+    }
+
+    #[inline]
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
+    }
+
+    #[inline]
+    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        out.clear();
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {

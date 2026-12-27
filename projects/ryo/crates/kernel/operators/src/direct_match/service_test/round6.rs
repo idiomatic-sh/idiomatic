@@ -6,10 +6,10 @@
 use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::FileContext;
+use super::super::schema::{FileContext, ScreenMode};
 use super::harness::{
-    DirectTestError, FixtureNode, QuietKit, RecordingPolicy, TestPreorderWalk, make_exec,
-    make_leaf_node, make_node, test_caps, test_fact_bytes,
+    DirectTestError, FixtureNode, QuietKit, TestPreorderWalk, make_exec, make_leaf_node, make_node,
+    test_caps, test_fact_bytes,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -19,8 +19,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup, NodeOperator, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenSelection,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
+    NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -147,9 +147,11 @@ impl SyntaxTreeServicePort for Round6Tree<'_> {
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<usize>) {}
     fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
     fn flow_region(&self, _entry: usize) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
@@ -263,13 +265,17 @@ fn r6_mixed_field_ordinals_produce_zero_false_positives_by_field_index()
         test_caps(),
         &[mixed_field_after_plan(2, Seal::Last)],
     )?;
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &prog,
-        FileContext::from("mixed_fi.rs"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("mixed_fi.rs"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     assert!(
         hits.is_empty(),
         "calls at field-1 ordinals 0 and 1 must NOT match each other by field_index"
@@ -282,11 +288,15 @@ fn r6_mixed_field_ordinals_produce_zero_false_positives_by_field_index()
         test_caps(),
         &[mixed_field_after_plan(4, Seal::Exists)],
     )?;
-    let cross_hits = exec.execute(
-        &cross_prog,
-        FileContext::from("mixed_fi_pos.rs"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let cross_hits = exec
+        .execute(
+            &mut scratch,
+            &cross_prog,
+            FileContext::from("mixed_fi_pos.rs"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     assert_eq!(
         cross_hits.len(),
         1,
@@ -385,13 +395,17 @@ fn r6_correlated_keyed_sibling_index_is_uncached_for_outer_join() -> Result<(), 
     };
     let prog =
         compiler.compile_with_capabilities(&[], test_caps(), &[correlated_outer_join_plan()])?;
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &prog,
-        FileContext::from("correlated_keyed.rs"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("correlated_keyed.rs"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     assert_eq!(
         hits.len(),
         1,
@@ -516,13 +530,17 @@ fn r6_nested_keyed_sibling_inside_outer_collect_keys_preserves_outer_matches()
         test_caps(),
         &[nested_keyed_collect_keys_plan()],
     )?;
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &prog,
-        FileContext::from("nested_keyed.rs"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("nested_keyed.rs"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     assert_eq!(
         hits.len(),
         1,

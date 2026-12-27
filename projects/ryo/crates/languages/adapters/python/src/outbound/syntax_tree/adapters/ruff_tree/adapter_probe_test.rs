@@ -15,8 +15,13 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
+use ryo_language::walk::concepts::syntax_stream::schema::{BindingState, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    BindingNodeFilter, FactBytesMatch, FileSemanticSummary, SemanticEdge, SemanticSummaryMask,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::contract::{
     ProviderContractSpec, ProviderTelemetryProbe, StorageTelemetry,
     check_provider_invariants_with_probe,
@@ -28,8 +33,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{
-    ByteSpan, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
-    SyntaxProperty,
+    ByteSpan, Flag, Instruments, MeasurementCount, NameText, OutcomeName, PointName,
+    SyntaxAcceptance, SyntaxProperty,
 };
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -206,11 +211,29 @@ impl<'a, T> From<(&'a mut SemanticQueryConsumer, &'a T)> for SemanticQueryWalk<'
     }
 }
 
+struct NoopLex;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLex {
+    fn from((_consumer, _lexical): (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLex {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
 impl TreeConsumerServicePort for SemanticQueryConsumer {
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = SemanticQueryWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }
@@ -221,10 +244,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for SemanticQueryWalk<'_, T> 
         let mut kids = Vec::new();
         while let Some(node) = stack.pop() {
             let val = self.1.fact(node, SyntaxProperty::BindingState)?;
-            if !matches!(
-                val,
-                ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue::Absent
-            ) {
+            if !matches!(val, SyntaxValue::Absent) {
                 self.0.hits += 1_usize;
             }
             kids.clear();
@@ -262,12 +282,12 @@ fn provider_invariants_with_probe() {
         },
         &probe,
     );
-    // The standard contract walks structure, tokens, comments, and StaticName — semantic tables
-    // MUST stay 100% dormant throughout!
+    // The standard contract runs lazy/dormancy checks (asserted dormant inside the harness), then
+    // finishes with exhaustive capability consistency (1 semantic build + 1 binding_target build).
     assert_eq!(
         semantic_calls.load(Ordering::Relaxed),
-        0_usize,
-        "ruff_tree semantic pass must stay dormant when only structure/tokens/comments/StaticName are queried"
+        2_usize,
+        "ruff_tree capability consistency runs semantic + binding_target once after dormancy checks"
     );
 
     // Now trigger semantic analysis on a large file (~6,000 bindings), then reuse storage on a tiny
@@ -286,7 +306,7 @@ fn provider_invariants_with_probe() {
         );
     assert_eq!(big_status, Ok(SyntaxAcceptance::Accepted));
     assert!(sem_consumer.hits >= 6_000_usize);
-    assert_eq!(semantic_calls.load(Ordering::Relaxed), 1_usize);
+    assert_eq!(semantic_calls.load(Ordering::Relaxed), 3_usize);
     let peak_semantic = storage.semantic.retained_capacity_bytes();
     assert!(
         peak_semantic > PySemantic::soft_cap_bytes(),
@@ -302,7 +322,7 @@ fn provider_invariants_with_probe() {
             ByteSlice::from(b"x = 1\n".as_slice()),
         );
     assert_eq!(tiny_status, Ok(SyntaxAcceptance::Accepted));
-    assert_eq!(semantic_calls.load(Ordering::Relaxed), 2_usize);
+    assert_eq!(semantic_calls.load(Ordering::Relaxed), 4_usize);
     let after_tiny = probe.sample(&storage).retained_bytes;
     assert!(
         after_tiny <= cap_bytes,
@@ -328,6 +348,10 @@ impl TreeConsumerServicePort for BindingTargetConsumer {
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = BindingTargetWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }
@@ -408,4 +432,189 @@ fn binding_target_table_reuses_worker_storage_across_files() {
     assert_eq!(texts_ptr_b, texts_ptr_a);
     assert_eq!(texts_cap_b, texts_cap_a);
     assert!(measure_storage_bytes(&storage) <= storage_cap_bytes());
+}
+
+struct BindingAuditConsumer {
+    checked: bool,
+}
+
+struct BindingAuditWalk<'a, T>(&'a mut BindingAuditConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut BindingAuditConsumer, &'a T)> for BindingAuditWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut BindingAuditConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for BindingAuditConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = BindingAuditWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
+    where
+        Self: 'a;
+}
+
+fn node_matches_filter<T>(
+    tree: &T,
+    node: T::Node,
+    filter: BindingNodeFilter,
+) -> Result<bool, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    Ok(match filter {
+        BindingNodeFilter::ZeroRead => {
+            tree.fact(node, SyntaxProperty::BindingReads)? == SyntaxValue::Number(0_i64.into())
+        }
+        BindingNodeFilter::ZeroValueRead => {
+            tree.fact(node, SyntaxProperty::BindingValueReads)? == SyntaxValue::Number(0_i64.into())
+        }
+        BindingNodeFilter::SingleRead => {
+            tree.fact(node, SyntaxProperty::BindingReads)? == SyntaxValue::Number(1_i64.into())
+        }
+        BindingNodeFilter::Unbound => {
+            tree.fact(node, SyntaxProperty::BindingState)?
+                == SyntaxValue::BindingState(BindingState::Unbound)
+        }
+        BindingNodeFilter::AlternativeDeclarations => {
+            tree.fact(node, SyntaxProperty::BindingState)?
+                == SyntaxValue::BindingState(BindingState::AlternativeDeclarations)
+        }
+        BindingNodeFilter::Shadowed => {
+            tree.has_semantic_edge(node, SemanticEdge::Shadowed) == Flag::Raised
+        }
+        BindingNodeFilter::WriteWithoutRead => matches!(
+            (
+                tree.fact(node, SyntaxProperty::BindingWrites)?,
+                tree.fact(node, SyntaxProperty::BindingReads)?,
+            ),
+            (SyntaxValue::Number(writes), SyntaxValue::Number(reads))
+                if i64::from(writes) > 0_i64 && i64::from(reads) == 0_i64
+        ),
+        BindingNodeFilter::AllBindings => {
+            tree.fact(node, SyntaxProperty::BindingAccess)? != SyntaxValue::Absent
+        }
+    })
+}
+
+fn assert_python_summary_bits(summary: SemanticSummaryMask) {
+    for bit in [
+        SemanticSummaryMask::HAS_ZERO_READ_BINDING,
+        SemanticSummaryMask::HAS_ZERO_VALUE_READ_BINDING,
+        SemanticSummaryMask::HAS_SINGLE_READ_BINDING,
+        SemanticSummaryMask::HAS_UNBOUND_NAME,
+        SemanticSummaryMask::HAS_ALT_DECL_BINDING,
+        SemanticSummaryMask::HAS_SHADOWED_BINDING,
+        SemanticSummaryMask::HAS_WRITE_WITHOUT_READ,
+    ] {
+        assert_eq!(summary.contains(bit), Flag::Raised, "expected bit {bit:?}");
+    }
+    assert_eq!(
+        summary.contains(SemanticSummaryMask::HAS_UNREACHABLE_FLOW),
+        Flag::Lowered
+    );
+    assert_eq!(
+        summary.contains(SemanticSummaryMask::HAS_IMPLICIT_RETURN),
+        Flag::Lowered
+    );
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingAuditWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let mut preorder = Vec::new();
+        let mut stack = vec![self.1.root()];
+        let mut children = Vec::new();
+        while let Some(node) = stack.pop() {
+            preorder.push(node);
+            children.clear();
+            self.1.children(node, &mut children);
+            for child in children.iter().rev().copied() {
+                stack.push(child);
+            }
+        }
+        let filters = [
+            BindingNodeFilter::ZeroRead,
+            BindingNodeFilter::ZeroValueRead,
+            BindingNodeFilter::SingleRead,
+            BindingNodeFilter::Unbound,
+            BindingNodeFilter::AlternativeDeclarations,
+            BindingNodeFilter::Shadowed,
+            BindingNodeFilter::WriteWithoutRead,
+            BindingNodeFilter::AllBindings,
+        ];
+        let mut indexed = Vec::new();
+        let mut expected = Vec::new();
+        for filter in filters {
+            expected.clear();
+            for &node in &preorder {
+                if node_matches_filter(self.1, node, filter)? {
+                    expected.push(node);
+                }
+            }
+            self.1.binding_nodes(filter, &mut indexed);
+            assert!(
+                indexed == expected,
+                "mismatch for filter {filter:?}: got {} nodes, expected {}",
+                indexed.len(),
+                expected.len()
+            );
+        }
+        let FileSemanticSummary::Supported(summary) = self.1.semantic_summary() else {
+            panic!("Python must support semantic_summary");
+        };
+        assert_python_summary_bits(summary);
+        self.0.checked = true;
+        Ok(())
+    }
+}
+
+#[test]
+fn python_binding_nodes_and_semantic_summary_match_full_ast_scan() {
+    let src = concat!(
+        "outer = 1\n",
+        "def f(unused, single):\n",
+        "    if single:\n",
+        "        alt = 1\n",
+        "    else:\n",
+        "        alt = 2\n",
+        "    del_only = 10\n",
+        "    del del_only\n",
+        "    written_only = 1\n",
+        "    written_only = 2\n",
+        "    outer = 9\n",
+        "    return outer + alt + unknown_global\n",
+    );
+    let provider = crate::factory::new(crate::fixtures::contract::QuietKit, Settings::latest());
+    let mut storage = provider.storage();
+    let mut consumer = BindingAuditConsumer { checked: false };
+    let status = open_audit(
+        &provider,
+        &mut consumer,
+        &mut storage,
+        NameText::from("audit.py"),
+        ByteSlice::from(src.as_bytes()),
+    )
+    .expect("open audit.py");
+    assert_eq!(status, SyntaxAcceptance::Accepted);
+    assert!(consumer.checked);
+}
+
+fn open_audit<P, C>(
+    provider: &P,
+    consumer: &mut C,
+    storage: &mut P::Storage,
+    file: NameText<'_>,
+    source: ByteSlice<'_>,
+) -> Result<SyntaxAcceptance, WalkError>
+where
+    P: SyntaxTreeProviderServicePort,
+    C: TreeConsumerServicePort,
+{
+    let mut session = P::Session::from((provider, consumer, storage));
+    session.open_tree(file, source)
 }

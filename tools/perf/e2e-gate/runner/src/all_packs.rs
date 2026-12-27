@@ -384,7 +384,6 @@ mod tests {
     use super::*;
     use crate::module_paths;
     use exclusive::ExclusiveProfiler;
-    use ryo_sdk::query::language::walk::concepts::policy::interface::PolicyServicePort;
     use ryo_sdk::query::language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
     use ryo_sdk::query::{
         BatchBytes, BatchPath, BoundProvider, CompiledQuery, ProfileRecording, ProviderName,
@@ -453,7 +452,7 @@ mod tests {
         line
     }
 
-    fn compile_fused_pack<W: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync>(
+    fn compile_fused_pack<W: SyntaxTreeProviderServicePort + Send + Sync>(
         worker: W,
         language_name: &str,
         pack: &Path,
@@ -511,9 +510,7 @@ mod tests {
         (rules, compiled)
     }
 
-    fn verify_pack_cases<
-        W: SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync,
-    >(
+    fn verify_pack_cases<W: SyntaxTreeProviderServicePort + Clone + Send + Sync>(
         worker: W,
         language: PackLanguage,
         expectation: ExpectationKind,
@@ -536,7 +533,7 @@ mod tests {
             spec.fragment_prefix,
             rules.len()
         );
-        let mut runner = ryo_sdk::factory::new(
+        let runner = ryo_sdk::factory::new(
             compiled.clone(),
             RunConfig::single_worker().with_instruments(kit),
         );
@@ -681,12 +678,12 @@ mod tests {
         (rules, compiled)
     }
 
-    fn run_smoke<W: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync>(
+    fn run_smoke<W: SyntaxTreeProviderServicePort + Send + Sync>(
         compiled: CompiledQuery<W>,
         file: &str,
         bytes: &[u8],
     ) -> Vec<ryo_sdk::query::MatchHit> {
-        let mut runner = ryo_sdk::factory::new(
+        let runner = ryo_sdk::factory::new(
             compiled,
             RunConfig::single_worker().with_instruments(ExclusiveProfiler::default()),
         );

@@ -1,10 +1,11 @@
 //! Representation boundaries used by the description contract.
 
 use super::types::{
-    ChildOrdinal, FieldCode, FieldMultiplicity, FieldWord, FixedName, FlowOperator, GrammarClosure,
-    KindBits, KindVocabulary, KindWord, LanguageName, MultiValuedFields, PropertyId,
-    PropertySupport, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-    SuppressionKind, SyntaxAcceptance, SyntaxProperty, SyntaxPropertyMask, UnknownFlowOperator,
+    BindingRootSupport, BindingTargetSource, ChildOrdinal, DirectiveSupport, EscapeIntroducers,
+    FieldCode, FieldMultiplicity, FieldWord, FixedName, FlowOperator, GrammarClosure, KindBits,
+    KindVocabulary, KindWord, LanguageName, MultiValuedFields, PropertyId, PropertySupport,
+    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxAcceptance,
+    SyntaxProperty, SyntaxPropertyMask, UnknownFlowOperator,
 };
 use strum::{EnumCount as _, IntoEnumIterator as _};
 
@@ -95,10 +96,58 @@ fn syntax_property_surface_is_frozen() {
         SyntaxProperty::BindingTarget,
         SyntaxProperty::ConstantKey,
     ];
-    assert_eq!(SyntaxProperty::COUNT, 41);
+    assert_eq!(SyntaxProperty::COUNT, 41_usize);
+    assert_eq!(SyntaxProperty::ALL, properties);
     assert_eq!(SyntaxProperty::iter().collect::<Vec<_>>(), properties);
     assert_eq!(size_of_val(&properties), properties.len());
-    assert_eq!(size_of_val(&SuppressionKind::Attributes), 0);
+    let mut union_bits = 0_u64;
+    for (idx, prop) in properties.iter().copied().enumerate() {
+        let shift = u32::try_from(idx).unwrap_or(u32::MAX);
+        let expected_bit = 1_u64 << shift;
+        assert_eq!(
+            SyntaxPropertyMask::bit(prop),
+            expected_bit,
+            "SyntaxProperty::{prop:?} bit index drifted from {idx}"
+        );
+        assert_eq!(
+            union_bits & expected_bit,
+            0_u64,
+            "duplicate bit for {prop:?}"
+        );
+        union_bits |= expected_bit;
+    }
+    assert_eq!(union_bits, (1_u64 << 41_u32) - 1_u64);
+}
+
+#[test]
+fn capability_enum_domains_are_closed() {
+    let (EscapeIntroducers::None
+    | EscapeIntroducers::Backslash
+    | EscapeIntroducers::BackslashAndAmpersand
+    | EscapeIntroducers::DoubledQuote) = EscapeIntroducers::None;
+    let (BindingTargetSource::Verbatim | BindingTargetSource::MayBeSynthetic) =
+        BindingTargetSource::Verbatim;
+    let (DirectiveSupport::Unsupported | DirectiveSupport::ScopedAttributes) =
+        DirectiveSupport::Unsupported;
+    let (BindingRootSupport::Unsupported | BindingRootSupport::Supported) =
+        BindingRootSupport::Unsupported;
+    assert_ne!(EscapeIntroducers::None, EscapeIntroducers::Backslash);
+    assert_ne!(
+        EscapeIntroducers::BackslashAndAmpersand,
+        EscapeIntroducers::DoubledQuote
+    );
+    assert_ne!(
+        BindingTargetSource::Verbatim,
+        BindingTargetSource::MayBeSynthetic
+    );
+    assert_ne!(
+        DirectiveSupport::Unsupported,
+        DirectiveSupport::ScopedAttributes
+    );
+    assert_ne!(
+        BindingRootSupport::Unsupported,
+        BindingRootSupport::Supported
+    );
 }
 
 #[test]
@@ -109,8 +158,16 @@ fn provider_capabilities_and_flow_operator_contracts() {
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::ScopedAttributes,
+        binding_root_axis: BindingRootSupport::Supported,
     };
     assert_eq!(caps.static_name_raw_bytes, RawNameNormalization::Normalized);
+    assert_eq!(caps.escape_introducers, EscapeIntroducers::Backslash);
+    assert_eq!(caps.binding_target_source, BindingTargetSource::Verbatim);
+    assert_eq!(caps.scoped_directives, DirectiveSupport::ScopedAttributes);
+    assert_eq!(caps.binding_root_axis, BindingRootSupport::Supported);
     for prop in SyntaxProperty::iter() {
         assert_eq!(
             caps.supported_properties.support(prop),

@@ -16,7 +16,9 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeLookup, SemanticEdge, SiblingEdges, TokenSelection,
 };
@@ -28,6 +30,42 @@ use ryo_language::{ByteSpan, Flag, KindBits, NameText, SyntaxAcceptance, SyntaxP
 use std::thread::Builder as ThreadBuilder;
 use strum::IntoEnumIterator as _;
 
+struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from(_: (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+macro_rules! impl_tree_consumer {
+    ($consumer:ty, $walk:ident) => {
+        impl<'a, T> From<(&'a mut $consumer, &'a T)> for $walk<'a, T> {
+            fn from((consumer, tree): (&'a mut $consumer, &'a T)) -> Self {
+                Self(consumer, tree)
+            }
+        }
+        impl TreeConsumerServicePort for $consumer {
+            fn finish_unreported(&mut self) {}
+            fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+            type Walk<'a, T: SyntaxTreeServicePort + 'a>
+                = $walk<'a, T>
+            where
+                Self: 'a;
+            type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+                = NoopLexicalWalk
+            where
+                Self: 'a;
+        }
+    };
+}
+
 #[derive(Default)]
 struct EdgeConsumer {
     var_decls: usize,
@@ -36,21 +74,7 @@ struct EdgeConsumer {
 }
 
 struct EdgeWalk<'a, T>(&'a mut EdgeConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut EdgeConsumer, &'a T)> for EdgeWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut EdgeConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for EdgeConsumer {
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = EdgeWalk<'a, T>
-    where
-        Self: 'a;
-}
+impl_tree_consumer!(EdgeConsumer, EdgeWalk);
 
 impl<T> TreeWalkServicePort for EdgeWalk<'_, T>
 where
@@ -165,21 +189,7 @@ fn run_semantic_edges() -> Result<Value, Failure> {
 
 struct WsPresenceConsumer(Flag);
 struct WsPresenceWalk<'a, T>(&'a mut WsPresenceConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut WsPresenceConsumer, &'a T)> for WsPresenceWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut WsPresenceConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for WsPresenceConsumer {
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = WsPresenceWalk<'a, T>
-    where
-        Self: 'a;
-}
+impl_tree_consumer!(WsPresenceConsumer, WsPresenceWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for WsPresenceWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
@@ -285,21 +295,7 @@ fn capabilities_declare_verbatim_or_backslash_escaped_static_names() {
 
 struct NoopConsumer(usize);
 struct NoopWalk<'a, T>(&'a mut NoopConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut NoopConsumer, &'a T)> for NoopWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut NoopConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for NoopConsumer {
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = NoopWalk<'a, T>
-    where
-        Self: 'a;
-}
+impl_tree_consumer!(NoopConsumer, NoopWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for NoopWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
@@ -378,21 +374,7 @@ struct HeredocInspectConsumer {
 }
 
 struct HeredocInspectWalk<'a, T>(&'a mut HeredocInspectConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut HeredocInspectConsumer, &'a T)> for HeredocInspectWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut HeredocInspectConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for HeredocInspectConsumer {
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = HeredocInspectWalk<'a, T>
-    where
-        Self: 'a;
-}
+impl_tree_consumer!(HeredocInspectConsumer, HeredocInspectWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for HeredocInspectWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
@@ -650,21 +632,7 @@ struct CapabilityAuditConsumer {
 }
 
 struct CapabilityAuditWalk<'a, T>(&'a mut CapabilityAuditConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut CapabilityAuditConsumer, &'a T)> for CapabilityAuditWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut CapabilityAuditConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for CapabilityAuditConsumer {
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = CapabilityAuditWalk<'a, T>
-    where
-        Self: 'a;
-}
+impl_tree_consumer!(CapabilityAuditConsumer, CapabilityAuditWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CapabilityAuditWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {

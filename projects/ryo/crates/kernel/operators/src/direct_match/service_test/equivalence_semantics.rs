@@ -5,11 +5,11 @@
 use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::{DirectHit, FileContext};
+use super::super::schema::{DirectHit, FileContext, ScreenMode};
 use super::equivalence_semantics_edges::{shape_with, single_clause_match};
 use super::harness::{
-    DirectTestError, FixtureNode, FixtureProvider, QuietKit, RecordingPolicy, TestPreorderWalk,
-    make_exec, make_leaf_node, make_node, run_fixture_plans, test_caps, test_fact_bytes,
+    DirectTestError, FixtureNode, FixtureProvider, QuietKit, TestPreorderWalk, make_exec,
+    make_leaf_node, make_node, run_fixture_plans, test_caps, test_fact_bytes,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -19,8 +19,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup, NodeOperator, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenSelection,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
+    NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -68,11 +68,12 @@ fn through_cardinality_provider() -> FixtureProvider {
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 
@@ -274,9 +275,11 @@ impl SyntaxTreeServicePort for NumericOrderTree<'_> {
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<usize>) {}
     fn flow_region(&self, _entry: usize) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -335,9 +338,17 @@ fn run_numeric_plans(
 ) -> Result<Vec<DirectHit>, DirectTestError> {
     let compiler = compiler::factory::new(QuietKit);
     let program = compiler.compile_with_capabilities(&[], test_caps(), plans)?;
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(provider, &policy);
-    Ok(exec.execute(&program, FileContext::from("nums.py"), ByteSlice::from(src))?)
+    let exec = make_exec(provider);
+    let mut scratch = exec.new_scratch();
+    Ok(exec
+        .execute(
+            &mut scratch,
+            &program,
+            FileContext::from("nums.py"),
+            ByteSlice::from(src),
+            ScreenMode::Screened,
+        )?
+        .hits)
 }
 
 fn build_numeric_order_plans(key_1000: &str) -> [MatchPlan; 2] {

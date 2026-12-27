@@ -3,15 +3,12 @@
 use super::super::super::concepts::compiler;
 use super::super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::super::interface::DirectMatchServicePort as _;
-use super::super::super::schema::FileContext;
+use super::super::super::schema::{FileContext, ScreenMode};
 use super::super::harness::{
-    DirectTestError, FixtureProvider, QuietKit, RecordingPolicy, make_exec, make_leaf_node,
-    make_node, span,
+    DirectTestError, FixtureProvider, QuietKit, make_exec, make_leaf_node, make_node, span,
 };
 use ryo_language::author::types::ByteSlice;
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, SyntaxToken, TokenSignificance,
-};
+use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSignificance};
 use ryo_language::{FieldCode, KindBits, SyntaxAcceptance, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
@@ -19,6 +16,7 @@ use ryo_plan::pattern_plan::types::{
     StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -59,15 +57,15 @@ fn static_name_screening_respects_raw_name_normalization_capability() -> Result<
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
 
     let compiler = compiler::factory::new(QuietKit);
-    let policy = RecordingPolicy::default();
 
     // 1. Default `Normalized` capability MUST NOT assume raw bytes contain `_1234`.
     let conservative_prog = compiler.compile_with_capabilities(
@@ -76,11 +74,11 @@ fn static_name_screening_respects_raw_name_normalization_capability() -> Result<
         std::slice::from_ref(&rule),
     )?;
     let conservative_provider = make_entity_provider();
-    let mut conservative_exec = make_exec(&conservative_provider, &policy);
-    let conservative_hits = conservative_exec.execute(
+    let conservative_hits = super::super::harness::run_screened(
+        &conservative_provider,
         &conservative_prog,
-        FileContext::from("doc.md"),
-        ByteSlice::from(&entity_src[..]),
+        "doc.md",
+        entity_src,
     )?;
     assert_eq!(conservative_provider.parses.get(), 1);
     assert_eq!(conservative_hits.len(), 1);
@@ -91,20 +89,17 @@ fn static_name_screening_respects_raw_name_normalization_capability() -> Result<
 
     // 2. Explicit `VerbatimOrBackslashEscaped` capability enables raw-byte needle screening.
     let verbatim_caps = ProviderCapabilities {
-        supported_properties: SyntaxPropertyMask::ALL,
-        token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
-        string_decoded_source: StringDecodedSource::LocalSpan,
-        multi_valued_fields: MultiValuedFields::EMPTY,
+        ..super::super::harness::test_caps()
     };
     let verbatim_prog =
         compiler.compile_with_capabilities(&[], verbatim_caps, std::slice::from_ref(&rule))?;
     let skipped_provider = make_entity_provider();
-    let mut skipped_exec = make_exec(&skipped_provider, &policy);
-    let skipped_hits = skipped_exec.execute(
+    let skipped_hits = super::super::harness::run_screened(
+        &skipped_provider,
         &verbatim_prog,
-        FileContext::from("code.rs"),
-        ByteSlice::from(&entity_src[..]),
+        "code.rs",
+        entity_src,
     )?;
     assert_eq!(skipped_provider.parses.get(), 0);
     assert_eq!(skipped_hits, Vec::new());
@@ -117,17 +112,18 @@ fn static_name_screening_respects_raw_name_normalization_capability() -> Result<
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let mut matched_exec = make_exec(&matched_provider, &policy);
-    let matched_hits = matched_exec.execute(
+    let matched_hits = super::super::harness::run_screened(
+        &matched_provider,
         &verbatim_prog,
-        FileContext::from("code.rs"),
-        ByteSlice::from(&literal_src[..]),
+        "code.rs",
+        literal_src,
     )?;
     assert_eq!(matched_provider.parses.get(), 1);
     assert_eq!(matched_hits.len(), 1);
@@ -216,15 +212,24 @@ fn ast_owned_token_root_precheck_dispatches_via_indexed_bucket_without_cross_pro
         ],
         tokens,
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(&prog, FileContext::from("toks.rs"), ByteSlice::from(&*src))?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("toks.rs"),
+            ByteSlice::from(&*src),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let rules: Vec<usize> = hits.iter().map(|hit| hit.rule.0).collect();
     assert_eq!(rules, vec![0, 1, 2, 3, 4, 5, 6, 7]);
     Ok(())
@@ -263,6 +268,10 @@ fn normalized_qualified_name_markdown_label_is_not_screened_out() -> Result<(), 
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     };
     let prog = compiler.compile_with_capabilities(&[], norm_caps, &[plan])?;
     let src = b"[LINKNAME]: /x\n\n[LINKNAME]";
@@ -273,19 +282,24 @@ fn normalized_qualified_name_markdown_label_is_not_screened_out() -> Result<(), 
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &prog,
-        FileContext::from("doc.md"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("doc.md"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     assert_eq!(
         provider.parses.get(),
         1,
@@ -350,6 +364,10 @@ fn alias_resolved_string_decoded_is_not_screened_out_and_matches_call_arg()
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
         string_decoded_source: StringDecodedSource::AliasResolved,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     };
     let local_caps = ProviderCapabilities {
         string_decoded_source: StringDecodedSource::LocalSpan,
@@ -383,19 +401,24 @@ fn alias_resolved_string_decoded_is_not_screened_out_and_matches_call_arg()
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider_const, &policy);
-    let hits = exec.execute(
-        &alias_prog,
-        FileContext::from("alias.ts"),
-        ByteSlice::from(&src_with_const[..]),
-    )?;
+    let exec = make_exec(&provider_const);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &alias_prog,
+            FileContext::from("alias.ts"),
+            ByteSlice::from(&src_with_const[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     assert_eq!(hits.len(), 1, "f(k) must match when k.string_decoded = '!'");
     assert_eq!((hits[0].start.0, hits[0].end.0), (15, 19));
 
@@ -409,18 +432,24 @@ fn alias_resolved_string_decoded_is_not_screened_out_and_matches_call_arg()
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let mut exec_no_bang = make_exec(&provider_no_bang, &policy);
-    let hits_no_bang = exec_no_bang.execute(
-        &alias_prog,
-        FileContext::from("alias_import.ts"),
-        ByteSlice::from(&src_no_bang[..]),
-    )?;
+    let exec_no_bang = make_exec(&provider_no_bang);
+    let mut scratch_no_bang = exec_no_bang.new_scratch();
+    let hits_no_bang = exec_no_bang
+        .execute(
+            &mut scratch_no_bang,
+            &alias_prog,
+            FileContext::from("alias_import.ts"),
+            ByteSlice::from(&src_no_bang[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     assert_eq!(provider_no_bang.parses.get(), 1);
     assert_eq!(hits_no_bang.len(), 1);
     assert_eq!((hits_no_bang[0].start.0, hits_no_bang[0].end.0), (0, 4));

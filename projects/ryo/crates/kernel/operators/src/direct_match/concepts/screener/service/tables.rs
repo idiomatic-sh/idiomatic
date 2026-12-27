@@ -3,7 +3,8 @@
 mod screens;
 
 use self::screens::{
-    TreeKindMasks, apply_node_tree_screens, apply_token_tree_screens, clause_passes_tree_kinds,
+    TreeKindMasks, apply_lexical_token_screens, apply_node_tree_screens,
+    apply_semantic_summary_screens, apply_token_tree_screens, clause_passes_tree_kinds,
 };
 use super::screen::or_descend_bits;
 use super::token_plan::build_token_root_plan;
@@ -12,19 +13,22 @@ use crate::direct_match::concepts::evaluator::interface::EvaluatorServicePort;
 use crate::direct_match::concepts::screener::constants::{KF_ACTIVE, KF_CACHE_TOKS, KF_DESCEND};
 use crate::direct_match::concepts::screener::interface::ScreenerTableSessionServicePort;
 use crate::direct_match::concepts::screener::types::{
-    ExcludePlan, ScreenWorkerScratch, TokenRootPlan,
+    ExcludePlan, LexicalRootPlan, ScreenWorkerScratch, TokenRootPlan,
 };
 use crate::direct_match::schema::internal::{
-    BaseAdmitState, ScreenedClauseDelta, TokenRootPresence,
+    BaseAdmitState, SC_DESCEND_UNKNOWN, SC_HAS_TOKEN_ROOT, SC_NEEDS_ANCESTORS, ScreenedClauseDelta,
+    TokenRootPresence,
 };
 use crate::direct_match::schema::{
     BitWord, DescendBits, DirectProgram, KindFlagBits, KindTokCount, SourceBytes,
 };
 use instrumentation::Instruments;
 use ryo_language::Flag;
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, MaskAvailability, TokenKindMasks,
+    FileSemanticSummary, KindMask, MaskAvailability, TokenKindMasks, TokenSelection,
 };
 
 /// Minimum retained capacity floor for per-program scratch tables on a worker.
@@ -296,6 +300,132 @@ where
     }
 }
 
+/// Recompute `file_descend`, `descend_unknown`, `has_token_roots`, and `file_needs_ancestors`
+/// strictly from surviving admitted clauses after `semantic_summary()` deactivates one or more clauses.
+fn recompute_surviving_file_flags(scratch: &mut ScreenWorkerScratch, base: &BaseAdmitState) {
+    scratch.file_descend = base.descend_bits;
+    scratch.descend_unknown = base.descend_unknown;
+    scratch.has_token_roots = base.has_token_roots;
+    scratch.file_needs_ancestors = base.needs_ancestors;
+    let descend_words = base.descend_words;
+    for meta in &base.emit_screened_meta {
+        let cidx = usize::from(meta.cid);
+        if scratch.admitted.get(cidx) != Some(&Flag::Raised) {
+            continue;
+        }
+        if let Some(pool_bits) = base.descend_pool.get(usize::from(meta.descend_idx)) {
+            or_descend_bits(&mut scratch.file_descend, pool_bits, descend_words);
+        }
+        if (meta.flags & SC_DESCEND_UNKNOWN) != 0 {
+            scratch.descend_unknown = Flag::Raised;
+        }
+        if (meta.flags & SC_HAS_TOKEN_ROOT) != 0 {
+            scratch.has_token_roots = Flag::Raised;
+        }
+        if (meta.flags & SC_NEEDS_ANCESTORS) != 0 {
+            scratch.file_needs_ancestors = Flag::Raised;
+        }
+    }
+}
+
+/// Prepare lexical-only token screening and flat token selection for a rejected `LexicalFileServicePort`.
+pub(super) fn prepare_lexical_only<L>(
+    lexical: &L,
+    scratch: &mut ScreenWorkerScratch,
+    program: &DirectProgram,
+) -> LexicalRootPlan
+where
+    L: LexicalFileServicePort,
+{
+    let token_masks = apply_lexical_token_screens(lexical, scratch, program);
+    let has_token_mask = token_masks.availability == MaskAvailability::Supported;
+    scratch.active_token_roots.clear();
+    scratch.active_flat_token_roots.clear();
+    scratch.active_tok_spans.clear();
+    scratch.has_exact_tok_spans = Flag::Lowered;
+    scratch.last_semantic_summary = FileSemanticSummary::Unsupported;
+    let mut flat_all = Flag::Lowered;
+    let mut flat_mask = KindMask::EMPTY;
+    let mut direct_all = Flag::Lowered;
+    let mut direct_mask = KindMask::EMPTY;
+    for &cid in &program.body.token_root_clauses {
+        if scratch.admitted.get(cid.0) != Some(&Flag::Raised) {
+            continue;
+        }
+        let Some(clause) = program.body.clauses.get(cid.0) else {
+            continue;
+        };
+        if program.body.is_rule_syntax_independent(clause.rule) == Flag::Lowered {
+            continue;
+        }
+        let TokenRootPresence::Token(tr) = &clause.token_root else {
+            continue;
+        };
+        let (target_all, target_mask, target_list) = if tr.flat_scope == Flag::Raised {
+            (
+                &mut flat_all,
+                &mut flat_mask,
+                &mut scratch.active_flat_token_roots,
+            )
+        } else {
+            (
+                &mut direct_all,
+                &mut direct_mask,
+                &mut scratch.active_token_roots,
+            )
+        };
+        if tr.kinds.is_empty() {
+            *target_all = Flag::Raised;
+            target_list.push(cid);
+        } else {
+            let any_present = if has_token_mask {
+                tr.kinds
+                    .iter()
+                    .any(|&kind| token_masks.present[kind] == Flag::Raised)
+            } else {
+                tr.kinds
+                    .iter()
+                    .any(|&kind| lexical.has_token_kind(kind) == Flag::Raised)
+            };
+            if any_present {
+                target_mask.extend(tr.kinds.iter().copied());
+                target_list.push(cid);
+            }
+        }
+    }
+    let has_flat_tokens = if scratch.active_flat_token_roots.is_empty() {
+        Flag::Lowered
+    } else {
+        Flag::Raised
+    };
+    let flat_selection = if flat_all == Flag::Raised {
+        TokenSelection::All
+    } else {
+        TokenSelection::Only(flat_mask)
+    };
+    let has_direct_tokens = if scratch.active_token_roots.is_empty() {
+        Flag::Lowered
+    } else {
+        Flag::Raised
+    };
+    let direct_selection = if direct_all == Flag::Raised {
+        TokenSelection::All
+    } else {
+        TokenSelection::Only(direct_mask)
+    };
+    scratch.has_any_active_clauses = if scratch.admitted_bits.iter().any(|word| word.0 != 0) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    LexicalRootPlan {
+        has_flat_tokens,
+        flat_selection,
+        has_direct_tokens,
+        direct_selection,
+    }
+}
+
 impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
     ScreenerTableSessionServicePort for ScreenerReader<'_, ScreenerService<E, I>, T>
 {
@@ -305,22 +435,40 @@ impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
         source: SourceBytes<'_>,
     ) -> TokenRootPlan {
         let started = self.owner.instruments.enter(ScreenPoint::Prepare.into());
-        apply_node_tree_screens(self.tree, &mut self.owner.scratch, program);
-        let token_masks = apply_token_tree_screens(self.tree, &mut self.owner.scratch, program);
-        let token_plan = build_token_root_plan(
-            self.tree,
-            &mut self.owner.scratch,
-            program,
-            source,
-            &token_masks,
-        );
-        let base = &program.body.base_admit;
-        let extra_descend =
-            compute_extra_descend(&self.owner.scratch.file_descend, &base.descend_bits);
-        let mut merger = TableMerger {
-            scratch: &mut self.owner.scratch,
-            base,
+        let scratch = &mut self.scratch.0;
+        apply_node_tree_screens(self.tree, scratch, program);
+        let token_masks = apply_token_tree_screens(self.tree, scratch, program);
+        let sem_pruned = apply_semantic_summary_screens(self.tree, scratch, program);
+        if sem_pruned == Flag::Raised {
+            recompute_surviving_file_flags(scratch, &program.body.base_admit);
+        }
+        scratch.has_any_active_clauses = if scratch.admitted_bits.iter().any(|word| word.0 != 0) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
         };
+        if scratch.has_any_active_clauses == Flag::Lowered {
+            scratch.cached_tables_program = 0;
+            scratch.trie_live.fill(BitWord(0));
+            scratch.kind_flags.fill(KindFlagBits(0));
+            scratch.active_token_roots.clear();
+            scratch.active_flat_token_roots.clear();
+            scratch.active_tok_spans.clear();
+            scratch.has_exact_tok_spans = Flag::Lowered;
+            self.owner.instruments.leave(started, &[]);
+            return TokenRootPlan {
+                check_tokens: Flag::Lowered,
+                selection: TokenSelection::Only(KindMask::EMPTY),
+                owner_kind_mask: KindMask::EMPTY,
+                all_owners_eligible: Flag::Lowered,
+                has_flat_tokens: Flag::Lowered,
+                flat_selection: TokenSelection::Only(KindMask::EMPTY),
+            };
+        }
+        let token_plan = build_token_root_plan(self.tree, scratch, program, source, &token_masks);
+        let base = &program.body.base_admit;
+        let extra_descend = compute_extra_descend(&scratch.file_descend, &base.descend_bits);
+        let mut merger = TableMerger { scratch, base };
         if merger.emit_tables_cache_hit(&extra_descend) == Flag::Lowered {
             merger.rebuild_emit_tables(&extra_descend);
         }
@@ -338,58 +486,14 @@ impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
             .instruments
             .enter(ScreenPoint::PrepareExclude.into());
         let base = &program.body.base_admit;
-        let descend_words = base.descend_words;
-        let tree_masks = if self.owner.scratch.needs_tokens == Flag::Raised {
+        let tree_masks = if self.scratch.0.needs_tokens == Flag::Raised {
             collect_exclude_all_masks(self.tree)
         } else {
             collect_exclude_node_masks(self.tree)
         };
-        let scratch = &mut self.owner.scratch;
-        scratch.admitted_bits.fill(BitWord(0));
-        scratch.file_descend = DescendBits::empty();
-        scratch.descend_unknown = Flag::Lowered;
-        scratch.has_token_roots = Flag::Lowered;
-        scratch.file_needs_ancestors = Flag::Lowered;
-        let mut all_exclude_in_root = Flag::Raised;
-        let mut any = Flag::Lowered;
-        for delta in &base.exclude_deltas {
-            let cid = delta.clause;
-            if scratch.admitted.get(cid.0) != Some(&Flag::Raised) {
-                continue;
-            }
-            let Some(clause) = program.body.clauses.get(cid.0) else {
-                continue;
-            };
-            if scratch.hit_rules.get(clause.rule.0).copied() != Some(Flag::Raised) {
-                continue;
-            }
-            if (tree_masks.check_nodes == Flag::Raised || tree_masks.check_tokens == Flag::Raised)
-                && clause_passes_tree_kinds(self.tree, clause, &tree_masks) == Flag::Lowered
-            {
-                continue;
-            }
-            any = Flag::Raised;
-            if clause.exclude_in_root == Flag::Lowered {
-                all_exclude_in_root = Flag::Lowered;
-            }
-            if let Some(word) = scratch.admitted_bits.get_mut(cid.0 >> 6_u32) {
-                word.0 |= 1_u64 << (cid.0 & 63);
-            }
-            or_descend_bits(
-                &mut scratch.file_descend,
-                &clause.descend_bits,
-                descend_words,
-            );
-            if clause.descend_unknown == Flag::Raised {
-                scratch.descend_unknown = Flag::Raised;
-            }
-            if matches!(clause.token_root, TokenRootPresence::Token(_)) {
-                scratch.has_token_roots = Flag::Raised;
-            }
-            if clause.needs_ancestors == Flag::Raised {
-                scratch.file_needs_ancestors = Flag::Raised;
-            }
-        }
+        let scratch = &mut self.scratch.0;
+        let (any, all_exclude_in_root) =
+            mark_active_exclude_clauses(self.tree, scratch, program, &tree_masks);
         if any == Flag::Lowered {
             scratch.has_exclude_hit_spans = Flag::Lowered;
             scratch.has_exclude_rule_hits = Flag::Lowered;
@@ -431,4 +535,81 @@ impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
         self.owner.instruments.leave(started, &[]);
         ExcludePlan::Active(Box::new(token_plan))
     }
+}
+
+/// Filter Phase-2 exclude clauses by hit rules, semantic summary, and tree kind presence.
+fn mark_active_exclude_clauses<T>(
+    tree: &T,
+    scratch: &mut ScreenWorkerScratch,
+    program: &DirectProgram,
+    tree_masks: &TreeKindMasks,
+) -> (Flag, Flag)
+where
+    T: SyntaxTreeServicePort,
+{
+    let base = &program.body.base_admit;
+    let descend_words = base.descend_words;
+    let mut sem_summary = scratch.last_semantic_summary;
+    let mut sem_queried = if matches!(sem_summary, FileSemanticSummary::Supported(_)) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    scratch.admitted_bits.fill(BitWord(0));
+    scratch.file_descend = DescendBits::empty();
+    scratch.descend_unknown = Flag::Lowered;
+    scratch.has_token_roots = Flag::Lowered;
+    scratch.file_needs_ancestors = Flag::Lowered;
+    let mut all_exclude_in_root = Flag::Raised;
+    let mut any = Flag::Lowered;
+    for delta in &base.exclude_deltas {
+        let cid = delta.clause;
+        if scratch.admitted.get(cid.0) != Some(&Flag::Raised) {
+            continue;
+        }
+        let Some(clause) = program.body.clauses.get(cid.0) else {
+            continue;
+        };
+        if scratch.hit_rules.get(clause.rule.0).copied() != Some(Flag::Raised) {
+            continue;
+        }
+        if clause.required_semantic.is_empty() == Flag::Lowered {
+            if sem_queried == Flag::Lowered {
+                sem_summary = tree.semantic_summary();
+                sem_queried = Flag::Raised;
+            }
+            if let FileSemanticSummary::Supported(summary) = sem_summary
+                && summary.contains(clause.required_semantic) == Flag::Lowered
+            {
+                continue;
+            }
+        }
+        if (tree_masks.check_nodes == Flag::Raised || tree_masks.check_tokens == Flag::Raised)
+            && clause_passes_tree_kinds(tree, clause, tree_masks) == Flag::Lowered
+        {
+            continue;
+        }
+        any = Flag::Raised;
+        if clause.exclude_in_root == Flag::Lowered {
+            all_exclude_in_root = Flag::Lowered;
+        }
+        if let Some(word) = scratch.admitted_bits.get_mut(cid.0 >> 6_u32) {
+            word.0 |= 1_u64 << (cid.0 & 63);
+        }
+        or_descend_bits(
+            &mut scratch.file_descend,
+            &clause.descend_bits,
+            descend_words,
+        );
+        if clause.descend_unknown == Flag::Raised {
+            scratch.descend_unknown = Flag::Raised;
+        }
+        if matches!(clause.token_root, TokenRootPresence::Token(_)) {
+            scratch.has_token_roots = Flag::Raised;
+        }
+        if clause.needs_ancestors == Flag::Raised {
+            scratch.file_needs_ancestors = Flag::Raised;
+        }
+    }
+    (any, all_exclude_in_root)
 }

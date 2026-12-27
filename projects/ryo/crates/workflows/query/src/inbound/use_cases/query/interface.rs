@@ -31,7 +31,7 @@ pub trait QueryUseCase {
     ///
     /// # Errors
     /// Returns [`QueryError::EmptyFiles`] when no files are provided, or propagates walk failures other than `WalkError::Rejected`.
-    fn query(&mut self, request: QueryRequest) -> Result<QueryReport, QueryError>;
+    fn query(&self, request: QueryRequest) -> Result<QueryReport, QueryError>;
 }
 
 /// Execute a bound compiled structural pack streaming each file's findings immediately to a sink.
@@ -43,7 +43,7 @@ pub trait StreamingQueryUseCase: QueryUseCase {
     /// Returns [`QueryError::EmptyFiles`] when no files are provided, or propagates walk, cache,
     /// loader, or sink failures deterministically.
     fn query_stream<L, S>(
-        &mut self,
+        &self,
         request: StreamQueryRequest,
         loader: &L,
         sink: &S,

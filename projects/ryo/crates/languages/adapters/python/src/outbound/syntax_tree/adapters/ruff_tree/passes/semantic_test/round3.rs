@@ -2,6 +2,7 @@
 //! source-side equal-span semantic identity, cached wide child locate, and exact whitespace masks.
 
 use super::super::super::factory;
+use super::NoopLex;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
@@ -11,7 +12,9 @@ use crate::settings::Settings;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, NodeLookup, SemanticEdge, TokenSelection,
 };
@@ -68,6 +71,10 @@ impl TreeConsumerServicePort for QualCollector {
         = QualWalk<'a, T>
     where
         Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
+    where
+        Self: 'a;
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QualWalk<'_, T> {
@@ -111,6 +118,10 @@ impl TreeConsumerServicePort for EqualSpanConsumer {
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = EqualSpanWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }
@@ -207,6 +218,10 @@ impl TreeConsumerServicePort for BareExprConsumer {
         = BareExprWalk<'a, T>
     where
         Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
+    where
+        Self: 'a;
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BareExprWalk<'_, T> {
@@ -253,6 +268,10 @@ impl TreeConsumerServicePort for WideLocateConsumer {
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = WideLocateWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }
@@ -304,6 +323,10 @@ impl TreeConsumerServicePort for MaskConsumer {
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = MaskWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }
@@ -542,59 +565,33 @@ pub(super) fn run_round3_exact_whitespace_masks() {
 }
 
 struct RejectProbeConsumer {
-    walk_calls: usize,
-    root_children: usize,
-    preorder_visits: usize,
-    root_kind: Option<ryo_language::KindBits>,
+    ast_walk_calls: usize,
+    lexical_walk_calls: usize,
     comment_count: usize,
     comment_token_count: usize,
     diagnostics: Vec<ByteSpan>,
 }
 
-struct RejectProbePreorder<'a>(&'a mut usize);
+struct RejectProbeAstWalk<'a>(&'a mut RejectProbeConsumer);
 
-impl<N: Copy + Eq>
-    ryo_language::walk::concepts::syntax_tree::interface::PreorderVisitorServicePort<N>
-    for RejectProbePreorder<'_>
-{
-    fn interest(
-        &self,
-        _: ryo_language::KindBits,
-    ) -> ryo_language::walk::concepts::syntax_tree::schema::NodeInterest {
-        ryo_language::walk::concepts::syntax_tree::schema::NodeInterest::Visit
+impl<'a, T> From<(&'a mut RejectProbeConsumer, &'a T)> for RejectProbeAstWalk<'a> {
+    fn from((consumer, _): (&'a mut RejectProbeConsumer, &'a T)) -> Self {
+        Self(consumer)
     }
-    fn enter(
-        &mut self,
-        _: N,
-        _: ryo_language::walk::concepts::syntax_tree::schema::NodeFacts,
-    ) -> Result<ryo_language::walk::concepts::syntax_tree::schema::WalkDecision, WalkError> {
-        *self.0 += 1_usize;
-        Ok(ryo_language::walk::concepts::syntax_tree::schema::WalkDecision::Descend)
-    }
-    fn enter_ancestor(
-        &mut self,
-        _: N,
-        _: ryo_language::KindBits,
-    ) -> Result<ryo_language::walk::concepts::syntax_tree::schema::WalkDecision, WalkError> {
-        *self.0 += 1_usize;
-        Ok(ryo_language::walk::concepts::syntax_tree::schema::WalkDecision::Descend)
-    }
-    fn leave(&mut self, _: N) {}
-    fn visit_leaf(
-        &mut self,
-        _: N,
-        _: ryo_language::walk::concepts::syntax_tree::schema::NodeFacts,
-    ) -> Result<(), WalkError> {
-        *self.0 += 1_usize;
+}
+
+impl TreeWalkServicePort for RejectProbeAstWalk<'_> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        self.0.ast_walk_calls += 1_usize;
         Ok(())
     }
 }
 
-struct RejectProbeWalk<'a, T>(&'a mut RejectProbeConsumer, &'a T);
+struct RejectProbeLexWalk<'a, L>(&'a mut RejectProbeConsumer, &'a L);
 
-impl<'a, T> From<(&'a mut RejectProbeConsumer, &'a T)> for RejectProbeWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut RejectProbeConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
+impl<'a, L> From<(&'a mut RejectProbeConsumer, &'a L)> for RejectProbeLexWalk<'a, L> {
+    fn from((consumer, lexical): (&'a mut RejectProbeConsumer, &'a L)) -> Self {
+        Self(consumer, lexical)
     }
 }
 
@@ -604,46 +601,35 @@ impl TreeConsumerServicePort for RejectProbeConsumer {
         self.diagnostics.push(span);
     }
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = RejectProbeWalk<'a, T>
+        = RejectProbeAstWalk<'a>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = RejectProbeLexWalk<'a, L>
     where
         Self: 'a;
 }
 
-impl<T: SyntaxTreeServicePort> TreeWalkServicePort for RejectProbeWalk<'_, T> {
+impl<L: LexicalFileServicePort> TreeWalkServicePort for RejectProbeLexWalk<'_, L> {
     fn run(&mut self) -> Result<(), WalkError> {
-        use ryo_language::walk::concepts::syntax_tree::interface::PreorderWalkServicePort as _;
-        let root = self.1.root();
-        let facts = self.1.node(root);
-        self.0.root_kind = Some(facts.kind);
-        let mut children = Vec::new();
-        self.1.children(root, &mut children);
-        self.0.root_children = children.len();
-        let mut preorder = RejectProbePreorder(&mut self.0.preorder_visits);
-        T::Preorder::from((self.1, &mut preorder)).run()?;
         self.0.comment_count = self.1.comments().len();
         let comment_bits =
             syntax_types::kind_bits(Kind::Token(crate::domain::tokens::types::Token::Comment));
         let mut comment_mask = KindMask::EMPTY;
         comment_mask.extend([comment_bits]);
         let mut toks = Vec::new();
-        self.1.span_tokens(
-            root,
-            facts.span,
-            TokenSelection::Only(comment_mask),
-            &mut toks,
-        );
+        self.1
+            .file_tokens(TokenSelection::Only(comment_mask), &mut toks);
         self.0.comment_token_count = toks.len();
-        self.0.walk_calls += 1_usize;
+        self.0.lexical_walk_calls += 1_usize;
         Ok(())
     }
 }
 
 fn new_reject_probe() -> RejectProbeConsumer {
     RejectProbeConsumer {
-        walk_calls: 0_usize,
-        root_children: usize::MAX,
-        preorder_visits: 0_usize,
-        root_kind: None,
+        ast_walk_calls: 0_usize,
+        lexical_walk_calls: 0_usize,
         comment_count: 0_usize,
         comment_token_count: 0_usize,
         diagnostics: Vec::new(),
@@ -651,21 +637,16 @@ fn new_reject_probe() -> RejectProbeConsumer {
 }
 
 #[test]
-fn syntax_rejected_file_walks_lexical_only_tree_with_zero_ast_children() {
-    // R4.13: Malformed UTF-8 Python file emits syntax diagnostic, exposes File root + comments
-    // with 0 AST children, and still returns SyntaxAcceptance::Rejected.
+fn syntax_rejected_file_walks_lexical_file_service_without_fake_ast() {
+    // R4.13: Syntax-rejected UTF-8 Python file emits syntax diagnostic, invokes LexicalWalk
+    // (never AST Walk) with tokens + comments, and returns SyntaxAcceptance::Rejected.
     let mut consumer = new_reject_probe();
     assert_eq!(
         open_with(&mut consumer, "broken.py", b"if ( # noqa: PGH001\n"),
         Ok(SyntaxAcceptance::Rejected)
     );
-    assert_eq!(consumer.walk_calls, 1_usize);
-    assert_eq!(
-        consumer.root_kind,
-        Some(syntax_types::kind_bits(Kind::Node(Node::Module)))
-    );
-    assert_eq!(consumer.root_children, 0_usize);
-    assert_eq!(consumer.preorder_visits, 1_usize);
+    assert_eq!(consumer.ast_walk_calls, 0_usize);
+    assert_eq!(consumer.lexical_walk_calls, 1_usize);
     assert_eq!(consumer.comment_count, 1_usize);
     assert_eq!(consumer.comment_token_count, 1_usize);
     assert_ne!(consumer.diagnostics.len(), 0_usize);
@@ -676,7 +657,8 @@ fn syntax_rejected_file_walks_lexical_only_tree_with_zero_ast_children() {
         open_with(&mut bad_utf8, "bad_utf8.py", b"x = '\xff'\n"),
         Ok(SyntaxAcceptance::Rejected)
     );
-    assert_eq!(bad_utf8.walk_calls, 0_usize);
+    assert_eq!(bad_utf8.ast_walk_calls, 0_usize);
+    assert_eq!(bad_utf8.lexical_walk_calls, 0_usize);
 }
 
 pub(super) fn run_round3_global_synthesis_and_except_handler_redef() {

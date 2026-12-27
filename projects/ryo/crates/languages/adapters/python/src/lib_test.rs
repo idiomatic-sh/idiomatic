@@ -1,20 +1,20 @@
-//! Unit tests for the public `ryo_python` factory, settings, grammar vocabulary, and policy port.
+//! Unit tests for the public `ryo_python` factory, settings, and grammar vocabulary.
 
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use crate::settings::{PythonTargetVersion, Settings};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, Offset, SuppressionKind, SyntaxAcceptance};
+use ryo_language::{ByteSpan, NameText, SyntaxAcceptance};
 
 /// Consumer that checks the root node kind of a parsed Python module.
 struct RootConsumer {
@@ -30,6 +30,20 @@ impl<'a, T> From<(&'a mut RootConsumer, &'a T)> for RootWalk<'a, T> {
     }
 }
 
+struct NoopLexicalWalk;
+
+impl<'a, L> From<(&'a mut RootConsumer, &'a L)> for NoopLexicalWalk {
+    fn from((_consumer, _lexical): (&'a mut RootConsumer, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
 impl TreeConsumerServicePort for RootConsumer {
     fn finish_unreported(&mut self) {}
 
@@ -39,6 +53,11 @@ impl TreeConsumerServicePort for RootConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = RootWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -62,25 +81,6 @@ where
     session.open_tree(
         NameText::from("sample.py"),
         ByteSlice::from(b"def f():\n    return 1\n".as_slice()),
-    )
-}
-
-fn check_policy<P>(provider: &P) -> Disposition
-where
-    P: PolicyServicePort,
-{
-    let mut facts = P::Facts::default();
-    provider.prepare(ByteSlice::from(b"x = 1\n".as_slice()), &[], &mut facts);
-    provider.decide(
-        &facts,
-        SuppressionRequest {
-            kind: SuppressionKind::Attributes,
-            argument: NameText::from("unused"),
-            span: ByteSpan {
-                start: Offset::from(0_u32),
-                end: Offset::from(5_u32),
-            },
-        },
     )
 }
 
@@ -108,11 +108,6 @@ fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkE
     Ok(())
 }
 
-fn policy_publishes_all_attribute_requests() {
-    let provider = crate::factory::new(QuietKit, Settings::latest());
-    assert_eq!(check_policy(&provider), Disposition::Publish);
-}
-
 fn consumer_error_propagates_through_session() -> Result<(), WalkError> {
     let provider = crate::factory::new(QuietKit, Settings::latest());
     let mut consumer = RootConsumer {
@@ -126,7 +121,6 @@ fn consumer_error_propagates_through_session() -> Result<(), WalkError> {
 #[derive(Clone, Copy)]
 enum Input {
     Factory,
-    Policy,
     ConsumerFailure,
 }
 
@@ -141,12 +135,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(()),
     },
     Case {
-        name: CaseName("policy_publishes_all_attribute_requests"),
-        word: Word::Succeeds,
-        input: || Input::Policy,
-        expect: Expect::Value(()),
-    },
-    Case {
         name: CaseName("consumer_error_propagates_through_session"),
         word: Word::Refuses,
         input: || Input::ConsumerFailure,
@@ -157,10 +145,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: Input) -> Result<Value, Failure> {
     match input {
         Input::Factory => factory_constructs_cloneable_provider_and_parses_module(),
-        Input::Policy => {
-            policy_publishes_all_attribute_requests();
-            Ok(())
-        }
         Input::ConsumerFailure => consumer_error_propagates_through_session(),
     }
 }
@@ -191,5 +175,28 @@ fn provider_invariants() {
             separator: "\n",
             suffix: "",
         },
+    );
+}
+
+#[test]
+fn provider_deep_nesting_probe() {
+    use ryo_language::walk::concepts::syntax_tree_provider::contract::check_deep_nesting_probe;
+
+    let provider = crate::factory::new(QuietKit, Settings::latest());
+    let depth = 65_536_usize;
+    let mut source = String::with_capacity(depth.saturating_mul(2_usize).saturating_add(16_usize));
+    source.push_str("x = ");
+    for _ in 0_usize..depth {
+        source.push('(');
+    }
+    source.push('1');
+    for _ in 0_usize..depth {
+        source.push(')');
+    }
+    source.push('\n');
+    check_deep_nesting_probe(
+        &provider,
+        NameText::from("deep.py"),
+        ByteSlice::from(source.as_bytes()),
     );
 }

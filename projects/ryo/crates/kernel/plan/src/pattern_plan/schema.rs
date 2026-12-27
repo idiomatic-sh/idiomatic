@@ -10,7 +10,7 @@ use super::types::{
     Seal, Series, StructuralEdge, StructuralMatch,
 };
 use rustc_hash::FxHashSet;
-use ryo_relations::description::types::{KindVocabulary, SuppressionKind, SyntaxProperty};
+use ryo_relations::description::types::{KindVocabulary, SyntaxProperty};
 use ryo_ryoql::pattern::types::WrittenSuppression;
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
@@ -590,14 +590,15 @@ impl TryFrom<(&WrittenSuppression, PolicyScope)> for BoundSuppression {
                 directive: directive.clone(),
                 entry: entry.clone(),
             },
-            WrittenSuppression::Call(call) => EmissionPolicy::Suppress(PolicyRequest {
-                kind: match call.name.as_ref() {
-                    words::ATTRIBUTES => SuppressionKind::Attributes,
-                    _ => return Err(PatternFault::Suppression(call.name.clone())),
-                },
-                argument: call.argument.clone(),
-                owner,
-            }),
+            WrittenSuppression::Call(call) => {
+                if call.name.as_ref() != words::ATTRIBUTES {
+                    return Err(PatternFault::Suppression(call.name.clone()));
+                }
+                EmissionPolicy::Suppress(PolicyRequest {
+                    argument: call.argument.clone(),
+                    owner,
+                })
+            }
         }))
     }
 }

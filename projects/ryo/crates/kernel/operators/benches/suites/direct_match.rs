@@ -1,6 +1,6 @@
 //! Independent component replays for `direct_match` and its 8 executable subconcepts.
 
-use crate::composition::{self, FixtureProvider, PublishPolicy};
+use crate::composition::{self, FixtureProvider};
 use instrumentation::{Instruments, Off};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
@@ -14,7 +14,7 @@ use ryo_operators::direct_match::concepts::{
 };
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
 use ryo_operators::direct_match::schema::{
-    DirectProgram, ExecutionProfile, FileContext, SourceBytes,
+    DirectProgram, ExecutionProfile, FileContext, ScreenMode, SourceBytes,
 };
 use ryo_operators::direct_walk::schema::WalkAction;
 use ryo_operators::walk_runner;
@@ -91,9 +91,8 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     let program = CompilerServicePort::compile_with_capabilities(&comp, &grammar, caps, &plans)
         .map_err(|error| ReplayError::new(error.to_string()))?;
     let provider = FixtureProvider::for_source(source.as_bytes());
-    let policy = PublishPolicy;
 
-    let eval_guard = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let eval_guard = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let held = EvaluatorServicePort::file_guards_hold(
         &eval_guard,
         &[],
@@ -104,9 +103,11 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
         return Err(ReplayError::new("expected empty file guards to hold"));
     }
 
-    let mut scr = screener::factory::new(eval_guard, Off);
+    let scr = screener::factory::new(eval_guard, Off);
+    let mut scr_scratch = ScreenerServicePort::new_scratch(&scr);
     let admitted = ScreenerServicePort::screen_file(
-        &mut scr,
+        &scr,
+        &mut scr_scratch,
         &program,
         FileContext::from("sample.rs"),
         SourceBytes::from(source.as_bytes()),
@@ -114,17 +115,17 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     if admitted != Flag::Raised {
         return Err(ReplayError::new("expected screener admission"));
     }
-    let flags = ScreenerServicePort::file_flags(&scr);
+    let flags = ScreenerServicePort::file_flags(&scr, &scr_scratch);
     if flags.has_token_roots != Flag::Raised {
         return Err(ReplayError::new("expected token-root demand flag"));
     }
-    let has_ex = ScreenerServicePort::mark_hit_rules(&mut scr, &program, &[]);
+    let has_ex = ScreenerServicePort::mark_hit_rules(&scr, &mut scr_scratch, &program, &[]);
     if has_ex != Flag::Lowered {
         return Err(ReplayError::new("expected no exclude rules for empty hits"));
     }
 
-    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
-    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let pass = walk_runner::concepts::walk_pass::factory::new(
         screener::factory::new(sc_eval, Off),
         token_roots::factory::new(Off),
@@ -137,7 +138,8 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
         eval,
         Off,
     );
-    let mut exec = ryo_operators::factory::new(&provider, runner, Off);
+    let exec = ryo_operators::factory::new(&provider, runner, Off);
+    let mut scratch = DirectMatchServicePort::new_scratch(&exec);
 
     let dir_action =
         DirectMatchServicePort::enter_directory(&exec, &program, NameText::from("src"))
@@ -147,23 +149,24 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     }
     let mut profile = ExecutionProfile::from(&program);
     let profiled = DirectMatchServicePort::execute_profiled(
-        &mut exec,
+        &exec,
+        &mut scratch,
         &program,
         FileContext::from("sample.rs"),
         ByteSlice::from(source.as_bytes()),
         &mut profile,
     )
     .map_err(|error| ReplayError::new(error.to_string()))?;
-    let mut diagnostics = Vec::new();
-    let diagnosed = DirectMatchServicePort::execute_diagnosed(
-        &mut exec,
+    let diagnosed = DirectMatchServicePort::execute(
+        &exec,
+        &mut scratch,
         &program,
         FileContext::from("sample.rs"),
         ByteSlice::from(source.as_bytes()),
-        &mut diagnostics,
+        ScreenMode::Diagnosed,
     )
     .map_err(|error| ReplayError::new(error.to_string()))?;
-    if profiled.len() != 2 || diagnosed.len() != 2 || !diagnostics.is_empty() {
+    if profiled.hits.len() != 2 || diagnosed.hits.len() != 2 || !diagnosed.diagnostics.is_empty() {
         return Err(ReplayError::new("unexpected direct_match surface result"));
     }
     Ok(())
@@ -200,9 +203,8 @@ where
     E: Instruments,
 {
     let provider = FixtureProvider::for_source(source.as_bytes());
-    let policy = PublishPolicy;
-    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
-    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), kits.eval);
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), kits.eval);
     let pass = walk_runner::concepts::walk_pass::factory::new(
         screener::factory::new(sc_eval, kits.screener),
         token_roots::factory::new(kits.token),
@@ -215,15 +217,18 @@ where
         eval,
         Off,
     );
-    let mut exec = ryo_operators::factory::new(&provider, runner, kits.direct);
-    let hits = DirectMatchServicePort::execute(
-        &mut exec,
+    let exec = ryo_operators::factory::new(&provider, runner, kits.direct);
+    let mut scratch = DirectMatchServicePort::new_scratch(&exec);
+    let outcome = DirectMatchServicePort::execute(
+        &exec,
+        &mut scratch,
         program,
         FileContext::from("sample.rs"),
         ByteSlice::from(source.as_bytes()),
+        ScreenMode::Screened,
     )
     .map_err(|error| ReplayError::new(error.to_string()))?;
-    Ok(hits.len())
+    Ok(outcome.hits.len())
 }
 
 /// Replay for `src/direct_match/service.rs`.

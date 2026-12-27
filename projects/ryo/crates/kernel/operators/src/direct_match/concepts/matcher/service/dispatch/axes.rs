@@ -6,12 +6,13 @@ use super::super::super::types::{
     AncAxisQuery, AncMode, AxisEval, Cand, CollectKeysBase, MatchFlow, RegIdx, SubLen, VmRun,
 };
 use super::super::{MatcherSessionService, axes, local};
-use super::clock::LocalOpClock;
+use super::clock;
 use super::{FieldNodeOp, OpStep, ParentNodeOp};
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
 use crate::direct_match::concepts::vm_ir::schema::{
     AncScope, AxisExec, EdgeId, KindSpec, SibKeyMode,
 };
+use crate::direct_match::schema::MatcherObserver;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -211,22 +212,20 @@ pub(super) struct DispatchAxesStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T> DispatchAxesStage<'_, MatcherSessionService<'_, Owner, T>>
+impl<Owner, T, O> DispatchAxesStage<'_, MatcherSessionService<'_, Owner, T, O>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
-    /// Dispatch any axis `VmOp` (`FieldNode`, `ParentNode`, or general axis) under static clock `C`.
+    /// Dispatch any axis `VmOp` (`FieldNode`, `ParentNode`, or general axis).
     #[inline]
-    pub(super) fn exec_vm_axis_op<C>(
+    pub(super) fn exec_vm_axis_op(
         &mut self,
         run: &mut VmRun<'_, '_, T::Node>,
         pc: usize,
         op: &VmOp,
-    ) -> Result<OpStep, WalkError>
-    where
-        C: LocalOpClock,
-    {
+    ) -> Result<OpStep, WalkError> {
         match op {
             VmOp::FieldNode {
                 src,
@@ -236,7 +235,7 @@ where
                 sub_len,
                 exec,
                 anc,
-            } => self.exec_field_node_op::<C>(
+            } => self.exec_field_node_op(
                 run,
                 pc,
                 FieldNodeOp {
@@ -256,7 +255,7 @@ where
                 sub_len,
                 exec,
                 anc,
-            } => self.exec_parent_node_op::<C>(
+            } => self.exec_parent_node_op(
                 run,
                 pc,
                 ParentNodeOp {
@@ -275,9 +274,7 @@ where
             | VmOp::SemanticEdge(_)
             | VmOp::ChildAxis(_)
             | VmOp::DescendantAxis(_)
-            | VmOp::SiblingAxis(_) => {
-                Ok(OpStep::Return(self.exec_general_axis_op::<C>(run, pc, op)?))
-            }
+            | VmOp::SiblingAxis(_) => Ok(OpStep::Return(self.exec_general_axis_op(run, pc, op)?)),
             VmOp::CaptureWhole { .. }
             | VmOp::CapturePattern { .. }
             | VmOp::CheckPrefix { .. }
@@ -301,16 +298,13 @@ where
 
     /// Execute `VmOp::FieldNode` through the single canonical resolved field-axis executor.
     #[inline]
-    fn exec_field_node_op<C>(
+    fn exec_field_node_op(
         &mut self,
         run: &mut VmRun<'_, '_, T::Node>,
         pc: usize,
         op: FieldNodeOp,
-    ) -> Result<OpStep, WalkError>
-    where
-        C: LocalOpClock,
-    {
-        let started = C::stamp(self.svc, run.step);
+    ) -> Result<OpStep, WalkError> {
+        let started = clock::stamp(self.svc);
         let cont_pc = pc + usize::from(op.sub_len.0);
         if matches!(self.svc.state.collect_keys_base, CollectKeysBase::Active(_))
             && is_collect_keys_skipped_exec(op.exec) == Flag::Raised
@@ -324,19 +318,19 @@ where
             ..
         } = owner
         else {
-            C::record_child(self.svc, started, run.step);
+            clock::record_child(self.svc, started);
             return Ok(zero_cand_step(op.exec, cont_pc));
         };
         let resolved = self.svc.tree.field_child(owner_node, op.field);
         match resolved {
             FieldChild::Absent => {
-                C::record_child(self.svc, started, run.step);
+                clock::record_child(self.svc, started);
                 return Ok(zero_cand_step(op.exec, cont_pc));
             }
             FieldChild::Single(child) => {
                 let child_kind = self.svc.tree.node_kind(child);
                 if local::inline_kinds_matches(op.kinds, child_kind) == Flag::Lowered {
-                    C::record_child(self.svc, started, run.step);
+                    clock::record_child(self.svc, started);
                     return Ok(zero_cand_step(op.exec, cont_pc));
                 }
                 if op.sub_len.0 == 2 {
@@ -344,7 +338,7 @@ where
                         matches!(run.prog.ops.get(pc + 1), Some(VmOp::EndSub)),
                         "sub_len == 2 must close immediately with EndSub"
                     );
-                    C::record_child(self.svc, started, run.step);
+                    clock::record_child(self.svc, started);
                     return Ok(one_cand_empty_sub_step(op.exec, cont_pc));
                 }
                 if op.anc == AncScope::None
@@ -364,7 +358,7 @@ where
                             fi: Count(0),
                         },
                     );
-                    C::record_child(self.svc, started, run.step);
+                    clock::record_child(self.svc, started);
                     return Ok(OpStep::Next);
                 }
             }
@@ -388,22 +382,19 @@ where
                 anc: op.anc,
             },
         )?;
-        C::record_child(self.svc, started, axis.run.step);
+        clock::record_child(self.svc, started);
         Ok(OpStep::Return(flow))
     }
 
     /// Execute `VmOp::ParentNode` through the single canonical ancestor-axis executor.
     #[inline]
-    pub(super) fn exec_parent_node_op<C>(
+    pub(super) fn exec_parent_node_op(
         &mut self,
         run: &mut VmRun<'_, '_, T::Node>,
         pc: usize,
         op: ParentNodeOp,
-    ) -> Result<OpStep, WalkError>
-    where
-        C: LocalOpClock,
-    {
-        let started = C::stamp(self.svc, run.step);
+    ) -> Result<OpStep, WalkError> {
+        let started = clock::stamp(self.svc);
         let cont_pc = pc + usize::from(op.sub_len.0);
         if matches!(self.svc.state.collect_keys_base, CollectKeysBase::Active(_))
             && is_collect_keys_skipped_exec(op.exec) == Flag::Raised
@@ -414,11 +405,11 @@ where
         let ImmediateParent::Found(par) =
             immediate_parent_frame(owner, run.step.extra_ancestors, run.step.base_ancestors)
         else {
-            C::record_anc(self.svc, started, run.step);
+            clock::record_anc(self.svc, started);
             return Ok(zero_cand_step(op.exec, cont_pc));
         };
         if local::inline_kinds_matches(op.kinds, par.kind) == Flag::Lowered {
-            C::record_anc(self.svc, started, run.step);
+            clock::record_anc(self.svc, started);
             return Ok(zero_cand_step(op.exec, cont_pc));
         }
         if op.sub_len.0 == 2 {
@@ -426,7 +417,7 @@ where
                 matches!(run.prog.ops.get(pc + 1), Some(VmOp::EndSub)),
                 "sub_len == 2 must close immediately with EndSub"
             );
-            C::record_anc(self.svc, started, run.step);
+            clock::record_anc(self.svc, started);
             return Ok(one_cand_empty_sub_step(op.exec, cont_pc));
         }
         if op.anc == AncScope::None
@@ -443,7 +434,7 @@ where
                     fi: UNRESOLVED_FI,
                 },
             );
-            C::record_anc(self.svc, started, run.step);
+            clock::record_anc(self.svc, started);
             return Ok(OpStep::Next);
         }
         let sess = super::super::session::SessionStage { svc: self.svc }.begin_axis(
@@ -465,22 +456,19 @@ where
                     memo_id: EdgeId(0),
                 },
             )?;
-        C::record_anc(self.svc, started, axis.run.step);
+        clock::record_anc(self.svc, started);
         Ok(OpStep::Return(flow))
     }
 
     /// Execute ancestor-family axis opcodes (`ParentNodeMulti`, `NearestNode`, `AncestorNode`).
     #[inline]
-    fn exec_anc_axis_op<C>(
+    fn exec_anc_axis_op(
         &mut self,
         run: &mut VmRun<'_, '_, T::Node>,
         pc: usize,
         op: &VmOp,
-    ) -> Result<MatchFlow, WalkError>
-    where
-        C: LocalOpClock,
-    {
-        let started = C::stamp(self.svc, run.step);
+    ) -> Result<MatchFlow, WalkError> {
+        let started = clock::stamp(self.svc);
         let flow = match op {
             VmOp::ParentNodeMulti(data) => {
                 let owner = self.svc.state.reg(RegIdx(data.src))?;
@@ -503,7 +491,7 @@ where
                             memo_id: data.memo_id,
                         },
                     )?;
-                C::record_anc(self.svc, started, axis.run.step);
+                clock::record_anc(self.svc, started);
                 return Ok(res);
             }
             VmOp::NearestNode(data) | VmOp::AncestorNode(data) => {
@@ -532,7 +520,7 @@ where
                             memo_id: data.memo_id,
                         },
                     )?;
-                C::record_anc(self.svc, started, axis.run.step);
+                clock::record_anc(self.svc, started);
                 return Ok(res);
             }
             VmOp::CheckPrefix { .. }
@@ -561,22 +549,19 @@ where
             | VmOp::EndSub
             | VmOp::Emit => MatchFlow::Continue,
         };
-        C::record_anc(self.svc, started, run.step);
+        clock::record_anc(self.svc, started);
         Ok(flow)
     }
 
     /// Execute `VmOp::SiblingAxis` with keyed vs unkeyed timing attribution.
     #[inline]
-    fn exec_sibling_axis_op<C>(
+    fn exec_sibling_axis_op(
         &mut self,
         run: &mut VmRun<'_, '_, T::Node>,
         pc: usize,
         data: &crate::direct_match::concepts::vm_ir::ops::SibAxisData,
-    ) -> Result<MatchFlow, WalkError>
-    where
-        C: LocalOpClock,
-    {
-        let started = C::stamp(self.svc, run.step);
+    ) -> Result<MatchFlow, WalkError> {
+        let started = clock::stamp(self.svc);
         let owner = self.svc.state.reg(RegIdx(data.src))?;
         let sess = super::super::session::SessionStage { svc: self.svc }.begin_axis(
             RegIdx(data.dst),
@@ -592,24 +577,21 @@ where
             Navigation::After | Navigation::Before | Navigation::Field(_) | Navigation::Child
         ) && !matches!(data.key_mode, SibKeyMode::Unkeyed)
         {
-            C::record_keyed_sib(self.svc, started, axis.run.step);
+            clock::record_keyed_sib(self.svc, started);
         } else {
-            C::record_sib(self.svc, started, axis.run.step);
+            clock::record_sib(self.svc, started);
         }
         Ok(flow)
     }
 
     /// Execute general multi-candidate axis opcodes and attribute axis timing.
     #[inline]
-    pub(super) fn exec_general_axis_op<C>(
+    pub(super) fn exec_general_axis_op(
         &mut self,
         run: &mut VmRun<'_, '_, T::Node>,
         pc: usize,
         op: &VmOp,
-    ) -> Result<MatchFlow, WalkError>
-    where
-        C: LocalOpClock,
-    {
+    ) -> Result<MatchFlow, WalkError> {
         if let CollectKeysAxisSkip::SkipTo(cont_pc) = collect_keys_general_skip(
             self.svc.state.collect_keys_base,
             &self.svc.state.slots,
@@ -620,7 +602,7 @@ where
         }
         match op {
             VmOp::FieldNodeMulti(data) => {
-                let started = C::stamp(self.svc, run.step);
+                let started = clock::stamp(self.svc);
                 let owner = self.svc.state.reg(RegIdx(data.src))?;
                 let sess = super::super::session::SessionStage { svc: self.svc }.begin_axis(
                     RegIdx(data.dst),
@@ -636,14 +618,14 @@ where
                     KindSpec::General(&data.kinds),
                     data.anc,
                 )?;
-                C::record_child(self.svc, started, axis.run.step);
+                clock::record_child(self.svc, started);
                 Ok(flow)
             }
             VmOp::ParentNodeMulti(_) | VmOp::NearestNode(_) | VmOp::AncestorNode(_) => {
-                self.exec_anc_axis_op::<C>(run, pc, op)
+                self.exec_anc_axis_op(run, pc, op)
             }
             VmOp::SemanticEdge(data) => {
-                let started = C::stamp(self.svc, run.step);
+                let started = clock::stamp(self.svc);
                 let owner = self.svc.state.reg(RegIdx(data.src))?;
                 let sess = super::super::session::SessionStage { svc: self.svc }.begin_axis(
                     RegIdx(data.dst),
@@ -654,11 +636,11 @@ where
                 let mut axis = AxisEval { run, sess };
                 let flow =
                     axes::AxesStage { svc: self.svc }.exec_semantic_edge(&mut axis, owner, data)?;
-                C::record_child(self.svc, started, axis.run.step);
+                clock::record_child(self.svc, started);
                 Ok(flow)
             }
             VmOp::ChildAxis(data) => {
-                let started = C::stamp(self.svc, run.step);
+                let started = clock::stamp(self.svc);
                 let owner = self.svc.state.reg(RegIdx(data.src))?;
                 let sess = super::super::session::SessionStage { svc: self.svc }.begin_axis(
                     RegIdx(data.dst),
@@ -669,11 +651,11 @@ where
                 let mut axis = AxisEval { run, sess };
                 let flow = super::super::axes_child::AxesChildStage { svc: self.svc }
                     .exec_child_axis(&mut axis, owner, data)?;
-                C::record_child(self.svc, started, axis.run.step);
+                clock::record_child(self.svc, started);
                 Ok(flow)
             }
             VmOp::DescendantAxis(data) => {
-                let started = C::stamp(self.svc, run.step);
+                let started = clock::stamp(self.svc);
                 let owner = self.svc.state.reg(RegIdx(data.src))?;
                 let sess = super::super::session::SessionStage { svc: self.svc }.begin_axis(
                     RegIdx(data.dst),
@@ -684,10 +666,10 @@ where
                 let mut axis = AxisEval { run, sess };
                 let flow = super::super::descendant::DescendantStage { svc: self.svc }
                     .exec_desc_axis(&mut axis, owner, data)?;
-                C::record_desc(self.svc, started, axis.run.step);
+                clock::record_desc(self.svc, started);
                 Ok(flow)
             }
-            VmOp::SiblingAxis(data) => self.exec_sibling_axis_op::<C>(run, pc, data),
+            VmOp::SiblingAxis(data) => self.exec_sibling_axis_op(run, pc, data),
             VmOp::CheckPrefix { .. }
             | VmOp::ExcludePrefix { .. }
             | VmOp::CheckFactNum { .. }

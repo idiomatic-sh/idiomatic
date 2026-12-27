@@ -1,20 +1,20 @@
-//! Unit tests for the Python `walk` use case (`SyntaxTreeProviderServicePort + PolicyServicePort`).
+//! Unit tests for the Python `walk` use case (`SyntaxTreeProviderServicePort`).
 
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::fixtures::fake::SyntaxTreeFake;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, Offset, SuppressionKind, SyntaxAcceptance};
+use ryo_language::{ByteSpan, NameText, SyntaxAcceptance};
 
 /// Consumer capturing the direct-child count observed through the walk provider.
 #[derive(Default)]
@@ -32,6 +32,20 @@ impl<'a, T> From<(&'a mut CountConsumer, &'a T)> for CountWalk<'a, T> {
     }
 }
 
+struct NoopLexicalWalk;
+
+impl<'a, L> From<(&'a mut CountConsumer, &'a L)> for NoopLexicalWalk {
+    fn from((_consumer, _lexical): (&'a mut CountConsumer, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
 impl TreeConsumerServicePort for CountConsumer {
     fn finish_unreported(&mut self) {}
 
@@ -41,6 +55,11 @@ impl TreeConsumerServicePort for CountConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = CountWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -59,8 +78,6 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CountWalk<'_, T> {
 enum Given {
     /// Open a valid Python file through the provider session.
     OpenValid,
-    /// Query the attribute suppression policy.
-    Policy,
     /// Query the published grammar vocabulary.
     Vocabulary,
 }
@@ -74,12 +91,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("opens_tree_and_forwards_children_from_adapter"),
         word: Word::Succeeds,
         input: || Given::OpenValid,
-        expect: Expect::Value(1),
-    },
-    Case {
-        name: CaseName("attribute_policy_publishes_all_python_items"),
-        word: Word::Succeeds,
-        input: || Given::Policy,
         expect: Expect::Value(1),
     },
     Case {
@@ -107,26 +118,6 @@ where
     )
 }
 
-/// Evaluates the attribute suppression policy through any `PolicyServicePort`.
-fn check_policy<P>(provider: &P) -> Disposition
-where
-    P: PolicyServicePort,
-{
-    let mut facts = P::Facts::default();
-    provider.prepare(ByteSlice::from(b"x = 1\n".as_slice()), &[], &mut facts);
-    provider.decide(
-        &facts,
-        SuppressionRequest {
-            kind: SuppressionKind::Attributes,
-            argument: NameText::from("rule"),
-            span: ByteSpan {
-                start: Offset::from(0),
-                end: Offset::from(1),
-            },
-        },
-    )
-}
-
 /// Runs one case row against `super::factory::new` backed by `SyntaxTreeFake`.
 fn subject(given: Input) -> Result<Value, Failure> {
     let labels = crate::domain::labels::factory::new(QuietKit);
@@ -140,7 +131,6 @@ fn subject(given: Input) -> Result<Value, Failure> {
             assert_eq!(accepted, SyntaxAcceptance::Accepted);
             Ok(consumer.children)
         }
-        Given::Policy => Ok(usize::from(check_policy(&provider) == Disposition::Publish)),
         Given::Vocabulary => Ok(provider.grammar().roots.len()),
     }
 }

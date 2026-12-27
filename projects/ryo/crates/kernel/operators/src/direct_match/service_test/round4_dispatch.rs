@@ -4,10 +4,10 @@ use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::concepts::vm_ir::trie::TrieNode;
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::FileContext;
+use super::super::schema::{FileContext, ScreenMode};
 use super::harness::{
-    DirectTestError, FixtureNode, QuietKit, RecordingPolicy, TestPreorderWalk, make_exec,
-    make_leaf_node, make_node, test_caps, test_fact_bytes,
+    DirectTestError, FixtureNode, QuietKit, TestPreorderWalk, make_exec, make_leaf_node, make_node,
+    test_caps, test_fact_bytes,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -19,8 +19,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup, NodeOperator, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenSelection,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
+    NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -37,6 +37,7 @@ use ryo_plan::pattern_plan::types::{
     StructuralTest,
 };
 use ryo_relations::description::types::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -175,9 +176,11 @@ impl SyntaxTreeServicePort for Round4Tree<'_> {
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<usize>) {}
     fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
     fn flow_region(&self, _entry: usize) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
@@ -261,9 +264,17 @@ fn measure_dict_execution(
         node_visits: Cell::new(0),
         field_children_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(prog, FileContext::from("dict.py"), ByteSlice::from(&*src))?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            prog,
+            FileContext::from("dict.py"),
+            ByteSlice::from(&*src),
+            ScreenMode::Screened,
+        )?
+        .hits;
     Ok((
         hits.len(),
         provider.node_visits.get(),
@@ -329,6 +340,10 @@ fn r4_p0_03_multi_valued_non_exporting_dict_fields_avoid_quadratic_reset_to_root
         multi_valued_fields: MultiValuedFields::EMPTY
             .with(FieldCode(1))
             .with(FieldCode(2)),
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     };
     let prog = compiler.compile_with_capabilities(&[], caps, &[dict_plan])?;
     assert!(
@@ -403,10 +418,7 @@ fn r4_p0_05_keyed_numeric_order_distinguishes_unequal_floats_normalizes_zero_and
             node_visits: Cell::new(0),
             field_children_calls: Cell::new(0),
         };
-        let policy = RecordingPolicy::default();
-        let mut exec = make_exec(&provider, &policy);
-        let hits = exec.execute(&prog, FileContext::from("f.rs"), ByteSlice::from(&src[..]))?;
-        Ok(hits.len())
+        Ok(super::harness::run_screened(&provider, &prog, "f.rs", src)?.len())
     };
 
     assert_eq!(

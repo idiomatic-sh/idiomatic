@@ -220,6 +220,46 @@ impl FromIterator<FieldCode> for MultiValuedFields {
     }
 }
 
+/// Sound escape introducer byte classes for `SyntaxProperty::StringDecoded` pre-parse screening.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EscapeIntroducers {
+    /// Decoded strings cannot introduce alternate spellings via escape bytes.
+    None,
+    /// Backslash (`\`) may introduce escape sequences inside string literals.
+    Backslash,
+    /// Backslash (`\`) or ampersand (`&`) may introduce escape sequences or character references.
+    BackslashAndAmpersand,
+    /// Doubled quote delimiters may encode literal quote characters inside string literals.
+    DoubledQuote,
+}
+
+/// Whether emitted `SyntaxProperty::BindingTarget` values always appear verbatim in raw source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BindingTargetSource {
+    /// Every emitted `BindingTarget` spelling appears verbatim in raw source bytes.
+    Verbatim,
+    /// Emitted `BindingTarget` values may include synthetic placeholders not present verbatim in source.
+    MayBeSynthetic,
+}
+
+/// Whether a provider exposes scoped syntax attribute directives via `scoped_directives`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DirectiveSupport {
+    /// Provider does not expose scoped syntax directives.
+    Unsupported,
+    /// Provider exposes scoped attribute directives through `scoped_directives`.
+    ScopedAttributes,
+}
+
+/// Whether a provider supports `O(matching_bindings)` indexed binding-root lookup via `binding_nodes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BindingRootSupport {
+    /// Provider does not expose indexed binding-node roots.
+    Unsupported,
+    /// Provider exposes `binding_nodes` and a supported file semantic summary.
+    Supported,
+}
+
 /// Immutable provider capability contract validated at logical and physical compile time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ProviderCapabilities {
@@ -233,4 +273,12 @@ pub struct ProviderCapabilities {
     pub string_decoded_source: StringDecodedSource,
     /// Fields that may yield multiple direct child productions (`FieldChild::Multiple`).
     pub multi_valued_fields: MultiValuedFields,
+    /// Sound escape introducer bytes for `SyntaxProperty::StringDecoded` pre-parse screening.
+    pub escape_introducers: EscapeIntroducers,
+    /// Whether every emitted `SyntaxProperty::BindingTarget` appears verbatim in raw source.
+    pub binding_target_source: BindingTargetSource,
+    /// Whether the provider exposes scoped attribute directives via `scoped_directives`.
+    pub scoped_directives: DirectiveSupport,
+    /// Whether the provider exposes indexed `binding_nodes` and a supported semantic summary.
+    pub binding_root_axis: BindingRootSupport,
 }

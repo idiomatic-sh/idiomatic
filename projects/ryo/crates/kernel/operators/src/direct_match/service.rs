@@ -1,26 +1,24 @@
-//! Thin canonical direct-pull executor composing isolated profiled concept ports statically.
+//! Thin stateless canonical direct-pull executor composing isolated profiled concept ports statically.
 
 use super::interface::DirectMatchServicePort;
 use super::schema::internal::DirectoryGate;
 use super::schema::{
-    DirectHit, DirectProgram, ExecutionProfile, ExtractPlan, FileContext, FileExecutionOutcome,
-    ProfileSink, SourceBytes,
+    DirectMatchScratch, DirectProgram, ExecutionObserver, ExecutionOptions, ExecutionProfile,
+    ExtractPlan, FileContext, FileExecutionOutcome, ProfileSink, ProfiledObserver, QuietObserver,
+    ScreenMode, SourceBytes,
 };
 use crate::compare::schema::{ExtractProgram, ExtractedRow};
 use crate::direct_walk::schema::WalkAction;
 use crate::walk_runner::interface::WalkRunnerServicePort;
-use crate::walk_runner::types::{ExtractTarget, MatchTarget, WalkProfile, WalkRunInput};
+use crate::walk_runner::types::{ExtractTarget, MatchTarget, WalkRunInput, WalkRunnerScratch};
 use instrumentation::{Instruments, PointName};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
-use ryo_language::{ByteSpan, Count, Flag, NameText, SyntaxAcceptance};
+use ryo_language::{Count, Flag, NameText, SyntaxAcceptance};
 use std::ops::AddAssign;
-
-/// Maximum retained capacity of `last_diagnostics` across files on a worker.
-const LAST_DIAGNOSTICS_RETAIN_CAP: usize = 64;
 
 /// Borrowed mutable `Count` counter vector supporting element-wise accumulation.
 struct CountVecMut<'a>(&'a mut Vec<Count>);
@@ -62,8 +60,8 @@ struct CanonicalFileRequest<'a> {
     file: FileContext<'a>,
     /// Raw UTF-8 source bytes.
     source: ByteSlice<'a>,
-    /// Optional caller profiling sink.
-    profile: WalkProfile<'a>,
+    /// Pre-parse screening policy (`Screened` vs `Diagnosed`).
+    mode: ScreenMode,
 }
 
 /// Pre-parse screening outcome for a single canonical file execution.
@@ -84,18 +82,14 @@ enum MatchProgramSlot<'a> {
     Active(&'a DirectProgram),
 }
 
-/// Direct-pull execution service wiring a syntax-tree provider, walk runner, and instrumentation.
+/// Stateless direct-pull execution service wiring a syntax-tree provider, walk runner, and instrumentation.
 pub(super) struct DirectMatchService<'a, P: SyntaxTreeProviderServicePort, R, I> {
     /// Syntax-tree provider opening native trees for admitted files.
     provider: &'a P,
-    /// Reusable provider storage owned per worker.
-    storage: P::Storage,
-    /// Walk runner executing screening, tree walks, and evaluation.
+    /// Stateless walk runner executing screening, tree/lexical walks, and evaluation.
     runner: R,
     /// Performance instrumentation recorder.
     instruments: I,
-    /// Collected syntax/semantic diagnostics from the most recent canonical file execution.
-    last_diagnostics: Vec<ByteSpan>,
 }
 
 impl<'a, P, R, I> DirectMatchService<'a, P, R, I>
@@ -104,30 +98,21 @@ where
     R: WalkRunnerServicePort,
     I: Instruments,
 {
-    /// Construct a new direct-match service bound to `provider`, `runner`, and `instruments`.
-    pub(super) fn new(provider: &'a P, runner: R, instruments: I) -> Self {
+    /// Construct a new stateless direct-match service bound to `provider`, `runner`, and `instruments`.
+    pub(super) const fn new(provider: &'a P, runner: R, instruments: I) -> Self {
         Self {
             provider,
-            storage: provider.storage(),
             runner,
             instruments,
-            last_diagnostics: Vec::new(),
-        }
-    }
-
-    /// Clear `last_diagnostics` while capping retained capacity to bound worker RSS.
-    fn reset_last_diagnostics(&mut self) {
-        self.last_diagnostics.clear();
-        if self.last_diagnostics.capacity() > LAST_DIAGNOSTICS_RETAIN_CAP {
-            self.last_diagnostics.shrink_to(LAST_DIAGNOSTICS_RETAIN_CAP);
         }
     }
 
     /// Screen active match and extract programs before opening a native syntax tree.
     fn screen_canonical_file(
-        &mut self,
+        &self,
+        runner_scratch: &mut WalkRunnerScratch,
         match_prog: MatchProgramSlot<'_>,
-        extract: ExtractPlan<'_>,
+        extract: &ExtractPlan<'_>,
         file: FileContext<'_>,
         src: SourceBytes<'_>,
     ) -> FileAdmission {
@@ -136,17 +121,18 @@ where
             match_admitted = self
                 .instruments
                 .measure(PointName::from(module_path!()), || {
-                    self.runner.screen_file(program, file, src)
+                    self.runner.screen_file(runner_scratch, program, file, src)
                 });
         }
         let mut extract_admitted = Flag::Lowered;
-        if let ExtractPlan::Extract(ext) = extract
+        if let ExtractPlan::Extract { program: ext, .. } = extract
             && ext.is_empty() == Flag::Lowered
         {
             extract_admitted = self
                 .instruments
                 .measure(PointName::from(module_path!()), || {
-                    self.runner.screen_file(&ext.direct, file, src)
+                    self.runner
+                        .screen_file(runner_scratch, &ext.direct, file, src)
                 });
         }
         FileAdmission {
@@ -155,22 +141,29 @@ where
         }
     }
 
-    /// Execute ONE canonical pipeline for a file after screening, returning early if screened out
-    /// and no extraction program is active.
-    fn run_screened_canonical_file(
-        &mut self,
-        mut req: CanonicalFileRequest<'_>,
-        rows_out: &mut Vec<ExtractedRow>,
-    ) -> Result<FileExecutionOutcome, WalkError> {
-        if let WalkProfile::Profiled(prof) = &mut req.profile {
-            prof.files_seen.0 += 1;
-        }
+    /// Execute ONE canonical pipeline for a file under monomorphized zero-cost `observer: &mut O`.
+    fn run_canonical_file<O>(
+        &self,
+        scratch: &mut DirectMatchScratch<P::Storage>,
+        req: CanonicalFileRequest<'_>,
+        observer: &mut O,
+    ) -> Result<FileExecutionOutcome, WalkError>
+    where
+        O: ExecutionObserver,
+    {
+        observer.on_file_seen();
         let raw: &[u8] = req.source.into();
         let src = SourceBytes(raw);
-        let admission = self.screen_canonical_file(req.match_prog, req.extract, req.file, src);
-        let extract_active = match req.extract {
+        let admission = self.screen_canonical_file(
+            &mut scratch.runner,
+            req.match_prog,
+            &req.extract,
+            req.file,
+            src,
+        );
+        let extract_active = match &req.extract {
             ExtractPlan::None => Flag::Lowered,
-            ExtractPlan::Extract(ext) => {
+            ExtractPlan::Extract { program: ext, .. } => {
                 if ext.is_empty() == Flag::Lowered {
                     Flag::Raised
                 } else {
@@ -178,51 +171,39 @@ where
                 }
             }
         };
-        if admission.match_admitted == Flag::Lowered
+        if req.mode == ScreenMode::Screened
+            && admission.match_admitted == Flag::Lowered
             && admission.extract_admitted == Flag::Lowered
             && extract_active == Flag::Lowered
         {
-            if let WalkProfile::Profiled(prof) = &mut req.profile {
-                prof.files_screened_out.0 += 1;
-            }
-            self.reset_last_diagnostics();
+            observer.on_file_screened_out();
             return Ok(FileExecutionOutcome {
                 acceptance: SyntaxAcceptance::Accepted,
                 hits: Vec::new(),
                 diagnostics: Vec::new(),
             });
         }
-        self.open_and_run_canonical_file(req, src, admission, rows_out)
-    }
-
-    /// Execute ONE canonical pipeline unconditionally opening the native syntax tree for diagnostics.
-    fn run_diagnosed_canonical_file(
-        &mut self,
-        mut req: CanonicalFileRequest<'_>,
-        rows_out: &mut Vec<ExtractedRow>,
-    ) -> Result<FileExecutionOutcome, WalkError> {
-        if let WalkProfile::Profiled(prof) = &mut req.profile {
-            prof.files_seen.0 += 1;
-        }
-        let raw: &[u8] = req.source.into();
-        let src = SourceBytes(raw);
-        let admission = self.screen_canonical_file(req.match_prog, req.extract, req.file, src);
-        self.open_and_run_canonical_file(req, src, admission, rows_out)
+        self.open_and_run_canonical_file(scratch, req, src, admission, observer)
     }
 
     /// Open ONE provider session running matching, optional extraction, exclusions, and diagnostics,
     /// retaining only syntax-independent findings when `SyntaxAcceptance::Rejected`.
-    fn open_and_run_canonical_file(
-        &mut self,
+    fn open_and_run_canonical_file<O>(
+        &self,
+        scratch: &mut DirectMatchScratch<P::Storage>,
         mut req: CanonicalFileRequest<'_>,
         src: SourceBytes<'_>,
         admission: FileAdmission,
-        rows_out: &mut Vec<ExtractedRow>,
-    ) -> Result<FileExecutionOutcome, WalkError> {
-        if let WalkProfile::Profiled(prof) = &mut req.profile {
-            prof.files_parsed.0 += 1;
-        }
-        let before_rows = rows_out.len();
+        observer: &mut O,
+    ) -> Result<FileExecutionOutcome, WalkError>
+    where
+        O: ExecutionObserver,
+    {
+        observer.on_file_parsed();
+        let before_rows = match &req.extract {
+            ExtractPlan::None => 0,
+            ExtractPlan::Extract { rows, .. } => rows.len(),
+        };
         let mut hits = Vec::new();
         let mut diagnostics = Vec::new();
         let open_result = {
@@ -233,44 +214,36 @@ where
                 },
                 _ => MatchTarget::None,
             };
-            let extract_target = match (req.extract, admission.extract_admitted) {
-                (ExtractPlan::Extract(ext), Flag::Raised) => ExtractTarget::Collect {
-                    program: ext,
-                    rows: rows_out,
-                },
+            let extract_target = match (&mut req.extract, admission.extract_admitted) {
+                (ExtractPlan::Extract { program: ext, rows }, Flag::Raised) => {
+                    ExtractTarget::Collect { program: ext, rows }
+                }
                 _ => ExtractTarget::None,
             };
             let mut consumer = R::Consumer::from((
-                &mut self.runner,
+                &self.runner,
+                &mut scratch.runner,
                 WalkRunInput {
                     match_target,
                     extract: extract_target,
                     file: req.file,
                     source: src,
-                    profile: match &mut req.profile {
-                        WalkProfile::Quiet => WalkProfile::Quiet,
-                        WalkProfile::Profiled(prof) => WalkProfile::Profiled(prof),
-                    },
+                    observer,
                     diagnostics: &mut diagnostics,
                 },
             ));
-            P::Session::from((self.provider, &mut consumer, &mut self.storage))
+            P::Session::from((self.provider, &mut consumer, &mut scratch.storage))
                 .open_tree(req.file.path, req.source)
         };
         let acceptance = match open_result {
             Ok(acc) => acc,
             Err(WalkError::Rejected) => SyntaxAcceptance::Rejected,
-            Err(err) => {
-                self.last_diagnostics.clear();
-                if self.last_diagnostics.capacity() > LAST_DIAGNOSTICS_RETAIN_CAP {
-                    self.last_diagnostics.shrink_to(LAST_DIAGNOSTICS_RETAIN_CAP);
-                }
-                self.last_diagnostics.extend_from_slice(&diagnostics);
-                return Err(err);
-            }
+            Err(err) => return Err(err),
         };
         if acceptance == SyntaxAcceptance::Rejected {
-            rows_out.truncate(before_rows);
+            if let ExtractPlan::Extract { rows, .. } = &mut req.extract {
+                rows.truncate(before_rows);
+            }
             match req.match_prog {
                 MatchProgramSlot::Active(program) => {
                     hits.retain(|hit| {
@@ -280,25 +253,10 @@ where
                 MatchProgramSlot::None => hits.clear(),
             }
         }
-        self.last_diagnostics.clear();
-        if self.last_diagnostics.capacity() > LAST_DIAGNOSTICS_RETAIN_CAP {
-            self.last_diagnostics.shrink_to(LAST_DIAGNOSTICS_RETAIN_CAP);
-        }
-        self.last_diagnostics.extend_from_slice(&diagnostics);
         if acceptance == SyntaxAcceptance::Undetermined {
             return Err(WalkError::Library);
         }
-        if let WalkProfile::Profiled(prof) = &mut req.profile {
-            for hit in &hits {
-                prof.emitted_hits.0 += 1;
-                if prof.per_rule_emitted.len() <= hit.rule.0 {
-                    prof.per_rule_emitted.resize(hit.rule.0 + 1, Count(0));
-                }
-                if let Some(slot) = prof.per_rule_emitted.get_mut(hit.rule.0) {
-                    slot.0 += 1;
-                }
-            }
-        }
+        observer.on_emitted_hits(&hits);
         Ok(FileExecutionOutcome {
             acceptance,
             hits,
@@ -310,6 +268,12 @@ where
 impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
     DirectMatchServicePort for DirectMatchService<'_, P, R, I>
 {
+    type Scratch = DirectMatchScratch<P::Storage>;
+
+    fn new_scratch(&self) -> Self::Scratch {
+        DirectMatchScratch::new(self.provider.storage(), self.runner.new_scratch())
+    }
+
     fn enter_directory(
         &self,
         program: &DirectProgram,
@@ -337,85 +301,55 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
     }
 
     fn execute(
-        &mut self,
+        &self,
+        scratch: &mut Self::Scratch,
         program: &DirectProgram,
         file: FileContext<'_>,
         source: ByteSlice<'_>,
-    ) -> Result<Vec<DirectHit>, WalkError> {
+        mode: ScreenMode,
+    ) -> Result<FileExecutionOutcome, WalkError> {
         let start = self.instruments.enter(PointName::from(module_path!()));
-        let mut unused_rows = Vec::new();
-        let outcome = self.run_screened_canonical_file(
+        let mut observer = QuietObserver;
+        let outcome = self.run_canonical_file(
+            scratch,
             CanonicalFileRequest {
                 match_prog: MatchProgramSlot::Active(program),
                 extract: ExtractPlan::None,
                 file,
                 source,
-                profile: WalkProfile::Quiet,
+                mode,
             },
-            &mut unused_rows,
+            &mut observer,
         );
         self.instruments.leave(start, &[]);
-        let outcome = outcome?;
-        match outcome.acceptance {
-            SyntaxAcceptance::Accepted => Ok(outcome.hits),
-            SyntaxAcceptance::Rejected => Err(WalkError::Rejected),
-            SyntaxAcceptance::Undetermined => Err(WalkError::Library),
-        }
+        outcome
     }
 
     fn execute_profiled(
-        &mut self,
+        &self,
+        scratch: &mut Self::Scratch,
         program: &DirectProgram,
         file: FileContext<'_>,
         source: ByteSlice<'_>,
         profile: &mut ExecutionProfile,
-    ) -> Result<Vec<DirectHit>, WalkError> {
-        let mut unused_rows = Vec::new();
-        let outcome = self.run_screened_canonical_file(
+    ) -> Result<FileExecutionOutcome, WalkError> {
+        let mut observer = ProfiledObserver(profile);
+        self.run_canonical_file(
+            scratch,
             CanonicalFileRequest {
                 match_prog: MatchProgramSlot::Active(program),
                 extract: ExtractPlan::None,
                 file,
                 source,
-                profile: WalkProfile::Profiled(profile),
+                mode: ScreenMode::Screened,
             },
-            &mut unused_rows,
-        )?;
-        match outcome.acceptance {
-            SyntaxAcceptance::Accepted => Ok(outcome.hits),
-            SyntaxAcceptance::Rejected => Err(WalkError::Rejected),
-            SyntaxAcceptance::Undetermined => Err(WalkError::Library),
-        }
-    }
-
-    fn execute_diagnosed(
-        &mut self,
-        program: &DirectProgram,
-        file: FileContext<'_>,
-        source: ByteSlice<'_>,
-        diagnostics: &mut Vec<ByteSpan>,
-    ) -> Result<Vec<DirectHit>, WalkError> {
-        let mut unused_rows = Vec::new();
-        let outcome = self.run_diagnosed_canonical_file(
-            CanonicalFileRequest {
-                match_prog: MatchProgramSlot::Active(program),
-                extract: ExtractPlan::None,
-                file,
-                source,
-                profile: WalkProfile::Quiet,
-            },
-            &mut unused_rows,
-        )?;
-        diagnostics.extend_from_slice(&outcome.diagnostics);
-        match outcome.acceptance {
-            SyntaxAcceptance::Accepted => Ok(outcome.hits),
-            SyntaxAcceptance::Rejected => Err(WalkError::Rejected),
-            SyntaxAcceptance::Undetermined => Err(WalkError::Library),
-        }
+            &mut observer,
+        )
     }
 
     fn extract_rows(
-        &mut self,
+        &self,
+        scratch: &mut Self::Scratch,
         program: &ExtractProgram,
         file: FileContext<'_>,
         source: ByteSlice<'_>,
@@ -424,15 +358,17 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         if program.is_empty() == Flag::Raised {
             return Ok(());
         }
-        let outcome = self.run_screened_canonical_file(
+        let mut observer = QuietObserver;
+        let outcome = self.run_canonical_file(
+            scratch,
             CanonicalFileRequest {
                 match_prog: MatchProgramSlot::None,
-                extract: ExtractPlan::Extract(program),
+                extract: ExtractPlan::Extract { program, rows: out },
                 file,
                 source,
-                profile: WalkProfile::Quiet,
+                mode: ScreenMode::Screened,
             },
-            out,
+            &mut observer,
         )?;
         match outcome.acceptance {
             SyntaxAcceptance::Accepted => Ok(()),
@@ -442,28 +378,31 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
     }
 
     fn execute_and_extract(
-        &mut self,
+        &self,
+        scratch: &mut Self::Scratch,
         program: &DirectProgram,
         extract: ExtractPlan<'_>,
         file: FileContext<'_>,
         source: ByteSlice<'_>,
-        profile: ProfileSink<'_>,
-        rows_out: &mut Vec<ExtractedRow>,
+        options: ExecutionOptions<'_>,
     ) -> Result<FileExecutionOutcome, WalkError> {
-        let walk_profile = match profile {
-            ProfileSink::Quiet => WalkProfile::Quiet,
-            ProfileSink::Profiled(prof) => WalkProfile::Profiled(prof),
+        let req = CanonicalFileRequest {
+            match_prog: MatchProgramSlot::Active(program),
+            extract,
+            file,
+            source,
+            mode: options.mode,
         };
-        self.run_screened_canonical_file(
-            CanonicalFileRequest {
-                match_prog: MatchProgramSlot::Active(program),
-                extract,
-                file,
-                source,
-                profile: walk_profile,
-            },
-            rows_out,
-        )
+        match options.profile {
+            ProfileSink::Quiet => {
+                let mut observer = QuietObserver;
+                self.run_canonical_file(scratch, req, &mut observer)
+            }
+            ProfileSink::Profiled(prof) => {
+                let mut observer = ProfiledObserver(prof);
+                self.run_canonical_file(scratch, req, &mut observer)
+            }
+        }
     }
 }
 

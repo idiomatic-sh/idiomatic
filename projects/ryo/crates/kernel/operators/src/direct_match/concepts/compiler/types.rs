@@ -14,7 +14,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Count, FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::Comparison;
-use ryo_relations::description::types::{MultiValuedFields, ProviderCapabilities};
+use ryo_relations::description::types::{
+    BindingTargetSource, MultiValuedFields, ProviderCapabilities,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Compiler-local intermediate types used by clause, shape, edge, and pushdown passes.
@@ -550,6 +552,8 @@ pub(super) struct BuildCtx<'a> {
     pub(super) node_kinds: KindMask,
     /// Multi-valued field contract for forbidding `ResetToRoot` inside repeated field traversals.
     pub(super) multi_valued_fields: &'a MultiValuedFields,
+    /// Whether `BindingTarget` values are verbatim single-text names or may include synthetic/multi-valued items.
+    pub(super) binding_target_source: BindingTargetSource,
     /// Raised while inside any repeated/multi-valued field descent path from root.
     pub(super) in_multi_field: Flag,
     /// Tracks whether traversal has ascended to a parent/ancestor node above root.

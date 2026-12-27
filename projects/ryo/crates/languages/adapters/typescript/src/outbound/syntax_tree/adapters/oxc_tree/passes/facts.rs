@@ -1,5 +1,9 @@
 //! Pure fact-projection and metadata helpers for `OxcTreeReader`.
 
+mod nesting;
+
+pub(in super::super) use self::nesting::{NestingCheck, check_delimiter_nesting};
+
 use super::super::constants::{ALLOCATOR_RETAIN_BYTES, ESCAPE_MARKER};
 use super::super::types::{
     AccessCounts, CachedPattern, InlineDigest, LazySemantic, NativeLookup, NodeKey,
@@ -25,6 +29,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeFacts, OperatorTag};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -618,5 +623,9 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
         string_decoded_source: StringDecodedSource::AliasResolved,
         multi_valued_fields,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::MayBeSynthetic,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Supported,
     }
 }

@@ -1,18 +1,22 @@
 //! Regression proofs for unified Go scope semantics, import identity, and linear spec-list indexing.
 
-use super::super::super::factory as ts_go_factory;
-use super::super::super::schemas;
-use super::super::super::types::{GoNode, QualifiedParts, QualifiedQuery, SourceText};
+use super::super::super::{
+    factory as ts_go_factory, schemas,
+    types::{GoNode, QualifiedParts, QualifiedQuery, SourceText},
+};
 use super::super::qualified;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::fmt::Write as _;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, NodeLookup, SemanticEdge};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -54,6 +58,10 @@ impl TreeConsumerServicePort for ScopeAuditConsumer {
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = ScopeAuditWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -585,6 +593,10 @@ impl TreeConsumerServicePort for ReuseConsumer {
         = ReuseWalk<'a, T>
     where
         Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
+    where
+        Self: 'a;
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ReuseWalk<'_, T> {
@@ -721,38 +733,28 @@ fn parenthesized_expressions_preserve_binding_uses_through_comments() {
     assert_eq!(f_param_x.access, Some(BindingAccess::Declaration));
     assert_eq!(f_param_x.reads, Some(1_i64));
 
+    let find_ident = |pos: usize, label: &str| {
+        nodes
+            .iter()
+            .find(|item| {
+                item.kind == ident_kind && usize::try_from(u32::from(item.span.start)) == Ok(pos)
+            })
+            .expect(label)
+    };
     let f_ret_x_pos = src.find("(/* c */ x)").expect("f return offset") + 9_usize;
-    let f_ret_x = nodes
-        .iter()
-        .find(|item| {
-            item.kind == ident_kind
-                && usize::try_from(u32::from(item.span.start)) == Ok(f_ret_x_pos)
-        })
-        .expect("f return x present");
+    let f_ret_x = find_ident(f_ret_x_pos, "f return x present");
     assert_eq!(f_ret_x.access, Some(BindingAccess::Read));
     assert_eq!(f_ret_x.decl_kind, Some(param_decl_kind));
 
     // Parenthesized LHS with multiple comments `(/* c1 */ /* c2 */ y) = (/* c3 */ x)`.
     let g_y_lhs_pos = src.find("/* c2 */ y)").expect("g lhs y offset") + 9_usize;
-    let g_y_lhs = nodes
-        .iter()
-        .find(|item| {
-            item.kind == ident_kind
-                && usize::try_from(u32::from(item.span.start)) == Ok(g_y_lhs_pos)
-        })
-        .expect("g lhs y present");
+    let g_y_lhs = find_ident(g_y_lhs_pos, "g lhs y present");
     assert_eq!(g_y_lhs.access, Some(BindingAccess::Write));
     assert_eq!(g_y_lhs.writes, Some(1_i64));
 
     // Parenthesized inc target `(/* c4 */ z)++` plus read in `S{/* c5 */ Field: z}`.
     let g_z_inc_pos = src.find("(/* c4 */ z)++").expect("g z inc offset") + 10_usize;
-    let g_z_inc = nodes
-        .iter()
-        .find(|item| {
-            item.kind == ident_kind
-                && usize::try_from(u32::from(item.span.start)) == Ok(g_z_inc_pos)
-        })
-        .expect("g z inc present");
+    let g_z_inc = find_ident(g_z_inc_pos, "g z inc present");
     assert_eq!(g_z_inc.access, Some(BindingAccess::ReadWrite));
     assert_eq!(g_z_inc.reads, Some(2_i64));
     assert_eq!(g_z_inc.writes, Some(1_i64));

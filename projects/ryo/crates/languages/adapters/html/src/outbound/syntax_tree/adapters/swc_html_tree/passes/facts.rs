@@ -4,15 +4,21 @@ use super::super::constants::{DECIMAL_RADIX, HTML_WHITESPACE};
 use super::super::schemas;
 use super::super::types::{FactMiss, HtmlInner, HtmlNode, HtmlNumberForm, SourceText};
 use crate::domain::fields::types::Field;
+use core::cell::RefCell;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     ExpressionKey, SyntaxValue, encode_float_order, encode_i128_order,
 };
+use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
-use ryo_language::{ByteSpan, FieldCode, Offset, SyntaxProperty};
+use ryo_language::{ByteSpan, FieldCode, Flag, Offset, SyntaxProperty};
 use swc_html_ast::{Attribute, Text};
+
+/// Maximum retained capacity for the per-file `ExpressionKey` scratch buffer.
+const EXPR_KEY_SCRATCH_CAP: usize = 4_096_usize;
 
 /// Immutable capability contract for the HTML5 `swc_html_parser` adapter.
 pub(in super::super) fn capabilities() -> ProviderCapabilities {
@@ -30,6 +36,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         .without(SyntaxProperty::BindingValueReads)
         .without(SyntaxProperty::BindingDeclaration)
         .without(SyntaxProperty::BindingTarget)
+        .without(SyntaxProperty::ConstantKey)
         .without(SyntaxProperty::ScopeId)
         .without(SyntaxProperty::FlowReachable)
         .without(SyntaxProperty::FlowImplicitReturn)
@@ -49,6 +56,10 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields,
+        escape_introducers: EscapeIntroducers::BackslashAndAmpersand,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     }
 }
 
@@ -357,11 +368,37 @@ fn numeric_order_key(trimmed: &str, form: HtmlNumberForm) -> Result<SyntaxValue,
     }
 }
 
-/// Position-independent canonical expression key for HTML attributes and text nodes.
-fn expression_key(node: HtmlNode<'_>) -> Result<SyntaxValue, FactMiss> {
+/// Zero-alloc `with_fact_bytes` path for `SyntaxProperty::ExpressionKey` using a reusable scratch buffer.
+pub(in super::super) fn with_expression_key_bytes<R>(
+    node: HtmlNode<'_>,
+    scratch: &RefCell<String>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesMatch<R> {
+    let mut buf = {
+        let mut slot = scratch.borrow_mut();
+        core::mem::take(&mut *slot)
+    };
+    buf.clear();
+    let outcome = match write_expression_key(node, &mut buf) {
+        Ok(()) => FactBytesMatch::Found(inspect(buf.as_bytes())),
+        Err(_) => FactBytesMatch::Absent,
+    };
+    if buf.capacity() > EXPR_KEY_SCRATCH_CAP {
+        buf.clear();
+        buf.shrink_to(EXPR_KEY_SCRATCH_CAP);
+    }
+    let mut slot = scratch.borrow_mut();
+    if buf.capacity() >= slot.capacity() {
+        *slot = buf;
+    }
+    outcome
+}
+
+/// Format the canonical expression key for an HTML attribute or text node into `shape`.
+fn write_expression_key(node: HtmlNode<'_>, shape: &mut String) -> Result<(), FactMiss> {
     match node.inner {
         HtmlInner::Attribute(attr) => {
-            let mut shape = String::with_capacity(
+            shape.reserve(
                 attr.name.len() + 1_usize + attr.value.as_deref().map_or(0_usize, str::len),
             );
             shape.push_str(attr.name.as_ref());
@@ -369,25 +406,19 @@ fn expression_key(node: HtmlNode<'_>) -> Result<SyntaxValue, FactMiss> {
                 shape.push('=');
                 shape.push_str(val);
             }
-            Ok(SyntaxValue::Expression(ExpressionKey {
-                shape: shape.into_boxed_str(),
-                literals: Vec::new().into_boxed_slice(),
-            }))
+            Ok(())
         }
         HtmlInner::Text(text) => {
-            let mut shape = String::with_capacity(text.data.len());
-            let mut first = true;
+            shape.reserve(text.data.len());
+            let mut first = Flag::Raised;
             for word in text.data.split(HTML_WHITESPACE).filter(|w| !w.is_empty()) {
-                if !first {
+                if first == Flag::Lowered {
                     shape.push(' ');
                 }
                 shape.push_str(word);
-                first = false;
+                first = Flag::Lowered;
             }
-            Ok(SyntaxValue::Expression(ExpressionKey {
-                shape: shape.into_boxed_str(),
-                literals: Vec::new().into_boxed_slice(),
-            }))
+            Ok(())
         }
         HtmlInner::Document(_)
         | HtmlInner::DocumentType(_)
@@ -395,4 +426,14 @@ fn expression_key(node: HtmlNode<'_>) -> Result<SyntaxValue, FactMiss> {
         | HtmlInner::Comment(_)
         | HtmlInner::DocumentFragment(_) => Err(FactMiss::Inapplicable),
     }
+}
+
+/// Position-independent canonical expression key for HTML attributes and text nodes.
+fn expression_key(node: HtmlNode<'_>) -> Result<SyntaxValue, FactMiss> {
+    let mut shape = String::new();
+    write_expression_key(node, &mut shape)?;
+    Ok(SyntaxValue::Expression(ExpressionKey {
+        shape: shape.into_boxed_str(),
+        literals: Vec::new().into_boxed_slice(),
+    }))
 }

@@ -7,7 +7,7 @@ use super::super::errors::CompareCompileError;
 use super::super::factory as compare_factory;
 use super::super::interface::CompareServicePort as _;
 use super::super::schema::CompareCell;
-use super::{AllowAllPolicy, MiniProvider, sample_vocab, text};
+use super::{MiniProvider, sample_vocab, text};
 use crate::direct_match::concepts::evaluator::interface::EvaluatorSessionServicePort as _;
 use crate::direct_match::concepts::{
     evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
@@ -20,11 +20,9 @@ use crate::factory as direct_factory;
 use crate::walk_runner;
 use instrumentation::Off;
 use ryo_language::author::types::ByteSlice;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, ScopedAnnotation, SuppressionRequest,
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    DirectiveEffect, DirectiveTarget, NodeFacts, OperatorTag, ScopedDirective,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag};
 use ryo_language::{ByteSpan, Count, FieldCode, KindBits, Offset};
 use ryo_plan::compare_plan::factory as plan_factory;
 use ryo_plan::compare_plan::interface::ComparePlanServicePort as _;
@@ -38,23 +36,6 @@ use ryo_plan::pattern_plan::types::{
 };
 use ryo_ryoql::pattern::types::PatternLibrary;
 use ryo_ryoql::query_tokens::types::WordText;
-
-/// Policy double that suppresses any finding whose span starts at `suppress_start`.
-struct SuppressSpanPolicy {
-    suppress_start: Offset,
-}
-
-impl PolicyServicePort for SuppressSpanPolicy {
-    type Facts = ();
-    fn prepare(&self, _: ByteSlice<'_>, _: &[ScopedAnnotation], (): &mut Self::Facts) {}
-    fn decide(&self, (): &Self::Facts, request: SuppressionRequest<'_>) -> Disposition {
-        if request.span.start == self.suppress_start {
-            Disposition::Suppress
-        } else {
-            Disposition::Publish
-        }
-    }
-}
 
 /// Build a 3-function synthetic tree: `fn dup() {}`, `fn dup() {}`, `fn solo() {}`.
 fn multi_fn_provider() -> (MiniProvider, &'static str) {
@@ -118,6 +99,7 @@ fn multi_fn_provider() -> (MiniProvider, &'static str) {
             (f3[1], vec![]),
             (f3[2], vec![]),
         ],
+        directives: Vec::new(),
     };
     (provider, src)
 }
@@ -143,18 +125,14 @@ fn compile_sample_extract(query: &str) -> super::super::schema::ExtractProgram {
         .expect("compile extract query")
 }
 
-/// Run `extract_rows` against `(provider, src)` with `policy`.
-fn run_extract_with_policy<Pol>(
+/// Run `extract_rows` against `(provider, src)`.
+fn run_extract(
     program: &super::super::schema::ExtractProgram,
     provider: &MiniProvider,
     src: &str,
-    policy: &Pol,
-) -> Vec<super::super::schema::ExtractedRow>
-where
-    Pol: PolicyServicePort,
-{
-    let sc_eval = evaluator::factory::new(policy, flow_reachability::factory::new(Off), Off);
-    let eval = evaluator::factory::new(policy, flow_reachability::factory::new(Off), Off);
+) -> Vec<super::super::schema::ExtractedRow> {
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let pass = walk_runner::concepts::walk_pass::factory::new(
         screener::factory::new(sc_eval, Off),
         token_roots::factory::new(Off),
@@ -167,9 +145,11 @@ where
         eval,
         Off,
     );
-    let mut dm = direct_factory::new(provider, runner, Off);
+    let dm = direct_factory::new(provider, runner, Off);
+    let mut scratch = dm.new_scratch();
     let mut rows = Vec::new();
     dm.extract_rows(
+        &mut scratch,
         program,
         FileContext::from("src/m.rs"),
         ByteSlice::from(src.as_bytes()),
@@ -193,7 +173,7 @@ fn extraction_honors_file_stream_windows_and_child_ancestor_counts() {
     ";
     let extract_prog = compile_sample_extract(query);
     let (provider, src) = multi_fn_provider();
-    let extracted = run_extract_with_policy(&extract_prog, &provider, src, &AllowAllPolicy);
+    let extracted = run_extract(&extract_prog, &provider, src);
 
     assert_eq!(
         extracted.len(),
@@ -213,7 +193,7 @@ fn extraction_honors_file_stream_windows_and_child_ancestor_counts() {
     }
 }
 
-/// R2-P0-14: host suppression policy omits suppressed spans during extraction identically to match.
+/// R2-P0-14: scoped attribute suppression omits suppressed spans during extraction identically to match.
 #[test]
 fn extraction_honors_policy_suppression() {
     let query = r#"
@@ -221,15 +201,20 @@ fn extraction_honors_policy_suppression() {
         extract kept (name = nm.text) suppress attributes("unused");
     "#;
     let extract_sup = compile_sample_extract(query);
-    let (provider, src) = multi_fn_provider();
-    let sup_policy = SuppressSpanPolicy {
-        suppress_start: Offset(0_u32),
-    };
-    let kept_rows = run_extract_with_policy(&extract_sup, &provider, src, &sup_policy);
+    let (mut provider, src) = multi_fn_provider();
+    provider.directives.push(ScopedDirective {
+        scope: ByteSpan {
+            start: Offset(0_u32),
+            end: Offset(11_u32),
+        },
+        effect: DirectiveEffect::Suppress,
+        target: DirectiveTarget::Named(String::from("unused")),
+    });
+    let kept_rows = run_extract(&extract_sup, &provider, src);
     assert_eq!(
         kept_rows.len(),
         2_usize,
-        "first function suppressed by PolicyServicePort; remaining two extracted"
+        "first function suppressed by scoped attribute directive; remaining two extracted"
     );
 }
 
@@ -290,8 +275,7 @@ fn extraction_honors_exclusion_clauses() {
     excl_prog.direct.body.clauses = clauses_vec.into_boxed_slice();
 
     let (provider, src) = multi_fn_provider();
-    let policy = AllowAllPolicy;
-    let eval_unit = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let eval_unit = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let tree = super::MiniTree(&provider);
     let session = make_eval_session(&eval_unit, &tree);
 

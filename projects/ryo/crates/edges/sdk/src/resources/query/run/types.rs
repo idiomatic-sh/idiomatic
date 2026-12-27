@@ -3,10 +3,10 @@
 use super::errors::RunError;
 use instrumentation::{Instruments, Off};
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeProviderServicePort,
 };
+use ryo_operators::direct_match::schema::ScreenMode;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
@@ -39,7 +39,7 @@ pub struct BoundProvider<P> {
 
 impl<P> BoundProvider<P>
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
 {
     /// Bind a native language provider to a non-blank canonical [`ProviderName`].
     ///
@@ -133,24 +133,27 @@ pub enum ExecutionWorkers {
     Parallel(NonZeroUsize),
 }
 
-/// SDK-owned batch execution configuration selecting workers, warm cache, and instrumentation.
+/// SDK-owned batch execution configuration selecting workers, warm cache, screening, and instrumentation.
 #[derive(Clone, Debug)]
 pub struct RunConfig<I = Off> {
     /// Worker concurrency strategy (`Single` or `Parallel(n)`).
     pub workers: ExecutionWorkers,
     /// Content-addressed warm cache storage configuration.
     pub cache: BatchCache,
+    /// Pre-parse screening policy (`Screened` or `Diagnosed`).
+    pub screen_mode: ScreenMode,
     /// Caller-selected instrumentation adapter.
     pub instruments: I,
 }
 
 impl RunConfig<Off> {
-    /// Create a single-worker, uncached, unmeasured configuration.
+    /// Create a single-worker, uncached, screened, unmeasured configuration.
     #[must_use]
     pub const fn single_worker() -> Self {
         Self {
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Off,
+            screen_mode: ScreenMode::Screened,
             instruments: Off,
         }
     }
@@ -171,6 +174,13 @@ impl<I> RunConfig<I> {
         self
     }
 
+    /// Select the pre-parse screening policy (`Screened` or `Diagnosed`).
+    #[must_use]
+    pub const fn with_screen_mode(mut self, screen_mode: ScreenMode) -> Self {
+        self.screen_mode = screen_mode;
+        self
+    }
+
     /// Replace the instrumentation adapter with a caller-selected `Instruments` implementation.
     #[must_use]
     pub fn with_instruments<J>(self, instruments: J) -> RunConfig<J>
@@ -180,6 +190,7 @@ impl<I> RunConfig<I> {
         RunConfig {
             workers: self.workers,
             cache: self.cache,
+            screen_mode: self.screen_mode,
             instruments,
         }
     }

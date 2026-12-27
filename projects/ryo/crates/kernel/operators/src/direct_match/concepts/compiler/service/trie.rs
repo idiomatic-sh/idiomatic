@@ -20,7 +20,7 @@ use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::ClauseId;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticEdge};
 use ryo_language::{Count, Flag, SyntaxProperty};
-use ryo_relations::description::types::MultiValuedFields;
+use ryo_relations::description::types::{BindingTargetSource, MultiValuedFields};
 
 /// Builds fused emit and exclude dispatch tries for all syntax kinds in the pack.
 pub(super) fn build_all_tries(
@@ -30,6 +30,7 @@ pub(super) fn build_all_tries(
     max_kind: Count,
     node_kinds: KindMask,
     multi_valued_fields: MultiValuedFields,
+    binding_target_source: BindingTargetSource,
 ) -> Result<BuiltTries, DirectCompileError> {
     let clause_count = drafts.len();
     let mut state = TrieBuildState {
@@ -76,6 +77,7 @@ pub(super) fn build_all_tries(
         max_kind,
         node_kinds,
         multi_valued_fields: &multi_valued_fields,
+        binding_target_source,
         in_multi_field: Flag::Lowered,
         ascent: TrieAscent::AtOrBelowRoot,
     };

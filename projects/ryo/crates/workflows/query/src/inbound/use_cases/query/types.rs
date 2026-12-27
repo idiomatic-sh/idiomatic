@@ -4,8 +4,9 @@ use super::constants::QUERY_RUN_POINT;
 use instrumentation::PointName;
 use ryo_language::{ByteSpan, Count, Flag, SyntaxAcceptance};
 use ryo_operators::direct_match::schema::{
-    DirectHit, DirectProgram, ExecutionProfile, ProfileSink,
+    DirectHit, DirectProgram, ExecutionProfile, ProfileSink, ScreenMode,
 };
+use sha2::{Digest as _, Sha256};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
@@ -23,6 +24,22 @@ impl ProgramFingerprint {
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
+    }
+
+    /// Derive a domain-separated fingerprint incorporating `mode` so `Screened` and `Diagnosed`
+    /// warm-cache files never collide.
+    #[must_use]
+    pub(super) fn for_screen_mode(self, mode: ScreenMode) -> Self {
+        match mode {
+            ScreenMode::Screened => self,
+            ScreenMode::Diagnosed => {
+                let mut hasher = Sha256::new();
+                hasher.update(self.0);
+                hasher.update(b"\x01diagnosed");
+                let digest: [u8; 32] = hasher.finalize().into();
+                Self(digest)
+            }
+        }
     }
 }
 

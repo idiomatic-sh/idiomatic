@@ -12,8 +12,8 @@ use ryo_sdk::query::{
     ExecutionWorkers, HostedCell, HostedCellType, HostedColumnSchema, HostedRelationSchema,
     HostedRow, HostedTable, MultiFilePackSpec, MultiFileRuleSpec, MultiFileRunConfig,
     MultiFileRunEntryServicePort as _, MultiFileRunRequest, ProfileRecording, ProviderName,
-    QueryModule, QueryParamBinding, QueryParamValue, RejectedFilePolicy,
-    SourceFile, count_logical_lines,
+    QueryModule, QueryParamBinding, QueryParamValue, RejectedFilePolicy, SourceFile,
+    count_logical_lines,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -517,7 +517,7 @@ pub(crate) fn run_tastemaker_p3<K: Instruments>(
                     kit.clone(),
                 )
                 .map_err(|err| format!("compile {}: {err}", lang.as_str()))?;
-                let mut runner = ryo_sdk::factory::new_multi_file(
+                let runner = ryo_sdk::factory::new_multi_file(
                     compiled,
                     MultiFileRunConfig::single_worker()
                         .with_workers(exec_workers)

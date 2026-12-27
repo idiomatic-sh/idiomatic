@@ -19,7 +19,6 @@ use super::types::{
 };
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_language::Flag;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_operators::compare::errors::CompareExecError;
 use ryo_operators::compare::interface::CompareServicePort;
@@ -166,8 +165,7 @@ pub trait MultiFileQueryUseCase {
     /// # Errors
     /// Propagates Stage-1 walk/panic errors, relation validation errors, incomplete-input refusals,
     /// or Stage-2 comparison execution errors.
-    fn query_multi(&mut self, request: MultiFileRequest)
-    -> Result<MultiFileReport, MultiFileError>;
+    fn query_multi(&self, request: MultiFileRequest) -> Result<MultiFileReport, MultiFileError>;
 }
 
 /// Count logical lines using the canonical Stage-1 `FileLines` line-start definition.
@@ -196,7 +194,7 @@ pub(super) struct MultiFileQueryUseCaseImpl<P, C, I> {
 
 impl<P, C, I> MultiFileQueryUseCaseImpl<P, C, I>
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
     C: CompareServicePort,
     I: Instruments,
 {
@@ -408,14 +406,11 @@ where
 
 impl<P, C, I> MultiFileQueryUseCase for MultiFileQueryUseCaseImpl<P, C, I>
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
     C: CompareServicePort,
     I: Instruments,
 {
-    fn query_multi(
-        &mut self,
-        request: MultiFileRequest,
-    ) -> Result<MultiFileReport, MultiFileError> {
+    fn query_multi(&self, request: MultiFileRequest) -> Result<MultiFileReport, MultiFileError> {
         let start = self.instruments.enter(PointName::from(QueryPoint::Run));
         let rows_in = super::constants::usize_to_u64(request.files.len());
         let verdict = self.execute_multi(request);

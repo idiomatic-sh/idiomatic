@@ -483,13 +483,24 @@ impl<'drafts> SkipMaskFiller<'_, 'drafts> {
 }
 
 /// Computes grammar-based descent bitsets and descendant skip masks for every draft clause.
-pub(super) fn build_descent(grammar: &[GrammarClosure], max_k: Count, drafts: &mut [DraftClause]) {
+pub(super) fn build_descent(
+    grammar: &[GrammarClosure],
+    max_k: Count,
+    binding_root_flags: &[Flag],
+    drafts: &mut [DraftClause],
+) {
     let index = GrammarReachIndex::from_grammar(grammar);
     let mut filler = SkipMaskFiller {
         index: &index,
         stack: Vec::with_capacity(16),
     };
-    for draft in drafts {
+    for (idx, draft) in drafts.iter_mut().enumerate() {
+        if binding_root_flags.get(idx).copied() == Some(Flag::Raised) {
+            draft.clause.descend_bits = DescendBits::empty();
+            draft.clause.descend_unknown = Flag::Lowered;
+            filler.fill(&mut draft.root);
+            continue;
+        }
         let spatial_kinds: &[KindBits] = match &draft.clause.line_spatial {
             LineSpatialFilter::Outside(ks) | LineSpatialFilter::Inside(ks) => ks.as_slice(),
             LineSpatialFilter::Any => &[],

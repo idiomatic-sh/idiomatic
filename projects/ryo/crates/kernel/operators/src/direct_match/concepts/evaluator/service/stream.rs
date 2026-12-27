@@ -4,6 +4,7 @@
 use super::super::interface::EvalStreamServicePort;
 use super::super::types::{DirectiveMarks, DirectiveTarget, OutState};
 use super::deferred::DeferredQueue;
+use super::extent::TreeLineSource;
 use super::row_eval::RowWorkBufs;
 use super::{
     EvaluatorPoint, EvaluatorReader, EvaluatorService, directives, directives_parse, extent, window,
@@ -17,7 +18,6 @@ use crate::direct_match::schema::{
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Flag, KindBits, Offset};
 use ryo_table::table::types::Count;
@@ -44,7 +44,7 @@ fn estimate_simple_caps(clauses: &[CompiledClause], headers: &[HitHeader]) -> (u
             match clause.policy {
                 CompiledPolicy::Unconditional => pub_n += 1,
                 CompiledPolicy::Comments(_) => gov_n += 1,
-                CompiledPolicy::AuditComments(_) | CompiledPolicy::Suppress(_) => {}
+                CompiledPolicy::AuditComments(_) | CompiledPolicy::SuppressAttributes { .. } => {}
             }
         }
     }
@@ -194,7 +194,13 @@ impl<'s> LazyDirectiveFilter<'s> {
         if *has_line_marks == Flag::Raised {
             Self::extend_line_map(tree, starts, line_map, line_map_next_line, hit_line.0);
         }
-        let hit_logical = directives::logical_line_of(tree, starts, line_map, hit.start, hit_line);
+        let hit_logical = directives::logical_line_of(
+            &TreeLineSource(tree),
+            starts,
+            line_map,
+            hit.start,
+            hit_line,
+        );
         Ok(directives::marks_suppress_hit(
             marks,
             rules,
@@ -206,13 +212,12 @@ impl<'s> LazyDirectiveFilter<'s> {
 }
 
 /// Incremental streaming evaluator for Phase-1 match hits and optional audit-mode exclusions.
-pub(in super::super) struct EvalStream<'a, 's, Pol, G, I, T>
+pub(in super::super) struct EvalStream<'a, 's, G, I, T>
 where
-    Pol: PolicyServicePort,
     T: SyntaxTreeServicePort,
 {
-    /// Borrowed bound evaluator reader holding policy, reachability, instrumentation, and live tree.
-    reader: &'s EvaluatorReader<'a, EvaluatorService<'a, Pol, G, I>, T>,
+    /// Borrowed bound evaluator reader holding reachability, instrumentation, and live tree.
+    reader: &'s EvaluatorReader<'a, EvaluatorService<G, I>, T>,
     /// Compiled program being evaluated.
     program: &'s DirectProgram,
     /// Full file source bytes.
@@ -228,7 +233,7 @@ where
     /// Distinct rule ordinals that emitted structural hits (populated only for audit+exclude packs).
     seen_rules: Vec<Flag>,
     /// Accumulated evaluation output across all pushed chunks.
-    out: OutState<T::Node, Pol::Facts>,
+    out: OutState<T::Node>,
     /// Deferred file-stream and group-window rows accumulated across all pushed chunks.
     deferred: DeferredQueue<T::Node>,
     /// Reusable per-file row evaluation buffers and lazy line index.
@@ -239,16 +244,15 @@ where
     next_compact_at: usize,
 }
 
-impl<'a, 's, Pol, G, I, T> EvalStream<'a, 's, Pol, G, I, T>
+impl<'a, 's, G, I, T> EvalStream<'a, 's, G, I, T>
 where
-    Pol: PolicyServicePort,
     G: FlowReachabilityServicePort,
     I: Instruments,
     T: SyntaxTreeServicePort,
 {
     /// Construct a fresh incremental Phase-1 evaluation stream with zero eager allocations.
     pub(super) fn new(
-        reader: &'s EvaluatorReader<'a, EvaluatorService<'a, Pol, G, I>, T>,
+        reader: &'s EvaluatorReader<'a, EvaluatorService<G, I>, T>,
         program: &'s DirectProgram,
         file: FileContext<'s>,
         source: SourceBytes<'s>,
@@ -462,9 +466,8 @@ where
     }
 }
 
-impl<Pol, G, I, T> EvalStreamServicePort<T::Node> for EvalStream<'_, '_, Pol, G, I, T>
+impl<G, I, T> EvalStreamServicePort<T::Node> for EvalStream<'_, '_, G, I, T>
 where
-    Pol: PolicyServicePort,
     G: FlowReachabilityServicePort,
     I: Instruments,
     T: SyntaxTreeServicePort,
@@ -568,7 +571,7 @@ where
                     self.reader.tree.comments()
                 };
                 directives::finalize_hits(
-                    self.reader.tree,
+                    &TreeLineSource(self.reader.tree),
                     self.program,
                     self.source,
                     comments,

@@ -17,8 +17,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup, NodeOperator, OperatorTag,
-    SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
+    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken,
+    TokenSelection,
 };
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
 use std::cell::Cell;
@@ -151,9 +152,11 @@ impl SyntaxTreeServicePort for CountingTree {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
     fn flow_region(&self, _: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Library)
     }
@@ -241,7 +244,7 @@ fn build_1000_child_tree() -> (CountingTree, Vec<u8>) {
 }
 
 fn dispatch_with_port<D>(
-    svc: &mut D,
+    svc: &D,
     tree: &CountingTree,
     program: &crate::direct_match::schema::DirectProgram,
     root_trie: TrieId,
@@ -255,8 +258,9 @@ where
     let view = active_view(&admitted, &live);
     let root_facts = tree.node(0);
     tree.reset_counts();
-    svc.reset_file(Count(8));
-    let mut session = D::Session::from((svc, tree));
+    let mut scratch = svc.new_scratch();
+    svc.reset_file(&mut scratch, Count(8));
+    let mut session = D::Session::from((svc, &mut scratch, tree));
     let mut out = Vec::new();
     session
         .dispatch(
@@ -283,8 +287,8 @@ fn dispatch_counting(
     root_trie: TrieId,
     src: &[u8],
 ) -> Vec<ClauseId> {
-    let mut svc = factory::new(Off);
-    dispatch_with_port(&mut svc, tree, program, root_trie, src)
+    let svc = factory::new(Off);
+    dispatch_with_port(&svc, tree, program, root_trie, src)
 }
 
 #[test]

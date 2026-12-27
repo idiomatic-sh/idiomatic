@@ -1,19 +1,15 @@
-//! Zero-shadow-tree Haskell provider implementing `SyntaxTreeProviderServicePort` and `PolicyServicePort`.
+//! Zero-shadow-tree Haskell provider implementing `SyntaxTreeProviderServicePort`.
 
 use crate::domain::syntax::interface::SyntaxServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, ScopedAnnotation, SuppressionRequest,
-};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
-use ryo_language::{NameText, SuppressionKind, SyntaxAcceptance};
+use ryo_language::{NameText, SyntaxAcceptance};
 
 /// Haskell language provider lending live flat-preorder Haskell syntax trees.
 #[derive(Clone, Debug)]
@@ -101,33 +97,5 @@ where
         let mut inner =
             Tr::Session::from((&self.worker.tree, &mut *self.consumer, &mut *self.storage));
         inner.open_tree(file, source)
-    }
-}
-
-/// Comment suppression policies belong to the pack. Haskell has no Rust-style attribute suppression.
-impl<Y, Tr> PolicyServicePort for WalkUseCaseImpl<Y, Tr> {
-    type Facts = ();
-
-    fn prepare(
-        &self,
-        source: ByteSlice<'_>,
-        annotations: &[ScopedAnnotation],
-        (): &mut Self::Facts,
-    ) {
-        let source_len = <&[u8]>::from(source).len();
-        debug_assert!(
-            annotations
-                .iter()
-                .all(|annotation| usize::try_from(u32::from(annotation.span.end))
-                    .unwrap_or(usize::MAX)
-                    <= source_len),
-            "annotation span must lie within source bounds"
-        );
-    }
-
-    fn decide(&self, (): &Self::Facts, request: SuppressionRequest<'_>) -> Disposition {
-        match request.kind {
-            SuppressionKind::Attributes => Disposition::Publish,
-        }
     }
 }

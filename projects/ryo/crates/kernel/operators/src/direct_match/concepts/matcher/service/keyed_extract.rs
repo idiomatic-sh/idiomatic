@@ -9,7 +9,7 @@ use super::super::types::{
 };
 use super::{MatcherSessionService, checks, local};
 use crate::direct_match::schema::internal::DirectBoundNode;
-use crate::direct_match::schema::{BoundSlot, SourceBytes};
+use crate::direct_match::schema::{BoundSlot, MatcherObserver, SourceBytes};
 use rustc_hash::FxHasher;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
@@ -147,8 +147,8 @@ pub(super) fn exact_key_matches(
 
 /// Zero-allocation exact key verification on a bound slot against `wanted` during `EndSub`.
 #[inline]
-pub(super) fn slot_matches_key<Owner, T>(
-    session: &MatcherSessionService<'_, Owner, T>,
+pub(super) fn slot_matches_key<Owner, T, O>(
+    session: &MatcherSessionService<'_, Owner, T, O>,
     src: SourceBytes<'_>,
     slot: BoundSlot<T::Node>,
     prop: MatchProperty,
@@ -157,6 +157,7 @@ pub(super) fn slot_matches_key<Owner, T>(
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     match (prop, wanted) {
         (MatchProperty::Text, EdgeKeyOwned::SourceSpan(wanted_span)) => {
@@ -254,8 +255,8 @@ fn hash_fact_value(val: &SyntaxValue) -> MatchKeyProbe<HashedKey> {
 }
 
 /// Compute the 64-bit sibling join key hash for `prop` on bound capture `slot`.
-pub(super) fn eval_key_hash<Owner, T>(
-    session: &MatcherSessionService<'_, Owner, T>,
+pub(super) fn eval_key_hash<Owner, T, O>(
+    session: &MatcherSessionService<'_, Owner, T, O>,
     src: SourceBytes<'_>,
     slot: BoundSlot<T::Node>,
     prop: MatchProperty,
@@ -263,6 +264,7 @@ pub(super) fn eval_key_hash<Owner, T>(
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     let mut hasher = FxHasher::default();
     match prop {
@@ -352,8 +354,8 @@ fn validate_span(src: SourceBytes<'_>, span: ByteSpan) -> Result<(), WalkError> 
 }
 
 /// Extract the owned exact sibling join key for `prop` on bound capture `slot`.
-pub(super) fn eval_key<Owner, T>(
-    session: &MatcherSessionService<'_, Owner, T>,
+pub(super) fn eval_key<Owner, T, O>(
+    session: &MatcherSessionService<'_, Owner, T, O>,
     src: SourceBytes<'_>,
     slot: BoundSlot<T::Node>,
     prop: MatchProperty,
@@ -361,6 +363,7 @@ pub(super) fn eval_key<Owner, T>(
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     match prop {
         MatchProperty::Text => {

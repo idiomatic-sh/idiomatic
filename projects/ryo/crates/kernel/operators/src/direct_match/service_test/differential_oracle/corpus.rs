@@ -2,7 +2,7 @@
 
 use super::super::harness::{self, FixtureNode, FixtureProvider};
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+    NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
 };
 use ryo_language::{FieldCode, GrammarClosure, KindBits, Offset, SyntaxAcceptance};
 use std::cell::Cell;
@@ -104,11 +104,12 @@ fn provider_from_parts(
         nodes,
         tokens,
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 

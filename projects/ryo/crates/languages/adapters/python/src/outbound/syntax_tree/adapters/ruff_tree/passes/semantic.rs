@@ -9,10 +9,11 @@ use super::super::types::{
     StringAnnotations, SymbolIdx,
 };
 use super::binding_target::{self, BindingTargetTable};
+use super::semantic_finalize;
 use super::semantic_qual;
 use super::semantic_types::{
-    ArenaHandleError, BindingIdx, ImportPrefixEntry, NO_REGION_PARENT, QualPrefix, ScopeRegion,
-    SemanticAnchor, SemanticScratch, SemanticTarget,
+    ArenaHandleError, BindingIdx, ImportPrefixEntry, NO_REGION_PARENT, QualPrefix, RecordedOcc,
+    ScopeRegion, SemanticAnchor, SemanticScratch, SemanticTarget,
 };
 use super::semantic_visit;
 use core::cell::Cell;
@@ -22,7 +23,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::SemanticEdge;
+use ryo_language::walk::concepts::syntax_tree::schema::{SemanticEdge, SemanticSummaryMask};
 use ryo_language::{ByteSpan, Flag, SyntaxProperty};
 
 /// Sentinel `FinalOcc::bid` indicating no concrete `BindingId` is attached.
@@ -131,6 +132,15 @@ enum ScopeLookup {
     Found(u32),
 }
 
+/// Closed outcome of classifying a [`SemanticTarget`] into its per-occurrence summary mask.
+#[derive(Clone, Copy, Debug)]
+pub(in super::super) enum OccSummary {
+    /// Target has no recorded binding occurrence.
+    Absent,
+    /// Target is a binding occurrence with these raised semantic summary bits.
+    Present(SemanticSummaryMask),
+}
+
 /// Lazily built, worker-reusable per-file Python semantic tables.
 #[derive(Debug)]
 pub(in super::super) struct PySemantic {
@@ -158,6 +168,8 @@ pub(in super::super) struct PySemantic {
     pub(super) qual_head_bloom: [u64; 4],
     /// Inline 1-entry lookup cache for consecutive semantic property queries on the same node.
     pub(super) last_occ: Cell<LastOccCache>,
+    /// Sound file-level semantic summary bitmask computed once when semantic tables are built.
+    pub(in super::super) summary: SemanticSummaryMask,
 }
 
 impl PySemantic {
@@ -176,6 +188,7 @@ impl PySemantic {
             import_prefixes: Vec::new(),
             qual_head_bloom: [0; 4],
             last_occ: Cell::new(LastOccCache::Empty),
+            summary: SemanticSummaryMask::EMPTY,
         }
     }
 
@@ -223,6 +236,7 @@ impl PySemantic {
         }
         self.qual_head_bloom = [0; 4];
         self.last_occ.set(LastOccCache::Empty);
+        self.summary = SemanticSummaryMask::EMPTY;
     }
 
     /// Measure retained heap capacity bytes across all reusable semantic tables (telemetry tests).
@@ -311,7 +325,10 @@ impl PySemantic {
             annotations,
             semantic_visit::RunBuffers { scratch, out: self },
         ) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.compute_summary(&scratch.occurrences);
+                Ok(())
+            }
             Err(err) => {
                 debug_assert!(
                     matches!(
@@ -326,6 +343,76 @@ impl PySemantic {
                 Err(WalkError::Library)
             }
         }
+    }
+
+    /// Report whether zero binding occurrences were recorded for this file.
+    #[inline]
+    pub(in super::super) fn has_occurrences(&self) -> Flag {
+        if self.occurrences.is_empty() {
+            Flag::Lowered
+        } else {
+            Flag::Raised
+        }
+    }
+
+    /// Collect sorted deduplicated byte spans of binding occurrences matching `required_bit`
+    /// (`SemanticSummaryMask::EMPTY` collects every recorded occurrence).
+    pub(in super::super) fn collect_filtered_occurrence_spans(
+        &self,
+        required_bit: SemanticSummaryMask,
+    ) -> Vec<ByteSpan> {
+        let mut spans: Vec<ByteSpan> = self
+            .occurrences
+            .iter()
+            .filter(|&(_, &occ)| {
+                required_bit == SemanticSummaryMask::EMPTY
+                    || semantic_finalize::classify_occ(
+                        &self.symbols,
+                        &self.site_reads,
+                        &self.site_value_reads,
+                        occ,
+                    )
+                    .contains(required_bit)
+                        == Flag::Raised
+            })
+            .map(|(target, _)| ByteSpan {
+                start: target.span.span.start,
+                end: target.span.span.end,
+            })
+            .collect();
+        spans.sort_unstable_by_key(|span| (span.start, span.end));
+        spans.dedup();
+        spans
+    }
+
+    /// Classify `target` into its [`OccSummary`] without exposing internal occurrence records.
+    #[inline]
+    pub(in super::super) fn classify_target(&self, target: SemanticTarget) -> OccSummary {
+        match self.occurrences.get(&target) {
+            Some(&occ) => OccSummary::Present(semantic_finalize::classify_occ(
+                &self.symbols,
+                &self.site_reads,
+                &self.site_value_reads,
+                occ,
+            )),
+            None => OccSummary::Absent,
+        }
+    }
+
+    /// Populate `self.summary` across all recorded occurrences once semantic tables are built.
+    fn compute_summary(&mut self, recorded: &[(SemanticTarget, RecordedOcc)]) {
+        let mut summary = SemanticSummaryMask::EMPTY;
+        for &(key, _) in recorded {
+            if let Some(&occ) = self.occurrences.get(&key) {
+                summary = summary.union(semantic_finalize::classify_occ(
+                    &self.symbols,
+                    &self.site_reads,
+                    &self.site_value_reads,
+                    occ,
+                ));
+            }
+        }
+        self.summary = summary;
     }
 
     /// Lookup `FinalOcc` for `key` with 1-slot inline caching for repeated queries on one node.

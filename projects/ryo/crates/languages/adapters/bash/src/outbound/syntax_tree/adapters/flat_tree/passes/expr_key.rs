@@ -1,15 +1,17 @@
 //! Canonical structural expression and command key (`SyntaxProperty::ExpressionKey`) for flat Bash ASTs.
 
 use super::super::schemas;
-use super::super::types::{
-    BashNode, FactMiss, FlatBashNode, FlatToken, KeyBuffer, OptionalIdx, SourceText,
-};
+use super::super::types::{BashNode, FactMiss, FlatBashNode, FlatToken, OptionalIdx, SourceText};
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
+use core::cell::RefCell;
 use core::fmt::{Arguments, Write as _};
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::schema::TokenSignificance;
+use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, TokenSignificance};
+
+/// Maximum retained byte capacity for the per-file `ExpressionKey` scratch buffer.
+const EXPR_KEY_SCRATCH_CAP: usize = 4_096_usize;
 
 /// One pending work item for iterative canonical Bash key serialization.
 enum CanonicalStep {
@@ -32,7 +34,7 @@ enum CanonicalStep {
 }
 
 /// Stateful iterative writer building a canonical structural `ExpressionKey` for Bash.
-struct CanonicalWriter<'ast> {
+struct CanonicalWriter<'ast, 'out> {
     /// Flat preorder Bash AST nodes.
     nodes: &'ast [FlatBashNode],
     /// Sorted flat lexical tokens.
@@ -40,30 +42,31 @@ struct CanonicalWriter<'ast> {
     /// Source text for leaf/token spelling slices.
     source: SourceText<'ast>,
     /// Output canonical key buffer.
-    out: KeyBuffer,
+    out: &'out mut String,
     /// Explicit worklist stack.
     stack: Vec<CanonicalStep>,
 }
 
-impl<'ast> CanonicalWriter<'ast> {
-    /// Construct a pre-sized writer ready to serialize one Bash AST node.
+impl<'ast, 'out> CanonicalWriter<'ast, 'out> {
+    /// Construct a pre-sized writer ready to serialize one Bash AST node into `out`.
     fn new(
         nodes: &'ast [FlatBashNode],
         tokens: &'ast [FlatToken],
         source: SourceText<'ast>,
+        out: &'out mut String,
     ) -> Self {
         Self {
             nodes,
             tokens,
             source,
-            out: KeyBuffer(String::with_capacity(64_usize)),
+            out,
             stack: Vec::with_capacity(32_usize),
         }
     }
 
     /// Append formatted text into `self.out` (infallible on `String`).
     fn append_fmt(&mut self, args: Arguments<'_>) {
-        if let Err(err) = self.out.0.write_fmt(args) {
+        if let Err(err) = self.out.write_fmt(args) {
             debug_assert!(!err.to_string().is_empty(), "String fmt::Write never fails");
         }
     }
@@ -126,13 +129,13 @@ impl<'ast> CanonicalWriter<'ast> {
         self.stack.push(CanonicalStep::Node(root));
         while let Some(step) = self.stack.pop() {
             match step {
-                CanonicalStep::CloseParen => self.out.0.push(')'),
+                CanonicalStep::CloseParen => self.out.push(')'),
                 CanonicalStep::AstChildPrefix { field } => {
-                    self.out.0.push(',');
+                    self.out.push(',');
                     if field != Field::None {
                         let name: &'static str = field.into();
-                        self.out.0.push_str(name);
-                        self.out.0.push('=');
+                        self.out.push_str(name);
+                        self.out.push('=');
                     }
                 }
                 CanonicalStep::Token { start, end } => {
@@ -157,13 +160,44 @@ impl<'ast> CanonicalWriter<'ast> {
                         self.append_fmt(format_args!("L({kind_name}:{}:{text})", text.len()));
                         continue;
                     }
-                    self.out.0.push_str("N(");
-                    self.out.0.push_str(kind_name);
+                    self.out.push_str("N(");
+                    self.out.push_str(kind_name);
                     self.push_node_children(node, flat);
                 }
             }
         }
     }
+}
+
+/// Zero-alloc `with_fact_bytes` path for `SyntaxProperty::ExpressionKey` using a reusable scratch buffer.
+pub(in super::super) fn with_expression_key_bytes<R>(
+    nodes: &[FlatBashNode],
+    tokens: &[FlatToken],
+    node: BashNode,
+    source: SourceText<'_>,
+    scratch: &RefCell<String>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesMatch<R> {
+    if schemas::u32_to_usize(node.0) >= nodes.len() {
+        return FactBytesMatch::Absent;
+    }
+    let mut buf = {
+        let mut slot = scratch.borrow_mut();
+        core::mem::take(&mut *slot)
+    };
+    buf.clear();
+    let mut writer = CanonicalWriter::new(nodes, tokens, source, &mut buf);
+    writer.write_canonical(node);
+    let outcome = FactBytesMatch::Found(inspect(buf.as_bytes()));
+    if buf.capacity() > EXPR_KEY_SCRATCH_CAP {
+        buf.clear();
+        buf.shrink_to(EXPR_KEY_SCRATCH_CAP);
+    }
+    let mut slot = scratch.borrow_mut();
+    if buf.capacity() >= slot.capacity() {
+        *slot = buf;
+    }
+    outcome
 }
 
 /// Compute `SyntaxProperty::ExpressionKey` for any flat Bash AST node.
@@ -176,7 +210,8 @@ pub(super) fn expression_key(
     if schemas::u32_to_usize(node.0) >= nodes.len() {
         return Err(FactMiss::Inapplicable);
     }
-    let mut writer = CanonicalWriter::new(nodes, tokens, source);
+    let mut out = String::with_capacity(64_usize);
+    let mut writer = CanonicalWriter::new(nodes, tokens, source, &mut out);
     writer.write_canonical(node);
-    Ok(SyntaxValue::Text(writer.out.0.into()))
+    Ok(SyntaxValue::Text(out.into()))
 }

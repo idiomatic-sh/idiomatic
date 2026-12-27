@@ -1,3 +1,3 @@
-//! Direct-tree walk contracts, lexical scope, policy, and provider capabilities.
+//! Direct-tree walk contracts, lexical scope, and provider capabilities.
 
 pub mod concepts;

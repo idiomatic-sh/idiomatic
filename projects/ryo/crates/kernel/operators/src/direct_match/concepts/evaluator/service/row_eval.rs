@@ -353,11 +353,7 @@ where
     }
 
     /// Record exclusion entries for every expanded surviving row in `self.rows`.
-    pub(super) fn record_excluded_rows<F>(
-        &mut self,
-        clause: &CompiledClause,
-        out: &mut OutState<N, F>,
-    ) {
+    pub(super) fn record_excluded_rows(&mut self, clause: &CompiledClause, out: &mut OutState<N>) {
         if extent::extent_needs_lines(clause.extent) == Flag::Raised {
             extent::populate_lines(self.source, &mut self.line_starts);
         }

@@ -20,7 +20,6 @@ use crate::all_packs::{canonical_pack_dir, spec_for};
 use crate::{AllocTrackingGuard, PackLanguage, discover_rule_names, module_paths};
 use exclusive::ExclusiveProfiler;
 use ryo_python::settings::{PythonTargetVersion, Settings as PythonSettings};
-use ryo_sdk::query::language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_sdk::query::language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_sdk::query::{
     BatchBytes, BatchPath, BoundProvider, CompiledQuery, MatchHit, ProfileRecording, ProviderName,
@@ -480,7 +479,7 @@ fn measure_with_provider_factory<W, F>(
     expect: WorkloadExpectation,
 ) -> Result<RatchetMetrics, String>
 where
-    W: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    W: SyntaxTreeProviderServicePort + Send + Sync,
     F: Fn(ExclusiveProfiler) -> W,
 {
     let profiler = ExclusiveProfiler::default();
@@ -493,7 +492,7 @@ where
         CompiledQuery::compile_with_modules(bound, pack_spec, modules, instrumentation::Off)
             .map_err(|err| format!("{file_name}: compile failed: {err}"))?;
     let rules_compiled = compiled.rule_count();
-    let mut runner = ryo_sdk::factory::new(
+    let runner = ryo_sdk::factory::new(
         compiled,
         RunConfig::single_worker().with_instruments(profiler.clone()),
     );
@@ -833,7 +832,7 @@ mod tests {
                 profiler.clone(),
             )
             .expect("compile json vacuum");
-            let mut runner = ryo_sdk::factory::new(
+            let runner = ryo_sdk::factory::new(
                 compiled,
                 RunConfig::single_worker().with_instruments(profiler.clone()),
             );
@@ -845,11 +844,11 @@ mod tests {
                         path: BatchPath(String::from("ws.json")),
                         source: BatchBytes(read_buf),
                     }],
-                    recording: ProfileRecording::Record,
+                    recording: ProfileRecording::On,
                 })
                 .expect("exec");
             let hits = report
-                .findings
+                .files
                 .into_iter()
                 .next()
                 .map(|file| file.hits)

@@ -13,6 +13,7 @@ use ryo_plan::pattern_plan::types::{
     Navigation, Seal, StructuralFactValue, StructuralTest,
 };
 use ryo_relations::description::types::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -341,6 +342,10 @@ fn deterministic_randomized_wide_and_deep_tree_fuzzer() -> Result<(), DirectTest
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY.with(FieldCode(3_u16)),
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     };
     let mut plans = Vec::new();
     build_structural_fuzzer_plans(&mut plans);

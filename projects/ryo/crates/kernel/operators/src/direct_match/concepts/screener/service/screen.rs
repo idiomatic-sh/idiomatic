@@ -215,7 +215,16 @@ impl ScreenRunner<'_> {
             .get(id >> 6_u32)
             .is_some_and(|word| (word.0 & (1_u64 << (id & 63))) != 0)
         {
-            return Flag::Lowered;
+            return if self
+                .scratch
+                .present_bits
+                .get(id >> 6_u32)
+                .is_some_and(|word| (word.0 & (1_u64 << (id & 63))) != 0)
+            {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
         }
         let Some(chunk) = tables.chunks.get(cidx) else {
             return Flag::Lowered;

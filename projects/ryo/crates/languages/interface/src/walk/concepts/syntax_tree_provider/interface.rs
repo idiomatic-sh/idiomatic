@@ -6,6 +6,7 @@ use crate::connection::errors::WalkError;
 use crate::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use crate::{NameText, SyntaxAcceptance};
 pub use ryo_relations::description::types::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };

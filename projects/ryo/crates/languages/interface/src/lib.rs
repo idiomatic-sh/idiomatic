@@ -5,8 +5,9 @@
 pub use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName, PointName};
 pub use ryo_relations::cells::types::{Flag, Integer};
 pub use ryo_relations::description::types::{
-    ChildOrdinal, FieldCode, GrammarClosure, KindBits, LanguageName, PropertyId, SuppressionKind,
-    SyntaxAcceptance, SyntaxProperty,
+    BindingRootSupport, BindingTargetSource, ChildOrdinal, DirectiveSupport, EscapeIntroducers,
+    FieldCode, GrammarClosure, KindBits, LanguageName, PropertyId, SyntaxAcceptance,
+    SyntaxProperty,
 };
 pub use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
 

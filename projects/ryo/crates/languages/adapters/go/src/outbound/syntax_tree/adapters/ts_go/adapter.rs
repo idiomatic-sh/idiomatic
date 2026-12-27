@@ -22,9 +22,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeLookup,
-    NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
-    TokenSignificance,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask,
+    NodeFacts, NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SemanticSummaryMask,
+    SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree::service::{
     collect_file_tokens, collect_span_tokens,
@@ -103,6 +103,8 @@ pub(super) struct TsGoTreeService<'ast, I> {
     bindings_scratch: RefCell<BindingsScratch<'ast>>,
     /// Lazily resolved lexical scopes, symbol read/write counts, and anchor indices.
     bindings: OnceCell<&'ast GoBindingsBuf>,
+    /// Lazily computed sound file-level semantic summary bitmask.
+    semantic_summary: OnceCell<SemanticSummaryMask>,
 }
 
 impl<'ast, I> From<TsGoTreeInput<'ast, I>> for TsGoTreeService<'ast, I> {
@@ -121,6 +123,7 @@ impl<'ast, I> From<TsGoTreeInput<'ast, I>> for TsGoTreeService<'ast, I> {
             qualified: OnceCell::new(),
             bindings_scratch: RefCell::new(BindingsScratch::Available(input.bindings)),
             bindings: OnceCell::new(),
+            semantic_summary: OnceCell::new(),
         }
     }
 }
@@ -298,11 +301,27 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
                 },
             );
         }
+        if property == SyntaxProperty::ExpressionKey {
+            return Ok(
+                match literals::with_expression_key_bytes(
+                    self.nodes,
+                    self.tokens,
+                    node,
+                    self.source,
+                    inspect,
+                ) {
+                    Ok(value) => FactBytesMatch::Found(value),
+                    Err(_) => FactBytesMatch::Absent,
+                },
+            );
+        }
         match self.fact(node, property)? {
             SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
+            SyntaxValue::Expression(expr) => {
+                Ok(FactBytesMatch::Found(inspect(expr.shape.as_bytes())))
+            }
             SyntaxValue::Absent
             | SyntaxValue::Number(_)
-            | SyntaxValue::Expression(_)
             | SyntaxValue::BindingState(_)
             | SyntaxValue::BindingAccess(_)
             | SyntaxValue::PatternStatus(_)
@@ -459,11 +478,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
             | SyntaxProperty::BindingDepth
             | SyntaxProperty::BindingDeclaration => {
                 let table = self.ensure_bindings()?;
-                Ok(bindings_scope::query_binding(
-                    table,
-                    schemas::node_span(self.nodes, node),
-                    property,
-                ))
+                Ok(bindings_scope::query_binding(table, node, property))
             }
             SyntaxProperty::NumericSuffix
             | SyntaxProperty::NumericExact
@@ -571,8 +586,46 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
         })
     }
 
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        out.clear();
+    }
+
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        let mask = *self.semantic_summary.get_or_init(|| {
+            let bindings = self.ensure_bindings();
+            let ready = match bindings {
+                Ok(_) => Flag::Raised,
+                Err(_) => Flag::Lowered,
+            };
+            assert_eq!(
+                ready,
+                Flag::Raised,
+                "Go bindings scratch must be available for semantic_summary"
+            );
+            match bindings {
+                Ok(table) => bindings_scope::compute_semantic_summary(table),
+                Err(_) => SemanticSummaryMask::EMPTY,
+            }
+        });
+        FileSemanticSummary::Supported(mask)
+    }
+
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        out.clear();
+        let bindings = self.ensure_bindings();
+        let ready = match bindings {
+            Ok(_) => Flag::Raised,
+            Err(_) => Flag::Lowered,
+        };
+        assert_eq!(
+            ready,
+            Flag::Raised,
+            "Go bindings scratch must be available for binding_nodes"
+        );
+        let Ok(table) = bindings else {
+            return;
+        };
+        bindings_scope::binding_nodes(table, filter, out);
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
@@ -600,7 +653,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
         let Ok(table) = bindings else {
             return NodeLookup::Absent;
         };
-        bindings_scope::semantic_target(table, schemas::node_span(self.nodes, node), edge)
+        bindings_scope::semantic_target(table, node, edge)
     }
 
     #[inline]
@@ -623,8 +676,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
         let Ok(table) = bindings else {
             return NodeLookup::Absent;
         };
-        let found =
-            bindings_scope::semantic_target(table, schemas::node_span(self.nodes, node), edge);
+        let found = bindings_scope::semantic_target(table, node, edge);
         if let NodeLookup::Found(target) = found {
             bindings_scope::push_ancestors(self.parents, target, ancestors);
         }

@@ -308,8 +308,8 @@ pub(crate) struct GoSymbol {
 pub(crate) struct GoBindingsBuf {
     /// Flat symbol arena indexed by `u32` symbol ordinal.
     pub(crate) symbols: Vec<GoSymbol>,
-    /// O(1) lookup from identifier `ByteSpan` to its compact 8-byte resolution and access.
-    pub(crate) occurrences: FxHashMap<ByteSpan, GoOccurrence>,
+    /// O(1) lookup from AST node handle (`GoNode`) to its compact 8-byte resolution and access.
+    pub(crate) occurrences: FxHashMap<GoNode, GoOccurrence>,
     /// O(1) lookup from scope-creating preorder node index (`u32`) to its dense lexical scope id.
     pub(crate) scope_by_node: FxHashMap<u32, u32>,
     /// Sparse additional declaration spans `(sym_id, decl_span)` for redeclared symbols.
@@ -318,6 +318,8 @@ pub(crate) struct GoBindingsBuf {
     pub(crate) scope_stack: Vec<u32>,
     /// Reusable undo-log watermarks per nested lexical scope during traversal.
     pub(crate) undo_marks: Vec<usize>,
+    /// Raised if any unbound user identifier reference was recorded during traversal.
+    pub(crate) has_unbound: Flag,
 }
 
 /// Borrowed worker-local mutable bindings scratch slot consumed at most once per file.

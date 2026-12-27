@@ -6,16 +6,16 @@ use super::super::super::concepts::compiler::interface::CompilerServicePort as _
 use super::super::super::concepts::vm_ir::ops::VmOp;
 use super::super::super::concepts::vm_ir::schema::EdgeId;
 use super::super::super::interface::DirectMatchServicePort as _;
-use super::super::super::schema::FileContext;
+use super::super::super::schema::{FileContext, ScreenMode};
 use super::super::harness::{
-    DirectTestError, FixtureNode, FixtureProvider, QuietKit, RecordingPolicy, make_exec,
-    make_leaf_node, make_node, span,
+    DirectTestError, FixtureNode, FixtureProvider, QuietKit, make_exec, make_leaf_node, make_node,
+    span,
 };
 use super::tree::{CountingProvider, edge, execute_counted, match_node, plan, ratio_f64};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+    NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
 };
 use ryo_language::{FieldCode, Integer, KindBits, Offset, SyntaxAcceptance, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
@@ -24,6 +24,7 @@ use ryo_plan::pattern_plan::types::{
     Seal, StructuralEdge, StructuralFactValue, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -41,6 +42,10 @@ const fn test_caps() -> ProviderCapabilities {
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     }
 }
 
@@ -496,21 +501,26 @@ fn verify_descendant_preorder_and_stops(
             ),
         ],
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     let plans = build_branch_descendant_plans();
     let branch_prog = compiler.compile_with_capabilities(&[], caps, &plans)?;
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&branch_provider, &policy);
-    let branch_hits = exec.execute(
-        &branch_prog,
-        FileContext::from("branch.rs"),
-        ByteSlice::from(&branch_src[..]),
-    )?;
+    let exec = make_exec(&branch_provider);
+    let mut scratch = exec.new_scratch();
+    let branch_hits = exec
+        .execute(
+            &mut scratch,
+            &branch_prog,
+            FileContext::from("branch.rs"),
+            ByteSlice::from(&branch_src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let got: Vec<(usize, u32, u32)> = branch_hits
         .iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))
@@ -570,7 +580,6 @@ fn p0_11_audited_directives_5000_findings_and_5000_irrelevant_noqa_is_linear_and
         alternatives: Vec::new(),
     };
     let prog = compiler.compile_with_capabilities(&[], caps, &[f401_plan, ruf100_plan])?;
-    let policy = RecordingPolicy::default();
 
     // Part A: 5,000 F401 findings + 5,000 irrelevant `# noqa: E501` directives.
     let count = 5_000_usize;
@@ -599,19 +608,15 @@ fn p0_11_audited_directives_5000_findings_and_5000_irrelevant_noqa_is_linear_and
         nodes,
         tokens: Vec::new(),
         comments,
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let mut exec = make_exec(&provider, &policy);
     let started = Instant::now();
-    let hits = exec.execute(
-        &prog,
-        FileContext::from("many_noqa.py"),
-        ByteSlice::from(&*src),
-    )?;
+    let hits = super::super::harness::run_screened(&provider, &prog, "many_noqa.py", &src)?;
     let elapsed = started.elapsed();
     let f401_count = hits.iter().filter(|hit| hit.rule.0 == 0).count();
     let ruf100_count = hits.iter().filter(|hit| hit.rule.0 == 1).count();
@@ -625,12 +630,11 @@ fn p0_11_audited_directives_5000_findings_and_5000_irrelevant_noqa_is_linear_and
         "5,000 findings + 5,000 irrelevant noqa took {}ms (must run in <50ms)",
         elapsed.as_millis()
     );
-    verify_audited_directive_source_priority(&prog, &policy)
+    verify_audited_directive_source_priority(&prog)
 }
 
 fn verify_audited_directive_source_priority(
     prog: &crate::direct_match::schema::DirectProgram,
-    policy: &RecordingPolicy,
 ) -> Result<(), DirectTestError> {
     // Part B: Exact source-order priority across blanket, named, disable_flat (Overlap),
     // disable_span (Contain), and duplicate code reporting.
@@ -698,18 +702,24 @@ fn verify_audited_directive_source_priority(
         nodes: prio_nodes,
         tokens: Vec::new(),
         comments: prio_comments,
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let mut exec_prio = make_exec(&prio_provider, policy);
-    let prio_hits = exec_prio.execute(
-        prog,
-        FileContext::from("prio.py"),
-        ByteSlice::from(&*prio_src),
-    )?;
+    let exec_prio = make_exec(&prio_provider);
+    let mut scratch = exec_prio.new_scratch();
+    let prio_hits = exec_prio
+        .execute(
+            &mut scratch,
+            prog,
+            FileContext::from("prio.py"),
+            ByteSlice::from(&*prio_src),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let got_prio: Vec<(usize, u32, u32)> = prio_hits
         .iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))

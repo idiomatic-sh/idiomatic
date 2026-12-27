@@ -5,6 +5,7 @@ use super::super::types::{AxisEval, AxisStep, Cand, ThroughWorkItem, VmRun};
 use super::{MatcherSessionService, cache, local};
 use crate::direct_match::concepts::vm_ir::ops::{CompiledChildThrough, CompiledWrapperBranch};
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, KindFilter, OpSpellingFilter};
+use crate::direct_match::schema::MatcherObserver;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -35,8 +36,8 @@ pub(super) struct ChildNodeItem<Node> {
 }
 
 /// Test whether `node` satisfies a single `through` wrapper branch predicate without inner scans.
-fn wrapper_branch_matches<Owner, T>(
-    session_svc: &MatcherSessionService<'_, Owner, T>,
+fn wrapper_branch_matches<Owner, T, O>(
+    session_svc: &MatcherSessionService<'_, Owner, T, O>,
     run: &VmRun<'_, '_, T::Node>,
     node: T::Node,
     facts: NodeFacts,
@@ -45,6 +46,7 @@ fn wrapper_branch_matches<Owner, T>(
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     if !branch.tags.is_empty() {
         let NodeOperator::Present { kind, .. } = session_svc.tree.operator(node) else {
@@ -141,10 +143,11 @@ pub(super) struct AxesChildThroughStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T> AxesChildThroughStage<'_, MatcherSessionService<'_, Owner, T>>
+impl<Owner, T, O> AxesChildThroughStage<'_, MatcherSessionService<'_, Owner, T, O>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     /// Enqueue direct children of `item` along `field` onto `through_work` in reverse DFS order.
     fn push_through_field_children(

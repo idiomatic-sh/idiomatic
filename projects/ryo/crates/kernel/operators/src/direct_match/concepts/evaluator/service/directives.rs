@@ -7,13 +7,13 @@ use super::super::types::{
 use super::directives_index::{
     AuditDirectiveIndex, CodeSlotLookup, EarliestDir, INLINE_CODE_SCAN_MAX,
 };
+use super::extent::LogicalLineSource;
 use super::{directives_parse, extent};
 use crate::direct_match::schema::internal::{CommentDirectiveGrammar, CompiledPolicy};
 use crate::direct_match::schema::{ClauseId, DirectHit, DirectProgram, NodeIdentity, SourceBytes};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Flag, KindBits, Offset};
 use ryo_table::table::types::Count;
 
@@ -81,13 +81,13 @@ pub(super) fn line_of_offset(starts: &[Count], pos: Offset) -> Count {
 }
 
 /// Build the per-line logical-end-line map up to `max_hit_line` (O(lines), NOT O(hits)).
-fn build_logical_line_map<T, N>(
-    tree: &T,
+fn build_logical_line_map<L, N>(
+    tree: &L,
     starts: &[Count],
     governed: &[GovernedHit<N>],
 ) -> Vec<Count>
 where
-    T: SyntaxTreeServicePort,
+    L: LogicalLineSource,
 {
     let max_hit_line = governed
         .iter()
@@ -114,15 +114,15 @@ where
 
 /// Resolve the logical end line of `hit_start` using a precomputed `line_map` in O(1) without a per-hit `Vec`.
 #[inline]
-pub(super) fn logical_line_of<T>(
-    tree: &T,
+pub(super) fn logical_line_of<L>(
+    tree: &L,
     starts: &[Count],
     line_map: &[Count],
     hit_start: Offset,
     hit_line: Count,
 ) -> Count
 where
-    T: SyntaxTreeServicePort,
+    L: LogicalLineSource,
 {
     if line_map.is_empty() {
         return hit_line;
@@ -191,8 +191,8 @@ pub(super) fn marks_suppress_hit(
 }
 
 /// Classify which comment-governed hits survive directive suppression (`Flag::Raised` = publish).
-pub(super) fn governed_surviving_mask<T, N>(
-    tree: &T,
+pub(super) fn governed_surviving_mask<L, N>(
+    tree: &L,
     program: &DirectProgram,
     src: SourceBytes<'_>,
     comments: &[RawComment],
@@ -200,7 +200,7 @@ pub(super) fn governed_surviving_mask<T, N>(
     governed: &[GovernedHit<N>],
 ) -> Result<Vec<Flag>, WalkError>
 where
-    T: SyntaxTreeServicePort,
+    L: LogicalLineSource,
 {
     let mut keep = vec![Flag::Raised; governed.len()];
     let CommentDirectiveGrammar::Active(grammar) = &program.body.comment_grammar else {
@@ -386,8 +386,8 @@ impl DirectiveUsageTracker<'_> {
 
 /// Canonical single shared comment-directive suppression and `AuditComments` evaluator
 /// consumed by BOTH ordinary evaluation (`directives.rs`) and Stage-1 extraction (`extract.rs`).
-pub(super) fn evaluate_governed_and_audits<T, N>(
-    tree: &T,
+pub(super) fn evaluate_governed_and_audits<L, N>(
+    tree: &L,
     program: &DirectProgram,
     src: SourceBytes<'_>,
     comments: &[RawComment],
@@ -396,7 +396,7 @@ pub(super) fn evaluate_governed_and_audits<T, N>(
     audit_clauses: &[ClauseId],
 ) -> Result<AuditedDirectiveOutcome, WalkError>
 where
-    T: SyntaxTreeServicePort,
+    L: LogicalLineSource,
 {
     let mut keep_governed = vec![Flag::Raised; governed.len()];
     let CommentDirectiveGrammar::Active(grammar) = &program.body.comment_grammar else {
@@ -510,9 +510,9 @@ pub(super) struct GovernedDirectiveFilter<'a, T> {
     starts: &'a [Count],
 }
 
-impl<T> GovernedDirectiveFilter<'_, T>
+impl<L> GovernedDirectiveFilter<'_, L>
 where
-    T: SyntaxTreeServicePort,
+    L: LogicalLineSource,
 {
     /// Filter `governed` in place against `comments` using the compiled comment directive grammar.
     pub(super) fn retain_surviving<N>(
@@ -650,16 +650,17 @@ where
 }
 
 /// Apply exclusions, earliest-span filtering, comment directives, audits, and anchor deduplication.
-pub(super) fn finalize_hits<T, F>(
-    tree: &T,
+pub(super) fn finalize_hits<L, N>(
+    tree: &L,
     program: &DirectProgram,
     src: SourceBytes<'_>,
     comments: &[RawComment],
     line_starts: &mut Vec<Count>,
-    mut out: OutState<T::Node, F>,
+    mut out: OutState<N>,
 ) -> Result<Vec<DirectHit>, WalkError>
 where
-    T: SyntaxTreeServicePort,
+    L: LogicalLineSource,
+    N: Copy + Eq,
 {
     let has_filters = !out.excluded.is_empty() || !out.earliest.is_empty();
     if has_filters && !out.governed.is_empty() {

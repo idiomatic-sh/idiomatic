@@ -6,19 +6,17 @@ use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, WalkKinds, WalkVocabulary,
 };
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, FlowRegion, RawComment, ScopedAnnotation, SuppressionRequest, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
-    TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts,
+    NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
+    SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
@@ -178,9 +176,13 @@ impl SyntaxTreeServicePort for StubTree {
         Flag::Lowered
     }
 
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
 
     fn token_fact(
         &self,
@@ -204,22 +206,6 @@ impl SyntaxTreeServicePort for StubTree {
 
 /// Deterministic provider double returning one `item` node per non-empty file.
 struct StubProvider;
-
-impl PolicyServicePort for StubProvider {
-    type Facts = ();
-
-    fn prepare(
-        &self,
-        _source: ByteSlice<'_>,
-        _annotations: &[ScopedAnnotation],
-        _facts: &mut Self::Facts,
-    ) {
-    }
-
-    fn decide(&self, _facts: &Self::Facts, _request: SuppressionRequest<'_>) -> Disposition {
-        Disposition::Publish
-    }
-}
 
 /// Session lending [`StubTree`] to one consumer.
 struct StubSession<'a, C>(&'a mut C);
@@ -274,6 +260,10 @@ impl SyntaxTreeProviderServicePort for StubProvider {
             token_properties: SyntaxPropertyMask::EMPTY,
             static_name_raw_bytes: RawNameNormalization::Normalized,
             string_decoded_source: StringDecodedSource::LocalSpan,
+            escape_introducers: EscapeIntroducers::Backslash,
+            binding_target_source: BindingTargetSource::Verbatim,
+            scoped_directives: DirectiveSupport::Unsupported,
+            binding_root_axis: BindingRootSupport::Unsupported,
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }

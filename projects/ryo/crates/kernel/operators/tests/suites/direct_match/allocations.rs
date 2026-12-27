@@ -1,6 +1,6 @@
 //! Bounded heap allocation proof for `direct_match` execution and CFG reachability.
 
-use crate::composition::{self, FixtureProvider, PublishPolicy};
+use crate::composition::{self, FixtureProvider};
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ryo_language::author::types::ByteSlice;
@@ -15,7 +15,7 @@ use ryo_operators::direct_match::concepts::{
     compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
 };
 use ryo_operators::direct_match::interface::DirectMatchServicePort as _;
-use ryo_operators::direct_match::schema::FileContext;
+use ryo_operators::direct_match::schema::{FileContext, ScreenMode};
 use ryo_operators::walk_runner;
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
@@ -34,9 +34,8 @@ fn measure_direct_match() {
     let program = compiler::factory::new(Off)
         .compile_with_capabilities(&grammar, provider.capabilities(), &plans)
         .expect("sample pack compiles");
-    let policy = PublishPolicy;
-    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
-    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let pass = walk_runner::concepts::walk_pass::factory::new(
         screener::factory::new(sc_eval, Off),
         token_roots::factory::new(Off),
@@ -49,18 +48,22 @@ fn measure_direct_match() {
         eval,
         Off,
     );
-    let mut exec = ryo_operators::factory::new(&provider, runner, Off);
+    let exec = ryo_operators::factory::new(&provider, runner, Off);
+    let mut scratch = exec.new_scratch();
     let (flow, query, owner) = composition::build_sample_flow();
     let reach = flow_reachability::factory::new(Off);
 
     // Warm reusable internal scratch buffers once before measuring steady-state per-file execution.
     let warm_hits = exec
         .execute(
+            &mut scratch,
             &program,
             FileContext::from("sample.rs"),
             ByteSlice::from(source.as_bytes()),
+            ScreenMode::Screened,
         )
-        .expect("warm execute");
+        .expect("warm execute")
+        .hits;
     assert_eq!(warm_hits.len(), 2);
 
     let profiler = Profiler::builder().testing().build();
@@ -68,11 +71,14 @@ fn measure_direct_match() {
     {
         let hits = hint::black_box(
             exec.execute(
+                &mut scratch,
                 hint::black_box(&program),
                 FileContext::from("sample.rs"),
                 ByteSlice::from(source.as_bytes()),
+                ScreenMode::Screened,
             )
-            .expect("measured execute"),
+            .expect("measured execute")
+            .hits,
         );
         assert_eq!(hits.len(), 2);
         let spans = hint::black_box(
@@ -135,9 +141,8 @@ fn measure_direct_match_200_hits() {
     let program = compiler::factory::new(Off)
         .compile_with_capabilities(&grammar, provider.capabilities(), &plans)
         .expect("sample pack compiles");
-    let policy = PublishPolicy;
-    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
-    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let pass = walk_runner::concepts::walk_pass::factory::new(
         screener::factory::new(sc_eval, Off),
         token_roots::factory::new(Off),
@@ -150,15 +155,19 @@ fn measure_direct_match_200_hits() {
         eval,
         Off,
     );
-    let mut exec = ryo_operators::factory::new(&provider, runner, Off);
+    let exec = ryo_operators::factory::new(&provider, runner, Off);
+    let mut scratch = exec.new_scratch();
 
     let warm_hits = exec
         .execute(
+            &mut scratch,
             &program,
             FileContext::from("sample.rs"),
             ByteSlice::from(source.as_bytes()),
+            ScreenMode::Screened,
         )
-        .expect("warm 200-hit execute");
+        .expect("warm 200-hit execute")
+        .hits;
     assert_eq!(warm_hits.len(), 200);
 
     let profiler = Profiler::builder().testing().build();
@@ -166,11 +175,14 @@ fn measure_direct_match_200_hits() {
     {
         let hits = hint::black_box(
             exec.execute(
+                &mut scratch,
                 hint::black_box(&program),
                 FileContext::from("sample.rs"),
                 ByteSlice::from(source.as_bytes()),
+                ScreenMode::Screened,
             )
-            .expect("measured 200-hit execute"),
+            .expect("measured 200-hit execute")
+            .hits,
         );
         assert_eq!(hits.len(), 200);
     }
@@ -196,9 +208,8 @@ fn assert_steady_state_budget(
     let program = compiler::factory::new(Off)
         .compile_with_capabilities(&[], provider.capabilities(), plans)
         .expect("allocation test pack compiles");
-    let policy = PublishPolicy;
-    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
-    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let pass = walk_runner::concepts::walk_pass::factory::new(
         screener::factory::new(sc_eval, Off),
         token_roots::factory::new(Off),
@@ -211,15 +222,19 @@ fn assert_steady_state_budget(
         eval,
         Off,
     );
-    let mut exec = ryo_operators::factory::new(provider, runner, Off);
+    let exec = ryo_operators::factory::new(provider, runner, Off);
+    let mut scratch = exec.new_scratch();
 
     let warm_hits = exec
         .execute(
+            &mut scratch,
             &program,
             FileContext::from("sample.rs"),
             ByteSlice::from(source.as_bytes()),
+            ScreenMode::Screened,
         )
-        .expect("warm execute");
+        .expect("warm execute")
+        .hits;
     assert_eq!(warm_hits.len(), expected_hits);
 
     let profiler = Profiler::builder().testing().build();
@@ -227,11 +242,14 @@ fn assert_steady_state_budget(
     {
         let hits = hint::black_box(
             exec.execute(
+                &mut scratch,
                 hint::black_box(&program),
                 FileContext::from("sample.rs"),
                 ByteSlice::from(source.as_bytes()),
+                ScreenMode::Screened,
             )
-            .expect("measured execute"),
+            .expect("measured execute")
+            .hits,
         );
         assert_eq!(hits.len(), expected_hits);
     }

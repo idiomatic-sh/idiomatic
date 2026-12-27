@@ -15,20 +15,21 @@ use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, WalkKinds, WalkVocabulary,
 };
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, FlowRegion, RawComment, ScopedAnnotation, SuppressionRequest, SyntaxValue,
+    FlowRegion, RawComment, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator,
-    OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxPropertyMask,
-    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
@@ -77,7 +78,9 @@ impl SyntaxTreeServicePort for DemoTree {
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> { NodeLookup::Absent }
     fn semantic_edge_with_ancestors(&self, _node: Self::Node, _edge: SemanticEdge, _anc: &mut Vec<Self::Node>) -> NodeLookup<Self::Node> { NodeLookup::Absent }
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag { Flag::Lowered }
-    fn annotation_kind(&self) -> AnnotationKind { AnnotationKind::Absent }
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary { FileSemanticSummary::Unsupported }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
     fn token_fact(&self, _owner: Self::Node, _token: SyntaxToken, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> { Err(WalkError::Unsupported) }
     fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
     fn has_token_kind(&self, _kind: KindBits) -> Flag { Flag::Lowered }
@@ -85,11 +88,6 @@ impl SyntaxTreeServicePort for DemoTree {
 }
 
 struct DemoProvider;
-impl PolicyServicePort for DemoProvider {
-    type Facts = ();
-    fn prepare(&self, _source: ByteSlice<'_>, _annotations: &[ScopedAnnotation], _facts: &mut Self::Facts) {}
-    fn decide(&self, _facts: &Self::Facts, _request: SuppressionRequest<'_>) -> Disposition { Disposition::Publish }
-}
 struct DemoSession<'a, C>(&'a mut C);
 impl<'a, C> From<(&'a DemoProvider, &'a mut C, &'a mut ())> for DemoSession<'a, C> {
     fn from((_provider, consumer, ()): (&'a DemoProvider, &'a mut C, &'a mut ())) -> Self { Self(consumer) }
@@ -110,7 +108,17 @@ impl SyntaxTreeProviderServicePort for DemoProvider {
         WalkVocabulary { grammar: Vec::new(), roots: vec![NameText("item")], node_kinds: Count(1), kinds: WalkKinds(vec![NameText("item")]), fields: FieldNames(vec![NameText("")]), fixed: FixedNames(Vec::new()) }
     }
     fn capabilities(&self) -> ProviderCapabilities {
-        ProviderCapabilities { supported_properties: SyntaxPropertyMask::EMPTY, token_properties: SyntaxPropertyMask::EMPTY, static_name_raw_bytes: RawNameNormalization::Normalized, string_decoded_source: StringDecodedSource::LocalSpan, multi_valued_fields: MultiValuedFields::EMPTY }
+        ProviderCapabilities {
+            supported_properties: SyntaxPropertyMask::EMPTY,
+            token_properties: SyntaxPropertyMask::EMPTY,
+            static_name_raw_bytes: RawNameNormalization::Normalized,
+            string_decoded_source: StringDecodedSource::LocalSpan,
+            escape_introducers: EscapeIntroducers::Backslash,
+            binding_target_source: BindingTargetSource::Verbatim,
+            scoped_directives: DirectiveSupport::Unsupported,
+            binding_root_axis: BindingRootSupport::Unsupported,
+            multi_valued_fields: MultiValuedFields::EMPTY,
+        }
     }
     fn provider_identity(&self) -> String { String::from("sdk-readme:demo") }
 }
@@ -123,7 +131,7 @@ let compiled = CompiledQuery::compile(provider, &QueryPackSpec {
 let registry = ProviderRegistry::empty()
     .with_provider(compiled.provider_descriptor())
     .expect("register");
-let mut runner = registry
+let runner = registry
     .build_runner(compiled, RunConfig::single_worker())
     .expect("build runner");
 let report = runner.run(RunRequest {

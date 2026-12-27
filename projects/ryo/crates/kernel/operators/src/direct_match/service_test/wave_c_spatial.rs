@@ -3,7 +3,7 @@
 use super::harness::{
     FixtureNode, FixtureProvider, make_leaf_node, make_node, run_fixture_plans, span,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{AnnotationKind, NodeFacts, OperatorTag};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag};
 use ryo_language::{FieldCode, KindBits, SyntaxAcceptance, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
@@ -23,11 +23,12 @@ fn wave_c1_provider() -> FixtureProvider {
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 
@@ -135,11 +136,12 @@ fn wave_c2_leading_and_trailing_gap_boundaries() {
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     let rule = MatchPlan {
         first: MatchClause {
@@ -215,11 +217,12 @@ fn wave_c3_tuple_const_lookup_tables() {
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     let table = vec![
         vec![WordText::from("img"), WordText::from("align")],
@@ -282,12 +285,9 @@ fn wave_c3_tuple_const_lookup_tables() {
 
 #[test]
 fn spatial_kind_sets_deduplicate_overlapping_clauses_with_large_span_sets() {
-    use super::harness::{QuietKit, RecordingPolicy, make_exec};
+    use super::harness::{QuietKit, run_screened};
     use crate::direct_match::concepts::compiler;
     use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-    use crate::direct_match::interface::DirectMatchServicePort as _;
-    use crate::direct_match::schema::FileContext;
-    use ryo_language::author::types::ByteSlice;
 
     // R3-P0-03: 50 overlapping spatial line clauses sharing 2 distinct kind-sets (`[2]` and `[3]`)
     // deduplicate to exactly 2 `SpatialSetId`s and merge 500 overlapping spans in O(S log S).
@@ -372,20 +372,14 @@ fn spatial_kind_sets_deduplicate_overlapping_clauses_with_large_span_sets() {
         nodes,
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec
-        .execute(
-            &prog,
-            FileContext::from("spatial.txt"),
-            ByteSlice::from(&*src),
-        )
+    let hits = run_screened(&provider, &prog, "spatial.txt", &src)
         .expect("execute 50 overlapping spatial clauses");
     // Each of the 25 Inside(kind 2) rules hits the 5 MARK lines in 0..50 (125 hits),
     // and each of the 25 Outside(kind 3) rules ALSO hits the 5 MARK lines in 0..50 (125 hits) -> 250 hits.
@@ -394,12 +388,9 @@ fn spatial_kind_sets_deduplicate_overlapping_clauses_with_large_span_sets() {
 
 #[test]
 fn fifty_distinct_overlapping_spatial_sets_sharing_common_kind_avoid_span_copying() {
-    use super::harness::{QuietKit, RecordingPolicy, make_exec};
+    use super::harness::{QuietKit, run_screened};
     use crate::direct_match::concepts::compiler;
     use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-    use crate::direct_match::interface::DirectMatchServicePort as _;
-    use crate::direct_match::schema::FileContext;
-    use ryo_language::author::types::ByteSlice;
 
     // R3-P0-03: 50 DISTINCT spatial kind-sets `[10, 100 + i]` all sharing common kind `10`.
     // Spans are partitioned and merged ONCE per KindBits (O(S) total, never copying S spans 50 times).
@@ -463,20 +454,14 @@ fn fifty_distinct_overlapping_spatial_sets_sharing_common_kind_avoid_span_copyin
         nodes,
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec
-        .execute(
-            &prog,
-            FileContext::from("overlap.txt"),
-            ByteSlice::from(&src[..]),
-        )
+    let hits = run_screened(&provider, &prog, "overlap.txt", src)
         .expect("execute 50 distinct overlapping spatial sets");
 
     // 25 even Outside([10, 100+i]) rules match ONLY line 2 (14..20) -> 25 hits (line 0 and line 1 overlap kind 10).

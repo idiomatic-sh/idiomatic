@@ -14,6 +14,7 @@ use super::super::{MatcherSessionService, cache, keyed_extract};
 use super::{DescKeyedPlan, DescProbeState};
 use crate::direct_match::concepts::vm_ir::ops::DescAxisData;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, DescAncDepth};
+use crate::direct_match::schema::MatcherObserver;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -25,10 +26,11 @@ pub(super) struct DescProbeStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T> DescProbeStage<'_, MatcherSessionService<'_, Owner, T>>
+impl<Owner, T, O> DescProbeStage<'_, MatcherSessionService<'_, Owner, T, O>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     /// Reconstruct up to `anc_depth` parent-linked ancestor frames from `owner_enter` (inclusive)
     /// down to `parent(cand_node)` into `axis.run.step.extra_ancestors`.
@@ -172,8 +174,8 @@ where
         Ok(step_res)
     }
 
-    /// Lazily iterate matching hash-bucket descendant candidates under static scan order `O`.
-    pub(super) fn eval_desc_keyed_lazy_with<O>(
+    /// Lazily iterate matching hash-bucket descendant candidates under static scan order `Ord`.
+    pub(super) fn eval_desc_keyed_lazy_with<Ord>(
         &mut self,
         axis: &mut AxisEval<'_, '_, '_, T::Node>,
         probe: DescProbeState,
@@ -181,7 +183,7 @@ where
         plan: &DescKeyedPlan<T::Node>,
     ) -> Result<MatchFlow, WalkError>
     where
-        O: DescBucketOrder,
+        Ord: DescBucketOrder,
     {
         let mut cursor = cursor::DescCursorStage { svc: self.svc }.init_desc_cursor(probe, plan)?;
         if cursor.is_empty() == Flag::Raised {
@@ -224,7 +226,7 @@ where
                 return Err(WalkError::Library);
             }
             let (popped, work_steps) =
-                cursor.pop_next::<O, _, _>(self.svc, probe.dslot, probe.owner_region)?;
+                cursor.pop_next::<Ord, _, _, _>(self.svc, probe.dslot, probe.owner_region)?;
             self.svc.state.desc_index.probe_work_steps = self
                 .svc
                 .state

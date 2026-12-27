@@ -155,11 +155,5 @@ pub(super) const GROUP_SPAN: &str = "span";
 
 /// Single backslash byte literal used in escape screening.
 pub(super) const BACKSLASH_BYTES: &[u8] = b"\\";
-/// Single ampersand byte literal used in HTML/Markdown entity escape screening.
-pub(super) const AMPERSAND_BYTES: &[u8] = b"&";
 /// Sentinel marker representing non-ASCII screening matches.
 pub(super) const NON_ASCII_MARKER: &[u8] = b"";
-/// Target tag literal matching string nodes.
-pub(super) const TARGET_STRING: &[u8] = b"string";
-/// Target tag literal matching template nodes.
-pub(super) const TARGET_TEMPLATE: &[u8] = b"template";

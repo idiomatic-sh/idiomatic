@@ -7,7 +7,7 @@ use crate::direct_match::concepts::vm_ir::ops::{VmOp, VmProgram};
 use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::internal::{CompiledPolicy, TokenRootPresence};
 use crate::direct_match::schema::{
-    ClauseId, CompiledClause, DescendBits, MatcherTiming, RuleOrdinal, SourceBytes,
+    ClauseId, CompiledClause, DescendBits, QuietMatcherObserver, RuleOrdinal, SourceBytes,
 };
 use instrumentation::{Instruments as _, Off};
 use ryo_language::connection::errors::WalkError;
@@ -16,8 +16,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup, NodeOperator, OperatorTag,
-    SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
+    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SemanticSummaryMask, SiblingEdges,
+    SyntaxToken, TokenSelection,
 };
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{LineSpatialFilter, MatchExtent};
@@ -169,9 +170,13 @@ impl SyntaxTreeServicePort for EmptyTree {
         Flag::Lowered
     }
 
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
 
     fn flow_region(&self, _node: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Library)
@@ -180,12 +185,13 @@ impl SyntaxTreeServicePort for EmptyTree {
     fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
 }
 
-fn check<M>(subject: &mut M)
+fn check<M>(subject: &M)
 where
     M: MatcherServicePort,
 {
     let tree = EmptyTree;
-    let mut session = M::Session::from((&mut *subject, &tree));
+    let mut scratch = subject.new_scratch();
+    let mut session = M::Session::from((subject, &mut scratch, &tree, QuietMatcherObserver));
     let root = tree.root();
     let facts = tree.node(root);
     session.begin_node(root, RootTokenCache::Direct);
@@ -226,6 +232,7 @@ where
         required_node_kinds: Box::new([]),
         required_token_kinds: Box::new([]),
         required_adj_token_kind: crate::direct_match::schema::RequiredAdjacentToken::Any,
+        required_semantic: SemanticSummaryMask::EMPTY,
         descend_bits: DescendBits([0; 16]),
         descend_unknown: Flag::Lowered,
     };
@@ -239,7 +246,6 @@ where
         base_anc_counts: &[],
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
-        timing: MatcherTiming::Unobserved,
     };
     let mut target = MatchTarget {
         step: &mut step,
@@ -256,8 +262,8 @@ where
 
 #[test]
 fn matcher_emits_root_hit_for_trivial_vm_program() {
-    let mut service = factory::new(Off);
-    check(&mut service);
+    let service = factory::new(Off);
+    check(&service);
 }
 
 fn trivial_emit_clause() -> CompiledClause {
@@ -298,6 +304,7 @@ fn trivial_emit_clause() -> CompiledClause {
         required_node_kinds: Box::new([]),
         required_token_kinds: Box::new([]),
         required_adj_token_kind: crate::direct_match::schema::RequiredAdjacentToken::Any,
+        required_semantic: SemanticSummaryMask::EMPTY,
         descend_bits: DescendBits([0; 16]),
         descend_unknown: Flag::Lowered,
     }
@@ -305,7 +312,8 @@ fn trivial_emit_clause() -> CompiledClause {
 
 #[test]
 fn matcher_worker_scratch_reuses_buffers_and_hitslab_avoids_per_hit_reallocs() {
-    let mut service = super::service::MatcherService::new(Off);
+    let service = super::service::MatcherService::new(Off);
+    let mut scratch = service.new_scratch();
     let tree = EmptyTree;
     let root = tree.root();
     let facts = tree.node(root);
@@ -316,7 +324,12 @@ fn matcher_worker_scratch_reuses_buffers_and_hitslab_avoids_per_hit_reallocs() {
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     {
-        let mut session = super::service::MatcherSessionService::from((&mut service, &tree));
+        let mut session = super::service::MatcherSessionService::from((
+            &service,
+            &mut scratch,
+            &tree,
+            QuietMatcherObserver,
+        ));
         session.state.anc_pool.reserve(64);
         session.state.tuple_buf.reserve(64);
         session.begin_node(root, RootTokenCache::Direct);
@@ -327,7 +340,6 @@ fn matcher_worker_scratch_reuses_buffers_and_hitslab_avoids_per_hit_reallocs() {
             base_anc_counts: &[],
             extra_ancestors: &mut extra_ancestors,
             line_tokens: &[],
-            timing: MatcherTiming::Unobserved,
         };
         let mut target = MatchTarget {
             step: &mut step,
@@ -347,7 +359,12 @@ fn matcher_worker_scratch_reuses_buffers_and_hitslab_avoids_per_hit_reallocs() {
     let bind_cap_before = hits.bindings.capacity();
     hits.clear_bounded(2_048, 4_096, 2_048);
     {
-        let mut session = super::service::MatcherSessionService::from((&mut service, &tree));
+        let mut session = super::service::MatcherSessionService::from((
+            &service,
+            &mut scratch,
+            &tree,
+            QuietMatcherObserver,
+        ));
         assert!(
             session.state.anc_pool.capacity() >= 64,
             "MatcherWorkerScratch must reuse anc_pool across sessions"
@@ -364,7 +381,6 @@ fn matcher_worker_scratch_reuses_buffers_and_hitslab_avoids_per_hit_reallocs() {
             base_anc_counts: &[],
             extra_ancestors: &mut extra_ancestors,
             line_tokens: &[],
-            timing: MatcherTiming::Unobserved,
         };
         let mut target = MatchTarget {
             step: &mut step,
@@ -398,10 +414,16 @@ fn memo_eviction_and_worker_map_retain_caps_stay_bounded() {
     use crate::direct_match::concepts::vm_ir::schema::EdgeId;
     use crate::direct_match::schema::NodeIdentity;
 
-    let mut service = super::service::MatcherService::new(Off);
+    let service = super::service::MatcherService::new(Off);
+    let mut scratch = service.new_scratch();
     let tree = EmptyTree;
     {
-        let mut session = super::service::MatcherSessionService::from((&mut service, &tree));
+        let mut session = super::service::MatcherSessionService::from((
+            &service,
+            &mut scratch,
+            &tree,
+            QuietMatcherObserver,
+        ));
         for idx in 0..80_000_u32 {
             session.state.maybe_evict_memos();
             let slot = session
@@ -430,7 +452,12 @@ fn memo_eviction_and_worker_map_retain_caps_stay_bounded() {
         }
     }
     // Re-opening a session after a mega-file must inherit tightly capped hash maps (avoiding 64 KB clears).
-    let next_session = super::service::MatcherSessionService::from((&mut service, &tree));
+    let next_session = super::service::MatcherSessionService::from((
+        &service,
+        &mut scratch,
+        &tree,
+        QuietMatcherObserver,
+    ));
     assert!(
         next_session.state.sibling_index.slots[0].buckets.capacity()
             <= SIBLING_BUCKETS_RETAIN_CAP * 2,

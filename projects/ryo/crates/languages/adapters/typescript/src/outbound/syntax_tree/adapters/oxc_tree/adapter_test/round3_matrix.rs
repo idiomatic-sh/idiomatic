@@ -206,6 +206,7 @@ impl TreeConsumerServicePort for MatrixConsumer {
         = MatrixWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for MatrixWalk<'_, T> {

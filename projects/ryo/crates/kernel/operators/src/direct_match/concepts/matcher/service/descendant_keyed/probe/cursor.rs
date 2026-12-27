@@ -7,6 +7,7 @@ use super::super::super::super::types::{
 use super::super::super::MatcherSessionService;
 use super::super::euler::mst_levels;
 use super::super::{DescKeyedPlan, DescProbeState};
+use crate::direct_match::schema::MatcherObserver;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
@@ -503,9 +504,9 @@ impl DescProbeCursor {
 
     /// Pop the next deduplicated qualifying candidate index in exact grammar preorder (forward or reverse),
     /// returning `(PeekDescIdx, work_steps)`.
-    pub(super) fn pop_next<O, Owner, T>(
+    pub(super) fn pop_next<O, Owner, T, MO>(
         &mut self,
-        session_svc: &MatcherSessionService<'_, Owner, T>,
+        session_svc: &MatcherSessionService<'_, Owner, T, MO>,
         dslot: usize,
         region: u32,
     ) -> Result<(PeekDescIdx, u64), WalkError>
@@ -513,6 +514,7 @@ impl DescProbeCursor {
         O: DescBucketOrder,
         Owner: MatcherServicePort,
         T: SyntaxTreeServicePort,
+        MO: MatcherObserver,
     {
         let idx_slot = session_svc
             .state
@@ -639,10 +641,11 @@ pub(super) struct DescCursorStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T> DescCursorStage<'_, MatcherSessionService<'_, Owner, T>>
+impl<Owner, T, MO> DescCursorStage<'_, MatcherSessionService<'_, Owner, T, MO>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    MO: MatcherObserver,
 {
     /// Build the zero-alloc output-sensitive `DescProbeCursor` for `probe` and `plan`, accounting all work in `probe_visits`.
     pub(super) fn init_desc_cursor(

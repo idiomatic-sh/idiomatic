@@ -2,17 +2,19 @@
 //! rewind, replacement, and nested collector replay), R5.08 (O(D) repeated-root ancestor
 //! initialization), and R5.12 (loud `WalkError::Library` on underflow / missing restore slice).
 
-use super::super::super::super::interface::MatcherSessionServicePort as _;
+use super::super::super::super::interface::{
+    MatcherServicePort as _, MatcherSessionServicePort as _,
+};
 use super::super::super::super::types::{MatchTarget, NodeStep, RootTokenCache};
 use super::super::super::{MatcherService, cache};
 use super::round5_codex::eval_single_root_starts;
-use super::{AllowAllPolicy, ChainNode, ChainTree, default_test_caps, make_eval_session, mk_facts};
+use super::{ChainNode, ChainTree, default_test_caps, make_eval_session, mk_facts};
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::evaluator;
 use crate::direct_match::concepts::evaluator::interface::EvaluatorSessionServicePort as _;
 use crate::direct_match::schema::internal::AncCountQuery;
-use crate::direct_match::schema::{ClauseId, FileContext, MatcherTiming, SourceBytes};
+use crate::direct_match::schema::{ClauseId, FileContext, QuietMatcherObserver, SourceBytes};
 use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
@@ -299,8 +301,14 @@ fn r6_13_collect_last_2000_replacements_keep_anc_pool_peak_o1() {
             )],
         )
         .expect("compile R6.13 replacement plan");
-    let mut matcher = MatcherService::new(Off);
-    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, &tree));
+    let matcher = MatcherService::new(Off);
+    let mut scratch = matcher.new_scratch();
+    let mut session = super::super::super::MatcherSessionService::from((
+        &matcher,
+        &mut scratch,
+        &tree,
+        QuietMatcherObserver,
+    ));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
@@ -312,7 +320,6 @@ fn r6_13_collect_last_2000_replacements_keep_anc_pool_peak_o1() {
         base_anc_counts: &[],
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
-        timing: MatcherTiming::Unobserved,
     };
     session.begin_node(0, RootTokenCache::Direct);
     let mut target = MatchTarget {
@@ -333,9 +340,7 @@ fn r6_13_collect_last_2000_replacements_keep_anc_pool_peak_o1() {
         "R6.13: CollectLast replacement must reclaim discarded anc_pool evidence immediately (peak <= 4, got {})",
         session.state.anc_pool_peak
     );
-    let policy = AllowAllPolicy;
     let eval_svc = evaluator::factory::new(
-        &policy,
         crate::direct_match::concepts::flow_reachability::factory::new(Off),
         Off,
     );
@@ -557,8 +562,14 @@ fn r5_08_repeated_root_depth_2000_ancestor_init_is_linear() {
         });
     }
     let tree = ChainTree { nodes };
-    let mut matcher = MatcherService::new(Off);
-    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, &tree));
+    let matcher = MatcherService::new(Off);
+    let mut scratch = matcher.new_scratch();
+    let mut session = super::super::super::MatcherSessionService::from((
+        &matcher,
+        &mut scratch,
+        &tree,
+        QuietMatcherObserver,
+    ));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
@@ -574,7 +585,6 @@ fn r5_08_repeated_root_depth_2000_ancestor_init_is_linear() {
             base_anc_counts: &base_counts,
             extra_ancestors: &mut extra_ancestors,
             line_tokens: &[],
-            timing: MatcherTiming::Unobserved,
         };
         session.begin_node(node_id, RootTokenCache::Direct);
         let mut target = MatchTarget {
@@ -602,9 +612,7 @@ fn r5_08_repeated_root_depth_2000_ancestor_init_is_linear() {
         u64::try_from(DEPTH).unwrap_or(0),
         "R5.08: repeated-root depth-2,000 ancestor init must be O(D) (= {DEPTH}), NOT Theta(D^2)"
     );
-    let policy = AllowAllPolicy;
     let eval_svc = evaluator::factory::new(
-        &policy,
         crate::direct_match::concepts::flow_reachability::factory::new(Off),
         Off,
     );

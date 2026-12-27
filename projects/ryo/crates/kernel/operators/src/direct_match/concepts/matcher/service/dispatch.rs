@@ -1,13 +1,12 @@
 //! Hot opcode dispatch loop (`exec_ops`) for the flat register VM matcher.
 
-use self::clock::{LocalOpClock, ProfiledLocalClock, QuietLocalClock};
 use super::super::constants::UNRESOLVED_FI;
 use super::super::interface::MatcherServicePort;
 use super::super::types::{Cand, JoinIdx, KeyNum, MatchFlow, RegIdx, SubLen, VmRun};
 use super::{MatcherSessionService, checks, local};
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, InlineKinds};
-use crate::direct_match::schema::SourceBytes;
+use crate::direct_match::schema::{MatcherObserver, SourceBytes};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::OperatorTag;
@@ -68,10 +67,11 @@ pub(super) struct DispatchStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T> DispatchStage<'_, MatcherSessionService<'_, Owner, T>>
+impl<Owner, T, O> DispatchStage<'_, MatcherSessionService<'_, Owner, T, O>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     /// Reset per-invocation VM state and execute `run.prog` against `root_cand`.
     #[inline]
@@ -140,15 +140,8 @@ where
 
     /// Execute local fact-checking opcodes (`CheckFactNum`, `CheckFactBytes`, `CheckFact`).
     #[inline]
-    fn exec_fact_check<C>(
-        &self,
-        run: &mut VmRun<'_, '_, T::Node>,
-        op: &VmOp,
-    ) -> Result<Flag, WalkError>
-    where
-        C: LocalOpClock,
-    {
-        let started = C::stamp(self.svc, run.step);
+    fn exec_fact_check(&mut self, op: &VmOp) -> Result<Flag, WalkError> {
+        let started = clock::stamp(self.svc);
         let ok = match op {
             VmOp::CheckFactNum {
                 reg,
@@ -222,7 +215,7 @@ where
             | VmOp::EndSub
             | VmOp::Emit => Flag::Lowered,
         };
-        C::record(self.svc, started, run.step);
+        clock::record(self.svc, started);
         Ok(ok)
     }
 
@@ -262,42 +255,50 @@ where
         Ok(Flag::Raised)
     }
 
+    /// Check whether `reg`'s raw source bytes match (`want = Raised`) or exclude (`want = Lowered`) `prefix`.
+    #[inline]
+    fn exec_prefix(
+        &self,
+        run: &VmRun<'_, '_, T::Node>,
+        reg: u8,
+        prefix: &[u8],
+        want: Flag,
+    ) -> Result<Flag, WalkError> {
+        let bytes = local::slice_of(run.step.source, self.svc.state.reg(RegIdx(reg))?.span())?;
+        let matches = if bytes.0.starts_with(prefix) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
+        Ok(if matches == want {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        })
+    }
+
     /// Execute local non-axis predicate and capture opcodes inline.
     #[inline]
-    fn exec_local_op<C>(
+    fn exec_local_op(
         &mut self,
         run: &mut VmRun<'_, '_, T::Node>,
         pc: usize,
         op: &VmOp,
-    ) -> Result<OpStep, WalkError>
-    where
-        C: LocalOpClock,
-    {
+    ) -> Result<OpStep, WalkError> {
         let passed =
             match op {
                 VmOp::CheckPrefix { reg, prefix } => {
-                    let bytes =
-                        local::slice_of(run.step.source, self.svc.state.reg(RegIdx(*reg))?.span())?;
-                    if bytes.0.starts_with(prefix.as_ref()) {
-                        Flag::Raised
-                    } else {
-                        Flag::Lowered
-                    }
+                    self.exec_prefix(run, *reg, prefix, Flag::Raised)?
                 }
                 VmOp::ExcludePrefix { reg, prefix } => {
-                    let bytes =
-                        local::slice_of(run.step.source, self.svc.state.reg(RegIdx(*reg))?.span())?;
-                    if bytes.0.starts_with(prefix.as_ref()) {
-                        Flag::Lowered
-                    } else {
-                        Flag::Raised
-                    }
+                    self.exec_prefix(run, *reg, prefix, Flag::Lowered)?
                 }
                 VmOp::CheckFactNum { .. }
                 | VmOp::CheckFactBytes { .. }
-                | VmOp::CheckFact { .. } => self.exec_fact_check::<C>(run, op)?,
-                VmOp::CheckFactOr { reg, tests } => checks::ChecksStage { svc: self.svc }
-                    .check_fact_or_cold(run, RegIdx(*reg), tests)?,
+                | VmOp::CheckFact { .. } => self.exec_fact_check(op)?,
+                VmOp::CheckFactOr { reg, tests } => {
+                    checks::ChecksStage { svc: self.svc }.check_fact_or_cold(RegIdx(*reg), tests)?
+                }
                 VmOp::CheckFieldIndex { reg, test } => {
                     let cand = self.svc.state.reg(RegIdx(*reg))?;
                     let field_idx = match cand {
@@ -375,15 +376,13 @@ where
         }
     }
 
-    /// Execute flat register VM opcodes starting at `start_pc` under static clock adapter `C`.
-    pub(super) fn exec_ops_with<C>(
+    /// Execute flat register VM opcodes starting at `start_pc`.
+    #[inline]
+    pub(super) fn exec_ops(
         &mut self,
         run: &mut VmRun<'_, '_, T::Node>,
         start_pc: Count,
-    ) -> Result<MatchFlow, WalkError>
-    where
-        C: LocalOpClock,
-    {
+    ) -> Result<MatchFlow, WalkError> {
         let mut pc = start_pc.0;
         let mut should_emit = Flag::Lowered;
         while let Some(op) = run.prog.ops.get(pc) {
@@ -403,7 +402,7 @@ where
                 | VmOp::CheckJoin { .. }
                 | VmOp::CheckTupleSet(_)
                 | VmOp::CaptureWhole { .. }
-                | VmOp::CapturePattern { .. } => self.exec_local_op::<C>(run, pc, op)?,
+                | VmOp::CapturePattern { .. } => self.exec_local_op(run, pc, op)?,
                 VmOp::FieldNode { .. }
                 | VmOp::ParentNode { .. }
                 | VmOp::FieldNodeMulti(_)
@@ -414,7 +413,7 @@ where
                 | VmOp::ChildAxis(_)
                 | VmOp::DescendantAxis(_)
                 | VmOp::SiblingAxis(_) => {
-                    axes::DispatchAxesStage { svc: self.svc }.exec_vm_axis_op::<C>(run, pc, op)?
+                    axes::DispatchAxesStage { svc: self.svc }.exec_vm_axis_op(run, pc, op)?
                 }
                 VmOp::EndSub => {
                     let depth = self.svc.state.cont_depth.0;
@@ -448,20 +447,6 @@ where
             self.exec_emit(run)
         } else {
             Ok(MatchFlow::Continue)
-        }
-    }
-
-    /// Execute flat register VM opcodes starting at `start_pc`.
-    #[inline]
-    pub(super) fn exec_ops(
-        &mut self,
-        run: &mut VmRun<'_, '_, T::Node>,
-        start_pc: Count,
-    ) -> Result<MatchFlow, WalkError> {
-        if local::timing_is_active(&run.step.timing) == Flag::Raised {
-            self.exec_ops_with::<ProfiledLocalClock>(run, start_pc)
-        } else {
-            self.exec_ops_with::<QuietLocalClock>(run, start_pc)
         }
     }
 }

@@ -3,10 +3,8 @@
 use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::FileContext;
-use super::harness::{
-    DirectTestError, QuietKit, RecordingPolicy, make_exec, make_leaf_node, make_node,
-};
+use super::super::schema::{FileContext, ScreenMode};
+use super::harness::{DirectTestError, QuietKit, make_exec, make_leaf_node, make_node};
 use super::round5::Round5Provider;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::{KindBits, Offset, SyntaxProperty};
@@ -155,9 +153,7 @@ fn r5_keyed_and_unkeyed_sibling_short_circuit_is_o1_witness_per_root() -> Result
             static_name: "ok",
             fact_calls: Cell::new(0),
         };
-        let policy = RecordingPolicy::default();
-        let mut exec = make_exec(&provider, &policy);
-        let hits = exec.execute(&prog, FileContext::from("sib.rs"), ByteSlice::from(&*src))?;
+        let hits = super::harness::run_screened(&provider, &prog, "sib.rs", &src)?;
         assert_eq!(hits.len(), expected_hits, "{label}: exact hit count");
         let calls = provider.fact_calls.get();
         // O(1) witness evaluation per root: exactly N - 1 fact checks, never N(N - 1)/2 (~12,720).
@@ -230,11 +226,17 @@ fn r5_spatial_containment_alternating_abutting_spans_merges_once() -> Result<(),
         static_name: "",
         fact_calls: Cell::new(0),
     };
-    let hits = make_exec(&provider, &RecordingPolicy::default()).execute(
-        &prog,
-        FileContext::from("spatial.rs"),
-        ByteSlice::from(src.as_bytes()),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("spatial.rs"),
+            ByteSlice::from(src.as_bytes()),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let spans_for = |rule: usize| -> Vec<(u32, u32)> {
         hits.iter()
             .filter(|hit| hit.rule.0 == rule)

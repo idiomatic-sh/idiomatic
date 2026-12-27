@@ -10,8 +10,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_stream::schema::{
     ExpressionKey, FloatPrecision, SyntaxValue,
 };
+use ryo_language::walk::concepts::syntax_tree::schema::ScopedDirective;
 use ryo_language::{ByteSpan, Flag, Offset, SyntaxProperty};
-use ryo_plan::pattern_plan::types::PolicyRequest;
+use ryo_plan::pattern_plan::types::PolicyScope;
 use ryo_table::table::types::Count;
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -234,12 +235,12 @@ pub(super) struct OpenDisable<'a> {
     pub(super) flat: Flag,
 }
 
-/// Lazily initialized per-file policy facts without interior mutability.
-pub(super) enum PolicyCache<F> {
-    /// Policy facts have not yet been prepared for this file.
-    Empty,
-    /// Policy facts have been prepared and cached.
-    Ready(F),
+/// Lazily initialized per-file scoped attribute directives without interior mutability.
+pub(super) enum ScopedDirectivesCache {
+    /// Scoped directives have not yet been queried for this file.
+    Unloaded,
+    /// Scoped directives have been loaded once from `tree.scoped_directives`.
+    Loaded(Vec<ScopedDirective>),
 }
 
 /// Effective block-disable scope decision derived from surrounding code indentation.
@@ -252,7 +253,7 @@ pub(super) enum DisableIndent<'a> {
 }
 
 /// Accumulated evaluation output for one file.
-pub(super) struct OutState<N, F> {
+pub(super) struct OutState<N> {
     /// Unconditionally published findings awaiting deduplication.
     pub(super) published: Vec<PublishedHit<N>>,
     /// Comment-governed findings awaiting directive filtering.
@@ -263,8 +264,8 @@ pub(super) struct OutState<N, F> {
     pub(super) excluded: FxHashSet<ExcludedKey>,
     /// Earliest observed span per `HitKey` for `MatchExtent::First`.
     pub(super) earliest: FxHashMap<HitKey, EvalSpanKey>,
-    /// Lazily populated per-file policy suppression facts.
-    pub(super) policy_facts: PolicyCache<F>,
+    /// Lazily populated per-file scoped attribute directives.
+    pub(super) scoped_directives: ScopedDirectivesCache,
 }
 
 /// Condition evaluation rejection reason.
@@ -434,10 +435,12 @@ pub(super) enum ArithOp {
 pub(super) enum RecordAction<'a, N> {
     /// Finding was already recorded, excluded, or skipped.
     Done,
-    /// Finding requires policy-port suppression evaluation.
+    /// Finding requires scoped attribute directive evaluation.
     CheckSuppress {
-        /// Policy request metadata from the clause.
-        req: &'a PolicyRequest,
+        /// Pre-split trimmed target diagnostic names from `CompiledPolicy::SuppressAttributes`.
+        targets: &'a [Box<str>],
+        /// Scope anchor (`Finding` or enclosing `Binding(slot)`).
+        owner: PolicyScope,
         /// Candidate finding to publish if not suppressed.
         cand: PublishedHit<N>,
     },

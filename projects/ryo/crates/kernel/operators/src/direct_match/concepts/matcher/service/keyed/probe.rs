@@ -9,6 +9,7 @@ use super::super::{MatcherSessionService, keyed_extract, local, sibling};
 use super::{KeyedPlan, KeyedProbeState};
 use crate::direct_match::concepts::vm_ir::ops::SibAxisData;
 use crate::direct_match::concepts::vm_ir::schema::KeyOrderGuard;
+use crate::direct_match::schema::MatcherObserver;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
@@ -46,8 +47,8 @@ enum PeekIdx {
 }
 
 /// Compute the O(log N) directional sub-range of a sorted `SiblingBucket` slice.
-fn compute_bucket_range<Owner, T>(
-    session_svc: &MatcherSessionService<'_, Owner, T>,
+fn compute_bucket_range<Owner, T, MO>(
+    session_svc: &MatcherSessionService<'_, Owner, T, MO>,
     kslot: usize,
     hash_val: KeyHash,
     spec: &SibAxisData,
@@ -56,6 +57,7 @@ fn compute_bucket_range<Owner, T>(
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    MO: MatcherObserver,
 {
     let Some(idx_slot) = session_svc.state.sibling_index.slots.get(kslot) else {
         return Ok(BucketRange { lo: 0, hi: 0 });
@@ -182,8 +184,8 @@ impl BucketScanOrder for ReverseBucketScan {
 
 /// Peek the next candidate index from `bucket[hash_val]` at `range` without copying.
 #[inline]
-fn peek_bucket<O, Owner, T>(
-    session_svc: &MatcherSessionService<'_, Owner, T>,
+fn peek_bucket<O, Owner, T, MO>(
+    session_svc: &MatcherSessionService<'_, Owner, T, MO>,
     kslot: usize,
     hash_val: KeyHash,
     range: BucketRange,
@@ -192,6 +194,7 @@ where
     O: BucketScanOrder,
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    MO: MatcherObserver,
 {
     if range.is_empty() == Flag::Raised {
         return Ok(PeekIdx::None);
@@ -235,19 +238,20 @@ impl BucketCursor {
     }
 
     /// Pop the next deduplicated candidate index from the 1- or 2-bucket merge cursor in O(1).
-    fn pop_next<O, Owner, T>(
+    fn pop_next<O, Owner, T, MO>(
         &mut self,
-        session_svc: &MatcherSessionService<'_, Owner, T>,
+        session_svc: &MatcherSessionService<'_, Owner, T, MO>,
         kslot: usize,
     ) -> Result<PeekIdx, WalkError>
     where
         O: BucketScanOrder,
         Owner: MatcherServicePort,
         T: SyntaxTreeServicePort,
+        MO: MatcherObserver,
     {
-        let next_a = peek_bucket::<O, _, _>(session_svc, kslot, self.hash_a, self.range_a)?;
+        let next_a = peek_bucket::<O, _, _, _>(session_svc, kslot, self.hash_a, self.range_a)?;
         let next_b = if self.use_second == Flag::Raised {
-            peek_bucket::<O, _, _>(session_svc, kslot, self.hash_b, self.range_b)?
+            peek_bucket::<O, _, _, _>(session_svc, kslot, self.hash_b, self.range_b)?
         } else {
             PeekIdx::None
         };
@@ -286,10 +290,11 @@ pub(super) struct KeyedProbeStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T> KeyedProbeStage<'_, MatcherSessionService<'_, Owner, T>>
+impl<Owner, T, MO> KeyedProbeStage<'_, MatcherSessionService<'_, Owner, T, MO>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    MO: MatcherObserver,
 {
     /// Lazily iterate matching hash-bucket candidates under static scan direction `O`.
     pub(super) fn eval_keyed_lazy_with<O>(
@@ -361,7 +366,8 @@ where
                 expected_gen = rebuilt_gen;
                 cur_sidx = next_sidx;
             }
-            let PeekIdx::Some(cand_idx) = cursor.pop_next::<O, _, _>(self.svc, cur_kslot)? else {
+            let PeekIdx::Some(cand_idx) = cursor.pop_next::<O, _, _, _>(self.svc, cur_kslot)?
+            else {
                 break;
             };
             let (lookup, next_sidx) =

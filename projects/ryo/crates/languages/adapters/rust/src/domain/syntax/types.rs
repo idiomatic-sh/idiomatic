@@ -61,27 +61,3 @@ impl<'a> From<(&ValidatedSource<'a>, ByteSpan)> for Repaired<'a> {
         Self(Cow::Owned(text))
     }
 }
-
-/// Qualified directive path.
-pub(crate) struct DirectiveName(pub(crate) String);
-
-/// A specific level can override a general warning directive.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Level {
-    /// Disabled or expected.
-    Silent,
-    /// Subject to the warnings group.
-    Warn,
-    /// An error independent of warning policy.
-    Error,
-}
-
-/// A parsed level directive on its owning syntax range.
-pub(crate) struct Directive {
-    /// Declaration or inner scope.
-    pub(crate) span: ByteSpan,
-    /// One qualified path.
-    pub(crate) name: DirectiveName,
-    /// Effect on an enclosed finding.
-    pub(crate) effect: Level,
-}

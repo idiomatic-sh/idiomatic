@@ -1,19 +1,10 @@
-//! Candidate-scoped catalog values and policy inputs.
+//! Candidate-scoped pure language-fact catalog values.
 use crate::MeasurementCount;
-use crate::{ByteSpan, Integer, KindBits, NameText, SuppressionKind};
+use crate::{ByteSpan, Integer, KindBits, NameText};
 use crate::{Count, Flag};
 use compact_str::CompactString;
 pub use ryo_relations::description::types::{FlowOperator, UnknownFlowOperator};
 use std::rc::Rc;
-
-/// Byte ranges of a grammar annotation and the production it governs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ScopedAnnotation {
-    /// Original annotation, including its delimiters.
-    pub span: ByteSpan,
-    /// Complete extent of the annotated production.
-    pub owner: ByteSpan,
-}
 
 /// An optional catalog property with a closed value domain.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -53,26 +44,6 @@ pub enum FloatPrecision {
     Double,
     /// The alternate ordering key when the peer requires binary32.
     Inferred(String),
-}
-
-/// A policy observes a range without permission to replace it.
-#[derive(Clone, Copy, Debug)]
-pub struct SuppressionRequest<'a> {
-    /// Policy name.
-    pub kind: SuppressionKind,
-    /// Selected names.
-    pub argument: NameText<'a>,
-    /// Original result range.
-    pub span: ByteSpan,
-}
-
-/// Candidate decision.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Disposition {
-    /// Publish this candidate.
-    Publish,
-    /// Suppress this candidate.
-    Suppress,
 }
 
 /// One element of a candidate-local collection.

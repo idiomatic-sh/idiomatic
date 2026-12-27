@@ -11,7 +11,8 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
+    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort as _,
+    SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     FieldChild, NodeFacts, NodeInterest, WalkDecision,
@@ -97,6 +98,20 @@ impl<T: SyntaxTreeServicePort> RecordVisitor<'_, T> {
     }
 }
 
+struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from(_: (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
 impl TreeConsumerServicePort for InspectConsumer {
     fn finish_unreported(&mut self) {}
 
@@ -106,6 +121,11 @@ impl TreeConsumerServicePort for InspectConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = InspectWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -170,49 +190,6 @@ fn succeeds() {
     cases::run(CASES, Word::Succeeds, subject);
 }
 
-const ALL_SYNTAX_PROPERTIES: [SyntaxProperty; 40] = [
-    SyntaxProperty::ExpressionKey,
-    SyntaxProperty::ExpressionPure,
-    SyntaxProperty::NumericRadix,
-    SyntaxProperty::NumericValue,
-    SyntaxProperty::NumericDigits,
-    SyntaxProperty::NumericSuffix,
-    SyntaxProperty::NumericFloat,
-    SyntaxProperty::RangeStart,
-    SyntaxProperty::NumericOrder,
-    SyntaxProperty::RangeEnd,
-    SyntaxProperty::StaticName,
-    SyntaxProperty::QualifiedName,
-    SyntaxProperty::NumericExact,
-    SyntaxProperty::StringDecoded,
-    SyntaxProperty::StringRaw,
-    SyntaxProperty::StringEscaped,
-    SyntaxProperty::DecorationTarget,
-    SyntaxProperty::DecorationArguments,
-    SyntaxProperty::DecorationItem,
-    SyntaxProperty::BindingId,
-    SyntaxProperty::BindingKind,
-    SyntaxProperty::BindingState,
-    SyntaxProperty::BindingAccess,
-    SyntaxProperty::BindingReads,
-    SyntaxProperty::BindingWrites,
-    SyntaxProperty::ScopeId,
-    SyntaxProperty::FlowReachable,
-    SyntaxProperty::FlowImplicitReturn,
-    SyntaxProperty::PatternStatus,
-    SyntaxProperty::PatternFlags,
-    SyntaxProperty::PatternCharacter,
-    SyntaxProperty::PatternClass,
-    SyntaxProperty::BindingDepth,
-    SyntaxProperty::BindingValueReads,
-    SyntaxProperty::BindingDeclaration,
-    SyntaxProperty::FlowPath,
-    SyntaxProperty::PatternSequence,
-    SyntaxProperty::PatternIssue,
-    SyntaxProperty::PatternReference,
-    SyntaxProperty::BindingTarget,
-];
-
 struct TokenFactProbe {
     caps: ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapabilities,
     checked_tokens: usize,
@@ -237,6 +214,11 @@ impl TreeConsumerServicePort for TokenFactProbe {
         = ProbeWalk<'a, T>
     where
         Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
+    where
+        Self: 'a;
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ProbeWalk<'_, T> {
@@ -256,7 +238,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ProbeWalk<'_, T> {
             self.1.tokens(node, TokenSelection::All, &mut toks);
             for &tok in &toks {
                 self.0.checked_tokens += 1_usize;
-                for prop in ALL_SYNTAX_PROPERTIES {
+                for prop in SyntaxProperty::ALL {
                     let advertised = self.0.caps.token_properties.support(prop);
                     let res = self.1.token_fact(node, tok, prop);
                     if prop == SyntaxProperty::StaticName {
@@ -358,6 +340,11 @@ impl TreeConsumerServicePort for QNameVerify {
     }
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = QNameVerifyWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }

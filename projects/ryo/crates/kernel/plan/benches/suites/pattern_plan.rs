@@ -5,8 +5,9 @@ use ryo_plan::pattern_plan::{
     types::{CaptureMode, MatchPlan, PatternFault},
 };
 use ryo_relations::description::types::{
-    KindVocabulary, KindWord, LanguageName, MultiValuedFields, ProviderCapabilities,
-    RawNameNormalization, StringDecodedSource, SyntaxPropertyMask,
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, KindVocabulary,
+    KindWord, LanguageName, MultiValuedFields, ProviderCapabilities, RawNameNormalization,
+    StringDecodedSource, SyntaxPropertyMask,
 };
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
@@ -62,6 +63,10 @@ impl ReplayCase<RecordingKit> for PatternPlanReplay {
             static_name_raw_bytes: RawNameNormalization::Normalized,
             string_decoded_source: StringDecodedSource::LocalSpan,
             multi_valued_fields: MultiValuedFields::EMPTY,
+            escape_introducers: EscapeIntroducers::None,
+            binding_target_source: BindingTargetSource::MayBeSynthetic,
+            scoped_directives: DirectiveSupport::Unsupported,
+            binding_root_axis: BindingRootSupport::Unsupported,
         };
         let plan = PatternPlanServicePort::lower_with_capabilities(
             &planner,

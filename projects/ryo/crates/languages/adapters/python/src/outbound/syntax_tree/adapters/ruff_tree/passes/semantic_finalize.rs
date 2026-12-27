@@ -15,6 +15,7 @@ use core::cell::Cell;
 use core::cmp::Reverse;
 use ruff_python_semantic::{BindingId, ScopeId};
 use rustc_hash::FxHashMap;
+use ryo_language::walk::concepts::syntax_tree::schema::SemanticSummaryMask;
 use ryo_language::{ByteSpan, Flag};
 
 /// Mutable destination buffers owned by reusable [`PySemantic`].
@@ -679,4 +680,61 @@ fn resolve_recorded_occ(
             use_site_reads: Flag::Lowered,
         },
     })
+}
+
+/// Classify one finalized occurrence into its exact [`SemanticSummaryMask`] bits.
+pub(super) fn classify_occ(
+    symbols: &[SymbolSummary],
+    site_reads: &[AccessCount],
+    site_value_reads: &[AccessCount],
+    occ: FinalOcc,
+) -> SemanticSummaryMask {
+    let mut mask = SemanticSummaryMask::EMPTY;
+    if occ.res_kind == FinalResKind::Unbound {
+        return mask.with(SemanticSummaryMask::HAS_UNBOUND_NAME);
+    }
+    if occ.res_kind != FinalResKind::Symbol {
+        return mask;
+    }
+    let Some(sym) = symbols.get(usize::try_from(occ.symbol).unwrap_or(usize::MAX)) else {
+        return mask;
+    };
+    let reads = if occ.use_site_reads == Flag::Raised && occ.bid != NO_BINDING_IDX {
+        site_reads
+            .get(usize::try_from(occ.bid).unwrap_or(usize::MAX))
+            .copied()
+    } else {
+        Some(sym.reads)
+    };
+    let value_reads = if occ.use_site_reads == Flag::Raised && occ.bid != NO_BINDING_IDX {
+        site_value_reads
+            .get(usize::try_from(occ.bid).unwrap_or(usize::MAX))
+            .copied()
+    } else {
+        Some(sym.value_reads)
+    };
+    if let Some(count) = reads {
+        if count.0 == 0_u32 {
+            mask = mask.with(SemanticSummaryMask::HAS_ZERO_READ_BINDING);
+            if sym.writes.0 > 0_u32 {
+                mask = mask.with(SemanticSummaryMask::HAS_WRITE_WITHOUT_READ);
+            }
+        } else if count.0 == 1_u32 {
+            mask = mask.with(SemanticSummaryMask::HAS_SINGLE_READ_BINDING);
+        } else {
+            // Two or more reads.
+        }
+    }
+    if let Some(count) = value_reads
+        && count.0 == 0_u32
+    {
+        mask = mask.with(SemanticSummaryMask::HAS_ZERO_VALUE_READ_BINDING);
+    }
+    if sym.additional_len > 0_u32 {
+        mask = mask.with(SemanticSummaryMask::HAS_ALT_DECL_BINDING);
+    }
+    if matches!(sym.shadowed_node, SemanticAnchor::Found(_)) {
+        mask = mask.with(SemanticSummaryMask::HAS_SHADOWED_BINDING);
+    }
+    mask
 }

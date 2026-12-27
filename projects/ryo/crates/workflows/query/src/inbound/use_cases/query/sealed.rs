@@ -7,10 +7,6 @@ use ryo_engine::execute::interface::ExecuteServicePort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, ScopedAnnotation, SuppressionRequest,
-};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
@@ -169,23 +165,6 @@ impl<'a, P> ObservedProvider<'a, P> {
     }
 }
 
-impl<P: PolicyServicePort> PolicyServicePort for ObservedProvider<'_, P> {
-    type Facts = P::Facts;
-
-    fn prepare(
-        &self,
-        source: ByteSlice<'_>,
-        annotations: &[ScopedAnnotation],
-        facts: &mut Self::Facts,
-    ) {
-        self.inner.prepare(source, annotations, facts);
-    }
-
-    fn decide(&self, facts: &Self::Facts, request: SuppressionRequest<'_>) -> Disposition {
-        self.inner.decide(facts, request)
-    }
-}
-
 /// Session adapter for [`ObservedProvider`] marking `opened` before delegating to `P::Session`.
 pub(crate) struct ObservedSession<'a, S> {
     /// Inner provider session.
@@ -245,22 +224,20 @@ impl<P: SyntaxTreeProviderServicePort> SyntaxTreeProviderServicePort for Observe
     }
 }
 
-/// Instantiate one worker-local `DirectMatchServicePort` bound to `(provider, instruments)`.
+/// Instantiate one stateless `DirectMatchServicePort` bound to `(provider, instruments)`.
 pub(crate) fn build_direct_match<'a, P, I>(
     provider: &'a P,
     instruments: I,
 ) -> impl DirectMatchServicePort + 'a
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort,
+    P: SyntaxTreeProviderServicePort,
     I: Instruments + 'a,
 {
     let sc_eval = ryo_operators::direct_match::concepts::evaluator::factory::new(
-        provider,
         ryo_operators::direct_match::concepts::flow_reachability::factory::new(instruments.clone()),
         instruments.clone(),
     );
     let eval = ryo_operators::direct_match::concepts::evaluator::factory::new(
-        provider,
         ryo_operators::direct_match::concepts::flow_reachability::factory::new(instruments.clone()),
         instruments.clone(),
     );
@@ -279,14 +256,14 @@ where
     ryo_operators::factory::new(provider, runner, instruments)
 }
 
-/// Instantiate one worker-local `ExecuteServicePort` bound strictly to `(program, provider, instruments)`.
+/// Instantiate one stateless `ExecuteServicePort` bound strictly to `(program, provider, instruments)`.
 pub(crate) fn build_worker_engine<'a, P, I>(
     program: DirectProgram,
     provider: &'a P,
     instruments: I,
 ) -> impl ExecuteServicePort + 'a
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort,
+    P: SyntaxTreeProviderServicePort,
     I: Instruments + 'a,
 {
     let direct_match = build_direct_match(provider, instruments.clone());
@@ -311,7 +288,7 @@ pub struct SealedQuery<P> {
 
 impl<P> SealedQuery<P>
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
 {
     /// Compile `plans` against `provider`'s live grammar and capabilities, sealing the resulting
     /// `DirectProgram` together with `provider` and its internally derived [`ProgramFingerprint`].
@@ -471,7 +448,7 @@ pub struct SealedMultiFileQuery<P> {
 
 impl<P> SealedMultiFileQuery<P>
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
 {
     /// Compile all stages of `query_plan` against `provider`'s live grammar and capabilities,
     /// physically retaining the ordinary Stage-1 `DirectProgram` alongside `ExtractProgram` and

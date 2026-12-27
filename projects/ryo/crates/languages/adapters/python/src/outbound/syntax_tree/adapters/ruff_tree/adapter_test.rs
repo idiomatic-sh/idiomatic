@@ -9,12 +9,15 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk as NoopLex;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::settings::Settings;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeOperator, OperatorTag, SyntaxToken, TokenSelection,
 };
@@ -90,6 +93,10 @@ impl TreeConsumerServicePort for DormancyConsumer {
         = DormancyWalk<'a, T>
     where
         Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
+    where
+        Self: 'a;
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DormancyWalk<'_, T> {
@@ -133,6 +140,10 @@ impl TreeConsumerServicePort for FactCollector {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = FactWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }
@@ -186,6 +197,10 @@ impl TreeConsumerServicePort for TreeCapture {
         = TreeCaptureWalk<'a, T>
     where
         Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
+    where
+        Self: 'a;
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TreeCaptureWalk<'_, T> {
@@ -236,6 +251,10 @@ impl TreeConsumerServicePort for TokenPresenceChecker {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = TokenPresenceWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }
@@ -296,6 +315,10 @@ impl TreeConsumerServicePort for OpCollector {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = OpWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }

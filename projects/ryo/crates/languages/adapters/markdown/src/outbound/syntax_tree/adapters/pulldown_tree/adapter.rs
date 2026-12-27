@@ -19,9 +19,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
-    TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask,
+    NodeFacts, NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
+    SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
@@ -557,7 +557,7 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         &self,
         node: Self::Node,
         property: SyntaxProperty,
-        inspect: impl FnOnce(&[u8]) -> R,
+        mut inspect: impl FnMut(&[u8]) -> R,
     ) -> Result<FactBytesMatch<R>, WalkError> {
         if facts::is_supported_property(property) == Flag::Lowered {
             return Err(WalkError::Unsupported);
@@ -641,8 +641,18 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
     }
 
     #[inline]
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        out.clear();
+    }
+
+    #[inline]
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
+    }
+
+    #[inline]
+    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        out.clear();
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {

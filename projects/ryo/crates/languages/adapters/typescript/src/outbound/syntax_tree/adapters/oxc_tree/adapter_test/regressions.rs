@@ -41,6 +41,7 @@ impl TreeConsumerServicePort for OwnershipConsumer {
 
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OwnershipWalk<'_, T> {
@@ -126,6 +127,7 @@ impl TreeConsumerServicePort for ContextualKindConsumer {
 
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ContextualKindWalk<'_, T> {
@@ -220,6 +222,7 @@ impl TreeConsumerServicePort for OperatorParityConsumer {
         = OperatorParityWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OperatorParityWalk<'_, T> {
@@ -274,6 +277,7 @@ impl TreeConsumerServicePort for DiagnosticConsumer {
         = DiagnosticWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiagnosticWalk<'_, T> {
@@ -377,6 +381,7 @@ impl TreeConsumerServicePort for QNameConsumer {
         = QNameWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QNameWalk<'_, T> {
@@ -429,6 +434,7 @@ impl TreeConsumerServicePort for OpConsumer {
         = OpWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OpWalk<'_, T> {
@@ -603,6 +609,7 @@ impl TreeConsumerServicePort for BytesAndFactQName {
         = BytesAndFactWalk<'a, T>
     where
         Self: 'a;
+    super::noop_lexical_walk!();
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BytesAndFactWalk<'_, T> {

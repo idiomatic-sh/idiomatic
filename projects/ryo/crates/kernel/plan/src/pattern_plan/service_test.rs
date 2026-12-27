@@ -3,9 +3,9 @@ use super::interface::PatternPlanServicePort;
 use super::types::{CaptureMode, Navigation, PatternFault, Seal};
 use instrumentation::Off;
 use ryo_relations::description::types::{
-    FieldWord, FixedName, GrammarClosure, KindVocabulary, KindWord, LanguageName,
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-    SyntaxPropertyMask,
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, FieldWord,
+    FixedName, GrammarClosure, KindVocabulary, KindWord, LanguageName, MultiValuedFields,
+    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxPropertyMask,
 };
 use ryo_ryoql::pattern::types::PatternLibrary;
 
@@ -32,6 +32,10 @@ fn sample_caps() -> ProviderCapabilities {
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::None,
+        binding_target_source: BindingTargetSource::MayBeSynthetic,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     }
 }
 

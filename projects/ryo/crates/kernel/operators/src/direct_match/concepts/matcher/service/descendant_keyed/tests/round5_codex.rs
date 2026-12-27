@@ -1,15 +1,17 @@
 //! Executable Round-5 Codex proofs for R5.03 (non-monotonic grammar preorder `first`/`last`)
 //! and R5.07 (O(N) file-level per-`EdgeId` Euler-tour index across D=2,000 nested owners + stops).
 
-use super::super::super::super::interface::MatcherSessionServicePort as _;
+use super::super::super::super::interface::{
+    MatcherServicePort as _, MatcherSessionServicePort as _,
+};
 use super::super::super::super::types::{MatchTarget, NodeStep, RootTokenCache};
 use super::super::super::MatcherService;
-use super::{AllowAllPolicy, ChainNode, ChainTree, default_test_caps, make_eval_session, mk_facts};
+use super::{ChainNode, ChainTree, default_test_caps, make_eval_session, mk_facts};
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::evaluator;
 use crate::direct_match::concepts::evaluator::interface::EvaluatorSessionServicePort as _;
-use crate::direct_match::schema::{ClauseId, FileContext, MatcherTiming, SourceBytes};
+use crate::direct_match::schema::{ClauseId, FileContext, QuietMatcherObserver, SourceBytes};
 use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::Off;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort as _;
@@ -28,8 +30,14 @@ pub(super) fn eval_single_root_starts(
     let prog = compiler::factory::new(Off)
         .compile_with_capabilities(&[], default_test_caps(), &[plan])
         .expect("compile plan");
-    let mut matcher = MatcherService::new(Off);
-    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, tree));
+    let matcher = MatcherService::new(Off);
+    let mut scratch = matcher.new_scratch();
+    let mut session = super::super::super::MatcherSessionService::from((
+        &matcher,
+        &mut scratch,
+        tree,
+        QuietMatcherObserver,
+    ));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
@@ -41,7 +49,6 @@ pub(super) fn eval_single_root_starts(
         base_anc_counts: &[],
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
-        timing: MatcherTiming::Unobserved,
     };
     session.begin_node(0, RootTokenCache::Direct);
     let mut target = MatchTarget {
@@ -57,9 +64,7 @@ pub(super) fn eval_single_root_starts(
             &prog.body.clauses[0],
         )
         .expect("match_root succeeds");
-    let policy = AllowAllPolicy;
     let eval_svc = evaluator::factory::new(
-        &policy,
         crate::direct_match::concepts::flow_reachability::factory::new(Off),
         Off,
     );
@@ -289,6 +294,41 @@ fn build_r5_07_nested_owner_plan(k_block: u16, k_alias: u16, k_name: u16) -> Mat
     }
 }
 
+fn build_depth_chain(
+    depth: usize,
+    k_block: u16,
+    k_alias: u16,
+    k_name: u16,
+) -> (ChainTree, Vec<usize>) {
+    let mut nodes: Vec<ChainNode> = Vec::with_capacity(depth * 3);
+    let mut block_ids = Vec::with_capacity(depth);
+    for depth_idx in 0..depth {
+        let block_id = nodes.len();
+        block_ids.push(block_id);
+        let pos = u32::try_from(depth_idx).unwrap_or(0);
+        let mut ch = vec![block_id + 1, block_id + 2];
+        if depth_idx + 1 < depth {
+            ch.push(block_id + 3);
+        }
+        nodes.push(ChainNode {
+            facts: mk_facts(k_block, pos, 10_000),
+            children: ch,
+            name: None,
+        });
+        nodes.push(ChainNode {
+            facts: mk_facts(k_alias, pos, pos + 1),
+            children: Vec::new(),
+            name: Some("y"),
+        });
+        nodes.push(ChainNode {
+            facts: mk_facts(k_name, pos + 2_500, pos + 2_501),
+            children: Vec::new(),
+            name: Some("x"),
+        });
+    }
+    (ChainTree { nodes }, block_ids)
+}
+
 #[test]
 fn r5_07_depth_2000_nested_owners_share_one_o_n_file_level_descendant_index() {
     const K_BLOCK: u16 = 1;
@@ -304,40 +344,20 @@ fn r5_07_depth_2000_nested_owners_share_one_o_n_file_level_descendant_index() {
         )
         .expect("compile nested owner plan");
 
-    let mut nodes: Vec<ChainNode> = Vec::with_capacity(DEPTH * 3);
-    let mut block_ids = Vec::with_capacity(DEPTH);
-    for depth_idx in 0..DEPTH {
-        let block_id = nodes.len();
-        block_ids.push(block_id);
-        let alias_id = block_id + 1;
-        let name_id = block_id + 2;
-        let pos = u32::try_from(depth_idx).unwrap_or(0);
-        let mut ch = vec![alias_id, name_id];
-        if depth_idx + 1 < DEPTH {
-            ch.push(block_id + 3);
-        }
-        nodes.push(ChainNode {
-            facts: mk_facts(K_BLOCK, pos, 10_000),
-            children: ch,
-            name: None,
-        });
-        nodes.push(ChainNode {
-            facts: mk_facts(K_ALIAS, pos, pos + 1),
-            children: Vec::new(),
-            name: Some("y"),
-        });
-        nodes.push(ChainNode {
-            facts: mk_facts(K_NAME, pos + 2_500, pos + 2_501),
-            children: Vec::new(),
-            name: Some("x"),
-        });
-    }
-    let tree = ChainTree { nodes };
-    let mut matcher = MatcherService::new(Off);
-    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, &tree));
-    let mut line_starts = Vec::new();
-    let mut extra_ancestors = Vec::new();
-    let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
+    let (tree, block_ids) = build_depth_chain(DEPTH, K_BLOCK, K_ALIAS, K_NAME);
+    let matcher = MatcherService::new(Off);
+    let mut scratch = matcher.new_scratch();
+    let mut session = super::super::super::MatcherSessionService::from((
+        &matcher,
+        &mut scratch,
+        &tree,
+        QuietMatcherObserver,
+    ));
+    let (mut line_starts, mut extra_ancestors, mut hits) = (
+        Vec::new(),
+        Vec::new(),
+        crate::direct_match::schema::hit_slab::HitSlab::new(),
+    );
     let src = vec![b'x'; 10_000];
     let mut base_anc: Vec<AncestorFrame<usize>> = Vec::with_capacity(DEPTH);
     for &block_id in &block_ids {
@@ -348,7 +368,6 @@ fn r5_07_depth_2000_nested_owners_share_one_o_n_file_level_descendant_index() {
             base_anc_counts: &[],
             extra_ancestors: &mut extra_ancestors,
             line_tokens: &[],
-            timing: MatcherTiming::Unobserved,
         };
         session.begin_node(block_id, RootTokenCache::Direct);
         let mut target = MatchTarget {
@@ -372,13 +391,12 @@ fn r5_07_depth_2000_nested_owners_share_one_o_n_file_level_descendant_index() {
 
     assert_eq!(hits.is_empty(), ryo_language::Flag::Raised);
     assert_eq!(
-        session.state.desc_index.slots.len(),
-        1,
-        "R5.07: all 2,000 nested owners must share ONE file-level per-EdgeId slot"
-    );
-    assert_eq!(
-        session.state.desc_index.next_gen, 1,
-        "R5.07: file-level index must be built exactly ONCE across all 2,000 nested owners"
+        (
+            session.state.desc_index.slots.len(),
+            session.state.desc_index.next_gen
+        ),
+        (1, 1),
+        "R5.07: all 2,000 nested owners must share ONE file-level slot built ONCE"
     );
     let total_stored_cands: usize = session
         .state
@@ -502,8 +520,14 @@ fn r5_07_file_level_euler_index_honors_outside_stops_across_nested_owners() {
         )
         .expect("compile outside-stop plan");
     let tree = build_r5_07_outside_stops_tree(K_FUNC, K_ALIAS, K_NAME);
-    let mut matcher = MatcherService::new(Off);
-    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, &tree));
+    let matcher = MatcherService::new(Off);
+    let mut scratch = matcher.new_scratch();
+    let mut session = super::super::super::MatcherSessionService::from((
+        &matcher,
+        &mut scratch,
+        &tree,
+        QuietMatcherObserver,
+    ));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut outer_hits = crate::direct_match::schema::hit_slab::HitSlab::new();
@@ -517,7 +541,6 @@ fn r5_07_file_level_euler_index_honors_outside_stops_across_nested_owners() {
         base_anc_counts: &[],
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
-        timing: MatcherTiming::Unobserved,
     };
     session.begin_node(0, RootTokenCache::Direct);
     let mut outer_target = MatchTarget {
@@ -545,7 +568,6 @@ fn r5_07_file_level_euler_index_honors_outside_stops_across_nested_owners() {
         base_anc_counts: &[],
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
-        timing: MatcherTiming::Unobserved,
     };
     session.begin_node(2, RootTokenCache::Direct);
     let mut inner_target = MatchTarget {

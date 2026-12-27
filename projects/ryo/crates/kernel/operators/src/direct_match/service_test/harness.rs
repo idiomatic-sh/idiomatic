@@ -6,26 +6,24 @@ use super::super::concepts::{
 };
 use super::super::errors::DirectCompileError;
 use super::super::interface::DirectMatchServicePort;
-use super::super::schema::{DirectHit, FileContext};
+use super::super::schema::{DirectHit, DirectProgram, FileContext, ScreenMode};
 use crate::factory as root_factory;
 use crate::walk_runner;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, FlowRegion, RawComment, ScopedAnnotation, SuppressionRequest, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator,
-    OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, TokenSignificance,
-    WalkDecision,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxToken, TokenSelection, TokenSignificance, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxTreeProviderServicePort,
     SyntaxTreeSessionServicePort,
 };
@@ -47,17 +45,12 @@ use ryo_table::table::types::Count;
 use std::cell::Cell;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 
-pub(super) fn make_exec<'a, P, Pol>(
-    provider: &'a P,
-    policy: &'a Pol,
-) -> impl DirectMatchServicePort + 'a
+pub(super) fn make_exec<P>(provider: &P) -> impl DirectMatchServicePort + '_
 where
     P: SyntaxTreeProviderServicePort,
-    Pol: PolicyServicePort,
 {
-    let sc_eval =
-        evaluator::factory::new(policy, flow_reachability::factory::new(QuietKit), QuietKit);
-    let eval = evaluator::factory::new(policy, flow_reachability::factory::new(QuietKit), QuietKit);
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(QuietKit), QuietKit);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(QuietKit), QuietKit);
     let pass = walk_runner::concepts::walk_pass::factory::new(
         screener::factory::new(sc_eval, QuietKit),
         token_roots::factory::new(QuietKit),
@@ -71,6 +64,29 @@ where
         QuietKit,
     );
     root_factory::new(provider, runner, QuietKit)
+}
+
+/// Execute `program` against `provider` in `ScreenMode::Screened` and return surviving hits.
+pub(super) fn run_screened<P>(
+    provider: &P,
+    program: &DirectProgram,
+    path: &str,
+    source: &[u8],
+) -> Result<Vec<DirectHit>, WalkError>
+where
+    P: SyntaxTreeProviderServicePort,
+{
+    let exec = make_exec(provider);
+    let mut scratch = exec.new_scratch();
+    Ok(exec
+        .execute(
+            &mut scratch,
+            program,
+            FileContext::from(path),
+            ByteSlice::from(source),
+            ScreenMode::Screened,
+        )?
+        .hits)
 }
 
 /// Typed test execution error (zero `dyn`, zero `.expect()`).
@@ -113,9 +129,19 @@ pub(super) fn run_fixture_plans(
 ) -> Result<Vec<DirectHit>, DirectTestError> {
     let compiler = compiler::factory::new(QuietKit);
     let program = compiler.compile_with_capabilities(grammar, provider.capabilities(), plans)?;
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(provider, &policy);
-    Ok(exec.execute(&program, FileContext::from(file), ByteSlice::from(source))?)
+    let exec = make_exec(provider);
+    let mut scratch = exec.new_scratch();
+    let outcome = exec.execute(
+        &mut scratch,
+        &program,
+        FileContext::from(file),
+        ByteSlice::from(source),
+        ScreenMode::Screened,
+    )?;
+    if outcome.acceptance == SyntaxAcceptance::Rejected {
+        return Err(DirectTestError::Walk(WalkError::Rejected));
+    }
+    Ok(outcome.hits)
 }
 
 /// Quiet no-op recorder for unit tests.
@@ -129,44 +155,6 @@ impl Instruments for QuietKit {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Test policy counting lazy `prepare` calls and suppressing spans inside matching annotations.
-#[derive(Default)]
-pub(super) struct RecordingPolicy {
-    pub(super) prepare_calls: Cell<usize>,
-}
-
-impl PolicyServicePort for RecordingPolicy {
-    type Facts = Vec<ByteSpan>;
-
-    fn prepare(
-        &self,
-        source: ByteSlice<'_>,
-        annotations: &[ScopedAnnotation],
-        facts: &mut Self::Facts,
-    ) {
-        self.prepare_calls.set(self.prepare_calls.get() + 1);
-        let bytes = <&[u8]>::from(source);
-        for annotation in annotations {
-            let start = usize::try_from(u32::from(annotation.span.start)).unwrap_or(0);
-            let end = usize::try_from(u32::from(annotation.span.end)).unwrap_or(0);
-            if bytes.get(start..end) == Some(b"#[allow(r)]") {
-                facts.push(annotation.owner);
-            }
-        }
-    }
-
-    fn decide(&self, facts: &Self::Facts, request: SuppressionRequest<'_>) -> Disposition {
-        if facts
-            .iter()
-            .any(|owner| owner.start <= request.span.start && owner.end >= request.span.end)
-        {
-            Disposition::Suppress
-        } else {
-            Disposition::Publish
-        }
-    }
-}
-
 /// Synthetic AST node stored in a tiny flat fixture tree.
 #[derive(Clone)]
 pub(super) struct FixtureNode {
@@ -176,16 +164,17 @@ pub(super) struct FixtureNode {
     pub(super) fact_number: Option<i64>,
 }
 
-/// Synthetic `SyntaxTreeProviderServicePort` tracking parse calls and lazy fact/comment queries.
+/// Synthetic `SyntaxTreeProviderServicePort` tracking parse calls and lazy fact/comment/directive queries.
 pub(super) struct FixtureProvider {
     pub(super) nodes: Vec<FixtureNode>,
     pub(super) tokens: Vec<(usize, SyntaxToken)>,
     pub(super) comments: Vec<RawComment>,
-    pub(super) annotation_kind: AnnotationKind,
+    pub(super) scoped_directives: Vec<ScopedDirective>,
     pub(super) acceptance: SyntaxAcceptance,
     pub(super) parses: Cell<usize>,
     pub(super) fact_calls: Cell<usize>,
     pub(super) comment_calls: Cell<usize>,
+    pub(super) directive_calls: Cell<usize>,
 }
 
 pub(super) struct TestPreorderWalk<'a, T, V>(&'a T, &'a mut V);
@@ -386,9 +375,16 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
         Flag::Lowered
     }
 
-    fn annotation_kind(&self) -> AnnotationKind {
-        self.0.annotation_kind
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        self.0.directive_calls.set(self.0.directive_calls.get() + 1);
+        out.extend(self.0.scoped_directives.iter().cloned());
     }
+
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
+    }
+
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
 
     fn token_fact(
         &self,
@@ -429,6 +425,10 @@ pub(super) const fn test_caps() -> ProviderCapabilities {
         token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::ScopedAttributes,
+        binding_root_axis: BindingRootSupport::Unsupported,
         multi_valued_fields: MultiValuedFields::EMPTY,
     }
 }
@@ -578,11 +578,12 @@ pub(super) fn sample_provider(acceptance: SyntaxAcceptance) -> FixtureProvider {
             span: span(0, 22),
             body: span(2, 22),
         }],
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 
@@ -664,10 +665,11 @@ pub(super) fn sparse_grammar_fixture() -> FixtureProvider {
         ],
         tokens: vec![],
         comments: vec![],
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }

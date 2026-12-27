@@ -14,16 +14,11 @@ use super::super::super::concepts::compiler::interface::CompilerServicePort as _
 use super::super::super::concepts::vm_ir::ops::VmOp;
 use super::super::super::concepts::vm_ir::schema::{AncScope, AxisExec, SibKeyMode};
 use super::super::super::errors::DirectCompileError;
-use super::super::super::interface::DirectMatchServicePort as _;
-use super::super::super::schema::FileContext;
-use super::super::harness::{
-    DirectTestError, QuietKit, RecordingPolicy, make_exec, make_leaf_node, make_node, test_caps,
-};
+use super::super::harness::{DirectTestError, QuietKit, make_leaf_node, make_node, test_caps};
 use super::{
     DescTestProvider, F_NAMES, F_TARGETS, K_ALIAS, K_BLOCK, K_DELETE, K_EXPR, K_IMPORT, K_MODULE,
     K_NAME, direct_edge, run_plan, shape, single_plan, static_name_join, static_name_key,
 };
-use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapabilities;
 use ryo_language::{Count, FieldCode, Offset};
 use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
@@ -207,13 +202,7 @@ fn r2_04_outer_bound_keyed_nested_descendant_builds_index_once_in_o_n()
         static_names,
         children_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &keyed_prog,
-        FileContext::from("o_n.py"),
-        ByteSlice::from(&*src),
-    )?;
+    let hits = super::super::harness::run_screened(&provider, &keyed_prog, "o_n.py", &src)?;
     assert!(
         hits.is_empty(),
         "all 200 aliases and 200 deletes are disjoint"

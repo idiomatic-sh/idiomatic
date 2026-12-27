@@ -6,9 +6,9 @@ pub(super) mod structural;
 
 use super::super::constants::{
     PROVEN_BINDING_ACCESS, PROVEN_BINDING_KIND, PROVEN_BINDING_STATE, PROVEN_BINDING_TARGET,
-    PROVEN_QUALIFIED_NAME, PROVEN_STATIC_NAME, TARGET_STRING, TARGET_TEMPLATE, USED_BINDING_ACCESS,
-    USED_BINDING_KIND, USED_BINDING_STATE, USED_BINDING_TARGET, USED_FACT_CMP_SPAN, USED_OP,
-    USED_QUALIFIED_NAME, USED_STATIC_NAME, USED_TEXT,
+    PROVEN_QUALIFIED_NAME, PROVEN_STATIC_NAME, USED_BINDING_ACCESS, USED_BINDING_KIND,
+    USED_BINDING_STATE, USED_BINDING_TARGET, USED_FACT_CMP_SPAN, USED_OP, USED_QUALIFIED_NAME,
+    USED_STATIC_NAME, USED_TEXT,
 };
 use super::super::types::{
     ActiveFieldEdge, BuildCtx, Entry, FactSpanCmpKey, KindBucket, PendingChildSplit, ProvenFacts,
@@ -286,14 +286,14 @@ pub(super) fn build_text_split<'a>(
         SplitKind::BindingState => build_binding_state_key(entries_vec),
         SplitKind::BindingAccess => build_binding_access_key(entries_vec),
         SplitKind::BindingTarget => {
-            let has_item_tag = entries_vec.iter().any(|(word, _)| {
-                word.as_ref() == TARGET_STRING || word.as_ref() == TARGET_TEMPLATE
-            });
             let trie = TextTrie::from_entries(entries_vec, ClauseSet::from(branch_cids));
-            if has_item_tag {
-                SplitKey::BindingTarget(trie)
-            } else {
-                SplitKey::BindingTargetText(trie)
+            match ctx.binding_target_source {
+                ryo_relations::description::types::BindingTargetSource::Verbatim => {
+                    SplitKey::BindingTargetText(trie)
+                }
+                ryo_relations::description::types::BindingTargetSource::MayBeSynthetic => {
+                    SplitKey::BindingTarget(trie)
+                }
             }
         }
         SplitKind::Text

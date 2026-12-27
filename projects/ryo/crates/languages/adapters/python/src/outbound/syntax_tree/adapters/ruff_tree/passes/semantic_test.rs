@@ -19,7 +19,9 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -41,6 +43,8 @@ impl<'a, T> From<(&'a mut SemanticFactCollector, &'a T)> for SemanticFactWalk<'a
     }
 }
 
+pub(super) use crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk as NoopLex;
+
 impl TreeConsumerServicePort for SemanticFactCollector {
     fn finish_unreported(&mut self) {}
 
@@ -50,6 +54,10 @@ impl TreeConsumerServicePort for SemanticFactCollector {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = SemanticFactWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }
@@ -415,6 +423,10 @@ impl TreeConsumerServicePort for DiagCollector {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = DiagWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }

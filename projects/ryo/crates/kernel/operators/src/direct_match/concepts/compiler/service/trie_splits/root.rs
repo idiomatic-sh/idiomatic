@@ -213,6 +213,7 @@ pub(in super::super) fn build_reset_to_root(
         max_kind: ctx.max_kind,
         node_kinds: ctx.node_kinds,
         multi_valued_fields: ctx.multi_valued_fields,
+        binding_target_source: ctx.binding_target_source,
         in_multi_field: Flag::Lowered,
         ascent: TrieAscent::AtOrBelowRoot,
     };

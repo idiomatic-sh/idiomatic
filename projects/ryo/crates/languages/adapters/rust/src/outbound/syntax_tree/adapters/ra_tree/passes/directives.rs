@@ -1,120 +1,237 @@
-//! Scoped lint-level directive extraction (`#[allow]`, `#[expect]`, `#[warn]`, `#[deny]`, `#[forbid]`).
+//! Zero-reparse scoped lint-level directive extraction directly over Rowan green trees
+//! (`#[allow]`, `#[expect]`, `#[warn]`, `#[deny]`, `#[forbid]`).
 
 use super::super::constants::{ERROR_LEVELS, SILENT_LEVELS, WARN_LEVEL};
-use crate::domain::syntax::types::{Directive, DirectiveName, Level, LexemeText};
-use ra_ap_syntax::ast::{Attr, SourceFile};
-use ra_ap_syntax::{AstNode as _, Edition, SyntaxKind};
-use ryo_language::author::types::ByteSlice;
-use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
-use ryo_language::{ByteSpan, Flag};
+use super::super::schemas;
+use super::super::types::GreenView;
+use crate::domain::syntax::constants::WARNINGS;
+use ra_ap_syntax::{NodeOrToken, SyntaxKind};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    DirectiveEffect, DirectiveTarget, ScopedDirective,
+};
+use ryo_language::{ByteSpan, Flag, Offset};
 
-/// Stateful collector extracting lint-level directives from scoped attributes.
-struct DirectiveCollector<'a> {
-    /// Destination directive list.
-    result: &'a mut Vec<Directive>,
-    /// Reusable scratch buffer accumulating one directive path at a time.
-    path: String,
+/// Outcome of classifying the simple attribute call head (`allow`/`expect`/`warn`/`deny`/`forbid`).
+#[derive(Clone, Copy)]
+enum EffectMatch {
+    /// Attribute head does not match a recognized lint-level directive.
+    None,
+    /// Attribute head maps to a scoped directive effect.
+    Found(DirectiveEffect),
 }
 
-impl DirectiveCollector<'_> {
-    /// Interpret a single attribute, never the surrounding file.
-    fn extract(&mut self, text: LexemeText<'_>, span: ByteSpan) {
-        let root = SourceFile::parse(text.0, Edition::CURRENT).tree();
-        let Some(attr) = root.syntax().descendants().find_map(Attr::cast) else {
-            return;
-        };
-        let Some((name, args)) = attr.as_simple_call() else {
-            return;
-        };
-        let effect = if name == SILENT_LEVELS[0] || name == SILENT_LEVELS[1] {
-            Level::Silent
-        } else if name == WARN_LEVEL {
-            Level::Warn
-        } else if name == ERROR_LEVELS[0] || name == ERROR_LEVELS[1] {
-            Level::Error
-        } else {
-            return;
-        };
-        self.path.clear();
-        if self.path.capacity() > 256_usize {
-            self.path.shrink_to(256_usize);
-        }
-        for item in args.syntax().children_with_tokens() {
-            if item.kind().is_trivia() || item.kind() == SyntaxKind::L_PAREN {
-                continue;
-            }
-            if matches!(item.kind(), SyntaxKind::COMMA | SyntaxKind::R_PAREN) {
-                if !self.path.is_empty() {
-                    self.result.push(Directive {
-                        span,
-                        name: DirectiveName(std::mem::take(&mut self.path)),
-                        effect,
-                    });
+/// Lookup result for one direct child green node.
+#[derive(Clone, Copy)]
+enum GreenLookup<'ast> {
+    /// Matching direct child green node was found.
+    Found(GreenView<'ast>),
+    /// No matching direct child green node exists.
+    Absent,
+}
+
+/// Extract a single-segment simple identifier text from a `PATH` green node (no `::` or generics).
+fn simple_path_name(path: GreenView<'_>) -> &str {
+    let mut seg = GreenLookup::Absent;
+    for child in path.0.children() {
+        match child {
+            NodeOrToken::Node(node) => {
+                let kind = schemas::raw_kind(node.kind().0);
+                if kind == SyntaxKind::PATH_SEGMENT {
+                    if matches!(seg, GreenLookup::Found(_)) {
+                        return "";
+                    }
+                    seg = GreenLookup::Found(GreenView(node));
+                } else {
+                    return "";
                 }
-            } else if let Some(tok) = item.as_token()
-                && matches!(
-                    tok.kind(),
-                    SyntaxKind::IDENT | SyntaxKind::COLON | SyntaxKind::COLON2
-                )
-            {
-                self.path.push_str(tok.text());
-            } else {
-                break;
+            }
+            NodeOrToken::Token(tok) => {
+                if !schemas::raw_kind(tok.kind().0).is_trivia() {
+                    return "";
+                }
             }
         }
     }
+    let GreenLookup::Found(seg_node) = seg else {
+        return "";
+    };
+    let mut name_ref = GreenLookup::Absent;
+    for child in seg_node.0.children() {
+        match child {
+            NodeOrToken::Node(node) => {
+                if schemas::raw_kind(node.kind().0) == SyntaxKind::NAME_REF
+                    && matches!(name_ref, GreenLookup::Absent)
+                {
+                    name_ref = GreenLookup::Found(GreenView(node));
+                } else {
+                    return "";
+                }
+            }
+            NodeOrToken::Token(tok) => {
+                if !schemas::raw_kind(tok.kind().0).is_trivia() {
+                    return "";
+                }
+            }
+        }
+    }
+    let GreenLookup::Found(name_node) = name_ref else {
+        return "";
+    };
+    for child in name_node.0.children() {
+        if let NodeOrToken::Token(tok) = child
+            && schemas::raw_kind(tok.kind().0) == SyntaxKind::IDENT
+        {
+            return tok.text();
+        }
+    }
+    ""
 }
 
-/// O(1) prefix check for attributes that may carry a lint-level directive.
-fn maybe_level_directive(text: LexemeText<'_>) -> Flag {
-    let rest = text.0.trim_start();
-    let Some(after_hash) = rest.strip_prefix('#') else {
-        return Flag::Lowered;
-    };
-    let after_bang = after_hash
-        .trim_start()
-        .strip_prefix('!')
-        .unwrap_or(after_hash);
-    let Some(after_bracket) = after_bang.trim_start().strip_prefix('[') else {
-        return Flag::Lowered;
-    };
-    let head = after_bracket.trim_start();
-    if head.starts_with('/')
-        || head.starts_with(WARN_LEVEL)
-        || head.starts_with(SILENT_LEVELS[0])
-        || head.starts_with(SILENT_LEVELS[1])
-        || head.starts_with(ERROR_LEVELS[0])
-        || head.starts_with(ERROR_LEVELS[1])
-    {
-        Flag::Raised
+/// Map a simple Rust lint attribute name to its [`DirectiveEffect`].
+#[inline]
+fn classify_level(name: &str) -> EffectMatch {
+    if name == SILENT_LEVELS[0] || name == SILENT_LEVELS[1] {
+        EffectMatch::Found(DirectiveEffect::Suppress)
+    } else if name == WARN_LEVEL {
+        EffectMatch::Found(DirectiveEffect::Warn)
+    } else if name == ERROR_LEVELS[0] || name == ERROR_LEVELS[1] {
+        EffectMatch::Found(DirectiveEffect::Deny)
     } else {
-        Flag::Lowered
+        EffectMatch::None
     }
 }
 
-/// Decode only attributes in files with surviving candidates. Grammar scope
-/// comes directly from the original visit.
-pub(in super::super) fn directives(
-    source: ByteSlice<'_>,
-    annotations: &[ScopedAnnotation],
-    result: &mut Vec<Directive>,
+/// Extract scoped directives from one `SyntaxKind::ATTR` green node without re-parsing.
+fn extract_attr(
+    attr: GreenView<'_>,
+    scope: ByteSpan,
+    path_buf: &mut String,
+    out: &mut Vec<ScopedDirective>,
 ) {
-    result.clear();
-    let Ok(input) = std::str::from_utf8(source.into()) else {
+    let mut meta = GreenLookup::Absent;
+    for child in attr.0.children() {
+        if let NodeOrToken::Node(node) = child
+            && schemas::raw_kind(node.kind().0) == SyntaxKind::TOKEN_TREE_META
+        {
+            meta = GreenLookup::Found(GreenView(node));
+            break;
+        }
+    }
+    let GreenLookup::Found(meta_node) = meta else {
         return;
     };
-    let mut collector = DirectiveCollector {
-        result,
-        path: String::with_capacity(64_usize),
+    let mut path_node = GreenLookup::Absent;
+    let mut token_tree = GreenLookup::Absent;
+    for child in meta_node.0.children() {
+        match child {
+            NodeOrToken::Node(node) => {
+                let kind = schemas::raw_kind(node.kind().0);
+                if kind == SyntaxKind::PATH {
+                    path_node = GreenLookup::Found(GreenView(node));
+                } else if kind == SyntaxKind::TOKEN_TREE {
+                    token_tree = GreenLookup::Found(GreenView(node));
+                } else {
+                    // Other meta children.
+                }
+            }
+            NodeOrToken::Token(tok) => {
+                if schemas::raw_kind(tok.kind().0) == SyntaxKind::EQ {
+                    return;
+                }
+            }
+        }
+    }
+    let (GreenLookup::Found(path_green), GreenLookup::Found(tt_green)) = (path_node, token_tree)
+    else {
+        return;
     };
-    for annotation in annotations {
-        if let (Ok(start), Ok(end)) = (
-            usize::try_from(u32::from(annotation.span.start)),
-            usize::try_from(u32::from(annotation.span.end)),
-        ) && let Some(text) = input.get(start..end)
-            && maybe_level_directive(LexemeText(text)) == Flag::Raised
+    let EffectMatch::Found(effect) = classify_level(simple_path_name(path_green)) else {
+        return;
+    };
+    path_buf.clear();
+    if path_buf.capacity() > 256_usize {
+        path_buf.shrink_to(256_usize);
+    }
+    let mut saw_lparen = Flag::Lowered;
+    for item in tt_green.0.children() {
+        let NodeOrToken::Token(tok) = item else {
+            break;
+        };
+        let kind = schemas::raw_kind(tok.kind().0);
+        if kind.is_trivia() {
+            continue;
+        }
+        if saw_lparen == Flag::Lowered {
+            if kind == SyntaxKind::L_PAREN {
+                saw_lparen = Flag::Raised;
+                continue;
+            }
+            return;
+        }
+        if matches!(kind, SyntaxKind::COMMA | SyntaxKind::R_PAREN) {
+            if !path_buf.is_empty() {
+                let target = if path_buf.as_str() == WARNINGS {
+                    path_buf.clear();
+                    DirectiveTarget::AllWarnings
+                } else {
+                    DirectiveTarget::Named(core::mem::take(path_buf))
+                };
+                out.push(ScopedDirective {
+                    scope,
+                    target,
+                    effect,
+                });
+            }
+        } else if matches!(
+            kind,
+            SyntaxKind::IDENT | SyntaxKind::COLON | SyntaxKind::COLON2
+        ) {
+            path_buf.push_str(tok.text());
+        } else {
+            break;
+        }
+    }
+}
+
+/// Walk the already-parsed Rowan green tree iteratively and collect all scoped lint directives.
+pub(in super::super) fn collect_scoped_directives(
+    root: GreenView<'_>,
+    bom: Offset,
+    out: &mut Vec<ScopedDirective>,
+) {
+    out.clear();
+    let root_span = ByteSpan {
+        start: Offset::from(0_u32),
+        end: Offset::from(u32::from(bom).saturating_add(u32::from(root.0.text_len()))),
+    };
+    let mut path_buf = String::with_capacity(64_usize);
+    let mut stack = Vec::with_capacity(32_usize);
+    stack.push((root, bom, root_span));
+    while let Some((node, child_start, owner_span)) = stack.pop() {
+        let mut cursor = u32::from(child_start);
+        let push_base = stack.len();
+        for child in node.0.children() {
+            let len = u32::from(child.text_len());
+            if let NodeOrToken::Node(green) = child {
+                let kind = schemas::raw_kind(green.kind().0);
+                if kind == SyntaxKind::ATTR {
+                    extract_attr(GreenView(green), owner_span, &mut path_buf, out);
+                } else if schemas::is_leaf_kind(kind) == Flag::Lowered {
+                    let child_span = ByteSpan {
+                        start: Offset::from(cursor),
+                        end: Offset::from(cursor.saturating_add(len)),
+                    };
+                    stack.push((GreenView(green), Offset::from(cursor), child_span));
+                } else {
+                    // Leaf nodes contain no nested attributes.
+                }
+            }
+            cursor = cursor.saturating_add(len);
+        }
+        if stack.len() > push_base.saturating_add(1_usize)
+            && let Some(pushed) = stack.get_mut(push_base..)
         {
-            collector.extract(LexemeText(text), annotation.owner);
+            pushed.reverse();
         }
     }
 }

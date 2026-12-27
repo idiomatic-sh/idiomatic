@@ -274,7 +274,7 @@ enum CachedSpatialSet {
 
 /// Per-file spatial containment cache combining flat CSR per-kind spans with zero-copy
 /// single-kind projections and canonical-subset-deduplicated k-way merged interval unions.
-pub(super) struct SpatialSetCache {
+pub(in super::super) struct SpatialSetCache {
     /// Flat CSR per-kind sorted non-overlapping AST spans (`O(S)` contiguous storage).
     by_kind: KindSpanCsr,
     /// Lazily resolved projections indexed by `SpatialSetId`.
@@ -433,7 +433,7 @@ fn line_inside_merged_spans(line: ByteSpan, spans: &[ByteSpan]) -> Flag {
 
 impl SpatialSetCache {
     /// Construct an empty reusable per-worker spatial containment cache with zero eager allocations.
-    pub(super) const fn empty() -> Self {
+    pub(in super::super) const fn empty() -> Self {
         Self {
             by_kind: KindSpanCsr::empty(),
             sets: Vec::new(),

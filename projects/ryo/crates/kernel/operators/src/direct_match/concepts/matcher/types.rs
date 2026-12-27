@@ -25,9 +25,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
 };
 use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::internal::{AncCountQuery, MAX_VM_REGS, SlotAncCount};
-use crate::direct_match::schema::{
-    BoundSlot, ClauseId, MatcherTiming, Nanos, NodeIdentity, SourceBytes,
-};
+use crate::direct_match::schema::{BoundSlot, ClauseId, NodeIdentity, SourceBytes};
 use crate::direct_walk::schema::AncestorFrame;
 use compact_str::CompactString;
 use rustc_hash::FxHashMap;
@@ -58,6 +56,23 @@ pub struct TokenRootAnchor<Node> {
     pub field_index: Count,
 }
 
+/// Reusable lifetime-free per-worker matcher scratch owned outside stateless [`MatcherServicePort`].
+pub struct MatcherScratch(pub(super) MatcherWorkerScratch);
+
+impl std::fmt::Debug for MatcherScratch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MatcherScratch").finish_non_exhaustive()
+    }
+}
+
+impl MatcherScratch {
+    /// Allocate fresh empty reusable matcher scratch buffers.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self(MatcherWorkerScratch::new())
+    }
+}
+
 /// Per-node borrowed traversal context slices (pure data, zero dependencies).
 #[derive(Debug)]
 pub struct NodeStep<'a, Node> {
@@ -73,8 +88,6 @@ pub struct NodeStep<'a, Node> {
     pub extra_ancestors: &'a mut Vec<AncestorFrame<Node>>,
     /// Source line tokens populated during `line` root evaluation (`prev`/`next` line axes).
     pub line_tokens: &'a [SyntaxToken],
-    /// Granular per-concept matcher timing adapter (`Unobserved` has zero overhead).
-    pub timing: MatcherTiming<'a>,
 }
 
 /// Co-mutated traversal step and structural-hit sink passed into one matcher invocation.
@@ -129,9 +142,9 @@ pub(super) struct KeyHash(
 /// Transparent signed integer scalar used in sibling keys and pushed join comparisons.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct KeyNum(
+pub(crate) struct KeyNum(
     /// Signed 64-bit integer scalar value.
-    pub(super) i64,
+    pub(crate) i64,
 );
 
 /// Transparent owned float canonical key text for pushed join comparisons.
@@ -141,15 +154,6 @@ pub(super) struct FloatKeyText(
     /// Canonical sortable floating-point key string.
     pub(super) String,
 );
-
-/// Optional monotonic nanosecond timestamp recorded only when `MatcherTiming::Active`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TimeStamp {
-    /// Timing is disabled for this step.
-    Unobserved,
-    /// Captured start timestamp in nanoseconds.
-    Recorded(Nanos),
-}
 
 /// Optional active root node tracked by `MatcherState`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -10,20 +10,29 @@ use self::work::{
 };
 use super::super::constants::{SELF_SEGMENT, WILDCARD_IDENT};
 use super::super::schemas;
-use super::super::types::{FrameIdent, GreenView, RaBindingKind, RaBindings, SynthScopeSeq};
+use super::super::types::{
+    FrameIdent, GreenView, RaBindingIndex, RaBindingKind, RaBindings, RaNode, SynthScopeSeq,
+};
 use super::binding_syntax::{
     self as syn, DirectName, FoundGreenSpan, FoundIdent, GreenSpan, HoistedItem, PathHead, PathSeg,
     UseRename,
 };
+use super::traversal;
 use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::SyntaxKind;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{
-    DeclOutcome, DeclPlacement, DeclSpec, LexicalScopeId, NamespaceId, RefSpec, SymbolResolution,
+    AnchorSpan, DeclOutcome, DeclPlacement, DeclSpec, LexicalScopeId, NamespaceId, RefSpec,
+    SemanticAnchorQuery, SymbolResolution,
 };
-use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
-use ryo_language::{ByteSpan, Flag, NameText, Offset};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    BindingAccess, BindingState, SyntaxValue,
+};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    BindingNodeFilter, NodeLookup, SemanticEdge, SemanticSummaryMask,
+};
+use ryo_language::{ByteSpan, Flag, NameText, Offset, SyntaxProperty};
 
 /// Single lexical namespace for Rust intra-file bindings.
 const RUST_NAMESPACE: NamespaceId = NamespaceId(0);
@@ -42,6 +51,18 @@ struct BindingWalker<'ast, S> {
     frame_names: Vec<FxHashSet<FrameIdent>>,
     /// Reusable scratch buffer for `USE_TREE` path segments.
     use_segs: Vec<PathSeg<'ast>>,
+    /// Every declaration or reference byte span recorded into `scope`.
+    recorded_spans: Vec<ByteSpan>,
+}
+
+/// Raw lexical scope tables collected before building the per-filter [`RaBindingIndex`].
+pub(in super::super) struct CollectedBindings<S> {
+    /// Populated arena-indexed lexical scope service.
+    pub scope: S,
+    /// O(1) lookup from declaration anchor `ByteSpan` to its exact target `SyntaxKind`.
+    pub anchor_kinds: FxHashMap<ByteSpan, SyntaxKind>,
+    /// Sorted, deduplicated byte spans that received a binding declaration or reference.
+    pub recorded_spans: Vec<ByteSpan>,
 }
 
 /// Collect pure-Rust intra-file lexical scopes, bindings, and declaration anchor kinds lazily.
@@ -49,7 +70,7 @@ pub(in super::super) fn collect_bindings<S>(
     scope: S,
     root: GreenView<'_>,
     bom: Offset,
-) -> RaBindings<S>
+) -> CollectedBindings<S>
 where
     S: LexicalScopeServicePort,
 {
@@ -66,6 +87,7 @@ where
         synth_scope: SynthScopeSeq(0_u32),
         frame_names: vec![FxHashSet::with_hasher(FxBuildHasher)],
         use_segs: Vec::with_capacity(8_usize),
+        recorded_spans: Vec::with_capacity(32_usize),
     };
     let mut stack = Vec::with_capacity(64_usize);
     push_visit_children(root, bom, &mut stack);
@@ -137,10 +159,191 @@ where
             }
         }
     }
-    RaBindings {
+    let mut recorded_spans = walker.recorded_spans;
+    recorded_spans.sort_unstable_by_key(|span| (span.start, span.end));
+    recorded_spans.dedup();
+    CollectedBindings {
         scope: walker.scope,
         anchor_kinds: walker.anchor_kinds,
+        recorded_spans,
     }
+}
+
+/// Build the per-filter [`RaBindingIndex`] and sound [`SemanticSummaryMask`] by pruned preorder walk.
+pub(in super::super) fn build_binding_index<'ast, S>(
+    collected: CollectedBindings<S>,
+    root_node: RaNode<'ast>,
+    bom: Offset,
+    mut push_children: impl FnMut(RaNode<'ast>, &mut Vec<RaNode<'ast>>),
+    mut locate_anchor: impl FnMut(ByteSpan, SyntaxKind) -> NodeLookup<RaNode<'ast>>,
+) -> RaBindings<'ast, S>
+where
+    S: LexicalScopeServicePort,
+{
+    let CollectedBindings {
+        scope,
+        anchor_kinds,
+        recorded_spans,
+    } = collected;
+    let mut index = RaBindingIndex {
+        summary: SemanticSummaryMask::EMPTY,
+        all_bindings: Vec::new(),
+        zero_read: Vec::new(),
+        single_read: Vec::new(),
+        unbound: Vec::new(),
+        alt_decl: Vec::new(),
+        shadowed: Vec::new(),
+        write_without_read: Vec::new(),
+    };
+    if recorded_spans.is_empty() {
+        return RaBindings {
+            scope,
+            anchor_kinds,
+            index,
+        };
+    }
+    let mut stack = Vec::with_capacity(64_usize);
+    let mut children = Vec::with_capacity(16_usize);
+    stack.push(root_node);
+    while let Some(node) = stack.pop() {
+        let span = traversal::node_span(node, bom);
+        let first = recorded_spans.partition_point(|cand| cand.start < span.start);
+        if recorded_spans
+            .get(first)
+            .is_none_or(|cand| cand.start >= span.end)
+        {
+            continue;
+        }
+        if recorded_spans
+            .binary_search_by_key(&(span.start, span.end), |cand| (cand.start, cand.end))
+            .is_ok()
+            && scope.query(span, SyntaxProperty::BindingAccess) != SyntaxValue::Absent
+        {
+            classify_binding_node(
+                &scope,
+                &anchor_kinds,
+                node,
+                span,
+                &mut locate_anchor,
+                &mut index,
+            );
+        }
+        children.clear();
+        push_children(node, &mut children);
+        for child in children.iter().rev().copied() {
+            stack.push(child);
+        }
+    }
+    RaBindings {
+        scope,
+        anchor_kinds,
+        index,
+    }
+}
+
+/// Classify one binding/reference AST node into every matching [`RaBindingIndex`] bucket.
+fn classify_binding_node<'ast, S>(
+    scope: &S,
+    anchor_kinds: &FxHashMap<ByteSpan, SyntaxKind>,
+    node: RaNode<'ast>,
+    span: ByteSpan,
+    locate_anchor: &mut impl FnMut(ByteSpan, SyntaxKind) -> NodeLookup<RaNode<'ast>>,
+    index: &mut RaBindingIndex<'ast>,
+) where
+    S: LexicalScopeServicePort,
+{
+    index.all_bindings.push(node);
+    match scope.query(span, SyntaxProperty::BindingReads) {
+        SyntaxValue::Number(reads) => {
+            let count = i64::from(reads);
+            if count == 0_i64 {
+                index.zero_read.push(node);
+                index.summary = index
+                    .summary
+                    .with(SemanticSummaryMask::HAS_ZERO_READ_BINDING)
+                    .with(SemanticSummaryMask::HAS_ZERO_VALUE_READ_BINDING);
+                if let SyntaxValue::Number(writes) =
+                    scope.query(span, SyntaxProperty::BindingWrites)
+                    && i64::from(writes) > 0_i64
+                {
+                    index.write_without_read.push(node);
+                    index.summary = index
+                        .summary
+                        .with(SemanticSummaryMask::HAS_WRITE_WITHOUT_READ);
+                }
+            } else if count == 1_i64 {
+                index.single_read.push(node);
+                index.summary = index
+                    .summary
+                    .with(SemanticSummaryMask::HAS_SINGLE_READ_BINDING);
+            } else {
+                // Two or more reads.
+            }
+        }
+        SyntaxValue::Absent
+        | SyntaxValue::Text(_)
+        | SyntaxValue::PatternStatus(_)
+        | SyntaxValue::BindingState(_)
+        | SyntaxValue::BindingAccess(_)
+        | SyntaxValue::Expression(_)
+        | SyntaxValue::FloatOrder { .. }
+        | SyntaxValue::Items(_) => {}
+    }
+    match scope.query(span, SyntaxProperty::BindingState) {
+        SyntaxValue::BindingState(BindingState::Unbound) => {
+            index.unbound.push(node);
+            index.summary = index.summary.with(SemanticSummaryMask::HAS_UNBOUND_NAME);
+        }
+        SyntaxValue::BindingState(BindingState::AlternativeDeclarations) => {
+            index.alt_decl.push(node);
+            index.summary = index
+                .summary
+                .with(SemanticSummaryMask::HAS_ALT_DECL_BINDING);
+        }
+        SyntaxValue::Absent
+        | SyntaxValue::Text(_)
+        | SyntaxValue::Number(_)
+        | SyntaxValue::PatternStatus(_)
+        | SyntaxValue::BindingState(BindingState::UniqueDeclaration | BindingState::Builtin)
+        | SyntaxValue::BindingAccess(_)
+        | SyntaxValue::Expression(_)
+        | SyntaxValue::FloatOrder { .. }
+        | SyntaxValue::Items(_) => {}
+    }
+    if let AnchorSpan::Found(target_span) = scope.semantic_anchor(SemanticAnchorQuery {
+        span,
+        edge: SemanticEdge::Shadowed,
+    }) && let Some(&target_kind) = anchor_kinds.get(&target_span)
+        && matches!(
+            locate_anchor(target_span, target_kind),
+            NodeLookup::Found(_)
+        )
+    {
+        index.shadowed.push(node);
+        index.summary = index
+            .summary
+            .with(SemanticSummaryMask::HAS_SHADOWED_BINDING);
+    }
+}
+
+/// Append indexed binding nodes matching `filter` in deterministic preorder order in `O(matching)` time.
+#[inline]
+pub(in super::super) fn binding_nodes<'ast, S>(
+    bindings: &RaBindings<'ast, S>,
+    filter: BindingNodeFilter,
+    out: &mut Vec<RaNode<'ast>>,
+) {
+    out.clear();
+    let slice = match filter {
+        BindingNodeFilter::ZeroRead | BindingNodeFilter::ZeroValueRead => &bindings.index.zero_read,
+        BindingNodeFilter::SingleRead => &bindings.index.single_read,
+        BindingNodeFilter::Unbound => &bindings.index.unbound,
+        BindingNodeFilter::AlternativeDeclarations => &bindings.index.alt_decl,
+        BindingNodeFilter::Shadowed => &bindings.index.shadowed,
+        BindingNodeFilter::WriteWithoutRead => &bindings.index.write_without_read,
+        BindingNodeFilter::AllBindings => &bindings.index.all_bindings,
+    };
+    out.extend_from_slice(slice);
 }
 
 impl<'ast, S> BindingWalker<'ast, S>
@@ -198,8 +401,11 @@ where
                     frame.extend([FrameIdent(Box::from(name.0))]);
                 }
                 self.anchor_kinds.extend([(node_span, anchor_kind)]);
+                self.recorded_spans.push(decl_span);
             }
-            DeclOutcome::Redeclared(_) => {}
+            DeclOutcome::Redeclared(_) => {
+                self.recorded_spans.push(decl_span);
+            }
         }
     }
 
@@ -216,6 +422,7 @@ where
             builtin: syn::builtin_status(name),
         }) {
             SymbolResolution::Symbol(_) | SymbolResolution::Builtin | SymbolResolution::Unbound => {
+                self.recorded_spans.push(span);
             }
         }
     }

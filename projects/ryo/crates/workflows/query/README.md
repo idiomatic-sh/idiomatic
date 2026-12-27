@@ -11,19 +11,19 @@ use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, WalkKinds, WalkVocabulary,
 };
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, FlowRegion, RawComment, ScopedAnnotation, SuppressionRequest, SyntaxValue,
+    FlowRegion, RawComment, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken,
-    TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts,
+    NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
+    SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
@@ -82,7 +82,9 @@ impl SyntaxTreeServicePort for EmptyTree {
     fn semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> NodeLookup<Self::Node> { NodeLookup::Absent }
     fn semantic_edge_with_ancestors(&self, _: Self::Node, _: SemanticEdge, _: &mut Vec<Self::Node>) -> NodeLookup<Self::Node> { NodeLookup::Absent }
     fn has_semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> Flag { Flag::Lowered }
-    fn annotation_kind(&self) -> AnnotationKind { AnnotationKind::Absent }
+    fn scoped_directives(&self, _: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary { FileSemanticSummary::Unsupported }
+    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut Vec<Self::Node>) {}
     fn token_fact(&self, _: Self::Node, _: SyntaxToken, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> { Err(WalkError::Unsupported) }
     fn semantic_diagnostics(&self, _: &mut Vec<ByteSpan>) {}
     fn has_token_kind(&self, _: KindBits) -> Flag { Flag::Lowered }
@@ -99,11 +101,6 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for EmptySession<'
         C::Walk::from((&mut *self.0, &EmptyTree)).run()?;
         Ok(SyntaxAcceptance::Accepted)
     }
-}
-impl PolicyServicePort for EmptyProvider {
-    type Facts = ();
-    fn prepare(&self, _: ByteSlice<'_>, _: &[ScopedAnnotation], _: &mut Self::Facts) {}
-    fn decide(&self, _: &Self::Facts, _: SuppressionRequest<'_>) -> Disposition { Disposition::Publish }
 }
 impl SyntaxTreeProviderServicePort for EmptyProvider {
     type Storage = ();
@@ -125,6 +122,10 @@ impl SyntaxTreeProviderServicePort for EmptyProvider {
             token_properties: SyntaxPropertyMask::EMPTY,
             static_name_raw_bytes: RawNameNormalization::Normalized,
             string_decoded_source: StringDecodedSource::LocalSpan,
+            escape_introducers: EscapeIntroducers::Backslash,
+            binding_target_source: BindingTargetSource::Verbatim,
+            scoped_directives: DirectiveSupport::Unsupported,
+            binding_root_axis: BindingRootSupport::Unsupported,
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }
@@ -133,7 +134,7 @@ impl SyntaxTreeProviderServicePort for EmptyProvider {
 
 let sealed = SealedQuery::compile(EmptyProvider, "empty", &[], &[], &[], Off)
     .expect("empty sealed query compiles");
-let mut workflow = ryo_query::factory::new(sealed, Off);
+let workflow = ryo_query::factory::new(sealed, Off);
 let report = workflow
     .query(QueryRequest {
         files: vec![SourceFile {

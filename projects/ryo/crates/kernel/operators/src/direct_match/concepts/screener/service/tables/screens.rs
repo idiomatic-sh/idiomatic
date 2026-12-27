@@ -2,9 +2,11 @@
 
 use crate::direct_match::concepts::screener::types::ScreenWorkerScratch;
 use crate::direct_match::schema::{CompiledClause, DirectProgram, RequiredAdjacentToken};
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, KindMask, MaskAvailability, TokenKindMasks,
+    AbsentNodeMask, FileSemanticSummary, KindMask, MaskAvailability, TokenKindMasks,
 };
 use ryo_language::{Flag, KindBits};
 
@@ -450,6 +452,196 @@ where
             let live = admit_word.0 & screen_mask;
             if live != 0 {
                 runner.screen_token_per_kind_word(tree, &tree_masks, word_idx, live);
+            }
+        }
+    }
+    token_masks
+}
+
+/// Filter admitted clauses against `tree.semantic_summary()` only when either:
+/// 1. At least one `binding_root_clause` is currently admitted (so `semantic_summary()` gates
+///    `binding_nodes` calls), OR
+/// 2. At least one preorder AST clause is admitted and ALL admitted preorder AST clauses require
+///    a non-empty semantic summary mask (so a lowered summary bit can skip the entire AST walk).
+///
+/// Otherwise leaves `last_semantic_summary = FileSemanticSummary::Unsupported` so semantic analysis
+/// stays strictly lazy on demand.
+///
+/// Returns `Flag::Raised` iff at least one admitted clause was deactivated by `semantic_summary()`.
+pub(super) fn apply_semantic_summary_screens<T>(
+    tree: &T,
+    scratch: &mut ScreenWorkerScratch,
+    program: &DirectProgram,
+) -> Flag
+where
+    T: SyntaxTreeServicePort,
+{
+    if program.body.any_semantic_summary == Flag::Lowered
+        && program.body.binding_root_clauses.is_empty()
+    {
+        scratch.last_semantic_summary = FileSemanticSummary::Unsupported;
+        return Flag::Lowered;
+    }
+    let base = &program.body.base_admit;
+    let mut any_br = Flag::Lowered;
+    let mut any_ast = Flag::Lowered;
+    let mut any_non_sem_ast = Flag::Lowered;
+    for (word_idx, &admit) in scratch.admitted_bits.iter().enumerate() {
+        let br = base.binding_root_bits.get(word_idx).copied().unwrap_or(0);
+        if (admit.0 & br) != 0 {
+            any_br = Flag::Raised;
+            break;
+        }
+        let ast = base.ast_clause_bits.get(word_idx).copied().unwrap_or(0);
+        let live_ast = admit.0 & ast;
+        if live_ast != 0 {
+            any_ast = Flag::Raised;
+            let sem = base
+                .semantic_screen_bits
+                .get(word_idx)
+                .copied()
+                .unwrap_or(0);
+            if (live_ast & !sem) != 0 {
+                any_non_sem_ast = Flag::Raised;
+            }
+        }
+    }
+    let should_query =
+        any_br == Flag::Raised || (any_ast == Flag::Raised && any_non_sem_ast == Flag::Lowered);
+    if !should_query {
+        scratch.last_semantic_summary = FileSemanticSummary::Unsupported;
+        return Flag::Lowered;
+    }
+    let summary_state = tree.semantic_summary();
+    scratch.last_semantic_summary = summary_state;
+    let FileSemanticSummary::Supported(summary) = summary_state else {
+        return Flag::Lowered;
+    };
+    let mut deactivated_any = Flag::Lowered;
+    for (word_idx, &sem_mask) in base.semantic_screen_bits.iter().enumerate() {
+        let Some(admit_word) = scratch.admitted_bits.get(word_idx) else {
+            break;
+        };
+        let live = admit_word.0 & sem_mask;
+        if live == 0 {
+            continue;
+        }
+        let mut rejected = 0_u64;
+        let base_cid = word_idx << 6_u32;
+        for bit in SetBits(live) {
+            let cid_idx = base_cid | bit;
+            if let Some(clause) = program.body.clauses.get(cid_idx)
+                && summary.contains(clause.required_semantic) == Flag::Lowered
+            {
+                rejected |= 1_u64 << bit;
+                if let Some(flag) = scratch.admitted.get_mut(cid_idx) {
+                    *flag = Flag::Lowered;
+                }
+            }
+        }
+        if rejected != 0 {
+            deactivated_any = Flag::Raised;
+            if let Some(word_mut) = scratch.admitted_bits.get_mut(word_idx) {
+                word_mut.0 &= !rejected;
+            }
+        }
+    }
+    deactivated_any
+}
+
+/// Filter admitted clauses against a rejected file's `LexicalFileServicePort` token-kind masks.
+pub(super) fn apply_lexical_token_screens<L>(
+    lexical: &L,
+    scratch: &mut ScreenWorkerScratch,
+    program: &DirectProgram,
+) -> TokenKindMasks
+where
+    L: LexicalFileServicePort,
+{
+    if scratch.needs_tokens == Flag::Lowered {
+        return TokenKindMasks::UNSUPPORTED;
+    }
+    let token_masks = lexical.token_kind_masks();
+    let base = &program.body.base_admit;
+    if base.token_tree_screens.is_empty() {
+        return token_masks;
+    }
+    if token_masks.availability == MaskAvailability::Supported {
+        let &[p0, p1, p2, p3, ..] = token_masks.present.as_ref();
+        let ctx = BulkTokenScreenCtx {
+            missing_quad: [!p0, !p1, !p2, !p3],
+            present_tokens: token_masks.present,
+            adjacent_tokens: token_masks.adjacent,
+        };
+        let mut runner = TreeScreenRunner { scratch, program };
+        for (word_idx, &screen_mask) in base.token_screen_bits.iter().enumerate() {
+            let Some(admit_word) = runner.scratch.admitted_bits.get(word_idx) else {
+                break;
+            };
+            let live = admit_word.0 & screen_mask;
+            if live != 0 {
+                runner.screen_token_bulk_word(&ctx, word_idx, live);
+            }
+        }
+    } else {
+        for (word_idx, &screen_mask) in base.token_screen_bits.iter().enumerate() {
+            let Some(admit_word) = scratch.admitted_bits.get(word_idx) else {
+                break;
+            };
+            let live = admit_word.0 & screen_mask;
+            if live == 0 {
+                continue;
+            }
+            let mut rejected = 0_u64;
+            let base_cid = word_idx << 6_u32;
+            for bit in SetBits(live) {
+                let cid_idx = base_cid | bit;
+                let Some(clause) = program.body.clauses.get(cid_idx) else {
+                    continue;
+                };
+                let mut ok = Flag::Raised;
+                if clause.req_token_mask_any == Flag::Raised {
+                    'words: for (w, &word) in clause.req_token_mask.as_ref().iter().enumerate() {
+                        if word != 0 {
+                            for bit_idx in SetBits(word) {
+                                let kind =
+                                    KindBits(u16::try_from((w << 6_u32) | bit_idx).unwrap_or(0));
+                                if lexical.has_token_kind(kind) == Flag::Lowered {
+                                    ok = Flag::Lowered;
+                                    break 'words;
+                                }
+                            }
+                        }
+                    }
+                }
+                if ok == Flag::Raised {
+                    for group in &clause.required_token_kinds {
+                        if !group
+                            .iter()
+                            .any(|&kind| lexical.has_token_kind(kind) == Flag::Raised)
+                        {
+                            ok = Flag::Lowered;
+                            break;
+                        }
+                    }
+                }
+                if ok == Flag::Raised
+                    && let RequiredAdjacentToken::Kind(adj_kind) = clause.required_adj_token_kind
+                    && lexical.has_token_kind(adj_kind) == Flag::Lowered
+                {
+                    ok = Flag::Lowered;
+                }
+                if ok == Flag::Lowered {
+                    rejected |= 1_u64 << bit;
+                    if let Some(flag) = scratch.admitted.get_mut(cid_idx) {
+                        *flag = Flag::Lowered;
+                    }
+                }
+            }
+            if rejected != 0
+                && let Some(word_mut) = scratch.admitted_bits.get_mut(word_idx)
+            {
+                word_mut.0 &= !rejected;
             }
         }
     }

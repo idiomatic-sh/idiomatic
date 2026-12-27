@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-language
 
-Direct-tree language provider contract, grammar vocabulary helpers, lexical scope service, and policy traits for Ryo.
+Direct-tree language provider contract, grammar vocabulary helpers, and lexical scope service for Ryo.
 
 ## Usage example
 
@@ -11,6 +11,7 @@ use ryo_language::author::concepts::decoded::interface::DecodedServicePort as _;
 use ryo_language::author::concepts::decoded::types::{FloatBits, FloatBuffer};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -21,6 +22,10 @@ let capabilities = ProviderCapabilities {
     static_name_raw_bytes: RawNameNormalization::Normalized,
     string_decoded_source: StringDecodedSource::LocalSpan,
     multi_valued_fields: MultiValuedFields::EMPTY,
+    escape_introducers: EscapeIntroducers::None,
+    binding_target_source: BindingTargetSource::MayBeSynthetic,
+    scoped_directives: DirectiveSupport::Unsupported,
+    binding_root_axis: BindingRootSupport::Unsupported,
 };
 assert_eq!(capabilities.static_name_raw_bytes, RawNameNormalization::Normalized);
 assert_eq!(<&[u8]>::from(ByteSlice::from(b"let x = 1;".as_slice())), b"let x = 1;");

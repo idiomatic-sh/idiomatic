@@ -14,6 +14,7 @@ use ryo_plan::pattern_plan::types::{
     Navigation, Seal, StructuralFactValue, StructuralTest,
 };
 use ryo_relations::description::types::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -190,6 +191,10 @@ fn parent_ascent_multi_valued_field_is_linear() -> Result<(), DirectTestError> {
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY.with(keys_field),
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     };
     let (prov_100, src_100) = build_wide_dict(100_usize);
     let (prov_400, src_400) = build_wide_dict(400_usize);
@@ -288,6 +293,10 @@ fn multi_valued_field_terminal_leaf_existence_is_linear() -> Result<(), DirectTe
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY.with(items_field),
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     };
     let plans: Vec<MatchPlan> = [10_u16, 11_u16, 12_u16, 13_u16]
         .into_iter()
@@ -633,6 +642,10 @@ fn file_level_static_name_positive_ancestor_screening_skips_walk() -> Result<(),
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     };
     let anc_plan = plan(
         match_node(

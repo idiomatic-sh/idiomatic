@@ -8,10 +8,10 @@
 use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::FileContext;
+use super::super::schema::{FileContext, ScreenMode};
 use super::harness::{
-    DirectTestError, FixtureNode, QuietKit, RecordingPolicy, TestPreorderWalk, make_exec,
-    make_leaf_node, make_node, test_caps, test_fact_bytes,
+    DirectTestError, FixtureNode, QuietKit, TestPreorderWalk, make_exec, make_leaf_node, make_node,
+    test_caps, test_fact_bytes,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -21,8 +21,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup, NodeOperator, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenSelection, TokenSignificance,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
+    NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
+    TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -186,9 +187,11 @@ impl SyntaxTreeServicePort for Round5Tree<'_> {
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<usize>) {}
     fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
     fn flow_region(&self, _entry: usize) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
@@ -318,13 +321,17 @@ fn r5_p0_01_cached_keyed_sibling_descendant_owner_emits_trailing_match()
         alternatives: Vec::new(),
     };
     let prog = compiler.compile_with_capabilities(&[], test_caps(), &[plan])?;
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &prog,
-        FileContext::from("r5_p0_01.rs"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("r5_p0_01.rs"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     assert_eq!(
         hits.len(),
         1,
@@ -450,13 +457,17 @@ fn r5_p0_02_explicit_by_field_index_sets_uses_index_and_runs_cleanly() -> Result
         static_name: "",
         fact_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &prog,
-        FileContext::from("r5_p0_02.rs"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("r5_p0_02.rs"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     assert!(
         hits.is_empty(),
         "distinct sibling field_index values produce 0 hits without WalkError::Library"
@@ -465,11 +476,15 @@ fn r5_p0_02_explicit_by_field_index_sets_uses_index_and_runs_cleanly() -> Result
     let prog_pos =
         compiler.compile_with_capabilities(&[], test_caps(), &[positive_field_index_plan()])?;
     assert_eq!(prog_pos.body.clauses[0].uses_index, Flag::Raised);
-    let pos_hits = exec.execute(
-        &prog_pos,
-        FileContext::from("r5_p0_02_pos.rs"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let pos_hits = exec
+        .execute(
+            &mut scratch,
+            &prog_pos,
+            FileContext::from("r5_p0_02_pos.rs"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     assert_eq!(pos_hits.len(), 1);
     assert_eq!(pos_hits[0].start, Offset(4));
     assert_eq!(pos_hits[0].end, Offset(7));
@@ -549,13 +564,17 @@ fn r5_owner_index_precheck_preserves_exact_matches_and_line_head() -> Result<(),
         static_name: "",
         fact_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &prog,
-        FileContext::from("owner.rs"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("owner.rs"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     // Rule 5 (kind 25) hits 2..3 and 4..5; Rule 20 (kind 40) hits 8..9; Rule 32 (kind 25 + LineHead) hits ONLY 2..3.
     let rule_hits = |rule_idx: usize| -> Vec<(u32, u32)> {
         hits.iter()

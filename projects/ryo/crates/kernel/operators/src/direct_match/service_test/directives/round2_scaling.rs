@@ -3,14 +3,12 @@
 use super::super::super::concepts::compiler;
 use super::super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::super::interface::DirectMatchServicePort as _;
-use super::super::super::schema::FileContext;
+use super::super::super::schema::{FileContext, ScreenMode};
 use super::super::harness::{
-    DirectTestError, FixtureProvider, QuietKit, RecordingPolicy, make_exec, make_node, span,
-    test_caps,
+    DirectTestError, FixtureProvider, QuietKit, make_exec, make_node, span, test_caps,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
-use ryo_language::walk::concepts::syntax_tree::schema::AnnotationKind;
 use ryo_language::{KindBits, Offset, SyntaxAcceptance};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
@@ -124,20 +122,25 @@ fn r2_21_2000_hits_on_200_code_noqa_lists_run_in_linear_time() -> Result<(), Dir
         nodes,
         tokens: Vec::new(),
         comments,
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
     let started = Instant::now();
-    let hits = exec.execute(
-        &prog,
-        FileContext::from("wide_noqa.py"),
-        ByteSlice::from(&*src),
-    )?;
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("wide_noqa.py"),
+            ByteSlice::from(&*src),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let elapsed = started.elapsed();
 
     let c199_hits = hits.iter().filter(|hit| hit.rule.0 == 0).count();

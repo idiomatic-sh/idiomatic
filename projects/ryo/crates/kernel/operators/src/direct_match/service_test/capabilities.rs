@@ -11,8 +11,7 @@ use ryo_plan::pattern_plan::types::{
     Seal, StructuralEdge, StructuralFactValue, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::{
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-    SyntaxPropertyMask,
+    MultiValuedFields, ProviderCapabilities, SyntaxPropertyMask,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
@@ -72,11 +71,8 @@ fn compile_enforces_distinct_multi_valued_fields_cartesian_guard() {
 
     // 1. Positive: singleton fields (`lhs` + `rhs`) are accepted without keys.
     let singleton_caps = ProviderCapabilities {
-        supported_properties: SyntaxPropertyMask::ALL,
-        token_properties: SyntaxPropertyMask::ALL,
-        static_name_raw_bytes: RawNameNormalization::Normalized,
-        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        ..super::harness::test_caps()
     };
     assert!(
         compiler
@@ -94,11 +90,8 @@ fn compile_enforces_distinct_multi_valued_fields_cartesian_guard() {
         .with(FieldCode(1))
         .with(FieldCode(2));
     let multi_caps = ProviderCapabilities {
-        supported_properties: SyntaxPropertyMask::ALL,
-        token_properties: SyntaxPropertyMask::ALL,
-        static_name_raw_bytes: RawNameNormalization::Normalized,
-        string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: multi_fields,
+        ..super::harness::test_caps()
     };
     assert_eq!(
         compiler
@@ -138,10 +131,7 @@ fn compile_rejects_unsupported_syntax_properties_against_provider_capabilities()
     let mask = SyntaxPropertyMask::EMPTY.with(SyntaxProperty::StaticName);
     let caps = ProviderCapabilities {
         supported_properties: mask,
-        token_properties: SyntaxPropertyMask::ALL,
-        static_name_raw_bytes: RawNameNormalization::Normalized,
-        string_decoded_source: StringDecodedSource::LocalSpan,
-        multi_valued_fields: MultiValuedFields::EMPTY,
+        ..super::harness::test_caps()
     };
 
     // 1. Supported property compiles cleanly.

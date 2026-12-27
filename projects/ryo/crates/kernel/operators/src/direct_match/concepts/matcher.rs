@@ -7,3 +7,5 @@ mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;
+
+pub(crate) use self::service::local as local_eval;

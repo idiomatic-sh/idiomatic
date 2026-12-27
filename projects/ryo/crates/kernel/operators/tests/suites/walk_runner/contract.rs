@@ -1,6 +1,6 @@
 //! External contract tests for `walk_runner` screening and pass orchestration.
 
-use crate::composition::{self, FixtureProvider, PublishPolicy};
+use crate::composition::{self, FixtureProvider};
 use instrumentation::Off;
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
@@ -20,24 +20,25 @@ fn walk_runner_screens_matching_and_non_matching_sources() {
     let program = compiler::factory::new(Off)
         .compile_with_capabilities(&grammar, provider.capabilities(), &plans)
         .expect("sample pack compiles");
-    let policy = PublishPolicy;
-    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
-    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let pass = walk_runner::concepts::walk_pass::factory::new(
         screener::factory::new(sc_eval, Off),
         token_roots::factory::new(Off),
         Off,
     );
-    let mut runner = walk_runner::factory::new(
+    let runner = walk_runner::factory::new(
         pass,
         matcher::factory::new(Off),
         trie_dispatch::factory::new(Off),
         eval,
         Off,
     );
+    let mut scratch = runner.new_scratch();
 
     assert_eq!(
         runner.screen_file(
+            &mut scratch,
             &program,
             FileContext::from("sample.rs"),
             SourceBytes::from(source.as_bytes()),
@@ -46,6 +47,7 @@ fn walk_runner_screens_matching_and_non_matching_sources() {
     );
     assert_eq!(
         runner.screen_file(
+            &mut scratch,
             &program,
             FileContext::from("sample.rs"),
             SourceBytes::from(b"unrelated".as_slice()),

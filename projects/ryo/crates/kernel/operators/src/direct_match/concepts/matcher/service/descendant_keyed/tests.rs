@@ -8,7 +8,7 @@ mod round6_codex_perf;
 mod round6_diff;
 mod scaling;
 
-use super::super::super::interface::MatcherSessionServicePort as _;
+use super::super::super::interface::{MatcherServicePort as _, MatcherSessionServicePort as _};
 use super::super::super::types::{MatchTarget, NodeStep, RootTokenCache};
 use super::super::MatcherService;
 use crate::direct_match::concepts::compiler;
@@ -17,21 +17,18 @@ use crate::direct_match::concepts::evaluator;
 use crate::direct_match::concepts::evaluator::interface::{
     EvaluatorServicePort, EvaluatorSessionServicePort as _,
 };
-use crate::direct_match::schema::{ClauseId, FileContext, MatcherTiming, SourceBytes};
+use crate::direct_match::schema::{ClauseId, FileContext, QuietMatcherObserver, SourceBytes};
 use compact_str::CompactString;
 use instrumentation::Off;
-use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, FlowRegion, RawComment, ScopedAnnotation, SuppressionRequest, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup, NodeOperator, OperatorTag,
-    SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
+    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken,
+    TokenSelection,
 };
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
@@ -41,6 +38,7 @@ use ryo_plan::pattern_plan::types::{
 };
 use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -169,9 +167,11 @@ impl SyntaxTreeServicePort for ChainTree {
     fn has_semantic_edge(&self, _node: usize, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<usize>) {}
     fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
     fn flow_region(&self, _entry: usize) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
@@ -279,6 +279,10 @@ fn default_test_caps() -> ProviderCapabilities {
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     }
 }
 
@@ -291,16 +295,6 @@ fn mk_facts(kind: u16, start: u32, end: u32) -> NodeFacts {
             end: Offset(end),
         },
         tag: OperatorTag::Absent,
-    }
-}
-
-struct AllowAllPolicy;
-
-impl PolicyServicePort for AllowAllPolicy {
-    type Facts = ();
-    fn prepare(&self, _src: ByteSlice<'_>, _anns: &[ScopedAnnotation], _facts: &mut Self::Facts) {}
-    fn decide(&self, _facts: &Self::Facts, _req: SuppressionRequest<'_>) -> Disposition {
-        Disposition::Publish
     }
 }
 
@@ -374,8 +368,14 @@ fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
         .expect("compile depth-2000 keyed descendant plan");
 
     let tree = build_depth_chain_tree(K_MODULE, K_ALIAS, K_BLOCK, K_DELETE, K_NAME, DEPTH);
-    let mut matcher = MatcherService::new(Off);
-    let mut session = super::super::MatcherSessionService::from((&mut matcher, &tree));
+    let matcher = MatcherService::new(Off);
+    let mut scratch = matcher.new_scratch();
+    let mut session = super::super::MatcherSessionService::from((
+        &matcher,
+        &mut scratch,
+        &tree,
+        QuietMatcherObserver,
+    ));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
@@ -387,7 +387,6 @@ fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
         base_anc_counts: &[],
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
-        timing: MatcherTiming::Unobserved,
     };
     session.begin_node(0, RootTokenCache::Direct);
     let mut target = MatchTarget {
@@ -430,9 +429,7 @@ fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
         "R3.06: retained hit ancestor entries must be O(D) (1,000, NOT Theta(D^2) ~500,000)"
     );
 
-    let policy = AllowAllPolicy;
     let eval_svc = evaluator::factory::new(
-        &policy,
         crate::direct_match::concepts::flow_reachability::factory::new(Off),
         Off,
     );

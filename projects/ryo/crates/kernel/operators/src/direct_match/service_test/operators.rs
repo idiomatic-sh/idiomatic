@@ -3,10 +3,10 @@
 use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::{DirectHit, FileContext};
+use super::super::schema::{DirectHit, FileContext, ScreenMode};
 use super::harness::{
-    DirectTestError, FixtureNode, FixtureProvider, QuietKit, RecordingPolicy, TestPreorderWalk,
-    make_exec, run_fixture_plans, test_caps, test_fact_bytes,
+    DirectTestError, FixtureNode, FixtureProvider, QuietKit, TestPreorderWalk, make_exec,
+    run_fixture_plans, test_caps, test_fact_bytes,
 };
 use ryo_language::author::types::{ByteSlice, FixedNames};
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -18,8 +18,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup, NodeOperator, OperatorTag,
-    SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
+    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken,
+    TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -88,11 +89,12 @@ fn op_spelling_and_source_one_of_execute_without_token_scans() -> Result<(), Dir
         ],
         tokens: vec![],
         comments: vec![],
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
     let set_plan = MatchPlan {
         first: MatchClause {
@@ -266,9 +268,11 @@ impl SyntaxTreeServicePort for OpTree<'_> {
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<usize>) {}
     fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -389,13 +393,17 @@ fn run_op_plans(
 ) -> Result<Vec<DirectHit>, DirectTestError> {
     let compiler = compiler::factory::new(QuietKit);
     let program = compiler.compile_with_capabilities(&[], test_caps(), plans)?;
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(provider, &policy);
-    Ok(exec.execute(
-        &program,
-        FileContext::from("op.ts"),
-        ByteSlice::from(b"a&&b;c||d;a&&e;".as_slice()),
-    )?)
+    let exec = make_exec(provider);
+    let mut scratch = exec.new_scratch();
+    Ok(exec
+        .execute(
+            &mut scratch,
+            &program,
+            FileContext::from("op.ts"),
+            ByteSlice::from(b"a&&b;c||d;a&&e;".as_slice()),
+            ScreenMode::Screened,
+        )?
+        .hits)
 }
 
 #[test]

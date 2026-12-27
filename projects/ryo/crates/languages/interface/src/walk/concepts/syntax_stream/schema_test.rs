@@ -1,9 +1,9 @@
 //! Literal compatibility depends on both peers.
 use super::schema::{
-    BindingAccess, BindingState, CharacterEscape, CommentDemand, Compatibility, Disposition,
-    ExpressionKey, FloatPrecision, FlowEdge, FlowEnd, FlowKind, FlowOperator, LiteralKey,
-    ParsedEnum, PatternClass, PatternReference, PatternSequence, PatternStatus, SyntaxItemKey,
-    SyntaxValue, UnknownFlowOperator, encode_float_order, encode_i128_order, encode_int_order,
+    BindingAccess, BindingState, CharacterEscape, CommentDemand, Compatibility, ExpressionKey,
+    FloatPrecision, FlowEdge, FlowEnd, FlowKind, FlowOperator, LiteralKey, ParsedEnum,
+    PatternClass, PatternReference, PatternSequence, PatternStatus, SyntaxItemKey, SyntaxValue,
+    UnknownFlowOperator, encode_float_order, encode_i128_order, encode_int_order,
 };
 use super::schema::{StreamCount, StreamTotals};
 use crate::{Flag, KindBits, MeasurementCount, NameText};
@@ -56,7 +56,6 @@ fn syntax_value_surface_is_frozen() {
     | LiteralKey::Double(_)
     | LiteralKey::Inferred(_, _)) = LiteralKey::Single(0);
     let (Compatibility::Compatible | Compatibility::Distinct) = Compatibility::Compatible;
-    let (Disposition::Publish | Disposition::Suppress) = Disposition::Publish;
     let (CommentDemand::Dormant | CommentDemand::Requested) = CommentDemand::Dormant;
 }
 

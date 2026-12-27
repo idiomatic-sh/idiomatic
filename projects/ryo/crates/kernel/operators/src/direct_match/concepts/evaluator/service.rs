@@ -1,5 +1,6 @@
-//! Compact post-structural condition evaluator, extents, policies, and comment directives.
+//! Compact post-structural condition evaluator, extents, scoped attribute directives, and comments.
 
+use self::lexical::LexicalEvalStream;
 use self::row_eval::{BoundLookup, RowStep, RowWorkBufs};
 use self::stream::EvalStream;
 use self::stream_aux::{ExcludeStream, ExtractStream};
@@ -8,7 +9,9 @@ use super::interface::{
     EvalStreamServicePort as _, EvaluatorServicePort, EvaluatorSessionServicePort,
     ExcludeStreamServicePort as _, ExtractStreamServicePort as _,
 };
-use super::types::{EvalCtx, EvalReject, FactRow, FactView, OutState, PolicyCache, RecordAction};
+use super::types::{
+    EvalCtx, EvalReject, FactRow, FactView, OutState, RecordAction, ScopedDirectivesCache,
+};
 use crate::compare::schema::{CompiledExtractSpec, ExtractedRow};
 use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use crate::direct_match::schema::hit_slab::HitSlab;
@@ -18,15 +21,15 @@ use crate::direct_match::schema::{
     DirectProgram, FileContext, SourceBytes,
 };
 use instrumentation::{Instruments, PointName};
-use ryo_language::Flag;
-use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, ScopedAnnotation, SuppressionRequest,
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
 };
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_plan::pattern_plan::types::{PolicyRequest, PolicyScope};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    DirectiveEffect, DirectiveTarget, ScopedDirective,
+};
+use ryo_language::{ByteSpan, Flag};
+use ryo_plan::pattern_plan::types::PolicyScope;
 use ryo_table::table::types::Count;
 use std::mem;
 
@@ -39,6 +42,7 @@ mod directives_parse;
 mod directives_scan;
 pub mod extent;
 mod extract;
+mod lexical;
 mod prop_eval;
 mod row_eval;
 mod scalars;
@@ -65,77 +69,149 @@ impl From<EvaluatorPoint> for PointName {
     }
 }
 
-/// Service implementing `EvaluatorServicePort` with borrowed policy and flow reachability ports.
-pub(super) struct EvaluatorService<'a, Pol, G, I> {
-    /// Suppression policy service used for policy-gated clauses.
-    policy: &'a Pol,
+/// Outcome of evaluating scoped attribute directives against a candidate finding.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AttributeDecision {
+    /// Publish the finding.
+    Publish,
+    /// Suppress the finding.
+    Suppress,
+}
+
+/// Innermost enclosing scoped directive matching one target category.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NearestDirective {
+    /// No enclosing directive matched.
+    Absent,
+    /// Innermost enclosing matching directive with span width and effect.
+    Found {
+        /// Span width (`scope.end - scope.start`) of the enclosing directive.
+        width: u32,
+        /// Declared effect (`Suppress`, `Warn`, or `Deny`).
+        effect: DirectiveEffect,
+    },
+}
+
+/// Evaluate innermost-span scoped attribute directive precedence for `targets` covering `span`.
+///
+/// Ties on equal span width resolve to the last directive in source order, matching
+/// `directives.iter().rev().min_by_key(|d| d.scope.end - d.scope.start)` semantics exactly.
+fn decide_scoped_directives(
+    directives: &[ScopedDirective],
+    targets: &[Box<str>],
+    span: ByteSpan,
+) -> AttributeDecision {
+    let mut nearest_specific = NearestDirective::Absent;
+    let mut nearest_all_warnings = NearestDirective::Absent;
+    for dir in directives.iter().rev() {
+        if dir.scope.start > span.start || dir.scope.end < span.end {
+            continue;
+        }
+        let width = dir.scope.end.0.saturating_sub(dir.scope.start.0);
+        match &dir.target {
+            DirectiveTarget::Named(name) => {
+                if targets
+                    .iter()
+                    .any(|target| target.as_ref() == name.as_str())
+                {
+                    let is_inner = match nearest_specific {
+                        NearestDirective::Absent => true,
+                        NearestDirective::Found { width: prev, .. } => width < prev,
+                    };
+                    if is_inner {
+                        nearest_specific = NearestDirective::Found {
+                            width,
+                            effect: dir.effect,
+                        };
+                    }
+                }
+            }
+            DirectiveTarget::AllWarnings => {
+                let is_inner = match nearest_all_warnings {
+                    NearestDirective::Absent => true,
+                    NearestDirective::Found { width: prev, .. } => width < prev,
+                };
+                if is_inner {
+                    nearest_all_warnings = NearestDirective::Found {
+                        width,
+                        effect: dir.effect,
+                    };
+                }
+            }
+        }
+    }
+    match nearest_specific {
+        NearestDirective::Found {
+            effect: DirectiveEffect::Suppress,
+            ..
+        } => AttributeDecision::Suppress,
+        NearestDirective::Found {
+            effect: DirectiveEffect::Deny,
+            ..
+        } => AttributeDecision::Publish,
+        NearestDirective::Absent
+        | NearestDirective::Found {
+            effect: DirectiveEffect::Warn,
+            ..
+        } => match nearest_all_warnings {
+            NearestDirective::Found {
+                effect: DirectiveEffect::Suppress,
+                ..
+            } => AttributeDecision::Suppress,
+            NearestDirective::Absent
+            | NearestDirective::Found {
+                effect: DirectiveEffect::Warn | DirectiveEffect::Deny,
+                ..
+            } => AttributeDecision::Publish,
+        },
+    }
+}
+
+/// Resolve the scope byte span for a scoped attribute suppression check.
+fn resolve_attribute_span<N>(
+    owner: PolicyScope,
+    bindings: &[BoundSlot<N>],
+    cand: DirectHit,
+) -> Result<ByteSpan, WalkError>
+where
+    N: Copy,
+{
+    match owner {
+        PolicyScope::Binding(idx) => {
+            let BoundLookup::Found(owner_slot) = row_eval::find_bound(bindings, idx) else {
+                return Err(WalkError::Library);
+            };
+            Ok(ByteSpan {
+                start: owner_slot.start,
+                end: owner_slot.end,
+            })
+        }
+        PolicyScope::Finding => Ok(ByteSpan {
+            start: cand.start,
+            end: cand.end,
+        }),
+    }
+}
+
+/// Service implementing `EvaluatorServicePort` with flow reachability and instrumentation ports.
+pub(super) struct EvaluatorService<G, I> {
     /// Flow-graph reachability service used for `MatchValue::Path` conditions.
     reachability: G,
     /// Instrumentation handle for phase timing.
     instruments: I,
 }
 
-impl<'a, Pol, G, I> EvaluatorService<'a, Pol, G, I>
+impl<G, I> EvaluatorService<G, I>
 where
-    Pol: PolicyServicePort,
     G: FlowReachabilityServicePort,
     I: Instruments,
 {
-    /// Construct a new evaluator service borrowing `policy`.
-    pub(super) const fn new(policy: &'a Pol, reachability: G, instruments: I) -> Self {
+    /// Construct a new evaluator service bound to `reachability` and `instruments`.
+    pub(super) const fn new(reachability: G, instruments: I) -> Self {
         Self {
-            policy,
             reachability,
             instruments,
         }
-    }
-
-    /// Lazily prepare cached policy facts from `anns` when `cache` is still empty.
-    fn prepare_policy_cache(
-        &self,
-        src: SourceBytes<'_>,
-        anns: &[ScopedAnnotation],
-        cache: &mut PolicyCache<Pol::Facts>,
-    ) {
-        let mut prep = Pol::Facts::default();
-        self.policy.prepare(ByteSlice::from(src.0), anns, &mut prep);
-        *cache = PolicyCache::Ready(prep);
-    }
-
-    /// Evaluate the suppression policy for one candidate finding against prepared `facts`.
-    fn decide_policy<N>(
-        &self,
-        req: &PolicyRequest,
-        bindings: &[BoundSlot<N>],
-        cand: DirectHit,
-        facts: &Pol::Facts,
-    ) -> Result<Disposition, WalkError>
-    where
-        N: Copy,
-    {
-        let span = match req.owner {
-            PolicyScope::Binding(idx) => {
-                let BoundLookup::Found(owner_slot) = row_eval::find_bound(bindings, idx) else {
-                    return Err(WalkError::Library);
-                };
-                ryo_language::ByteSpan {
-                    start: owner_slot.start,
-                    end: owner_slot.end,
-                }
-            }
-            PolicyScope::Finding => ryo_language::ByteSpan {
-                start: cand.start,
-                end: cand.end,
-            },
-        };
-        Ok(self.policy.decide(
-            facts,
-            SuppressionRequest {
-                kind: req.kind,
-                argument: req.argument.as_ref().into(),
-                span,
-            },
-        ))
     }
 }
 
@@ -159,9 +235,8 @@ fn file_or_group_holds(group: &CompiledOrGroup, ctx: &EvalCtx<'_, ()>) -> Flag {
     Flag::Lowered
 }
 
-impl<Pol, G, I> EvaluatorServicePort for EvaluatorService<'_, Pol, G, I>
+impl<G, I> EvaluatorServicePort for EvaluatorService<G, I>
 where
-    Pol: PolicyServicePort,
     G: FlowReachabilityServicePort,
     I: Instruments,
 {
@@ -169,6 +244,24 @@ where
         = EvaluatorReader<'a, Self, T>
     where
         Self: 'a;
+
+    type LexicalStream<'s, L: LexicalFileServicePort + 's>
+        = LexicalEvalStream<'s, I, L>
+    where
+        Self: 's;
+
+    fn begin_lexical_evaluate<'s, L>(
+        &'s self,
+        lexical: &'s L,
+        program: &'s DirectProgram,
+        file: FileContext<'s>,
+        source: SourceBytes<'s>,
+    ) -> Self::LexicalStream<'s, L>
+    where
+        L: LexicalFileServicePort + 's,
+    {
+        LexicalEvalStream::new(&self.instruments, lexical, program, file, source)
+    }
 
     fn file_guards_hold(
         &self,
@@ -205,7 +298,7 @@ where
 
 /// Per-file bound evaluator reader borrowing the owning evaluator service and one live syntax tree.
 pub(super) struct EvaluatorReader<'a, Owner, T> {
-    /// Owning evaluator service holding policy, reachability, and instrumentation ports.
+    /// Owning evaluator service holding reachability and instrumentation ports.
     owner: &'a Owner,
     /// Borrowed live syntax tree for the current file.
     tree: &'a T,
@@ -217,14 +310,29 @@ impl<'a, Owner, T> From<(&'a Owner, &'a T)> for EvaluatorReader<'a, Owner, T> {
     }
 }
 
-impl<Pol, G, I, T> EvaluatorReader<'_, EvaluatorService<'_, Pol, G, I>, T>
+impl<G, I, T> EvaluatorReader<'_, EvaluatorService<G, I>, T>
 where
-    Pol: PolicyServicePort,
     G: FlowReachabilityServicePort,
     I: Instruments,
     T: SyntaxTreeServicePort,
 {
-    /// Project `bindings` and publish the candidate finding if policy suppression allows it.
+    /// Lazily load scoped directives once per file into `cache` and return the cached slice.
+    fn load_scoped_directives<'c>(
+        &self,
+        cache: &'c mut ScopedDirectivesCache,
+    ) -> &'c [ScopedDirective] {
+        if matches!(cache, ScopedDirectivesCache::Unloaded) {
+            let mut dirs = Vec::new();
+            self.tree.scoped_directives(&mut dirs);
+            *cache = ScopedDirectivesCache::Loaded(dirs);
+        }
+        match cache {
+            ScopedDirectivesCache::Loaded(dirs) => dirs,
+            ScopedDirectivesCache::Unloaded => &[],
+        }
+    }
+
+    /// Project `bindings` and publish the candidate finding if scoped attribute suppression allows it.
     fn record_with_policy(
         &self,
         clause: &CompiledClause,
@@ -232,20 +340,17 @@ where
         bindings: &[BoundSlot<T::Node>],
         source: SourceBytes<'_>,
         line_starts: &[Count],
-        out: &mut OutState<T::Node, Pol::Facts>,
+        out: &mut OutState<T::Node>,
     ) -> Result<(), WalkError> {
-        if let RecordAction::CheckSuppress { req, cand } =
-            extent::record_projected(clause, clause_id, bindings, source, line_starts, out)
+        if let RecordAction::CheckSuppress {
+            targets,
+            owner,
+            cand,
+        } = extent::record_projected(clause, clause_id, bindings, source, line_starts, out)
         {
-            if matches!(out.policy_facts, PolicyCache::Empty) {
-                let anns = prop_eval::collect_annotations(self.tree);
-                self.owner
-                    .prepare_policy_cache(source, &anns, &mut out.policy_facts);
-            }
-            let PolicyCache::Ready(facts) = &out.policy_facts else {
-                return Err(WalkError::Library);
-            };
-            if self.owner.decide_policy(req, bindings, cand.hit, facts)? == Disposition::Publish {
+            let span = resolve_attribute_span(owner, bindings, cand.hit)?;
+            let dirs = self.load_scoped_directives(&mut out.scoped_directives);
+            if decide_scoped_directives(dirs, targets, span) == AttributeDecision::Publish {
                 out.published.push(cand);
             }
         }
@@ -310,7 +415,7 @@ where
         Ok(())
     }
 
-    /// Record one surviving extraction row with canonical policy, exclusion, and directive tracking.
+    /// Record one surviving extraction row with canonical attribute, exclusion, and directive tracking.
     fn record_extract_with_policy(
         &self,
         clause: &CompiledClause,
@@ -318,24 +423,17 @@ where
         row: FactRow<T::Node>,
         source: SourceBytes<'_>,
         line_starts: &[Count],
-        state: &mut extract::ExtractOutState<T::Node, Pol::Facts>,
+        state: &mut extract::ExtractOutState<T::Node>,
     ) -> Result<(), WalkError> {
-        if let extract::ExtractRecordAction::CheckSuppress { req, cand } =
-            extract::record_extract_candidate(clause, clause_id, row, source, line_starts, state)
+        if let extract::ExtractRecordAction::CheckSuppress {
+            targets,
+            owner,
+            cand,
+        } = extract::record_extract_candidate(clause, clause_id, row, source, line_starts, state)
         {
-            if matches!(state.policy_facts, PolicyCache::Empty) {
-                let anns = prop_eval::collect_annotations(self.tree);
-                self.owner
-                    .prepare_policy_cache(source, &anns, &mut state.policy_facts);
-            }
-            let PolicyCache::Ready(facts) = &state.policy_facts else {
-                return Err(WalkError::Library);
-            };
-            if self
-                .owner
-                .decide_policy(req, &cand.row.bindings, cand.published.hit, facts)?
-                == Disposition::Publish
-            {
+            let span = resolve_attribute_span(owner, &cand.row.bindings, cand.published.hit)?;
+            let dirs = self.load_scoped_directives(&mut state.scoped_directives);
+            if decide_scoped_directives(dirs, targets, span) == AttributeDecision::Publish {
                 state.accepted.push(cand);
             }
         }
@@ -343,26 +441,25 @@ where
     }
 }
 
-impl<Pol, G, I, T> EvaluatorSessionServicePort<T::Node>
-    for EvaluatorReader<'_, EvaluatorService<'_, Pol, G, I>, T>
+impl<G, I, T> EvaluatorSessionServicePort<T::Node>
+    for EvaluatorReader<'_, EvaluatorService<G, I>, T>
 where
-    Pol: PolicyServicePort,
     G: FlowReachabilityServicePort,
     I: Instruments,
     T: SyntaxTreeServicePort,
 {
     type EvalStream<'s>
-        = EvalStream<'s, 's, Pol, G, I, T>
+        = EvalStream<'s, 's, G, I, T>
     where
         Self: 's;
 
     type ExcludeStream<'s>
-        = ExcludeStream<'s, 's, Pol, G, I, T>
+        = ExcludeStream<'s, 's, G, I, T>
     where
         Self: 's;
 
     type ExtractStream<'s>
-        = ExtractStream<'s, 's, Pol, G, I, T>
+        = ExtractStream<'s, 's, G, I, T>
     where
         Self: 's;
 

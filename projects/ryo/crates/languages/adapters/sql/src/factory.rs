@@ -1,15 +1,12 @@
 //! Construct the canonical SQL language provider.
 
 use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_language::{ByteSpan, Instruments};
 
-/// Construct a reusable SQL `SyntaxTreeProviderServicePort + PolicyServicePort`.
+/// Construct a reusable SQL `SyntaxTreeProviderServicePort`.
 #[must_use = "constructs the SQL syntax-tree provider"]
-pub fn new<I>(
-    instruments: I,
-) -> impl SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync
+pub fn new<I>(instruments: I) -> impl SyntaxTreeProviderServicePort + Clone + Send + Sync
 where
     I: Instruments,
 {

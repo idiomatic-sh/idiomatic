@@ -6,19 +6,21 @@ use super::super::types::{
     SnapEnd, VmRun,
 };
 use super::{MatcherSessionService, keyed_extract};
+use crate::direct_match::schema::MatcherObserver;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
 
 /// Verify any exact sibling key filter anchored at continuation depth `top`.
-fn verify_active_key_filter<Owner, T>(
-    session: &MatcherSessionService<'_, Owner, T>,
+fn verify_active_key_filter<Owner, T, O>(
+    session: &MatcherSessionService<'_, Owner, T, O>,
     run: &VmRun<'_, '_, T::Node>,
     top: usize,
 ) -> Result<Flag, WalkError>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     let Some(filter) = session
         .state
@@ -47,10 +49,11 @@ pub(super) struct SessionEndSubStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T> SessionEndSubStage<'_, MatcherSessionService<'_, Owner, T>>
+impl<Owner, T, O> SessionEndSubStage<'_, MatcherSessionService<'_, Owner, T, O>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     /// Execute `cont_pc` under the owner's ancestor stack restored from `anc_delta`.
     fn run_stream_with_anc_delta(

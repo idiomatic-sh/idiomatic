@@ -8,7 +8,9 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{
     FactBytesMatch, SyntaxToken, TokenSelection,
 };
@@ -18,31 +20,51 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{ByteSpan, Flag, NameText, SyntaxAcceptance, SyntaxProperty};
 
+struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from(_: (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+macro_rules! impl_tree_consumer {
+    ($consumer:ty, $walk:ident) => {
+        impl<'a, T> From<(&'a mut $consumer, &'a T)> for $walk<'a, T> {
+            fn from((consumer, tree): (&'a mut $consumer, &'a T)) -> Self {
+                Self(consumer, tree)
+            }
+        }
+        impl TreeConsumerServicePort for $consumer {
+            fn finish_unreported(&mut self) {}
+            fn syntax_diagnostic(&mut self, span: ByteSpan) {
+                let ByteSpan { .. } = span;
+            }
+            type Walk<'a, T: SyntaxTreeServicePort + 'a>
+                = $walk<'a, T>
+            where
+                Self: 'a;
+            type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+                = NoopLexicalWalk
+            where
+                Self: 'a;
+        }
+    };
+}
+
 #[derive(Default)]
 struct NoopConsumer {
     visited: usize,
 }
 
 struct NoopWalk<'a, T>(&'a mut NoopConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut NoopConsumer, &'a T)> for NoopWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut NoopConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for NoopConsumer {
-    fn finish_unreported(&mut self) {}
-
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        let ByteSpan { .. } = span;
-    }
-
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = NoopWalk<'a, T>
-    where
-        Self: 'a;
-}
+impl_tree_consumer!(NoopConsumer, NoopWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for NoopWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
@@ -135,25 +157,7 @@ struct InspectConsumer {
 }
 
 struct InspectWalk<'a, T>(&'a mut InspectConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut InspectConsumer, &'a T)> for InspectWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut InspectConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for InspectConsumer {
-    fn finish_unreported(&mut self) {}
-
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        let ByteSpan { .. } = span;
-    }
-
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = InspectWalk<'a, T>
-    where
-        Self: 'a;
-}
+impl_tree_consumer!(InspectConsumer, InspectWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for InspectWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
@@ -341,23 +345,7 @@ struct MaskConsumer {
 }
 
 struct MaskWalk<'a, T>(&'a mut MaskConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut MaskConsumer, &'a T)> for MaskWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut MaskConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for MaskConsumer {
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        let ByteSpan { .. } = span;
-    }
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = MaskWalk<'a, T>
-    where
-        Self: 'a;
-}
+impl_tree_consumer!(MaskConsumer, MaskWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for MaskWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
@@ -464,23 +452,7 @@ fn file_tokens_and_span_tokens_scale_linearly_on_deep_nested_arrays() {
     }
 
     struct DeepTokenWalk<'a, T>(&'a mut DeepTokenConsumer, &'a T);
-
-    impl<'a, T> From<(&'a mut DeepTokenConsumer, &'a T)> for DeepTokenWalk<'a, T> {
-        fn from((consumer, tree): (&'a mut DeepTokenConsumer, &'a T)) -> Self {
-            Self(consumer, tree)
-        }
-    }
-
-    impl TreeConsumerServicePort for DeepTokenConsumer {
-        fn finish_unreported(&mut self) {}
-        fn syntax_diagnostic(&mut self, span: ByteSpan) {
-            let ByteSpan { .. } = span;
-        }
-        type Walk<'a, T: SyntaxTreeServicePort + 'a>
-            = DeepTokenWalk<'a, T>
-        where
-            Self: 'a;
-    }
+    impl_tree_consumer!(DeepTokenConsumer, DeepTokenWalk);
 
     impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DeepTokenWalk<'_, T> {
         fn run(&mut self) -> Result<(), WalkError> {
@@ -558,23 +530,7 @@ struct ReentrantConsumer {
 }
 
 struct ReentrantWalk<'a, T>(&'a mut ReentrantConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut ReentrantConsumer, &'a T)> for ReentrantWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut ReentrantConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for ReentrantConsumer {
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        let ByteSpan { .. } = span;
-    }
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = ReentrantWalk<'a, T>
-    where
-        Self: 'a;
-}
+impl_tree_consumer!(ReentrantConsumer, ReentrantWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ReentrantWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
@@ -675,23 +631,7 @@ fn whitespace_presence_matches_file_and_span_token_enumeration() {
     }
 
     struct WsEnumWalk<'a, T>(&'a mut WsEnumConsumer, &'a T);
-
-    impl<'a, T> From<(&'a mut WsEnumConsumer, &'a T)> for WsEnumWalk<'a, T> {
-        fn from((consumer, tree): (&'a mut WsEnumConsumer, &'a T)) -> Self {
-            Self(consumer, tree)
-        }
-    }
-
-    impl TreeConsumerServicePort for WsEnumConsumer {
-        fn finish_unreported(&mut self) {}
-        fn syntax_diagnostic(&mut self, span: ByteSpan) {
-            let ByteSpan { .. } = span;
-        }
-        type Walk<'a, T: SyntaxTreeServicePort + 'a>
-            = WsEnumWalk<'a, T>
-        where
-            Self: 'a;
-    }
+    impl_tree_consumer!(WsEnumConsumer, WsEnumWalk);
 
     impl<T: SyntaxTreeServicePort> TreeWalkServicePort for WsEnumWalk<'_, T> {
         fn run(&mut self) -> Result<(), WalkError> {

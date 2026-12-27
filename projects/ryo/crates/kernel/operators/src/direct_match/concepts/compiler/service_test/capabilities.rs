@@ -1,0 +1,393 @@
+//! Capability-driven screening tests (`EscapeIntroducers`, `BindingTargetSource`, `RawNameNormalization`).
+
+use super::{direct_edge, node_shape, normalized_caps, single_clause_plan, verbatim_caps};
+use crate::direct_match::concepts::compiler::factory;
+use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
+use crate::direct_match::errors::DirectCompileError;
+use crate::direct_match::schema::internal::{LiteralScreen, NonAsciiScreen, RegexScreen};
+use instrumentation::Off;
+use ryo_language::{FieldCode, SyntaxProperty};
+use ryo_plan::pattern_plan::types::{
+    CaptureMode, Comparison, MatchCondition, MatchProperty, MatchValue, Navigation, Seal,
+    StructuralFactValue, StructuralTest,
+};
+use ryo_relations::description::types::{
+    BindingTargetSource, EscapeIntroducers, ProviderCapabilities,
+};
+use ryo_ryoql::query_tokens::types::WordText;
+use ryo_table::table::types::Count;
+
+fn eval_decoded_plan() -> ryo_plan::pattern_plan::types::MatchPlan {
+    let val_child = node_shape(2, Vec::new(), Vec::new(), CaptureMode::Operand(Count(1)));
+    let eval_root = node_shape(
+        1,
+        vec![StructuralTest::Fact {
+            property: SyntaxProperty::StaticName,
+            comparison: Comparison::Equal,
+            value: StructuralFactValue::Bytes(WordText::from("description".to_owned())),
+        }],
+        vec![direct_edge(
+            Navigation::Field(FieldCode(2)),
+            Seal::Exists,
+            val_child,
+        )],
+        CaptureMode::Project,
+    );
+    single_clause_plan(
+        eval_root,
+        vec![MatchCondition {
+            left: MatchValue::Read(Count(1), MatchProperty::Fact(SyntaxProperty::StringDecoded)),
+            comparison: Comparison::Matches,
+            right: MatchValue::Bytes(WordText::from(r"eval\(".to_owned())),
+        }],
+    )
+}
+
+#[test]
+fn escape_introducers_derive_exact_string_decoded_sentinels() -> Result<(), DirectCompileError> {
+    let compiler = factory::new(Off);
+    let eval_plan = eval_decoded_plan();
+
+    // 1. EscapeIntroducers::Backslash emits `\\` sentinel ONLY (NO `&` sentinel!).
+    let eval_prog = compiler.compile_with_capabilities(
+        &[],
+        normalized_caps(),
+        std::slice::from_ref(&eval_plan),
+    )?;
+    assert!(
+        !eval_prog.body.clauses[0].literal_groups.is_empty(),
+        "nested StringDecoded regex with rare punctuation byte must be screened"
+    );
+    assert!(
+        matches!(
+            &eval_prog.body.literal_screen,
+            LiteralScreen::Automaton { single_bytes, .. }
+                if single_bytes.iter().any(|&(byte, _)| byte == b'(')
+                    && single_bytes.iter().any(|&(byte, _)| byte == b'\\')
+                    && !single_bytes.iter().any(|&(byte, _)| byte == b'&')
+        ),
+        "EscapeIntroducers::Backslash must include `\\` sentinel and NOT `&`"
+    );
+
+    // 2. EscapeIntroducers::BackslashAndAmpersand emits BOTH `\\` and `&` sentinels.
+    let entity_caps = ProviderCapabilities {
+        escape_introducers: EscapeIntroducers::BackslashAndAmpersand,
+        ..normalized_caps()
+    };
+    let entity_prog =
+        compiler.compile_with_capabilities(&[], entity_caps, std::slice::from_ref(&eval_plan))?;
+    assert!(
+        matches!(
+            &entity_prog.body.literal_screen,
+            LiteralScreen::Automaton { single_bytes, .. }
+                if single_bytes.iter().any(|&(byte, _)| byte == b'(')
+                    && single_bytes.iter().any(|&(byte, _)| byte == b'\\')
+                    && single_bytes.iter().any(|&(byte, _)| byte == b'&')
+        ),
+        "EscapeIntroducers::BackslashAndAmpersand must include both `\\` and `&` sentinels"
+    );
+
+    // 3. EscapeIntroducers::None emits NO escape sentinels at all.
+    let no_esc_caps = ProviderCapabilities {
+        escape_introducers: EscapeIntroducers::None,
+        ..normalized_caps()
+    };
+    let no_esc_prog = compiler.compile_with_capabilities(&[], no_esc_caps, &[eval_plan])?;
+    assert!(
+        matches!(
+            &no_esc_prog.body.literal_screen,
+            LiteralScreen::Automaton { single_bytes, .. }
+                if single_bytes.iter().any(|&(byte, _)| byte == b'(')
+                    && !single_bytes.iter().any(|&(byte, _)| byte == b'\\')
+                    && !single_bytes.iter().any(|&(byte, _)| byte == b'&')
+        ),
+        "EscapeIntroducers::None must emit zero escape sentinels"
+    );
+    Ok(())
+}
+
+#[test]
+fn escape_introducers_doubled_quote_adds_backslash_and_guards_quotes()
+-> Result<(), DirectCompileError> {
+    let compiler = factory::new(Off);
+    let doubled_caps = ProviderCapabilities {
+        escape_introducers: EscapeIntroducers::DoubledQuote,
+        ..normalized_caps()
+    };
+
+    // 1. Non-quote rare byte `(` emits `\\` sentinel ONLY (NO `&`).
+    let paren_prog =
+        compiler.compile_with_capabilities(&[], doubled_caps, &[eval_decoded_plan()])?;
+    assert!(
+        matches!(
+            &paren_prog.body.literal_screen,
+            LiteralScreen::Automaton { single_bytes, .. }
+                if single_bytes.iter().any(|&(byte, _)| byte == b'(')
+                    && single_bytes.iter().any(|&(byte, _)| byte == b'\\')
+                    && !single_bytes.iter().any(|&(byte, _)| byte == b'&')
+        ),
+        "EscapeIntroducers::DoubledQuote must emit `\\` sentinel and NOT `&`"
+    );
+
+    // 2. Quote-only StringDecoded literals must NOT emit raw-byte quote screens under DoubledQuote.
+    for literal in ["'", "\"", "foo'bar", "a\"b"] {
+        let quote_plan = single_clause_plan(
+            node_shape(
+                1,
+                vec![StructuralTest::Fact {
+                    property: SyntaxProperty::StringDecoded,
+                    comparison: Comparison::Equal,
+                    value: StructuralFactValue::Bytes(WordText::from(literal.to_owned())),
+                }],
+                Vec::new(),
+                CaptureMode::Project,
+            ),
+            Vec::new(),
+        );
+        let quote_prog = compiler.compile_with_capabilities(&[], doubled_caps, &[quote_plan])?;
+        assert!(
+            quote_prog.body.clauses[0].literal_groups.is_empty(),
+            "DoubledQuote must suppress raw-byte quote screening for `{literal}`"
+        );
+    }
+
+    // 3. Negated Seal::Absent edges must never emit literal screens.
+    let forbidden = node_shape(
+        2,
+        vec![StructuralTest::Source(WordText::from(
+            "forbidden".to_owned(),
+        ))],
+        Vec::new(),
+        CaptureMode::Local,
+    );
+    let neg_root = node_shape(
+        1,
+        Vec::new(),
+        vec![direct_edge(
+            Navigation::Field(FieldCode(1)),
+            Seal::Absent,
+            forbidden,
+        )],
+        CaptureMode::Project,
+    );
+    let neg_prog = compiler.compile_with_capabilities(
+        &[],
+        normalized_caps(),
+        &[single_clause_plan(neg_root, Vec::new())],
+    )?;
+    assert!(
+        neg_prog.body.clauses[0].literal_groups.is_empty(),
+        "negated Seal::Absent edges must never emit literal screens"
+    );
+    Ok(())
+}
+
+#[test]
+fn static_name_affix_and_ci_regex_pushdown_and_capability_screening()
+-> Result<(), DirectCompileError> {
+    let compiler = factory::new(Off);
+    let css_like_plans = vec![
+        single_clause_plan(
+            node_shape(1, Vec::new(), Vec::new(), CaptureMode::Project),
+            vec![MatchCondition {
+                left: MatchValue::Read(Count(0), MatchProperty::Fact(SyntaxProperty::StaticName)),
+                comparison: Comparison::StartsWith,
+                right: MatchValue::Bytes(WordText::from("--".to_owned())),
+            }],
+        ),
+        single_clause_plan(
+            node_shape(1, Vec::new(), Vec::new(), CaptureMode::Project),
+            vec![MatchCondition {
+                left: MatchValue::Read(Count(0), MatchProperty::Fact(SyntaxProperty::StaticName)),
+                comparison: Comparison::Matches,
+                right: MatchValue::Bytes(WordText::from("(?i)^font-family$".to_owned())),
+            }],
+        ),
+    ];
+
+    let norm_prog = compiler.compile_with_capabilities(&[], normalized_caps(), &css_like_plans)?;
+    assert_eq!(norm_prog.profile.pushed_fact_predicates, Count(2));
+    assert_eq!(norm_prog.profile.unpushed_fact_predicates, Count(0));
+    assert_eq!(norm_prog.body.clauses.len(), 2);
+    assert!(norm_prog.body.clauses[0].literal_groups.is_empty());
+    assert!(norm_prog.body.clauses[1].regex_ids.is_empty());
+
+    let verb_caps = verbatim_caps();
+    let verb_prog = compiler.compile_with_capabilities(&[], verb_caps, &css_like_plans)?;
+    assert_eq!(verb_prog.body.clauses.len(), 2);
+    assert!(
+        !verb_prog.body.clauses[0].literal_groups.is_empty(),
+        "StartsWith(\"--\") on StaticName must screen under VerbatimOrBackslashEscaped"
+    );
+    assert!(
+        matches!(verb_prog.body.regex_screen, RegexScreen::Patterns { .. }),
+        "CI StaticName must screen via RegexScreen under VerbatimOrBackslashEscaped"
+    );
+    Ok(())
+}
+
+#[test]
+fn qualified_name_never_emits_raw_source_screens_under_verbatim_capability()
+-> Result<(), DirectCompileError> {
+    let compiler = factory::new(Off);
+    let caps = verbatim_caps();
+
+    let plans = vec![
+        single_clause_plan(
+            node_shape(
+                1,
+                vec![StructuralTest::Fact {
+                    property: SyntaxProperty::QualifiedName,
+                    comparison: Comparison::Matches,
+                    value: StructuralFactValue::Bytes(WordText::from("builtins")),
+                }],
+                Vec::new(),
+                CaptureMode::Project,
+            ),
+            Vec::new(),
+        ),
+        single_clause_plan(
+            node_shape(
+                1,
+                vec![StructuralTest::Fact {
+                    property: SyntaxProperty::QualifiedName,
+                    comparison: Comparison::Equal,
+                    value: StructuralFactValue::Bytes(WordText::from("lib.default")),
+                }],
+                Vec::new(),
+                CaptureMode::Project,
+            ),
+            Vec::new(),
+        ),
+        single_clause_plan(
+            node_shape(
+                1,
+                vec![StructuralTest::Fact {
+                    property: SyntaxProperty::QualifiedName,
+                    comparison: Comparison::Equal,
+                    value: StructuralFactValue::Bytes(WordText::from("package.default")),
+                }],
+                Vec::new(),
+                CaptureMode::Project,
+            ),
+            Vec::new(),
+        ),
+        single_clause_plan(
+            node_shape(
+                1,
+                vec![StructuralTest::Fact {
+                    property: SyntaxProperty::QualifiedName,
+                    comparison: Comparison::In,
+                    value: StructuralFactValue::ByteSet(vec![
+                        WordText::from("builtins.print"),
+                        WordText::from("package.default"),
+                    ]),
+                }],
+                Vec::new(),
+                CaptureMode::Project,
+            ),
+            Vec::new(),
+        ),
+    ];
+
+    for plan in plans {
+        let prog = compiler.compile_with_capabilities(&[], caps, &[plan])?;
+        assert!(
+            prog.body.clauses[0].literal_groups.is_empty()
+                && prog.body.clauses[0].regex_ids.is_empty()
+                && prog.body.clauses[0].root_needles.is_empty(),
+            "synthesized QualifiedName must never emit raw-source screens or required needles"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn binding_target_screens_include_non_ascii_and_backslash_and_respect_normalization()
+-> Result<(), DirectCompileError> {
+    let compiler = factory::new(Off);
+    let eq_plan = single_clause_plan(
+        node_shape(
+            1,
+            vec![StructuralTest::Fact {
+                property: SyntaxProperty::BindingTarget,
+                comparison: Comparison::Equal,
+                value: StructuralFactValue::Bytes(WordText::from("FooBar")),
+            }],
+            Vec::new(),
+            CaptureMode::Project,
+        ),
+        Vec::new(),
+    );
+    let in_plan = single_clause_plan(
+        node_shape(
+            1,
+            vec![StructuralTest::Fact {
+                property: SyntaxProperty::BindingTarget,
+                comparison: Comparison::In,
+                value: StructuralFactValue::ByteSet(vec![
+                    WordText::from("FooBar"),
+                    WordText::from("BazQux"),
+                ]),
+            }],
+            Vec::new(),
+            CaptureMode::Project,
+        ),
+        Vec::new(),
+    );
+
+    // 1. Under `Normalized`, BindingTarget MUST NOT emit raw-source screens.
+    for plan in [eq_plan.clone(), in_plan.clone()] {
+        let norm_prog = compiler.compile_with_capabilities(&[], normalized_caps(), &[plan])?;
+        assert!(
+            norm_prog.body.clauses[0].literal_groups.is_empty()
+                && norm_prog.body.clauses[0].regex_ids.is_empty(),
+            "Normalized provider must emit no raw-source screen for BindingTarget"
+        );
+    }
+
+    // 2. Under `MayBeSynthetic`, BindingTarget MUST NOT emit raw-source screens even when VerbatimOrBackslashEscaped.
+    let synthetic_caps = ProviderCapabilities {
+        binding_target_source: BindingTargetSource::MayBeSynthetic,
+        ..verbatim_caps()
+    };
+    for plan in [eq_plan.clone(), in_plan.clone()] {
+        let syn_prog = compiler.compile_with_capabilities(&[], synthetic_caps, &[plan])?;
+        assert!(
+            syn_prog.body.clauses[0].literal_groups.is_empty()
+                && syn_prog.body.clauses[0].regex_ids.is_empty(),
+            "MayBeSynthetic BindingTargetSource must emit no raw-source screen for BindingTarget"
+        );
+    }
+
+    // 3. Under `VerbatimOrBackslashEscaped` + `BindingTargetSource::Verbatim`, BindingTarget MUST include both BACKSLASH and NON_ASCII_MARKER.
+    for plan in [eq_plan, in_plan] {
+        let verb_prog = compiler.compile_with_capabilities(&[], verbatim_caps(), &[plan])?;
+        let groups = &verb_prog.body.clauses[0].literal_groups;
+        assert_eq!(groups.len(), 1, "expected one BindingTarget literal group");
+        let LiteralScreen::Automaton {
+            single_bytes,
+            non_ascii,
+            ..
+        } = &verb_prog.body.literal_screen
+        else {
+            panic!("expected LiteralScreen::Automaton for BindingTarget");
+        };
+        let NonAsciiScreen::At(non_ascii_id) = *non_ascii else {
+            panic!("BindingTarget screen must include NON_ASCII_MARKER for NFKC identifiers");
+        };
+        let bs_id = single_bytes
+            .iter()
+            .find_map(|&(byte, id)| (byte == b'\\').then_some(id))
+            .expect("BindingTarget screen must include BACKSLASH_BYTES");
+        assert!(
+            groups[0].contains(&non_ascii_id),
+            "BindingTarget literal group must contain NON_ASCII_MARKER ScreenId"
+        );
+        assert!(
+            groups[0].contains(&bs_id),
+            "BindingTarget literal group must contain BACKSLASH_BYTES ScreenId"
+        );
+    }
+    Ok(())
+}

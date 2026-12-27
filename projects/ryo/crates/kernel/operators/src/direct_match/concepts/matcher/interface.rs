@@ -1,14 +1,14 @@
 //! Contract for the zero-alloc flat register VM structural matcher.
 
-use super::types::{MatchTarget, RootTokenCache, TokenRootAnchor};
-use crate::direct_match::schema::{ClauseId, CompiledClause};
+use super::types::{MatchTarget, MatcherScratch, RootTokenCache, TokenRootAnchor};
+use crate::direct_match::schema::{ClauseId, CompiledClause, MatcherObserver};
 use instrumentation::Instruments;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
 
 /// Per-file bound matcher session borrowing one live `SyntaxTreeServicePort` and owning reusable VM state.
-pub trait MatcherSessionServicePort<Node> {
+pub trait MatcherSessionServicePort<Node, O: MatcherObserver> {
     /// Reset per-program caches when switching `DirectProgram` on the same syntax tree
     /// while retaining warm per-tree structural caches and scratch capacities.
     fn reset_for_program(&mut self);
@@ -40,6 +40,9 @@ pub trait MatcherSessionServicePort<Node> {
         anchor: TokenRootAnchor<Node>,
         clause: &CompiledClause,
     ) -> Result<(), WalkError>;
+
+    /// Take accumulated per-session matcher observer timings, resetting the session observer to empty.
+    fn take_observer(&mut self) -> O;
 }
 
 /// Bind a per-file structural matcher session over any live `SyntaxTreeServicePort`.
@@ -47,11 +50,15 @@ pub trait MatcherServicePort: Send + Sync {
     /// Instrumentation kit retained by this matcher for per-session timing and measurement.
     type Kit: Instruments;
 
-    /// Per-file session handle borrowing `&'a mut Self` and `&'a T`.
-    type Session<'a, T: SyntaxTreeServicePort + 'a>: MatcherSessionServicePort<T::Node>
-        + From<(&'a mut Self, &'a T)>
+    /// Per-file session handle borrowing `&'a Self`, `&'a mut MatcherScratch`, and `&'a T`,
+    /// monomorphized over zero-cost `O: MatcherObserver`.
+    type Session<'a, T: SyntaxTreeServicePort + 'a, O: MatcherObserver>: MatcherSessionServicePort<T::Node, O>
+        + From<(&'a Self, &'a mut MatcherScratch, &'a T, O)>
     where
         Self: 'a;
+
+    /// Allocate fresh reusable per-worker matcher scratch buffers.
+    fn new_scratch(&self) -> MatcherScratch;
 
     /// Borrow the injected instrumentation kit for per-file session construction.
     fn kit(&self) -> &Self::Kit;

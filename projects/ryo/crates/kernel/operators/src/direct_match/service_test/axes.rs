@@ -3,14 +3,14 @@
 use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::FileContext;
+use super::super::schema::{FileContext, ScreenMode};
 use super::harness::{
-    DirectTestError, FixtureNode, FixtureProvider, QuietKit, RecordingPolicy, make_exec,
-    run_fixture_plans, span, sparse_grammar_fixture,
+    DirectTestError, FixtureNode, FixtureProvider, QuietKit, make_exec, run_fixture_plans, span,
+    sparse_grammar_fixture,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+    NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
 };
 use ryo_language::{
     ByteSpan, FieldCode, GrammarClosure, KindBits, Offset, SyntaxAcceptance, SyntaxProperty,
@@ -47,11 +47,12 @@ fn axes_provider() -> FixtureProvider {
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 
@@ -134,15 +135,18 @@ fn axes_seals_and_extents() {
     let program = compiler
         .compile_with_capabilities(&[], super::harness::test_caps(), &[plan_axes])
         .expect("compile");
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
     let hits = exec
         .execute(
+            &mut scratch,
             &program,
             FileContext::from("src/m.rs"),
             ByteSlice::from(b"a + b + c\n".as_slice()),
+            ScreenMode::Screened,
         )
-        .expect("execute");
+        .expect("execute")
+        .hits;
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].rule.0, hits[0].start.0, hits[0].end.0), (0, 0, 5));
 }
@@ -182,15 +186,18 @@ fn windows_and_dedup() {
     let program = compiler
         .compile_with_capabilities(&[], super::harness::test_caps(), &[plan_window])
         .expect("compile");
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
     let hits = exec
         .execute(
+            &mut scratch,
             &program,
             FileContext::from("src/m.rs"),
             ByteSlice::from(b"a + b + c\n".as_slice()),
+            ScreenMode::Screened,
         )
-        .expect("execute");
+        .expect("execute")
+        .hits;
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].rule.0, hits[0].start.0, hits[0].end.0), (0, 0, 10));
 }
@@ -280,11 +287,12 @@ fn reentrancy_fixture() -> FixtureProvider {
             ),
         ],
         comments: vec![],
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 
@@ -513,11 +521,12 @@ fn zero_width_siblings_fixture() -> FixtureProvider {
         }],
         tokens: vec![tok(60, 0, 1), tok(62, 1, 1), tok(62, 1, 1), tok(61, 1, 2)],
         comments: vec![],
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 

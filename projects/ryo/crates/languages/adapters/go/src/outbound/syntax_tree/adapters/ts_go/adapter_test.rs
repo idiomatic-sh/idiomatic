@@ -13,7 +13,8 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
+    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort as _,
+    SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge, SiblingEdges,
@@ -119,11 +120,29 @@ impl<'a, T> From<(&'a mut FactsConsumer, &'a T)> for FactsWalk<'a, T> {
     }
 }
 
+struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from((_consumer, _lexical): (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
 impl TreeConsumerServicePort for FactsConsumer {
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = FactsWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -383,6 +402,10 @@ impl TreeConsumerServicePort for DormancyConsumer {
         = DormancyWalk<'a, T>
     where
         Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
+    where
+        Self: 'a;
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DormancyWalk<'_, T> {
@@ -611,6 +634,10 @@ fn r6_18_index_call_records_value_binding_reads_on_callee_and_index() {
         fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
         type Walk<'a, T: SyntaxTreeServicePort + 'a>
             = IndexCallWalk<'a, T>
+        where
+            Self: 'a;
+        type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+            = NoopLexicalWalk
         where
             Self: 'a;
     }

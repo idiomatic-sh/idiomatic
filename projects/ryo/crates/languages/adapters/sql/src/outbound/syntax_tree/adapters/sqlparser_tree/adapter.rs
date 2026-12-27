@@ -9,13 +9,13 @@ use super::passes::{comments, facts, parse, scope, tokens};
 use super::schemas;
 use super::types::{
     DecodedLookup, LazySqlDirectTokens, LineIndex, NodeLink, ParseFailure, RecordLookup,
-    SingleFieldMatch, SqlBindings, SqlLexeme, SqlNode, SqlNodeRecord, SqlPoint, SqlSlice,
-    SqlSource, SqlStorage, SqlTextBuffer, SqlTreeInput,
+    ShapeBuffer, SingleFieldMatch, SqlBindings, SqlLexeme, SqlNode, SqlNodeRecord, SqlPoint,
+    SqlSlice, SqlSource, SqlStorage, SqlTextBuffer, SqlTreeInput,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind, SqlFileRecognition};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use core::cell::OnceCell;
+use core::cell::{OnceCell, RefCell};
 use core::marker::PhantomData;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -28,9 +28,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
-    TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask,
+    NodeFacts, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeSessionServicePort,
@@ -263,6 +263,8 @@ pub(super) struct SqlTreeService<'a, I, F, S> {
     comments: OnceCell<Box<[RawComment]>>,
     /// Lazily materialized pure SQL lexical scope service and O(1) declaration anchors.
     bindings: OnceCell<SqlBindings<S>>,
+    /// Reusable per-file scratch buffer for canonical `ExpressionKey` formatting.
+    expr_key_scratch: RefCell<ShapeBuffer>,
 }
 
 impl<'a, I, F, S> From<SqlTreeInput<'a, I, F>> for SqlTreeService<'a, I, F, S> {
@@ -282,6 +284,7 @@ impl<'a, I, F, S> From<SqlTreeInput<'a, I, F>> for SqlTreeService<'a, I, F, S> {
             scope_factory: input.scope_factory,
             comments: OnceCell::new(),
             bindings: OnceCell::new(),
+            expr_key_scratch: RefCell::new(ShapeBuffer(String::new())),
         }
     }
 }
@@ -487,6 +490,17 @@ where
         property: SyntaxProperty,
         mut inspect: impl FnMut(&[u8]) -> R,
     ) -> Result<FactBytesMatch<R>, WalkError> {
+        if property == SyntaxProperty::ExpressionKey {
+            return Ok(facts::with_expression_key_bytes(
+                node,
+                self.nodes,
+                self.decoded_text,
+                self.source,
+                self.bom,
+                &self.expr_key_scratch,
+                inspect,
+            ));
+        }
         if let DecodedLookup::Found(text) =
             facts::borrowed_text_fact(node, self.nodes, self.decoded_text, property)
         {
@@ -653,8 +667,18 @@ where
     }
 
     #[inline]
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        out.clear();
+    }
+
+    #[inline]
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
+    }
+
+    #[inline]
+    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        out.clear();
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {

@@ -14,7 +14,6 @@ use crate::torture_suite::{
 use crate::{AllocTrackingGuard, module_paths};
 use instrumentation::Off as InstrumentsOff;
 use ryo_python::settings::{PythonTargetVersion, Settings as PythonSettings};
-use ryo_sdk::query::language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_sdk::query::language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_sdk::query::{
     BatchBytes, BatchPath, BoundProvider, CompiledQuery, MatchHit, ProfileRecording, ProviderName,
@@ -606,7 +605,7 @@ pub(crate) fn run_edge_gate_on_dir(
     Ok(gate_flags)
 }
 
-fn compile_inline_rules<W: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync>(
+fn compile_inline_rules<W: SyntaxTreeProviderServicePort + Send + Sync>(
     worker: W,
     language_name: &str,
     queries: &[String],

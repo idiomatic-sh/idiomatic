@@ -27,7 +27,7 @@ pub use run::types::{
 };
 pub use ryo_language as language;
 pub use ryo_language::{Flag, SyntaxAcceptance};
-pub use ryo_operators::direct_match::schema::{ExecutionProfile, ProgramProfile};
+pub use ryo_operators::direct_match::schema::{ExecutionProfile, ProgramProfile, ScreenMode};
 pub use ryo_plan::pattern_plan::types::PlanProfile;
 pub use ryo_query::inbound::use_cases::query::multi_file::count_logical_lines;
 

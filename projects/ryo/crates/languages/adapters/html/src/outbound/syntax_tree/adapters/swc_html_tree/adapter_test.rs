@@ -5,7 +5,9 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -25,6 +27,20 @@ impl<'a, T> From<(&'a mut NoopConsumer, &'a T)> for NoopWalk<'a, T> {
     }
 }
 
+struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from(_: (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
 impl TreeConsumerServicePort for NoopConsumer {
     fn finish_unreported(&mut self) {}
 
@@ -34,6 +50,11 @@ impl TreeConsumerServicePort for NoopConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = NoopWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -153,6 +174,10 @@ fn tokens_stay_lazy_for_mask_queries_and_trim_after_walk() {
             = TokenProbeWalk<'a, T>
         where
             Self: 'a;
+        type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+            = NoopLexicalWalk
+        where
+            Self: 'a;
     }
 
     impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TokenProbeWalk<'_, T> {
@@ -255,6 +280,10 @@ impl TreeConsumerServicePort for BindingAudit {
     }
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = AuditWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -471,6 +500,10 @@ fn span_tokens_uses_binary_search_over_flat_token_buffer() {
         }
         type Walk<'a, T: SyntaxTreeServicePort + 'a>
             = SpanWalk<'a, T>
+        where
+            Self: 'a;
+        type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+            = NoopLexicalWalk
         where
             Self: 'a;
     }

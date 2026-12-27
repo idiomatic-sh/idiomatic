@@ -22,7 +22,9 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, FlowEdge, FlowEnd, PatternStatus, SyntaxValue,
 };
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag, TokenSelection};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -131,6 +133,31 @@ impl<'a, T> From<(&'a mut DeepCheckConsumer, &'a T)> for DeepCheckWalk<'a, T> {
     }
 }
 
+pub(super) struct NoopLex;
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLex {
+    fn from((_, _): (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+impl TreeWalkServicePort for NoopLex {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+macro_rules! noop_lexical_walk {
+    () => {
+        type LexicalWalk<
+            'a,
+            L: ryo_language::walk::concepts::syntax_tree::interface::LexicalFileServicePort + 'a,
+        >
+            = super::NoopLex
+        where
+            Self: 'a;
+    };
+}
+pub(super) use noop_lexical_walk;
+
 impl TreeConsumerServicePort for DeepCheckConsumer {
     fn finish_unreported(&mut self) {}
 
@@ -140,6 +167,10 @@ impl TreeConsumerServicePort for DeepCheckConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = DeepCheckWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }
@@ -295,6 +326,10 @@ impl TreeConsumerServicePort for AdversarialConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = AdversarialWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }
@@ -459,6 +494,10 @@ impl TreeConsumerServicePort for DormancyConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = DormancyWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLex
     where
         Self: 'a;
 }

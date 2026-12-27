@@ -26,6 +26,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     FactBytesMatch, KindMask, NodeFacts, SiblingEdges,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
@@ -227,6 +228,7 @@ pub(in super::super) fn capabilities(fields: &impl FieldsServicePort) -> Provide
         .without(SyntaxProperty::NumericExact)
         .without(SyntaxProperty::StaticName)
         .without(SyntaxProperty::BindingTarget)
+        .without(SyntaxProperty::ConstantKey)
         .without(SyntaxProperty::FlowReachable)
         .without(SyntaxProperty::FlowImplicitReturn)
         .without(SyntaxProperty::FlowPath)
@@ -272,6 +274,10 @@ pub(in super::super) fn capabilities(fields: &impl FieldsServicePort) -> Provide
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::ScopedAttributes,
+        binding_root_axis: BindingRootSupport::Supported,
     }
 }
 
@@ -633,6 +639,50 @@ pub(in super::super) fn prepare_source<'a>(
             }
         }
     }
+}
+
+/// Maximum delimiter nesting depth safe for `ra_ap_parser` on a 2 MiB thread stack in debug builds.
+const MAX_DELIMITER_NESTING_DEPTH: usize = 192_usize;
+
+/// Outcome of checking lexed delimiter nesting depth before invoking recursive-descent `ra_ap_parser`.
+pub(in super::super) enum NestingCheck {
+    /// Nesting depth stays within safe stack bounds.
+    Safe,
+    /// Delimiter nesting exceeded safe stack depth at this source byte span.
+    ExceededAt(ByteSpan),
+}
+
+/// Check lexed delimiter nesting depth in `O(T)` before calling recursive-descent `ra_ap_parser`.
+pub(in super::super) fn check_delimiter_nesting(lexed: &LexedStr<'_>, bom: Offset) -> NestingCheck {
+    let mut depth = 0_usize;
+    let bom_bytes = u32::from(bom);
+    for idx in 0_usize..lexed.len() {
+        let kind = lexed.kind(idx);
+        if matches!(
+            kind,
+            SyntaxKind::L_PAREN | SyntaxKind::L_CURLY | SyntaxKind::L_BRACK
+        ) {
+            depth = depth.saturating_add(1_usize);
+            if depth > MAX_DELIMITER_NESTING_DEPTH {
+                let start = u32::try_from(lexed.text_start(idx))
+                    .unwrap_or(u32::MAX)
+                    .saturating_add(bom_bytes);
+                let end = start.saturating_add(1_u32);
+                return NestingCheck::ExceededAt(ByteSpan {
+                    start: Offset::from(start),
+                    end: Offset::from(end),
+                });
+            }
+        } else if matches!(
+            kind,
+            SyntaxKind::R_PAREN | SyntaxKind::R_CURLY | SyntaxKind::R_BRACK
+        ) {
+            depth = depth.saturating_sub(1_usize);
+        } else {
+            // Non-delimiter token.
+        }
+    }
+    NestingCheck::Safe
 }
 
 /// Assemble a Rowan `GreenNode` and lexical `KindMask` from `lexed` and `output`.

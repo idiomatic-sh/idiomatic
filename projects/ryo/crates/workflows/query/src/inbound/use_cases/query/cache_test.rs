@@ -75,7 +75,7 @@ fn corrupt_cache_file_returns_explicit_cache_error_instead_of_silent_miss() {
         .join(format!("{}.ryocache", cache::hex_digest(fp.as_bytes())));
     fs::write(&cache_file, b"corrupt-bytes").expect("write corrupt cache file");
 
-    let mut runner = crate::factory::new_parallel(
+    let runner = crate::factory::new_parallel(
         sealed,
         ExecutionWorkers::Single,
         BatchCache::Directory(temp.path().to_path_buf()),
@@ -390,7 +390,7 @@ fn concurrent_cache_writers_preserve_all_disjoint_keys_with_zero_leftover_files(
             let dir_clone = dir.clone();
             let sealed_clone = template.clone();
             handles.push(scope.spawn(move || {
-                let mut runner = crate::factory::new_parallel(
+                let runner = crate::factory::new_parallel(
                     sealed_clone,
                     ExecutionWorkers::Single,
                     BatchCache::Directory(dir_clone),
@@ -514,7 +514,7 @@ fn warm_cache_replay_accurately_accounts_stats_profile_and_instrumentation_count
     );
     let temp = tempfile::tempdir().expect("tempdir");
     let probe = CountProbe::default();
-    let mut runner = crate::factory::new_parallel(
+    let runner = crate::factory::new_parallel(
         sealed,
         ExecutionWorkers::Single,
         BatchCache::Directory(temp.path().to_path_buf()),

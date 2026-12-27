@@ -1,15 +1,46 @@
 //! Extent span projection, line-index, and hit-recording helpers for `evaluator`.
 
 use super::super::types::{
-    AuditRequest, EvalSpanKey, ExcludedKey, GovernedHit, HitAnchor, HitKey, OutState, PolicyCache,
-    ProjectedHit, PublishedHit, RecordAction,
+    AuditRequest, EvalSpanKey, ExcludedKey, GovernedHit, HitAnchor, HitKey, OutState, ProjectedHit,
+    PublishedHit, RecordAction, ScopedDirectivesCache,
 };
 use crate::direct_match::schema::internal::CompiledPolicy;
 use crate::direct_match::schema::{BoundSlot, ClauseId, CompiledClause, DirectHit, SourceBytes};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::Offset;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_plan::pattern_plan::types::{MatchExtent, SpanBound};
 use ryo_table::table::types::Count;
+
+/// Narrow read-only logical-line source shared by syntax trees and lexical-only rejected files.
+pub(super) trait LogicalLineSource {
+    /// Logical-line end offset for a construct starting at `offset`.
+    fn logical_line_end(&self, offset: Offset) -> Offset;
+}
+
+/// Adapter exposing `SyntaxTreeServicePort::logical_line_end` as a `LogicalLineSource`.
+#[derive(Clone, Copy)]
+pub(super) struct TreeLineSource<'a, T>(pub(super) &'a T);
+
+impl<T: SyntaxTreeServicePort> LogicalLineSource for TreeLineSource<'_, T> {
+    #[inline]
+    fn logical_line_end(&self, offset: Offset) -> Offset {
+        self.0.logical_line_end(offset)
+    }
+}
+
+/// Adapter exposing `LexicalFileServicePort::logical_line_end` as a `LogicalLineSource`.
+#[derive(Clone, Copy)]
+pub(super) struct LexicalLineSource<'a, L>(pub(super) &'a L);
+
+impl<L: LexicalFileServicePort> LogicalLineSource for LexicalLineSource<'_, L> {
+    #[inline]
+    fn logical_line_end(&self, offset: Offset) -> Offset {
+        self.0.logical_line_end(offset)
+    }
+}
 
 /// Convert a byte index into a `u32` `Offset` or return `Err(())` on overflow.
 #[inline]
@@ -90,14 +121,14 @@ pub fn count_logical_lines(bytes: &[u8]) -> u64 {
 }
 
 /// Construct an empty per-file evaluation accumulator.
-pub(super) fn empty_out<N, F>() -> OutState<N, F> {
+pub(super) fn empty_out<N>() -> OutState<N> {
     OutState {
         published: Vec::new(),
         governed: Vec::new(),
         audits: Vec::new(),
         excluded: FxHashSet::default(),
         earliest: FxHashMap::default(),
-        policy_facts: PolicyCache::Empty,
+        scoped_directives: ScopedDirectivesCache::Unloaded,
     }
 }
 
@@ -117,13 +148,13 @@ pub(super) const fn extent_needs_lines(extent: MatchExtent) -> ryo_language::Fla
 }
 
 /// Project `bindings` for `clause` and record or defer the resulting candidate finding.
-pub(super) fn record_projected<'a, N, F>(
+pub(super) fn record_projected<'a, N>(
     clause: &'a CompiledClause,
     cid: ClauseId,
     bindings: &[BoundSlot<N>],
     src: SourceBytes<'_>,
     line_starts: &[Count],
-    out: &mut OutState<N, F>,
+    out: &mut OutState<N>,
 ) -> RecordAction<'a, N>
 where
     N: Copy,
@@ -172,17 +203,21 @@ where
             });
             RecordAction::Done
         }
-        CompiledPolicy::Suppress(req) => RecordAction::CheckSuppress { req, cand },
+        CompiledPolicy::SuppressAttributes { targets, owner } => RecordAction::CheckSuppress {
+            targets,
+            owner: *owner,
+            cand,
+        },
     }
 }
 
 /// Project an exclusion clause hit and record its key in `out.excluded`.
-pub(super) fn record_excluded<N, F>(
+pub(super) fn record_excluded<N>(
     clause: &CompiledClause,
     bindings: &[BoundSlot<N>],
     src: SourceBytes<'_>,
     line_starts: &[Count],
-    out: &mut OutState<N, F>,
+    out: &mut OutState<N>,
 ) where
     N: Copy,
 {

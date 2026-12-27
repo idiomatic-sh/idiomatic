@@ -5,8 +5,9 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
@@ -14,6 +15,20 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, NameText, SyntaxAcceptance};
+
+struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from(_: (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
 
 /// Minimal no-op tree consumer verifying open/reject paths.
 #[derive(Default)]
@@ -44,6 +59,11 @@ impl TreeWalkServicePort for NoopWalk {
 impl TreeConsumerServicePort for NoopConsumer {
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = NoopWalk
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 
@@ -104,7 +124,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn assert_provider<P>(provider: &P)
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Clone + Send + Sync,
 {
     let cloned = provider.clone();
     assert_eq!(
@@ -155,7 +175,7 @@ fn refuses() {
 #[test]
 fn provider_invariants() {
     use ryo_language::walk::concepts::syntax_tree_provider::contract::{
-        ProviderContractSpec, check_provider_invariants,
+        ProviderContractSpec, check_deep_nesting_probe, check_provider_invariants,
     };
     let provider = crate::factory::new(QuietKit);
     check_provider_invariants(
@@ -168,5 +188,27 @@ fn provider_invariants() {
             separator: "\n",
             suffix: "",
         },
+    );
+    let depth = 40_usize;
+    let mut stmt = String::with_capacity(depth.saturating_mul(2_usize).saturating_add(16_usize));
+    stmt.push_str("SELECT ");
+    for _ in 0..depth {
+        stmt.push('(');
+    }
+    stmt.push('1');
+    for _ in 0..depth {
+        stmt.push(')');
+    }
+    stmt.push_str(";\n");
+    let repeats = 1_500_usize;
+    let mut deep = String::with_capacity(stmt.len().saturating_mul(repeats));
+    for _ in 0..repeats {
+        deep.push_str(&stmt);
+    }
+    assert!(deep.len() >= 128_usize * 1024_usize);
+    check_deep_nesting_probe(
+        &provider,
+        NameText::from("deep.sql"),
+        ByteSlice::from(deep.as_bytes()),
     );
 }

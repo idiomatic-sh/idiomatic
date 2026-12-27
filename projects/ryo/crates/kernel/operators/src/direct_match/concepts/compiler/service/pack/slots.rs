@@ -281,10 +281,12 @@ pub(super) fn compute_live_export_slots(
         | SpanBound::LineStart(slot)
         | SpanBound::NextLine(slot) => set.extend([slot]),
     };
-    if let CompiledPolicy::Suppress(req) = &clause.policy
-        && let PolicyScope::Binding(slot) = req.owner
+    if let CompiledPolicy::SuppressAttributes {
+        owner: PolicyScope::Binding(slot),
+        ..
+    } = &clause.policy
     {
-        live.extend([slot]);
+        live.extend([*slot]);
     }
     match clause.extent {
         MatchExtent::Span(slot)

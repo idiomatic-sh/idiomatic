@@ -109,7 +109,7 @@ fn run_counted(
     let opens = Arc::new(AtomicUsize::new(0_usize));
     let provider = MockSyntaxProvider::with_counter(Arc::clone(&opens));
     let sealed = fixtures::compile_sealed_query(provider, "demo-lang", &[("r0", rule_source)], &[]);
-    let mut runner = crate::factory::new_parallel(sealed, workers, cache, Off);
+    let runner = crate::factory::new_parallel(sealed, workers, cache, Off);
     let report = runner
         .query(QueryRequest {
             files: make_mixed_files(edited),
@@ -261,7 +261,7 @@ fn worker_error_precedence_selects_lowest_index_across_1w_4w_and_multi_file() {
         &[("r0", "match f: fn_def; emit f;")],
         &[],
     );
-    let mut runner_1w =
+    let runner_1w =
         crate::factory::new_parallel(sealed_1w, ExecutionWorkers::Single, BatchCache::Off, Off);
     let err_1w = runner_1w
         .query(QueryRequest {
@@ -276,7 +276,7 @@ fn worker_error_precedence_selects_lowest_index_across_1w_4w_and_multi_file() {
         &[("r0", "match f: fn_def; emit f;")],
         &[],
     );
-    let mut runner_4w = crate::factory::new_parallel(sealed_4w, four, BatchCache::Off, Off);
+    let runner_4w = crate::factory::new_parallel(sealed_4w, four, BatchCache::Off, Off);
     let err_4w = runner_4w
         .query(QueryRequest {
             files: files.clone(),
@@ -302,7 +302,7 @@ fn worker_error_precedence_selects_lowest_index_across_1w_4w_and_multi_file() {
         Vec::new(),
     );
     let compare_service = ryo_operators::compare::factory::new(Off);
-    let mut multi_4w = crate::factory::new_multi_file(sealed_multi, compare_service, four, Off);
+    let multi_4w = crate::factory::new_multi_file(sealed_multi, compare_service, four, Off);
     let multi_err = multi_4w
         .query_multi(MultiFileRequest {
             files,
@@ -339,9 +339,9 @@ fn worker_panic_conversion_matches_across_1w_and_4w() {
         &[],
     );
     let sealed_4w = sealed_1w.clone();
-    let mut runner_1w =
+    let runner_1w =
         crate::factory::new_parallel(sealed_1w, ExecutionWorkers::Single, BatchCache::Off, Off);
-    let mut runner_4w = crate::factory::new_parallel(sealed_4w, four, BatchCache::Off, Off);
+    let runner_4w = crate::factory::new_parallel(sealed_4w, four, BatchCache::Off, Off);
     assert_eq!(
         runner_1w.query(QueryRequest {
             files: panic_only.clone(),
@@ -389,7 +389,7 @@ fn mixed_match_and_extract_opens_provider_once_per_file_and_measures_profile() {
         Vec::new(),
     );
     let compare_service = ryo_operators::compare::factory::new(Off);
-    let mut runner =
+    let runner =
         crate::factory::new_multi_file(sealed, compare_service, ExecutionWorkers::Single, Off);
     let report = runner
         .query_multi(MultiFileRequest {
@@ -458,7 +458,7 @@ fn rejected_files_excluded_from_negative_stage_two_comparison_with_preserved_dia
         Vec::new(),
     );
     let compare_service = ryo_operators::compare::factory::new(Off);
-    let mut runner =
+    let runner =
         crate::factory::new_multi_file(sealed, compare_service, ExecutionWorkers::Single, Off);
     let batch = vec![
         SourceFile {
@@ -586,7 +586,7 @@ fn make_hosted_entries_runner() -> impl MultiFileQueryUseCase {
 
 #[test]
 fn hosted_relation_validation_rejects_reordered_same_type_columns_and_bad_types() {
-    let mut runner = make_hosted_entries_runner();
+    let runner = make_hosted_entries_runner();
     let valid_files = vec![SourceFile {
         path: BatchPath(String::from("src/a.demo")),
         source: BatchBytes(b"fn alpha { 1 }".to_vec()),
@@ -641,7 +641,7 @@ fn hosted_relation_validation_rejects_reordered_same_type_columns_and_bad_types(
 
 #[test]
 fn hosted_relation_validation_rejects_disallowed_nulls_and_bad_spans_and_accepts_valid_table() {
-    let mut runner = make_hosted_entries_runner();
+    let runner = make_hosted_entries_runner();
     let valid_files = vec![SourceFile {
         path: BatchPath(String::from("src/a.demo")),
         source: BatchBytes(b"fn alpha { 1 }".to_vec()),
@@ -725,7 +725,7 @@ fn hosted_relation_validation_rejects_disallowed_nulls_and_bad_spans_and_accepts
 
 #[test]
 fn compare_only_mode_records_files_seen_alongside_files_parsed() {
-    let mut runner = make_hosted_entries_runner();
+    let runner = make_hosted_entries_runner();
     let report = runner
         .query_multi(MultiFileRequest {
             files: vec![

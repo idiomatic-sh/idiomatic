@@ -4,11 +4,11 @@ mod session;
 mod walk;
 
 pub(crate) use self::walk::TsPreorderWalkService;
-use super::passes::{bindings, facts, qualified, tokens};
+use super::passes::{bindings, expr_key, facts, qualified, tokens};
 use super::schemas;
 use super::types::{
-    CommentScratch, FactMiss, HsBindings, HsFlatNode, HsNode, QualifiedText, ScopeAction,
-    SourceText, SpanKey, TsParseView, TsTreeInput, TsTreeStorage,
+    CommentScratch, FactMiss, HsBindings, HsFlatNode, HsNode, KeyBuffer, QualifiedText,
+    ScopeAction, SourceText, SpanKey, TsParseView, TsTreeInput, TsTreeStorage,
 };
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
@@ -30,8 +30,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeLookup,
-    NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask,
+    NodeFacts, NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken,
+    TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree::service::{
     collect_file_tokens, collect_span_tokens,
@@ -260,6 +261,8 @@ where
     qualified: OnceCell<FxHashMap<SpanKey, QualifiedText>>,
     /// Lazily built Haskell lexical scope and binding table with O(1) anchors.
     bindings: OnceCell<HsBindings<S>>,
+    /// Reusable per-file scratch buffer for canonical `ExpressionKey` formatting.
+    expr_key_scratch: RefCell<KeyBuffer>,
 }
 
 impl<'ast, I, G, F, S> From<TsTreeInput<'ast, I, G, F, S>> for TsTreeReader<'ast, I, G, F, S>
@@ -281,6 +284,7 @@ where
             comments: OnceCell::new(),
             qualified: OnceCell::new(),
             bindings: OnceCell::new(),
+            expr_key_scratch: RefCell::new(KeyBuffer(String::new())),
         }
     }
 }
@@ -497,6 +501,15 @@ where
                 },
             );
         }
+        if property == SyntaxProperty::ExpressionKey {
+            return Ok(expr_key::with_expression_key_bytes(
+                self.nodes,
+                node,
+                self.source,
+                &self.expr_key_scratch,
+                inspect,
+            ));
+        }
         if property == SyntaxProperty::QualifiedName {
             let flat = schemas::require_node(self.nodes, node);
             if !matches!(
@@ -629,8 +642,16 @@ where
         })
     }
 
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        out.clear();
+    }
+
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
+    }
+
+    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        out.clear();
     }
 
     fn logical_line_end(&self, offset: Offset) -> Offset {

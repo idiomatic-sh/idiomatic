@@ -4,16 +4,30 @@ use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{Disposition, SuppressionRequest};
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, SuppressionKind, SyntaxAcceptance};
+use ryo_language::{ByteSpan, NameText, SyntaxAcceptance};
+
+struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from(_: (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 struct CountConsumer {
@@ -37,6 +51,11 @@ impl TreeConsumerServicePort for CountConsumer {
 
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = CountWalk<'a, T>
+    where
+        Self: 'a;
+
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
@@ -67,28 +86,6 @@ where
     Ok((status, consumer.children))
 }
 
-fn check_policy<P>(provider: &P, source: ByteSlice<'_>)
-where
-    P: PolicyServicePort,
-{
-    let mut facts = P::Facts::default();
-    provider.prepare(source, &[], &mut facts);
-    assert_eq!(
-        provider.decide(
-            &facts,
-            SuppressionRequest {
-                kind: SuppressionKind::Attributes,
-                argument: NameText::from("rule"),
-                span: ByteSpan {
-                    start: 0_u32.into(),
-                    end: 0_u32.into(),
-                },
-            },
-        ),
-        Disposition::Publish
-    );
-}
-
 type Input = (&'static str, &'static [u8]);
 type Value = usize;
 type Failure = WalkError;
@@ -117,7 +114,6 @@ fn subject((file, source): Input) -> Result<Value, Failure> {
     let provider = crate::factory::new(QuietKit);
     let grammar = provider.grammar();
     assert_ne!(grammar.grammar.len(), 0);
-    check_policy(&provider, ByteSlice::from(source));
     let (status, children) = open_with(&provider, NameText::from(file), ByteSlice::from(source))?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     Ok(children)

@@ -16,8 +16,10 @@ use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeLookup, SemanticEdge};
-use ryo_language::{ByteSpan, Flag, SyntaxProperty};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    BindingNodeFilter, NodeLookup, SemanticEdge, SemanticSummaryMask,
+};
+use ryo_language::{Flag, SyntaxProperty};
 use ryo_parser::NodeIndex;
 use ryo_parser_go::{GoField, GoNodeKind};
 use std::borrow::Cow;
@@ -216,6 +218,7 @@ pub(in super::super) fn new_bindings_buf() -> GoBindingsBuf {
         extra_decls: Vec::new(),
         scope_stack: Vec::new(),
         undo_marks: Vec::new(),
+        has_unbound: Flag::Lowered,
     }
 }
 
@@ -228,6 +231,7 @@ pub(in super::super) fn reset_bindings_buf(buf: &mut GoBindingsBuf) {
         extra_decls,
         scope_stack,
         undo_marks,
+        has_unbound,
     } = buf;
     symbols.clear();
     symbols.shrink_to(BINDING_SYMBOLS_RETAIN_CAP);
@@ -241,16 +245,125 @@ pub(in super::super) fn reset_bindings_buf(buf: &mut GoBindingsBuf) {
     scope_stack.shrink_to(BINDING_STACK_RETAIN_CAP);
     undo_marks.clear();
     undo_marks.shrink_to(BINDING_STACK_RETAIN_CAP);
+    *has_unbound = Flag::Lowered;
+}
+
+/// Compute the sound file-level [`SemanticSummaryMask`] lazily over flat [`GoBindingsBuf`] tables.
+pub(in super::super) fn compute_semantic_summary(buf: &GoBindingsBuf) -> SemanticSummaryMask {
+    let mut summary = if buf.has_unbound == Flag::Raised {
+        SemanticSummaryMask::HAS_UNBOUND_NAME
+    } else {
+        SemanticSummaryMask::EMPTY
+    };
+    let sym_len = buf.symbols.len();
+    for sym in &buf.symbols {
+        if sym.reads == 0_u32 {
+            summary = summary
+                .with(SemanticSummaryMask::HAS_ZERO_READ_BINDING)
+                .with(SemanticSummaryMask::HAS_ZERO_VALUE_READ_BINDING);
+            if sym.writes > 0_u32 {
+                summary = summary.with(SemanticSummaryMask::HAS_WRITE_WITHOUT_READ);
+            }
+        } else if sym.reads == 1_u32 {
+            summary = summary.with(SemanticSummaryMask::HAS_SINGLE_READ_BINDING);
+        } else {
+            // Two or more reads.
+        }
+        if sym.has_additional == Flag::Raised {
+            summary = summary.with(SemanticSummaryMask::HAS_ALT_DECL_BINDING);
+        }
+        if let ShadowedSymbol::Symbol(nz) = sym.shadowed
+            && schemas::u32_to_usize(nz.get().saturating_sub(1_u32)) < sym_len
+        {
+            summary = summary.with(SemanticSummaryMask::HAS_SHADOWED_BINDING);
+        }
+    }
+    summary
+}
+
+/// Check whether one resolved [`GoOccurrence`] satisfies `filter`.
+#[inline]
+fn occ_matches_filter(buf: &GoBindingsBuf, occ: GoOccurrence, filter: BindingNodeFilter) -> Flag {
+    match filter {
+        BindingNodeFilter::AllBindings => Flag::Raised,
+        BindingNodeFilter::Unbound => match occ {
+            GoOccurrence::Unbound(_) => Flag::Raised,
+            GoOccurrence::Builtin(_) | GoOccurrence::Symbol { .. } => Flag::Lowered,
+        },
+        BindingNodeFilter::ZeroRead
+        | BindingNodeFilter::ZeroValueRead
+        | BindingNodeFilter::SingleRead
+        | BindingNodeFilter::AlternativeDeclarations
+        | BindingNodeFilter::Shadowed
+        | BindingNodeFilter::WriteWithoutRead => {
+            let GoOccurrence::Symbol { id, .. } = occ else {
+                return Flag::Lowered;
+            };
+            let Some(sym) = buf.symbols.get(schemas::u32_to_usize(id)) else {
+                return Flag::Lowered;
+            };
+            match filter {
+                BindingNodeFilter::ZeroRead | BindingNodeFilter::ZeroValueRead => {
+                    if sym.reads == 0_u32 {
+                        Flag::Raised
+                    } else {
+                        Flag::Lowered
+                    }
+                }
+                BindingNodeFilter::SingleRead => {
+                    if sym.reads == 1_u32 {
+                        Flag::Raised
+                    } else {
+                        Flag::Lowered
+                    }
+                }
+                BindingNodeFilter::AlternativeDeclarations => sym.has_additional,
+                BindingNodeFilter::Shadowed => match sym.shadowed {
+                    ShadowedSymbol::Symbol(nz)
+                        if schemas::u32_to_usize(nz.get().saturating_sub(1_u32))
+                            < buf.symbols.len() =>
+                    {
+                        Flag::Raised
+                    }
+                    ShadowedSymbol::None | ShadowedSymbol::Symbol(_) => Flag::Lowered,
+                },
+                BindingNodeFilter::WriteWithoutRead => {
+                    if sym.reads == 0_u32 && sym.writes > 0_u32 {
+                        Flag::Raised
+                    } else {
+                        Flag::Lowered
+                    }
+                }
+                BindingNodeFilter::Unbound | BindingNodeFilter::AllBindings => Flag::Lowered,
+            }
+        }
+    }
+}
+
+/// Populate `out` with binding nodes matching `filter` in deterministic preorder order.
+pub(in super::super) fn binding_nodes(
+    buf: &GoBindingsBuf,
+    filter: BindingNodeFilter,
+    out: &mut Vec<GoNode>,
+) {
+    out.clear();
+    out.extend(
+        buf.occurrences
+            .iter()
+            .filter(|&(_, &occ)| occ_matches_filter(buf, occ, filter) == Flag::Raised)
+            .map(|(&node, _)| node),
+    );
+    out.sort_unstable_by_key(|node| node.0);
 }
 
 /// Answer one `Binding*` property directly from [`GoBindingsBuf`] without instrumentation spans.
 #[inline]
 pub(in super::super) fn query_binding(
     buf: &GoBindingsBuf,
-    span: ByteSpan,
+    node: GoNode,
     property: SyntaxProperty,
 ) -> SyntaxValue {
-    let Some(&occ) = buf.occurrences.get(&span) else {
+    let Some(&occ) = buf.occurrences.get(&node) else {
         return SyntaxValue::Absent;
     };
     if property == SyntaxProperty::BindingAccess {
@@ -366,10 +479,10 @@ fn query_symbol(
 #[inline]
 pub(in super::super) fn semantic_target(
     buf: &GoBindingsBuf,
-    span: ByteSpan,
+    node: GoNode,
     edge: SemanticEdge,
 ) -> NodeLookup<GoNode> {
-    let Some(&GoOccurrence::Symbol { id, .. }) = buf.occurrences.get(&span) else {
+    let Some(&GoOccurrence::Symbol { id, .. }) = buf.occurrences.get(&node) else {
         return NodeLookup::Absent;
     };
     let Some(sym) = buf.symbols.get(schemas::u32_to_usize(id)) else {

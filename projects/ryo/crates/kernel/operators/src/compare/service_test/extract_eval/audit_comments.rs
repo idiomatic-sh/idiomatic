@@ -3,7 +3,7 @@
 use super::super::super::factory as compare_factory;
 use super::super::super::interface::CompareServicePort as _;
 use super::super::super::schema::{CompareCell, ExtractProgram};
-use super::super::{AllowAllPolicy, MiniProvider, MiniTree, MiniWalk};
+use super::super::{MiniProvider, MiniTree, MiniWalk};
 use super::make_eval_session;
 use crate::direct_match::concepts::evaluator::interface::EvaluatorSessionServicePort as _;
 use crate::direct_match::concepts::{evaluator, flow_reachability};
@@ -17,8 +17,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeOperator, OperatorTag, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenSelection,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeOperator,
+    OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
 };
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::compare_plan::types::{
@@ -102,8 +102,14 @@ impl SyntaxTreeServicePort for CommentedTree<'_> {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         self.inner.logical_line_end(offset)
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        self.inner.annotation_kind()
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        self.inner.scoped_directives(out);
+    }
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        self.inner.semantic_summary()
+    }
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        self.inner.binding_nodes(filter, out);
     }
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
         self.inner.flow_region(entry)
@@ -313,6 +319,7 @@ fn build_audit_comments_fixture(
             },
             Vec::new(),
         )],
+        directives: Vec::new(),
     };
     let comment_cid = ClauseId(
         prog.direct
@@ -372,8 +379,7 @@ fn extraction_audit_comments_matches_ordinary_evaluation_exactly() {
         comments: &comments,
     };
 
-    let policy = AllowAllPolicy;
-    let eval_unit = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let eval_unit = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let session = make_eval_session(&eval_unit, &tree);
 
     let mut ordinary_slab = hits.clone();

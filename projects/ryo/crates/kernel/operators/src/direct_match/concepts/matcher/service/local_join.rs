@@ -4,6 +4,7 @@ use super::super::interface::MatcherServicePort;
 use super::super::types::{Cand, FloatKeyText, JoinVal, JoinValFound, KeyNum, NodeStep, VmRun};
 use super::{MatcherSessionService, checks, local};
 use crate::direct_match::concepts::vm_ir::schema::{CompiledJoinTest, JoinAffix, JoinTarget};
+use crate::direct_match::schema::MatcherObserver;
 use crate::direct_match::schema::internal::DirectBoundNode;
 use crate::direct_match::schema::{BoundSlot, SourceBytes};
 use ryo_language::connection::errors::WalkError;
@@ -202,10 +203,11 @@ pub(super) struct LocalJoinStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T> LocalJoinStage<'_, MatcherSessionService<'_, Owner, T>>
+impl<Owner, T, O> LocalJoinStage<'_, MatcherSessionService<'_, Owner, T, O>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     /// Read a join comparison value from an already-bound capture slot.
     fn read_bound_join_val<'a>(

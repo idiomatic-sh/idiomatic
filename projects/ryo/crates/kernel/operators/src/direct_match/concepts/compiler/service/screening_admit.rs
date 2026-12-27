@@ -8,6 +8,7 @@ use super::super::constants::{
 use super::super::types::AdmitTables;
 use crate::direct_match::concepts::vm_ir::trie::ClauseSet;
 use crate::direct_match::errors::DirectCompileError;
+use crate::direct_match::schema::binding_root::BindingRootClause;
 use crate::direct_match::schema::internal::{
     BaseAdmitState, CompactNodeScreen, CompactTokenScreen, FileGuardGroup, FlatLitClause,
     FlatRegexClause, SC_DESCEND_UNKNOWN, SC_HAS_TOKEN_ROOT, SC_IS_EXCLUDE, SC_NEEDS_ANCESTORS,
@@ -19,7 +20,7 @@ use crate::direct_match::schema::{
 };
 use rustc_hash::FxHashMap;
 use ryo_language::{Count, Flag};
-use ryo_plan::pattern_plan::types::MatchExtent;
+use ryo_plan::pattern_plan::types::{LineSpatialFilter, MatchExtent};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Process-wide monotonic non-zero program identity counter for prepared-table cache validation.
@@ -43,6 +44,8 @@ pub(super) struct AdmitTableInputs<'a> {
     pub(super) kind_token_sets: &'a [ClauseSet],
     /// Clauses reusing root tokens indexed by root syntax kind.
     pub(super) kind_reuse_tok_sets: &'a [ClauseSet],
+    /// Emit clauses dispatched through the indexed `binding_nodes` axis.
+    pub(super) binding_root_clauses: &'a [BindingRootClause],
 }
 
 /// Mutable accumulators collected while partitioning clauses into base-admitted and screened sets.
@@ -508,6 +511,26 @@ pub(super) fn build_admit_tables(
     inputs: &AdmitTableInputs<'_>,
 ) -> Result<AdmitTables, DirectCompileError> {
     let mut state = ClausePartitionState::new(inputs.rule_count, inputs.clauses.len());
+    let mut is_binding_root = vec![Flag::Lowered; inputs.clauses.len()];
+    let word_count = state.base_admitted_bits.len();
+    let mut binding_root_bits = vec![0_u64; word_count];
+    for br in inputs.binding_root_clauses {
+        if let Some(flag) = is_binding_root.get_mut(br.cid.0) {
+            *flag = Flag::Raised;
+        }
+        if let Some(word) = binding_root_bits.get_mut(br.cid.0 >> u32::from(WORD_SHIFT)) {
+            *word |= 1_u64 << (br.cid.0 & usize::from(WORD_MASK));
+        }
+    }
+    let mut semantic_screen_bits = vec![0_u64; word_count];
+    let mut ast_clause_bits = vec![0_u64; word_count];
+    for bucket in inputs.emit_by_kind {
+        for &cid in bucket {
+            if let Some(word) = ast_clause_bits.get_mut(cid.0 >> u32::from(WORD_SHIFT)) {
+                *word |= 1_u64 << (cid.0 & usize::from(WORD_MASK));
+            }
+        }
+    }
     for (idx, clause) in inputs.clauses.iter().enumerate() {
         let cid = ClauseId(idx);
         state.record_file_guard_group(inputs.clauses, cid, clause);
@@ -519,14 +542,36 @@ pub(super) fn build_admit_tables(
         } else {
             Flag::Lowered
         };
+        let has_semantic = if clause.required_semantic.is_empty() == Flag::Lowered {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
         if is_exclude == Flag::Lowered {
             let cid16 = u16::try_from(idx)
                 .ok()
                 .filter(|&val| val < u16::MAX)
                 .ok_or(DirectCompileError::InvalidCapture)?;
             state.record_tree_screens(clause, cid16);
+            if has_semantic == Flag::Raised
+                && let Some(word) = semantic_screen_bits.get_mut(idx >> u32::from(WORD_SHIFT))
+            {
+                *word |= 1_u64 << (idx & usize::from(WORD_MASK));
+            }
+            let needs_preorder_other = matches!(
+                &clause.token_root,
+                TokenRootPresence::Token(tr) if tr.flat_scope == Flag::Lowered
+            ) || !matches!(clause.line_spatial, LineSpatialFilter::Any);
+            if needs_preorder_other
+                && let Some(word) = ast_clause_bits.get_mut(idx >> u32::from(WORD_SHIFT))
+            {
+                *word |= 1_u64 << (idx & usize::from(WORD_MASK));
+            }
         }
+        let is_br = is_binding_root.get(idx).copied() == Some(Flag::Raised);
         if is_exclude == Flag::Lowered
+            && has_semantic == Flag::Lowered
+            && !is_br
             && clause.file_guards.is_empty()
             && clause.file_or_groups.is_empty()
             && clause.literal_groups.is_empty()
@@ -551,7 +596,27 @@ pub(super) fn build_admit_tables(
         &base_tables.trie_live,
         &base_tables.kind_flags,
     )?;
-    assemble_admit_tables(state, base_tables, deltas, inputs.clauses.len())
+    assemble_admit_tables(
+        state,
+        base_tables,
+        deltas,
+        inputs.clauses.len(),
+        SemanticAdmitMasks {
+            semantic_screen: semantic_screen_bits.into_boxed_slice(),
+            binding_root: binding_root_bits.into_boxed_slice(),
+            ast_clauses: ast_clause_bits.into_boxed_slice(),
+        },
+    )
+}
+
+/// Packed per-clause bitmasks controlling semantic-summary screening and binding-root dispatch.
+struct SemanticAdmitMasks {
+    /// Emit clauses having a non-empty `required_semantic` summary mask.
+    semantic_screen: Box<[u64]>,
+    /// Emit clauses dispatched through `binding_root_clauses`.
+    binding_root: Box<[u64]>,
+    /// Emit clauses requiring a preorder AST traversal.
+    ast_clauses: Box<[u64]>,
 }
 
 /// Finalizes partitioned clause state, base tables, and screening deltas into `AdmitTables`.
@@ -560,6 +625,7 @@ fn assemble_admit_tables(
     base_tables: BaseTrieAndKindTables,
     deltas: deltas::DeltaTables,
     clause_count: usize,
+    sem_masks: SemanticAdmitMasks,
 ) -> Result<AdmitTables, DirectCompileError> {
     let descend_words = state.base_descend.0.len();
     let word_count = state.base_admitted_bits.len();
@@ -629,6 +695,9 @@ fn assemble_admit_tables(
         screened_deltas: deltas.screened_deltas.into_boxed_slice(),
         screened_delta_bits: delta_idx.bits,
         screened_delta_slot: delta_idx.slots,
+        semantic_screen_bits: sem_masks.semantic_screen,
+        binding_root_bits: sem_masks.binding_root,
+        ast_clause_bits: sem_masks.ast_clauses,
         exclude_deltas: deltas.exclude_deltas.into_boxed_slice(),
     };
     Ok(AdmitTables {

@@ -13,7 +13,7 @@ mod runtime;
 struct Measured<U>(U);
 
 impl<U: QueryUseCase> QueryUseCase for Measured<U> {
-    fn query(&mut self, request: QueryRequest) -> Result<QueryReport, QueryError> {
+    fn query(&self, request: QueryRequest) -> Result<QueryReport, QueryError> {
         self.0.query(request)
     }
 }
@@ -21,7 +21,7 @@ impl<U: QueryUseCase> QueryUseCase for Measured<U> {
 #[test]
 fn query_entry_records_run_point_and_refuses_empty_batch() {
     let recorder = Recorder::default();
-    let mut workflow = Measured(match runtime::workflow_with(recorder.clone()) {
+    let workflow = Measured(match runtime::workflow_with(recorder.clone()) {
         Ok(workflow) => workflow,
         Err(err) => panic!("workflow setup failed: {err}"),
     });

@@ -10,10 +10,10 @@ use super::super::concepts::vm_ir::ops::VmOp;
 use super::super::concepts::vm_ir::schema::{AncScope, SibKeyMode};
 use super::super::errors::DirectCompileError;
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::FileContext;
+use super::super::schema::{FileContext, ScreenMode};
 use super::harness::{
-    DirectTestError, FixtureNode, QuietKit, RecordingPolicy, TestPreorderWalk, make_exec,
-    make_leaf_node, make_node, test_caps, test_fact_bytes,
+    DirectTestError, FixtureNode, QuietKit, TestPreorderWalk, make_exec, make_leaf_node, make_node,
+    test_caps, test_fact_bytes,
 };
 use compact_str::CompactString;
 use ryo_language::author::types::ByteSlice;
@@ -24,8 +24,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup, NodeOperator, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenSelection,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
+    NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -166,9 +166,11 @@ impl SyntaxTreeServicePort for DescTestTree<'_> {
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<usize>) {}
     fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
     fn flow_region(&self, _entry: usize) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
@@ -290,13 +292,17 @@ fn run_plan(
 ) -> Result<Vec<(u32, u32)>, DirectTestError> {
     let compiler = compiler::factory::new(QuietKit);
     let prog = compiler.compile_with_capabilities(&[], test_caps(), &[plan])?;
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(provider, &policy);
-    let hits = exec.execute(
-        &prog,
-        FileContext::from("desc_keyed.py"),
-        ByteSlice::from(src),
-    )?;
+    let exec = make_exec(provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("desc_keyed.py"),
+            ByteSlice::from(src),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let mut spans: Vec<(u32, u32)> = hits.iter().map(|hit| (hit.start.0, hit.end.0)).collect();
     spans.sort_unstable();
     Ok(spans)

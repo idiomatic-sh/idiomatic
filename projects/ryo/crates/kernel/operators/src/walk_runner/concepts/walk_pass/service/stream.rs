@@ -5,6 +5,7 @@ use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort
 use crate::direct_match::concepts::screener::interface::ScreenerServicePort;
 use crate::direct_match::concepts::token_roots::interface::TokenRootsServicePort;
 use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchSessionServicePort;
+use crate::direct_match::schema::ExecutionObserver;
 use crate::direct_match::schema::hit_slab::HitSlab;
 use instrumentation::Instruments;
 use ryo_language::KindBits;
@@ -62,11 +63,11 @@ pub(super) struct StreamingWalkVisitor<'r, 'f, R, F> {
     pub(super) on_chunk: &'f mut F,
 }
 
-impl<Sc, Tr, I, T, MS, TDS, F> PreorderVisitorServicePort<T::Node>
+impl<Sc, Tr, I, T, O, MS, TDS, F> PreorderVisitorServicePort<T::Node>
     for StreamingWalkVisitor<
         '_,
         '_,
-        WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
+        WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, O, MS, TDS>,
         F,
     >
 where
@@ -74,7 +75,8 @@ where
     Tr: TokenRootsServicePort,
     I: Instruments,
     T: SyntaxTreeServicePort,
-    MS: MatcherSessionServicePort<T::Node>,
+    O: ExecutionObserver,
+    MS: MatcherSessionServicePort<T::Node, O::MatcherObs>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
     F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {

@@ -7,11 +7,51 @@ use super::super::types::{
     TomlTreeArena,
 };
 use crate::domain::nodes::types::Node;
+use core::cell::RefCell;
 use core::fmt::Write as _;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     ExpressionKey, SyntaxValue, encode_float_order, encode_i128_order,
 };
+use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
 use ryo_language::{Offset, SyntaxProperty};
+
+/// Maximum retained capacity for per-file `ExpressionKey` scratch buffer.
+const EXPR_KEY_SCRATCH_CAP: usize = 4_096_usize;
+
+/// Zero-alloc `with_fact_bytes` path for `SyntaxProperty::ExpressionKey` using a reusable scratch buffer.
+pub(in super::super) fn with_expression_key_bytes<R>(
+    arena: &TomlTreeArena,
+    node_id: TomlNodeId,
+    source: SourceText<'_>,
+    bom: Offset,
+    scratch: &RefCell<String>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesMatch<R> {
+    let Some(&node) = arena
+        .nodes
+        .get(usize::try_from(node_id.0).unwrap_or(0_usize))
+    else {
+        return FactBytesMatch::Absent;
+    };
+    let mut buf = {
+        let mut slot = scratch.borrow_mut();
+        core::mem::take(&mut *slot)
+    };
+    buf.clear();
+    let outcome = match write_expression_key(arena, node, node_id, source, bom, &mut buf) {
+        Ok(()) => FactBytesMatch::Found(inspect(buf.as_bytes())),
+        Err(_) => FactBytesMatch::Absent,
+    };
+    if buf.capacity() > EXPR_KEY_SCRATCH_CAP {
+        buf.clear();
+        buf.shrink_to(EXPR_KEY_SCRATCH_CAP);
+    }
+    let mut slot = scratch.borrow_mut();
+    if buf.capacity() >= slot.capacity() {
+        *slot = buf;
+    }
+    outcome
+}
 
 /// Zero-copy borrowed UTF-8 lookup for direct textual TOML facts when no formatting is required.
 #[inline]
@@ -321,6 +361,23 @@ fn expression_key(
     source: SourceText<'_>,
     bom: Offset,
 ) -> Result<SyntaxValue, FactMiss> {
+    let mut out = String::with_capacity(32_usize);
+    write_expression_key(arena, node, node_id, source, bom, &mut out)?;
+    Ok(SyntaxValue::Expression(ExpressionKey {
+        shape: out.into_boxed_str(),
+        literals: Vec::new().into_boxed_slice(),
+    }))
+}
+
+/// Format the canonical TOML structural key for `node` into `out`.
+fn write_expression_key(
+    arena: &TomlTreeArena,
+    node: AstNode,
+    node_id: TomlNodeId,
+    source: SourceText<'_>,
+    bom: Offset,
+    out: &mut String,
+) -> Result<(), FactMiss> {
     if matches!(node.kind, Node::Document | Node::Table | Node::ArrayTable) {
         return Err(FactMiss::Inapplicable);
     }
@@ -328,16 +385,13 @@ fn expression_key(
         arena,
         source,
         bom,
-        out: String::with_capacity(32_usize),
+        out,
         key_arena: String::new(),
         entries: Vec::new(),
     };
     writer.collect_and_sort_tables(node_id);
     writer.write_node(node_id);
-    Ok(SyntaxValue::Expression(ExpressionKey {
-        shape: writer.out.into_boxed_str(),
-        literals: Vec::new().into_boxed_slice(),
-    }))
+    Ok(())
 }
 
 /// One pending work item for pre-collecting inline-table pairs in a TOML subtree.
@@ -373,7 +427,7 @@ enum CanonicalStep {
 }
 
 /// Reusable state for two-phase flat canonical TOML expression-key serialization.
-struct CanonicalWriter<'a> {
+struct CanonicalWriter<'a, 'out> {
     /// Borrowed TOML AST arena.
     arena: &'a TomlTreeArena,
     /// Borrowed TOML source text.
@@ -381,14 +435,14 @@ struct CanonicalWriter<'a> {
     /// Leading BOM byte shift.
     bom: Offset,
     /// Accumulated canonical expression-key buffer.
-    out: String,
+    out: &'out mut String,
     /// Scratch formatted-key arena holding inline-table pair keys for sorting.
     key_arena: String,
     /// Sorted `(table_id, key_start, key_end, pair_id)` entries for all inline tables in the subtree.
     entries: Vec<(u32, usize, usize, TomlNodeId)>,
 }
 
-impl CanonicalWriter<'_> {
+impl CanonicalWriter<'_, '_> {
     /// Emit one leaf TOML node or schedule container expansion steps onto `stack`.
     fn expand_node(&mut self, node_id: TomlNodeId, stack: &mut Vec<CanonicalStep>) {
         let Some(node) = self
@@ -443,11 +497,11 @@ impl CanonicalWriter<'_> {
             }
             Node::Key => {
                 self.out.push_str("k:");
-                schemas::format_key(self.arena, node_id, &mut self.out);
+                schemas::format_key(self.arena, node_id, self.out);
             }
             Node::Pair => {
                 if let NodeLink::Node(key_id) = node.key_child {
-                    schemas::format_key(self.arena, key_id, &mut self.out);
+                    schemas::format_key(self.arena, key_id, self.out);
                 }
                 self.out.push('=');
                 if let NodeLink::Node(val_id) = node.value_child {

@@ -1,8 +1,5 @@
 //! Outbound contract for borrowing a parsed Rust syntax tree without a shadow copy.
 
-use crate::domain::syntax::types::Directive;
-use ryo_language::author::types::ByteSlice;
-use ryo_language::walk::concepts::syntax_stream::schema::ScopedAnnotation;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeSessionServicePort,
 };
@@ -27,12 +24,4 @@ pub(crate) trait SyntaxTreeOutboundPort: Send + Sync + 'static {
 
     /// Behavioral identity digest encoding parser dialect/settings for warm-cache isolation.
     fn provider_identity(&self) -> String;
-
-    /// Read scoped lint-level directives from parsed Rust attributes.
-    fn directives(
-        &self,
-        source: ByteSlice<'_>,
-        annotations: &[ScopedAnnotation],
-        facts: &mut Vec<Directive>,
-    );
 }

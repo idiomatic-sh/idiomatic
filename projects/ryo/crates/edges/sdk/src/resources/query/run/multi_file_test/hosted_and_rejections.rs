@@ -61,7 +61,7 @@ fn sdk_hosted_compare_matches_stage_one_file_lines() {
         },
     )
     .expect("compile files+hosted query");
-    let mut runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
+    let runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
     let report = runner
         .run_multi(MultiFileRunRequest {
             files: vec![
@@ -122,7 +122,7 @@ fn sdk_compare_only_validates_syntax_and_excludes_rejected_files() {
         },
     )
     .expect("compile compare-only query");
-    let mut runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
+    let runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
     let req = MultiFileRunRequest {
         files: vec![
             SourceFile {

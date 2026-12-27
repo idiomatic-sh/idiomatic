@@ -6,7 +6,9 @@ use core::ops::Deref;
 use ra_ap_syntax::{GreenNode, SyntaxKind};
 use rustc_hash::FxHashMap;
 use ryo_language::author::concepts::decoded::types::FloatBits;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SiblingEdges};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    KindMask, SemanticSummaryMask, SiblingEdges,
+};
 use ryo_language::{ByteSpan, ChildOrdinal, FieldCode, NameText, Offset};
 
 /// Zero-copy borrowed Rowan green node view.
@@ -257,12 +259,34 @@ pub(super) enum RaBindingKind {
     Import,
 }
 
-/// Lazily computed per-file Rust lexical scope service paired with declaration anchor kinds.
-pub(super) struct RaBindings<S> {
+/// Indexed per-filter binding node lists and sound file-level semantic summary for Rust.
+pub(super) struct RaBindingIndex<'ast> {
+    /// Sound file-level semantic summary bitmask.
+    pub summary: SemanticSummaryMask,
+    /// All indexed binding/reference AST nodes in deterministic preorder order.
+    pub all_bindings: Vec<RaNode<'ast>>,
+    /// Nodes whose `BindingReads == 0` (and `BindingValueReads == 0`).
+    pub zero_read: Vec<RaNode<'ast>>,
+    /// Nodes whose `BindingReads == 1`.
+    pub single_read: Vec<RaNode<'ast>>,
+    /// Unbound identifier references (`BindingState::Unbound`).
+    pub unbound: Vec<RaNode<'ast>>,
+    /// Nodes whose symbol has multiple declarations (`BindingState::AlternativeDeclarations`).
+    pub alt_decl: Vec<RaNode<'ast>>,
+    /// Nodes with `has_semantic_edge(Shadowed) == Flag::Raised`.
+    pub shadowed: Vec<RaNode<'ast>>,
+    /// Nodes whose `BindingWrites > 0 && BindingReads == 0`.
+    pub write_without_read: Vec<RaNode<'ast>>,
+}
+
+/// Lazily computed per-file Rust lexical scope service paired with declaration anchor kinds and index.
+pub(super) struct RaBindings<'ast, S> {
     /// Shared arena-indexed lexical scope service answering `Binding*`, `ScopeId`, and `semantic_anchor`.
     pub scope: S,
     /// O(1) lookup from declaration anchor `ByteSpan` to its exact target `SyntaxKind`.
     pub anchor_kinds: FxHashMap<ByteSpan, SyntaxKind>,
+    /// Indexed per-filter binding node buckets and file-level semantic summary mask.
+    pub index: RaBindingIndex<'ast>,
 }
 
 /// Per-file parsed syntax view arguments passed to `SyntaxTreeViewServicePort::view`.

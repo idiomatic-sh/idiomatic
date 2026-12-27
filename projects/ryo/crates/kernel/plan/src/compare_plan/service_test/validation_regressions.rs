@@ -6,6 +6,7 @@ use super::super::types::{CompareCellType, RelationColumnSchema, RelationSchema}
 use super::{test_caps, test_vocab};
 use instrumentation::Off;
 use ryo_relations::description::types::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxProperty, SyntaxPropertyMask,
 };
@@ -161,6 +162,10 @@ fn round4_validate_query_enforces_capabilities_and_dispatch_admissibility() {
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::None,
+        binding_target_source: BindingTargetSource::MayBeSynthetic,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     };
     let no_range_ctx = QueryValidationContext {
         vocabulary: &vocab,
@@ -201,6 +206,10 @@ fn round4_validate_query_enforces_capabilities_and_dispatch_admissibility() {
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
         multi_valued_fields: MultiValuedFields::EMPTY,
+        escape_introducers: EscapeIntroducers::None,
+        binding_target_source: BindingTargetSource::MayBeSynthetic,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
     };
     let no_tok_ctx = QueryValidationContext {
         vocabulary: &vocab,

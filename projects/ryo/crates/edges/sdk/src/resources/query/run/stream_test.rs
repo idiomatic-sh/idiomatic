@@ -69,7 +69,7 @@ fn streaming_sdk_runner_compiles_modules_exposes_profile_and_replays_warm_cache(
     assert_ne!(compiled.kind_names(), empty_kinds);
 
     let temp = tempfile::tempdir().expect("tempdir");
-    let mut runner = crate::factory::new(
+    let runner = crate::factory::new(
         compiled,
         RunConfig::single_worker().with_cache(BatchCache::Directory(temp.path().to_path_buf())),
     );
@@ -131,7 +131,7 @@ fn multi_file_pack_preserves_rule_ordinals_and_additional_corpus_files() {
     };
     let compiled = CompiledMultiFileQuery::compile_pack_with_instruments(provider, &pack, Off)
         .expect("compile multi-file pack");
-    let mut runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
+    let runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
     let report = runner
         .run_multi_with_corpus(
             MultiFileRunRequest {

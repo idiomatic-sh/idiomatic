@@ -11,14 +11,10 @@ use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::concepts::vm_ir::search::{CompiledTextRegex, MatchedTextGroup};
 use super::super::errors::DirectCompileError;
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::FileContext;
-use super::harness::{
-    DirectTestError, FixtureProvider, QuietKit, RecordingPolicy, make_exec, make_node, span,
-};
+use super::super::schema::{FileContext, ScreenMode};
+use super::harness::{DirectTestError, FixtureProvider, QuietKit, make_exec, make_node, span};
 use ryo_language::author::types::ByteSlice;
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, SyntaxToken, TokenSignificance,
-};
+use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSignificance};
 use ryo_language::{FieldCode, KindBits, SyntaxAcceptance, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
@@ -190,19 +186,24 @@ fn real_compiler_handles_over_65535_distinct_screen_ids_without_saturation()
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &program,
-        FileContext::from("wide_screen.rs"),
-        ByteSlice::from(src.as_slice()),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &program,
+            FileContext::from("wide_screen.rs"),
+            ByteSlice::from(src.as_slice()),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let got: Vec<(usize, u32, u32)> = hits
         .iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))
@@ -252,19 +253,24 @@ fn real_compiler_builds_and_dispatches_over_65535_activation_deltas() -> Result<
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &program,
-        FileContext::from("wide_deltas.rs"),
-        ByteSlice::from(src.as_slice()),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &program,
+            FileContext::from("wide_deltas.rs"),
+            ByteSlice::from(src.as_slice()),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let got: Vec<(usize, u32, u32)> = hits
         .iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))
@@ -328,19 +334,24 @@ fn fused_flat_token_dispatch_indexes_exact_prefix_suffix_exclude_prefix_and_rege
         nodes: vec![make_node(1, 0, 0, 35, Vec::new())],
         tokens: significant_tokens(9, &[(0, 10), (11, 16), (17, 22), (23, 29), (30, 35)]),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &program,
-        FileContext::from("flat.txt"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &program,
+            FileContext::from("flat.txt"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let by_rule = |rule: usize| -> Vec<(u32, u32)> {
         hits.iter()
             .filter(|hit| hit.rule.0 == rule)
@@ -433,19 +444,24 @@ fn long_negative_prefix_uses_indexed_trie_and_unindexable_unkinded_clauses_fail(
         )],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &prog,
-        FileContext::from("spdx.rs"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("spdx.rs"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let spans: Vec<(u32, u32)> = hits.iter().map(|hit| (hit.start.0, hit.end.0)).collect();
     // Line 1 (0..43) excluded; Line 2 (44..82) & Line 3 (83..88) match.
     assert_eq!(spans, vec![(44, 82), (83, 88)]);
@@ -535,19 +551,24 @@ fn structural_regex_capture_matches_text_capture_group_semantics() -> Result<(),
             ),
         ],
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let hits = exec.execute(
-        &prog,
-        FileContext::from("cap.txt"),
-        ByteSlice::from(&src[..]),
-    )?;
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
+    let hits = exec
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("cap.txt"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )?
+        .hits;
     let by_rule = |rule: usize| -> Vec<(u32, u32)> {
         hits.iter()
             .filter(|hit| hit.rule.0 == rule)

@@ -1,9 +1,11 @@
 //! Shared performance, laziness, and bounded-storage contract invariants for every
 //! `SyntaxTreeProviderServicePort` implementation.
 
+mod capabilities;
 mod telemetry;
 mod visitors;
 
+pub use self::capabilities::check_deep_nesting_probe;
 use self::telemetry::{ProbedObserver, STORAGE_REUSE_CYCLES, StructuralOnly, TelemetryObserver};
 pub use self::telemetry::{ProviderTelemetryProbe, StorageTelemetry};
 use self::visitors::{
@@ -650,6 +652,12 @@ where
     runner.check_lazy_open(&large_src);
     runner.check_bounded_storage_reuse(&large_src);
     runner.check_linearity();
+    capabilities::check_capability_consistency(
+        runner.provider,
+        &runner.identity,
+        runner.spec,
+        &mut runner.storage,
+    );
 }
 
 /// Enforce all [`check_provider_invariants`] checks PLUS deterministic structural laziness and
@@ -671,11 +679,20 @@ pub fn check_provider_invariants_with_probe<P, T>(
     runner.check_lazy_open(&large_src);
     runner.check_bounded_storage_reuse(&large_src);
     runner.check_linearity();
+    capabilities::check_capability_consistency(
+        runner.provider,
+        &runner.identity,
+        runner.spec,
+        &mut runner.storage,
+    );
 }
 
 #[cfg(test)]
 #[path = "contract_test.rs"]
 mod tests;
+
+#[cfg(test)]
+mod capabilities_test;
 
 #[cfg(test)]
 mod probe_test;

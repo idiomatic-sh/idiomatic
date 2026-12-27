@@ -15,21 +15,17 @@ use super::types::{
 use instrumentation::{Instruments, point_literal};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_language::{ByteSpan, Flag, NameText, SyntaxAcceptance};
-use ryo_operators::compare::schema::ExtractedRow;
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
 use ryo_operators::direct_match::schema::{
-    DirectHit, DirectProgram, ExtractPlan, FileContext, FileExecutionOutcome,
+    DirectHit, DirectProgram, ExecutionOptions, ExtractPlan, FileContext, FileExecutionOutcome,
+    ScreenMode,
 };
 use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Instant;
-
-/// High-water capacity cap for reusable unused extraction scratch buffer.
-const UNUSED_ROWS_RETAIN_CAP: usize = 64;
 
 /// Local summary output accumulated by one worker thread before deterministic join.
 pub(super) struct WorkerOutput<R: ProfileRecorder> {
@@ -113,17 +109,19 @@ struct LiveEvalOutcome {
 }
 
 /// Mutable per-worker state threaded through each streaming file step.
-struct WorkerAccum<'a, M, I, R: ProfileRecorder> {
-    /// Thread-local direct-match executor bound to the sealed provider.
+struct WorkerAccum<'a, M: DirectMatchServicePort, I, R: ProfileRecorder> {
+    /// Stateless direct-match executor bound to the sealed provider.
     direct_match: M,
+    /// Per-worker reusable direct-match scratch buffers.
+    scratch: M::Scratch,
     /// Shared compiled Stage-1 program.
     program: &'a DirectProgram,
+    /// Pre-parse screening policy (`Screened` skips screened files; `Diagnosed` always parses).
+    screen_mode: ScreenMode,
     /// Worker-local instrumentation recorder.
     instruments: I,
     /// Worker-local profile accumulator selected statically by `R`.
     profile: R::State,
-    /// Reusable empty extraction scratch vector.
-    unused_rows: Vec<ExtractedRow>,
     /// Indices of files evaluated live by this worker.
     live_file_indices: Vec<FileIndex>,
     /// Indices of files replayed from warm cache by this worker.
@@ -185,10 +183,6 @@ where
             module: NameText::from(loaded.meta.module.as_ref()),
             readable: loaded.meta.readable,
         };
-        self.unused_rows.clear();
-        if self.unused_rows.capacity() > UNUSED_ROWS_RETAIN_CAP {
-            self.unused_rows.shrink_to(UNUSED_ROWS_RETAIN_CAP);
-        }
         let measure_wall = R::measures_per_file_wall() == Flag::Raised;
         let t0 = Instant::now();
         let before = R::snapshot_before(&self.profile);
@@ -197,12 +191,15 @@ where
             self.instruments
                 .measure(point_literal(ENGINE_EXECUTE_AND_EXTRACT_POINT), || {
                     self.direct_match.execute_and_extract(
+                        &mut self.scratch,
                         self.program,
                         ExtractPlan::None,
                         file_ctx,
                         ByteSlice::from(loaded.source.0.as_slice()),
-                        prof_sink,
-                        &mut self.unused_rows,
+                        ExecutionOptions {
+                            mode: self.screen_mode,
+                            profile: prof_sink,
+                        },
                     )
                 })
         }));
@@ -352,6 +349,14 @@ where
     }
 }
 
+/// Shared warm-cache index and live update recorder passed into a worker batch.
+pub(super) struct CacheRuntime<'a> {
+    /// Read-only lazy `pread` warm cache index shared across workers.
+    pub(super) table: &'a CacheTable,
+    /// Thread-safe live cache-update recorder.
+    pub(super) recorder: &'a PendingRecorderTarget,
+}
+
 /// Streaming single-file workload scheduled on the shared LPT work-stealing pool.
 pub(super) struct SingleFileWorkload<'a, P, I, R, L, S> {
     /// Sealed executable binding compiled `DirectProgram` and native provider `P`.
@@ -364,10 +369,10 @@ pub(super) struct SingleFileWorkload<'a, P, I, R, L, S> {
     loader: &'a L,
     /// Streaming per-file delivery sink.
     sink: &'a S,
-    /// Read-only lazy `pread` warm cache index shared across workers.
-    cache_table: &'a CacheTable,
-    /// Thread-safe live cache-update recorder.
-    recorder: &'a PendingRecorderTarget,
+    /// Read-only lazy `pread` warm cache index and live recorder shared across workers.
+    cache: CacheRuntime<'a>,
+    /// Pre-parse screening policy forwarded into `direct_match::execute_and_extract`.
+    screen_mode: ScreenMode,
     /// Static profiling strategy marker.
     profile_mode: PhantomData<fn() -> R>,
 }
@@ -380,8 +385,8 @@ impl<'a, P, I, R, L, S> SingleFileWorkload<'a, P, I, R, L, S> {
         entries: &'a [StreamFileEntry],
         loader: &'a L,
         sink: &'a S,
-        cache_table: &'a CacheTable,
-        recorder: &'a PendingRecorderTarget,
+        cache: CacheRuntime<'a>,
+        screen_mode: ScreenMode,
     ) -> Self {
         Self {
             sealed,
@@ -389,8 +394,8 @@ impl<'a, P, I, R, L, S> SingleFileWorkload<'a, P, I, R, L, S> {
             entries,
             loader,
             sink,
-            cache_table,
-            recorder,
+            cache,
+            screen_mode,
             profile_mode: PhantomData,
         }
     }
@@ -398,7 +403,7 @@ impl<'a, P, I, R, L, S> SingleFileWorkload<'a, P, I, R, L, S> {
 
 impl<P, I, R, L, S> ScheduledWorkload for SingleFileWorkload<'_, P, I, R, L, S>
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
     I: Instruments,
     R: ProfileRecorder,
     L: FileLoaderPort,
@@ -420,13 +425,15 @@ where
         })) else {
             return WorkerOutput::panicked();
         };
+        let scratch = direct_match.new_scratch();
         let profile = R::new_program_state(self.sealed.program());
         let mut accum = WorkerAccum::<_, I, R> {
             direct_match,
+            scratch,
             program: self.sealed.program(),
+            screen_mode: self.screen_mode,
             instruments: self.instruments.clone(),
             profile,
-            unused_rows: Vec::new(),
             live_file_indices: Vec::new(),
             replayed_file_indices: Vec::new(),
             stats: BatchExecutionStats::zero(),
@@ -435,8 +442,8 @@ where
             let step_ctx = SharedStepContext {
                 loader: self.loader,
                 sink: self.sink,
-                cache_table: self.cache_table,
-                recorder: self.recorder,
+                cache_table: self.cache.table,
+                recorder: self.cache.recorder,
                 budget,
             };
             match self.entries.get(file_index.0) {

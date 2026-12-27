@@ -1,4 +1,4 @@
-//! Profiled `TrieDispatchServicePort` implementation.
+//! Stateless profiled `TrieDispatchServicePort` implementation.
 
 mod cursor;
 mod gates;
@@ -10,7 +10,7 @@ use self::gates::SiblingEdgesCache;
 use self::lookup::{trie_is_empty, trie_is_live};
 use self::stack::TrieFrameStack;
 use super::interface::{
-    TrieDispatchInput, TrieDispatchServicePort, TrieDispatchSessionServicePort,
+    TrieDispatchInput, TrieDispatchScratch, TrieDispatchServicePort, TrieDispatchSessionServicePort,
 };
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::schema::{ClauseId, DedupGen};
@@ -19,35 +19,19 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
 
-/// Reusable per-file deduplication state owned by `TrieDispatchService`.
-pub(super) struct TrieDispatchState {
-    /// Monotonic generation counter incremented when fan-out requires deduplication.
-    pub(super) node_gen: DedupGen,
-    /// Last generation in which each clause was emitted.
-    pub(super) dispatched_gen: Vec<DedupGen>,
-    /// Current generation epoch used to detect wrap-around.
-    pub(super) gen_epoch: DedupGen,
-}
+/// Alias for internal cursor code mutating per-worker deduplication state.
+pub(super) type TrieDispatchState = TrieDispatchScratch;
 
-/// Contiguous-arena trie dispatcher with per-file deduplication state and instrumentation.
+/// Stateless contiguous-arena trie dispatcher retaining only instrumentation.
 pub(super) struct TrieDispatchService<I> {
     /// Performance instrumentation recorder.
     instruments: I,
-    /// Reusable deduplication state reset once per file.
-    state: TrieDispatchState,
 }
 
 impl<I: Instruments> TrieDispatchService<I> {
-    /// Construct a new trie dispatch service bound to `instruments`.
+    /// Construct a new stateless trie dispatch service bound to `instruments`.
     pub(super) const fn new(instruments: I) -> Self {
-        Self {
-            instruments,
-            state: TrieDispatchState {
-                node_gen: DedupGen(0),
-                dispatched_gen: Vec::new(),
-                gen_epoch: DedupGen(0),
-            },
-        }
+        Self { instruments }
     }
 }
 
@@ -57,24 +41,29 @@ impl<I: Instruments> TrieDispatchServicePort for TrieDispatchService<I> {
     where
         Self: 'a;
 
-    fn reset_file(&mut self, clause_count: Count) {
-        let state = &mut self.state;
+    fn new_scratch(&self) -> TrieDispatchScratch {
+        TrieDispatchScratch::empty()
+    }
+
+    fn reset_file(&self, scratch: &mut TrieDispatchScratch, clause_count: Count) {
         self.instruments
             .measure_leaf(PointName::from(module_path!()), || {
-                state.node_gen = DedupGen(0);
-                if state.dispatched_gen.len() < clause_count.0 {
-                    state.dispatched_gen.resize(clause_count.0, DedupGen(0));
+                scratch.node_gen = DedupGen(0);
+                if scratch.dispatched_gen.len() < clause_count.0 {
+                    scratch.dispatched_gen.resize(clause_count.0, DedupGen(0));
                 }
-                state.dispatched_gen.fill(DedupGen(0));
-                state.gen_epoch = DedupGen(0);
+                scratch.dispatched_gen.fill(DedupGen(0));
+                scratch.gen_epoch = DedupGen(0);
             });
     }
 }
 
-/// Per-file trie dispatch reader borrowing the owning trie-dispatch service and one live syntax tree.
+/// Per-file trie dispatch reader borrowing the stateless service, worker scratch, and one live syntax tree.
 pub(super) struct TrieDispatchReader<'a, Owner, T: SyntaxTreeServicePort> {
-    /// Mutable borrow of the owning trie-dispatch service.
-    owner: &'a mut Owner,
+    /// Immutable borrow of the owning trie-dispatch service.
+    owner: &'a Owner,
+    /// Reusable per-worker deduplication state.
+    scratch: &'a mut TrieDispatchScratch,
     /// Borrow of the live native syntax tree.
     tree: &'a T,
     /// Reusable buffer for field children and node children queries.
@@ -84,11 +73,16 @@ pub(super) struct TrieDispatchReader<'a, Owner, T: SyntaxTreeServicePort> {
 }
 
 impl<'a, Owner, T: SyntaxTreeServicePort> TrieDispatchReader<'a, Owner, T> {
-    /// Bind a trie-dispatch service and syntax tree for one file walk.
+    /// Bind a trie-dispatch service, worker scratch, and syntax tree for one file walk.
     #[inline]
-    pub(super) fn with(owner: &'a mut Owner, tree: &'a T) -> Self {
+    pub(super) fn with(
+        owner: &'a Owner,
+        scratch: &'a mut TrieDispatchScratch,
+        tree: &'a T,
+    ) -> Self {
         Self {
             owner,
+            scratch,
             tree,
             field_buf: Vec::new(),
             stack: TrieFrameStack::empty(),
@@ -96,12 +90,12 @@ impl<'a, Owner, T: SyntaxTreeServicePort> TrieDispatchReader<'a, Owner, T> {
     }
 }
 
-impl<'a, Owner, T: SyntaxTreeServicePort> From<(&'a mut Owner, &'a T)>
+impl<'a, Owner, T: SyntaxTreeServicePort> From<(&'a Owner, &'a mut TrieDispatchScratch, &'a T)>
     for TrieDispatchReader<'a, Owner, T>
 {
     #[inline]
-    fn from((owner, tree): (&'a mut Owner, &'a T)) -> Self {
-        Self::with(owner, tree)
+    fn from((owner, scratch, tree): (&'a Owner, &'a mut TrieDispatchScratch, &'a T)) -> Self {
+        Self::with(owner, scratch, tree)
     }
 }
 
@@ -115,7 +109,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TrieDispatchSessionServicePort<T:
         input: TrieDispatchInput<'_, T::Node>,
         out: &mut Vec<ClauseId>,
     ) -> Result<(), WalkError> {
-        let state = &mut self.owner.state;
+        let state = &mut *self.scratch;
         let tree = self.tree;
         let field_buf = &mut self.field_buf;
         let stack = &mut self.stack;

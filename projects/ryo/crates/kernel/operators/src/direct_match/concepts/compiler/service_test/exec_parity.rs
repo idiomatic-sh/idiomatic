@@ -7,25 +7,24 @@ use crate::direct_match::concepts::{
 };
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::interface::DirectMatchServicePort as _;
-use crate::direct_match::schema::FileContext;
+use crate::direct_match::schema::{FileContext, ScreenMode};
 use crate::factory as root_factory;
 use crate::walk_runner;
 use instrumentation::Off;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, FlowRegion, RawComment, ScopedAnnotation, SuppressionRequest, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator,
-    OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, WalkDecision,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxToken, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxTreeProviderServicePort,
     SyntaxTreeSessionServicePort,
 };
@@ -45,16 +44,6 @@ use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use std::cell::Cell;
 
-struct PublishPolicy;
-
-impl PolicyServicePort for PublishPolicy {
-    type Facts = ();
-    fn prepare(&self, _source: ByteSlice<'_>, _annotations: &[ScopedAnnotation], (): &mut ()) {}
-    fn decide(&self, (): &(), _request: SuppressionRequest<'_>) -> Disposition {
-        Disposition::Publish
-    }
-}
-
 #[derive(Clone)]
 struct MiniNode {
     facts: NodeFacts,
@@ -65,6 +54,7 @@ struct MiniNode {
 
 struct MiniProvider {
     nodes: Vec<MiniNode>,
+    escape_introducers: EscapeIntroducers,
     parses: Cell<usize>,
 }
 
@@ -231,9 +221,11 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
     fn token_fact(
         &self,
         _owner: Self::Node,
@@ -310,6 +302,10 @@ impl SyntaxTreeProviderServicePort for MiniProvider {
             token_properties: SyntaxPropertyMask::ALL,
             static_name_raw_bytes: RawNameNormalization::Normalized,
             string_decoded_source: StringDecodedSource::LocalSpan,
+            escape_introducers: self.escape_introducers,
+            binding_target_source: BindingTargetSource::Verbatim,
+            scoped_directives: DirectiveSupport::Unsupported,
+            binding_root_axis: BindingRootSupport::Unsupported,
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }
@@ -322,9 +318,8 @@ fn run_plans(
 ) -> Result<Vec<(usize, u32, u32)>, DirectCompileError> {
     let comp = compiler::factory::new(Off);
     let program = comp.compile_with_capabilities(&[], provider.capabilities(), plans)?;
-    let policy = PublishPolicy;
-    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
-    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let pass = walk_runner::concepts::walk_pass::factory::new(
         screener::factory::new(sc_eval, Off),
         token_roots::factory::new(Off),
@@ -337,14 +332,18 @@ fn run_plans(
         eval,
         Off,
     );
-    let mut exec = root_factory::new(provider, runner, Off);
+    let exec = root_factory::new(provider, runner, Off);
+    let mut scratch = exec.new_scratch();
     let hits = exec
         .execute(
+            &mut scratch,
             &program,
             FileContext::from("sample.json"),
             ByteSlice::from(source),
+            ScreenMode::Screened,
         )
-        .expect("execute");
+        .expect("execute")
+        .hits;
     Ok(hits
         .into_iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))
@@ -413,6 +412,7 @@ fn nested_field_split_pack_matches_unsplit_individual_evaluation() -> Result<(),
     }
     let provider = MiniProvider {
         nodes,
+        escape_introducers: EscapeIntroducers::Backslash,
         parses: Cell::new(0),
     };
     let rule_keys = ["enum", "description", "$ref", "font-family", "eval"];
@@ -478,57 +478,66 @@ fn string_decoded_rare_byte_screen_skips_plain_files_and_preserves_escaped_hits(
         },
         alternatives: Vec::new(),
     };
-    let make_provider = |len: u32, decoded: &str| MiniProvider {
-        nodes: vec![
-            MiniNode {
-                facts: NodeFacts {
-                    kind: KindBits(1),
-                    field: FieldCode(0),
-                    tag: OperatorTag::Absent,
-                    span: ByteSpan {
-                        start: Offset(0),
-                        end: Offset(len),
+    let make_provider =
+        |len: u32, decoded: &str, escape_introducers: EscapeIntroducers| MiniProvider {
+            nodes: vec![
+                MiniNode {
+                    facts: NodeFacts {
+                        kind: KindBits(1),
+                        field: FieldCode(0),
+                        tag: OperatorTag::Absent,
+                        span: ByteSpan {
+                            start: Offset(0),
+                            end: Offset(len),
+                        },
                     },
+                    children: vec![1],
+                    static_name: None,
+                    decoded: None,
                 },
-                children: vec![1],
-                static_name: None,
-                decoded: None,
-            },
-            MiniNode {
-                facts: NodeFacts {
-                    kind: KindBits(2),
-                    field: FieldCode(1),
-                    tag: OperatorTag::Absent,
-                    span: ByteSpan {
-                        start: Offset(0),
-                        end: Offset(len),
+                MiniNode {
+                    facts: NodeFacts {
+                        kind: KindBits(2),
+                        field: FieldCode(1),
+                        tag: OperatorTag::Absent,
+                        span: ByteSpan {
+                            start: Offset(0),
+                            end: Offset(len),
+                        },
                     },
+                    children: Vec::new(),
+                    static_name: None,
+                    decoded: Some(decoded.to_owned()),
                 },
-                children: Vec::new(),
-                static_name: None,
-                decoded: Some(decoded.to_owned()),
-            },
-        ],
-        parses: Cell::new(0),
-    };
+            ],
+            escape_introducers,
+            parses: Cell::new(0),
+        };
 
     // 1. Plain file without `(`, `\`, or `&` is screened out with 0 parses.
     let raw_src = b"plain description text";
-    let plain_prov = make_provider(22, "plain description text");
+    let plain_prov = make_provider(22, "plain description text", EscapeIntroducers::Backslash);
     let plain_hits = run_plans(&plain_prov, std::slice::from_ref(&plan), raw_src)?;
     assert_eq!(plain_hits.len(), 0);
     assert_eq!(plain_prov.parses.get(), 0);
 
     // 2. JSON backslash escape `\u0028` bypasses literal `(` via `\` sentinel -> 1 hit!
     let esc_json = br"eval\u0028x";
-    let esc_prov = make_provider(11, "eval(x");
+    let esc_prov = make_provider(11, "eval(x", EscapeIntroducers::Backslash);
     let esc_hits = run_plans(&esc_prov, std::slice::from_ref(&plan), esc_json)?;
     assert_eq!(esc_prov.parses.get(), 1);
     assert_eq!(esc_hits.len(), 1);
 
-    // 3. HTML/Markdown entity `&#40;` bypasses literal `(` via `&` sentinel -> 1 hit!
+    // 3. Under EscapeIntroducers::Backslash (no `&` sentinel), `&` alone screens out cleanly!
+    let amp_only = b"a && b";
+    let amp_prov = make_provider(6, "a && b", EscapeIntroducers::Backslash);
+    let amp_hits = run_plans(&amp_prov, std::slice::from_ref(&plan), amp_only)?;
+    assert_eq!(amp_prov.parses.get(), 0);
+    assert_eq!(amp_hits.len(), 0);
+
+    // 4. Under EscapeIntroducers::BackslashAndAmpersand, HTML/Markdown entity `&#40;` hits via `&` sentinel!
     let entity_md = b"eval&#40;x";
-    let entity_prov = make_provider(10, "eval(x");
+    let entity_prov = make_provider(10, "eval(x", EscapeIntroducers::BackslashAndAmpersand);
     let entity_hits = run_plans(&entity_prov, &[plan], entity_md)?;
     assert_eq!(entity_prov.parses.get(), 1);
     assert_eq!(entity_hits.len(), 1);

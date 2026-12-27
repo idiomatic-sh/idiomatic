@@ -1,12 +1,14 @@
 //! R3.05 scaling proofs for `DescKeyCache` growth, pinned nested `CollectKeys`, and O(log N) binary search.
 
-use super::super::super::super::interface::MatcherSessionServicePort as _;
+use super::super::super::super::interface::{
+    MatcherServicePort as _, MatcherSessionServicePort as _,
+};
 use super::super::super::super::types::{MatchTarget, NodeStep, RootTokenCache};
 use super::super::super::MatcherService;
 use super::{ChainNode, ChainTree, default_test_caps, mk_facts};
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-use crate::direct_match::schema::{ClauseId, DirectProgram, MatcherTiming, SourceBytes};
+use crate::direct_match::schema::{ClauseId, DirectProgram, QuietMatcherObserver, SourceBytes};
 use instrumentation::Off;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort as _;
 use ryo_language::{Count, KindBits, SyntaxProperty};
@@ -25,8 +27,14 @@ struct RunMetrics {
 }
 
 fn run_matcher_root(prog: &DirectProgram, tree: &ChainTree, src_len: usize) -> RunMetrics {
-    let mut matcher = MatcherService::new(Off);
-    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, tree));
+    let matcher = MatcherService::new(Off);
+    let mut scratch = matcher.new_scratch();
+    let mut session = super::super::super::MatcherSessionService::from((
+        &matcher,
+        &mut scratch,
+        tree,
+        QuietMatcherObserver,
+    ));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
     let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
@@ -38,7 +46,6 @@ fn run_matcher_root(prog: &DirectProgram, tree: &ChainTree, src_len: usize) -> R
         base_anc_counts: &[],
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
-        timing: MatcherTiming::Unobserved,
     };
     session.begin_node(0, RootTokenCache::Direct);
     let mut target = MatchTarget {

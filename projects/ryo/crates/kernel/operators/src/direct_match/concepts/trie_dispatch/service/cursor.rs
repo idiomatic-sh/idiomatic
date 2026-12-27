@@ -1,7 +1,9 @@
 //! Explicit-stack cursor traversal for multi-branch and non-root `DispatchTrie` steps.
 
 use super::TrieDispatchState;
-use super::gates::{SiblingEdgesCache, SingleLeafSpec, gate_is_trivial, resolve_sib_edges};
+use super::gates::{
+    SiblingEdgesCache, SingleLeafSpec, admit_leaf_gate, gate_is_trivial, resolve_sib_edges,
+};
 use super::lookup::{
     kind_lut_all_dead, kind_lut_get, live_or_empty, lookup_split, split_branches_all_dead,
     trie_is_empty, trie_is_live,
@@ -139,9 +141,7 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
                 self.out.push(clause_id);
             } else {
                 let edges = resolve_sib_edges(tree, input.root, &mut self.sib_edges, gate);
-                if self
-                    .state
-                    .admit_leaf_gate(edges, input, clause_id, gate, self.dedup_gen)
+                if admit_leaf_gate(self.state, edges, input, clause_id, gate, self.dedup_gen)
                     == Flag::Raised
                 {
                     self.out.push(clause_id);
@@ -171,10 +171,14 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
                 self.out.push(clause_id);
             } else {
                 let edges = resolve_sib_edges(tree, input.root, &mut self.sib_edges, spec.gate);
-                if self
-                    .state
-                    .admit_leaf_gate(edges, input, clause_id, spec.gate, self.dedup_gen)
-                    == Flag::Raised
+                if admit_leaf_gate(
+                    self.state,
+                    edges,
+                    input,
+                    clause_id,
+                    spec.gate,
+                    self.dedup_gen,
+                ) == Flag::Raised
                 {
                     self.out.push(clause_id);
                 }

@@ -1,24 +1,26 @@
 //! Comment directives, suppression policies, rejected-file behavior, and relocated-span tests.
 
 mod round2_scaling;
+mod scoped_attributes;
 
 use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::{ExecutionProfile, ExtractPlan, FileContext, ProfileSink};
+use super::super::schema::{
+    ExecutionOptions, ExecutionProfile, ExtractPlan, FileContext, ProfileSink, ScreenMode,
+};
 use super::harness::{
-    FixtureNode, FixtureProvider, QuietKit, RecordingPolicy, eval_call_plan, make_exec,
-    make_leaf_node, make_node, sample_provider, span,
+    FixtureProvider, QuietKit, eval_call_plan, make_exec, make_leaf_node, make_node, run_screened,
+    sample_provider, span,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
-use ryo_language::walk::concepts::syntax_tree::schema::{AnnotationKind, NodeFacts, OperatorTag};
-use ryo_language::{FieldCode, KindBits, SuppressionKind, SyntaxAcceptance, SyntaxProperty};
+use ryo_language::{KindBits, SyntaxAcceptance, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EmissionPolicy, LineSpatialFilter, MatchClause, MatchCondition,
-    MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, PolicyRequest, PolicyScope,
-    SpanBound, StructuralMatch, StructuralTest,
+    MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, SpanBound, StructuralMatch,
+    StructuralTest,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
@@ -44,68 +46,28 @@ fn comment_directive_and_policy_suppression_and_rejected_files() {
     let source = b"// disable-next-line r\neval((x));\n";
 
     let provider = sample_provider(SyntaxAcceptance::Accepted);
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
-    let comment_hits = exec
-        .execute(
-            &program,
-            FileContext::from("src/a.ts"),
-            ByteSlice::from(source.as_slice()),
-        )
-        .expect("execute");
+    let comment_hits = run_screened(&provider, &program, "src/a.ts", source).expect("execute");
     assert_eq!(comment_hits, Vec::new());
     assert_eq!(provider.comment_calls.get(), 1);
 
-    let mut annotated_provider = sample_provider(SyntaxAcceptance::Accepted);
-    annotated_provider.annotation_kind = AnnotationKind::Kind(KindBits(11));
-    annotated_provider.nodes[0].children.push(5);
-    annotated_provider.nodes.push(FixtureNode {
-        facts: NodeFacts {
-            kind: KindBits(11),
-            field: FieldCode(0),
-            tag: OperatorTag::Absent,
-            span: span(0, 11),
-        },
-        children: vec![],
-        fact_name: None,
-        fact_number: None,
-    });
-    let attr_source = b"#[allow(r)]            eval((x));\n";
-    let suppress_plan = eval_call_plan(
-        "^src/",
-        EmissionPolicy::Suppress(PolicyRequest {
-            kind: SuppressionKind::Attributes,
-            argument: WordText::from("r".to_owned()),
-            owner: PolicyScope::Finding,
-        }),
-    );
-    let suppress_prog = compiler
-        .compile_with_capabilities(&[], super::harness::test_caps(), &[suppress_plan])
-        .expect("compile");
-    let suppress_policy = RecordingPolicy::default();
-    let mut exec_sup = make_exec(&annotated_provider, &suppress_policy);
-    let sup_hits = exec_sup
-        .execute(
-            &suppress_prog,
-            FileContext::from("src/a.rs"),
-            ByteSlice::from(attr_source.as_slice()),
-        )
-        .expect("execute");
-    assert_eq!(sup_hits, Vec::new());
-    assert_eq!(suppress_policy.prepare_calls.get(), 1);
-
     let rejected = sample_provider(SyntaxAcceptance::Rejected);
-    let mut exec_rej = make_exec(&rejected, &policy);
+    let exec_rej = make_exec(&rejected);
+    let mut rej_scratch = exec_rej.new_scratch();
     let plan_unc = eval_call_plan("^src/", EmissionPolicy::Unconditional);
     let prog_unc = compiler
         .compile_with_capabilities(&[], super::harness::test_caps(), &[plan_unc])
         .expect("compile");
-    let rej_result = exec_rej.execute(
-        &prog_unc,
-        FileContext::from("src/a.ts"),
-        ByteSlice::from(source.as_slice()),
-    );
-    assert_eq!(rej_result, Err(WalkError::Rejected));
+    let rej_result = exec_rej
+        .execute(
+            &mut rej_scratch,
+            &prog_unc,
+            FileContext::from("src/a.ts"),
+            ByteSlice::from(source.as_slice()),
+            ScreenMode::Screened,
+        )
+        .expect("execute surfaces honest rejected acceptance");
+    assert_eq!(rej_result.acceptance, SyntaxAcceptance::Rejected);
+    assert_eq!(rej_result.hits, Vec::new());
 }
 
 fn build_rejected_syntax_plans() -> [MatchPlan; 3] {
@@ -189,53 +151,66 @@ fn syntax_independent_file_and_line_rules_run_on_rejected_syntax() {
         nodes: vec![make_node(1, 0, 0, 22, Vec::new())],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Rejected,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
     let src = b"broken (\nBADLINE here\n";
-    let mut unused_rows = Vec::new();
     let outcome = exec
         .execute_and_extract(
+            &mut scratch,
             &prog,
             ExtractPlan::None,
             FileContext::from("bad.txt"),
             ByteSlice::from(&src[..]),
-            ProfileSink::Quiet,
-            &mut unused_rows,
+            ExecutionOptions {
+                mode: ScreenMode::Screened,
+                profile: ProfileSink::Quiet,
+            },
         )
         .expect("execute_and_extract surfaces rejected acceptance with syntax-independent hits");
     assert_eq!(outcome.acceptance, SyntaxAcceptance::Rejected);
     let rules: Vec<usize> = outcome.hits.iter().map(|hit| hit.rule.0).collect();
     assert_eq!(rules, vec![0, 1]);
-    assert_eq!(
-        exec.execute(
+    let exec_out = exec
+        .execute(
+            &mut scratch,
             &prog,
             FileContext::from("bad.txt"),
-            ByteSlice::from(&src[..])
-        ),
-        Err(WalkError::Rejected)
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )
+        .expect("execute surfaces rejected acceptance");
+    assert_eq!(exec_out.acceptance, SyntaxAcceptance::Rejected);
+    assert_eq!(
+        exec_out
+            .hits
+            .iter()
+            .map(|hit| hit.rule.0)
+            .collect::<Vec<_>>(),
+        vec![0, 1]
     );
     let mut profile = ExecutionProfile::empty();
-    assert_eq!(
-        exec.execute_profiled(
+    let prof_out = exec
+        .execute_profiled(
+            &mut scratch,
             &prog,
             FileContext::from("bad.txt"),
             ByteSlice::from(&src[..]),
             &mut profile,
-        ),
-        Err(WalkError::Rejected)
-    );
+        )
+        .expect("execute_profiled surfaces rejected acceptance");
+    assert_eq!(prof_out.acceptance, SyntaxAcceptance::Rejected);
 }
 
 #[test]
 fn comment_governed_line_rules_reject_invalid_syntax_and_honor_comments_on_accepted_trees() {
     let compiler = compiler::factory::new(QuietKit);
-    let policy = RecordingPolicy::default();
     let comment_line_plan = MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
@@ -274,22 +249,26 @@ fn comment_governed_line_rules_reject_invalid_syntax_and_honor_comments_on_accep
             span: span(17, 33),
             body: span(18, 33),
         }],
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Rejected,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let mut exec_raw = make_exec(&raw_rejected_provider, &policy);
-    let mut unused_rows = Vec::new();
+    let exec_raw = make_exec(&raw_rejected_provider);
+    let mut raw_scratch = exec_raw.new_scratch();
     let rej_outcome = exec_raw
         .execute_and_extract(
+            &mut raw_scratch,
             &comment_prog,
             ExtractPlan::None,
             FileContext::from("bad.py"),
             ByteSlice::from(&src_with_comment[..]),
-            ProfileSink::Quiet,
-            &mut unused_rows,
+            ExecutionOptions {
+                mode: ScreenMode::Screened,
+                profile: ProfileSink::Quiet,
+            },
         )
         .expect("execute_and_extract preserves rejected acceptance with lexical hits");
     assert_eq!(rej_outcome.acceptance, SyntaxAcceptance::Rejected);
@@ -299,14 +278,16 @@ fn comment_governed_line_rules_reject_invalid_syntax_and_honor_comments_on_accep
         .map(|hit| (hit.start.0, hit.end.0))
         .collect();
     assert_eq!(rej_spans, vec![(34, 46)]);
-    assert_eq!(
-        exec_raw.execute(
+    let raw_exec = exec_raw
+        .execute(
+            &mut raw_scratch,
             &comment_prog,
             FileContext::from("bad.py"),
             ByteSlice::from(&src_with_comment[..]),
-        ),
-        Err(WalkError::Rejected)
-    );
+            ScreenMode::Screened,
+        )
+        .expect("execute preserves rejected acceptance");
+    assert_eq!(raw_exec.acceptance, SyntaxAcceptance::Rejected);
 
     let accepted_provider = FixtureProvider {
         nodes: vec![make_node(1, 0, 0, 47, Vec::new())],
@@ -315,19 +296,14 @@ fn comment_governed_line_rules_reject_invalid_syntax_and_honor_comments_on_accep
             span: span(17, 33),
             body: span(18, 33),
         }],
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let mut exec_ok = make_exec(&accepted_provider, &policy);
-    let hits = exec_ok
-        .execute(
-            &comment_prog,
-            FileContext::from("ok.py"),
-            ByteSlice::from(&src_with_comment[..]),
-        )
+    let hits = run_screened(&accepted_provider, &comment_prog, "ok.py", src_with_comment)
         .expect("accepted tree must execute comment-governed line rule with real comments");
     let spans: Vec<(u32, u32)> = hits.iter().map(|hit| (hit.start.0, hit.end.0)).collect();
     assert_eq!(
@@ -339,10 +315,7 @@ fn comment_governed_line_rules_reject_invalid_syntax_and_honor_comments_on_accep
 
 #[test]
 fn synthesized_qualified_name_never_prefilters_out_verbatim_provider() {
-    use ryo_relations::description::types::{
-        MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-        SyntaxPropertyMask,
-    };
+    use ryo_relations::description::types::{ProviderCapabilities, RawNameNormalization};
 
     let compiler = compiler::factory::new(QuietKit);
     let qual_plan = MatchPlan {
@@ -370,11 +343,8 @@ fn synthesized_qualified_name_never_prefilters_out_verbatim_provider() {
         alternatives: Vec::new(),
     };
     let verbatim_caps = ProviderCapabilities {
-        supported_properties: SyntaxPropertyMask::ALL,
-        token_properties: SyntaxPropertyMask::ALL,
         static_name_raw_bytes: RawNameNormalization::VerbatimOrBackslashEscaped,
-        string_decoded_source: StringDecodedSource::LocalSpan,
-        multi_valued_fields: MultiValuedFields::EMPTY,
+        ..super::harness::test_caps()
     };
     let prog = compiler
         .compile_with_capabilities(&[], verbatim_caps, &[qual_plan])
@@ -387,23 +357,27 @@ fn synthesized_qualified_name_never_prefilters_out_verbatim_provider() {
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
 
     let synthesized_src = b"print(1)";
     let hits = exec
         .execute(
+            &mut scratch,
             &prog,
             FileContext::from("a.py"),
             ByteSlice::from(&synthesized_src[..]),
+            ScreenMode::Screened,
         )
-        .expect("execute synthesized qualified_name");
+        .expect("execute synthesized qualified_name")
+        .hits;
     assert_eq!(provider.parses.get(), 1);
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].start.0, hits[0].end.0), (0, 5));
@@ -442,18 +416,26 @@ fn distinct_ast_nodes_sharing_relocated_span_preserve_multiplicity() {
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let policy = RecordingPolicy::default();
-    let mut exec = make_exec(&provider, &policy);
+    let exec = make_exec(&provider);
+    let mut scratch = exec.new_scratch();
     let src = b"x: \"[item1, item2]\"\n";
     let hits = exec
-        .execute(&prog, FileContext::from("a.py"), ByteSlice::from(&src[..]))
-        .expect("execute");
+        .execute(
+            &mut scratch,
+            &prog,
+            FileContext::from("a.py"),
+            ByteSlice::from(&src[..]),
+            ScreenMode::Screened,
+        )
+        .expect("execute")
+        .hits;
     let got: Vec<(u32, u32)> = hits.iter().map(|hit| (hit.start.0, hit.end.0)).collect();
     assert_eq!(got, vec![(3, 19), (3, 19)]);
 }
@@ -470,11 +452,12 @@ fn directive_provider(
         ],
         tokens: Vec::new(),
         comments,
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     }
 }
 
@@ -536,7 +519,6 @@ fn comment_directives_enforce_standalone_audit_leader_and_bracket_lines() {
     let prog = compiler
         .compile_with_capabilities(&[], super::harness::test_caps(), &plans)
         .expect("compile");
-    let policy = RecordingPolicy::default();
 
     // 1. Embedded directive inside own-line comment is trailing (not standalone) so disable/next do not apply to following lines.
     let src_nested = b"# note # disable[r1]\n# note # next[r1]\nhit\n";
@@ -554,14 +536,18 @@ fn comment_directives_enforce_standalone_audit_leader_and_bracket_lines() {
             },
         ],
     );
-    let mut exec_nested = make_exec(&provider_nested, &policy);
+    let exec_nested = make_exec(&provider_nested);
+    let mut nested_scratch = exec_nested.new_scratch();
     let hits_nested = exec_nested
         .execute(
+            &mut nested_scratch,
             &prog,
             FileContext::from("a.py"),
             ByteSlice::from(&src_nested[..]),
+            ScreenMode::Screened,
         )
-        .expect("execute nested");
+        .expect("execute nested")
+        .hits;
     let got_nested: Vec<(usize, u32, u32)> = hits_nested
         .iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))
@@ -584,14 +570,18 @@ fn comment_directives_enforce_standalone_audit_leader_and_bracket_lines() {
             },
         ],
     );
-    let mut exec_bracket = make_exec(&provider_bracket, &policy);
+    let exec_bracket = make_exec(&provider_bracket);
+    let mut bracket_scratch = exec_bracket.new_scratch();
     let hits_bracket = exec_bracket
         .execute(
+            &mut bracket_scratch,
             &prog,
             FileContext::from("a.py"),
             ByteSlice::from(&src_bracket[..]),
+            ScreenMode::Screened,
         )
-        .expect("execute bracket");
+        .expect("execute bracket")
+        .hits;
     let got_bracket: Vec<(usize, u32, u32)> = hits_bracket
         .iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))
@@ -683,7 +673,6 @@ fn execute_and_extract_runs_single_session_and_preserves_rejected_acceptance() {
     use super::super::schema::{ExecutionProfile, ExtractPlan, ProfileSink};
 
     let (prog, extract_prog) = build_mixed_match_and_extract_programs();
-    let policy = RecordingPolicy::default();
 
     // 1. Accepted file: mixed match + extract executes in ONE single provider parse session.
     let accepted_src = b"bad()\nBADLINE\n";
@@ -694,23 +683,31 @@ fn execute_and_extract_runs_single_session_and_preserves_rejected_acceptance() {
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Accepted,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let mut exec_acc = make_exec(&accepted_provider, &policy);
+    let exec_acc = make_exec(&accepted_provider);
+    let mut acc_scratch = exec_acc.new_scratch();
     let mut profile = ExecutionProfile::from(&prog);
     let mut acc_rows = Vec::new();
     let outcome = exec_acc
         .execute_and_extract(
+            &mut acc_scratch,
             &prog,
-            ExtractPlan::Extract(&extract_prog),
+            ExtractPlan::Extract {
+                program: &extract_prog,
+                rows: &mut acc_rows,
+            },
             FileContext::from("bad_ok.py"),
             ByteSlice::from(&accepted_src[..]),
-            ProfileSink::Profiled(&mut profile),
-            &mut acc_rows,
+            ExecutionOptions {
+                mode: ScreenMode::Screened,
+                profile: ProfileSink::Profiled(&mut profile),
+            },
         )
         .expect("accepted execute_and_extract succeeds");
     assert_eq!(accepted_provider.parses.get(), 1, "must parse only once");
@@ -718,8 +715,7 @@ fn execute_and_extract_runs_single_session_and_preserves_rejected_acceptance() {
     assert_eq!(outcome.hits.len(), 2);
     assert_eq!(acc_rows.len(), 1);
 
-    // 2. Rejected file: preserves `SyntaxAcceptance::Rejected`, drops all hits & extracted rows,
-    // and never runs an alternate raw-source VM or second synthetic tree.
+    // 2. Rejected file: preserves `SyntaxAcceptance::Rejected`, drops all AST hits & extracted rows.
     let rejected_src = b"broken (\nBADLINE\n";
     let rejected_provider = FixtureProvider {
         nodes: vec![
@@ -728,22 +724,30 @@ fn execute_and_extract_runs_single_session_and_preserves_rejected_acceptance() {
         ],
         tokens: Vec::new(),
         comments: Vec::new(),
-        annotation_kind: AnnotationKind::Absent,
+        scoped_directives: Vec::new(),
         acceptance: SyntaxAcceptance::Rejected,
         parses: Cell::new(0),
         fact_calls: Cell::new(0),
         comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
     };
-    let mut exec_rej = make_exec(&rejected_provider, &policy);
+    let exec_rej = make_exec(&rejected_provider);
+    let mut rej_scratch = exec_rej.new_scratch();
     let mut rej_rows = Vec::new();
     let rej_outcome = exec_rej
         .execute_and_extract(
+            &mut rej_scratch,
             &prog,
-            ExtractPlan::Extract(&extract_prog),
+            ExtractPlan::Extract {
+                program: &extract_prog,
+                rows: &mut rej_rows,
+            },
             FileContext::from("bad.py"),
             ByteSlice::from(&rejected_src[..]),
-            ProfileSink::Quiet,
-            &mut rej_rows,
+            ExecutionOptions {
+                mode: ScreenMode::Screened,
+                profile: ProfileSink::Quiet,
+            },
         )
         .expect("rejected execute_and_extract surfaces honest acceptance");
     assert_eq!(rejected_provider.parses.get(), 1, "must parse only once");
@@ -764,6 +768,7 @@ fn execute_and_extract_runs_single_session_and_preserves_rejected_acceptance() {
     let mut err_rows = Vec::new();
     assert_eq!(
         exec_rej.extract_rows(
+            &mut rej_scratch,
             &extract_prog,
             FileContext::from("bad.py"),
             ByteSlice::from(&rejected_src[..]),

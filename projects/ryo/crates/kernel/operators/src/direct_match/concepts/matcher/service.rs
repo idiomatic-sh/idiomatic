@@ -3,14 +3,15 @@
 use super::constants::UNRESOLVED_FI;
 use super::interface::{MatcherServicePort, MatcherSessionServicePort};
 use super::types::{
-    Cand, MatchTarget, MatcherState, MatcherWorkerScratch, NodeStep, RootNode, RootTokenCache,
-    RootTokenState, TimeStamp, TokenRootAnchor, VmRun,
+    Cand, MatchTarget, MatcherScratch, MatcherState, MatcherWorkerScratch, RootNode,
+    RootTokenCache, RootTokenState, TokenRootAnchor, VmRun,
 };
-use crate::direct_match::schema::{ClauseId, CompiledClause, MatcherTiming, Nanos};
+use crate::direct_match::schema::{ClauseId, CompiledClause, MatcherObserver};
 use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
+use std::mem;
 
 mod axes;
 mod axes_ancestors;
@@ -24,31 +25,26 @@ mod descendant_keyed_index;
 mod dispatch;
 mod keyed;
 mod keyed_extract;
-mod local;
+pub(crate) mod local;
 mod local_join;
 mod session;
 mod session_end_sub;
 mod sibling;
 mod sibling_items;
 
-/// Concrete `MatcherServicePort` retaining instrumentation and reusable worker-local scratch buffers.
+/// Stateless concrete `MatcherServicePort` retaining only the instrumentation kit.
 pub(super) struct MatcherService<I> {
     /// Instrumentation kit borrowed into per-file matcher sessions.
     instruments: I,
-    /// Lifetime-free reusable scratch buffers persisted across files on this worker.
-    scratch: MatcherWorkerScratch,
 }
 
 impl<I> MatcherService<I>
 where
     I: Instruments,
 {
-    /// Construct a `MatcherService` retaining `instruments` and empty reusable scratch buffers.
-    pub(super) fn new(instruments: I) -> Self {
-        Self {
-            instruments,
-            scratch: MatcherWorkerScratch::new(),
-        }
+    /// Construct a stateless `MatcherService` retaining `instruments`.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
@@ -58,10 +54,14 @@ where
 {
     type Kit = I;
 
-    type Session<'a, T: SyntaxTreeServicePort + 'a>
-        = MatcherSessionService<'a, Self, T>
+    type Session<'a, T: SyntaxTreeServicePort + 'a, O: MatcherObserver>
+        = MatcherSessionService<'a, Self, T, O>
     where
         Self: 'a;
+
+    fn new_scratch(&self) -> MatcherScratch {
+        MatcherScratch::empty()
+    }
 
     #[inline]
     fn kit(&self) -> &Self::Kit {
@@ -71,10 +71,11 @@ where
 }
 
 /// Per-file bound matcher session borrowing the instrumentation kit, worker scratch home, and one live syntax tree.
-pub(super) struct MatcherSessionService<'a, Owner, T>
+pub(super) struct MatcherSessionService<'a, Owner, T, O>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     /// Instrumentation kit for timing and leaf measurement.
     pub(super) instruments: &'a Owner::Kit,
@@ -84,18 +85,22 @@ where
     pub(super) tree: &'a T,
     /// Reusable per-file VM scratch buffers and caches.
     pub(super) state: MatcherState<T::Node>,
+    /// Monomorphized zero-cost per-session timing observer (`QuietMatcherObserver` ZST on hot path).
+    pub(super) observer: O,
 }
 
-impl<'a, Owner, T> MatcherSessionService<'a, Owner, T>
+impl<'a, Owner, T, O> MatcherSessionService<'a, Owner, T, O>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     /// Construct a per-file matcher session borrowing `instruments`, `scratch_home`, and `tree`.
     pub(super) fn new(
         instruments: &'a Owner::Kit,
         scratch_home: &'a mut MatcherWorkerScratch,
         tree: &'a T,
+        observer: O,
     ) -> Self {
         let state = cache::take_state(scratch_home);
         Self {
@@ -103,44 +108,47 @@ where
             scratch_home,
             tree,
             state,
+            observer,
         }
     }
 
-    /// Capture a monotonic nanosecond timestamp when granular matcher timing is active.
+    /// Capture a monotonic nanosecond timestamp via the monomorphized observer.
     #[inline]
-    pub(super) fn stamp(&self, step: &NodeStep<'_, T::Node>) -> TimeStamp {
-        match step.timing {
-            MatcherTiming::Active(_) => TimeStamp::Recorded(Nanos(self.instruments.now_ns())),
-            MatcherTiming::Unobserved => TimeStamp::Unobserved,
-        }
+    pub(super) fn stamp(&self) -> O::Stamp {
+        self.observer.stamp(|| self.instruments.now_ns())
     }
 }
 
-impl<Owner, T> Drop for MatcherSessionService<'_, Owner, T>
+impl<Owner, T, O> Drop for MatcherSessionService<'_, Owner, T, O>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     fn drop(&mut self) {
         self.scratch_home.reclaim_from(&mut self.state);
     }
 }
 
-impl<'a, I, T> From<(&'a mut MatcherService<I>, &'a T)>
-    for MatcherSessionService<'a, MatcherService<I>, T>
+impl<'a, I, T, O> From<(&'a MatcherService<I>, &'a mut MatcherScratch, &'a T, O)>
+    for MatcherSessionService<'a, MatcherService<I>, T, O>
 where
     I: Instruments,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
-    fn from((owner, tree): (&'a mut MatcherService<I>, &'a T)) -> Self {
-        Self::new(&owner.instruments, &mut owner.scratch, tree)
+    fn from(
+        (owner, scratch, tree, observer): (&'a MatcherService<I>, &'a mut MatcherScratch, &'a T, O),
+    ) -> Self {
+        Self::new(&owner.instruments, &mut scratch.0, tree, observer)
     }
 }
 
-impl<Owner, T> MatcherSessionServicePort<T::Node> for MatcherSessionService<'_, Owner, T>
+impl<Owner, T, O> MatcherSessionServicePort<T::Node, O> for MatcherSessionService<'_, Owner, T, O>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     #[inline]
     fn reset_for_program(&mut self) {
@@ -212,5 +220,10 @@ where
             };
             dispatch::DispatchStage { svc: self }.run_vm(&mut run, root_cand)
         })
+    }
+
+    #[inline]
+    fn take_observer(&mut self) -> O {
+        mem::replace(&mut self.observer, O::empty())
     }
 }

@@ -7,7 +7,6 @@ use super::interface::{MultiFileRunEntryServicePort, StreamRunEntryServicePort};
 use super::schemas;
 use super::types::{MultiFileRunConfig, RunConfig};
 use instrumentation::Instruments;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 #[cfg(test)]
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
@@ -32,13 +31,14 @@ pub(crate) fn build_compiled<P, I>(
     config: RunConfig<I>,
 ) -> impl StreamRunEntryServicePort
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
     I: Instruments,
 {
-    let workflow = ryo_query::factory::new_parallel(
+    let workflow = ryo_query::factory::new_configured(
         program.into_sealed(),
         schemas::to_core_workers(config.workers),
         schemas::to_core_cache(config.cache),
+        config.screen_mode,
         config.instruments,
     );
     super::factory::new_streaming(workflow)
@@ -50,7 +50,7 @@ pub(crate) fn build_compiled_multi_file<P, I>(
     config: MultiFileRunConfig<I>,
 ) -> impl MultiFileRunEntryServicePort
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
     I: Instruments,
 {
     let compare_service = ryo_operators::compare::factory::new(config.instruments.clone());

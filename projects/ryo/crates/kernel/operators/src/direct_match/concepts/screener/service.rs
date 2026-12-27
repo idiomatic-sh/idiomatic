@@ -1,4 +1,4 @@
-//! Profiled `ScreenerServicePort` implementation.
+//! Stateless profiled `ScreenerServicePort` implementation.
 
 mod bytes;
 mod screen;
@@ -10,15 +10,15 @@ use super::constants::{
     POINT_REGEX,
 };
 use super::interface::ScreenerServicePort;
-use super::types::{
-    ActiveScreenView, CtrlMaskCache, MaxLineLenCache, ScreenWorkerScratch, Verdict,
-};
+use super::types::{ActiveScreenView, LexicalRootPlan, ScreenWorkerScratch, ScreenerScratch};
 use crate::direct_match::concepts::evaluator::interface::EvaluatorServicePort;
 use crate::direct_match::schema::{
-    ClauseId, DescendBits, DirectHit, DirectProgram, FileContext, FileScreenFlags, SourceBytes,
+    ClauseId, DirectHit, DirectProgram, FileContext, FileScreenFlags, SourceBytes,
 };
 use instrumentation::{Instruments, PointName};
-use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    LexicalFileServicePort, SyntaxTreeServicePort,
+};
 use ryo_language::{ByteSpan, Flag};
 
 /// Maximum retained capacity for per-rule hit tracking buffers across files.
@@ -77,104 +77,42 @@ pub(super) fn scan_rare_ctrl_for_test(src: SourceBytes<'_>) -> (u32, Flag) {
     bytes::scan_rare_ctrl_and_non_ascii(src)
 }
 
-/// Stateful per-worker file screener and table preparer.
+/// Reset Phase-1 hit tracking buffers in `scratch` while capping retained capacities.
+fn reset_hit_buffers(scratch: &mut ScreenWorkerScratch, rule_count: usize) {
+    scratch.hit_rules.clear();
+    let rule_cap = HIT_RULES_RETAIN_CAP.max(rule_count);
+    if scratch.hit_rules.capacity() > rule_cap {
+        scratch.hit_rules.shrink_to(rule_cap);
+    }
+    scratch.hit_rules.resize(rule_count, Flag::Lowered);
+    scratch.exclude_hit_spans.clear();
+    if scratch.exclude_hit_spans.capacity() > EXCLUDE_SPANS_RETAIN_CAP {
+        scratch
+            .exclude_hit_spans
+            .shrink_to(EXCLUDE_SPANS_RETAIN_CAP);
+    }
+    scratch.exclude_rule_hits.clear();
+    if scratch.exclude_rule_hits.capacity() > EXCLUDE_SPANS_RETAIN_CAP {
+        scratch
+            .exclude_rule_hits
+            .shrink_to(EXCLUDE_SPANS_RETAIN_CAP);
+    }
+    scratch.has_exclude_hit_spans = Flag::Lowered;
+    scratch.has_exclude_rule_hits = Flag::Lowered;
+}
+
+/// Stateless file screener and table preparer retaining only evaluator and instrumentation ports.
 pub(super) struct ScreenerService<E, I> {
     /// Predicate evaluator used for file-path guards.
     eval: E,
     /// Performance instrumentation recorder.
     instruments: I,
-    /// Reusable per-worker scratch buffers.
-    scratch: ScreenWorkerScratch,
 }
 
 impl<E: EvaluatorServicePort, I: Instruments> ScreenerService<E, I> {
-    /// Construct a new screener bound to `eval` and `instruments`.
-    pub(super) fn new(eval: E, instruments: I) -> Self {
-        Self {
-            eval,
-            instruments,
-            scratch: ScreenWorkerScratch {
-                admitted: Vec::new(),
-                admitted_bits: Vec::new(),
-                present_bits: Vec::new(),
-                checked_bits: Vec::new(),
-                lit_chunk_state: Vec::new(),
-                lit_sub_state: Vec::new(),
-                single_byte_cache: Vec::new(),
-                ci_present_bits: Vec::new(),
-                ci_chunk_scanned: Vec::new(),
-                finder_cache: Vec::new(),
-                regex_cache: Vec::new(),
-                non_ascii_verdict: Verdict::Pending,
-                rare_ctrl_mask: CtrlMaskCache::Pending,
-                max_line_len: MaxLineLenCache::Pending,
-                backslash_verdict: Verdict::Pending,
-                file_descend: DescendBits::empty(),
-                descend_unknown: Flag::Lowered,
-                has_token_roots: Flag::Lowered,
-                needs_tokens: Flag::Lowered,
-                needs_cfg: Flag::Lowered,
-                file_needs_ancestors: Flag::Lowered,
-                active_token_roots: Vec::new(),
-                active_flat_token_roots: Vec::new(),
-                active_tok_spans: Vec::new(),
-                has_exact_tok_spans: Flag::Lowered,
-                exclude_hit_spans: Vec::new(),
-                exclude_rule_hits: Vec::new(),
-                exclude_spans_exact: Flag::Lowered,
-                has_exclude_hit_spans: Flag::Lowered,
-                has_exclude_rule_hits: Flag::Lowered,
-                tok_precheck: Vec::new(),
-                tok_clause_survived: Vec::new(),
-                tok_clause_precheck: Vec::new(),
-                precheck_live_chunks: Vec::new(),
-                precheck_kind_range: Vec::new(),
-                precheck_touched_chunks: Vec::new(),
-                precheck_owner_by_kind: Vec::new(),
-                precheck_touched_owners: Vec::new(),
-                precheck_live_any_chunks: Vec::new(),
-                precheck_line_starts: Vec::new(),
-                kind_flags: Vec::new(),
-                kind_tok_scratch: Vec::new(),
-                trie_live: Vec::new(),
-                cached_tables_program: 0,
-                cached_delta_words: Vec::new(),
-                cached_extra_descend: DescendBits::empty(),
-                cached_descend_unknown: Flag::Lowered,
-                rule_has_emit: Vec::new(),
-                hit_rules: Vec::new(),
-            },
-        }
-    }
-
-    /// Inspect the cached `BaseAdmitState::program_id` stored in worker scratch (unit tests only).
-    #[cfg(test)]
-    pub(super) const fn cached_tables_program_for_test(&self) -> u64 {
-        self.scratch.cached_tables_program
-    }
-
-    /// Reset Phase-1 hit tracking buffers while capping retained capacities.
-    fn reset_hit_buffers(&mut self, rule_count: usize) {
-        self.scratch.hit_rules.clear();
-        let rule_cap = HIT_RULES_RETAIN_CAP.max(rule_count);
-        if self.scratch.hit_rules.capacity() > rule_cap {
-            self.scratch.hit_rules.shrink_to(rule_cap);
-        }
-        self.scratch.hit_rules.resize(rule_count, Flag::Lowered);
-        self.scratch.exclude_hit_spans.clear();
-        if self.scratch.exclude_hit_spans.capacity() > EXCLUDE_SPANS_RETAIN_CAP {
-            self.scratch
-                .exclude_hit_spans
-                .shrink_to(EXCLUDE_SPANS_RETAIN_CAP);
-        }
-        self.scratch.exclude_rule_hits.clear();
-        if self.scratch.exclude_rule_hits.capacity() > EXCLUDE_SPANS_RETAIN_CAP {
-            self.scratch
-                .exclude_rule_hits
-                .shrink_to(EXCLUDE_SPANS_RETAIN_CAP);
-        }
-        self.scratch.has_exclude_hit_spans = Flag::Lowered;
-        self.scratch.has_exclude_rule_hits = Flag::Lowered;
+    /// Construct a new stateless screener bound to `eval` and `instruments`.
+    pub(super) const fn new(eval: E, instruments: I) -> Self {
+        Self { eval, instruments }
     }
 }
 
@@ -184,8 +122,13 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
     where
         Self: 'a;
 
+    fn new_scratch(&self) -> ScreenerScratch {
+        ScreenerScratch::empty()
+    }
+
     fn screen_file(
-        &mut self,
+        &self,
+        scratch: &mut ScreenerScratch,
         program: &DirectProgram,
         file: FileContext<'_>,
         src: SourceBytes<'_>,
@@ -193,59 +136,66 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
         let any_guarded = self
             .instruments
             .measure(ScreenPoint::FileGuards.into(), || {
-                screen::run_file_guards(&self.eval, &mut self.scratch, program, file)
+                screen::run_file_guards(&self.eval, &mut scratch.0, program, file)
             });
         if any_guarded == Flag::Lowered {
-            screen::clear_screen_state(&mut self.scratch, program);
+            screen::clear_screen_state(&mut scratch.0, program);
             return Flag::Lowered;
         }
         let need_re = self.instruments.measure(ScreenPoint::Literal.into(), || {
-            screen::run_literal_screen(&mut self.scratch, program, src)
+            screen::run_literal_screen(&mut scratch.0, program, src)
         });
         if need_re == Flag::Raised {
             self.instruments.measure(ScreenPoint::Regex.into(), || {
-                screen::run_regex_screen(&mut self.scratch, program, src);
+                screen::run_regex_screen(&mut scratch.0, program, src);
             });
         }
         self.instruments.measure(ScreenPoint::Admit.into(), || {
-            screen::run_admit_merge(&mut self.scratch, program)
+            screen::run_admit_merge(&mut scratch.0, program)
         })
     }
 
     #[inline]
-    fn file_flags(&self) -> FileScreenFlags {
+    fn file_flags(&self, scratch: &ScreenerScratch) -> FileScreenFlags {
         FileScreenFlags {
-            file_descend: self.scratch.file_descend,
-            descend_unknown: self.scratch.descend_unknown,
-            has_token_roots: self.scratch.has_token_roots,
-            needs_tokens: self.scratch.needs_tokens,
-            needs_cfg: self.scratch.needs_cfg,
-            file_needs_ancestors: self.scratch.file_needs_ancestors,
+            file_descend: scratch.0.file_descend,
+            descend_unknown: scratch.0.descend_unknown,
+            has_token_roots: scratch.0.has_token_roots,
+            needs_tokens: scratch.0.needs_tokens,
+            needs_cfg: scratch.0.needs_cfg,
+            file_needs_ancestors: scratch.0.file_needs_ancestors,
         }
     }
 
     #[inline]
-    fn active_view(&self) -> ActiveScreenView<'_> {
+    fn active_view<'a>(&self, scratch: &'a ScreenerScratch) -> ActiveScreenView<'a> {
         ActiveScreenView {
-            admitted: &self.scratch.admitted,
-            admitted_bits: &self.scratch.admitted_bits,
-            active_token_roots: &self.scratch.active_token_roots,
-            active_flat_token_roots: &self.scratch.active_flat_token_roots,
-            active_tok_spans: &self.scratch.active_tok_spans,
-            has_exact_tok_spans: self.scratch.has_exact_tok_spans,
-            exclude_hit_spans: &self.scratch.exclude_hit_spans,
-            has_exclude_hit_spans: self.scratch.has_exclude_hit_spans,
-            exclude_rule_hits: &self.scratch.exclude_rule_hits,
-            has_exclude_rule_hits: self.scratch.has_exclude_rule_hits,
-            kind_flags: &self.scratch.kind_flags,
-            trie_live: &self.scratch.trie_live,
+            admitted: &scratch.0.admitted,
+            admitted_bits: &scratch.0.admitted_bits,
+            active_token_roots: &scratch.0.active_token_roots,
+            active_flat_token_roots: &scratch.0.active_flat_token_roots,
+            active_tok_spans: &scratch.0.active_tok_spans,
+            has_exact_tok_spans: scratch.0.has_exact_tok_spans,
+            exclude_hit_spans: &scratch.0.exclude_hit_spans,
+            has_exclude_hit_spans: scratch.0.has_exclude_hit_spans,
+            exclude_rule_hits: &scratch.0.exclude_rule_hits,
+            has_exclude_rule_hits: scratch.0.has_exclude_rule_hits,
+            kind_flags: &scratch.0.kind_flags,
+            trie_live: &scratch.0.trie_live,
+            last_semantic_summary: scratch.0.last_semantic_summary,
+            has_any_active_clauses: scratch.0.has_any_active_clauses,
         }
     }
 
-    fn mark_hit_rules(&mut self, program: &DirectProgram, hits: &[DirectHit]) -> Flag {
+    fn mark_hit_rules(
+        &self,
+        scratch: &mut ScreenerScratch,
+        program: &DirectProgram,
+        hits: &[DirectHit],
+    ) -> Flag {
         let mut need_exclude = Flag::Lowered;
-        self.reset_hit_buffers(program.profile.rules.0);
-        self.scratch.exclude_spans_exact = Flag::Lowered;
+        reset_hit_buffers(&mut scratch.0, program.profile.rules.0);
+        scratch.0.exclude_spans_exact = Flag::Lowered;
         for hit in hits {
             let has_excludes = program
                 .body
@@ -253,7 +203,7 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
                 .get(hit.rule.0)
                 .is_some_and(|clauses| !clauses.is_empty());
             if has_excludes {
-                if let Some(slot) = self.scratch.hit_rules.get_mut(hit.rule.0) {
+                if let Some(slot) = scratch.0.hit_rules.get_mut(hit.rule.0) {
                     *slot = Flag::Raised;
                 }
                 need_exclude = Flag::Raised;
@@ -262,10 +212,15 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
         need_exclude
     }
 
-    fn mark_hit_rules_with_spans(&mut self, program: &DirectProgram, hits: &[DirectHit]) -> Flag {
+    fn mark_hit_rules_with_spans(
+        &self,
+        scratch: &mut ScreenerScratch,
+        program: &DirectProgram,
+        hits: &[DirectHit],
+    ) -> Flag {
         let mut need_exclude = Flag::Lowered;
-        self.reset_hit_buffers(program.profile.rules.0);
-        self.scratch.exclude_spans_exact = Flag::Raised;
+        reset_hit_buffers(&mut scratch.0, program.profile.rules.0);
+        scratch.0.exclude_spans_exact = Flag::Raised;
         for hit in hits {
             let has_excludes = program
                 .body
@@ -273,7 +228,7 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
                 .get(hit.rule.0)
                 .is_some_and(|clauses| !clauses.is_empty());
             if has_excludes {
-                if let Some(slot) = self.scratch.hit_rules.get_mut(hit.rule.0) {
+                if let Some(slot) = scratch.0.hit_rules.get_mut(hit.rule.0) {
                     *slot = Flag::Raised;
                 }
                 need_exclude = Flag::Raised;
@@ -289,41 +244,67 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
                         hit.id.end
                     },
                 };
-                self.scratch.exclude_hit_spans.push(span);
-                self.scratch.exclude_rule_hits.push((hit.rule, span));
+                scratch.0.exclude_hit_spans.push(span);
+                scratch.0.exclude_rule_hits.push((hit.rule, span));
             }
         }
-        if !self.scratch.exclude_hit_spans.is_empty() {
-            self.scratch
+        if !scratch.0.exclude_hit_spans.is_empty() {
+            scratch
+                .0
                 .exclude_hit_spans
                 .sort_unstable_by_key(|span| (span.start.0, span.end.0));
-            self.scratch.exclude_hit_spans.dedup();
-            self.scratch
+            scratch.0.exclude_hit_spans.dedup();
+            scratch
+                .0
                 .exclude_rule_hits
                 .sort_unstable_by_key(|(rule, span)| (rule.0, span.start.0, span.end.0));
-            self.scratch.exclude_rule_hits.dedup();
+            scratch.0.exclude_rule_hits.dedup();
         }
         need_exclude
     }
+
+    fn prepare_lexical_tables<L>(
+        &self,
+        scratch: &mut ScreenerScratch,
+        lexical: &L,
+        program: &DirectProgram,
+        _source: SourceBytes<'_>,
+    ) -> LexicalRootPlan
+    where
+        L: LexicalFileServicePort,
+    {
+        let started = self.instruments.enter(ScreenPoint::Prepare.into());
+        let plan = tables::prepare_lexical_only(lexical, &mut scratch.0, program);
+        self.instruments.leave(started, &[]);
+        plan
+    }
 }
 
-/// Per-file table preparation reader borrowing the owning screener and one live syntax tree.
+/// Per-file table preparation reader borrowing the stateless screener, worker scratch, and live tree.
 pub(super) struct ScreenerReader<'a, Owner, T> {
-    /// Mutable borrow of the owning screener service.
-    owner: &'a mut Owner,
+    /// Immutable borrow of the owning screener service.
+    owner: &'a Owner,
+    /// Reusable per-worker screening scratch buffers.
+    scratch: &'a mut ScreenerScratch,
     /// Borrow of the live native syntax tree.
     tree: &'a T,
 }
 
 impl<'a, Owner, T> ScreenerReader<'a, Owner, T> {
-    /// Bind a screener service and syntax tree for one file walk.
-    pub(super) fn with(owner: &'a mut Owner, tree: &'a T) -> Self {
-        Self { owner, tree }
+    /// Bind a screener service, worker scratch, and syntax tree for one file walk.
+    pub(super) fn with(owner: &'a Owner, scratch: &'a mut ScreenerScratch, tree: &'a T) -> Self {
+        Self {
+            owner,
+            scratch,
+            tree,
+        }
     }
 }
 
-impl<'a, Owner, T> From<(&'a mut Owner, &'a T)> for ScreenerReader<'a, Owner, T> {
-    fn from((owner, tree): (&'a mut Owner, &'a T)) -> Self {
-        Self::with(owner, tree)
+impl<'a, Owner, T> From<(&'a Owner, &'a mut ScreenerScratch, &'a T)>
+    for ScreenerReader<'a, Owner, T>
+{
+    fn from((owner, scratch, tree): (&'a Owner, &'a mut ScreenerScratch, &'a T)) -> Self {
+        Self::with(owner, scratch, tree)
     }
 }

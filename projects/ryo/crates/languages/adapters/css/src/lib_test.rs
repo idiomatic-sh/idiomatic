@@ -2,7 +2,6 @@
 
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 
 /// Scenarios exercised on the crate's public factory.
@@ -25,7 +24,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 fn assert_provider<P>(provider: &P)
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Clone + Send + Sync,
 {
     let cloned = provider.clone();
     assert_eq!(
@@ -48,8 +47,10 @@ fn succeeds() {
 
 #[test]
 fn provider_invariants() {
+    use ryo_language::NameText;
+    use ryo_language::author::types::ByteSlice;
     use ryo_language::walk::concepts::syntax_tree_provider::contract::{
-        ProviderContractSpec, check_provider_invariants,
+        ProviderContractSpec, check_deep_nesting_probe, check_provider_invariants,
     };
     let provider = crate::factory::new(QuietKit);
     check_provider_invariants(
@@ -62,5 +63,20 @@ fn provider_invariants() {
             separator: "\n",
             suffix: "",
         },
+    );
+    let depth = 7_500_usize;
+    let mut deep = String::with_capacity(depth.saturating_mul(18_usize).saturating_add(32_usize));
+    for _ in 0..depth {
+        deep.push_str("@media screen { ");
+    }
+    deep.push_str("a { color: red; }");
+    for _ in 0..depth {
+        deep.push_str(" }");
+    }
+    assert!(deep.len() >= 128_usize * 1024_usize);
+    check_deep_nesting_probe(
+        &provider,
+        NameText::from("deep.css"),
+        ByteSlice::from(deep.as_bytes()),
     );
 }

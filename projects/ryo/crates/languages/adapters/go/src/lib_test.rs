@@ -3,7 +3,8 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::NameText;
+use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 
 /// Scenarios exercised on the crate's public factory.
@@ -27,7 +28,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// Assert that `provider` implements the full public trait bound.
 fn assert_provider<P>(provider: &P)
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Clone + Send + Sync,
 {
     let cloned = provider.clone();
     assert_eq!(
@@ -64,5 +65,28 @@ fn provider_invariants() {
             separator: "\n",
             suffix: "}\n",
         },
+    );
+}
+
+#[test]
+fn provider_deep_nesting_probe() {
+    use ryo_language::walk::concepts::syntax_tree_provider::contract::check_deep_nesting_probe;
+
+    let provider = crate::factory::new(QuietKit);
+    let depth = 65_536_usize;
+    let mut source = String::with_capacity(depth.saturating_mul(2_usize).saturating_add(64_usize));
+    source.push_str("package main\nfunc f() { _ = ");
+    for _ in 0_usize..depth {
+        source.push('(');
+    }
+    source.push('1');
+    for _ in 0_usize..depth {
+        source.push(')');
+    }
+    source.push_str(" }\n");
+    check_deep_nesting_probe(
+        &provider,
+        NameText::from("deep.go"),
+        ByteSlice::from(source.as_bytes()),
     );
 }

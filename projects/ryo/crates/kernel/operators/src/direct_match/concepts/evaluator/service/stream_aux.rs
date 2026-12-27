@@ -12,37 +12,34 @@ use crate::direct_match::schema::{DirectHit, DirectProgram, FileContext, SourceB
 use instrumentation::Instruments;
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 
 /// Incremental streaming evaluator for Phase-2 exclusion hits.
-pub(in super::super) struct ExcludeStream<'a, 's, Pol, G, I, T>
+pub(in super::super) struct ExcludeStream<'a, 's, G, I, T>
 where
-    Pol: PolicyServicePort,
     T: SyntaxTreeServicePort,
 {
     /// Borrowed bound evaluator reader.
-    reader: &'s EvaluatorReader<'a, EvaluatorService<'a, Pol, G, I>, T>,
+    reader: &'s EvaluatorReader<'a, EvaluatorService<G, I>, T>,
     /// Compiled program being evaluated.
     program: &'s DirectProgram,
     /// Full file source bytes.
     source: SourceBytes<'s>,
     /// Accumulated exclusion key set.
-    out: OutState<T::Node, Pol::Facts>,
+    out: OutState<T::Node>,
     /// Reusable per-file row evaluation buffers.
     bufs: RowWorkBufs<'s, T::Node>,
 }
 
-impl<'a, 's, Pol, G, I, T> ExcludeStream<'a, 's, Pol, G, I, T>
+impl<'a, 's, G, I, T> ExcludeStream<'a, 's, G, I, T>
 where
-    Pol: PolicyServicePort,
     G: FlowReachabilityServicePort,
     I: Instruments,
     T: SyntaxTreeServicePort,
 {
     /// Construct an empty Phase-2 exclusion stream.
     pub(super) fn new(
-        reader: &'s EvaluatorReader<'a, EvaluatorService<'a, Pol, G, I>, T>,
+        reader: &'s EvaluatorReader<'a, EvaluatorService<G, I>, T>,
         program: &'s DirectProgram,
         file: FileContext<'s>,
         source: SourceBytes<'s>,
@@ -86,9 +83,8 @@ where
     }
 }
 
-impl<Pol, G, I, T> ExcludeStreamServicePort<T::Node> for ExcludeStream<'_, '_, Pol, G, I, T>
+impl<G, I, T> ExcludeStreamServicePort<T::Node> for ExcludeStream<'_, '_, G, I, T>
 where
-    Pol: PolicyServicePort,
     G: FlowReachabilityServicePort,
     I: Instruments,
     T: SyntaxTreeServicePort,
@@ -137,13 +133,12 @@ where
 }
 
 /// Incremental streaming evaluator for Stage-1 extraction hits.
-pub(in super::super) struct ExtractStream<'a, 's, Pol, G, I, T>
+pub(in super::super) struct ExtractStream<'a, 's, G, I, T>
 where
-    Pol: PolicyServicePort,
     T: SyntaxTreeServicePort,
 {
     /// Borrowed bound evaluator reader.
-    reader: &'s EvaluatorReader<'a, EvaluatorService<'a, Pol, G, I>, T>,
+    reader: &'s EvaluatorReader<'a, EvaluatorService<G, I>, T>,
     /// Compiled extraction program.
     program: &'s DirectProgram,
     /// Per-clause column extraction specs.
@@ -155,23 +150,22 @@ where
     /// Raised once any non-empty structural hit chunk has been processed.
     saw_any_hits: Flag,
     /// Accumulated Stage-1 extraction rows and policy/directive state.
-    state: extract::ExtractOutState<T::Node, Pol::Facts>,
+    state: extract::ExtractOutState<T::Node>,
     /// Deferred file-stream and group-window rows accumulated across chunks.
     deferred: DeferredQueue<T::Node>,
     /// Reusable per-file row evaluation buffers.
     bufs: RowWorkBufs<'s, T::Node>,
 }
 
-impl<'a, 's, Pol, G, I, T> ExtractStream<'a, 's, Pol, G, I, T>
+impl<'a, 's, G, I, T> ExtractStream<'a, 's, G, I, T>
 where
-    Pol: PolicyServicePort,
     G: FlowReachabilityServicePort,
     I: Instruments,
     T: SyntaxTreeServicePort,
 {
     /// Construct an empty Stage-1 extraction stream.
     pub(super) fn new(
-        reader: &'s EvaluatorReader<'a, EvaluatorService<'a, Pol, G, I>, T>,
+        reader: &'s EvaluatorReader<'a, EvaluatorService<G, I>, T>,
         program: &'s DirectProgram,
         specs: &'s [CompiledExtractSpec],
         file: FileContext<'s>,
@@ -251,9 +245,8 @@ where
     }
 }
 
-impl<Pol, G, I, T> ExtractStreamServicePort<T::Node> for ExtractStream<'_, '_, Pol, G, I, T>
+impl<G, I, T> ExtractStreamServicePort<T::Node> for ExtractStream<'_, '_, G, I, T>
 where
-    Pol: PolicyServicePort,
     G: FlowReachabilityServicePort,
     I: Instruments,
     T: SyntaxTreeServicePort,

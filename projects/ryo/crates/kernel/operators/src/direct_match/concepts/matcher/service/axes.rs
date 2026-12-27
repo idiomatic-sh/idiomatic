@@ -8,6 +8,7 @@ use super::super::types::{
 use super::{MatcherSessionService, cache, local};
 use crate::direct_match::concepts::vm_ir::ops::SemanticEdgeData;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, EdgeId, KindSpec};
+use crate::direct_match::schema::MatcherObserver;
 use crate::direct_match::schema::NodeIdentity;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
@@ -40,10 +41,11 @@ pub(super) struct AxesStage<'m, S> {
     pub(super) svc: &'m mut S,
 }
 
-impl<Owner, T> AxesStage<'_, MatcherSessionService<'_, Owner, T>>
+impl<Owner, T, O> AxesStage<'_, MatcherSessionService<'_, Owner, T, O>>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
+    O: MatcherObserver,
 {
     /// Load direct lexical tokens of `node` into `self.svc.state.toks_buf`, returning the start offset.
     pub(super) fn load_toks(

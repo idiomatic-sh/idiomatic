@@ -1,12 +1,12 @@
 //! Independent component replays for `walk_runner` and its `walk_pass` subconcept.
 
 use super::direct_match::{self, CompiledFixture};
-use crate::composition::{self, FixtureProvider, PublishPolicy};
+use crate::composition::{self, FixtureProvider};
 use instrumentation::{Instruments, Off};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, SyntaxTreeServicePort,
+    LexicalFileServicePort, PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::NodeInterest;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
@@ -23,14 +23,15 @@ use ryo_operators::direct_match::concepts::{
     compiler, evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
 };
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
-use ryo_operators::direct_match::schema::{DirectProgram, FileContext, SourceBytes};
+use ryo_operators::direct_match::schema::{
+    DirectProgram, FileContext, QuietMatcherObserver, QuietObserver, ScreenMode, SourceBytes,
+};
 use ryo_operators::walk_runner;
 use ryo_operators::walk_runner::concepts::walk_pass::interface::{
     WalkPassServicePort, WalkPassSessionServicePort as _,
 };
-use ryo_operators::walk_runner::concepts::walk_pass::types::WalkPassInput;
+use ryo_operators::walk_runner::concepts::walk_pass::types::{WalkPassInput, WalkPassScratch};
 use ryo_operators::walk_runner::interface::WalkRunnerServicePort;
-use ryo_operators::walk_runner::types::WalkProfile;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
@@ -38,11 +39,13 @@ use ryo_replay::{
 /// Tree consumer probing `PreorderVisitorServicePort::interest` and `visit_leaf` on `walk_pass`.
 struct PassProbe<'a, P: WalkPassServicePort, M: MatcherServicePort, Td: TrieDispatchServicePort> {
     /// Walk pass service under test.
-    pass: &'a mut P,
+    pass: &'a P,
+    /// Walk pass scratch paired with `pass`.
+    pass_scratch: &'a mut WalkPassScratch,
     /// Matcher service paired with `pass`.
-    matcher: &'a mut M,
+    matcher: &'a M,
     /// Trie dispatch service paired with `pass`.
-    trie_dispatch: &'a mut Td,
+    trie_dispatch: &'a Td,
     /// Compiled program under test.
     program: &'a DirectProgram,
     /// Borrowed source bytes for the walk.
@@ -74,6 +77,23 @@ impl<'a, 'p, P: WalkPassServicePort, M: MatcherServicePort, Td: TrieDispatchServ
     }
 }
 
+/// No-op lexical walk for `PassProbe`.
+struct PassProbeLexicalWalk;
+
+impl<'a, 'p, P: WalkPassServicePort, M: MatcherServicePort, Td: TrieDispatchServicePort, L>
+    From<(&'a mut PassProbe<'p, P, M, Td>, &'a L)> for PassProbeLexicalWalk
+{
+    fn from(_: (&'a mut PassProbe<'p, P, M, Td>, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for PassProbeLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
 impl<'p, P: WalkPassServicePort, M: MatcherServicePort, Td: TrieDispatchServicePort>
     TreeConsumerServicePort for PassProbe<'p, P, M, Td>
 {
@@ -83,6 +103,10 @@ impl<'p, P: WalkPassServicePort, M: MatcherServicePort, Td: TrieDispatchServiceP
     }
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = PassProbeWalk<'a, 'p, P, M, Td, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = PassProbeLexicalWalk
     where
         Self: 'a;
 }
@@ -95,16 +119,24 @@ where
     T: SyntaxTreeServicePort,
 {
     fn run(&mut self) -> Result<(), WalkError> {
-        let mut m_sess = M::Session::from((&mut *self.probe.matcher, self.tree));
-        let mut td_sess = Td::Session::from((&mut *self.probe.trie_dispatch, self.tree));
-        let mut profile = WalkProfile::Quiet;
+        let mut m_scratch = self.probe.matcher.new_scratch();
+        let mut m_sess = M::Session::from((
+            self.probe.matcher,
+            &mut m_scratch,
+            self.tree,
+            QuietMatcherObserver,
+        ));
+        let mut td_scratch = self.probe.trie_dispatch.new_scratch();
+        let mut td_sess = Td::Session::from((self.probe.trie_dispatch, &mut td_scratch, self.tree));
+        let mut observer = QuietObserver;
         let input = WalkPassInput {
             program: self.probe.program,
             source: self.probe.source,
-            profile: &mut profile,
+            observer: &mut observer,
         };
         let mut session = P::Session::from((
-            &mut *self.probe.pass,
+            self.probe.pass,
+            &mut *self.probe.pass_scratch,
             self.tree,
             &mut m_sess,
             &mut td_sess,
@@ -127,16 +159,17 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     let caps = FixtureProvider::for_source(source.as_bytes()).capabilities();
     let program = CompilerServicePort::compile_with_capabilities(&comp, &grammar, caps, &plans)
         .map_err(|error| ReplayError::new(error.to_string()))?;
-    let policy = PublishPolicy;
-    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
-    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
-    let mut pass = walk_runner::concepts::walk_pass::factory::new(
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let pass = walk_runner::concepts::walk_pass::factory::new(
         screener::factory::new(sc_eval, Off),
         token_roots::factory::new(Off),
         Off,
     );
+    let mut pass_scratch = WalkPassServicePort::new_scratch(&pass);
     let pass_admitted = WalkPassServicePort::screen_file(
-        &mut pass,
+        &pass,
+        &mut pass_scratch,
         &program,
         FileContext::from("sample.rs"),
         SourceBytes::from(source.as_bytes()),
@@ -144,22 +177,23 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     if pass_admitted != Flag::Raised {
         return Err(ReplayError::new("expected walk_pass admission"));
     }
-    let pass_flags = WalkPassServicePort::file_flags(&pass);
+    let pass_flags = WalkPassServicePort::file_flags(&pass, &pass_scratch);
     if pass_flags.has_token_roots != Flag::Raised {
         return Err(ReplayError::new("expected walk_pass token-root flag"));
     }
-    let pass_ex = WalkPassServicePort::mark_hit_rules(&mut pass, &program, &[]);
+    let pass_ex = WalkPassServicePort::mark_hit_rules(&pass, &mut pass_scratch, &program, &[]);
     if pass_ex != Flag::Lowered {
         return Err(ReplayError::new("expected no exclude rules on walk_pass"));
     }
 
     let probe_provider = FixtureProvider::for_source(source.as_bytes());
-    let mut probe_matcher = matcher::factory::new(Off);
-    let mut probe_td = trie_dispatch::factory::new(Off);
+    let probe_matcher = matcher::factory::new(Off);
+    let probe_td = trie_dispatch::factory::new(Off);
     let mut probe = PassProbe {
-        pass: &mut pass,
-        matcher: &mut probe_matcher,
-        trie_dispatch: &mut probe_td,
+        pass: &pass,
+        pass_scratch: &mut pass_scratch,
+        matcher: &probe_matcher,
+        trie_dispatch: &probe_td,
         program: &program,
         source: SourceBytes::from(source.as_bytes()),
         observed_interest: NodeInterest::SkipSubtree,
@@ -182,15 +216,17 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
         ));
     }
 
-    let mut runner = walk_runner::factory::new(
+    let runner = walk_runner::factory::new(
         pass,
         matcher::factory::new(Off),
         trie_dispatch::factory::new(Off),
         eval,
         Off,
     );
+    let mut runner_scratch = WalkRunnerServicePort::new_scratch(&runner);
     let runner_admitted = WalkRunnerServicePort::screen_file(
-        &mut runner,
+        &runner,
+        &mut runner_scratch,
         &program,
         FileContext::from("sample.rs"),
         SourceBytes::from(source.as_bytes()),
@@ -198,7 +234,7 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     if runner_admitted != Flag::Raised {
         return Err(ReplayError::new("expected walk_runner admission"));
     }
-    let runner_flags = WalkRunnerServicePort::file_flags(&runner);
+    let runner_flags = WalkRunnerServicePort::file_flags(&runner, &runner_scratch);
     if runner_flags.has_token_roots != Flag::Raised {
         return Err(ReplayError::new("expected walk_runner token-root flag"));
     }
@@ -213,9 +249,8 @@ fn run_walk_runner_with_kits(
     pass_kit: impl Instruments,
 ) -> Result<usize, ReplayError> {
     let provider = FixtureProvider::for_source(source.as_bytes());
-    let policy = PublishPolicy;
-    let sc_eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
-    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let pass = walk_runner::concepts::walk_pass::factory::new(
         screener::factory::new(sc_eval, Off),
         token_roots::factory::new(Off),
@@ -228,15 +263,18 @@ fn run_walk_runner_with_kits(
         eval,
         runner_kit,
     );
-    let mut exec = ryo_operators::factory::new(&provider, runner, Off);
-    let hits = DirectMatchServicePort::execute(
-        &mut exec,
+    let exec = ryo_operators::factory::new(&provider, runner, Off);
+    let mut scratch = DirectMatchServicePort::new_scratch(&exec);
+    let outcome = DirectMatchServicePort::execute(
+        &exec,
+        &mut scratch,
         program,
         FileContext::from("sample.rs"),
         ByteSlice::from(source.as_bytes()),
+        ScreenMode::Screened,
     )
     .map_err(|error| ReplayError::new(error.to_string()))?;
-    Ok(hits.len())
+    Ok(outcome.hits.len())
 }
 
 /// Replay for `src/walk_runner/service.rs`.

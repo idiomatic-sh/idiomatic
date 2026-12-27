@@ -2,16 +2,15 @@
 
 use crate::settings::Settings;
 use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_language::{ByteSpan, Instruments};
 
-/// Construct a reusable Haskell `SyntaxTreeProviderServicePort + PolicyServicePort`.
+/// Construct a reusable Haskell `SyntaxTreeProviderServicePort`.
 #[must_use = "constructs the Haskell syntax-tree provider"]
 pub fn new<I>(
     instruments: I,
     settings: Settings,
-) -> impl SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync
+) -> impl SyntaxTreeProviderServicePort + Clone + Send + Sync
 where
     I: Instruments,
 {

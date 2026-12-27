@@ -1,16 +1,17 @@
-//! Measured zero-copy execution service delegating to an injected `DirectMatchServicePort`.
+//! Measured zero-copy stateless execution service delegating to an injected `DirectMatchServicePort`.
 
 use super::constants::{
     EXECUTE_AND_EXTRACT_POINT, EXECUTE_POINT, EXECUTE_PROFILED_POINT, EXTRACT_ROWS_POINT,
 };
 use super::interface::ExecuteServicePort;
-use super::types::{ExecutePoint, FileHits, FileInput};
+use super::types::{ExecutePoint, FileInput};
 use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
 use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
 use ryo_operators::direct_match::schema::{
-    DirectProgram, ExecutionProfile, ExtractPlan, FileContext, FileExecutionOutcome, ProfileSink,
+    DirectProgram, ExecutionOptions, ExecutionProfile, ExtractPlan, FileContext,
+    FileExecutionOutcome, ProfileSink, ScreenMode,
 };
 
 impl From<ExecutePoint> for PointName {
@@ -26,12 +27,12 @@ impl From<ExecutePoint> for PointName {
     }
 }
 
-/// Execute a bound compiled structural program through an injected `DirectMatchServicePort`.
+/// Stateless executor for a bound compiled structural program through an injected `DirectMatchServicePort`.
 #[derive(Debug)]
 pub(super) struct ExecuteService<M, I> {
     /// Compiled structural program bound once at construction.
     program: DirectProgram,
-    /// Injected direct-match operator executor.
+    /// Stateless injected direct-match operator executor.
     direct_match: M,
     /// Worker instrumentation selected at composition.
     instruments: I,
@@ -49,39 +50,54 @@ impl<M: DirectMatchServicePort, I: Instruments> ExecuteService<M, I> {
 }
 
 impl<M: DirectMatchServicePort, I: Instruments> ExecuteServicePort for ExecuteService<M, I> {
+    type Scratch = M::Scratch;
+
+    fn new_scratch(&self) -> Self::Scratch {
+        self.direct_match.new_scratch()
+    }
+
     fn new_profile(&self) -> ExecutionProfile {
         ExecutionProfile::from(&self.program)
     }
 
-    fn execute(&mut self, file: FileInput<'_>) -> Result<FileHits, WalkError> {
+    fn execute(
+        &self,
+        scratch: &mut Self::Scratch,
+        file: FileInput<'_>,
+    ) -> Result<FileExecutionOutcome, WalkError> {
         self.instruments
             .measure(PointName::from(ExecutePoint::Execute), || {
-                self.direct_match
-                    .execute(&self.program, FileContext::from(file.path), file.source)
-                    .map(|hits| FileHits { hits })
+                self.direct_match.execute(
+                    scratch,
+                    &self.program,
+                    FileContext::from(file.path),
+                    file.source,
+                    ScreenMode::Screened,
+                )
             })
     }
 
     fn execute_profiled(
-        &mut self,
+        &self,
+        scratch: &mut Self::Scratch,
         file: FileInput<'_>,
         profile: &mut ExecutionProfile,
-    ) -> Result<FileHits, WalkError> {
+    ) -> Result<FileExecutionOutcome, WalkError> {
         self.instruments
             .measure(PointName::from(ExecutePoint::ExecuteProfiled), || {
-                self.direct_match
-                    .execute_profiled(
-                        &self.program,
-                        FileContext::from(file.path),
-                        file.source,
-                        profile,
-                    )
-                    .map(|hits| FileHits { hits })
+                self.direct_match.execute_profiled(
+                    scratch,
+                    &self.program,
+                    FileContext::from(file.path),
+                    file.source,
+                    profile,
+                )
             })
     }
 
     fn extract_rows(
-        &mut self,
+        &self,
+        scratch: &mut Self::Scratch,
         extract: &ExtractProgram,
         file: FileInput<'_>,
         out: &mut Vec<ExtractedRow>,
@@ -89,6 +105,7 @@ impl<M: DirectMatchServicePort, I: Instruments> ExecuteServicePort for ExecuteSe
         self.instruments
             .measure(PointName::from(ExecutePoint::ExtractRows), || {
                 self.direct_match.extract_rows(
+                    scratch,
                     extract,
                     FileContext::from(file.path),
                     file.source,
@@ -98,21 +115,24 @@ impl<M: DirectMatchServicePort, I: Instruments> ExecuteServicePort for ExecuteSe
     }
 
     fn execute_and_extract(
-        &mut self,
+        &self,
+        scratch: &mut Self::Scratch,
         extract: ExtractPlan<'_>,
         file: FileInput<'_>,
         profile: ProfileSink<'_>,
-        rows_out: &mut Vec<ExtractedRow>,
     ) -> Result<FileExecutionOutcome, WalkError> {
         self.instruments
             .measure(PointName::from(ExecutePoint::ExecuteAndExtract), || {
                 self.direct_match.execute_and_extract(
+                    scratch,
                     &self.program,
                     extract,
                     FileContext::from(file.path),
                     file.source,
-                    profile,
-                    rows_out,
+                    ExecutionOptions {
+                        mode: ScreenMode::Screened,
+                        profile,
+                    },
                 )
             })
     }

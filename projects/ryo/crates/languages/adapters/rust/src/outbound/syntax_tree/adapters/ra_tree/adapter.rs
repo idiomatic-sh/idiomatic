@@ -7,7 +7,7 @@ pub(crate) use self::walk::RaPreorderWalkService;
 use super::passes::traversal::{
     ChildVisit, ChildVisitInput, GreenBuildOutcome, RaTreePoint, RepairedInput,
 };
-use super::passes::{bindings, comments, directives, literals, traversal};
+use super::passes::{bindings, comments, directives, expressions, literals, traversal};
 use super::schemas;
 use super::types::{
     GreenView, NodePosition, PreparedView, QualifiedSpanKey, QualifiedText, RaBindings,
@@ -16,26 +16,23 @@ use super::types::{
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::labels::types::{Field, Precedence};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{self as syntax_types, Directive, Kind, LexemeText};
+use crate::domain::syntax::types::{self as syntax_types, Kind, LexemeText};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::cell::OnceCell;
 use core::marker::PhantomData;
 use ra_ap_syntax::{NodeOrToken, SyntaxKind};
 use rustc_hash::FxHashMap;
-use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{AnchorSpan, SemanticAnchorQuery};
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    FlowRegion, RawComment, ScopedAnnotation, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
-    TokenSelection, TokenSignificance,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask,
+    NodeFacts, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree::service::{
     collect_file_tokens, collect_span_tokens,
@@ -127,18 +124,6 @@ where
     fn provider_identity(&self) -> String {
         String::from("rust:ra_tree")
     }
-
-    fn directives(
-        &self,
-        source: ByteSlice<'_>,
-        annotations: &[ScopedAnnotation],
-        facts: &mut Vec<Directive>,
-    ) {
-        self.instruments
-            .measure(RaTreePoint::Directives.into(), || {
-                directives::directives(source, annotations, facts);
-            });
-    }
 }
 
 /// Bound per-worker session lending one borrowed `SyntaxTreeRaTreeService` per file.
@@ -223,7 +208,7 @@ pub(super) struct SyntaxTreeRaTreeService<'ast, I, F, B, S> {
     /// Lazily resolved scope-aware qualified names keyed by `QualifiedSpanKey`.
     qualified: OnceCell<FxHashMap<QualifiedSpanKey, QualifiedText>>,
     /// Lazily resolved intra-file lexical scope table and O(1) declaration anchor kinds.
-    bindings: OnceCell<RaBindings<S>>,
+    bindings: OnceCell<RaBindings<'ast, S>>,
 }
 
 impl<'ast, I, F, B, S> From<RaTreeInput<'ast, I, F, B>>
@@ -378,12 +363,20 @@ where
     }
 
     /// Lazily construct or borrow the shared lexical scope table and declaration anchor kinds.
-    fn ensure_bindings(&self) -> &RaBindings<S> {
+    fn ensure_bindings(&self) -> &RaBindings<'ast, S> {
         self.bindings.get_or_init(|| {
             self.instruments.measure(RaTreePoint::Bindings.into(), || {
-                let root_span = traversal::node_span(self.root(), self.bom);
+                let root = self.root();
+                let root_span = traversal::node_span(root, self.bom);
                 let scope = (self.scope_factory)(self.instruments.clone(), root_span);
-                bindings::collect_bindings(scope, self.root, self.bom)
+                let collected = bindings::collect_bindings(scope, self.root, self.bom);
+                bindings::build_binding_index(
+                    collected,
+                    root,
+                    self.bom,
+                    |node, out| self.push_children_filtered(node, RaFieldFilter::All, out),
+                    |target_span, target_kind| self.locate_anchor(target_span, target_kind),
+                )
             })
         })
     }
@@ -518,14 +511,19 @@ where
                 node.green, property, inspect,
             ));
         }
+        if property == SyntaxProperty::ExpressionKey {
+            return Ok(expressions::with_expression_key_bytes(node.green, inspect));
+        }
         match self.fact(node, property)? {
             SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
+            SyntaxValue::Expression(expr) => {
+                Ok(FactBytesMatch::Found(inspect(expr.shape.as_bytes())))
+            }
             SyntaxValue::Absent
             | SyntaxValue::Number(_)
             | SyntaxValue::PatternStatus(_)
             | SyntaxValue::BindingState(_)
             | SyntaxValue::BindingAccess(_)
-            | SyntaxValue::Expression(_)
             | SyntaxValue::FloatOrder { .. }
             | SyntaxValue::Items(_) => Ok(FactBytesMatch::Absent),
         }
@@ -733,8 +731,19 @@ where
         }
     }
 
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Kind(syntax_types::kind_bits(Kind::Node(Node::Attr)))
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        self.instruments
+            .measure(RaTreePoint::Directives.into(), || {
+                directives::collect_scoped_directives(self.root, self.bom, out);
+            });
+    }
+
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Supported(self.ensure_bindings().index.summary)
+    }
+
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        bindings::binding_nodes(self.ensure_bindings(), filter, out);
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {

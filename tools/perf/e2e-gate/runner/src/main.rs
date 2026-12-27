@@ -4159,7 +4159,6 @@ mod tests {
 /// Exercise parser through publication with a registered production provider.
 pub(crate) mod structural {
     use super::*;
-    use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
     use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
     use ryo_language::{Flag, SyntaxAcceptance};
     use ryo_python::settings::Settings;
@@ -4168,14 +4167,14 @@ pub(crate) mod structural {
         BatchBytes, BatchCache, BatchPath, BoundProvider, CacheDisposition, CacheLoadOutcome,
         CompiledQuery, DetailedRecordedProfile, ExecutionWorkers, FileContextMeta, FileDelivery,
         FileIndex, FileLoaderPort, LoadedSourceFile, ProfileRecording, ProviderName, QueryModule,
-        QueryPackSpec, QuerySetting, QuerySinkPort, RuleSource, RunConfig, RunError,
-        StreamFileEntry, StreamRunEntryServicePort as _, StreamRunRequest,
+        QueryPackSpec, QuerySetting, QuerySinkPort, RuleSource, RunConfig, RunError, ScreenMode,
+        StreamFileEntry, StreamRunEntryServicePort, StreamRunRequest,
     };
 
     fn register_rust<K: Instruments>(
         kit: K,
     ) -> (
-        impl SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync,
+        impl SyntaxTreeProviderServicePort + Clone + Send + Sync,
         &'static str,
     ) {
         (ryo_rust::factory::new(kit), "rust")
@@ -4184,7 +4183,7 @@ pub(crate) mod structural {
     fn register_typescript<K: Instruments>(
         kit: K,
     ) -> (
-        impl SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync,
+        impl SyntaxTreeProviderServicePort + Clone + Send + Sync,
         &'static str,
     ) {
         (ryo_typescript::factory::new(kit), "typescript")
@@ -4194,7 +4193,7 @@ pub(crate) mod structural {
         kit: K,
         target: PythonTargetVersion,
     ) -> (
-        impl SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync,
+        impl SyntaxTreeProviderServicePort + Clone + Send + Sync,
         &'static str,
     ) {
         (
@@ -4466,7 +4465,7 @@ pub(crate) mod structural {
 
     pub(crate) fn run_pack<
         K: Instruments,
-        W: SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync,
+        W: SyntaxTreeProviderServicePort + Clone + Send + Sync,
     >(
         cli: &Cli,
         request: &PackRequest,
@@ -4569,7 +4568,7 @@ pub(crate) mod structural {
             .with_workers(exec_workers)
             .with_cache(cache)
             .with_instruments(kit);
-        let mut runner = ryo_sdk::factory::new(compiled, config);
+        let runner = ryo_sdk::factory::new(compiled, config);
 
         let stream_files: Vec<StreamFileEntry> = paths
             .iter()
@@ -5005,10 +5004,7 @@ pub(crate) mod structural {
     mod tests {
         use super::*;
         use ryo_language::SyntaxProperty;
-        use ryo_language::author::types::ByteSlice;
-        use ryo_language::walk::concepts::syntax_stream::schema::{
-            Disposition, ScopedAnnotation, SuppressionRequest, SyntaxValue,
-        };
+        use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
         use ryo_sdk::query::{DiagnosticSpan, MatchHit};
 
         struct SingleFileLoader<'a> {
@@ -5069,10 +5065,7 @@ pub(crate) mod structural {
             Ok(captured)
         }
 
-        fn compile_sdk_rules<
-            W: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
-            K: Instruments,
-        >(
+        fn compile_sdk_rules<W: SyntaxTreeProviderServicePort + Send + Sync, K: Instruments>(
             worker: W,
             language: &str,
             rules: &[(&str, &str)],
@@ -5100,14 +5093,16 @@ pub(crate) mod structural {
                 r#"pattern scope = "json-text" { contains member }; match x: member { ancestor @scope }; emit x;"#,
                 r#"pattern scope = "json-text"; match x: member { ancestor @scope { contains member } }; emit x;"#,
             ] {
-                let err = compile_sdk_rules(
+                let err = match compile_sdk_rules(
                     ryo_json::factory::new(InstrumentsOff),
                     "json",
                     &[("bad", query)],
                     &[],
                     InstrumentsOff,
-                )
-                .expect_err(query);
+                ) {
+                    Ok(_) => panic!("{query}: expected compile error"),
+                    Err(err) => err,
+                };
                 assert!(
                     matches!(err, RunError::Compile(ref msg) if msg.contains("incompatible pattern element")),
                     "{query}: got {err:?}"
@@ -5122,7 +5117,9 @@ pub(crate) mod structural {
             property: SyntaxProperty,
         ) -> SyntaxValue {
             use ryo_language::connection::errors::WalkError;
-            use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+            use ryo_language::walk::concepts::syntax_tree::interface::{
+                LexicalFileServicePort, SyntaxTreeServicePort,
+            };
             use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
             use ryo_language::walk::concepts::tree_consumer::interface::{
                 TreeConsumerServicePort, TreeWalkServicePort,
@@ -5134,6 +5131,17 @@ pub(crate) mod structural {
                 value: SyntaxValue,
             }
             struct ProbeWalk<'a, T>(&'a mut Probe, &'a T);
+            struct ProbeLexicalWalk;
+            impl<'a, L: LexicalFileServicePort> From<(&'a mut Probe, &'a L)> for ProbeLexicalWalk {
+                fn from(_: (&'a mut Probe, &'a L)) -> Self {
+                    Self
+                }
+            }
+            impl TreeWalkServicePort for ProbeLexicalWalk {
+                fn run(&mut self) -> Result<(), WalkError> {
+                    Ok(())
+                }
+            }
             impl TreeConsumerServicePort for Probe {
                 fn finish_unreported(&mut self) {}
                 fn syntax_diagnostic(&mut self, span: ryo_language::ByteSpan) {
@@ -5141,6 +5149,10 @@ pub(crate) mod structural {
                 }
                 type Walk<'a, T: SyntaxTreeServicePort + 'a>
                     = ProbeWalk<'a, T>
+                where
+                    Self: 'a;
+                type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+                    = ProbeLexicalWalk
                 where
                     Self: 'a;
             }
@@ -5461,82 +5473,6 @@ pub(crate) mod structural {
             }
         }
 
-        #[derive(Clone)]
-        struct FilterProvider<W> {
-            inner: W,
-            calls: Arc<AtomicUsize>,
-        }
-
-        impl<W: SyntaxTreeProviderServicePort> SyntaxTreeProviderServicePort for FilterProvider<W> {
-            type Storage = W::Storage;
-            type Session<
-                'a,
-                C: ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort
-                    + 'a,
-            >
-                = W::Session<'a, C>
-            where
-                Self: 'a;
-
-            fn provider_identity(
-                &self,
-            ) -> ryo_language::connection::concepts::vocabulary::types::ProviderIdentity
-            {
-                self.inner.provider_identity()
-            }
-
-            fn grammar(
-                &self,
-            ) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
-                self.inner.grammar()
-            }
-
-            fn capabilities(
-                &self,
-            ) -> ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapabilities
-            {
-                self.inner.capabilities()
-            }
-
-            fn storage(&self) -> Self::Storage {
-                self.inner.storage()
-            }
-
-            fn open_session<
-                'a,
-                C: ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort
-                    + 'a,
-            >(
-                &'a self,
-                consumer: &'a mut C,
-                storage: &'a mut Self::Storage,
-            ) -> Self::Session<'a, C> {
-                self.inner.open_session(consumer, storage)
-            }
-        }
-
-        impl<W> PolicyServicePort for FilterProvider<W> {
-            type Facts = usize;
-            fn prepare(
-                &self,
-                source: ByteSlice<'_>,
-                _annotations: &[ScopedAnnotation],
-                facts: &mut usize,
-            ) {
-                self.calls.fetch_add(1, Ordering::Relaxed);
-                *facts = <&[u8]>::from(source).len();
-            }
-            fn decide(&self, size: &usize, request: SuppressionRequest<'_>) -> Disposition {
-                assert_eq!(request.kind, ryo_language::SuppressionKind::Attributes);
-                assert!(u32::from(request.span.end) as usize <= *size);
-                if <&str>::from(request.argument) == "omit" {
-                    Disposition::Suppress
-                } else {
-                    Disposition::Publish
-                }
-            }
-        }
-
         #[test]
         fn clippy_pack_cases() {
             let kit = ExclusiveProfiler::default();
@@ -5552,16 +5488,11 @@ pub(crate) mod structural {
         }
 
         fn verify(
-            worker: impl SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync,
+            worker: impl SyntaxTreeProviderServicePort + Clone + Send + Sync,
             language: &str,
         ) {
-            let calls = Arc::new(AtomicUsize::new(0));
-            let filtered_worker = FilterProvider {
-                inner: worker.clone(),
-                calls: Arc::clone(&calls),
-            };
             let compiled = compile_sdk_rules(
-                filtered_worker,
+                worker.clone(),
                 language,
                 &[
                     ("r0", r#"match n: "fn" { "param-list": "param-list" {count(params: param) > 1} }; emit n suppress attributes(keep);"#),
@@ -5583,9 +5514,8 @@ pub(crate) mod structural {
             .expect("valid source");
             assert_eq!(acc, SyntaxAcceptance::Accepted);
             assert!(hits.is_empty());
-            assert_eq!(calls.load(Ordering::Relaxed), 0);
 
-            let text = "fn add(a:i32,b:i32)->i32{a+b}";
+            let text = "#[allow(omit)] fn add(a:i32,b:i32)->i32{a+b}";
             let (acc, output, _) = run_single_with_meta(
                 &mut executor,
                 "src/lib.rs",
@@ -5599,7 +5529,6 @@ pub(crate) mod structural {
                 .map(|hit| (hit.rule.0, &text[hit.start.0 as usize..hit.end.0 as usize]))
                 .collect();
             assert_eq!(spans, [(0, text), (1, "a+b"), (2, "add")]);
-            assert_eq!(calls.load(Ordering::Relaxed), 1);
 
             let (malformed_acc, _, _) = run_single_with_meta(
                 &mut executor,
@@ -5609,7 +5538,6 @@ pub(crate) mod structural {
             )
             .expect("malformed handled locally");
             assert_eq!(malformed_acc, SyntaxAcceptance::Rejected);
-            assert_eq!(calls.load(Ordering::Relaxed), 1);
 
             for rule in [
                 r#"match x: "fn" {next "fn"}; emit x;"#,
@@ -5828,8 +5756,12 @@ pub(crate) mod structural {
                 .collect();
             let compiled = compile_sdk_rules(worker, language, &rule_refs, &modules, kit.clone())
                 .expect("meta rules compile");
-            let mut runner =
-                ryo_sdk::factory::new(compiled, RunConfig::single_worker().with_instruments(kit));
+            let mut runner = ryo_sdk::factory::new(
+                compiled,
+                RunConfig::single_worker()
+                    .with_screen_mode(ScreenMode::Diagnosed)
+                    .with_instruments(kit),
+            );
             let mut total = 0;
             let mut passed = 0;
             let mut failures = Vec::new();
@@ -5872,19 +5804,18 @@ pub(crate) mod structural {
                             },
                         )
                         .unwrap_or_else(|e| panic!("{name}/{}: {e}", case.name));
-                        if acceptance == SyntaxAcceptance::Accepted {
-                            for hit in hits {
-                                if hit.rule.0 == rule_idx {
-                                    actual.push(Expected {
-                                        rule: (*name).to_owned(),
-                                        file: file.clone(),
-                                        start: hit.start.0,
-                                        end: hit.end.0,
-                                    });
-                                }
-                            }
-                        } else if diagnostics.is_empty() {
+                        if acceptance != SyntaxAcceptance::Accepted && diagnostics.is_empty() {
                             panic!("{name}/{}: rejected without diagnostics", case.name);
+                        }
+                        for hit in hits {
+                            if hit.rule.0 == rule_idx {
+                                actual.push(Expected {
+                                    rule: (*name).to_owned(),
+                                    file: file.clone(),
+                                    start: hit.start.0,
+                                    end: hit.end.0,
+                                });
+                            }
                         }
                         if case.comparison == "full" {
                             actual.extend(diagnostics.into_iter().map(|span| Expected {
@@ -5986,7 +5917,9 @@ pub(crate) mod structural {
                     .unwrap_or_else(|e| panic!("compile {rule_names:?}: {e}"));
                 ryo_sdk::factory::new(
                     compiled,
-                    RunConfig::single_worker().with_instruments(kit.clone()),
+                    RunConfig::single_worker()
+                        .with_screen_mode(ScreenMode::Diagnosed)
+                        .with_instruments(kit.clone()),
                 )
             };
             let mut total_cases = 0_usize;
@@ -6091,23 +6024,22 @@ pub(crate) mod structural {
                                 continue;
                             }
                         };
-                        if acceptance == SyntaxAcceptance::Accepted {
-                            for hit in hits {
-                                let rname = if check_rule_names {
-                                    active_names[hit.rule.0].clone()
-                                } else {
-                                    String::new()
-                                };
-                                actual.push(Expected {
-                                    rule: rname,
-                                    file: file.clone(),
-                                    start: hit.start.0,
-                                    end: hit.end.0,
-                                });
-                            }
-                        } else if diagnostics.is_empty() {
+                        if acceptance != SyntaxAcceptance::Accepted && diagnostics.is_empty() {
                             fails.push(format!("{}: rejected without diagnostics", case.name));
                             continue;
+                        }
+                        for hit in hits {
+                            let rname = if check_rule_names {
+                                active_names[hit.rule.0].clone()
+                            } else {
+                                String::new()
+                            };
+                            actual.push(Expected {
+                                rule: rname,
+                                file: file.clone(),
+                                start: hit.start.0,
+                                end: hit.end.0,
+                            });
                         }
                         if case.comparison == "full" || !diagnostics.is_empty() {
                             actual.extend(diagnostics.into_iter().map(|span| Expected {
@@ -6195,9 +6127,7 @@ pub(crate) mod structural {
             runner: R,
         }
 
-        fn compile_cases<
-            W: SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync,
-        >(
+        fn compile_cases<W: SyntaxTreeProviderServicePort + Clone + Send + Sync>(
             worker: W,
             provider_lang: &str,
             kit: ExclusiveProfiler,
@@ -6588,7 +6518,7 @@ pub(crate) mod structural {
         }
 
         fn check_cases(
-            worker: impl SyntaxTreeProviderServicePort + PolicyServicePort + Clone + Send + Sync,
+            worker: impl SyntaxTreeProviderServicePort + Clone + Send + Sync,
             provider_lang: &str,
             kit: ExclusiveProfiler,
             language: &str,
@@ -6677,7 +6607,7 @@ pub(crate) mod structural {
                                         item.rule == "invalid-syntax" && item.file == file
                                     })
                                     && !diagnostics.is_empty() => {}
-                            SyntaxAcceptance::Rejected => {
+                            SyntaxAcceptance::Rejected | SyntaxAcceptance::Undetermined => {
                                 failures.push(format!("{name}/{}: rejected", case.name));
                                 continue 'cases;
                             }

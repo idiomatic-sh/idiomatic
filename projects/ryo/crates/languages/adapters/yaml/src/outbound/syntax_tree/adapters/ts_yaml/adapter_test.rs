@@ -14,7 +14,8 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
+    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort as _,
+    SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     FactBytesMatch, NodeFacts, NodeInterest, WalkDecision,
@@ -27,31 +28,51 @@ use ryo_language::{ByteSpan, Flag, KindBits, NameText, SyntaxAcceptance, SyntaxP
 use ryo_parser::{ParserSessionServicePort as _, ParserSource};
 use ryo_parser_yaml::{YamlParser, YamlSession};
 
+struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from(_: (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+macro_rules! impl_tree_consumer {
+    ($consumer:ty, $walk:ident) => {
+        impl<'a, T> From<(&'a mut $consumer, &'a T)> for $walk<'a, T> {
+            fn from((consumer, tree): (&'a mut $consumer, &'a T)) -> Self {
+                Self(consumer, tree)
+            }
+        }
+        impl TreeConsumerServicePort for $consumer {
+            fn finish_unreported(&mut self) {}
+            fn syntax_diagnostic(&mut self, span: ByteSpan) {
+                let ByteSpan { .. } = span;
+            }
+            type Walk<'a, T: SyntaxTreeServicePort + 'a>
+                = $walk<'a, T>
+            where
+                Self: 'a;
+            type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+                = NoopLexicalWalk
+            where
+                Self: 'a;
+        }
+    };
+}
+
 #[derive(Default)]
 struct NoopConsumer {
     visited: usize,
 }
 
 struct NoopWalk<'a, T>(&'a mut NoopConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut NoopConsumer, &'a T)> for NoopWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut NoopConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for NoopConsumer {
-    fn finish_unreported(&mut self) {}
-
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        let ByteSpan { .. } = span;
-    }
-
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = NoopWalk<'a, T>
-    where
-        Self: 'a;
-}
+impl_tree_consumer!(NoopConsumer, NoopWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for NoopWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
@@ -213,25 +234,7 @@ impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node> for FactBytes
 }
 
 struct FactBytesWalk<'a, T>(&'a mut FactBytesConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut FactBytesConsumer, &'a T)> for FactBytesWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut FactBytesConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for FactBytesConsumer {
-    fn finish_unreported(&mut self) {}
-
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        let ByteSpan { .. } = span;
-    }
-
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = FactBytesWalk<'a, T>
-    where
-        Self: 'a;
-}
+impl_tree_consumer!(FactBytesConsumer, FactBytesWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FactBytesWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
@@ -314,25 +317,7 @@ struct PointerAuditConsumer {
 }
 
 struct PointerAuditWalk<'a, T>(&'a mut PointerAuditConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut PointerAuditConsumer, &'a T)> for PointerAuditWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut PointerAuditConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for PointerAuditConsumer {
-    fn finish_unreported(&mut self) {}
-
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        let ByteSpan { .. } = span;
-    }
-
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = PointerAuditWalk<'a, T>
-    where
-        Self: 'a;
-}
+impl_tree_consumer!(PointerAuditConsumer, PointerAuditWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for PointerAuditWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
@@ -627,23 +612,7 @@ fn folded_block_scalars_decode_per_yaml_1_2_spec() {
     }
 
     struct BlockScalarWalk<'a, T>(&'a mut BlockScalarReader, &'a T);
-
-    impl<'a, T> From<(&'a mut BlockScalarReader, &'a T)> for BlockScalarWalk<'a, T> {
-        fn from((consumer, tree): (&'a mut BlockScalarReader, &'a T)) -> Self {
-            Self(consumer, tree)
-        }
-    }
-
-    impl TreeConsumerServicePort for BlockScalarReader {
-        fn finish_unreported(&mut self) {}
-        fn syntax_diagnostic(&mut self, span: ByteSpan) {
-            let ByteSpan { .. } = span;
-        }
-        type Walk<'a, T: SyntaxTreeServicePort + 'a>
-            = BlockScalarWalk<'a, T>
-        where
-            Self: 'a;
-    }
+    impl_tree_consumer!(BlockScalarReader, BlockScalarWalk);
 
     impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BlockScalarWalk<'_, T> {
         fn run(&mut self) -> Result<(), WalkError> {

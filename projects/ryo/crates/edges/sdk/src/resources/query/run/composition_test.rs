@@ -34,7 +34,7 @@ impl StubQueryWorkflow {
 }
 
 impl QueryUseCase for StubQueryWorkflow {
-    fn query(&mut self, request: QueryRequest) -> Result<QueryReport, QueryError> {
+    fn query(&self, request: QueryRequest) -> Result<QueryReport, QueryError> {
         if request.files.is_empty() {
             return Err(QueryError::EmptyFiles);
         }
@@ -90,7 +90,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Execute `composition::build` with the selected workflow variant.
 fn subject(hit_count: Input) -> Result<Value, Failure> {
     let operation = StubQueryWorkflow::new(hit_count);
-    let mut entry = super::composition::build(operation);
+    let entry = super::composition::build(operation);
     let request = RunRequest {
         files: vec![SourceFile {
             path: BatchPath(String::from("sample.txt")),

@@ -1,6 +1,7 @@
 //! Lazy semantic/binding-target orchestration, scratch reuse, and preorder walker for `RuffTreeReader`.
 
 use super::super::super::constants::{TARGET_RENDER_BUF_SOFT_CAP, TEXT_SCRATCH_SOFT_CAP};
+use super::super::super::passes::semantic::OccSummary;
 use super::super::super::passes::{annotations, binding_target, facts, token_masks, walk};
 use super::super::super::types::{
     AnnotationLookup, AnnotationOrigin, AnnotationSource, FactBytesLookup, PackedOrigin,
@@ -19,7 +20,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort as _,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FactBytesMatch, SemanticEdge, SyntaxToken,
+    BindingNodeFilter, FactBytesMatch, SemanticEdge, SemanticSummaryMask, SyntaxToken,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, Instruments, Offset, SyntaxProperty};
 
@@ -305,9 +306,9 @@ impl<'ast, I> RuffTreeReader<'ast, I> {
             .semantic_anchor(self.node_target(node), edge)
     }
 
-    /// Ensure semantic tables are built on infallible edge queries, failing loudly on internal invariant violation.
+    /// Ensure semantic tables are built on infallible queries, failing loudly on internal invariant violation.
     #[inline]
-    fn ensure_semantic_infallible(&self)
+    pub(super) fn ensure_semantic_infallible(&self)
     where
         I: Instruments,
     {
@@ -315,6 +316,79 @@ impl<'ast, I> RuffTreeReader<'ast, I> {
             let built = self.build_semantic_cold();
             let valid = matches!(built, Ok(()));
             assert!(valid, "semantic arena handle invariant violated");
+        }
+    }
+
+    /// Populate `out` with binding nodes matching `filter` in deterministic preorder order
+    /// without building unused filter buckets.
+    pub(super) fn collect_binding_nodes(
+        &self,
+        filter: BindingNodeFilter,
+        out: &mut Vec<PyNode<'ast>>,
+    ) where
+        I: Instruments,
+    {
+        out.clear();
+        self.ensure_semantic_infallible();
+        let sem = self.semantic.borrow();
+        if sem.has_occurrences() == Flag::Lowered {
+            return;
+        }
+        let required_bit = match filter {
+            BindingNodeFilter::ZeroRead => SemanticSummaryMask::HAS_ZERO_READ_BINDING,
+            BindingNodeFilter::ZeroValueRead => SemanticSummaryMask::HAS_ZERO_VALUE_READ_BINDING,
+            BindingNodeFilter::SingleRead => SemanticSummaryMask::HAS_SINGLE_READ_BINDING,
+            BindingNodeFilter::Unbound => SemanticSummaryMask::HAS_UNBOUND_NAME,
+            BindingNodeFilter::AlternativeDeclarations => SemanticSummaryMask::HAS_ALT_DECL_BINDING,
+            BindingNodeFilter::Shadowed => SemanticSummaryMask::HAS_SHADOWED_BINDING,
+            BindingNodeFilter::WriteWithoutRead => SemanticSummaryMask::HAS_WRITE_WITHOUT_READ,
+            BindingNodeFilter::AllBindings => SemanticSummaryMask::EMPTY,
+        };
+        if required_bit != SemanticSummaryMask::EMPTY
+            && sem.summary.contains(required_bit) == Flag::Lowered
+        {
+            return;
+        }
+        let prune_main = if self.annotations.entries.is_empty() {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
+        let main_spans = if prune_main == Flag::Raised {
+            let spans = sem.collect_filtered_occurrence_spans(required_bit);
+            if spans.is_empty() {
+                return;
+            }
+            spans
+        } else {
+            Vec::new()
+        };
+        let mut stack = Vec::with_capacity(64_usize);
+        let mut children = Vec::with_capacity(16_usize);
+        stack.push(self.root());
+        while let Some(node) = stack.pop() {
+            if prune_main == Flag::Raised {
+                let span = self.raw_node_span(node);
+                let first = main_spans.partition_point(|cand| cand.start < span.start);
+                if main_spans
+                    .get(first)
+                    .is_none_or(|cand| cand.start >= span.end)
+                {
+                    continue;
+                }
+            }
+            let target = self.node_target(node);
+            if let OccSummary::Present(mask) = sem.classify_target(target)
+                && (required_bit == SemanticSummaryMask::EMPTY
+                    || mask.contains(required_bit) == Flag::Raised)
+            {
+                out.push(node);
+            }
+            children.clear();
+            self.children(node, &mut children);
+            for child in children.iter().rev().copied() {
+                stack.push(child);
+            }
         }
     }
 }

@@ -3,7 +3,7 @@
 mod lifecycle;
 
 use ryo_relations::cells::types::Integer;
-use ryo_relations::description::types::{FlowOperator, SuppressionKind, SyntaxProperty};
+use ryo_relations::description::types::{FlowOperator, SyntaxProperty};
 
 use ryo_relations::description::types::{FieldCode, KindBits};
 use ryo_ryoql::pattern::types::PatternError;
@@ -290,11 +290,9 @@ pub enum PolicyScope {
     Binding(Count),
 }
 
-/// Pack-defined suppression request.
+/// Pack-defined scoped attribute suppression request.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PolicyRequest {
-    /// Policy identifier.
-    pub kind: SuppressionKind,
     /// Parameter retained for the first surviving candidate.
     pub argument: WordText,
     /// Scope anchor, when distinct from the emitted range.

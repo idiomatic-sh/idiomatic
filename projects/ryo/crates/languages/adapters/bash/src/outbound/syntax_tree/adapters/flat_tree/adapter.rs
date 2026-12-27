@@ -2,7 +2,7 @@
 
 mod scope_bindings;
 
-use super::passes::{bindings, facts, parser, tokens, walk::FlatPreorderWalkService};
+use super::passes::{bindings, expr_key, facts, parser, tokens, walk::FlatPreorderWalkService};
 use super::schemas;
 use super::types::{
     BashBindings, BashNode, CommentScratch, CommentSpan, FactMiss, FlatBashNode, FlatParseView,
@@ -23,8 +23,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeLookup,
-    NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask,
+    NodeFacts, NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken,
+    TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree::service::{
     collect_file_tokens, collect_span_tokens,
@@ -246,6 +247,8 @@ where
     comments: OnceCell<&'ast [RawComment]>,
     /// Lazily built Bash scope and variable/function binding table with O(1) anchors.
     bindings: OnceCell<BashBindings<S>>,
+    /// Reusable per-file scratch buffer for canonical `ExpressionKey` formatting.
+    expr_key_scratch: RefCell<String>,
 }
 
 impl<'ast, I, F, S> From<FlatTreeInput<'ast, I, F, S>> for FlatTreeReader<'ast, I, F, S>
@@ -265,6 +268,7 @@ where
             comments_scratch: RefCell::new(CommentScratch::Available(input.comments)),
             comments: OnceCell::new(),
             bindings: OnceCell::new(),
+            expr_key_scratch: RefCell::new(String::new()),
         }
     }
 }
@@ -404,6 +408,16 @@ where
                 },
             );
         }
+        if property == SyntaxProperty::ExpressionKey {
+            return Ok(expr_key::with_expression_key_bytes(
+                self.nodes,
+                self.tokens,
+                node,
+                self.source,
+                &self.expr_key_scratch,
+                inspect,
+            ));
+        }
         if let SyntaxValue::Text(text) = self.fact(node, property)? {
             Ok(FactBytesMatch::Found(inspect(text.as_bytes())))
         } else {
@@ -498,8 +512,16 @@ where
         })
     }
 
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        out.clear();
+    }
+
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
+    }
+
+    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        out.clear();
     }
 
     fn logical_line_end(&self, offset: Offset) -> Offset {

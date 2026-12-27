@@ -6,15 +6,15 @@ use crate::inbound::use_cases::query::multi_file::MultiFileQueryUseCase;
 use crate::inbound::use_cases::query::sealed::{SealedMultiFileQuery, SealedQuery};
 use crate::inbound::use_cases::query::types::{BatchCache, ExecutionWorkers};
 use instrumentation::Instruments;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_operators::compare::interface::CompareServicePort;
+use ryo_operators::direct_match::schema::ScreenMode;
 
 /// Construct a single-worker, uncached structural batch query workflow from a [`SealedQuery`].
 #[must_use = "use the query workflow to evaluate source batches against the sealed program"]
 pub fn new<P>(sealed: SealedQuery<P>, instruments: impl Instruments) -> impl StreamingQueryUseCase
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
 {
     query::factory::new(sealed, instruments)
 }
@@ -28,9 +28,24 @@ pub fn new_parallel<P>(
     instruments: impl Instruments,
 ) -> impl StreamingQueryUseCase
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
 {
     query::factory::new_parallel(sealed, workers, cache, instruments)
+}
+
+/// Construct a parallel, content-addressed warm-cached, streaming batch query workflow with explicit [`ScreenMode`].
+#[must_use = "use the query workflow to evaluate source batches against the sealed program"]
+pub fn new_configured<P>(
+    sealed: SealedQuery<P>,
+    workers: ExecutionWorkers,
+    cache: BatchCache,
+    screen_mode: ScreenMode,
+    instruments: impl Instruments,
+) -> impl StreamingQueryUseCase
+where
+    P: SyntaxTreeProviderServicePort + Send + Sync,
+{
+    query::factory::new_configured(sealed, workers, cache, screen_mode, instruments)
 }
 
 /// Construct a 2-stage multi-file query workflow from a [`SealedMultiFileQuery`].
@@ -42,7 +57,7 @@ pub fn new_multi_file<P>(
     instruments: impl Instruments,
 ) -> impl MultiFileQueryUseCase
 where
-    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    P: SyntaxTreeProviderServicePort + Send + Sync,
 {
     query::factory::new_multi_file(sealed, compare_service, workers, instruments)
 }

@@ -1,9 +1,9 @@
 //! Pure read-only language facts for one parsed file.
 
 use super::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
-    TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts,
+    NodeInterest, NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
 };
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -75,10 +75,17 @@ pub trait SyntaxTreeServicePort {
     /// Fast O(1) structural kind lookup for `node` without computing source span or operator tag.
     fn node_kind(&self, node: Self::Node) -> KindBits;
 
-    /// Inspect a single-value textual language fact as borrowed UTF-8 bytes without heap allocation.
+    /// Inspect a single-value textual or key language fact as borrowed UTF-8 bytes without heap allocation.
     ///
-    /// Returns `Ok(FactBytesMatch::Found(r))` when `property` yields a textual value and `inspect`
-    /// ran on its bytes, or `Ok(FactBytesMatch::Absent)` when `property` is absent or non-textual.
+    /// Returns `Ok(FactBytesMatch::Found(r))` when `property` yields a textual or structural key value
+    /// and `inspect` ran on its bytes, or `Ok(FactBytesMatch::Absent)` when `property` is absent or
+    /// non-textual.
+    ///
+    /// Uniform `ExpressionKey` contract: any adapter advertising `SyntaxProperty::ExpressionKey` in
+    /// `ProviderCapabilities::supported_properties` MUST serve `SyntaxProperty::ExpressionKey` from
+    /// `with_fact_bytes` with the exact same UTF-8 bytes as `fact(node, SyntaxProperty::ExpressionKey)`
+    /// (`expr.shape.as_bytes()` for `SyntaxValue::Expression(expr)`, `text.as_bytes()` for
+    /// `SyntaxValue::Text(text)`, and `FactBytesMatch::Absent` when `fact` returns `SyntaxValue::Absent`).
     ///
     /// # Errors
     /// Propagates analysis failure or an unavailable language capability.
@@ -175,8 +182,14 @@ pub trait SyntaxTreeServicePort {
     /// multiline string tokens or explicit line continuations).
     fn logical_line_end(&self, offset: Offset) -> Offset;
 
-    /// Optional vocabulary kind of scoped suppression annotations in this grammar.
-    fn annotation_kind(&self) -> AnnotationKind;
+    /// Append scoped syntax attribute directives declared in this file into `out`.
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>);
+
+    /// File-level semantic summary bitmask when supported by this adapter.
+    fn semantic_summary(&self) -> FileSemanticSummary;
+
+    /// Append indexed semantic binding nodes matching `filter` into `out` in `O(matching_bindings)` time.
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>);
 
     /// Control-flow region reachable from `entry`, materialized lazily per region.
     ///
@@ -201,4 +214,34 @@ pub trait SyntaxTreeServicePort {
     /// Fast O(1) presence test for a semantic link (`Declaration` or `Shadowed`) without
     /// materializing the target AST node or ancestor chain.
     fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag;
+}
+
+/// Read-only lexical view of a rejected source file when the provider still exposes lexical facts.
+pub trait LexicalFileServicePort {
+    /// Append all lexical tokens and trivia in the file matching `selection` into `out`.
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>);
+
+    /// Resolve a lexical fact for a token lazily on demand.
+    ///
+    /// # Errors
+    /// Reports analysis failure or an unavailable language capability.
+    fn token_fact(
+        &self,
+        token: SyntaxToken,
+        property: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError>;
+
+    /// File-level present and consecutive-significant adjacent lexical token kind masks when supported.
+    fn token_kind_masks(&self) -> TokenKindMasks;
+
+    /// Whether the file may contain at least one lexical token of `kind`.
+    ///
+    /// Returns `Flag::Lowered` only when `kind` is guaranteed absent from this file.
+    fn has_token_kind(&self, kind: KindBits) -> Flag;
+
+    /// Raw source comments in byte order, materialized lazily.
+    fn comments(&self) -> &[RawComment];
+
+    /// Logical-line end offset for a construct starting at `offset`.
+    fn logical_line_end(&self, offset: Offset) -> Offset;
 }

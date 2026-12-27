@@ -3,20 +3,20 @@
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    Disposition, FileFlow, FlowBlock, FlowEnd, FlowKind, FlowOperator, FlowRegion, FlowSite,
-    RawComment, ScopedAnnotation, SuppressionRequest, SyntaxValue,
+    FileFlow, FlowBlock, FlowEnd, FlowKind, FlowOperator, FlowRegion, FlowSite, RawComment,
+    SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator,
-    OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenSelection, TokenSignificance,
-    WalkDecision,
+    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxToken, TokenSelection, TokenSignificance, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxTreeProviderServicePort,
     SyntaxTreeSessionServicePort,
 };
@@ -44,26 +44,6 @@ pub(crate) const KIND_ROOT: KindBits = KindBits(0);
 pub(crate) const KIND_CALL: KindBits = KindBits(1);
 /// Lexical token kind for the synthetic identifier token.
 pub(crate) const KIND_IDENT: KindBits = KindBits(2);
-
-/// Always-publish policy stub for external contract and replay suites.
-#[derive(Default)]
-pub(crate) struct PublishPolicy;
-
-impl PolicyServicePort for PublishPolicy {
-    type Facts = ();
-
-    fn prepare(
-        &self,
-        _source: ByteSlice<'_>,
-        _annotations: &[ScopedAnnotation],
-        _facts: &mut Self::Facts,
-    ) {
-    }
-
-    fn decide(&self, _facts: &Self::Facts, _request: SuppressionRequest<'_>) -> Disposition {
-        Disposition::Publish
-    }
-}
 
 /// One node stored in `FixtureProvider`.
 #[derive(Clone)]
@@ -338,9 +318,13 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
         Flag::Lowered
     }
 
-    fn annotation_kind(&self) -> AnnotationKind {
-        AnnotationKind::Absent
+    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
     }
+
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
 
     fn token_fact(
         &self,
@@ -412,6 +396,10 @@ impl SyntaxTreeProviderServicePort for FixtureProvider {
             static_name_raw_bytes: RawNameNormalization::Normalized,
             string_decoded_source: StringDecodedSource::LocalSpan,
             multi_valued_fields: MultiValuedFields::EMPTY,
+            escape_introducers: EscapeIntroducers::Backslash,
+            binding_target_source: BindingTargetSource::Verbatim,
+            scoped_directives: DirectiveSupport::Unsupported,
+            binding_root_axis: BindingRootSupport::Unsupported,
         }
     }
 }
