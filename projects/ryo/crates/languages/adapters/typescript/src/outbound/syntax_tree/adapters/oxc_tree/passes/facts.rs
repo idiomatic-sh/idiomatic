@@ -2,9 +2,9 @@
 
 use super::super::constants::{ALLOCATOR_RETAIN_BYTES, ESCAPE_MARKER};
 use super::super::types::{
-    AccessCounts, CachedPattern, LazySemantic, NativeLookup, NodeKey, NumericExactSpec,
-    OxcExpressionEffect, OxcFactMiss, OxcKind, OxcNode, PatternEvalCtx, ResolveCtx, ScopingRef,
-    SourceText, StaticNameBytes,
+    AccessCounts, CachedPattern, InlineDigest, LazySemantic, NativeLookup, NodeKey,
+    NumericExactSpec, OxcExpressionEffect, OxcFactMiss, OxcKind, OxcNode, PatternEvalCtx,
+    ResolveCtx, ScopingRef, SourceText,
 };
 use super::{
     children, expressions, patterns, patterns_carrier, semantics, semantics_locate, token_mask,
@@ -23,9 +23,7 @@ use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    FactBytesMatch, KindMask, NodeFacts, OperatorTag,
-};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeFacts, OperatorTag};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
@@ -179,16 +177,13 @@ pub(in super::super) fn with_static_name_fact_bytes<R>(
     source: SourceText<'_>,
     node: OxcNode<'_>,
     mut inspect: impl FnMut(&[u8]) -> R,
-) -> FactBytesMatch<R> {
+) -> expressions::StaticNameLookup<R> {
     if let NativeLookup::Native(native) = native_kind(node.kind) {
-        match expressions::with_static_name_bytes(native, source, inspect) {
-            StaticNameBytes::Found(value) => FactBytesMatch::Found(value),
-            StaticNameBytes::Absent => FactBytesMatch::Absent,
-        }
+        expressions::with_static_name_bytes(native, source, inspect)
     } else if let OxcKind::SyntheticIdentifier(span) = node.kind {
-        FactBytesMatch::Found(inspect(span.source_text(source.0).as_bytes()))
+        expressions::StaticNameLookup::Found(inspect(span.source_text(source.0).as_bytes()))
     } else {
-        FactBytesMatch::Absent
+        expressions::StaticNameLookup::Absent
     }
 }
 
@@ -229,7 +224,22 @@ pub(in super::super) fn eval_expression_fact<'ast>(
         return SyntaxValue::Number(i64::from(effect == OxcExpressionEffect::Pure).into());
     }
     buffers.scratch.clear();
-    expressions::expression_key_with(kind, source, source_len, buffers.scratch)
+    let mut key_bufs = expressions::ExprKeyBuffers {
+        scratch: buffers.scratch,
+        stack: buffers.key_stack,
+    };
+    expressions::expression_key_with(kind, source, source_len, &mut key_bufs)
+}
+
+/// Evaluate `ExpressionKey` directly into a stack-allocated 22-byte UTF-8 digest.
+pub(in super::super) fn eval_expression_key_digest<'ast>(
+    source: SourceText<'_>,
+    source_len: Offset,
+    kind: AstKind<'ast>,
+    buffers: &mut expressions::ExprKeyBuffers<'_, 'ast>,
+) -> InlineDigest {
+    buffers.scratch.clear();
+    expressions::expression_key_digest(kind, source, source_len, buffers)
 }
 
 /// Bundled mutable regex and target-location caches for scoping-backed pattern evaluation.
@@ -310,6 +320,24 @@ pub(in super::super) fn numeric_exact_spec<'a>(
         return NumericExactSpec::Exact;
     }
     NumericExactSpec::Check(SourceText(raw), FloatBits::from(lit.value.to_bits()))
+}
+
+/// Answer `StringDecoded` directly as borrowed `&str` on a literal without building semantics.
+#[inline]
+pub(in super::super) fn direct_string_decoded(
+    kind: AstKind<'_>,
+) -> Result<SourceText<'_>, OxcFactMiss> {
+    semantics::decoded_string(kind)
+}
+
+/// Answer `StringDecoded` across immutable `const` alias chains as borrowed `&str` using `Scoping`.
+pub(in super::super) fn resolved_string_decoded<'ast>(
+    ctx: ResolveCtx<'_, 'ast>,
+    kind: AstKind<'ast>,
+    cache: &mut semantics_locate::LocateCache<'ast>,
+) -> Result<SourceText<'ast>, OxcFactMiss> {
+    let resolved = semantics_locate::resolve_target_from_scoping(ctx, kind, cache)?;
+    semantics::decoded_string(resolved.target)
 }
 
 /// Answer `StringDecoded`/`StringEscaped` directly on a literal without building semantics.

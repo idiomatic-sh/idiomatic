@@ -660,9 +660,12 @@ fn syntax_rejected_file_walks_lexical_only_tree_with_zero_ast_children() {
         Ok(SyntaxAcceptance::Rejected)
     );
     assert_eq!(consumer.walk_calls, 1_usize);
-    assert_eq!(consumer.root_kind, Some(ryo_language::KindBits(u16::MAX)));
+    assert_eq!(
+        consumer.root_kind,
+        Some(syntax_types::kind_bits(Kind::Node(Node::Module)))
+    );
     assert_eq!(consumer.root_children, 0_usize);
-    assert_eq!(consumer.preorder_visits, 0_usize);
+    assert_eq!(consumer.preorder_visits, 1_usize);
     assert_eq!(consumer.comment_count, 1_usize);
     assert_eq!(consumer.comment_token_count, 1_usize);
     assert_ne!(consumer.diagnostics.len(), 0_usize);

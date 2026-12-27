@@ -58,15 +58,15 @@ enum PeelState<'a> {
 }
 
 /// Finalized `InitId` recorded for each deduplicated RHS slot.
-#[derive(Clone, Copy)]
-enum SlotInit {
+#[derive(Clone, Copy, Debug)]
+pub(super) enum SlotInit {
     /// RHS expression does not represent a trackable binding target.
     Absent,
     /// RHS expression classified and stored at `InitId`.
     Stored(InitId),
 }
 
-/// Cohesive collector building [`BindingInitTable`] in two flat passes without nested worklists.
+/// Cohesive collector populating reusable [`BindingInitTable`] buffers in two flat passes.
 struct InitCollector<'a, 's> {
     /// Finalized Python semantic table for `Expr::Name` binding lookups.
     semantic: &'s PySemantic,
@@ -74,14 +74,14 @@ struct InitCollector<'a, 's> {
     work: Vec<CollectWork<'a>>,
     /// Deduplicated `(origin, rhs)` expressions referenced by at least one binding target.
     rhs_list: Vec<(AnnotationOrigin, &'a Expr)>,
-    /// Flat mapping from concrete `BindingIdx` to its shared `rhs_list` slot.
-    binding_links: Vec<(BindingIdx, usize)>,
-    /// Reusable buffer for peeling `Expr::Attribute` segment names in reverse order.
-    attr_scratch: Vec<CompactString>,
-    /// Per-slot materialized `InitId` populated during phase 2.
-    slot_inits: Vec<SlotInit>,
-    /// Output `BindingInitTable` populated during phase 2.
-    out: BindingInitTable,
+    /// Borrowed reusable flat mapping from concrete `BindingIdx` to its shared `rhs_list` slot.
+    binding_links: &'s mut Vec<(BindingIdx, usize)>,
+    /// Borrowed reusable buffer for peeling `Expr::Attribute` segment names in reverse order.
+    attr_scratch: &'s mut Vec<CompactString>,
+    /// Borrowed reusable per-slot materialized `InitId` table populated during phase 2.
+    slot_inits: &'s mut Vec<SlotInit>,
+    /// Borrowed reusable output `BindingInitTable` populated during phase 2.
+    out: &'s mut BindingInitTable,
 }
 
 impl<'a> InitCollector<'a, '_> {
@@ -601,7 +601,8 @@ impl<'a> InitCollector<'a, '_> {
     }
 
     /// Classify all queued RHS expressions in one flat state-machine loop and wire `by_binding`.
-    fn materialize_inits(mut self) -> BindingInitTable {
+    fn materialize_inits(&mut self) {
+        self.slot_inits.clear();
         self.slot_inits
             .resize(self.rhs_list.len(), SlotInit::Absent);
         let mut next_slot = 0_usize;
@@ -639,21 +640,29 @@ impl<'a> InitCollector<'a, '_> {
                 }
             }
         }
-        for (bid, slot) in self.binding_links {
+        for &(bid, slot) in self.binding_links.iter() {
             if let Some(&SlotInit::Stored(init_id)) = self.slot_inits.get(slot) {
                 self.out.by_binding.extend([(bid, init_id)]);
             }
         }
-        self.out
     }
 }
 
-/// Iteratively collect all assignment and walrus `BindingInit` records across the module and stringized annotations.
-pub(super) fn collect_all_inits(
+/// Iteratively collect all assignment and walrus `BindingInit` records into reusable scratch buffers.
+pub(super) fn collect_all_inits_into(
     module: &Mod,
     annotations: &StringAnnotations,
     semantic: &PySemantic,
-) -> BindingInitTable {
+    out: &mut BindingInitTable,
+    binding_links: &mut Vec<(BindingIdx, usize)>,
+    attr_scratch: &mut Vec<CompactString>,
+    slot_inits: &mut Vec<SlotInit>,
+) {
+    out.inits.clear();
+    out.by_binding.clear();
+    binding_links.clear();
+    attr_scratch.clear();
+    slot_inits.clear();
     let initial_work = match module {
         Mod::Module(mod_body) => mod_body.body.len() + annotations.entries.len(),
         Mod::Expression(_) => 1 + annotations.entries.len(),
@@ -661,11 +670,11 @@ pub(super) fn collect_all_inits(
     let mut collector = InitCollector {
         semantic,
         work: Vec::with_capacity(initial_work),
-        rhs_list: Vec::with_capacity(16),
-        binding_links: Vec::with_capacity(16),
-        attr_scratch: Vec::with_capacity(8),
-        slot_inits: Vec::new(),
-        out: BindingInitTable::new(),
+        rhs_list: Vec::new(),
+        binding_links,
+        attr_scratch,
+        slot_inits,
+        out,
     };
     for (idx, entry) in annotations.entries.iter().enumerate().rev() {
         collector.work.push(CollectWork::Expr(
@@ -691,5 +700,5 @@ pub(super) fn collect_all_inits(
             CollectWork::Expr(origin, expr) => collector.step_expr(origin, expr),
         }
     }
-    collector.materialize_inits()
+    collector.materialize_inits();
 }

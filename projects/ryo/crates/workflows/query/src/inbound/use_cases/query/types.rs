@@ -1,13 +1,12 @@
-//! Request, fingerprint, diagnostic, and report data types for batch structural query execution.
+//! Request, fingerprint, streaming delivery, diagnostic, and report data types for batch execution.
 
 use super::constants::QUERY_RUN_POINT;
-use super::errors::QueryError;
 use instrumentation::PointName;
-use ryo_engine::execute::interface::ExecuteServicePort;
-use ryo_language::{ByteSpan, Count};
-use ryo_operators::direct_match::schema::{DirectHit, ExecutionProfile, ProfileSink};
+use ryo_language::{ByteSpan, Count, Flag, SyntaxAcceptance};
+use ryo_operators::direct_match::schema::{
+    DirectHit, DirectProgram, ExecutionProfile, ProfileSink,
+};
 use std::num::NonZeroUsize;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
 /// Domain-separated SHA-256 fingerprint derived internally from a sealed compiled executable.
@@ -54,6 +53,26 @@ pub enum BatchCache {
     Directory(PathBuf),
 }
 
+/// Result of initializing the warm cache for a batch run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CacheLoadOutcome {
+    /// Warm caching was disabled for this batch.
+    Disabled,
+    /// Warm caching was enabled and no prior `.ryocache` file existed on disk (cold run).
+    Created,
+    /// Warm caching loaded and verified an existing `.ryocache` file from disk.
+    Loaded,
+}
+
+/// Whether one delivered file outcome was computed live or replayed from warm cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CacheDisposition {
+    /// File was evaluated live by the execution engine.
+    Live,
+    /// File was satisfied directly from the packed warm cache.
+    Replayed,
+}
+
 /// Worker concurrency strategy for batch query execution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExecutionWorkers {
@@ -82,6 +101,74 @@ pub struct SourceFile {
     pub path: BatchPath,
     /// Raw file source bytes.
     pub source: BatchBytes,
+}
+
+/// Per-file filesystem and logical context metadata passed into `FileContext` and warm-cache keys.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FileContextMeta {
+    /// Whether the file carries executable permission bits.
+    pub executable: Flag,
+    /// Whether the file was readable on disk.
+    pub readable: Flag,
+    /// Logical module path (for example, dotted package path) when applicable.
+    pub module: Box<str>,
+}
+
+impl FileContextMeta {
+    /// Default file metadata: non-executable, readable, empty module name.
+    #[must_use]
+    pub fn standard() -> Self {
+        Self {
+            executable: Flag::Lowered,
+            readable: Flag::Raised,
+            module: Box::from(""),
+        }
+    }
+}
+
+/// Loaded raw bytes and file-context metadata returned by a caller's [`super::interface::FileLoaderPort`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedSourceFile {
+    /// Raw file source bytes loaded on demand under `InFlightByteBudget`.
+    pub source: BatchBytes,
+    /// File context metadata (`executable`, `readable`, `module`).
+    pub meta: FileContextMeta,
+}
+
+/// Lightweight entry describing one file in a streaming batch prior to on-demand loading.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamFileEntry {
+    /// Repository-relative UTF-8 file path.
+    pub path: BatchPath,
+    /// Estimated byte length used for LPT work scheduling and in-flight byte budgeting.
+    pub estimated_bytes: u64,
+}
+
+/// Per-file outcome delivered immediately to [`super::interface::QuerySinkPort`] on completion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileDelivery {
+    /// Zero-based index of the file in the batch request.
+    pub file_index: FileIndex,
+    /// Repository-relative UTF-8 file path.
+    pub path: BatchPath,
+    /// Independent syntax acceptance verdict (`Accepted` vs `Rejected`).
+    pub acceptance: SyntaxAcceptance,
+    /// Deduplicated structural or lexical hits emitted for this file.
+    pub hits: Vec<DirectHit>,
+    /// Collected syntax or semantic diagnostic spans for this file.
+    pub diagnostics: Vec<ByteSpan>,
+    /// Whether this file was executed live or replayed from warm cache.
+    pub cache_disposition: CacheDisposition,
+    /// Exact source byte length observed for this file.
+    pub source_bytes: u64,
+    /// Per-file wall time in nanoseconds when profiling is enabled (0 otherwise).
+    pub wall_ns: u64,
+    /// Per-file visited AST node delta when profiling is enabled (0 otherwise).
+    pub nodes_visited: usize,
+    /// Per-file anchor dispatch delta when profiling is enabled (0 otherwise).
+    pub anchor_dispatches: usize,
+    /// Per-file structural hit delta when profiling is enabled (0 otherwise).
+    pub structural_hits: usize,
 }
 
 /// Deduplicated structural hits emitted for one file in a batch.
@@ -131,8 +218,10 @@ pub struct BatchExecutionStats {
     pub files_executed: usize,
     /// Files satisfied directly from the packed warm cache.
     pub files_from_cache: usize,
-    /// Files rejected by the language parser (`SyntaxAcceptance::Rejected`).
+    /// Total files rejected by the language parser (`Live` + `Replayed`).
     pub files_rejected: usize,
+    /// Live-evaluated files rejected by the language parser (`files_executed - files_rejected_live == accepted live`).
+    pub files_rejected_live: usize,
 }
 
 impl BatchExecutionStats {
@@ -143,6 +232,7 @@ impl BatchExecutionStats {
             files_executed: 0_usize,
             files_from_cache: 0_usize,
             files_rejected: 0_usize,
+            files_rejected_live: 0_usize,
         }
     }
 }
@@ -165,21 +255,50 @@ pub enum RecordedProfile {
     Recorded(Box<ExecutionProfile>),
 }
 
+/// Snapshot of per-file counter baselines captured before evaluating a single file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FileProfileBaseline {
+    /// Cumulative `nodes_visited` before this file.
+    pub(crate) nodes: usize,
+    /// Cumulative `anchor_dispatches` before this file.
+    pub(crate) dispatches: usize,
+    /// Cumulative `structural_hits` before this file.
+    pub(crate) structural_hits: usize,
+}
+
+/// Per-file counter deltas recorded when profiling is active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FileProfileDelta {
+    /// Visited AST nodes for this file.
+    pub(crate) nodes: usize,
+    /// Anchor dispatches for this file.
+    pub(crate) dispatches: usize,
+    /// Structural candidate hits for this file.
+    pub(crate) structural_hits: usize,
+}
+
 /// Static ZST profiling strategy eliminating runtime mode-flag branching inside batch loops.
 pub(crate) trait ProfileRecorder {
     /// Worker-local profile accumulator (`QuietProfileState` for quiet runs, `Box<ExecutionProfile>` when active).
     type State: Send;
 
-    /// Allocate fresh worker-local profile state from `engine`.
-    fn new_worker_state<E>(engine: &E) -> Result<Self::State, QueryError>
-    where
-        E: ExecuteServicePort;
+    /// Allocate fresh worker-local profile state directly from a compiled [`DirectProgram`].
+    fn new_program_state(program: &DirectProgram) -> Self::State;
 
     /// Construct placeholder profile state for a panicked worker.
     fn panicked_state() -> Self::State;
 
     /// Borrow a `ProfileSink` for one live engine execution step.
     fn sink(state: &mut Self::State) -> ProfileSink<'_>;
+
+    /// Capture counter baselines before evaluating one live file.
+    fn snapshot_before(state: &Self::State) -> FileProfileBaseline;
+
+    /// Compute counter deltas after evaluating one live file.
+    fn delta_after(state: &Self::State, before: FileProfileBaseline) -> FileProfileDelta;
+
+    /// Whether per-file wall-clock timing should be captured.
+    fn measures_per_file_wall() -> Flag;
 
     /// Account for one file satisfied directly from the packed warm cache.
     fn record_cache_replay(state: &mut Self::State, hits: &[DirectHit]);
@@ -206,11 +325,8 @@ impl ProfileRecorder for QuietProfileRecorder {
     type State = QuietProfileState;
 
     #[inline]
-    fn new_worker_state<E>(_: &E) -> Result<Self::State, QueryError>
-    where
-        E: ExecuteServicePort,
-    {
-        Ok(QuietProfileState)
+    fn new_program_state(_: &DirectProgram) -> Self::State {
+        QuietProfileState
     }
 
     #[inline]
@@ -221,6 +337,29 @@ impl ProfileRecorder for QuietProfileRecorder {
     #[inline]
     fn sink(_: &mut Self::State) -> ProfileSink<'_> {
         ProfileSink::Quiet
+    }
+
+    #[inline]
+    fn snapshot_before(_: &Self::State) -> FileProfileBaseline {
+        FileProfileBaseline {
+            nodes: 0_usize,
+            dispatches: 0_usize,
+            structural_hits: 0_usize,
+        }
+    }
+
+    #[inline]
+    fn delta_after(_: &Self::State, _: FileProfileBaseline) -> FileProfileDelta {
+        FileProfileDelta {
+            nodes: 0_usize,
+            dispatches: 0_usize,
+            structural_hits: 0_usize,
+        }
+    }
+
+    #[inline]
+    fn measures_per_file_wall() -> Flag {
+        Flag::Lowered
     }
 
     #[inline]
@@ -247,14 +386,8 @@ pub(crate) struct ActiveProfileRecorder;
 impl ProfileRecorder for ActiveProfileRecorder {
     type State = Box<ExecutionProfile>;
 
-    fn new_worker_state<E>(engine: &E) -> Result<Self::State, QueryError>
-    where
-        E: ExecuteServicePort,
-    {
-        match catch_unwind(AssertUnwindSafe(|| engine.new_profile())) {
-            Ok(fresh) => Ok(Box::new(fresh)),
-            Err(_) => Err(QueryError::WorkerPanicked),
-        }
+    fn new_program_state(program: &DirectProgram) -> Self::State {
+        Box::new(ExecutionProfile::from(program))
     }
 
     fn panicked_state() -> Self::State {
@@ -264,6 +397,32 @@ impl ProfileRecorder for ActiveProfileRecorder {
     #[inline]
     fn sink(state: &mut Self::State) -> ProfileSink<'_> {
         ProfileSink::Profiled(state.as_mut())
+    }
+
+    #[inline]
+    fn snapshot_before(state: &Self::State) -> FileProfileBaseline {
+        FileProfileBaseline {
+            nodes: state.nodes_visited.0,
+            dispatches: state.anchor_dispatches.0,
+            structural_hits: state.structural_hits.0,
+        }
+    }
+
+    #[inline]
+    fn delta_after(state: &Self::State, before: FileProfileBaseline) -> FileProfileDelta {
+        FileProfileDelta {
+            nodes: state.nodes_visited.0.saturating_sub(before.nodes),
+            dispatches: state.anchor_dispatches.0.saturating_sub(before.dispatches),
+            structural_hits: state
+                .structural_hits
+                .0
+                .saturating_sub(before.structural_hits),
+        }
+    }
+
+    #[inline]
+    fn measures_per_file_wall() -> Flag {
+        Flag::Raised
     }
 
     fn record_cache_replay(state: &mut Self::State, hits: &[DirectHit]) {
@@ -317,6 +476,15 @@ pub struct QueryRequest {
     pub recording: ProfileRecording,
 }
 
+/// Streaming batch evaluation request supplied to [`super::interface::StreamingQueryUseCase`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamQueryRequest {
+    /// Ordered file entries loaded lazily by the caller's [`super::interface::FileLoaderPort`].
+    pub files: Vec<StreamFileEntry>,
+    /// Whether to record granular execution counters.
+    pub recording: ProfileRecording,
+}
+
 /// Complete batch evaluation output emitted by `QueryUseCase`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueryReport {
@@ -326,8 +494,29 @@ pub struct QueryReport {
     pub rejected_files: Vec<RejectedFile>,
     /// Collected diagnostics tagged by file and execution stage in deterministic order.
     pub diagnostics: Vec<FileDiagnostic>,
+    /// Deterministic sorted indices of files evaluated live in this batch.
+    pub live_file_indices: Vec<FileIndex>,
+    /// Deterministic sorted indices of files replayed directly from warm cache.
+    pub replayed_file_indices: Vec<FileIndex>,
     /// Honest accounting of live executions, cache replays, and parser rejections.
     pub stats: BatchExecutionStats,
+    /// Whether the warm cache was disabled, newly created, or loaded from disk.
+    pub cache_load: CacheLoadOutcome,
+    /// Optional aggregated execution profile represented as an explicit state.
+    pub profile: RecordedProfile,
+}
+
+/// Summary report emitted after streaming every per-file outcome through [`super::interface::QuerySinkPort`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamQueryReport {
+    /// Deterministic sorted indices of files evaluated live in this batch.
+    pub live_file_indices: Vec<FileIndex>,
+    /// Deterministic sorted indices of files replayed directly from warm cache.
+    pub replayed_file_indices: Vec<FileIndex>,
+    /// Honest accounting of live executions, cache replays, and parser rejections.
+    pub stats: BatchExecutionStats,
+    /// Whether the warm cache was disabled, newly created, or loaded from disk.
+    pub cache_load: CacheLoadOutcome,
     /// Optional aggregated execution profile represented as an explicit state.
     pub profile: RecordedProfile,
 }

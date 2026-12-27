@@ -78,7 +78,7 @@ fn build_deep_bounded_chain(depth: usize) -> crate::pattern_plan::types::Structu
         CaptureMode, Comparison, EdgeKey, EdgePath, LineSpatialFilter, MatchElement, MatchProperty,
         Navigation, Seal, StructuralEdge, StructuralMatch, StructuralTest,
     };
-    use ryo_tree::tree_read::types::KindBits;
+    use ryo_relations::description::types::KindBits;
 
     let mut cur = StructuralMatch {
         line_spatial: LineSpatialFilter::Any,
@@ -125,27 +125,20 @@ fn build_deep_bounded_chain(depth: usize) -> crate::pattern_plan::types::Structu
     cur
 }
 
-#[test]
-fn r5_06_depth_3000_nested_descendant_chain_plans_in_linear_shape_visits() {
+fn measure_nested_contains_plan(
+    depth: usize,
+) -> crate::pattern_plan::service::keys::KeyInferMetrics {
     use crate::pattern_plan::schema::EnclosingSeal;
-    use crate::pattern_plan::service::keys::{
-        KeyInferTarget, TestTargetCacheability, analyze_cacheability_visits_for_test,
-        infer_edge_keys_with_visits,
-    };
-    use rustc_hash::FxHashSet;
+    use crate::pattern_plan::service::keys::{KeyInferTarget, infer_edge_keys_with_metrics};
     use ryo_relations::description::types::MultiValuedFields;
     use ryo_ryoql::query_tokens::types::WordText;
 
-    const DEPTH: usize = 3_000;
-
-    // 1. Full RyoQL parse + lower of Codex R5.06 counterexample:
-    //    `match r: block { contains block { contains block { ... } } }; emit r;`
-    let mut src = String::with_capacity(DEPTH * 18 + 32);
+    let mut src = String::with_capacity(depth * 18 + 32);
     src.push_str("match r: block");
-    for _ in 0..DEPTH {
+    for _ in 0..depth {
         src.push_str(" { contains block");
     }
-    for _ in 0..DEPTH {
+    for _ in 0..depth {
         src.push_str(" }");
     }
     src.push_str("; emit r;");
@@ -166,30 +159,57 @@ fn r5_06_depth_3000_nested_descendant_chain_plans_in_linear_shape_visits() {
     let planner = factory::new(parser_plan, Off);
     let mut plan = planner
         .lower_with_capabilities(src.as_str().into(), &vocab, Count(8), sample_caps())
-        .expect("depth-3000 nested contains chain lowers in linear time");
+        .expect("nested contains chain lowers in linear time");
 
-    // 2. Verify `infer_edge_keys_with_visits` performs strictly O(D) visits (NOT O(D^3) = 4.5B!).
     let mut names = vec![WordText::from("r".to_owned())];
     let mut key_target = KeyInferTarget {
         shape: &mut plan.first.root,
         names: &mut names,
     };
-    let visits = infer_edge_keys_with_visits(
+    infer_edge_keys_with_metrics(
         &mut key_target,
         &plan.first.conditions,
         EnclosingSeal::ExistsOnly,
         MultiValuedFields::EMPTY,
+    )
+}
+
+#[test]
+fn r5_06_depth_3000_nested_descendant_chain_plans_in_linear_shape_visits() {
+    use crate::pattern_plan::service::keys::{
+        TestTargetCacheability, analyze_cacheability_visits_for_test,
+    };
+    use rustc_hash::FxHashSet;
+
+    const HALF_DEPTH: usize = 1_500;
+    const FULL_DEPTH: usize = 3_000;
+
+    // 1. Verify BOTH `shape_visits` AND `frame_inspections` scale strictly linearly (O(D), NOT 4.5M!)
+    //    across doubling depth D=1,500 -> D=3,000 (R5.06 + R6.09).
+    let half = measure_nested_contains_plan(HALF_DEPTH);
+    let full = measure_nested_contains_plan(FULL_DEPTH);
+    assert!(
+        full.shape_visits <= FULL_DEPTH + 2,
+        "R5.06: depth-3,000 nested contains shape visits must be O(D) (<= {}), got {}",
+        FULL_DEPTH + 2,
+        full.shape_visits
     );
     assert!(
-        visits <= DEPTH + 2,
-        "R5.06: depth-3,000 nested contains planning must be O(D) (<= {}), got {}",
-        DEPTH + 2,
-        visits
+        full.frame_inspections <= FULL_DEPTH + 2,
+        "R6.09: depth-3,000 nested contains frame inspections must be O(D) (<= {}), got {} (NOT 4.5M!)",
+        FULL_DEPTH + 2,
+        full.frame_inspections
+    );
+    assert!(
+        full.frame_inspections <= half.frame_inspections * 2 + 4,
+        "R6.09: doubling depth 1,500 -> 3,000 must show linear (<= 2x) frame inspection growth: half={}, full={}",
+        half.frame_inspections,
+        full.frame_inspections
     );
 
-    // 3. Verify `analyze_nested_desc_cacheability` itself is strictly O(D) even when a bounded
+    // 2. Verify `analyze_nested_desc_cacheability` itself is strictly O(D) even when a bounded
     //    `first` quantifier with an outer-slot join sits at depth 3,000!
-    let cur = build_deep_bounded_chain(DEPTH);
+    let cur = build_deep_bounded_chain(FULL_DEPTH);
     let mut owners = FxHashSet::default();
     assert!(owners.insert(Count(0)));
     let (cacheable, cache_visits) = analyze_cacheability_visits_for_test(&cur, &owners, &[]);
@@ -199,9 +219,9 @@ fn r5_06_depth_3000_nested_descendant_chain_plans_in_linear_shape_visits() {
         "R5.06: bounded quantifier depending on outer slot 0 at depth 3,000 must be Uncacheable"
     );
     assert!(
-        cache_visits <= DEPTH + 2,
+        cache_visits <= FULL_DEPTH + 2,
         "R5.06: cacheability analysis at depth 3,000 must be O(D) (<= {}), got {}",
-        DEPTH + 2,
+        FULL_DEPTH + 2,
         cache_visits
     );
 }

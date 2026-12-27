@@ -1,6 +1,9 @@
 //! Single-pass `cssparser` stylesheet parsing helpers operating on reusable `CssStorage`.
 
-use super::super::constants::{SOFT_CAP_NODES, SOFT_CAP_TEXT_BYTES};
+use super::super::constants::{
+    SOFT_CAP_EXPR_DELIMS, SOFT_CAP_EXPR_KEY_BYTES, SOFT_CAP_EXPR_KEY_SLOTS, SOFT_CAP_NODES,
+    SOFT_CAP_TEXT_BYTES,
+};
 use super::super::schemas;
 use super::super::types::{
     AtRuleBody, ComponentStep, CssNode, CssNodeRecord, CssSlice, CssSource, CssStorage,
@@ -23,6 +26,14 @@ pub(in super::super) fn reset_storage(storage: &mut CssStorage) {
     storage.decoded_text.0.shrink_to(SOFT_CAP_TEXT_BYTES);
     storage.open_stack.shrink_to(64);
     storage.diagnostics.shrink_to(64);
+    storage.expr_key_pool.truncate(SOFT_CAP_EXPR_KEY_SLOTS);
+    storage.expr_key_pool.shrink_to(SOFT_CAP_EXPR_KEY_SLOTS);
+    for scratch in &mut storage.expr_key_pool {
+        scratch.buf.clear();
+        scratch.delims.clear();
+        scratch.buf.shrink_to(SOFT_CAP_EXPR_KEY_BYTES);
+        scratch.delims.shrink_to(SOFT_CAP_EXPR_DELIMS);
+    }
 }
 
 /// Mutable arena cursor owned by the adapter's live `cssparser` visit.

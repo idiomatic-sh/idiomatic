@@ -1,16 +1,18 @@
 //! Lazy semantic model and `SyntaxProperty` fact evaluation for `OxcTreeReader`.
 
+use super::super::constants::{NEW_PREFIX, TEXT_SCRATCH_RETAIN_BYTES};
 use super::super::passes::imports::{
     self as import_pass, ImportNameLookup, ImportNext, ImportSymbolMatch,
 };
 use super::super::passes::{
-    expressions, facts, flow_reach, patterns, patterns_carrier, semantics_locate,
+    expressions, facts, flow_reach, patterns, patterns_carrier, semantics, semantics_locate,
 };
 use super::super::types::{
     ImportTable, LazyScoping, LazySemantic, NativeLookup, NodeKey, OxcKind, OxcNode, OxcTreePoint,
     PatternEvalCtx, ResolveCtx, ScopingRef, StaticNameBytes,
 };
 use super::OxcTreeReader;
+use core::fmt::Write as _;
 use oxc_allocator::GetAddress as _;
 use oxc_ast::AstKind;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
@@ -110,13 +112,18 @@ where
         *self.qname_parts.borrow_mut() = parts;
     }
 
-    /// Return a UTF-8 formatting buffer to `self.qname_scratch` with bounded retained capacity.
-    fn restore_qname_scratch(&self, mut scratch: String) {
+    /// Return a UTF-8 formatting buffer to `self.text_scratch` with bounded retained capacity.
+    fn restore_text_scratch(&self, mut scratch: String) {
         scratch.clear();
-        if scratch.capacity() > import_pass::QNAME_SCRATCH_RETAIN_BYTES {
-            scratch.shrink_to(import_pass::QNAME_SCRATCH_RETAIN_BYTES);
+        if scratch.capacity() > TEXT_SCRATCH_RETAIN_BYTES {
+            scratch.shrink_to(TEXT_SCRATCH_RETAIN_BYTES);
         }
-        *self.qname_scratch.borrow_mut() = scratch;
+        **self.text_scratch.borrow_mut() = scratch;
+    }
+
+    /// Take the reusable worker-local UTF-8 scratch buffer out of its `RefCell` (zero borrow across callbacks).
+    fn take_text_scratch(&self) -> String {
+        core::mem::take(*self.text_scratch.borrow_mut())
     }
 
     /// Inspect `SyntaxProperty::QualifiedName` as `&str`, never holding a `RefCell` borrow across `inspect`.
@@ -154,12 +161,212 @@ where
             self.restore_qname_parts(parts);
             return FactBytesMatch::Found(inspect(text));
         }
-        let mut scratch = core::mem::take(&mut *self.qname_scratch.borrow_mut());
+        let mut scratch = self.take_text_scratch();
         import_pass::write_qualified_name_str(root, &parts, import_match, imports, &mut scratch);
         self.restore_qname_parts(parts);
         let result = inspect(scratch.as_str());
-        self.restore_qname_scratch(scratch);
+        self.restore_text_scratch(scratch);
         FactBytesMatch::Found(result)
+    }
+
+    /// Inspect `SyntaxProperty::StaticName` bytes without heap allocation (using worker-local scratch for `f64`).
+    pub(super) fn with_static_name_bytes<R>(
+        &self,
+        node: OxcNode<'ast>,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> FactBytesMatch<R> {
+        match facts::with_static_name_fact_bytes(self.source, node, &mut inspect) {
+            expressions::StaticNameLookup::Found(value) => FactBytesMatch::Found(value),
+            expressions::StaticNameLookup::Absent => FactBytesMatch::Absent,
+            expressions::StaticNameLookup::Numeric(value) => {
+                let mut scratch = self.take_text_scratch();
+                scratch.clear();
+                if let Err(err) = write!(scratch, "{value}") {
+                    debug_assert!(!err.to_string().is_empty(), "String write never fails");
+                }
+                let result = inspect(scratch.as_bytes());
+                self.restore_text_scratch(scratch);
+                FactBytesMatch::Found(result)
+            }
+        }
+    }
+
+    /// Inspect `SyntaxProperty::StringDecoded` bytes without heap allocation.
+    pub(super) fn with_string_decoded_bytes<R>(
+        &self,
+        node: OxcNode<'ast>,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> FactBytesMatch<R> {
+        let NativeLookup::Native(native) = facts::native_kind(node.kind) else {
+            return FactBytesMatch::Absent;
+        };
+        if let Ok(decoded) = facts::direct_string_decoded(native) {
+            return FactBytesMatch::Found(inspect(decoded.0.as_bytes()));
+        }
+        if !matches!(native, AstKind::IdentifierReference(_)) {
+            return FactBytesMatch::Absent;
+        }
+        let resolved = self.with_scoping(|scoping_ref| {
+            let ScopingRef::Present(scopes) = scoping_ref else {
+                return Err(super::super::types::OxcFactMiss::Binding);
+            };
+            let ctx = ResolveCtx {
+                scopes,
+                root: self.root(),
+                source_len: self.source_len,
+            };
+            let mut cache = self.locate_cache.borrow_mut();
+            facts::resolved_string_decoded(ctx, native, &mut cache)
+        });
+        match resolved {
+            Ok(decoded) => FactBytesMatch::Found(inspect(decoded.0.as_bytes())),
+            Err(_) => FactBytesMatch::Absent,
+        }
+    }
+
+    /// Inspect `SyntaxProperty::ExpressionKey` bytes directly from the stack-allocated inline digest.
+    pub(super) fn with_expression_key_bytes<R>(
+        &self,
+        node: OxcNode<'ast>,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> FactBytesMatch<R> {
+        let NativeLookup::Native(native) = facts::native_kind(node.kind) else {
+            return FactBytesMatch::Absent;
+        };
+        let digest = {
+            let mut scratch = self.expr_scratch.borrow_mut();
+            let mut stack = self.expr_key_stack.borrow_mut();
+            let mut buffers = expressions::ExprKeyBuffers {
+                scratch: &mut scratch,
+                stack: &mut stack,
+            };
+            facts::eval_expression_key_digest(self.source, self.source_len, native, &mut buffers)
+        };
+        FactBytesMatch::Found(inspect(&digest.0))
+    }
+
+    /// Inspect `SyntaxProperty::BindingKind` static label bytes without heap allocation.
+    pub(super) fn with_binding_kind_bytes<R>(
+        &self,
+        node: OxcNode<'ast>,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> FactBytesMatch<R> {
+        let NativeLookup::Native(native) = facts::native_kind(node.kind) else {
+            return FactBytesMatch::Absent;
+        };
+        if !matches!(
+            native,
+            AstKind::IdentifierReference(_) | AstKind::BindingIdentifier(_)
+        ) {
+            return FactBytesMatch::Absent;
+        }
+        let label = self.with_scoping(|scoping_ref| {
+            let ScopingRef::Present(scoping) = scoping_ref else {
+                return Err(super::super::types::OxcFactMiss::Binding);
+            };
+            let mut cache = self.locate_cache.borrow_mut();
+            semantics_locate::scoping_binding_kind_str(
+                scoping,
+                self.root(),
+                self.source_len,
+                &self.parsed.program,
+                &self.imports,
+                native,
+                &mut cache,
+            )
+        });
+        match label {
+            Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
+            Err(_) => FactBytesMatch::Absent,
+        }
+    }
+
+    /// Inspect `SyntaxProperty::BindingTarget` bytes without per-call heap allocations.
+    pub(super) fn with_binding_target_bytes<R>(
+        &self,
+        node: OxcNode<'ast>,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> FactBytesMatch<R> {
+        let NativeLookup::Native(native) = facts::native_kind(node.kind) else {
+            return FactBytesMatch::Absent;
+        };
+        if !matches!(native, AstKind::IdentifierReference(_)) {
+            return FactBytesMatch::Absent;
+        }
+        let target = self.with_scoping(|scoping_ref| {
+            let ScopingRef::Present(scopes) = scoping_ref else {
+                return semantics::TargetBytes::Absent;
+            };
+            let ctx = ResolveCtx {
+                scopes,
+                root: self.root(),
+                source_len: self.source_len,
+            };
+            let mut cache = self.locate_cache.borrow_mut();
+            match semantics_locate::resolve_target_from_scoping(ctx, native, &mut cache) {
+                Ok(resolved) => semantics::target_bytes(resolved),
+                Err(_) => semantics::TargetBytes::Absent,
+            }
+        });
+        match target {
+            semantics::TargetBytes::Absent => FactBytesMatch::Absent,
+            semantics::TargetBytes::Direct(name) => FactBytesMatch::Found(inspect(name.as_bytes())),
+            semantics::TargetBytes::NewCtor(name) => {
+                let mut scratch = self.take_text_scratch();
+                scratch.clear();
+                scratch.push_str(NEW_PREFIX);
+                scratch.push_str(name);
+                let result = inspect(scratch.as_bytes());
+                self.restore_text_scratch(scratch);
+                FactBytesMatch::Found(result)
+            }
+        }
+    }
+
+    /// Inspect `SyntaxProperty::PatternFlags` bytes without `SyntaxValue::Text` allocation.
+    pub(super) fn with_pattern_flags_bytes<R>(
+        &self,
+        node: OxcNode<'ast>,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> FactBytesMatch<R> {
+        let NativeLookup::Native(native) = facts::native_kind(node.kind) else {
+            return FactBytesMatch::Absent;
+        };
+        if !matches!(
+            native,
+            AstKind::RegExpLiteral(_)
+                | AstKind::CallExpression(_)
+                | AstKind::NewExpression(_)
+                | AstKind::IdentifierReference(_)
+        ) {
+            return FactBytesMatch::Absent;
+        }
+        let cache_key = NodeKey {
+            ty: native.ty(),
+            addr: native.address(),
+        };
+        let mut scratch = self.take_text_scratch();
+        scratch.clear();
+        let found = if let Some(cached) = self.regex_cache.borrow().get(&cache_key) {
+            scratch.push_str(cached.flags.0.as_str());
+            Flag::Raised
+        } else {
+            let val = self.pattern_fact(native, SyntaxProperty::PatternFlags);
+            if let SyntaxValue::Text(text) = val {
+                scratch.push_str(text.as_str());
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        };
+        if found == Flag::Raised {
+            let result = inspect(scratch.as_bytes());
+            self.restore_text_scratch(scratch);
+            FactBytesMatch::Found(result)
+        } else {
+            self.restore_text_scratch(scratch);
+            FactBytesMatch::Absent
+        }
     }
 
     /// Inspect `SyntaxProperty::QualifiedName` bytes via a bounded scratch buffer.
@@ -206,9 +413,13 @@ where
         ) {
             let mut pure_cache = self.pure_cache.borrow_mut();
             let mut scratch = self.expr_scratch.borrow_mut();
+            let mut effect_stack = self.effect_stack.borrow_mut();
+            let mut key_stack = self.expr_key_stack.borrow_mut();
             let mut buffers = expressions::ExprEvalBuffers {
                 pure_cache: &mut pure_cache,
                 scratch: &mut scratch,
+                effect_stack: &mut effect_stack,
+                key_stack: &mut key_stack,
             };
             return Ok(facts::eval_expression_fact(
                 self.source,

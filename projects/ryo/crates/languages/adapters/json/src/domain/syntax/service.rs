@@ -8,9 +8,8 @@ use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
-use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::{GrammarClosure, Instruments, NameText, PointName};
-use strum::IntoEnumIterator as _;
+use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
+use ryo_language::{GrammarClosure, Instruments, KindBits, NameText, PointName};
 
 ryo_language::kinds!(@names pub, types);
 
@@ -59,28 +58,19 @@ where
 
 /// Exact static child-kind and descendant-kind closures for every JSON AST production.
 ///
-/// Build one `GrammarClosure` row carrying all JSON lexical tokens and extras.
-fn closure_row(root: Node, children: &[Node], descendants: &[Node]) -> GrammarClosure {
-    let kinds = |nodes: &[Node]| {
-        nodes
-            .iter()
-            .copied()
-            .map(Kind::Node)
-            .chain(Token::iter().map(Kind::Token))
-            .chain(Extra::iter().map(Kind::Extra))
-            .map(|kind| u16::from(types::kind_bits(kind)))
-            .collect::<Vec<_>>()
-    };
-    GrammarClosure {
-        root: u16::from(types::kind_bits(Kind::Node(root))),
-        children: kinds(children),
-        descendants: kinds(descendants),
-    }
-}
-
 /// Includes all lexical tokens and extras so token queries are never pruned, while letting
 /// the engine skip leaf scalar subtrees and prune unreachable container shapes.
 fn grammar() -> Vec<GrammarClosure> {
+    let nodes = ryo_language::kinds!(@count Node);
+    let lexical = KindRange {
+        start: KindBits(nodes),
+        end: KindBits(
+            nodes
+                .saturating_add(ryo_language::kinds!(@count Token))
+                .saturating_add(ryo_language::kinds!(@count Extra)),
+        ),
+    };
+    let node_bits = |node| types::kind_bits(Kind::Node(node));
     let all_values = [
         Node::Object,
         Node::Array,
@@ -102,13 +92,28 @@ fn grammar() -> Vec<GrammarClosure> {
     let mut rows = Vec::with_capacity(8_usize);
     // Leaf scalar productions have zero AST children.
     for leaf in [Node::String, Node::Number, Node::Boolean, Node::Null] {
-        rows.push(closure_row(leaf, &[], &[]));
+        rows.push(WalkVocabulary::build_leaf_closure_row(
+            node_bits(leaf),
+            lexical,
+        ));
     }
     // Object direct AST children are strictly Member nodes.
-    rows.push(closure_row(Node::Object, &[Node::Member], &all_descendants));
+    rows.push(WalkVocabulary::build_closure_row(
+        node_bits(Node::Object),
+        &[Node::Member],
+        &all_descendants,
+        node_bits,
+        lexical,
+    ));
     // JsonText, Member, and Array direct AST children are JSON values (Member also has String name).
     for container in [Node::JsonText, Node::Member, Node::Array] {
-        rows.push(closure_row(container, &all_values, &all_descendants));
+        rows.push(WalkVocabulary::build_closure_row(
+            node_bits(container),
+            &all_values,
+            &all_descendants,
+            node_bits,
+            lexical,
+        ));
     }
     rows
 }

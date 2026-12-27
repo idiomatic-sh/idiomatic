@@ -2,8 +2,11 @@
 
 use super::adapter::SyntaxTreeRuffTreeAdapter;
 use super::constants::{
-    CHILD_SPANS_SOFT_CAP, TARGET_RENDER_BUF_SOFT_CAP, TOKEN_CSR_SOFT_CAP, TOKEN_MERGED_SOFT_CAP,
+    CHILD_SPANS_SOFT_CAP, TARGET_RENDER_BUF_SOFT_CAP, TEXT_SCRATCH_SOFT_CAP, TOKEN_CSR_SOFT_CAP,
+    TOKEN_MERGED_SOFT_CAP,
 };
+use super::passes::binding_target::{BindingTargetScratch, BindingTargetTable};
+use super::passes::locate::LocateScratch;
 use super::passes::semantic::PySemantic;
 use super::types::{MaskedTokenSpan, RuffTreeStorage};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
@@ -13,6 +16,7 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
 use ryo_language::walk::concepts::syntax_tree_provider::contract::{
     ProviderContractSpec, ProviderTelemetryProbe, StorageTelemetry,
     check_provider_invariants_with_probe,
@@ -150,7 +154,11 @@ fn measure_storage_bytes(storage: &RuffTreeStorage) -> usize {
                 .saturating_mul(size_of::<MaskedTokenSpan>()),
         )
         .saturating_add(storage.semantic.retained_capacity_bytes())
+        .saturating_add(storage.binding_targets.retained_capacity_bytes())
+        .saturating_add(storage.binding_target_scratch.retained_capacity_bytes())
+        .saturating_add(storage.locate_scratch.retained_capacity_bytes())
         .saturating_add(storage.target_render_buf.capacity())
+        .saturating_add(storage.text_scratch.capacity())
 }
 
 /// Upper bound on retained [`RuffTreeStorage`] bytes derived directly from the adapter's soft caps.
@@ -161,7 +169,11 @@ const fn storage_cap_bytes() -> usize {
         .saturating_add(257_usize.saturating_mul(size_of::<u32>()))
         .saturating_add(TOKEN_CSR_SOFT_CAP.saturating_mul(size_of::<MaskedTokenSpan>()))
         .saturating_add(PySemantic::soft_cap_bytes())
+        .saturating_add(BindingTargetTable::soft_cap_bytes())
+        .saturating_add(BindingTargetScratch::soft_cap_bytes())
+        .saturating_add(LocateScratch::soft_cap_bytes())
         .saturating_add(TARGET_RENDER_BUF_SOFT_CAP)
+        .saturating_add(TEXT_SCRATCH_SOFT_CAP)
 }
 
 struct PythonStorageProbe {
@@ -275,10 +287,11 @@ fn provider_invariants_with_probe() {
     assert_eq!(big_status, Ok(SyntaxAcceptance::Accepted));
     assert!(sem_consumer.hits >= 6_000_usize);
     assert_eq!(semantic_calls.load(Ordering::Relaxed), 1_usize);
-    let peak_retained = probe.sample(&storage).retained_bytes;
+    let peak_semantic = storage.semantic.retained_capacity_bytes();
     assert!(
-        peak_retained > cap_bytes,
-        "expected large semantic file to exceed soft cap before shrink (peak={peak_retained}, cap={cap_bytes})"
+        peak_semantic > PySemantic::soft_cap_bytes(),
+        "expected large semantic file to exceed semantic soft cap before shrink (peak={peak_semantic}, cap={})",
+        PySemantic::soft_cap_bytes()
     );
 
     // Reusing the same storage on a tiny file must reset and shrink retained capacity back <= cap.
@@ -295,4 +308,104 @@ fn provider_invariants_with_probe() {
         after_tiny <= cap_bytes,
         "ruff_tree retained {after_tiny} bytes after large->tiny semantic reuse, exceeding cap {cap_bytes}"
     );
+}
+
+struct BindingTargetConsumer {
+    /// Resolved `(fact_text)` values collected via `with_fact_bytes(BindingTarget)`.
+    targets: Vec<String>,
+}
+
+struct BindingTargetWalk<'a, T>(&'a mut BindingTargetConsumer, &'a T);
+
+impl<'a, T> From<(&'a mut BindingTargetConsumer, &'a T)> for BindingTargetWalk<'a, T> {
+    fn from((consumer, tree): (&'a mut BindingTargetConsumer, &'a T)) -> Self {
+        Self(consumer, tree)
+    }
+}
+
+impl TreeConsumerServicePort for BindingTargetConsumer {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = BindingTargetWalk<'a, T>
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingTargetWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let mut stack = vec![self.1.root()];
+        let mut kids = Vec::new();
+        while let Some(node) = stack.pop() {
+            if let FactBytesMatch::Found(text) =
+                self.1
+                    .with_fact_bytes(node, SyntaxProperty::BindingTarget, |bytes| {
+                        core::str::from_utf8(bytes).map_or_else(|_| String::new(), str::to_owned)
+                    })?
+            {
+                self.0.targets.push(text);
+            }
+            kids.clear();
+            self.1.children(node, &mut kids);
+            for &ch in kids.iter().rev() {
+                stack.push(ch);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn binding_target_table_reuses_worker_storage_across_files() {
+    let kit = LazyCountingKit::new();
+    let semantic_calls = Arc::clone(&kit.semantic_runs);
+    let nodes = crate::domain::node::factory::new(kit.clone());
+    let adapter = SyntaxTreeRuffTreeAdapter::new(Settings::latest(), kit, nodes);
+    let provider = PythonAdapterProvider(adapter);
+    let mut storage = provider.storage();
+
+    let src_a = b"import os\np = os.path.join\nq = p\n";
+    let src_b = b"import sys\nr = sys.argv\n";
+
+    let mut consumer_a = BindingTargetConsumer {
+        targets: Vec::new(),
+    };
+    let status_a = PythonProbeSession::from((&provider, &mut consumer_a, &mut storage))
+        .open_tree(NameText::from("a.py"), ByteSlice::from(src_a.as_slice()));
+    assert_eq!(status_a, Ok(SyntaxAcceptance::Accepted));
+    assert!(
+        consumer_a
+            .targets
+            .iter()
+            .any(|target| target == "os.path.join"),
+        "expected os.path.join binding target in file A, got {:?}",
+        consumer_a.targets
+    );
+    // Semantic build + lazy BindingTargetTable build are both measured under TreePoint::Semantic.
+    assert_eq!(semantic_calls.load(Ordering::Relaxed), 2_usize);
+    let (per_sym_ptr_a, per_sym_cap_a, texts_ptr_a, texts_cap_a) =
+        storage.binding_targets.buffer_ptrs_and_caps();
+    assert!(per_sym_cap_a >= 3_usize);
+    assert!(texts_cap_a >= 1_usize);
+
+    let mut consumer_b = BindingTargetConsumer {
+        targets: Vec::new(),
+    };
+    let status_b = PythonProbeSession::from((&provider, &mut consumer_b, &mut storage))
+        .open_tree(NameText::from("b.py"), ByteSlice::from(src_b.as_slice()));
+    assert_eq!(status_b, Ok(SyntaxAcceptance::Accepted));
+    assert!(
+        consumer_b.targets.iter().any(|target| target == "sys.argv"),
+        "expected sys.argv binding target in file B, got {:?}",
+        consumer_b.targets
+    );
+    assert_eq!(semantic_calls.load(Ordering::Relaxed), 4_usize);
+    // Steady-state reuse across files keeps the exact same backing heap buffers for BindingTargetTable.
+    let (per_sym_ptr_b, per_sym_cap_b, texts_ptr_b, texts_cap_b) =
+        storage.binding_targets.buffer_ptrs_and_caps();
+    assert_eq!(per_sym_ptr_b, per_sym_ptr_a);
+    assert_eq!(per_sym_cap_b, per_sym_cap_a);
+    assert_eq!(texts_ptr_b, texts_ptr_a);
+    assert_eq!(texts_cap_b, texts_cap_a);
+    assert!(measure_storage_bytes(&storage) <= storage_cap_bytes());
 }

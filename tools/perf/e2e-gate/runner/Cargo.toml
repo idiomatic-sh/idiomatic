@@ -8,17 +8,8 @@ publish = false
 resolver = "3"
 
 [dependencies]
-ra_ap_parser = "=0.0.347"
-ruff_python_parser = "=0.0.18"
-ruff_python_ast = "=0.0.18"
-ruff_text_size = "=0.0.18"
-oxc_allocator = "=0.142.0"
-oxc_ast = "=0.142.0"
-oxc_ast_visit = "=0.142.0"
-oxc_parser = "=0.142.0"
-oxc_span = "=0.142.0"
 exclusive = { package = "idiomatic-instrumentation-exclusive", path = "../../instrumentation/adapters/exclusive" }
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../../../projects/ryo/crates/languages/interface" }
+ryo_sdk = { package = "idiomatic-sh-ryo-sdk", path = "../../../../projects/ryo/crates/edges/sdk" }
 ryo_bash = { package = "idiomatic-sh-ryo-bash", path = "../../../../projects/ryo/crates/languages/adapters/bash" }
 ryo_css = { package = "idiomatic-sh-ryo-css", path = "../../../../projects/ryo/crates/languages/adapters/css" }
 ryo_elixir = { package = "idiomatic-sh-ryo-elixir", path = "../../../../projects/ryo/crates/languages/adapters/elixir" }
@@ -33,13 +24,6 @@ ryo_sql = { package = "idiomatic-sh-ryo-sql", path = "../../../../projects/ryo/c
 ryo_toml = { package = "idiomatic-sh-ryo-toml", path = "../../../../projects/ryo/crates/languages/adapters/toml" }
 ryo_typescript = { package = "idiomatic-sh-ryo-typescript", path = "../../../../projects/ryo/crates/languages/adapters/typescript" }
 ryo_yaml = { package = "idiomatic-sh-ryo-yaml", path = "../../../../projects/ryo/crates/languages/adapters/yaml" }
-ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../../../projects/ryo/crates/kernel/ryoql" }
-ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../../../../projects/ryo/crates/kernel/plan" }
-ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../../../../projects/ryo/crates/kernel/operators" }
-ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../../../projects/ryo/crates/kernel/relations" }
-ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../../../../projects/ryo/crates/kernel/symbols" }
-ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../../../../projects/ryo/crates/kernel/tree" }
-ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../../../projects/ryo/crates/kernel/table/interface" }
 instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface" }
 tikv-jemallocator = { version = "=0.6.1", default-features = false, features = ["background_threads_runtime_support", "unprefixed_malloc_on_supported_platforms"], optional = true }
 serde = { version = "1", features = ["derive"] }
@@ -49,7 +33,7 @@ sha2 = "0.10"
 cpu-time = "1"
 tempfile = "=3.27.0"
 
-[target.'cfg(target_arch = "aarch64")'.dependencies]
+[target.'cfg(all(target_arch = "aarch64", not(target_os = "windows")))'.dependencies]
 sha2 = { version = "0.10", features = ["asm"] }
 
 [features]

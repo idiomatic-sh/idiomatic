@@ -14,15 +14,14 @@ use crate::direct_match::concepts::vm_ir::fused::{
 use crate::direct_match::concepts::vm_ir::trie::FusedBucket;
 use crate::direct_match::schema::internal::{TokenRootMeta, TokenRootPresence};
 use crate::direct_match::schema::{ClauseId, DirectProgram, SourceBytes};
-use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken};
 use ryo_language::{ByteSpan, Count, Flag, KindBits};
 
-/// Maximum retained capacity of `scratch_tokens` across files on a worker.
-const SCRATCH_TOKENS_RETAIN_CAP: usize = 256;
+/// Maximum retained capacity of `scratch_tokens` across files on a worker (32K tokens = 512 KB).
+const SCRATCH_TOKENS_RETAIN_CAP: usize = 32_768;
 /// Maximum retained capacity of flat live-chunk scratch buffers across files on a worker.
 const FLAT_CHUNKS_RETAIN_CAP: usize = 256;
 
@@ -292,21 +291,30 @@ impl<'a, Owner, T> From<(&'a mut Owner, &'a T)> for TokenRootsReader<'a, Owner, 
     }
 }
 
+/// Closed outcome of evaluating one candidate token-root clause against its fast gate.
+#[derive(Clone, Copy)]
+enum AdmittedTokenHit {
+    /// Candidate clause was rejected by admission, owner-context, or fast-gate checks.
+    Skip,
+    /// Candidate clause passed and produced a token-root hit.
+    Hit(TokenRootHit),
+}
+
 /// Borrowed context for evaluating one AST-owned candidate token inside `eval_node`.
-struct NodeTokenEvalCtx<'a, Node> {
+struct NodeTokenEvalCtx<'a> {
     /// Active screen view for the current file.
     active: ActiveScreenView<'a>,
     /// Compiled direct-match program.
     program: &'a DirectProgram,
     /// Full file source bytes.
     source: SourceBytes<'a>,
-    /// Owning AST ancestor frame.
-    owner: AncestorFrame<Node>,
-    /// Precomputed bitmask of proper AST ancestor kinds enclosing `owner`.
+    /// Owning AST node kind.
+    owner_kind: KindBits,
+    /// Precomputed bitmask of proper AST ancestor kinds enclosing the owning node.
     proper_anc_mask: KindMask,
-    /// Raised when an earlier token on `owner` had the same kind as `tok`.
+    /// Raised when an earlier token on the owning node had the same kind as `tok`.
     has_prior_same_kind: Flag,
-    /// Zero-based index of `tok` within `owner`'s token list.
+    /// Zero-based index of `tok` within the owning node's token list.
     ti: usize,
     /// Token currently under evaluation.
     tok: SyntaxToken,
@@ -314,37 +322,38 @@ struct NodeTokenEvalCtx<'a, Node> {
     tbytes: SourceBytes<'a>,
 }
 
-impl<Node: Copy> NodeTokenEvalCtx<'_, Node> {
+impl NodeTokenEvalCtx<'_> {
     /// Evaluate one candidate AST-owned token-root clause on `self`, returning a hit if admitted.
     #[inline]
-    fn evaluate_clause(&self, cid: ClauseId) -> Option<TokenRootHit<Node>> {
+    fn evaluate_clause(&self, cid: ClauseId) -> AdmittedTokenHit {
         if self.active.admitted.get(cid.0) != Some(&Flag::Raised) {
-            return None;
+            return AdmittedTokenHit::Skip;
         }
         if let Some(clause) = self.program.body.clauses.get(cid.0)
             && let TokenRootPresence::Token(meta) = &clause.token_root
         {
             if meta.flat_scope == Flag::Raised
-                || token_owner_context_matches(meta, self.owner.kind, &self.proper_anc_mask)
+                || token_owner_context_matches(meta, self.owner_kind, &self.proper_anc_mask)
                     == Flag::Lowered
             {
-                return None;
+                return AdmittedTokenHit::Skip;
             }
             if meta.require_prior_same_kind == Flag::Raised
                 && self.has_prior_same_kind == Flag::Lowered
             {
-                return None;
+                return AdmittedTokenHit::Skip;
             }
         }
-        let &gate = self.program.body.fast_gates.get(cid.0)?;
+        let Some(&gate) = self.program.body.fast_gates.get(cid.0) else {
+            return AdmittedTokenHit::Skip;
+        };
         if admit_token_gate(self.program, cid, gate, self.tok, self.source, self.tbytes)
             == Flag::Lowered
         {
-            return None;
+            return AdmittedTokenHit::Skip;
         }
-        Some(TokenRootHit {
+        AdmittedTokenHit::Hit(TokenRootHit {
             cid,
-            owner: self.owner,
             token: self.tok,
             field_index: Count(self.ti),
         })
@@ -352,37 +361,36 @@ impl<Node: Copy> NodeTokenEvalCtx<'_, Node> {
 }
 
 /// Context shared when evaluating flat-scope token buckets for a single token.
-struct FlatEvalCtx<'a, Node> {
+struct FlatEvalCtx<'a> {
     /// Active screen view for the current file.
     active: ActiveScreenView<'a>,
     /// Compiled direct-match program.
     program: &'a DirectProgram,
     /// Full source bytes of the file.
     source: SourceBytes<'a>,
-    /// Root owner frame attached to flat token hits.
-    root_owner: AncestorFrame<Node>,
     /// Current token under evaluation.
     tok: SyntaxToken,
     /// Token source byte slice.
     tbytes: SourceBytes<'a>,
 }
 
-impl<Node: Copy> FlatEvalCtx<'_, Node> {
+impl FlatEvalCtx<'_> {
     /// Evaluate one flat-scope clause against `self`, returning a hit if admitted.
     #[inline]
-    fn evaluate_clause(&self, cid: ClauseId) -> Option<TokenRootHit<Node>> {
+    fn evaluate_clause(&self, cid: ClauseId) -> AdmittedTokenHit {
         if self.active.admitted.get(cid.0) != Some(&Flag::Raised) {
-            return None;
+            return AdmittedTokenHit::Skip;
         }
-        let &gate = self.program.body.fast_gates.get(cid.0)?;
+        let Some(&gate) = self.program.body.fast_gates.get(cid.0) else {
+            return AdmittedTokenHit::Skip;
+        };
         if admit_token_gate(self.program, cid, gate, self.tok, self.source, self.tbytes)
             == Flag::Lowered
         {
-            return None;
+            return AdmittedTokenHit::Skip;
         }
-        Some(TokenRootHit {
+        AdmittedTokenHit::Hit(TokenRootHit {
             cid,
-            owner: self.root_owner,
             token: self.tok,
             field_index: Count(0),
         })
@@ -390,24 +398,22 @@ impl<Node: Copy> FlatEvalCtx<'_, Node> {
 }
 
 /// Co-mutated evaluator state for dispatching a file's flat token stream.
-struct FlatTokenRunner<'a, Node> {
+struct FlatTokenRunner<'a> {
     /// Active screen view for the current file.
     active: ActiveScreenView<'a>,
     /// Compiled direct-match program.
     program: &'a DirectProgram,
     /// Full source bytes of the file.
     source: SourceBytes<'a>,
-    /// Root owner frame attached to flat token hits.
-    root_owner: AncestorFrame<Node>,
     /// Lazily populated physical line-start byte offsets.
     line_starts: &'a mut Vec<Count>,
     /// Reusable flat live-chunk scratch.
     flat_scratch: &'a mut FlatChunkScratch,
     /// Destination hit buffer.
-    out: &'a mut Vec<TokenRootHit<Node>>,
+    out: &'a mut Vec<TokenRootHit>,
 }
 
-impl<Node: Copy> FlatTokenRunner<'_, Node> {
+impl FlatTokenRunner<'_> {
     /// Dispatch one flat-scope token against its kind-indexed and wildcard fused buckets.
     #[inline]
     fn eval_token(&mut self, tok: SyntaxToken, tbytes: SourceBytes<'_>) -> Result<(), WalkError> {
@@ -415,7 +421,6 @@ impl<Node: Copy> FlatTokenRunner<'_, Node> {
             active: self.active,
             program: self.program,
             source: self.source,
-            root_owner: self.root_owner,
             tok,
             tbytes,
         };
@@ -436,7 +441,7 @@ impl<Node: Copy> FlatTokenRunner<'_, Node> {
                 line_query,
                 OwnerKindQuery::None,
                 |cid| {
-                    if let Some(hit) = ctx.evaluate_clause(cid) {
+                    if let AdmittedTokenHit::Hit(hit) = ctx.evaluate_clause(cid) {
                         out.push(hit);
                     }
                     Ok::<(), WalkError>(())
@@ -458,7 +463,7 @@ impl<Node: Copy> FlatTokenRunner<'_, Node> {
                 line_query,
                 OwnerKindQuery::None,
                 |cid| {
-                    if let Some(hit) = ctx.evaluate_clause(cid) {
+                    if let AdmittedTokenHit::Hit(hit) = ctx.evaluate_clause(cid) {
                         out.push(hit);
                     }
                     Ok::<(), WalkError>(())
@@ -477,7 +482,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
         &mut self,
         active: ActiveScreenView<'_>,
         input: TokenRootInput<'_, T::Node>,
-        out: &mut Vec<TokenRootHit<T::Node>>,
+        out: &mut Vec<TokenRootHit>,
     ) -> Result<(), WalkError> {
         self.owner
             .instruments
@@ -502,10 +507,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                 if self.owner.scratch_tokens.is_empty() {
                     return Ok(());
                 }
-                let owner = AncestorFrame {
-                    node: input.node,
-                    kind: input.facts.kind,
-                };
+                let owner_kind = input.facts.kind;
                 let proper_anc_mask: KindMask =
                     input.ancestors.iter().map(|anc| anc.kind).collect();
                 let mut seen_kinds = KindMask::EMPTY;
@@ -525,7 +527,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                         active,
                         program: input.program,
                         source: input.source,
-                        owner,
+                        owner_kind,
                         proper_anc_mask,
                         has_prior_same_kind,
                         ti,
@@ -533,7 +535,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                         tbytes,
                     };
                     let mut visit_clause = |cid: ClauseId| -> Result<(), WalkError> {
-                        if let Some(hit) = ctx.evaluate_clause(cid) {
+                        if let AdmittedTokenHit::Hit(hit) = ctx.evaluate_clause(cid) {
                             out.push(hit);
                         }
                         Ok(())
@@ -552,7 +554,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                             LiveChunkList::CheckAdmitted(active.admitted),
                             tbytes.0,
                             line_query,
-                            OwnerKindQuery::Kind(owner.kind),
+                            OwnerKindQuery::Kind(owner_kind),
                             &mut visit_clause,
                         )?;
                     }
@@ -568,7 +570,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                             LiveChunkList::CheckAdmitted(active.admitted),
                             tbytes.0,
                             line_query,
-                            OwnerKindQuery::Kind(owner.kind),
+                            OwnerKindQuery::Kind(owner_kind),
                             &mut visit_clause,
                         )?;
                     }
@@ -580,15 +582,14 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
     fn eval_flat(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: FlatTokenInput<'_, T::Node>,
-        out: &mut Vec<TokenRootHit<T::Node>>,
+        input: FlatTokenInput<'_>,
+        out: &mut Vec<TokenRootHit>,
     ) -> Result<(), WalkError> {
         let FlatTokenInput {
             program,
             source,
             line_starts,
             selection,
-            root_owner,
         } = input;
         self.owner
             .instruments
@@ -614,7 +615,6 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                     active,
                     program,
                     source,
-                    root_owner,
                     line_starts,
                     flat_scratch: &mut self.owner.flat_scratch,
                     out,

@@ -223,6 +223,7 @@ where
                 self.bufs.file,
                 self.bufs.source,
                 &mut self.bufs.line_starts,
+                &mut self.bufs.eval,
             )?;
             self.dispatch_stream_kept(clause, cid, kept)?;
         }
@@ -278,6 +279,7 @@ where
                 self.bufs.file,
                 self.bufs.source,
                 &mut self.bufs.line_starts,
+                &mut self.bufs.eval,
             );
             self.emit_window_group_rows(clause, group_key.clause, group, &wins)?;
         }

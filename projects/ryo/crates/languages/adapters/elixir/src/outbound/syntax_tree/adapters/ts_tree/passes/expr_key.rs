@@ -1,45 +1,112 @@
-//! Canonical structural expression and pattern key (`SyntaxProperty::ExpressionKey`) for Elixir.
+//! Canonical structural expression key (`ExpressionKey`) and purity (`ExpressionPure`) over `FlatNode`.
 
 use super::super::schemas;
-use super::super::types::{ExFactMiss, ExGrammarTables, ExKeyBuffer, ExSourceText};
-use crate::domain::labels::types::Field;
+use super::super::types::{ExFactMiss, ExKeyBuffer, ExNode, ExSourceText, NodeSlot};
 use core::fmt::{Arguments, Write as _};
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use tree_sitter::Node as TsNode;
+use ryo_parser::FlatNode;
+use ryo_parser_elixir::{ElixirField, ElixirNodeKind, ElixirOperator};
 
-/// Count of concrete AST children inside a parenthesized `block` wrapper.
-enum SingleChild<'ast> {
-    /// Zero concrete AST children.
+/// Count of direct AST children inside a parenthesized `Block` wrapper.
+enum SingleChild {
+    /// Zero direct AST children.
     Empty,
-    /// Exactly one concrete AST child.
-    One(TsNode<'ast>),
-    /// Two or more concrete AST children.
+    /// Exactly one direct AST child.
+    One(ExNode),
+    /// Two or more direct AST children.
     Many,
 }
 
-/// Count concrete AST children of a `block` node, returning `One(child)` when exactly one exists.
-fn single_ast_child<'ast>(node: TsNode<'ast>, tables: &ExGrammarTables) -> SingleChild<'ast> {
-    let mut found = SingleChild::Empty;
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if tables.is_ast(child.kind_id()) == Flag::Raised {
-            found = match found {
-                SingleChild::Empty => SingleChild::One(child),
-                SingleChild::One(_) | SingleChild::Many => SingleChild::Many,
-            };
-            if matches!(found, SingleChild::Many) {
-                break;
-            }
-        }
+/// Count direct AST children of `node`, returning `One(child)` when exactly one exists.
+fn single_ast_child(nodes: &[FlatNode<ElixirNodeKind, ElixirField>], node: ExNode) -> SingleChild {
+    let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
+        return SingleChild::Empty;
+    };
+    let first = node.0.saturating_add(1_u32);
+    if first >= u32::from(flat.subtree_end()) {
+        return SingleChild::Empty;
     }
-    found
+    let Some(&cflat) = nodes.get(schemas::u32_to_usize(first)) else {
+        return SingleChild::Empty;
+    };
+    if cflat.subtree_end() == flat.subtree_end() {
+        SingleChild::One(ExNode(first))
+    } else {
+        SingleChild::Many
+    }
+}
+
+/// Map an [`ElixirNodeKind`] to its canonical `snake_case` key label.
+const fn node_key_label(kind: ElixirNodeKind) -> &'static str {
+    match kind {
+        ElixirNodeKind::Source => "source",
+        ElixirNodeKind::AccessCall => "access_call",
+        ElixirNodeKind::AfterBlock => "after_block",
+        ElixirNodeKind::Alias => "alias",
+        ElixirNodeKind::AnonymousFunction => "anonymous_function",
+        ElixirNodeKind::Arguments => "arguments",
+        ElixirNodeKind::Atom => "atom",
+        ElixirNodeKind::BinaryOperator => "binary_operator",
+        ElixirNodeKind::Bitstring => "bitstring",
+        ElixirNodeKind::Block => "block",
+        ElixirNodeKind::Body => "body",
+        ElixirNodeKind::Boolean => "boolean",
+        ElixirNodeKind::Call => "call",
+        ElixirNodeKind::CatchBlock => "catch_block",
+        ElixirNodeKind::Char => "char",
+        ElixirNodeKind::Charlist => "charlist",
+        ElixirNodeKind::DoBlock => "do_block",
+        ElixirNodeKind::Dot => "dot",
+        ElixirNodeKind::ElseBlock => "else_block",
+        ElixirNodeKind::EscapeSequence => "escape_sequence",
+        ElixirNodeKind::Float => "float",
+        ElixirNodeKind::Identifier => "identifier",
+        ElixirNodeKind::Integer => "integer",
+        ElixirNodeKind::Interpolation => "interpolation",
+        ElixirNodeKind::Keyword => "keyword",
+        ElixirNodeKind::Keywords => "keywords",
+        ElixirNodeKind::List => "list",
+        ElixirNodeKind::Map => "map",
+        ElixirNodeKind::MapContent => "map_content",
+        ElixirNodeKind::Nil => "nil",
+        ElixirNodeKind::OperatorIdentifier => "operator_identifier",
+        ElixirNodeKind::Pair => "pair",
+        ElixirNodeKind::QuotedAtom => "quoted_atom",
+        ElixirNodeKind::QuotedContent => "quoted_content",
+        ElixirNodeKind::QuotedKeyword => "quoted_keyword",
+        ElixirNodeKind::RescueBlock => "rescue_block",
+        ElixirNodeKind::Sigil => "sigil",
+        ElixirNodeKind::SigilModifiers => "sigil_modifiers",
+        ElixirNodeKind::SigilName => "sigil_name",
+        ElixirNodeKind::StabClause => "stab_clause",
+        ElixirNodeKind::String => "string",
+        ElixirNodeKind::Struct => "struct",
+        ElixirNodeKind::Tuple => "tuple",
+        ElixirNodeKind::UnaryOperator => "unary_operator",
+    }
+}
+
+/// Map an [`ElixirField`] to its canonical `snake_case` field name, or `""`.
+const fn field_key_label(field: ElixirField) -> &'static str {
+    match field {
+        ElixirField::None => "",
+        ElixirField::Key => "key",
+        ElixirField::Left => "left",
+        ElixirField::Operand => "operand",
+        ElixirField::Operator => "operator",
+        ElixirField::QuotedEnd => "quoted_end",
+        ElixirField::QuotedStart => "quoted_start",
+        ElixirField::Right => "right",
+        ElixirField::Target => "target",
+        ElixirField::Value => "value",
+    }
 }
 
 /// One pending work item for iterative canonical Elixir key serialization.
-enum CanonicalStep<'a> {
+enum CanonicalStep {
     /// Serialize an AST node.
-    Node(TsNode<'a>),
+    Node(ExNode),
     /// Emit a comma and optional field-name prefix before an AST child.
     AstChildPrefix {
         /// Optional grammar field name, empty when unnamed.
@@ -49,44 +116,41 @@ enum CanonicalStep<'a> {
     CloseParen,
 }
 
-/// Iterative serializer producing canonical Elixir expression keys.
-struct CanonicalKeyWriter<'ast, 'a> {
+/// Iterative serializer producing canonical Elixir expression keys over `&[FlatNode]`.
+struct CanonicalKeyWriter<'ast> {
+    /// Flat preorder AST nodes.
+    nodes: &'ast [FlatNode<ElixirNodeKind, ElixirField>],
+    /// Parallel 1-to-1 operator tags.
+    operators: &'ast [ElixirOperator],
     /// Borrowed UTF-8 source text.
     source: ExSourceText<'ast>,
-    /// Precomputed grammar tables.
-    tables: &'a ExGrammarTables,
     /// Output canonical key buffer.
     out: ExKeyBuffer,
     /// Explicit traversal stack.
-    stack: Vec<CanonicalStep<'ast>>,
+    stack: Vec<CanonicalStep>,
 }
 
-impl<'ast> CanonicalKeyWriter<'ast, '_> {
+impl CanonicalKeyWriter<'_> {
     /// Append formatted text into `self.out` (infallible on `String`).
     fn append_fmt(&mut self, args: Arguments<'_>) {
         let ok = self.out.0.write_fmt(args).is_ok();
         debug_assert!(ok, "String fmt::Write never fails");
     }
 
-    /// Push serialization steps for AST children of `node` onto `self.stack` in reverse order.
-    fn push_ast_child_steps(&mut self, node: TsNode<'ast>) {
+    /// Push serialization steps for direct AST children of `node` in reverse order.
+    fn push_child_steps(&mut self, node: ExNode, subtree_end: u32) {
         self.stack.push(CanonicalStep::CloseParen);
         let base = self.stack.len();
-        let mut cursor = node.walk();
-        let child_count = node.child_count();
-        if child_count > 0_usize && cursor.goto_first_child() {
-            for idx in 0_usize..child_count {
-                if idx > 0_usize && !cursor.goto_next_sibling() {
-                    break;
-                }
-                let child = cursor.node();
-                if self.tables.is_ast(child.kind_id()) == Flag::Raised {
-                    let field_name = cursor.field_name().unwrap_or("");
-                    self.stack
-                        .push(CanonicalStep::AstChildPrefix { field_name });
-                    self.stack.push(CanonicalStep::Node(child));
-                }
-            }
+        let mut child = node.0.saturating_add(1_u32);
+        while child < subtree_end {
+            let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(child)) else {
+                break;
+            };
+            let field_name = field_key_label(cflat.field());
+            self.stack
+                .push(CanonicalStep::AstChildPrefix { field_name });
+            self.stack.push(CanonicalStep::Node(ExNode(child)));
+            child = u32::from(cflat.subtree_end());
         }
         if let Some(pushed) = self.stack.get_mut(base..) {
             pushed.reverse();
@@ -95,7 +159,6 @@ impl<'ast> CanonicalKeyWriter<'ast, '_> {
 
     /// Drain `self.stack`, writing a canonical structural representation ignoring comments and parens.
     fn write_canonical(&mut self) {
-        let op_id = self.tables.ts_field_id_for(Field::Operator);
         while let Some(step) = self.stack.pop() {
             match step {
                 CanonicalStep::CloseParen => self.out.0.push(')'),
@@ -107,46 +170,57 @@ impl<'ast> CanonicalKeyWriter<'ast, '_> {
                     }
                 }
                 CanonicalStep::Node(node) => {
-                    if node.kind() == "block"
-                        && let SingleChild::One(inner) = single_ast_child(node, self.tables)
-                        && inner.kind() != "stab_clause"
+                    let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
+                        continue;
+                    };
+                    let kind = flat.kind();
+                    if kind == ElixirNodeKind::Block
+                        && let SingleChild::One(inner) = single_ast_child(self.nodes, node)
+                        && let Some(&inner_flat) = self.nodes.get(schemas::u32_to_usize(inner.0))
+                        && inner_flat.kind() != ElixirNodeKind::StabClause
                     {
                         self.stack.push(CanonicalStep::Node(inner));
                         continue;
                     }
-                    let kind_id = node.kind_id();
-                    if self.tables.is_leaf(kind_id) == Flag::Raised {
-                        let text = schemas::node_text(node, self.source);
-                        self.append_fmt(format_args!("L({}:{}:{text})", node.kind(), text.len()));
+                    let label = node_key_label(kind);
+                    if schemas::flat_is_leaf(kind) == Flag::Raised {
+                        let text = schemas::flat_text(flat, self.source);
+                        self.append_fmt(format_args!("L({label}:{}:{text})", text.len()));
                         continue;
                     }
                     self.out.0.push_str("N(");
-                    self.out.0.push_str(node.kind());
-                    if matches!(node.kind(), "binary_operator" | "unary_operator")
-                        && let Some(op_node) = node.child_by_field_id(op_id)
-                    {
-                        let op_text = schemas::node_text(op_node, self.source);
-                        self.append_fmt(format_args!(",op={}:{op_text}", op_text.len()));
+                    self.out.0.push_str(label);
+                    if matches!(
+                        kind,
+                        ElixirNodeKind::BinaryOperator | ElixirNodeKind::UnaryOperator
+                    ) {
+                        let op = schemas::node_op(self.operators, node);
+                        if op != ElixirOperator::None {
+                            let op_text = op.spelling();
+                            self.append_fmt(format_args!(",op={}:{op_text}", op_text.len()));
+                        }
                     }
-                    self.push_ast_child_steps(node);
+                    self.push_child_steps(node, u32::from(flat.subtree_end()));
                 }
             }
         }
     }
 }
 
-/// Compute `SyntaxProperty::ExpressionKey` for any Elixir AST node.
+/// Compute `SyntaxProperty::ExpressionKey` for any flat Elixir AST node.
 pub(super) fn expression_key(
-    node: TsNode<'_>,
+    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    operators: &[ElixirOperator],
+    node: ExNode,
     source: ExSourceText<'_>,
-    tables: &ExGrammarTables,
 ) -> Result<SyntaxValue, ExFactMiss> {
-    if tables.is_ast(node.kind_id()) == Flag::Lowered {
+    if nodes.get(schemas::u32_to_usize(node.0)).is_none() {
         return Err(ExFactMiss::Inapplicable);
     }
     let mut writer = CanonicalKeyWriter {
+        nodes,
+        operators,
         source,
-        tables,
         out: ExKeyBuffer(String::new()),
         stack: vec![CanonicalStep::Node(node)],
     };
@@ -154,109 +228,157 @@ pub(super) fn expression_key(
     Ok(SyntaxValue::Text(writer.out.0.into()))
 }
 
-/// Iterative checker testing whether an Elixir expression subtree is syntactically side-effect-free.
-struct PurityChecker<'ast, 'a> {
-    /// Borrowed UTF-8 source text.
-    source: ExSourceText<'ast>,
-    /// Precomputed grammar tables.
-    tables: &'a ExGrammarTables,
-    /// Explicit worklist stack of pending sub-expressions.
-    stack: Vec<TsNode<'ast>>,
+/// Push all direct child indices of `cur` onto `stack`.
+fn push_direct_children(
+    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    cur: ExNode,
+    subtree_end: u32,
+    stack: &mut Vec<ExNode>,
+) {
+    let mut child = cur.0.saturating_add(1_u32);
+    while child < subtree_end {
+        let Some(&cflat) = nodes.get(schemas::u32_to_usize(child)) else {
+            break;
+        };
+        stack.push(ExNode(child));
+        child = u32::from(cflat.subtree_end());
+    }
 }
 
-impl<'ast> PurityChecker<'ast, '_> {
-    /// Push concrete AST children of `node` onto `self.stack`.
-    fn push_ast_children(&mut self, node: TsNode<'ast>) {
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            if self.tables.is_ast(child.kind_id()) == Flag::Raised {
-                self.stack.push(child);
-            }
-        }
+/// Check purity of a unary operator node and push its operand.
+fn step_purity_unary(
+    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    operators: &[ElixirOperator],
+    cur: ExNode,
+    stack: &mut Vec<ExNode>,
+) -> Flag {
+    let op = schemas::node_op(operators, cur);
+    if !matches!(
+        op,
+        ElixirOperator::Bang
+            | ElixirOperator::KwNot
+            | ElixirOperator::Plus
+            | ElixirOperator::Minus
+            | ElixirOperator::BitNot
+            | ElixirOperator::Caret
+            | ElixirOperator::At
+    ) {
+        return Flag::Lowered;
     }
+    let NodeSlot::Present(operand) = schemas::child_by_field(nodes, cur, ElixirField::Operand)
+    else {
+        return Flag::Lowered;
+    };
+    stack.push(operand);
+    Flag::Raised
+}
 
-    /// Check iteratively whether all nodes on `self.stack` are syntactically side-effect-free.
-    fn is_pure(&mut self) -> Flag {
-        let op_id = self.tables.ts_field_id_for(Field::Operator);
-        let operand_id = self.tables.ts_field_id_for(Field::Operand);
-        let left_id = self.tables.ts_field_id_for(Field::Left);
-        let right_id = self.tables.ts_field_id_for(Field::Right);
-        while let Some(node) = self.stack.pop() {
-            match node.kind() {
-                "integer"
-                | "float"
-                | "char"
-                | "boolean"
-                | "nil"
-                | "atom"
-                | "alias"
-                | "identifier"
-                | "keyword"
-                | "quoted_content"
-                | "escape_sequence"
-                | "sigil_name"
-                | "sigil_modifiers"
-                | "operator_identifier" => {}
-                "string" | "charlist" | "quoted_atom" | "quoted_keyword" | "sigil" | "list"
-                | "tuple" | "map" | "map_content" | "keywords" | "pair" | "bitstring"
-                | "struct" | "block" | "interpolation" => {
-                    self.push_ast_children(node);
-                }
-                "unary_operator" => {
-                    let Some(op_node) = node.child_by_field_id(op_id) else {
-                        return Flag::Lowered;
-                    };
-                    if !matches!(
-                        schemas::node_text(op_node, self.source),
-                        "!" | "not" | "+" | "-" | "~~~" | "^" | "@"
-                    ) {
-                        return Flag::Lowered;
-                    }
-                    let Some(operand) = node.child_by_field_id(operand_id) else {
-                        return Flag::Lowered;
-                    };
-                    self.stack.push(operand);
-                }
-                "binary_operator" => {
-                    let Some(op_node) = node.child_by_field_id(op_id) else {
-                        return Flag::Lowered;
-                    };
-                    if matches!(
-                        schemas::node_text(op_node, self.source),
-                        "=" | "<-" | "|>" | "when"
-                    ) {
-                        return Flag::Lowered;
-                    }
-                    let (Some(left), Some(right)) = (
-                        node.child_by_field_id(left_id),
-                        node.child_by_field_id(right_id),
-                    ) else {
-                        return Flag::Lowered;
-                    };
-                    self.stack.push(right);
-                    self.stack.push(left);
-                }
-                _ => return Flag::Lowered,
-            }
+/// Check purity of a binary operator node and push its operands.
+fn step_purity_binary(
+    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    operators: &[ElixirOperator],
+    cur: ExNode,
+    stack: &mut Vec<ExNode>,
+) -> Flag {
+    let op = schemas::node_op(operators, cur);
+    if matches!(
+        op,
+        ElixirOperator::None
+            | ElixirOperator::Match
+            | ElixirOperator::LeftArrow
+            | ElixirOperator::Pipe
+            | ElixirOperator::When
+    ) {
+        return Flag::Lowered;
+    }
+    let (NodeSlot::Present(left), NodeSlot::Present(right)) = (
+        schemas::child_by_field(nodes, cur, ElixirField::Left),
+        schemas::child_by_field(nodes, cur, ElixirField::Right),
+    ) else {
+        return Flag::Lowered;
+    };
+    stack.push(right);
+    stack.push(left);
+    Flag::Raised
+}
+
+/// Check one expression node for syntactic purity, pushing child expressions onto `stack`.
+fn step_purity_node(
+    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    operators: &[ElixirOperator],
+    cur: ExNode,
+    stack: &mut Vec<ExNode>,
+) -> Flag {
+    let Some(&flat) = nodes.get(schemas::u32_to_usize(cur.0)) else {
+        return Flag::Lowered;
+    };
+    match flat.kind() {
+        ElixirNodeKind::Integer
+        | ElixirNodeKind::Float
+        | ElixirNodeKind::Char
+        | ElixirNodeKind::Boolean
+        | ElixirNodeKind::Nil
+        | ElixirNodeKind::Atom
+        | ElixirNodeKind::Alias
+        | ElixirNodeKind::Identifier
+        | ElixirNodeKind::Keyword
+        | ElixirNodeKind::QuotedContent
+        | ElixirNodeKind::EscapeSequence
+        | ElixirNodeKind::SigilName
+        | ElixirNodeKind::SigilModifiers
+        | ElixirNodeKind::OperatorIdentifier => Flag::Raised,
+        ElixirNodeKind::String
+        | ElixirNodeKind::Charlist
+        | ElixirNodeKind::QuotedAtom
+        | ElixirNodeKind::QuotedKeyword
+        | ElixirNodeKind::Sigil
+        | ElixirNodeKind::List
+        | ElixirNodeKind::Tuple
+        | ElixirNodeKind::Map
+        | ElixirNodeKind::MapContent
+        | ElixirNodeKind::Keywords
+        | ElixirNodeKind::Pair
+        | ElixirNodeKind::Bitstring
+        | ElixirNodeKind::Struct
+        | ElixirNodeKind::Block
+        | ElixirNodeKind::Interpolation => {
+            push_direct_children(nodes, cur, u32::from(flat.subtree_end()), stack);
+            Flag::Raised
         }
-        Flag::Raised
+        ElixirNodeKind::UnaryOperator => step_purity_unary(nodes, operators, cur, stack),
+        ElixirNodeKind::BinaryOperator => step_purity_binary(nodes, operators, cur, stack),
+        ElixirNodeKind::Source
+        | ElixirNodeKind::AccessCall
+        | ElixirNodeKind::AfterBlock
+        | ElixirNodeKind::AnonymousFunction
+        | ElixirNodeKind::Arguments
+        | ElixirNodeKind::Body
+        | ElixirNodeKind::Call
+        | ElixirNodeKind::CatchBlock
+        | ElixirNodeKind::DoBlock
+        | ElixirNodeKind::Dot
+        | ElixirNodeKind::ElseBlock
+        | ElixirNodeKind::RescueBlock
+        | ElixirNodeKind::StabClause => Flag::Lowered,
     }
 }
 
 /// Syntactic expression purity in Elixir (`1` for pure side-effect-free expressions, `0` otherwise).
 pub(super) fn expression_pure(
-    node: TsNode<'_>,
-    source: ExSourceText<'_>,
-    tables: &ExGrammarTables,
+    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    operators: &[ElixirOperator],
+    node: ExNode,
 ) -> Result<SyntaxValue, ExFactMiss> {
-    if tables.is_ast(node.kind_id()) == Flag::Lowered {
+    if nodes.get(schemas::u32_to_usize(node.0)).is_none() {
         return Err(ExFactMiss::Inapplicable);
     }
-    let mut checker = PurityChecker {
-        source,
-        tables,
-        stack: vec![node],
-    };
-    let val = i64::from(checker.is_pure() == Flag::Raised);
-    Ok(SyntaxValue::Number(val.into()))
+    let mut stack = vec![node];
+    let mut pure = Flag::Raised;
+    while let Some(cur) = stack.pop() {
+        if step_purity_node(nodes, operators, cur, &mut stack) == Flag::Lowered {
+            pure = Flag::Lowered;
+            break;
+        }
+    }
+    Ok(SyntaxValue::Number(i64::from(pure == Flag::Raised).into()))
 }

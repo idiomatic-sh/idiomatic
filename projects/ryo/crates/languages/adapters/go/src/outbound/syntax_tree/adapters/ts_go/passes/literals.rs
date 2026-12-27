@@ -3,21 +3,20 @@
 use super::super::constants::{BIN_LOWER, BIN_UPPER, HEX_LOWER, HEX_UPPER, OCT_LOWER, OCT_UPPER};
 use super::super::schemas;
 use super::super::types::{
-    DecodedByte, DecodedNodeKind, DecodedString, EscapedCodePoint, FactMiss, FlatGoNode,
-    GoIntMagnitude, GoNode, HexDigits, IdentSlice, LexKind, LexToken, NodeSlot, NumericBase,
-    OctalEscape, OpLookup, SourceText,
+    DecodedByte, DecodedString, EscapedCodePoint, FactMiss, GoFlatNode, GoIntMagnitude, GoNode,
+    HexDigits, IdentSlice, NodeSlot, NumericBase, OctalEscape, SourceText,
 };
 use crate::domain::fields::types::Role;
-use crate::domain::nodes::types::Node;
-use crate::domain::tokens::types::Token;
-use core::fmt::Write as _;
 use core::str::Chars;
-use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    ExpressionKey, SyntaxValue, encode_float_order, encode_int_order,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
 use ryo_language::{FieldCode, Flag, SyntaxProperty};
+use ryo_parser_go::{GoField, GoLexKind, GoLexToken, GoNodeKind, GoOperator, GoTokenKind};
 use std::borrow::Cow;
 
 /// Immutable capability contract for the pure-Rust Go syntax-tree adapter.
@@ -53,11 +52,12 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
     }
 }
 
-/// Resolve node-local Go literal, name, and expression facts directly from `&[FlatGoNode]`.
+/// Resolve node-local Go literal, name, and expression facts directly from `&[GoFlatNode]`.
 #[inline]
 pub(in super::super) fn node_local_fact(
-    nodes: &[FlatGoNode],
-    tokens: &[LexToken],
+    nodes: &[GoFlatNode],
+    operators: &[GoOperator],
+    tokens: &[GoLexToken],
     node: GoNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
@@ -71,9 +71,9 @@ pub(in super::super) fn node_local_fact(
         | SyntaxProperty::NumericRadix
         | SyntaxProperty::NumericDigits
         | SyntaxProperty::NumericFloat => numeric_fact(nodes, node, source, property),
-        SyntaxProperty::NumericOrder => numeric_order_fact(nodes, node, source),
+        SyntaxProperty::NumericOrder => numeric_order_fact(nodes, operators, node, source),
         SyntaxProperty::ExpressionKey => expression_key(nodes, tokens, node, source),
-        SyntaxProperty::ExpressionPure => Ok(expression_pure(nodes, node)),
+        SyntaxProperty::ExpressionPure => Ok(expression_pure(nodes, operators, node)),
         SyntaxProperty::NumericSuffix
         | SyntaxProperty::NumericExact
         | SyntaxProperty::RangeStart
@@ -110,7 +110,7 @@ pub(in super::super) fn node_local_fact(
 /// Inspect `SyntaxProperty::StaticName` as borrowed UTF-8 bytes without allocating on identifiers.
 #[inline]
 pub(in super::super) fn with_static_name_bytes<R>(
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
     node: GoNode,
     source: SourceText<'_>,
     mut visit: impl FnMut(&[u8]) -> R,
@@ -118,27 +118,25 @@ pub(in super::super) fn with_static_name_bytes<R>(
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    let DecodedNodeKind::Known(kind) = schemas::decode_node(flat.kind_raw) else {
-        return Err(FactMiss::Inapplicable);
-    };
+    let kind = flat.kind();
     if matches!(
         kind,
-        Node::Identifier
-            | Node::FieldIdentifier
-            | Node::TypeIdentifier
-            | Node::PackageIdentifier
-            | Node::BlankIdentifier
-            | Node::LabelName
-            | Node::True
-            | Node::False
-            | Node::Nil
-            | Node::Iota
+        GoNodeKind::Identifier
+            | GoNodeKind::FieldIdentifier
+            | GoNodeKind::TypeIdentifier
+            | GoNodeKind::PackageIdentifier
+            | GoNodeKind::BlankIdentifier
+            | GoNodeKind::LabelName
+            | GoNodeKind::True
+            | GoNodeKind::False
+            | GoNodeKind::Nil
+            | GoNodeKind::Iota
     ) {
         return Ok(visit(schemas::flat_text(flat, source).as_bytes()));
     }
     if matches!(
         kind,
-        Node::InterpretedStringLiteral | Node::RawStringLiteral
+        GoNodeKind::InterpretedStringLiteral | GoNodeKind::RawStringLiteral
     ) {
         let decoded = decode_go_string_cow(kind, IdentSlice(schemas::flat_text(flat, source)))?;
         return Ok(visit(decoded.as_bytes()));
@@ -149,7 +147,7 @@ pub(in super::super) fn with_static_name_bytes<R>(
 /// Inspect `SyntaxProperty::StringDecoded` as borrowed UTF-8 bytes without allocating on unescaped strings.
 #[inline]
 pub(in super::super) fn with_string_decoded_bytes<R>(
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
     node: GoNode,
     source: SourceText<'_>,
     mut visit: impl FnMut(&[u8]) -> R,
@@ -157,12 +155,10 @@ pub(in super::super) fn with_string_decoded_bytes<R>(
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    let DecodedNodeKind::Known(kind) = schemas::decode_node(flat.kind_raw) else {
-        return Err(FactMiss::Inapplicable);
-    };
+    let kind = flat.kind();
     if !matches!(
         kind,
-        Node::InterpretedStringLiteral | Node::RawStringLiteral
+        GoNodeKind::InterpretedStringLiteral | GoNodeKind::RawStringLiteral
     ) {
         return Err(FactMiss::Inapplicable);
     }
@@ -173,7 +169,7 @@ pub(in super::super) fn with_string_decoded_bytes<R>(
 /// Inspect `SyntaxProperty::NumericDigits` as borrowed UTF-8 bytes directly from source.
 #[inline]
 pub(in super::super) fn with_numeric_digits_bytes<R>(
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
     node: GoNode,
     source: SourceText<'_>,
     mut visit: impl FnMut(&[u8]) -> R,
@@ -181,10 +177,10 @@ pub(in super::super) fn with_numeric_digits_bytes<R>(
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    let DecodedNodeKind::Known(kind) = schemas::decode_node(flat.kind_raw) else {
-        return Err(FactMiss::Inapplicable);
-    };
-    if !matches!(kind, Node::IntLiteral | Node::FloatLiteral) {
+    if !matches!(
+        flat.kind(),
+        GoNodeKind::IntLiteral | GoNodeKind::FloatLiteral
+    ) {
         return Err(FactMiss::Inapplicable);
     }
     Ok(visit(schemas::flat_text(flat, source).as_bytes()))
@@ -192,35 +188,33 @@ pub(in super::super) fn with_numeric_digits_bytes<R>(
 
 /// Static identifier spelling or decoded string text carried directly by a Go AST node.
 fn static_name(
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
     node: GoNode,
     source: SourceText<'_>,
 ) -> Result<SyntaxValue, FactMiss> {
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    let DecodedNodeKind::Known(kind) = schemas::decode_node(flat.kind_raw) else {
-        return Err(FactMiss::Inapplicable);
-    };
+    let kind = flat.kind();
     let text = schemas::flat_text(flat, source);
     if matches!(
         kind,
-        Node::Identifier
-            | Node::FieldIdentifier
-            | Node::TypeIdentifier
-            | Node::PackageIdentifier
-            | Node::BlankIdentifier
-            | Node::LabelName
-            | Node::True
-            | Node::False
-            | Node::Nil
-            | Node::Iota
+        GoNodeKind::Identifier
+            | GoNodeKind::FieldIdentifier
+            | GoNodeKind::TypeIdentifier
+            | GoNodeKind::PackageIdentifier
+            | GoNodeKind::BlankIdentifier
+            | GoNodeKind::LabelName
+            | GoNodeKind::True
+            | GoNodeKind::False
+            | GoNodeKind::Nil
+            | GoNodeKind::Iota
     ) {
         return Ok(SyntaxValue::Text(text.into()));
     }
     if matches!(
         kind,
-        Node::InterpretedStringLiteral | Node::RawStringLiteral
+        GoNodeKind::InterpretedStringLiteral | GoNodeKind::RawStringLiteral
     ) {
         return decode_go_string_cow(kind, IdentSlice(text))
             .map(|val| SyntaxValue::Text(val.as_ref().into()));
@@ -230,7 +224,7 @@ fn static_name(
 
 /// Decoded, raw, or escaped facts for Go interpreted (`"..."`) and raw (`` `...` ``) string literals.
 fn string_fact(
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
     node: GoNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
@@ -238,17 +232,15 @@ fn string_fact(
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    let DecodedNodeKind::Known(kind) = schemas::decode_node(flat.kind_raw) else {
-        return Err(FactMiss::Inapplicable);
-    };
+    let kind = flat.kind();
     if !matches!(
         kind,
-        Node::InterpretedStringLiteral | Node::RawStringLiteral
+        GoNodeKind::InterpretedStringLiteral | GoNodeKind::RawStringLiteral
     ) {
         return Err(FactMiss::Inapplicable);
     }
     let raw = IdentSlice(schemas::flat_text(flat, source));
-    let is_raw = kind == Node::RawStringLiteral;
+    let is_raw = kind == GoNodeKind::RawStringLiteral;
     if property == SyntaxProperty::StringRaw {
         return Ok(SyntaxValue::Number(i64::from(is_raw).into()));
     }
@@ -262,10 +254,10 @@ fn string_fact(
 
 /// Decode a Go raw or interpreted string literal per the Go Language Specification, borrowing when unescaped.
 pub(super) fn decode_go_string_cow(
-    kind: Node,
+    kind: GoNodeKind,
     raw: IdentSlice<'_>,
 ) -> Result<Cow<'_, str>, FactMiss> {
-    if kind == Node::RawStringLiteral {
+    if kind == GoNodeKind::RawStringLiteral {
         let inner = raw
             .0
             .strip_prefix('`')
@@ -282,7 +274,7 @@ pub(super) fn decode_go_string_cow(
         }
         return Ok(Cow::Owned(out));
     }
-    if kind != Node::InterpretedStringLiteral {
+    if kind != GoNodeKind::InterpretedStringLiteral {
         return Err(FactMiss::Inapplicable);
     }
     let inner = raw
@@ -374,7 +366,7 @@ fn octal_byte(escape: OctalEscape) -> Result<DecodedByte, FactMiss> {
 
 /// Numeric literal facts for Go integer and floating-point literals.
 fn numeric_fact(
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
     node: GoNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
@@ -382,16 +374,14 @@ fn numeric_fact(
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    let DecodedNodeKind::Known(kind) = schemas::decode_node(flat.kind_raw) else {
-        return Err(FactMiss::Inapplicable);
-    };
-    if !matches!(kind, Node::IntLiteral | Node::FloatLiteral) {
+    let kind = flat.kind();
+    if !matches!(kind, GoNodeKind::IntLiteral | GoNodeKind::FloatLiteral) {
         return Err(FactMiss::Inapplicable);
     }
     let raw = IdentSlice(schemas::flat_text(flat, source));
     if property == SyntaxProperty::NumericFloat {
         return Ok(SyntaxValue::Number(
-            i64::from(kind == Node::FloatLiteral).into(),
+            i64::from(kind == GoNodeKind::FloatLiteral).into(),
         ));
     }
     if property == SyntaxProperty::NumericDigits {
@@ -401,7 +391,7 @@ fn numeric_fact(
         return Ok(SyntaxValue::Number(go_numeric_radix(kind, raw).0.into()));
     }
     if property == SyntaxProperty::NumericValue {
-        if kind != Node::IntLiteral {
+        if kind != GoNodeKind::IntLiteral {
             return Err(FactMiss::Inapplicable);
         }
         let val = parse_go_int(raw)?;
@@ -414,7 +404,7 @@ fn numeric_fact(
 }
 
 /// Determine the numeric base of a Go integer or floating-point literal.
-fn go_numeric_radix(kind: Node, raw: IdentSlice<'_>) -> NumericBase {
+fn go_numeric_radix(kind: GoNodeKind, raw: IdentSlice<'_>) -> NumericBase {
     let text = raw.0;
     if text.starts_with(HEX_LOWER) || text.starts_with(HEX_UPPER) {
         NumericBase(16_i64)
@@ -422,7 +412,7 @@ fn go_numeric_radix(kind: Node, raw: IdentSlice<'_>) -> NumericBase {
         NumericBase(8_i64)
     } else if text.starts_with(BIN_LOWER) || text.starts_with(BIN_UPPER) {
         NumericBase(2_i64)
-    } else if kind == Node::IntLiteral && text.len() > 1_usize && text.starts_with('0') {
+    } else if kind == GoNodeKind::IntLiteral && text.len() > 1_usize && text.starts_with('0') {
         NumericBase(8_i64)
     } else {
         NumericBase(10_i64)
@@ -474,86 +464,65 @@ fn parse_go_int(raw: IdentSlice<'_>) -> Result<GoIntMagnitude, FactMiss> {
 
 /// Lexicographically sortable numeric order key for Go integer/float literals (with optional unary signs).
 fn numeric_order_fact(
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
+    operators: &[GoOperator],
     mut node: GoNode,
     source: SourceText<'_>,
 ) -> Result<SyntaxValue, FactMiss> {
     let mut neg = Flag::Lowered;
     let (kind, flat) = loop {
-        let flat = *nodes
-            .get(schemas::u32_to_usize(node.0))
-            .ok_or(FactMiss::Inapplicable)?;
-        let DecodedNodeKind::Known(kind) = schemas::decode_node(flat.kind_raw) else {
-            return Err(FactMiss::Inapplicable);
-        };
-        if kind != Node::UnaryExpression {
+        let idx = schemas::u32_to_usize(node.0);
+        let flat = *nodes.get(idx).ok_or(FactMiss::Inapplicable)?;
+        let kind = flat.kind();
+        if kind != GoNodeKind::UnaryExpression {
             break (kind, flat);
         }
-        match schemas::decode_op(flat.op_raw) {
-            OpLookup::Present(Token::Sub) => {
+        match operators.get(idx) {
+            Some(&GoOperator::Token(GoTokenKind::Sub)) => {
                 neg = if neg == Flag::Raised {
                     Flag::Lowered
                 } else {
                     Flag::Raised
                 };
             }
-            OpLookup::Present(Token::Add) => {}
-            OpLookup::Present(_) | OpLookup::Absent => return Err(FactMiss::Inapplicable),
+            Some(&GoOperator::Token(GoTokenKind::Add)) => {}
+            Some(&GoOperator::Token(_) | &GoOperator::None) | None => {
+                return Err(FactMiss::Inapplicable);
+            }
         }
-        let NodeSlot::Present(operand) = schemas::child_by_role(nodes, node, Role::Operand) else {
+        let NodeSlot::Present(operand) = schemas::child_by_field(nodes, node, GoField::Operand)
+        else {
             return Err(FactMiss::Inapplicable);
         };
         node = operand;
     };
     let raw = IdentSlice(schemas::flat_text(flat, source));
-    if kind == Node::IntLiteral {
+    if kind == GoNodeKind::IntLiteral {
         let magnitude = parse_go_int(raw)?.0;
-        let (tag, bits) = if neg == Flag::Raised && magnitude > 0_u128 {
-            ('0', !magnitude)
-        } else {
-            ('1', magnitude)
-        };
-        let mut key = String::with_capacity(34_usize);
-        if write!(key, "i{tag}{bits:032x}").is_err() {
-            return Err(FactMiss::Overflow);
-        }
-        return Ok(SyntaxValue::Text(key.into()));
+        return Ok(encode_int_order(neg, magnitude));
     }
-    if kind == Node::FloatLiteral {
+    if kind == GoNodeKind::FloatLiteral {
         let cleaned: String = raw.0.chars().filter(|ch| *ch != '_').collect();
         let Ok(parsed) = cleaned.parse::<f64>() else {
             return Err(FactMiss::Inapplicable);
         };
-        if parsed.is_nan() {
-            return Err(FactMiss::Inapplicable);
-        }
         let signed = if neg == Flag::Raised { -parsed } else { parsed };
-        let bits = signed.to_bits();
-        let ordered = if (bits & (1_u64 << 63_u32)) != 0_u64 {
-            !bits
-        } else {
-            bits ^ (1_u64 << 63_u32)
-        };
-        let mut key = String::with_capacity(17_usize);
-        if write!(key, "f{ordered:016x}").is_err() {
-            return Err(FactMiss::Overflow);
-        }
-        return Ok(SyntaxValue::Text(key.into()));
+        return Ok(encode_float_order(signed));
     }
     Err(FactMiss::Inapplicable)
 }
 
 /// Position-independent structural expression key built directly from pre-lexed non-comment tokens.
 fn expression_key(
-    nodes: &[FlatGoNode],
-    tokens: &[LexToken],
+    nodes: &[GoFlatNode],
+    tokens: &[GoLexToken],
     node: GoNode,
     source: SourceText<'_>,
 ) -> Result<SyntaxValue, FactMiss> {
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    if flat.subtree_end == node.0.saturating_add(1_u32) {
+    if u32::from(flat.subtree_end()) == node.0.saturating_add(1_u32) {
         let leaf = schemas::flat_text(flat, source);
         if leaf.is_empty() {
             return Err(FactMiss::Inapplicable);
@@ -563,21 +532,25 @@ fn expression_key(
             literals: Box::new([]),
         }));
     }
+    let flat_start = u32::from(flat.start());
+    let flat_end = u32::from(flat.end());
     let mut shape = String::with_capacity(
-        schemas::u32_to_usize(flat.end.saturating_sub(flat.start)).saturating_add(8_usize),
+        schemas::u32_to_usize(flat_end.saturating_sub(flat_start)).saturating_add(8_usize),
     );
-    let first_idx = tokens.partition_point(|tok| tok.start < flat.start);
+    let first_idx = tokens.partition_point(|tok| u32::from(tok.start) < flat_start);
     if let Some(tail) = tokens.get(first_idx..) {
         for &tok in tail {
-            if tok.start >= flat.end {
+            let t_start = u32::from(tok.start);
+            let t_end = u32::from(tok.end);
+            if t_start >= flat_end {
                 break;
             }
-            if matches!(tok.kind, LexKind::AsiSemi | LexKind::Eof) || tok.end > flat.end {
+            if matches!(tok.kind, GoLexKind::AsiSemi | GoLexKind::Eof) || t_end > flat_end {
                 continue;
             }
             let Some(text) = source
                 .0
-                .get(schemas::u32_to_usize(tok.start)..schemas::u32_to_usize(tok.end))
+                .get(schemas::u32_to_usize(t_start)..schemas::u32_to_usize(t_end))
             else {
                 continue;
             };
@@ -600,32 +573,34 @@ fn expression_key(
 }
 
 /// Check linearly over `&nodes[idx..subtree_end]` whether evaluating `node` is side-effect-free.
-fn expression_pure(nodes: &[FlatGoNode], node: GoNode) -> SyntaxValue {
+fn expression_pure(nodes: &[GoFlatNode], operators: &[GoOperator], node: GoNode) -> SyntaxValue {
     let Some(&root_flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return SyntaxValue::Number(1_i64.into());
     };
-    let end = schemas::u32_to_usize(root_flat.subtree_end);
+    let end = schemas::u32_to_usize(u32::from(root_flat.subtree_end()));
     let mut idx = schemas::u32_to_usize(node.0);
     while idx < end {
         let Some(&flat) = nodes.get(idx) else {
             break;
         };
-        if let DecodedNodeKind::Known(kind) = schemas::decode_node(flat.kind_raw) {
-            if matches!(
-                kind,
-                Node::CallExpression | Node::SendStatement | Node::ReceiveStatement
-            ) {
-                return SyntaxValue::Number(0_i64.into());
-            }
-            if kind == Node::UnaryExpression
-                && schemas::decode_op(flat.op_raw) == OpLookup::Present(Token::Arrow)
-            {
-                return SyntaxValue::Number(0_i64.into());
-            }
-            if kind == Node::FuncLiteral {
-                idx = schemas::u32_to_usize(flat.subtree_end);
-                continue;
-            }
+        let kind = flat.kind();
+        if matches!(
+            kind,
+            GoNodeKind::CallExpression | GoNodeKind::SendStatement | GoNodeKind::ReceiveStatement
+        ) {
+            return SyntaxValue::Number(0_i64.into());
+        }
+        if kind == GoNodeKind::UnaryExpression
+            && matches!(
+                operators.get(idx),
+                Some(&GoOperator::Token(GoTokenKind::Arrow))
+            )
+        {
+            return SyntaxValue::Number(0_i64.into());
+        }
+        if kind == GoNodeKind::FuncLiteral {
+            idx = schemas::u32_to_usize(u32::from(flat.subtree_end()));
+            continue;
         }
         idx = idx.saturating_add(1_usize);
     }

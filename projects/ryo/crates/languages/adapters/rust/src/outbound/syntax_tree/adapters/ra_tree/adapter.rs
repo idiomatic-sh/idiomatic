@@ -574,12 +574,17 @@ where
                 let raw_tok = schemas::raw_kind(tok.kind().0);
                 let tok_kind = schemas::kind_of(raw_tok);
                 let bits = syntax_types::kind_bits(tok_kind);
-                if traversal::token_selection_keeps(selection, raw_tok, bits) == Flag::Raised {
-                    let (significance, field) = if raw_tok.is_trivia() {
-                        (TokenSignificance::Trivia, FieldCode::NO_FIELD)
+                let significance = if raw_tok.is_trivia() {
+                    TokenSignificance::Trivia
+                } else {
+                    TokenSignificance::Significant
+                };
+                if selection.accepts(bits, significance) == Flag::Raised {
+                    let field = if significance == TokenSignificance::Trivia {
+                        FieldCode::NO_FIELD
                     } else {
                         let role = self.fields.token_role(parent_kind, tok_kind);
-                        (TokenSignificance::Significant, self.fields.field_bits(role))
+                        self.fields.field_bits(role)
                     };
                     out.push(SyntaxToken {
                         kind: bits,

@@ -205,9 +205,10 @@ where
             let ConsumedName(entry) = ConsumedName::try_from((&mut body, tokens))?;
             let ConsumedMark = ConsumedMark::try_from((&mut body, Punctuation(')')))?;
             let ConsumedMark = ConsumedMark::try_from((&mut body, Punctuation(';')))?;
-            let Ok(ConsumedEnd) = ConsumedEnd::try_from(&mut body) else {
-                return Err(cursor.position);
-            };
+            match ConsumedEnd::try_from(&mut body) {
+                Ok(ConsumedEnd) => {}
+                Err(..) => return Err(cursor.position),
+            }
             return Ok(Self(ParsedCommentSpec {
                 rules: args.into_boxed_slice(),
                 directive,

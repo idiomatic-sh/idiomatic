@@ -5,23 +5,32 @@ use super::concepts::walk_pass::types::WalkPassInput;
 use super::interface::WalkRunnerServicePort;
 use super::types::{ExtractTarget, MatchTarget, WalkPhase, WalkProfile, WalkRunInput};
 use crate::direct_match::concepts::evaluator::interface::{
-    EvaluatorServicePort, EvaluatorSessionServicePort as _,
+    EvalStreamServicePort as _, EvaluatorServicePort, EvaluatorSessionServicePort as _,
+    ExcludeStreamServicePort as _, ExtractStreamServicePort as _,
 };
-use crate::direct_match::concepts::matcher::interface::MatcherServicePort;
+use crate::direct_match::concepts::matcher::interface::{
+    MatcherServicePort, MatcherSessionServicePort,
+};
 use crate::direct_match::concepts::screener::types::ExcludePlan;
 use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchServicePort;
-use crate::direct_match::schema::internal::CompiledPolicy;
-use crate::direct_match::schema::{
-    DirectHit, DirectProgram, FileContext, FileScreenFlags, NodeIdentity, SourceBytes,
-    StructuralHit,
-};
+use crate::direct_match::schema::hit_slab::{HitHeader, HitSlab};
+use crate::direct_match::schema::internal::SlotAncCount;
+use crate::direct_match::schema::{DirectProgram, FileContext, FileScreenFlags, SourceBytes};
 use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, Count, Flag, KindBits, Offset};
+use ryo_language::{ByteSpan, Count, Flag};
+use std::mem;
+
+/// Maximum retained capacity for recycled `HitSlab::headers` across files on a worker.
+const HIT_HEADERS_RETAIN_CAP: usize = 2_048;
+/// Maximum retained capacity for recycled `HitSlab::bindings` across passes in one file.
+const HIT_BINDINGS_RETAIN_CAP: usize = 4_096;
+/// Maximum retained capacity for recycled `HitSlab::anc_counts` across files on a worker.
+const HIT_ANC_RETAIN_CAP: usize = 2_048;
 
 /// Distinct non-nested profiling points owned by `walk_runner`.
 #[derive(Clone, Copy)]
@@ -66,6 +75,10 @@ pub(super) struct WalkRunnerService<P, M, Td, E, I> {
     evaluator: E,
     /// Performance instrumentation recorder.
     instruments: I,
+    /// Recycled `HitSlab::headers` buffer persisted across files on this worker.
+    hit_headers: Vec<HitHeader>,
+    /// Recycled `HitSlab::anc_counts` buffer persisted across files on this worker.
+    hit_anc_counts: Vec<SlotAncCount>,
 }
 
 impl<P, M, Td, E, I> WalkRunnerService<P, M, Td, E, I>
@@ -90,6 +103,8 @@ where
             trie_dispatch,
             evaluator,
             instruments,
+            hit_headers: Vec::new(),
+            hit_anc_counts: Vec::new(),
         }
     }
 }
@@ -265,95 +280,78 @@ impl<'a, Owner, T> From<(&'a mut Owner, &'a T, WalkRunInput<'a>)>
     }
 }
 
-impl<
-    'a,
+/// Borrowed per-file walk pass dependencies reusing one live `MatcherSessionServicePort` across passes.
+struct PassDeps<'a, P, Td, MS, T> {
+    /// Borrowed syntax tree for the current file.
+    tree: &'a T,
+    /// Preorder walk pass executor and screener coordinator.
+    pass: &'a mut P,
+    /// Contiguous-arena trie dispatcher.
+    trie_dispatch: &'a mut Td,
+    /// Live per-tree structural matcher session reused across emit, exclude, and extract passes.
+    matcher: &'a mut MS,
+}
+
+impl<P, Td, MS, T> PassDeps<'_, P, Td, MS, T>
+where
     P: WalkPassServicePort,
-    M: MatcherServicePort,
     Td: TrieDispatchServicePort,
-    E: EvaluatorServicePort,
-    I: Instruments,
+    MS: MatcherSessionServicePort<T::Node>,
     T: SyntaxTreeServicePort,
-> WalkRunnerTreeReader<'a, WalkRunnerService<P, M, Td, E, I>, T>
 {
-    /// Execute a targeted Phase-2 exclude walk for `program` and return any collected exclude hits.
-    fn run_exclude_pass(
+    /// Execute a targeted Phase-2 exclude walk for `input.program`, streaming bounded chunks into `on_chunk`.
+    fn run_exclude_pass<F>(
         &mut self,
-        program: &'a DirectProgram,
-    ) -> Result<Vec<StructuralHit<T::Node>>, WalkError> {
-        let source = self.input.source;
-        self.owner
-            .trie_dispatch
+        input: WalkPassInput<'_, '_>,
+        hits: &mut HitSlab<T::Node>,
+        on_chunk: F,
+    ) -> Result<(), WalkError>
+    where
+        F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
+    {
+        let program = input.program;
+        self.trie_dispatch
             .reset_file(Count(program.body.clauses.len()));
-        let mut ex_matcher = M::Session::from((&self.owner.matcher, self.tree));
-        let mut ex_trie = Td::Session::from((&mut self.owner.trie_dispatch, self.tree));
+        let mut ex_trie = Td::Session::from((&mut *self.trie_dispatch, self.tree));
         let mut ex_pass = P::Session::from((
-            &mut self.owner.pass,
+            &mut *self.pass,
             self.tree,
-            &mut ex_matcher,
+            &mut *self.matcher,
             &mut ex_trie,
-            WalkPassInput {
-                program,
-                source,
-                profile: &mut self.input.profile,
-            },
+            input,
         ));
         match ex_pass.prepare_exclude(program) {
-            ExcludePlan::Inactive => Ok(Vec::new()),
-            ExcludePlan::Active(ex_plan) => ex_pass.execute_pass(WalkPhase::Exclude, *ex_plan),
+            ExcludePlan::Inactive => Ok(()),
+            ExcludePlan::Active(ex_plan) => {
+                ex_pass.execute_pass(WalkPhase::Exclude, *ex_plan, hits, on_chunk)
+            }
         }
     }
 
-    /// Execute one Phase-1 walk pass for `program` under `phase`.
-    fn run_emit_pass(
+    /// Execute one Phase-1 walk pass for `input.program` under `phase`, streaming bounded chunks into `on_chunk`.
+    fn run_emit_pass<F>(
         &mut self,
-        program: &'a DirectProgram,
+        input: WalkPassInput<'_, '_>,
         phase: WalkPhase,
-    ) -> Result<Vec<StructuralHit<T::Node>>, WalkError> {
-        let source = self.input.source;
-        self.owner
-            .trie_dispatch
+        hits: &mut HitSlab<T::Node>,
+        on_chunk: F,
+    ) -> Result<(), WalkError>
+    where
+        F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
+    {
+        let program = input.program;
+        self.trie_dispatch
             .reset_file(Count(program.body.clauses.len()));
-        let mut matcher = M::Session::from((&self.owner.matcher, self.tree));
-        let mut trie_dispatch = Td::Session::from((&mut self.owner.trie_dispatch, self.tree));
+        let mut trie_dispatch = Td::Session::from((&mut *self.trie_dispatch, self.tree));
         let mut pass = P::Session::from((
-            &mut self.owner.pass,
+            &mut *self.pass,
             self.tree,
-            &mut matcher,
+            &mut *self.matcher,
             &mut trie_dispatch,
-            WalkPassInput {
-                program,
-                source,
-                profile: &mut self.input.profile,
-            },
+            input,
         ));
         let token_plan = pass.prepare_emit(program);
-        pass.execute_pass(phase, token_plan)
-    }
-
-    /// Build synthetic probe hits for audit-comment pre-exclusion screening.
-    fn build_audit_probe(
-        program: &DirectProgram,
-        emit_hits: &[StructuralHit<T::Node>],
-    ) -> Vec<DirectHit> {
-        emit_hits
-            .iter()
-            .filter_map(|hit| {
-                program
-                    .body
-                    .clauses
-                    .get(hit.clause.0)
-                    .map(|clause| DirectHit {
-                        rule: clause.rule,
-                        id: NodeIdentity {
-                            start: Offset(0),
-                            end: Offset(0),
-                            kind: KindBits(0),
-                        },
-                        start: Offset(0),
-                        end: Offset(0),
-                    })
-            })
-            .collect()
+        pass.execute_pass(phase, token_plan, hits, on_chunk)
     }
 }
 
@@ -386,95 +384,189 @@ impl<
     T: SyntaxTreeServicePort,
 > WalkRunnerTreeReader<'_, WalkRunnerService<P, M, Td, E, I>, T>
 {
-    /// Execute active match and extraction passes against `self.tree`.
-    fn run_all_targets(&mut self) -> Result<(), WalkError> {
-        let both_active = matches!(self.input.match_target, MatchTarget::Collect { .. })
-            && matches!(self.input.extract, ExtractTarget::Collect { .. });
-        if let MatchTarget::Collect { program, .. } = &self.input.match_target {
-            let prog = *program;
-            let should_run = if both_active {
-                self.owner
-                    .pass
-                    .screen_file(prog, self.input.file, self.input.source)
-            } else {
-                Flag::Raised
-            };
-            if should_run == Flag::Raised {
-                let mut emit_hits = self.run_emit_pass(prog, WalkPhase::Emit)?;
-                if !emit_hits.is_empty() {
-                    let source = self.input.source;
-                    let has_audit_comments = !prog.body.base_admit.exclude_deltas.is_empty()
-                        && emit_hits.iter().any(|hit| {
-                            prog.body.clauses.get(hit.clause.0).is_some_and(|clause| {
-                                matches!(clause.policy, CompiledPolicy::AuditComments(_))
-                            })
-                        });
-                    let audit_pre_exclude = if has_audit_comments {
-                        let probe = Self::build_audit_probe(prog, &emit_hits);
-                        if self.owner.pass.mark_hit_rules(prog, &probe) == Flag::Raised {
-                            emit_hits.extend(self.run_exclude_pass(prog)?);
-                        }
-                        Flag::Raised
-                    } else {
-                        Flag::Lowered
-                    };
-                    let mut published = {
-                        let eval_session = E::Session::from((&self.owner.evaluator, self.tree));
-                        eval_session.evaluate(prog, self.input.file, source, emit_hits)?
-                    };
-                    if audit_pre_exclude == Flag::Lowered
-                        && !published.is_empty()
-                        && !prog.body.base_admit.exclude_deltas.is_empty()
-                        && self.owner.pass.mark_hit_rules_with_spans(prog, &published)
-                            == Flag::Raised
-                    {
-                        let ex_hits = self.run_exclude_pass(prog)?;
-                        if !ex_hits.is_empty() {
-                            let ex_eval = E::Session::from((&self.owner.evaluator, self.tree));
-                            ex_eval.apply_exclusions(
-                                prog,
-                                self.input.file,
-                                source,
-                                ex_hits,
-                                &mut published,
-                            )?;
-                        }
-                    }
-                    if let MatchTarget::Collect { results, .. } = &mut self.input.match_target {
-                        **results = published;
-                    }
+    /// Execute the match target (emit, optional exclude, and streaming evaluation) reusing `deps.matcher`.
+    fn run_match_target(
+        evaluator: &E,
+        deps: &mut PassDeps<'_, P, Td, M::Session<'_, T>, T>,
+        input: &mut WalkRunInput<'_>,
+        both: Flag,
+        hit_slab: &mut HitSlab<T::Node>,
+    ) -> Result<Flag, WalkError> {
+        let MatchTarget::Collect { program, results } = &mut input.match_target else {
+            return Ok(Flag::Lowered);
+        };
+        let prog = *program;
+        let should_run = both == Flag::Lowered
+            || deps.pass.screen_file(prog, input.file, input.source) == Flag::Raised;
+        if !should_run {
+            return Ok(Flag::Lowered);
+        }
+        let source = input.source;
+        let eval_session = E::Session::from((evaluator, deps.tree));
+        let mut eval_stream = eval_session.begin_evaluate(prog, input.file, source);
+        deps.run_emit_pass(
+            WalkPassInput {
+                program: prog,
+                source,
+                profile: &mut input.profile,
+            },
+            WalkPhase::Emit,
+            hit_slab,
+            |chunk| eval_stream.push_chunk(chunk),
+        )?;
+        if eval_stream.is_empty_with(hit_slab) == Flag::Raised {
+            return Ok(Flag::Raised);
+        }
+        let has_audit = eval_stream.has_audit_hits(hit_slab);
+        if has_audit == Flag::Raised {
+            eval_stream.push_chunk(hit_slab)?;
+            hit_slab.clear_bounded(
+                HIT_HEADERS_RETAIN_CAP,
+                HIT_BINDINGS_RETAIN_CAP,
+                HIT_ANC_RETAIN_CAP,
+            );
+            let probe = eval_stream.audit_probe_rules();
+            if deps.pass.mark_hit_rules(prog, &probe) == Flag::Raised {
+                deps.run_exclude_pass(
+                    WalkPassInput {
+                        program: prog,
+                        source,
+                        profile: &mut input.profile,
+                    },
+                    hit_slab,
+                    |chunk| eval_stream.push_exclude_chunk(chunk),
+                )?;
+                if hit_slab.is_empty() == Flag::Lowered {
+                    eval_stream.push_exclude_chunk(hit_slab)?;
+                    hit_slab.clear_bounded(
+                        HIT_HEADERS_RETAIN_CAP,
+                        HIT_BINDINGS_RETAIN_CAP,
+                        HIT_ANC_RETAIN_CAP,
+                    );
                 }
             }
         }
-        self.tree.semantic_diagnostics(self.input.diagnostics);
-        if let ExtractTarget::Collect { program, .. } = &self.input.extract {
-            let ext = *program;
-            let should_run = if both_active {
-                self.owner
-                    .pass
-                    .screen_file(&ext.direct, self.input.file, self.input.source)
-            } else {
-                Flag::Raised
-            };
-            if should_run == Flag::Raised {
-                let emit_hits = self.run_emit_pass(&ext.direct, WalkPhase::Emit)?;
-                if !emit_hits.is_empty() {
-                    let mut rows_tmp = Vec::new();
-                    let eval_session = E::Session::from((&self.owner.evaluator, self.tree));
-                    eval_session.extract(
-                        &ext.direct,
-                        &ext.specs,
-                        self.input.file,
-                        self.input.source,
-                        emit_hits,
-                        &mut rows_tmp,
-                    )?;
-                    if let ExtractTarget::Collect { rows, .. } = &mut self.input.extract {
-                        rows.extend(rows_tmp);
-                    }
-                }
+        let mut published = eval_stream.finish(hit_slab)?;
+        if has_audit == Flag::Lowered
+            && !published.is_empty()
+            && !prog.body.base_admit.exclude_deltas.is_empty()
+            && deps.pass.mark_hit_rules_with_spans(prog, &published) == Flag::Raised
+        {
+            hit_slab.clear_bounded(
+                HIT_HEADERS_RETAIN_CAP,
+                HIT_BINDINGS_RETAIN_CAP,
+                HIT_ANC_RETAIN_CAP,
+            );
+            let mut ex_stream = eval_session.begin_exclusions(prog, input.file, source);
+            let mut saw_exclude_chunk = Flag::Lowered;
+            deps.run_exclude_pass(
+                WalkPassInput {
+                    program: prog,
+                    source,
+                    profile: &mut input.profile,
+                },
+                hit_slab,
+                |chunk| {
+                    saw_exclude_chunk = Flag::Raised;
+                    ex_stream.push_chunk(chunk)
+                },
+            )?;
+            if saw_exclude_chunk == Flag::Raised || hit_slab.is_empty() == Flag::Lowered {
+                ex_stream.finish(hit_slab, &mut published)?;
             }
+        }
+        **results = published;
+        Ok(Flag::Raised)
+    }
+
+    /// Execute the optional extraction target, resetting per-program matcher caches when needed.
+    fn run_extract_target(
+        evaluator: &E,
+        deps: &mut PassDeps<'_, P, Td, M::Session<'_, T>, T>,
+        input: &mut WalkRunInput<'_>,
+        both: Flag,
+        did_match: Flag,
+        hit_slab: &mut HitSlab<T::Node>,
+    ) -> Result<(), WalkError> {
+        let ExtractTarget::Collect { program, rows } = &mut input.extract else {
+            return Ok(());
+        };
+        let ext = *program;
+        let should_run = both == Flag::Lowered
+            || deps.pass.screen_file(&ext.direct, input.file, input.source) == Flag::Raised;
+        if !should_run {
+            return Ok(());
+        }
+        if did_match == Flag::Raised {
+            deps.matcher.reset_for_program();
+        }
+        hit_slab.clear_bounded(
+            HIT_HEADERS_RETAIN_CAP,
+            HIT_BINDINGS_RETAIN_CAP,
+            HIT_ANC_RETAIN_CAP,
+        );
+        let eval_session = E::Session::from((evaluator, deps.tree));
+        let mut extract_stream =
+            eval_session.begin_extract(&ext.direct, &ext.specs, input.file, input.source);
+        deps.run_emit_pass(
+            WalkPassInput {
+                program: &ext.direct,
+                source: input.source,
+                profile: &mut input.profile,
+            },
+            WalkPhase::Emit,
+            hit_slab,
+            |chunk| extract_stream.push_chunk(chunk),
+        )?;
+        if extract_stream.is_empty_with(hit_slab) == Flag::Lowered {
+            let rows_tmp = extract_stream.finish(hit_slab)?;
+            rows.extend(rows_tmp);
         }
         Ok(())
+    }
+
+    /// Execute active match and extraction passes against `self.tree`, recycling `HitSlab` and matcher state.
+    fn run_all_targets(&mut self) -> Result<(), WalkError> {
+        let mut hit_slab = HitSlab::from_recycled(
+            mem::take(&mut self.owner.hit_headers),
+            mem::take(&mut self.owner.hit_anc_counts),
+        );
+        let outcome = (|| -> Result<(), WalkError> {
+            let mut matcher = M::Session::from((&mut self.owner.matcher, self.tree));
+            let mut deps = PassDeps {
+                tree: self.tree,
+                pass: &mut self.owner.pass,
+                trie_dispatch: &mut self.owner.trie_dispatch,
+                matcher: &mut matcher,
+            };
+            let both = if matches!(self.input.match_target, MatchTarget::Collect { .. })
+                && matches!(self.input.extract, ExtractTarget::Collect { .. })
+            {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
+            let did_match = Self::run_match_target(
+                &self.owner.evaluator,
+                &mut deps,
+                &mut self.input,
+                both,
+                &mut hit_slab,
+            )?;
+            self.tree.semantic_diagnostics(self.input.diagnostics);
+            Self::run_extract_target(
+                &self.owner.evaluator,
+                &mut deps,
+                &mut self.input,
+                both,
+                did_match,
+                &mut hit_slab,
+            )
+        })();
+        let (reclaimed_headers, reclaimed_anc) =
+            hit_slab.into_recycled_parts(HIT_HEADERS_RETAIN_CAP, HIT_ANC_RETAIN_CAP);
+        self.owner.hit_headers = reclaimed_headers;
+        self.owner.hit_anc_counts = reclaimed_anc;
+        outcome
     }
 }

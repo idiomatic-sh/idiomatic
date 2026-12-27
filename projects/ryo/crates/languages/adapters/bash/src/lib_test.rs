@@ -201,7 +201,7 @@ fn factory_constructs_cloneable_provider_and_parses_script() -> Result<(), WalkE
         assert_eq!(
             grammar.fields.0.len(),
             20_usize,
-            "field vocabulary must match tree-sitter-bash"
+            "field vocabulary must match Bash grammar"
         );
         assert_ne!(
             grammar.fixed.0.len(),

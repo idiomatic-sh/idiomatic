@@ -1,10 +1,14 @@
 //! SDK-owned sealed compilation and static validation binding queries directly to live language providers.
 
-use super::errors::RunError;
-use super::multi_types::{
-    HostedCellType, HostedColumnNullability, HostedColumnSchema, HostedRelationSchema,
-    MultiFileQuerySpec, QueryParamValue, ValidatedQuerySummary,
+mod helpers;
+
+use self::helpers::{
+    BUILTIN_FILES_RELATION, HostedSchemaBuilder, build_param_bindings_slice, build_pattern_library,
+    builtin_files_schema, lower_multi_file_pack, tagged_message,
 };
+use super::errors::RunError;
+use super::multi_types::{MultiFilePackSpec, MultiFileQuerySpec, ValidatedQuerySummary};
+use super::stream_types::QueryModule;
 use super::types::{
     BoundProvider, ProgramFingerprintDigest, ProviderDescriptor, ProviderName, QueryPackSpec,
 };
@@ -12,28 +16,20 @@ use instrumentation::{Instruments, Off};
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
+use ryo_operators::direct_match::schema::ProgramProfile;
 use ryo_plan::compare_plan::interface::ComparePlanServicePort as _;
-use ryo_plan::compare_plan::types::{
-    CompareCellType, ParamValue, ParameterBindings, RelationColumnSchema, RelationSchema,
-};
 use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
 use ryo_plan::pattern_plan::types::PatternFault;
 use ryo_query::inbound::use_cases::query::sealed::{
-    ColumnNullability, ExpectedHostedColumn, ExpectedHostedSchema, SealedMultiFileQuery,
-    SealedQuery,
+    MultiFilePackInputs, SealedMultiFileQuery, SealedQuery,
 };
 use ryo_query::inbound::use_cases::query::types::DescriptorSetting;
-use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::{
     FieldWord, FixedName, KindVocabulary, KindWord, LanguageName,
 };
 use ryo_ryoql::pattern::types::PatternLibrary;
-use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use std::collections::BTreeSet;
-
-/// Reserved built-in relation name populated from the accepted input file list.
-const BUILTIN_FILES_RELATION: &str = "files";
 
 /// Convert a provider's live [`WalkVocabulary`] into `(KindVocabulary, node_count)`.
 fn vocabulary_from_walk(
@@ -75,112 +71,6 @@ fn vocabulary_from_walk(
     Ok((built, walk.node_kinds))
 }
 
-/// Convert SDK [`HostedCellType`] to core [`CompareCellType`].
-const fn to_core_cell_type(cell_type: HostedCellType) -> CompareCellType {
-    match cell_type {
-        HostedCellType::Text => CompareCellType::Text,
-        HostedCellType::Number => CompareCellType::Number,
-        HostedCellType::File => CompareCellType::File,
-        HostedCellType::Span => CompareCellType::Span,
-    }
-}
-
-/// Convert SDK [`HostedColumnNullability`] to core [`ColumnNullability`].
-const fn to_core_nullability(nullability: HostedColumnNullability) -> ColumnNullability {
-    match nullability {
-        HostedColumnNullability::NonNull => ColumnNullability::NonNull,
-        HostedColumnNullability::Nullable => ColumnNullability::Nullable,
-    }
-}
-
-/// Stateful validator and builder lowering SDK hosted schemas into planner and runtime contracts.
-struct HostedSchemaBuilder<'a> {
-    /// Relation names already claimed in this query spec.
-    seen_relations: BTreeSet<&'a str>,
-    /// Column names seen within the current relation schema.
-    col_names: BTreeSet<&'a str>,
-}
-
-impl<'a> HostedSchemaBuilder<'a> {
-    /// Construct an empty hosted schema builder.
-    const fn new() -> Self {
-        Self {
-            seen_relations: BTreeSet::new(),
-            col_names: BTreeSet::new(),
-        }
-    }
-
-    /// Validate that every column name in one relation is non-blank and unique.
-    fn validate_columns(&mut self, columns: &'a [HostedColumnSchema]) -> Result<(), RunError> {
-        self.col_names = BTreeSet::new();
-        for col in columns {
-            if col.name.trim().is_empty() || !self.col_names.insert(col.name.as_str()) {
-                return Err(RunError::InvalidHostedRelation);
-            }
-        }
-        Ok(())
-    }
-
-    /// Convert and validate SDK [`HostedRelationSchema`] definitions into planner and runtime contracts.
-    fn build_all(
-        &mut self,
-        schemas: &'a [HostedRelationSchema],
-    ) -> Result<(Vec<RelationSchema>, Vec<ExpectedHostedSchema>), RunError> {
-        let mut planner_out = Vec::with_capacity(schemas.len());
-        let mut expected_out = Vec::with_capacity(schemas.len());
-        for schema in schemas {
-            let name = schema.name.as_str();
-            if name.trim().is_empty() {
-                return Err(RunError::InvalidHostedRelation);
-            }
-            if name == BUILTIN_FILES_RELATION {
-                return Err(RunError::ReservedRelationName);
-            }
-            if !self.seen_relations.insert(name) {
-                return Err(RunError::DuplicateRelationName);
-            }
-            self.validate_columns(&schema.columns)?;
-            let planner_cols: Vec<RelationColumnSchema> = schema
-                .columns
-                .iter()
-                .map(|col| RelationColumnSchema {
-                    name: WordText::from(col.name.as_str()),
-                    cell_type: to_core_cell_type(col.cell_type),
-                })
-                .collect();
-            let expected_cols: Box<[ExpectedHostedColumn]> = schema
-                .columns
-                .iter()
-                .map(|col| ExpectedHostedColumn {
-                    name: Box::from(col.name.as_str()),
-                    cell_type: to_core_cell_type(col.cell_type),
-                    nullability: to_core_nullability(col.nullability),
-                })
-                .collect();
-            planner_out.push(RelationSchema {
-                name: WordText::from(name),
-                columns: planner_cols,
-            });
-            expected_out.push(ExpectedHostedSchema {
-                name: Box::from(name),
-                columns: expected_cols,
-            });
-        }
-        Ok((planner_out, expected_out))
-    }
-}
-
-/// Build a diagnostic error message concatenating `prefix` and a backtick-quoted `name`.
-#[cold]
-fn tagged_message(prefix: &str, name: &str) -> String {
-    let mut msg = String::with_capacity(prefix.len() + name.len() + 2);
-    msg.push_str(prefix);
-    msg.push('`');
-    msg.push_str(name);
-    msg.push('`');
-    msg
-}
-
 /// Format a [`PatternFault`] into a [`RunError::Compile`] outside the rule loop.
 #[cold]
 fn format_pattern_fault(err: &PatternFault) -> RunError {
@@ -202,59 +92,6 @@ fn format_pattern_fault(err: &PatternFault) -> RunError {
     RunError::Compile(msg)
 }
 
-/// Deferred parameter validation failure materialized after exiting the binding loop.
-enum ParamBindFault<'a> {
-    /// Every parameter binding validated cleanly.
-    Clean,
-    /// A parameter binding declared a blank name.
-    Blank,
-    /// A parameter name was bound more than once.
-    Duplicate(&'a str),
-}
-
-/// Convert SDK parameter bindings into internal `ParameterBindings`.
-fn build_param_bindings(spec: &MultiFileQuerySpec) -> Result<ParameterBindings, RunError> {
-    let mut bindings = ParameterBindings::empty();
-    let mut fault = ParamBindFault::Clean;
-    for binding in &spec.params {
-        if binding.name.trim().is_empty() {
-            fault = ParamBindFault::Blank;
-            break;
-        }
-        let val = match &binding.value {
-            QueryParamValue::Text(text) => ParamValue::Text(WordText::from(text.as_str())),
-            QueryParamValue::Number(num) => ParamValue::Number(Integer::from(*num)),
-            QueryParamValue::TextList(items) => ParamValue::TextList(
-                items
-                    .iter()
-                    .map(|item| WordText::from(item.as_str()))
-                    .collect(),
-            ),
-            QueryParamValue::NumberList(items) => {
-                ParamValue::NumberList(items.iter().copied().map(Integer::from).collect())
-            }
-        };
-        if bindings
-            .0
-            .insert(WordText::from(binding.name.as_str()), val)
-            .is_some()
-        {
-            fault = ParamBindFault::Duplicate(binding.name.as_str());
-            break;
-        }
-    }
-    match fault {
-        ParamBindFault::Clean => Ok(bindings),
-        ParamBindFault::Blank => Err(RunError::InvalidSpec(String::from(
-            "query parameter name must not be blank",
-        ))),
-        ParamBindFault::Duplicate(name) => Err(RunError::InvalidSpec(tagged_message(
-            "duplicate query parameter binding ",
-            name,
-        ))),
-    }
-}
-
 /// Deferred rule-lowering failure materialized after exiting the rule loop.
 enum RuleLowerFault {
     /// Every rule lowered cleanly.
@@ -263,27 +100,6 @@ enum RuleLowerFault {
     Blank,
     /// Rule pattern lowering failed with a [`PatternFault`].
     Pattern(PatternFault),
-}
-
-/// Build the built-in `files` relation schema (`path: File, lines: Number, bytes: Number`).
-fn builtin_files_schema() -> RelationSchema {
-    RelationSchema {
-        name: WordText::from(BUILTIN_FILES_RELATION),
-        columns: vec![
-            RelationColumnSchema {
-                name: WordText::from("path"),
-                cell_type: CompareCellType::File,
-            },
-            RelationColumnSchema {
-                name: WordText::from("lines"),
-                cell_type: CompareCellType::Number,
-            },
-            RelationColumnSchema {
-                name: WordText::from("bytes"),
-                cell_type: CompareCellType::Number,
-            },
-        ],
-    }
 }
 
 /// Opaque SDK-owned sealed Stage-1 query executable bound directly to its compiled language provider.
@@ -321,18 +137,37 @@ where
     where
         I: Instruments,
     {
+        Self::compile_with_modules(provider, spec, &[], instruments)
+    }
+
+    /// Lower, capability-check, and physically compile `spec` with shared RyoQL fragment `modules`
+    /// against `provider` using caller-selected `instruments`.
+    ///
+    /// # Errors
+    /// Returns [`RunError::InvalidSpec`] or [`RunError::Compile`] if any module or rule fails
+    /// syntax, vocabulary, provider-capability, or physical compilation checks.
+    pub fn compile_with_modules<I>(
+        provider: BoundProvider<P>,
+        spec: &QueryPackSpec,
+        modules: &[QueryModule],
+        instruments: I,
+    ) -> Result<Self, RunError>
+    where
+        I: Instruments,
+    {
         if spec.rules.is_empty() {
             return Err(RunError::InvalidSpec(String::from(
                 "query pack must contain at least one rule",
             )));
         }
+        let library = build_pattern_library(modules)?;
         let walk_vocab = provider.grammar();
         let capabilities = provider.capabilities();
         let (provider_name, raw_provider) = provider.into_parts();
         let (vocab, node_count) = vocabulary_from_walk(&provider_name, walk_vocab)?;
 
         let tokens = ryo_ryoql::query_tokens::factory::new(instruments.clone());
-        let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), instruments.clone());
+        let parser = ryo_ryoql::factory::new(tokens, library, instruments.clone());
         let planner = ryo_plan::factory::new(parser, instruments.clone());
 
         let mut plans = Vec::with_capacity(spec.rules.len());
@@ -368,7 +203,7 @@ where
             }
             RuleLowerFault::Pattern(err) => return Err(format_pattern_fault(&err)),
         }
-        let settings: Vec<DescriptorSetting> = spec
+        let mut settings: Vec<DescriptorSetting> = spec
             .settings
             .iter()
             .map(|setting| DescriptorSetting {
@@ -376,6 +211,18 @@ where
                 value: Box::from(setting.value.as_str()),
             })
             .collect();
+        let mut sorted_modules: Vec<&QueryModule> = modules.iter().collect();
+        sorted_modules.sort_unstable_by(|lhs, rhs| lhs.name.cmp(&rhs.name));
+        let mut key_buf = String::with_capacity(64_usize);
+        for module in sorted_modules {
+            key_buf.clear();
+            key_buf.push_str("module:");
+            key_buf.push_str(module.name.as_str());
+            settings.push(DescriptorSetting {
+                key: Box::from(key_buf.as_str()),
+                value: Box::from(module.source.as_str()),
+            });
+        }
 
         let sealed = SealedQuery::compile(
             raw_provider,
@@ -403,6 +250,18 @@ where
     #[must_use]
     pub const fn rule_count(&self) -> usize {
         self.sealed.domain().rule_count
+    }
+
+    /// Borrow the static compile-time [`ProgramProfile`] for explain/hygiene inspection.
+    #[must_use]
+    pub const fn program_profile(&self) -> &ProgramProfile {
+        self.sealed.program_profile()
+    }
+
+    /// Borrow the ordered vocabulary syntax kind names indexed by `KindBits`.
+    #[must_use]
+    pub fn kind_names(&self) -> &[Box<str>] {
+        self.sealed.kind_names()
     }
 
     /// Build the [`ProviderDescriptor`] corresponding to this sealed executable's bound provider.
@@ -475,7 +334,7 @@ where
         let (mut planner_schemas, expected_hosted_schemas) =
             HostedSchemaBuilder::new().build_all(&spec.hosted_schemas)?;
         planner_schemas.push(builtin_files_schema());
-        let bindings = build_param_bindings(spec)?;
+        let bindings = build_param_bindings_slice(&spec.params)?;
 
         let tokens = ryo_ryoql::query_tokens::factory::new(instruments.clone());
         let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), instruments.clone());
@@ -524,6 +383,79 @@ where
         let summary = ValidatedQuerySummary {
             match_clauses: sealed.match_clause_count(),
             extract_clauses: query_plan.extract_plan.clauses.len(),
+            compare_clauses: sealed.compare().clause_count().0,
+            extracted_relations,
+        };
+        Ok(Self {
+            sealed,
+            provider_name,
+            summary,
+        })
+    }
+
+    /// Compile a fused multi-rule 2-stage pack with per-rule parameter bindings and shared modules
+    /// against `provider`, preserving every rule's positional ordinal `0..spec.rules.len()`.
+    ///
+    /// # Errors
+    /// Returns [`RunError::InvalidSpec`], [`RunError::ReservedRelationName`],
+    /// [`RunError::DuplicateRelationName`], [`RunError::InvalidHostedRelation`], or
+    /// [`RunError::Compile`] if any rule, module, schema, capability, or compilation check fails.
+    pub fn compile_pack_with_instruments<I>(
+        provider: BoundProvider<P>,
+        spec: &MultiFilePackSpec,
+        instruments: I,
+    ) -> Result<Self, RunError>
+    where
+        I: Instruments,
+    {
+        if spec.rules.is_empty() {
+            return Err(RunError::InvalidSpec(String::from(
+                "multi-file query pack must contain at least one rule",
+            )));
+        }
+        let library = build_pattern_library(&spec.modules)?;
+        let walk_vocab = provider.grammar();
+        let capabilities = provider.capabilities();
+        let (provider_name, raw_provider) = provider.into_parts();
+        let (vocab, node_count) = vocabulary_from_walk(&provider_name, walk_vocab)?;
+        let (mut planner_schemas, expected_hosted_schemas) =
+            HostedSchemaBuilder::new().build_all(&spec.hosted_schemas)?;
+        planner_schemas.push(builtin_files_schema());
+
+        let lowered = lower_multi_file_pack(
+            spec,
+            library,
+            &vocab,
+            node_count,
+            &planner_schemas,
+            capabilities,
+            instruments.clone(),
+        )?;
+        let extract_clauses = lowered.extract_plan.clauses.len();
+        let sealed = SealedMultiFileQuery::compile_pack(
+            raw_provider,
+            MultiFilePackInputs {
+                adapter_id: provider_name.0.as_str(),
+                match_plans: &lowered.match_plans,
+                match_rule_ordinals: lowered.match_rule_ordinals,
+                extract_plan: &lowered.extract_plan,
+                compare_plans: &lowered.compare_plans,
+                compare_rule_ordinals: lowered.compare_rule_ordinals,
+                expected_hosted_schemas,
+            },
+            instruments,
+        )
+        .map_err(|err| RunError::Compile(err.to_string()))?;
+
+        let extracted_relations = sealed
+            .extract()
+            .relations()
+            .iter()
+            .map(|header| String::from(header.name.as_ref()))
+            .collect();
+        let summary = ValidatedQuerySummary {
+            match_clauses: sealed.match_clause_count(),
+            extract_clauses,
             compare_clauses: sealed.compare().clause_count().0,
             extracted_relations,
         };

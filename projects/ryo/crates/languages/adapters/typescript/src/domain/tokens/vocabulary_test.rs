@@ -36,7 +36,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("the_names_come_from_the_standard"),
         word: Word::Succeeds,
         input: || Question::Standard,
-        expect: Expect::Value("@typescript-eslint/ast-spec 8.72.0 AST_TOKEN_TYPES"),
+        expect: Expect::Value("TSESTree 8.72.0 AST_TOKEN_TYPES"),
     },
     Case {
         name: CaseName("the_language_has_one_token_so_far"),

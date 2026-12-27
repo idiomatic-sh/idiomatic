@@ -2,18 +2,20 @@
 
 use super::super::constants::{JSON_DECIMAL_RADIX, SCRATCH_RETAIN_BYTES};
 use super::super::schemas;
-use super::super::types::{
-    EscapePresence, FactMiss, FlatJsonNode, FlatKind, JsonNode, JsonNumberForm, SourceText,
-};
+use super::super::types::{FactMiss, JsonNode, JsonNumberForm, SourceText};
+use super::canonical;
 use core::cell::RefCell;
-use core::fmt::Write as _;
 use ryo_language::SyntaxProperty;
-use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    SyntaxValue, encode_float_order, encode_i128_order,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
+use ryo_parser::FlatNode;
+use ryo_parser_json::{JsonEscapeState, JsonField, JsonNodeKind};
 
 /// Immutable capability contract for the JSON/JSONC adapter.
 pub(in super::super) fn capabilities() -> ProviderCapabilities {
@@ -57,9 +59,9 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
 
 /// Borrowed raw slice covering `flat`'s byte range in `source`.
 #[inline]
-pub(super) fn raw_slice(flat: FlatJsonNode, source: SourceText<'_>) -> &str {
-    let start = schemas::u32_to_usize(flat.start);
-    let end = schemas::u32_to_usize(flat.end);
+pub(super) fn raw_slice(flat: FlatNode<JsonNodeKind, JsonField>, source: SourceText<'_>) -> &str {
+    let start = schemas::u32_to_usize(u32::from(flat.start()));
+    let end = schemas::u32_to_usize(u32::from(flat.end()));
     let mut text = "";
     if let Some(sub) = source.0.get(start..end) {
         text = sub;
@@ -67,11 +69,14 @@ pub(super) fn raw_slice(flat: FlatJsonNode, source: SourceText<'_>) -> &str {
     text
 }
 
-/// Borrowed raw content between quotes for a `FlatKind::String` node.
+/// Borrowed raw content between quotes for a string literal node.
 #[inline]
-pub(super) fn string_inner_slice(flat: FlatJsonNode, source: SourceText<'_>) -> &str {
-    let start = schemas::u32_to_usize(flat.start).saturating_add(1_usize);
-    let end = schemas::u32_to_usize(flat.end).saturating_sub(1_usize);
+pub(super) fn string_inner_slice(
+    flat: FlatNode<JsonNodeKind, JsonField>,
+    source: SourceText<'_>,
+) -> &str {
+    let start = schemas::u32_to_usize(u32::from(flat.start())).saturating_add(1_usize);
+    let end = schemas::u32_to_usize(u32::from(flat.end())).saturating_sub(1_usize);
     let mut text = "";
     if let Some(sub) = source.0.get(start..end) {
         text = sub;
@@ -191,13 +196,16 @@ impl DecodedString<'_> {
     }
 }
 
-/// Decode a `FlatKind::String` node with zero allocation when unescaped.
+/// Decode a string node with zero allocation when unescaped.
 #[inline]
-fn decode_string_node(flat: FlatJsonNode, source: SourceText<'_>) -> DecodedString<'_> {
+fn decode_string_node(
+    flat: FlatNode<JsonNodeKind, JsonField>,
+    source: SourceText<'_>,
+) -> DecodedString<'_> {
     let inner = string_inner_slice(flat, source);
-    match flat.escaped {
-        EscapePresence::Plain => DecodedString::Borrowed(inner),
-        EscapePresence::Escaped => {
+    match flat.kind().escape_state() {
+        JsonEscapeState::Plain => DecodedString::Borrowed(inner),
+        JsonEscapeState::Escaped => {
             let mut out = String::with_capacity(inner.len());
             decode_json_string_into(inner, &mut out);
             DecodedString::Owned(out)
@@ -205,18 +213,18 @@ fn decode_string_node(flat: FlatJsonNode, source: SourceText<'_>) -> DecodedStri
     }
 }
 
-/// Inspect a `FlatKind::String` node's decoded UTF-8 bytes without holding a `RefCell` borrow across `inspect`.
+/// Inspect a string node's decoded UTF-8 bytes without holding a `RefCell` borrow across `inspect`.
 #[inline]
 fn inspect_string_bytes<R>(
-    flat: FlatJsonNode,
+    flat: FlatNode<JsonNodeKind, JsonField>,
     source: SourceText<'_>,
     scratch: &RefCell<String>,
     mut inspect: impl FnMut(&[u8]) -> R,
 ) -> FactBytesMatch<R> {
     let inner = string_inner_slice(flat, source);
-    match flat.escaped {
-        EscapePresence::Plain => FactBytesMatch::Found(inspect(inner.as_bytes())),
-        EscapePresence::Escaped => {
+    match flat.kind().escape_state() {
+        JsonEscapeState::Plain => FactBytesMatch::Found(inspect(inner.as_bytes())),
+        JsonEscapeState::Escaped => {
             let mut buf = {
                 let mut slot = scratch.borrow_mut();
                 core::mem::take(&mut *slot)
@@ -240,7 +248,7 @@ fn inspect_string_bytes<R>(
 /// Zero-alloc `with_fact_bytes` fast path for `StaticName`.
 #[inline]
 pub(in super::super) fn with_static_name_bytes<R>(
-    nodes: &[FlatJsonNode],
+    nodes: &[FlatNode<JsonNodeKind, JsonField>],
     node: JsonNode,
     source: SourceText<'_>,
     scratch: &RefCell<String>,
@@ -249,34 +257,37 @@ pub(in super::super) fn with_static_name_bytes<R>(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return FactBytesMatch::Absent;
     };
-    match flat.kind {
-        FlatKind::Member => {
+    match flat.kind() {
+        JsonNodeKind::Member => {
             let key_idx = schemas::u32_to_usize(node.0.saturating_add(1_u32));
             let Some(&key_flat) = nodes.get(key_idx) else {
                 return FactBytesMatch::Absent;
             };
             inspect_string_bytes(key_flat, source, scratch, inspect)
         }
-        FlatKind::String => inspect_string_bytes(flat, source, scratch, inspect),
-        FlatKind::Number => FactBytesMatch::Found(inspect(raw_slice(flat, source).as_bytes())),
-        FlatKind::Boolean => {
-            let slice = raw_slice(flat, source);
-            let literal: &[u8] = if slice.starts_with('t') {
+        JsonNodeKind::String | JsonNodeKind::EscapedString => {
+            inspect_string_bytes(flat, source, scratch, inspect)
+        }
+        JsonNodeKind::Number => FactBytesMatch::Found(inspect(raw_slice(flat, source).as_bytes())),
+        JsonNodeKind::Boolean => {
+            let literal: &[u8] = if raw_slice(flat, source).starts_with('t') {
                 b"true"
             } else {
                 b"false"
             };
             FactBytesMatch::Found(inspect(literal))
         }
-        FlatKind::Null => FactBytesMatch::Found(inspect(b"null")),
-        FlatKind::JsonText | FlatKind::Object | FlatKind::Array => FactBytesMatch::Absent,
+        JsonNodeKind::Null => FactBytesMatch::Found(inspect(b"null")),
+        JsonNodeKind::JsonText | JsonNodeKind::Object | JsonNodeKind::Array => {
+            FactBytesMatch::Absent
+        }
     }
 }
 
 /// Zero-alloc `with_fact_bytes` fast path for `StringDecoded`.
 #[inline]
 pub(in super::super) fn with_string_decoded_bytes<R>(
-    nodes: &[FlatJsonNode],
+    nodes: &[FlatNode<JsonNodeKind, JsonField>],
     node: JsonNode,
     source: SourceText<'_>,
     scratch: &RefCell<String>,
@@ -285,16 +296,20 @@ pub(in super::super) fn with_string_decoded_bytes<R>(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return FactBytesMatch::Absent;
     };
-    if flat.kind != FlatKind::String {
-        return FactBytesMatch::Absent;
+    if matches!(
+        flat.kind(),
+        JsonNodeKind::String | JsonNodeKind::EscapedString
+    ) {
+        inspect_string_bytes(flat, source, scratch, inspect)
+    } else {
+        FactBytesMatch::Absent
     }
-    inspect_string_bytes(flat, source, scratch, inspect)
 }
 
 /// Zero-alloc `with_fact_bytes` fast path for `NumericDigits`.
 #[inline]
 pub(in super::super) fn with_numeric_digits_bytes<R>(
-    nodes: &[FlatJsonNode],
+    nodes: &[FlatNode<JsonNodeKind, JsonField>],
     node: JsonNode,
     source: SourceText<'_>,
     mut inspect: impl FnMut(&[u8]) -> R,
@@ -302,7 +317,7 @@ pub(in super::super) fn with_numeric_digits_bytes<R>(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return FactBytesMatch::Absent;
     };
-    if flat.kind != FlatKind::Number {
+    if flat.kind() != JsonNodeKind::Number {
         return FactBytesMatch::Absent;
     }
     FactBytesMatch::Found(inspect(raw_slice(flat, source).as_bytes()))
@@ -310,7 +325,7 @@ pub(in super::super) fn with_numeric_digits_bytes<R>(
 
 /// Resolve node-local JSON syntax facts directly from a flat `JsonNode`.
 pub(in super::super) fn node_local_fact(
-    nodes: &[FlatJsonNode],
+    nodes: &[FlatNode<JsonNodeKind, JsonField>],
     node: JsonNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
@@ -325,7 +340,7 @@ pub(in super::super) fn node_local_fact(
         | SyntaxProperty::NumericDigits
         | SyntaxProperty::NumericFloat
         | SyntaxProperty::NumericOrder => numeric_fact(nodes, node, source, property),
-        SyntaxProperty::ExpressionKey => expression_key(nodes, node, source),
+        SyntaxProperty::ExpressionKey => canonical::expression_key(nodes, node, source),
         SyntaxProperty::ExpressionPure => Ok(SyntaxValue::Number(1_i64.into())),
         SyntaxProperty::NumericSuffix
         | SyntaxProperty::NumericExact
@@ -362,24 +377,26 @@ pub(in super::super) fn node_local_fact(
 
 /// Static spelling of a JSON member key or scalar literal.
 fn static_name(
-    nodes: &[FlatJsonNode],
+    nodes: &[FlatNode<JsonNodeKind, JsonField>],
     node: JsonNode,
     source: SourceText<'_>,
 ) -> Result<SyntaxValue, FactMiss> {
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(FactMiss::Inapplicable);
     };
-    match flat.kind {
-        FlatKind::Member => {
+    match flat.kind() {
+        JsonNodeKind::Member => {
             let key_idx = schemas::u32_to_usize(node.0.saturating_add(1_u32));
             let Some(&key_flat) = nodes.get(key_idx) else {
                 return Err(FactMiss::Inapplicable);
             };
             Ok(decode_string_node(key_flat, source).into_syntax_value())
         }
-        FlatKind::String => Ok(decode_string_node(flat, source).into_syntax_value()),
-        FlatKind::Number => Ok(SyntaxValue::Text(raw_slice(flat, source).into())),
-        FlatKind::Boolean => {
+        JsonNodeKind::String | JsonNodeKind::EscapedString => {
+            Ok(decode_string_node(flat, source).into_syntax_value())
+        }
+        JsonNodeKind::Number => Ok(SyntaxValue::Text(raw_slice(flat, source).into())),
+        JsonNodeKind::Boolean => {
             let slice = raw_slice(flat, source);
             let literal = if slice.starts_with('t') {
                 "true"
@@ -388,14 +405,16 @@ fn static_name(
             };
             Ok(SyntaxValue::Text(literal.into()))
         }
-        FlatKind::Null => Ok(SyntaxValue::Text("null".into())),
-        FlatKind::JsonText | FlatKind::Object | FlatKind::Array => Err(FactMiss::Inapplicable),
+        JsonNodeKind::Null => Ok(SyntaxValue::Text("null".into())),
+        JsonNodeKind::JsonText | JsonNodeKind::Object | JsonNodeKind::Array => {
+            Err(FactMiss::Inapplicable)
+        }
     }
 }
 
 /// Decoded, raw, or escaped facts for JSON string literals and member keys.
 fn string_fact(
-    nodes: &[FlatJsonNode],
+    nodes: &[FlatNode<JsonNodeKind, JsonField>],
     node: JsonNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
@@ -403,7 +422,10 @@ fn string_fact(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(FactMiss::Inapplicable);
     };
-    if flat.kind != FlatKind::String {
+    if !matches!(
+        flat.kind(),
+        JsonNodeKind::String | JsonNodeKind::EscapedString
+    ) {
         return Err(FactMiss::Inapplicable);
     }
     if property == SyntaxProperty::StringDecoded {
@@ -413,7 +435,7 @@ fn string_fact(
         return Ok(SyntaxValue::Number(0_i64.into()));
     }
     if property == SyntaxProperty::StringEscaped {
-        let is_escaped = matches!(flat.escaped, EscapePresence::Escaped);
+        let is_escaped = matches!(flat.kind().escape_state(), JsonEscapeState::Escaped);
         return Ok(SyntaxValue::Number(i64::from(is_escaped).into()));
     }
     Err(FactMiss::Inapplicable)
@@ -430,7 +452,7 @@ fn classify_number(raw: &str) -> JsonNumberForm {
 
 /// Numeric literal facts for JSON numbers.
 fn numeric_fact(
-    nodes: &[FlatJsonNode],
+    nodes: &[FlatNode<JsonNodeKind, JsonField>],
     node: JsonNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
@@ -438,7 +460,7 @@ fn numeric_fact(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(FactMiss::Inapplicable);
     };
-    if flat.kind != FlatKind::Number {
+    if flat.kind() != JsonNodeKind::Number {
         return Err(FactMiss::Inapplicable);
     }
     let raw = raw_slice(flat, source);
@@ -477,298 +499,14 @@ fn numeric_order_key(raw: &str, form: JsonNumberForm) -> Result<SyntaxValue, Fac
                 debug_assert!(!err.to_string().is_empty(), "parse error must be non-empty");
                 FactMiss::Overflow
             })?;
-            let magnitude = signed.unsigned_abs();
-            let (tag, bits) = if signed < 0_i128 {
-                ('0', !magnitude)
-            } else {
-                ('1', magnitude)
-            };
-            let mut key = String::with_capacity(34_usize);
-            if write!(key, "i{tag}{bits:032x}").is_err() {
-                return Err(FactMiss::Overflow);
-            }
-            Ok(SyntaxValue::Text(key.into()))
+            Ok(encode_i128_order(signed))
         }
         JsonNumberForm::Float => {
             let parsed = raw.parse::<f64>().map_err(|err| {
                 debug_assert!(!err.to_string().is_empty(), "parse error must be non-empty");
                 FactMiss::Inapplicable
             })?;
-            if parsed.is_nan() {
-                return Err(FactMiss::Inapplicable);
-            }
-            let bits = parsed.to_bits();
-            let ordered = if (bits & (1_u64 << 63_u32)) != 0_u64 {
-                !bits
-            } else {
-                bits ^ (1_u64 << 63_u32)
-            };
-            let mut key = String::with_capacity(17_usize);
-            if write!(key, "f{ordered:016x}").is_err() {
-                return Err(FactMiss::Overflow);
-            }
-            Ok(SyntaxValue::Text(key.into()))
-        }
-    }
-}
-
-/// Position-independent canonical JSON structural key for `ExpressionKey` comparison.
-fn expression_key(
-    nodes: &[FlatJsonNode],
-    node: JsonNode,
-    source: SourceText<'_>,
-) -> Result<SyntaxValue, FactMiss> {
-    let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
-        return Err(FactMiss::Inapplicable);
-    };
-    if flat.kind == FlatKind::JsonText {
-        return Err(FactMiss::Inapplicable);
-    }
-    let mut writer = CanonicalWriter {
-        nodes,
-        source,
-        out: String::with_capacity(32_usize),
-        decode_scratch: String::new(),
-        key_arena: String::new(),
-        members: Vec::new(),
-    };
-    writer.prepare_sorted_members(node.0, flat.subtree_end);
-
-    let mut stack = Vec::with_capacity(16_usize);
-    if flat.kind == FlatKind::Member {
-        stack.push(CanonicalStep::Node(node.0.saturating_add(2_u32)));
-        stack.push(CanonicalStep::KeyNode(node.0.saturating_add(1_u32)));
-    } else {
-        stack.push(CanonicalStep::Node(node.0));
-    }
-    while let Some(step) = stack.pop() {
-        match step {
-            CanonicalStep::Punct(text) => writer.out.push_str(text),
-            CanonicalStep::StringNode(str_idx) => {
-                if let Some(&str_flat) = writer.nodes.get(schemas::u32_to_usize(str_idx)) {
-                    writer.write_string_flat(str_flat);
-                }
-            }
-            CanonicalStep::KeyNode(key_idx) => {
-                if let Some(&key_flat) = writer.nodes.get(schemas::u32_to_usize(key_idx)) {
-                    writer.write_string_flat(key_flat);
-                }
-                writer.out.push(':');
-            }
-            CanonicalStep::ArrayNext { child, end } => {
-                if child < end
-                    && let Some(&child_flat) = writer.nodes.get(schemas::u32_to_usize(child))
-                {
-                    if child_flat.subtree_end < end {
-                        stack.push(CanonicalStep::ArrayNext {
-                            child: child_flat.subtree_end,
-                            end,
-                        });
-                        stack.push(CanonicalStep::Punct(","));
-                    }
-                    stack.push(CanonicalStep::Node(child));
-                }
-            }
-            CanonicalStep::ObjectEmit { obj_idx, idx } => {
-                if let Some(&(_, _, _, _, key_idx, val_idx)) = writer.members.get(idx) {
-                    let next_idx = idx.saturating_add(1_usize);
-                    if writer
-                        .members
-                        .get(next_idx)
-                        .is_some_and(|entry| entry.0 == obj_idx)
-                    {
-                        stack.push(CanonicalStep::ObjectEmit {
-                            obj_idx,
-                            idx: next_idx,
-                        });
-                        stack.push(CanonicalStep::Punct(","));
-                    }
-                    stack.push(CanonicalStep::Node(val_idx));
-                    stack.push(CanonicalStep::KeyNode(key_idx));
-                }
-            }
-            CanonicalStep::Node(node_idx) => writer.expand_node(node_idx, &mut stack),
-        }
-    }
-    Ok(SyntaxValue::Expression(ExpressionKey {
-        shape: writer.out.into_boxed_str(),
-        literals: Vec::new().into_boxed_slice(),
-    }))
-}
-
-/// One pending work item for single-worklist canonical JSON serialization.
-enum CanonicalStep {
-    /// Serialize the flat JSON node at this preorder index.
-    Node(u32),
-    /// Emit a quoted canonical string for the `FlatKind::String` node at this index.
-    StringNode(u32),
-    /// Emit a literal delimiter.
-    Punct(&'static str),
-    /// Emit the escaped property key for the `FlatKind::String` node at `key_idx` followed by `:`.
-    KeyNode(u32),
-    /// Advance through array element children in forward preorder order.
-    ArrayNext {
-        /// Preorder index of the next array element child.
-        child: u32,
-        /// Exclusive subtree end index of the enclosing array.
-        end: u32,
-    },
-    /// Emit one pre-sorted object member at `idx` belonging to `obj_idx`.
-    ObjectEmit {
-        /// Preorder index of the owning `FlatKind::Object` node.
-        obj_idx: u32,
-        /// Index into the sorted `CanonicalWriter::members` slice.
-        idx: usize,
-    },
-}
-
-/// Reusable state for two-phase flat canonical JSON expression-key serialization.
-struct CanonicalWriter<'a> {
-    /// Borrowed flat preorder JSON nodes.
-    nodes: &'a [FlatJsonNode],
-    /// Borrowed JSON source text.
-    source: SourceText<'a>,
-    /// Accumulated canonical JSON key output.
-    out: String,
-    /// Scratch buffer decoding one escaped string at a time.
-    decode_scratch: String,
-    /// Scratch arena holding decoded object member keys for sorting.
-    key_arena: String,
-    /// Sorted `(obj_idx, key_start, key_end, member_start, key_idx, val_idx)` entries.
-    members: Vec<(u32, usize, usize, u32, u32, u32)>,
-}
-
-impl CanonicalWriter<'_> {
-    /// Pre-collect and canonically sort all object members within `[start, end)`.
-    fn prepare_sorted_members(&mut self, start: u32, end: u32) {
-        let mut open_objects: Vec<(u32, u32)> = Vec::with_capacity(8_usize);
-        let mut cur = start;
-        while cur < end {
-            if let Some(&(_, obj_end)) = open_objects.last()
-                && obj_end <= cur
-            {
-                if open_objects.pop().is_none() {
-                    break;
-                }
-                continue;
-            }
-            if let Some(&cur_flat) = self.nodes.get(schemas::u32_to_usize(cur)) {
-                if cur_flat.kind == FlatKind::Object {
-                    open_objects.push((cur, cur_flat.subtree_end));
-                } else if cur_flat.kind == FlatKind::Member
-                    && let Some(&(obj_idx, _)) = open_objects.last()
-                {
-                    let key_idx = cur.saturating_add(1_u32);
-                    if let Some(&key_flat) = self.nodes.get(schemas::u32_to_usize(key_idx)) {
-                        let key_start = self.key_arena.len();
-                        let inner = string_inner_slice(key_flat, self.source);
-                        match key_flat.escaped {
-                            EscapePresence::Plain => self.key_arena.push_str(inner),
-                            EscapePresence::Escaped => {
-                                decode_json_string_into(inner, &mut self.key_arena);
-                            }
-                        }
-                        self.members.push((
-                            obj_idx,
-                            key_start,
-                            self.key_arena.len(),
-                            cur_flat.start,
-                            key_idx,
-                            cur.saturating_add(2_u32),
-                        ));
-                    }
-                } else {
-                    // Other flat node kinds do not register object members.
-                }
-            }
-            cur = cur.saturating_add(1_u32);
-        }
-        let keys = self.key_arena.as_str();
-        self.members.sort_unstable_by(|lhs, rhs| {
-            let lhs_key = keys.get(lhs.1..lhs.2).map_or("", |sub| sub);
-            let rhs_key = keys.get(rhs.1..rhs.2).map_or("", |sub| sub);
-            lhs.0
-                .cmp(&rhs.0)
-                .then_with(|| lhs_key.cmp(rhs_key))
-                .then_with(|| lhs.3.cmp(&rhs.3))
-        });
-    }
-
-    /// Append the canonical quoted representation of one `FlatKind::String` node into `self.out`.
-    fn write_string_flat(&mut self, flat: FlatJsonNode) {
-        let inner = string_inner_slice(flat, self.source);
-        let text = match flat.escaped {
-            EscapePresence::Plain => inner,
-            EscapePresence::Escaped => {
-                self.decode_scratch.clear();
-                if self.decode_scratch.capacity() > 512_usize {
-                    self.decode_scratch.shrink_to(512_usize);
-                }
-                decode_json_string_into(inner, &mut self.decode_scratch);
-                self.decode_scratch.as_str()
-            }
-        };
-        self.out.push('"');
-        for ch in text.chars() {
-            match ch {
-                '"' => self.out.push_str("\\\""),
-                '\\' => self.out.push_str("\\\\"),
-                '\n' => self.out.push_str("\\n"),
-                '\r' => self.out.push_str("\\r"),
-                '\t' => self.out.push_str("\\t"),
-                other => self.out.push(other),
-            }
-        }
-        self.out.push('"');
-    }
-
-    /// Emit a leaf value directly or push container expansion steps onto `stack`.
-    fn expand_node(&mut self, node_idx: u32, stack: &mut Vec<CanonicalStep>) {
-        let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node_idx)) else {
-            return;
-        };
-        match flat.kind {
-            FlatKind::String => stack.push(CanonicalStep::StringNode(node_idx)),
-            FlatKind::Number => {
-                self.out.push_str("n:");
-                self.out.push_str(raw_slice(flat, self.source));
-            }
-            FlatKind::Boolean => {
-                let raw = raw_slice(flat, self.source);
-                self.out.push_str(if raw.starts_with('t') {
-                    "b:true"
-                } else {
-                    "b:false"
-                });
-            }
-            FlatKind::Null => self.out.push_str("null"),
-            FlatKind::Array => {
-                self.out.push('[');
-                stack.push(CanonicalStep::Punct("]"));
-                let first = node_idx.saturating_add(1_u32);
-                if first < flat.subtree_end {
-                    stack.push(CanonicalStep::ArrayNext {
-                        child: first,
-                        end: flat.subtree_end,
-                    });
-                }
-            }
-            FlatKind::Object => {
-                self.out.push('{');
-                stack.push(CanonicalStep::Punct("}"));
-                let start = self.members.partition_point(|entry| entry.0 < node_idx);
-                if self
-                    .members
-                    .get(start)
-                    .is_some_and(|entry| entry.0 == node_idx)
-                {
-                    stack.push(CanonicalStep::ObjectEmit {
-                        obj_idx: node_idx,
-                        idx: start,
-                    });
-                }
-            }
-            FlatKind::JsonText | FlatKind::Member => {}
+            Ok(encode_float_order(parsed))
         }
     }
 }

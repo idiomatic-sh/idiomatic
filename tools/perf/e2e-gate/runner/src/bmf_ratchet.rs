@@ -1,31 +1,32 @@
 //! Deterministic Multi-Language BMF Ratchet (`e2e-shootout bmf-ratchet`).
 //!
 //! Executes a fixed synthetic multi-language workload (`python`, `typescript`,
-//! `json-vacuum`, `yaml-vacuum`) single-threaded with `ExecutionProfile` and
-//! `ExclusiveProfiler` (`ALLOC_TRACKING = true`), emitting a valid Asymptote
-//! Bencher Metric Format (BMF) JSON object containing deterministic,
-//! runner-independent metrics:
+//! `json-vacuum`, `yaml-vacuum`) single-threaded with `ExecutionProfile`,
+//! `ExclusiveProfiler`, and process-wide `CountingAlloc` (`ALLOC_TRACKING = true`),
+//! emitting a valid Asymptote Bencher Metric Format (BMF) JSON object containing
+//! deterministic, runner-independent metrics:
 //! - `nodes_visited`
 //! - `anchor_dispatches`
 //! - `dispatches_per_1k_nodes`
-//! - `alloc_count`
-//! - `alloc_bytes`
-//! - `alloc_bytes_per_source_byte`
-//! - `allocs_per_kb`
+//! - `alloc_count` (full-pipeline `CountingAlloc` delta: `fs::read` + parse + match + publish)
+//! - `alloc_bytes` (full-pipeline `CountingAlloc` delta: `fs::read` + parse + match + publish)
+//! - `alloc_bytes_per_source_byte` (`alloc_bytes / source_bytes`)
+//! - `allocs_per_kb` (`alloc_count * 1024 / source_bytes`)
+//!
+//! Instrumented-stage allocation totals (`stage_alloc_count`, `stage_alloc_bytes`) are also
+//! recorded on `RatchetMetrics` and cross-checked (`alloc_bytes >= stage_alloc_bytes`).
 
 use crate::all_packs::{canonical_pack_dir, spec_for};
-use crate::{AllocTrackingGuard, PackLanguage, discover_rule_names, module_paths, structural};
+use crate::{AllocTrackingGuard, PackLanguage, discover_rule_names, module_paths};
 use exclusive::ExclusiveProfiler;
-use instrumentation::Off as InstrumentsOff;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
-use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-use ryo_operators::direct_match::interface::DirectMatchServicePort as _;
-use ryo_operators::direct_match::schema::{DirectProgram, ExecutionProfile, FileContext};
-use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
 use ryo_python::settings::{PythonTargetVersion, Settings as PythonSettings};
-use ryo_relations::description::types::LanguageName;
-use ryo_ryoql::pattern;
+use ryo_sdk::query::language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_sdk::query::language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
+use ryo_sdk::query::{
+    BatchBytes, BatchPath, BoundProvider, CompiledQuery, MatchHit, ProfileRecording, ProviderName,
+    QueryModule, QueryPackSpec, RecordedProfile, RuleSource, RunConfig, RunEntryServicePort as _,
+    RunRequest, SourceFile,
+};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
@@ -96,7 +97,13 @@ pub(crate) struct RatchetMetrics {
     pub(crate) nodes_visited: u64,
     pub(crate) anchor_dispatches: u64,
     pub(crate) dispatches_per_1k_nodes: f64,
+    /// Instrumented-stage allocation count (`ExclusiveProfiler` stages only).
+    pub(crate) stage_alloc_count: u64,
+    /// Instrumented-stage allocated bytes (`ExclusiveProfiler` stages only).
+    pub(crate) stage_alloc_bytes: u64,
+    /// Full-pipeline `CountingAlloc` count covering `fs::read`, parse, match, and publish.
     pub(crate) alloc_count: u64,
+    /// Full-pipeline `CountingAlloc` bytes covering `fs::read`, parse, match, and publish.
     pub(crate) alloc_bytes: u64,
     pub(crate) alloc_bytes_per_source_byte: f64,
     pub(crate) allocs_per_kb: f64,
@@ -233,47 +240,41 @@ fn synth_yaml_vacuum_fixture() -> String {
     out
 }
 
-fn compile_pack_program<W: SyntaxTreeProviderServicePort + PolicyServicePort>(
-    worker: &W,
-    language_name: &str,
+fn load_pack_spec_and_modules(
     pack: &Path,
     fragment_prefix: &str,
-) -> Result<(DirectProgram, Vec<String>), String> {
+) -> Result<(QueryPackSpec, Vec<QueryModule>, Vec<String>), String> {
     let rules = discover_rule_names(pack)?;
-    let mut library = pattern::types::PatternLibrary::empty();
+    let mut modules = Vec::new();
     for (key, rel) in module_paths(pack, None, Some(fragment_prefix))? {
         let file = pack.join(rel);
         if file.is_file() {
             let body = fs::read_to_string(&file)
                 .map_err(|err| format!("read {}: {err}", file.display()))?;
-            library.0.insert(key.into(), body.into());
+            modules.push(QueryModule {
+                name: key,
+                source: body,
+            });
         }
     }
-    let vocab = structural::vocabulary(worker, LanguageName::from(language_name.to_owned()));
-    let planner = ryo_plan::factory::new(
-        ryo_ryoql::factory::new(
-            ryo_ryoql::query_tokens::factory::new(InstrumentsOff),
-            library,
-            InstrumentsOff,
-        ),
-        InstrumentsOff,
-    );
-    let node_kinds = worker.grammar().node_kinds;
-    let capabilities = worker.capabilities();
-    let mut plans = Vec::with_capacity(rules.len());
+    let mut rule_sources = Vec::with_capacity(rules.len());
     for name in &rules {
         let query_path = pack.join("rules").join(name).join("query.ryoql");
         let query = fs::read_to_string(&query_path)
             .map_err(|err| format!("read {}: {err}", query_path.display()))?;
-        let plan = planner
-            .lower_with_capabilities(query.as_str().into(), &vocab, node_kinds, capabilities)
-            .map_err(|err| format!("{fragment_prefix}/{name}: lower error: {err:?}"))?;
-        plans.push(plan);
+        rule_sources.push(RuleSource {
+            name: name.clone(),
+            source: query,
+        });
     }
-    let program = structural::direct_compiler(InstrumentsOff)
-        .compile_with_capabilities(&vocab.grammar, capabilities, &plans)
-        .map_err(|err| format!("{fragment_prefix}: compile error: {err:?}"))?;
-    Ok((program, rules))
+    Ok((
+        QueryPackSpec {
+            rules: rule_sources,
+            settings: Vec::new(),
+        },
+        modules,
+        rules,
+    ))
 }
 
 /// Measure all four deterministic synthetic workloads and return their BMF document.
@@ -286,20 +287,14 @@ pub(crate) fn collect_bmf_ratchet()
     {
         let spec = spec_for(PackLanguage::Python);
         let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
-        let compile_worker = ryo_python::factory::new(
-            InstrumentsOff,
-            PythonSettings::new(PythonTargetVersion::Py312),
-        );
-        let (program, rule_names) = compile_pack_program(
-            &compile_worker,
-            spec.language_dir,
-            &pack,
-            spec.fragment_prefix,
-        )?;
+        let (pack_spec, modules, rule_names) =
+            load_pack_spec_and_modules(&pack, spec.fragment_prefix)?;
         let py_src = synth_python_fixture();
-        let metrics = measure_with_worker_factory(
+        let metrics = measure_with_provider_factory(
             |kit| ryo_python::factory::new(kit, PythonSettings::new(PythonTargetVersion::Py312)),
-            &program,
+            spec.language_dir,
+            &pack_spec,
+            &modules,
             &rule_names,
             "ratchet.py",
             b"x = 1\n",
@@ -316,17 +311,14 @@ pub(crate) fn collect_bmf_ratchet()
     {
         let spec = spec_for(PackLanguage::Typescript);
         let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
-        let compile_worker = ryo_typescript::factory::new(InstrumentsOff);
-        let (program, rule_names) = compile_pack_program(
-            &compile_worker,
-            spec.language_dir,
-            &pack,
-            spec.fragment_prefix,
-        )?;
+        let (pack_spec, modules, rule_names) =
+            load_pack_spec_and_modules(&pack, spec.fragment_prefix)?;
         let ts_src = synth_typescript_fixture();
-        let metrics = measure_with_worker_factory(
+        let metrics = measure_with_provider_factory(
             ryo_typescript::factory::new,
-            &program,
+            spec.language_dir,
+            &pack_spec,
+            &modules,
             &rule_names,
             "ratchet.ts",
             b"export const x = 1;\n",
@@ -343,17 +335,14 @@ pub(crate) fn collect_bmf_ratchet()
     {
         let spec = spec_for(PackLanguage::JsonVacuum);
         let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
-        let compile_worker = ryo_json::factory::new(InstrumentsOff);
-        let (program, rule_names) = compile_pack_program(
-            &compile_worker,
-            spec.language_dir,
-            &pack,
-            spec.fragment_prefix,
-        )?;
+        let (pack_spec, modules, rule_names) =
+            load_pack_spec_and_modules(&pack, spec.fragment_prefix)?;
         let json_src = synth_json_vacuum_fixture();
-        let metrics = measure_with_worker_factory(
+        let metrics = measure_with_provider_factory(
             ryo_json::factory::new,
-            &program,
+            spec.language_dir,
+            &pack_spec,
+            &modules,
             &rule_names,
             "ratchet.json",
             b"{\"openapi\":\"3.0.3\"}\n",
@@ -370,17 +359,14 @@ pub(crate) fn collect_bmf_ratchet()
     {
         let spec = spec_for(PackLanguage::YamlVacuum);
         let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
-        let compile_worker = ryo_yaml::factory::new(InstrumentsOff);
-        let (program, rule_names) = compile_pack_program(
-            &compile_worker,
-            spec.language_dir,
-            &pack,
-            spec.fragment_prefix,
-        )?;
+        let (pack_spec, modules, rule_names) =
+            load_pack_spec_and_modules(&pack, spec.fragment_prefix)?;
         let yaml_src = synth_yaml_vacuum_fixture();
-        let metrics = measure_with_worker_factory(
+        let metrics = measure_with_provider_factory(
             ryo_yaml::factory::new,
-            &program,
+            spec.language_dir,
+            &pack_spec,
+            &modules,
             &rule_names,
             "ratchet.yaml",
             b"openapi: '3.0.3'\n",
@@ -401,7 +387,7 @@ pub(crate) fn collect_bmf_ratchet()
 fn canonical_findings_dedup_digest(
     file_name: &str,
     rule_names: &[String],
-    hits: &[ryo_operators::direct_match::schema::DirectHit],
+    hits: &[MatchHit],
 ) -> Result<(usize, String), String> {
     let mut lines: Vec<String> = Vec::with_capacity(hits.len());
     for hit in hits {
@@ -481,9 +467,12 @@ fn verify_workload_expectation(
     Ok(())
 }
 
-fn measure_with_worker_factory<W, F>(
-    make_worker: F,
-    program: &DirectProgram,
+#[allow(clippy::too_many_arguments)]
+fn measure_with_provider_factory<W, F>(
+    make_provider: F,
+    language_name: &str,
+    pack_spec: &QueryPackSpec,
+    modules: &[QueryModule],
     rule_names: &[String],
     file_name: &str,
     warmup_content: &[u8],
@@ -491,58 +480,81 @@ fn measure_with_worker_factory<W, F>(
     expect: WorkloadExpectation,
 ) -> Result<RatchetMetrics, String>
 where
-    W: SyntaxTreeProviderServicePort + PolicyServicePort,
+    W: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
     F: Fn(ExclusiveProfiler) -> W,
 {
     let profiler = ExclusiveProfiler::default();
-    let warmup_worker = make_worker(profiler.clone());
-    {
-        let mut warmup_exec =
-            structural::direct_executor(&warmup_worker, &warmup_worker, profiler.clone());
-        let mut warmup_prof = ExecutionProfile::from(program);
-        let warmup_ctx = FileContext {
-            path: file_name.into(),
-            executable: ryo_language::Flag::Lowered,
-            module: "".into(),
-            readable: ryo_language::Flag::Raised,
-        };
-        warmup_exec
-            .execute_profiled(program, warmup_ctx, warmup_content.into(), &mut warmup_prof)
-            .map_err(|err| format!("{file_name}: warmup failed: {err:?}"))?;
-    }
+    let bound = BoundProvider::new(
+        ProviderName(language_name.to_owned()),
+        make_provider(profiler.clone()),
+    )
+    .map_err(|err| format!("{file_name}: bind provider failed: {err}"))?;
+    let compiled =
+        CompiledQuery::compile_with_modules(bound, pack_spec, modules, instrumentation::Off)
+            .map_err(|err| format!("{file_name}: compile failed: {err}"))?;
+    let rules_compiled = compiled.rule_count();
+    let mut runner = ryo_sdk::factory::new(
+        compiled,
+        RunConfig::single_worker().with_instruments(profiler.clone()),
+    );
+    runner
+        .run(RunRequest {
+            files: vec![SourceFile {
+                path: BatchPath(file_name.to_owned()),
+                source: BatchBytes(warmup_content.to_vec()),
+            }],
+            recording: ProfileRecording::On,
+        })
+        .map_err(|err| format!("{file_name}: warmup failed: {err}"))?;
     profiler
         .reset()
         .map_err(|err| format!("profiler reset failed: {err}"))?;
 
-    let worker = make_worker(profiler.clone());
-    let mut executor = structural::direct_executor(&worker, &worker, profiler.clone());
-    let mut exec_profile = ExecutionProfile::from(program);
-    let file_ctx = FileContext {
-        path: file_name.into(),
-        executable: ryo_language::Flag::Lowered,
-        module: "".into(),
-        readable: ryo_language::Flag::Raised,
-    };
-    let hits = executor
-        .execute_profiled(program, file_ctx, content.into(), &mut exec_profile)
-        .map_err(|err| format!("{file_name}: execution failed: {err:?}"))?;
+    // Materialize the input fixture on disk BEFORE starting the measurement window so `fs::read`
+    // storage allocation is honestly captured by the full-pipeline `CountingAlloc` delta.
+    let tmp_dir = tempfile::tempdir().map_err(|err| format!("tempdir failed: {err}"))?;
+    let fixture_path = tmp_dir.path().join(file_name);
+    fs::write(&fixture_path, content)
+        .map_err(|err| format!("write {}: {err}", fixture_path.display()))?;
+
+    let (before_alloc_count, before_alloc_bytes) = exclusive::thread_alloc_totals();
+    let disk_bytes =
+        fs::read(&fixture_path).map_err(|err| format!("read {}: {err}", fixture_path.display()))?;
+    let report = runner
+        .run(RunRequest {
+            files: vec![SourceFile {
+                path: BatchPath(file_name.to_owned()),
+                source: BatchBytes(disk_bytes),
+            }],
+            recording: ProfileRecording::On,
+        })
+        .map_err(|err| format!("{file_name}: execution failed: {err}"))?;
+    let hits: Vec<MatchHit> = report
+        .files
+        .into_iter()
+        .flat_map(|file| file.hits)
+        .collect();
+    let hits_emitted = hits.len();
+    let (dedup_hits, sha256_dedup) = canonical_findings_dedup_digest(file_name, rule_names, &hits)?;
+    drop(hits);
+    let (after_alloc_count, after_alloc_bytes) = exclusive::thread_alloc_totals();
 
     let snapshot = profiler
         .snapshot()
         .map_err(|err| format!("profiler snapshot failed: {err}"))?;
-    let mut alloc_count = 0_u128;
-    let mut alloc_bytes = 0_u128;
+    let mut stage_alloc_count = 0_u128;
+    let mut stage_alloc_bytes = 0_u128;
     for totals in snapshot.stages.values() {
-        alloc_count = alloc_count.saturating_add(totals.self_alloc_count);
-        alloc_bytes = alloc_bytes.saturating_add(totals.self_alloc_bytes);
+        stage_alloc_count = stage_alloc_count.saturating_add(totals.self_alloc_count);
+        stage_alloc_bytes = stage_alloc_bytes.saturating_add(totals.self_alloc_bytes);
     }
 
-    let files_evaluated = exec_profile.files_seen.0;
-    let rules_compiled = program.profile.rules.0;
-    let hits_emitted = hits.len();
-    let (dedup_hits, sha256_dedup) = canonical_findings_dedup_digest(file_name, rule_names, &hits)?;
-    let nodes_visited = u64::try_from(exec_profile.nodes_visited.0).unwrap_or(u64::MAX);
-    let anchor_dispatches = u64::try_from(exec_profile.anchor_dispatches.0).unwrap_or(u64::MAX);
+    let RecordedProfile::Recorded(exec_profile) = report.profile else {
+        return Err(format!("{file_name}: missing recorded execution profile"));
+    };
+    let files_evaluated = exec_profile.files_seen;
+    let nodes_visited = u64::try_from(exec_profile.nodes_visited).unwrap_or(u64::MAX);
+    let anchor_dispatches = u64::try_from(exec_profile.anchor_dispatches).unwrap_or(u64::MAX);
     verify_workload_expectation(
         &WorkloadObserved {
             file_name,
@@ -557,11 +569,18 @@ where
     )?;
     let dispatches_per_1k_nodes = ((anchor_dispatches as f64) * 1_000.0) / (nodes_visited as f64);
     let source_bytes = u64::try_from(content.len()).unwrap_or(u64::MAX);
-    let alloc_count_u64 = u64::try_from(alloc_count).unwrap_or(u64::MAX);
-    let alloc_bytes_u64 = u64::try_from(alloc_bytes).unwrap_or(u64::MAX);
+    let stage_alloc_count_u64 = u64::try_from(stage_alloc_count).unwrap_or(u64::MAX);
+    let stage_alloc_bytes_u64 = u64::try_from(stage_alloc_bytes).unwrap_or(u64::MAX);
+    let process_alloc_count = after_alloc_count.wrapping_sub(before_alloc_count);
+    let process_alloc_bytes = after_alloc_bytes.wrapping_sub(before_alloc_bytes);
+    if process_alloc_bytes < stage_alloc_bytes_u64 || process_alloc_count < stage_alloc_count_u64 {
+        return Err(format!(
+            "{file_name}: process CountingAlloc delta ({process_alloc_count} allocs, {process_alloc_bytes} bytes) < instrumented stage totals ({stage_alloc_count_u64} allocs, {stage_alloc_bytes_u64} bytes)"
+        ));
+    }
     let denom_bytes = (source_bytes.max(1)) as f64;
-    let alloc_bytes_per_source_byte = (alloc_bytes_u64 as f64) / denom_bytes;
-    let allocs_per_kb = ((alloc_count_u64 as f64) * 1_024.0) / denom_bytes;
+    let alloc_bytes_per_source_byte = (process_alloc_bytes as f64) / denom_bytes;
+    let allocs_per_kb = ((process_alloc_count as f64) * 1_024.0) / denom_bytes;
 
     Ok(RatchetMetrics {
         files_evaluated,
@@ -571,8 +590,10 @@ where
         nodes_visited,
         anchor_dispatches,
         dispatches_per_1k_nodes,
-        alloc_count: alloc_count_u64,
-        alloc_bytes: alloc_bytes_u64,
+        stage_alloc_count: stage_alloc_count_u64,
+        stage_alloc_bytes: stage_alloc_bytes_u64,
+        alloc_count: process_alloc_count,
+        alloc_bytes: process_alloc_bytes,
         alloc_bytes_per_source_byte,
         allocs_per_kb,
     })
@@ -690,8 +711,7 @@ mod tests {
 
     #[test]
     fn workload_expectation_rejects_partial_hits_duplicates_wrong_files_or_missing_rules() {
-        use ryo_language::{KindBits, Offset};
-        use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
+        use ryo_sdk::query::{ByteOffset, HitIdentity, NodeKindCode, RuleIndex};
 
         let valid = WorkloadObserved {
             file_name: "ratchet.py",
@@ -705,15 +725,15 @@ mod tests {
         assert!(verify_workload_expectation(&valid, PYTHON_EXPECTATION).is_ok());
 
         // Codex R4.05 counterexample: emitting 80 copies of 1 valid finding must fail immediately!
-        let dup_hit = DirectHit {
-            rule: RuleOrdinal(0),
-            id: NodeIdentity {
-                start: Offset::from(0_u32),
-                end: Offset::from(9_u32),
-                kind: KindBits::from(1_u16),
+        let dup_hit = MatchHit {
+            rule: RuleIndex(0),
+            id: HitIdentity {
+                start: ByteOffset(0_u32),
+                end: ByteOffset(9_u32),
+                kind: NodeKindCode(1_u16),
             },
-            start: Offset::from(0_u32),
-            end: Offset::from(9_u32),
+            start: ByteOffset(0_u32),
+            end: ByteOffset(9_u32),
         };
         let dup_80 = vec![dup_hit; 80];
         let rule_names = vec![String::from("F401")];
@@ -781,5 +801,80 @@ mod tests {
         )
         .expect_err("truncated dispatches must fail");
         assert!(err_disp.contains("anchor dispatches"), "{err_disp}");
+    }
+
+    #[test]
+    fn process_wide_alloc_bytes_captures_fs_read_storage_on_large_whitespace_input() {
+        let _alloc_guard = AllocTrackingGuard::enable();
+        let spec = spec_for(PackLanguage::JsonVacuum);
+        let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
+        let (pack_spec, modules, rule_names) =
+            load_pack_spec_and_modules(&pack, spec.fragment_prefix).expect("load json vacuum");
+
+        let tiny = b"{}";
+        let mut padded = vec![b' '; 1_048_576];
+        padded[0] = b'{';
+        padded[1_048_575] = b'}';
+
+        let measure_raw = |bytes: &[u8]| -> (u64, u64) {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let path = tmp.path().join("ws.json");
+            fs::write(&path, bytes).expect("write");
+            let profiler = ExclusiveProfiler::default();
+            let provider = BoundProvider::new(
+                ProviderName(spec.language_dir.to_owned()),
+                ryo_json::factory::new(profiler.clone()),
+            )
+            .expect("bound provider");
+            let compiled = CompiledQuery::compile_with_modules(
+                provider,
+                &pack_spec,
+                &modules,
+                profiler.clone(),
+            )
+            .expect("compile json vacuum");
+            let mut runner = ryo_sdk::factory::new(
+                compiled,
+                RunConfig::single_worker().with_instruments(profiler.clone()),
+            );
+            let (_, before_bytes) = exclusive::thread_alloc_totals();
+            let read_buf = fs::read(&path).expect("read");
+            let report = runner
+                .run(RunRequest {
+                    files: vec![SourceFile {
+                        path: BatchPath(String::from("ws.json")),
+                        source: BatchBytes(read_buf),
+                    }],
+                    recording: ProfileRecording::Record,
+                })
+                .expect("exec");
+            let hits = report
+                .findings
+                .into_iter()
+                .next()
+                .map(|file| file.hits)
+                .unwrap_or_default();
+            let _ = canonical_findings_dedup_digest("ws.json", &rule_names, &hits).expect("digest");
+            drop(hits);
+            let (_, after_bytes) = exclusive::thread_alloc_totals();
+            let snap = profiler.snapshot().expect("snap");
+            let stage_bytes: u64 = snap
+                .stages
+                .values()
+                .map(|t| u64::try_from(t.self_alloc_bytes).unwrap_or(u64::MAX))
+                .sum();
+            (after_bytes.wrapping_sub(before_bytes), stage_bytes)
+        };
+
+        let (tiny_proc, _tiny_stage) = measure_raw(tiny);
+        let (big_proc, big_stage) = measure_raw(&padded);
+        assert!(
+            big_proc >= tiny_proc + 1_048_576,
+            "1 MiB whitespace input must reflect >= 1 MiB extra process-wide allocation (tiny={tiny_proc}, big={big_proc}, big_stage={big_stage})"
+        );
+        assert!(
+            big_proc >= big_stage,
+            "process-wide alloc bytes ({big_proc}) must be >= stage-only alloc bytes ({big_stage})"
+        );
     }
 }

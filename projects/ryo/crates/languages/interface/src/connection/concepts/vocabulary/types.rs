@@ -1,42 +1,18 @@
 //! Static vocabulary and language identity types.
 
-use crate::GrammarClosure;
 use crate::author::types::FixedNames;
-use ryo_relations::{catalog::types::NameRef, terms::types::UnknownName};
+use crate::{GrammarClosure, KindBits};
 use ryo_table::table::types::{Count, NameText};
 
-/// Display name of a linked language together with its build.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct LinkedName(String);
-
-impl AsRef<str> for LinkedName {
-    #[inline]
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
+/// Half-open contiguous range `[start, end)` of vocabulary kind codes (for example, all lexical
+/// token and extra kinds following the leading AST node kinds in `kinds!`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct KindRange {
+    /// Inclusive starting kind code.
+    pub start: KindBits,
+    /// Exclusive ending kind code.
+    pub end: KindBits,
 }
-
-impl From<String> for LinkedName {
-    #[inline]
-    fn from(value: String) -> Self {
-        Self(value)
-    }
-}
-
-impl From<LinkedName> for String {
-    #[inline]
-    fn from(value: LinkedName) -> Self {
-        value.0
-    }
-}
-
-/// Names of all linked languages in link order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LinkedNames(pub Vec<LinkedName>);
-
-/// All unknown-name reasons declared by linked languages without duplicates.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnknownReasons(pub Vec<UnknownName>);
 
 /// Names of every grammar kind a language's file trees use, indexed by `KindBits`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,21 +53,6 @@ pub struct WalkVocabulary {
     pub fields: FieldNames,
     /// Fixed words indexed by `FixedWord`.
     pub fixed: FixedNames,
-}
-
-impl WalkVocabulary {
-    /// Create an empty static walk vocabulary.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self {
-            grammar: Vec::new(),
-            roots: Vec::new(),
-            node_kinds: Count::ZERO,
-            kinds: WalkKinds::empty(),
-            fields: FieldNames::empty(),
-            fixed: FixedNames::empty(),
-        }
-    }
 }
 
 /// Directory name skipped at any depth when scanning a repository.
@@ -146,33 +107,4 @@ impl From<SegmentSeparator> for char {
     fn from(separator: SegmentSeparator) -> Self {
         separator.0
     }
-}
-
-/// How a declared column's cells correspond to source words.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Spelling {
-    /// The whole cell text is a source word.
-    Whole,
-    /// The last segment after the separator is a source word.
-    LastSegment(SegmentSeparator),
-}
-
-/// Classification of a candidate word by a language's identifier test.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum WordForm {
-    /// The text is a valid identifier in the language.
-    Identifier,
-    /// The text is not an identifier in the language.
-    NotIdentifier,
-}
-
-/// One catalog column whose cells are screened against source words.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DeclaredColumn {
-    /// Name of the catalog relation.
-    pub relation: NameRef<'static>,
-    /// Name of the column within the relation.
-    pub column: NameRef<'static>,
-    /// How the column's cell spelling maps to source words.
-    pub spelling: Spelling,
 }

@@ -29,11 +29,61 @@ pub(super) const fn is_borrowed_text_fact(prop: SyntaxProperty) -> Flag {
             | SyntaxProperty::NumericDigits
             | SyntaxProperty::NumericSuffix
             | SyntaxProperty::DecorationTarget
+            | SyntaxProperty::ConstantKey
+            | SyntaxProperty::PatternFlags
     ) {
         Flag::Raised
     } else {
         Flag::Lowered
     }
+}
+
+/// Return `Flag::Raised` if `word` is one of the item-form `BindingTarget` tags (`"string"` or `"template"`).
+#[inline]
+fn is_binding_target_item_tag(word: &[u8]) -> Flag {
+    if word == b"string" || word == b"template" {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Return `Flag::Raised` when `(prop, op, expected)` can be evaluated directly via zero-alloc `with_fact_bytes`.
+#[inline]
+pub(super) fn is_borrowed_bytes_cmp(prop: SyntaxProperty, op: Comparison, expected: &[u8]) -> Flag {
+    if is_borrowed_text_fact(prop) == Flag::Raised {
+        return Flag::Raised;
+    }
+    if prop == SyntaxProperty::BindingTarget
+        && op == Comparison::Equal
+        && is_binding_target_item_tag(expected) == Flag::Lowered
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Return `Flag::Raised` when `test` can be evaluated directly via zero-alloc `with_fact_bytes`.
+#[inline]
+pub(super) fn is_borrowed_fact_test(test: &CompiledFactTest) -> Flag {
+    if is_borrowed_text_fact(test.property) == Flag::Raised {
+        return Flag::Raised;
+    }
+    if test.property != SyntaxProperty::BindingTarget {
+        return Flag::Lowered;
+    }
+    let ok = match (&test.operator, &test.expected) {
+        (Comparison::Equal, CompiledFactConst::Bytes(word) | CompiledFactConst::BytesCi(word)) => {
+            is_binding_target_item_tag(word.as_ref()) == Flag::Lowered
+        }
+        (Comparison::In, CompiledFactConst::ByteSet(set) | CompiledFactConst::ByteSetCi(set)) => {
+            set.iter()
+                .all(|word| is_binding_target_item_tag(word.as_ref()) == Flag::Lowered)
+        }
+        _ => false,
+    };
+    if ok { Flag::Raised } else { Flag::Lowered }
 }
 
 /// Test whether an ASCII byte bit is set in a 2-word 128-bit ASCII bitmap.

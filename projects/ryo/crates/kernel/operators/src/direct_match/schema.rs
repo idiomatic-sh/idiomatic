@@ -1,18 +1,22 @@
 //! Pure compiled program, profile, and hit data contracts for `direct_match`.
 
+pub mod hit_slab;
 pub(crate) mod internal;
 
 use self::internal::{
     AncCountQuery, AncKindsRef, BaseAdmitState, ClauseSpatialRef, CommentDirectiveGrammar,
-    CompiledPolicy, CompiledTupleSet, ConditionRegex, DirectBoundNode, DirectoryGate, FactRead,
-    FileGuardGroup, LiteralScreen, RegexScreen, ScreenId, SlotAncCount, TokenRootPresence,
+    CompiledPolicy, CompiledTupleSet, ConditionMeta, ConditionRegex, DirectBoundNode,
+    DirectoryGate, FactRead, FileGuardGroup, LiteralScreen, RegexScreen, ScreenId,
+    TokenRootPresence,
 };
 use super::concepts::vm_ir::ops::VmProgram;
 use super::concepts::vm_ir::schema::{ClauseFastGate, CompiledRegex, RequiredNeedle, TrieId};
 use super::concepts::vm_ir::trie::{FusedBucket, TrieNode};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
-use ryo_language::{ByteSpan, Flag, KindBits, NameText, Offset, SyntaxAcceptance};
-use ryo_plan::pattern_plan::types::{LineSpatialFilter, MatchCondition, MatchExtent, PlanProfile};
+use ryo_language::{ByteSpan, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty};
+use ryo_plan::pattern_plan::types::{
+    LineSpatialFilter, MatchCondition, MatchElement, MatchExtent, Navigation, PlanProfile, Seal,
+};
 use ryo_table::table::types::Count;
 
 /// Complete canonical per-file execution outcome preserving honest syntax acceptance,
@@ -124,11 +128,6 @@ pub struct KindTokCount(pub(crate) u16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GateFlags(pub(crate) u8);
 
-/// Single byte value wrapper for typed signatures.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ByteVal(pub(crate) u8);
-
 /// Monotonic nanosecond duration wrapper.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -209,6 +208,8 @@ pub struct CompiledCondition {
     pub(crate) expr_regexes: Box<[CompiledRegex]>,
     /// Provider syntax facts required to evaluate this condition.
     pub(crate) reads: Box<[FactRead]>,
+    /// Precomputed static evaluation flags and `Op` slots avoiding per-hit AST walks.
+    pub(crate) meta: ConditionMeta,
 }
 
 /// One compiled disjunctive `where (... or ...)` group.
@@ -324,6 +325,109 @@ pub struct ClauseOwner {
     pub clause_in_rule: Count,
 }
 
+/// Compact target-kind summary for a clause's first structural navigation edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TargetKindSummary {
+    /// Edge targets any syntax kind or a multi-kind disjunction.
+    AnyOrMulti,
+    /// Edge targets a single specific syntax kind code.
+    Single(KindBits),
+}
+
+/// Canonical classification of a clause's first structural or fact-read step after root dispatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FirstStepSignature {
+    /// Root-level pushed syntax fact read executed before outgoing edges.
+    RootFact(SyntaxProperty),
+    /// First outgoing structural navigation edge in hoisted execution order.
+    Edge {
+        /// Navigation axis traversed from the root node.
+        navigation: Navigation,
+        /// Quantifier seal applied to the first edge.
+        seal: Seal,
+        /// Target element domain (`Node`, `Token`, `Element`, `File`, `Line`).
+        target_element: MatchElement,
+        /// Single target kind code when unique, otherwise [`TargetKindSummary::AnyOrMulti`].
+        target_kind: TargetKindSummary,
+    },
+    /// Root-level operator tag test with no root fact test or outgoing edge.
+    RootTag,
+    /// Root-level exact source text or operator spelling test with no root fact test or edge.
+    RootTextOrOp,
+    /// Root-level regex predicate with no root fact test or outgoing edge.
+    RootRegex,
+    /// Root kind match only (no root fact test, outgoing edge, or local predicate).
+    RootOnly,
+}
+
+/// High-fanout `(root_kind, first_step)` group where multiple clauses share the same initial read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SharedPrefixGroup {
+    /// Root syntax kind code shared by every clause in this group.
+    pub root_kind: KindBits,
+    /// Shared first structural edge or fact-read signature executed from `root_kind`.
+    pub first_step: FirstStepSignature,
+    /// Number of clauses in the pack sharing `(root_kind, first_step)`.
+    pub clause_count: Count,
+}
+
+/// Static compile-time summary of pre-parse screening coverage, compiled automata, and pruning ROI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScreenSummary {
+    /// Clauses actively gated by at least one literal, regex, or file screen after pruning and compaction.
+    pub screened_clauses: Count,
+    /// Clauses with no active pre-parse or file screen after pruning and compaction.
+    pub unscreened_clauses: Count,
+    /// Total compiled literal screening lanes (`chunks` + `single_bytes` + `finders` + `non_ascii`).
+    pub literal_lanes: Count,
+    /// Compiled multi-needle SIMD Aho-Corasick literal chunks.
+    pub literal_chunks: Count,
+    /// Compiled single-byte `memchr` literal lanes.
+    pub literal_single_bytes: Count,
+    /// Compiled single-needle `memmem` literal finder lanes.
+    pub literal_finders: Count,
+    /// Compiled fused multi-pattern `GeneralRegexChunk` sets.
+    pub general_regex_chunks: Count,
+    /// Total live `General` regex screen patterns packed across `general_regex_chunks`.
+    pub general_regex_patterns: Count,
+    /// Compiled ASCII case-insensitive word screening chunks.
+    pub ci_regex_chunks: Count,
+    /// Clauses whose literal screens were dropped by `UnscreenedPackPruner`.
+    pub pruned_literal_clauses: Count,
+    /// Clauses whose literal screens were narrowed to lazy high-selectivity groups by `UnscreenedPackPruner`.
+    pub lazy_recovered_clauses: Count,
+    /// Clauses that had one or more regex screens dropped by `UnscreenedPackPruner`.
+    pub pruned_regex_clauses: Count,
+    /// Total clause-level literal screen groups dropped by `UnscreenedPackPruner`.
+    pub pruned_literal_groups: Count,
+    /// Total clause-level regex screen references dropped by `UnscreenedPackPruner`.
+    pub pruned_regex_refs: Count,
+}
+
+impl ScreenSummary {
+    /// Create a zeroed screening ROI summary.
+    #[inline]
+    #[must_use = "returns a zeroed screening summary"]
+    pub const fn empty() -> Self {
+        Self {
+            screened_clauses: Count(0),
+            unscreened_clauses: Count(0),
+            literal_lanes: Count(0),
+            literal_chunks: Count(0),
+            literal_single_bytes: Count(0),
+            literal_finders: Count(0),
+            general_regex_chunks: Count(0),
+            general_regex_patterns: Count(0),
+            ci_regex_chunks: Count(0),
+            pruned_literal_clauses: Count(0),
+            lazy_recovered_clauses: Count(0),
+            pruned_regex_clauses: Count(0),
+            pruned_literal_groups: Count(0),
+            pruned_regex_refs: Count(0),
+        }
+    }
+}
+
 /// Static pack-wide RyoQL cost profile (`EXPLAIN`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProgramProfile {
@@ -373,6 +477,10 @@ pub struct ProgramProfile {
     pub cfg_rules: Box<[RuleOrdinal]>,
     /// Per-rule static RyoQL profiles.
     pub rule_profiles: Box<[PlanProfile]>,
+    /// Top shared `(root_kind, first_step)` groups with `clause_count >= 2` sorted descending by fusion opportunity.
+    pub shared_prefix_groups: Box<[SharedPrefixGroup]>,
+    /// Static compile-time pre-parse screening coverage, compiled lane/chunk counts, and pruning ROI.
+    pub screen_summary: ScreenSummary,
 }
 
 impl ProgramProfile {
@@ -404,6 +512,8 @@ impl ProgramProfile {
             descendant_rules: Box::new([]),
             cfg_rules: Box::new([]),
             rule_profiles: Box::new([]),
+            shared_prefix_groups: Box::new([]),
+            screen_summary: ScreenSummary::empty(),
         }
     }
 }
@@ -659,15 +769,4 @@ pub struct BoundSlot<Node> {
     pub(crate) node: DirectBoundNode<Node>,
     /// Optional reference to captured ancestor kind chain.
     pub(crate) anc_ref: AncKindsRef,
-}
-
-/// One structurally matched candidate forwarded to the evaluator.
-#[derive(Clone, Debug)]
-pub struct StructuralHit<Node> {
-    /// Zero-based clause ordinal that produced this candidate.
-    pub(crate) clause: ClauseId,
-    /// Captured slot bindings for this match row.
-    pub(crate) bindings: Vec<BoundSlot<Node>>,
-    /// Precomputed `ancestor_count` results per bound slot (O(1) per query).
-    pub(crate) anc_counts: Vec<SlotAncCount>,
 }

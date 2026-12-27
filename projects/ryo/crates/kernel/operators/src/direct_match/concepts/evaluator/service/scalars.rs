@@ -1,21 +1,15 @@
 //! Pure scalar transforms, tuple encoding, gap scanning, regex match counting, and collection row helpers.
 
-use super::super::types::{
-    AffixSide, ArithOp, EvalBytes, EvalInt, EvalReject, FactEntry, FactRow, MatchSlice,
-    RenderedItem, Scalar, TupleBuf,
-};
+mod expand;
+
+pub(super) use self::expand::{expand_collection_items, push_path_rows};
+use super::super::types::{AffixSide, ArithOp, EvalBytes, EvalInt, EvalReject, MatchSlice, Scalar};
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
-use crate::direct_match::schema::{BoundSlot, NodeIdentity, SourceBytes};
+use crate::direct_match::schema::SourceBytes;
 use rustc_hash::FxHashSet;
-use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    CharacterEscape, SyntaxItem, SyntaxItemKey, SyntaxValue,
-};
-use ryo_language::{ByteSpan, Count, Flag, KindBits, NameText, Offset, SyntaxProperty};
+use ryo_language::{Count, Flag, Offset};
 use ryo_plan::pattern_plan::types::{MatchValue, Series};
 use std::borrow::Cow;
-use std::fmt::Write as _;
-use std::rc::Rc;
 use std::str;
 
 /// Test whether an ASCII byte is present in a 128-bit `[low, high]` bitmask.
@@ -73,28 +67,29 @@ pub(super) fn trailing_gap_scalar(
     Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(gap))))
 }
 
-impl TupleBuf {
-    /// Encode one scalar tuple element into this canonical byte buffer for set/equality comparison.
-    #[inline]
-    fn encode_element(&mut self, val: Scalar<'_>) -> Result<(), EvalReject> {
-        match val {
-            Scalar::Bytes(bytes_val) => {
-                let bytes = bytes_val.0.as_ref();
-                let Ok(len) = u32::try_from(bytes.len()) else {
-                    return Err(EvalReject::Undefined);
-                };
-                self.0.push(0x01_u8);
-                self.0.extend_from_slice(&len.to_le_bytes());
-                self.0.extend_from_slice(bytes);
-                Ok(())
-            }
-            Scalar::Number(num) => {
-                self.0.push(0x02_u8);
-                self.0.extend_from_slice(&num.0.to_le_bytes());
-                Ok(())
-            }
-            Scalar::Expression(_) | Scalar::Float(..) => Err(EvalReject::Undefined),
+/// Encode one scalar tuple element directly into a reusable byte buffer.
+#[inline]
+pub(super) fn encode_tuple_element_into(
+    out: &mut Vec<u8>,
+    val: Scalar<'_>,
+) -> Result<(), EvalReject> {
+    match val {
+        Scalar::Bytes(bytes_val) => {
+            let bytes = bytes_val.0.as_ref();
+            let Ok(len) = u32::try_from(bytes.len()) else {
+                return Err(EvalReject::Undefined);
+            };
+            out.push(0x01_u8);
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(bytes);
+            Ok(())
         }
+        Scalar::Number(num) => {
+            out.push(0x02_u8);
+            out.extend_from_slice(&num.0.to_le_bytes());
+            Ok(())
+        }
+        Scalar::Expression(_) | Scalar::Float(..) => Err(EvalReject::Undefined),
     }
 }
 
@@ -158,8 +153,33 @@ pub(super) fn regex_is_match(regex: &CompiledRegex, haystack: SourceBytes<'_>) -
     if matched { Flag::Raised } else { Flag::Lowered }
 }
 
-/// Count the number of inline regex slots referenced inside `expr` (iterative worklist).
+/// Return `Flag::Raised` when `expr` is a leaf `MatchValue` containing no child subexpressions.
+#[inline]
+const fn is_leaf_value(expr: &MatchValue) -> Flag {
+    if matches!(
+        expr,
+        MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_)
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
+            | MatchValue::AncestorCount(..)
+    ) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Count the number of inline regex slots referenced inside `expr` (zero-alloc on leaves).
 pub(super) fn count_expr_regexes(expr: &MatchValue) -> Count {
+    if is_leaf_value(expr) == Flag::Raised || matches!(expr, MatchValue::ChildCount(..)) {
+        return Count(0);
+    }
     let mut total = 0_usize;
     let mut stack = vec![expr];
     while let Some(cur) = stack.pop() {
@@ -238,8 +258,14 @@ pub(super) fn regex_distinct_matches(regex: &CompiledRegex, haystack: SourceByte
     Count(total)
 }
 
-/// Count the number of `ChildCount` subexpressions inside `expr` (iterative worklist).
+/// Count the number of `ChildCount` subexpressions inside `expr` (zero-alloc on leaves).
 pub(super) fn count_child_counts(expr: &MatchValue) -> Count {
+    if is_leaf_value(expr) == Flag::Raised {
+        return Count(0);
+    }
+    if matches!(expr, MatchValue::ChildCount(..)) {
+        return Count(1);
+    }
     let mut total = 0_usize;
     let mut stack = vec![expr];
     while let Some(cur) = stack.pop() {
@@ -334,15 +360,15 @@ pub(super) fn char_len_scalar(bytes: SourceBytes<'_>) -> Result<Scalar<'static>,
     Ok(Scalar::Number(EvalInt(num)))
 }
 
-/// Reusable UTF-8 lowercase encoding buffer avoiding per-character heap allocations.
-struct LowerUtf8Buf {
-    /// Accumulated lowercase UTF-8 bytes.
-    out: Vec<u8>,
+/// Reusable UTF-8 lowercase encoding helper writing into caller's byte buffer without per-char allocs.
+struct LowerUtf8Buf<'a> {
+    /// Destination lowercase UTF-8 byte buffer.
+    out: &'a mut Vec<u8>,
     /// Stack scratch buffer for encoding one Unicode scalar.
     utf8_buf: [u8; 4],
 }
 
-impl LowerUtf8Buf {
+impl LowerUtf8Buf<'_> {
     /// Appends the Unicode lowercase expansion of one scalar `ch` (at most 3 chars) to `self.out`.
     #[inline]
     fn push_char(&mut self, ch: char) {
@@ -353,26 +379,58 @@ impl LowerUtf8Buf {
     }
 }
 
-/// Lowercase `bytes`, using fast ASCII lowering when valid ASCII and UTF-8 lowering otherwise.
-pub(super) fn lower_scalar(bytes: SourceBytes<'_>) -> Scalar<'static> {
-    if bytes.0.is_ascii() {
-        let mut out = Vec::with_capacity(bytes.0.len());
-        out.extend(bytes.0.iter().map(u8::to_ascii_lowercase));
-        return Scalar::Bytes(EvalBytes(Cow::Owned(out)));
-    }
-    if let Ok(text) = str::from_utf8(bytes.0) {
+/// Write lowercase bytes of `raw` into `out` (ASCII fast path or full Unicode UTF-8 lowering).
+fn write_lower_bytes(raw: &[u8], out: &mut Vec<u8>) {
+    out.clear();
+    out.reserve(raw.len());
+    if raw.is_ascii() {
+        out.extend(raw.iter().map(u8::to_ascii_lowercase));
+    } else if let Ok(text) = str::from_utf8(raw) {
         let mut buf = LowerUtf8Buf {
-            out: Vec::with_capacity(bytes.0.len()),
+            out,
             utf8_buf: [0_u8; 4],
         };
         for ch in text.chars() {
             buf.push_char(ch);
         }
-        return Scalar::Bytes(EvalBytes(Cow::Owned(buf.out)));
+    } else {
+        out.extend(raw.iter().map(u8::to_ascii_lowercase));
     }
-    let mut out = Vec::with_capacity(bytes.0.len());
-    out.extend(bytes.0.iter().map(u8::to_ascii_lowercase));
-    Scalar::Bytes(EvalBytes(Cow::Owned(out)))
+}
+
+/// Lowercase `bytes` without allocating when already lowercase ASCII or owned ASCII.
+pub(super) fn lower_scalar(bytes: EvalBytes<'_>) -> Scalar<'_> {
+    match bytes.0 {
+        Cow::Borrowed(slice) if slice.is_ascii() && !slice.iter().any(u8::is_ascii_uppercase) => {
+            Scalar::Bytes(EvalBytes(Cow::Borrowed(slice)))
+        }
+        Cow::Owned(mut vec) if vec.is_ascii() => {
+            vec.make_ascii_lowercase();
+            Scalar::Bytes(EvalBytes(Cow::Owned(vec)))
+        }
+        other @ (Cow::Borrowed(_) | Cow::Owned(_)) => {
+            let mut out = Vec::with_capacity(other.len());
+            write_lower_bytes(other.as_ref(), &mut out);
+            Scalar::Bytes(EvalBytes(Cow::Owned(out)))
+        }
+    }
+}
+
+/// Lowercase `bytes` borrowing verbatim when already lowercase ASCII or reusing `scratch` (zero per-hit allocs).
+pub(super) fn lower_scalar_into<'a>(bytes: EvalBytes<'a>, scratch: &'a mut Vec<u8>) -> Scalar<'a> {
+    match bytes.0 {
+        Cow::Borrowed(slice) if slice.is_ascii() && !slice.iter().any(u8::is_ascii_uppercase) => {
+            Scalar::Bytes(EvalBytes(Cow::Borrowed(slice)))
+        }
+        Cow::Owned(mut vec) if vec.is_ascii() => {
+            vec.make_ascii_lowercase();
+            Scalar::Bytes(EvalBytes(Cow::Owned(vec)))
+        }
+        other @ (Cow::Borrowed(_) | Cow::Owned(_)) => {
+            write_lower_bytes(other.as_ref(), scratch);
+            Scalar::Bytes(EvalBytes(Cow::Borrowed(scratch.as_slice())))
+        }
+    }
 }
 
 /// Convert a 4-bit nibble into its lowercase ASCII hexadecimal byte.
@@ -386,13 +444,13 @@ const fn hex_nibble(nibble: u8) -> u8 {
     }
 }
 
-/// Natural-sort key buffer encoding length-prefixed numeric runs without nested scans.
-struct NaturalKeyBuf {
+/// Natural-sort key buffer encoding length-prefixed numeric runs into a caller-supplied `Vec<u8>`.
+struct NaturalKeyBuf<'a> {
     /// Accumulated natural-sort key bytes.
-    out: Vec<u8>,
+    out: &'a mut Vec<u8>,
 }
 
-impl NaturalKeyBuf {
+impl NaturalKeyBuf<'_> {
     /// Append one contiguous ASCII digit `run` as a length-prefixed natural key segment.
     fn append_digit_run(&mut self, run: &[u8]) -> Result<(), EvalReject> {
         /// Significant digit slice for all-zero runs.
@@ -422,36 +480,50 @@ impl NaturalKeyBuf {
         self.out.push(0x00_u8);
         Ok(())
     }
+
+    /// Encode `raw` into `self.out`.
+    fn write_all(&mut self, raw: &[u8]) -> Result<(), EvalReject> {
+        let mut idx = 0_usize;
+        while idx < raw.len() {
+            let Some(rest) = raw.get(idx..) else {
+                break;
+            };
+            let Some(&byte) = rest.first() else {
+                break;
+            };
+            if byte.is_ascii_digit() {
+                let run_len = rest
+                    .iter()
+                    .take_while(|digit| digit.is_ascii_digit())
+                    .count();
+                let run = rest.get(..run_len).ok_or(EvalReject::Undefined)?;
+                self.append_digit_run(run)?;
+                idx += run_len;
+            } else {
+                self.out.push(byte);
+                idx += 1;
+            }
+        }
+        Ok(())
+    }
 }
 
-/// Encode `bytes` into a natural-sort comparison key with length-prefixed numeric runs.
+/// Encode `bytes` into an owned natural-sort comparison key with length-prefixed numeric runs.
 pub(super) fn natural_key_scalar(bytes: SourceBytes<'_>) -> Result<Scalar<'static>, EvalReject> {
-    let raw = bytes.0;
-    let mut buf = NaturalKeyBuf {
-        out: Vec::with_capacity(raw.len() + 16),
-    };
-    let mut idx = 0_usize;
-    while idx < raw.len() {
-        let Some(rest) = raw.get(idx..) else {
-            break;
-        };
-        let Some(&byte) = rest.first() else {
-            break;
-        };
-        if byte.is_ascii_digit() {
-            let run_len = rest
-                .iter()
-                .take_while(|digit| digit.is_ascii_digit())
-                .count();
-            let run = rest.get(..run_len).ok_or(EvalReject::Undefined)?;
-            buf.append_digit_run(run)?;
-            idx += run_len;
-        } else {
-            buf.out.push(byte);
-            idx += 1;
-        }
-    }
-    Ok(Scalar::Bytes(EvalBytes(Cow::Owned(buf.out))))
+    let mut out = Vec::with_capacity(bytes.0.len() + 16);
+    NaturalKeyBuf { out: &mut out }.write_all(bytes.0)?;
+    Ok(Scalar::Bytes(EvalBytes(Cow::Owned(out))))
+}
+
+/// Encode `bytes` into reusable `scratch` as a natural-sort key (zero per-hit heap allocations).
+pub(super) fn natural_key_scalar_into<'a>(
+    bytes: SourceBytes<'_>,
+    scratch: &'a mut Vec<u8>,
+) -> Result<Scalar<'a>, EvalReject> {
+    scratch.clear();
+    scratch.reserve(bytes.0.len() + 16);
+    NaturalKeyBuf { out: scratch }.write_all(bytes.0)?;
+    Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(scratch.as_slice()))))
 }
 
 /// Concatenate two byte scalars into one owned byte scalar.
@@ -462,20 +534,17 @@ pub(super) fn concat_bytes_scalar(left: &EvalBytes<'_>, right: &EvalBytes<'_>) -
     Scalar::Bytes(EvalBytes(Cow::Owned(joined)))
 }
 
-/// Encode the trailing `count` scalars of `values` into one canonical tuple byte scalar.
-pub(super) fn encode_tuple_scalar(
-    values: &mut Vec<Scalar<'_>>,
-    count: usize,
-) -> Result<Scalar<'static>, EvalReject> {
-    let base = values
-        .len()
-        .checked_sub(count)
-        .ok_or(EvalReject::Undefined)?;
-    let mut buf = TupleBuf(Vec::with_capacity(count * 16));
-    for val in values.drain(base..) {
-        buf.encode_element(val)?;
-    }
-    Ok(Scalar::Bytes(EvalBytes(Cow::Owned(buf.0))))
+/// Concatenate two byte scalars into reusable `scratch` (zero per-hit heap allocations).
+pub(super) fn concat_bytes_scalar_into<'a>(
+    left: &EvalBytes<'_>,
+    right: &EvalBytes<'_>,
+    scratch: &'a mut Vec<u8>,
+) -> Scalar<'a> {
+    scratch.clear();
+    scratch.reserve(left.0.len() + right.0.len());
+    scratch.extend_from_slice(left.0.as_ref());
+    scratch.extend_from_slice(right.0.as_ref());
+    Scalar::Bytes(EvalBytes(Cow::Borrowed(scratch.as_slice())))
 }
 
 /// Apply checked integer addition or subtraction to `lhs` and `rhs`.
@@ -490,227 +559,4 @@ pub(super) fn arith_scalar(
     }
     .ok_or(EvalReject::Undefined)?;
     Ok(Scalar::Number(EvalInt(out)))
-}
-
-/// Precomputed position of the target capture slot inside `FactRow::bindings`.
-#[derive(Clone, Copy)]
-enum BindingSlotPos {
-    /// Target slot does not appear in `bindings`.
-    Absent,
-    /// Zero-based index inside `bindings`.
-    At(usize),
-}
-
-/// Reusable item-text renderer and row expander sharing immutable `Rc` buffers across expanded rows.
-struct CollectionExpander<'a, N> {
-    /// Source row being expanded.
-    row: &'a FactRow<N>,
-    /// Precomputed slot index in `row.bindings`.
-    slot_pos: BindingSlotPos,
-    /// Target capture slot receiving the expanded item.
-    slot: Count,
-    /// Collection syntax property being expanded.
-    property: SyntaxProperty,
-    /// Parent binding providing base span for relative collection items.
-    parent_binding: BoundSlot<N>,
-    /// Reusable formatting buffer for `PatternCharacter` keys.
-    text_buf: String,
-}
-
-impl<N> CollectionExpander<'_, N>
-where
-    N: Copy,
-{
-    /// Render one collection item's typed key into its canonical comparison text using `self.text_buf`.
-    fn render_item(&mut self, item: &SyntaxItem) -> Result<RenderedItem, WalkError> {
-        const TEXT_BUF_RETAIN_CAP: usize = 64;
-        let name: NameText<'static> = match (self.property, &item.key) {
-            (SyntaxProperty::PatternReference, SyntaxItemKey::PatternReference(val)) => {
-                (*val).into()
-            }
-            (SyntaxProperty::PatternIssue, SyntaxItemKey::PatternIssue(val)) => (*val).into(),
-            (SyntaxProperty::PatternSequence, SyntaxItemKey::PatternSequence(val)) => (*val).into(),
-            (SyntaxProperty::PatternClass, SyntaxItemKey::PatternClass(val)) => (*val).into(),
-            (
-                SyntaxProperty::PatternCharacter,
-                SyntaxItemKey::PatternCharacter { escape, code_point },
-            ) => {
-                let notation = NameText::from(*escape);
-                self.text_buf.clear();
-                if self.text_buf.capacity() > TEXT_BUF_RETAIN_CAP {
-                    self.text_buf.shrink_to(TEXT_BUF_RETAIN_CAP);
-                }
-                self.text_buf.push_str(notation.0.as_ref());
-                if let CharacterEscape::Octal(digits) = escape {
-                    self.text_buf.push(' ');
-                    if write!(self.text_buf, "{digits}").is_err() {
-                        // Writing to an in-memory String is infallible.
-                    }
-                }
-                self.text_buf.push_str(" U+");
-                if write!(self.text_buf, "{code_point:04X}").is_err() {
-                    // Writing to an in-memory String is infallible.
-                }
-                return Ok(RenderedItem(self.text_buf.as_str().into()));
-            }
-            (
-                SyntaxProperty::DecorationItem
-                | SyntaxProperty::BindingTarget
-                | SyntaxProperty::BindingDeclaration,
-                SyntaxItemKey::Text(text),
-            ) => return Ok(RenderedItem(text.as_ref().into())),
-            _ => return Err(WalkError::Library),
-        };
-        Ok(RenderedItem(name.0.into()))
-    }
-
-    /// Compute the updated `BoundSlot` for one expanded collection item.
-    fn project_item_binding(
-        &self,
-        base: BoundSlot<N>,
-        item: &SyntaxItem,
-    ) -> Result<BoundSlot<N>, WalkError> {
-        let mut updated = base;
-        if matches!(
-            self.property,
-            SyntaxProperty::BindingDeclaration | SyntaxProperty::BindingTarget
-        ) {
-            updated.start = item.span.start;
-            updated.end = item.span.end;
-            if self.property == SyntaxProperty::BindingDeclaration {
-                updated.id = NodeIdentity {
-                    start: updated.start,
-                    end: updated.end,
-                    kind: KindBits(0),
-                };
-            }
-            return Ok(updated);
-        }
-        updated.start = Offset(
-            self.parent_binding
-                .start
-                .0
-                .checked_add(item.span.start.0)
-                .ok_or(WalkError::Library)?,
-        );
-        updated.end = Offset(
-            self.parent_binding
-                .start
-                .0
-                .checked_add(item.span.end.0)
-                .ok_or(WalkError::Library)?,
-        );
-        if updated.start > updated.end || updated.end > self.parent_binding.end {
-            return Err(WalkError::Library);
-        }
-        Ok(updated)
-    }
-
-    /// Materialize one expanded `FactRow` sharing `Rc` facts and `anc_counts` in O(1).
-    fn build_item_row(&mut self, item: &SyntaxItem) -> Result<FactRow<N>, WalkError> {
-        let mut next_bindings = Vec::from(self.row.bindings.as_slice());
-        if let BindingSlotPos::At(idx) = self.slot_pos
-            && let Some(entry) = next_bindings.get_mut(idx)
-        {
-            *entry = self.project_item_binding(*entry, item)?;
-        }
-        let rendered = self.render_item(item)?;
-        let mut next_facts: Vec<FactEntry> = self.row.facts.iter().map(FactEntry::share).collect();
-        next_facts.push(FactEntry {
-            slot: self.slot,
-            prop: self.property,
-            val: Rc::new(SyntaxValue::Text(rendered.0)),
-        });
-        Ok(FactRow {
-            bindings: next_bindings,
-            facts: next_facts,
-            anc_counts: Rc::clone(&self.row.anc_counts),
-        })
-    }
-}
-
-/// Expand one collection-valued syntax property into per-item candidate rows.
-pub(super) fn expand_collection_items<N>(
-    row: &FactRow<N>,
-    slot: Count,
-    property: SyntaxProperty,
-    parent_binding: BoundSlot<N>,
-    items: &[SyntaxItem],
-    work: &mut Vec<FactRow<N>>,
-) -> Result<(), WalkError>
-where
-    N: Copy,
-{
-    let slot_pos = match row.bindings.iter().position(|bound| bound.slot == slot) {
-        Some(idx) => BindingSlotPos::At(idx),
-        None => BindingSlotPos::Absent,
-    };
-    let mut expander = CollectionExpander {
-        row,
-        slot_pos,
-        slot,
-        property,
-        parent_binding,
-        text_buf: String::with_capacity(32),
-    };
-    work.reserve(items.len());
-    for item in items.iter().rev() {
-        work.push(expander.build_item_row(item)?);
-    }
-    Ok(())
-}
-
-/// Build one flow-path witness row sharing `Rc` facts and `anc_counts` in O(1).
-fn build_path_witness_row<N>(
-    row: &FactRow<N>,
-    slot_pos: BindingSlotPos,
-    slot: Count,
-    property: SyntaxProperty,
-    val: &Rc<SyntaxValue>,
-    span: ByteSpan,
-) -> FactRow<N>
-where
-    N: Copy,
-{
-    let mut next_bindings = Vec::from(row.bindings.as_slice());
-    if let BindingSlotPos::At(idx) = slot_pos
-        && let Some(target) = next_bindings.get_mut(idx)
-    {
-        target.start = span.start;
-        target.end = span.end;
-    }
-    let mut next_facts: Vec<FactEntry> = row.facts.iter().map(FactEntry::share).collect();
-    next_facts.push(FactEntry {
-        slot,
-        prop: property,
-        val: Rc::clone(val),
-    });
-    FactRow {
-        bindings: next_bindings,
-        facts: next_facts,
-        anc_counts: Rc::clone(&row.anc_counts),
-    }
-}
-
-/// Materialize one candidate row per flow-path witness span, updating `slot` to the witness span.
-pub(super) fn push_path_rows<N>(
-    row: &FactRow<N>,
-    slot: Count,
-    property: SyntaxProperty,
-    val: &Rc<SyntaxValue>,
-    spans: Vec<ByteSpan>,
-    next: &mut Vec<FactRow<N>>,
-) where
-    N: Copy,
-{
-    let slot_pos = match row.bindings.iter().position(|bound| bound.slot == slot) {
-        Some(idx) => BindingSlotPos::At(idx),
-        None => BindingSlotPos::Absent,
-    };
-    next.reserve(spans.len());
-    for span in spans {
-        next.push(build_path_witness_row(
-            row, slot_pos, slot, property, val, span,
-        ));
-    }
 }

@@ -22,7 +22,7 @@ use oxc_span::{GetSpan as _, Span};
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, SyntaxToken, TokenSelection, TokenSignificance,
 };
-use ryo_language::{Count, FieldCode, Flag, KindBits, Offset};
+use ryo_language::{Count, FieldCode, Flag, Offset};
 
 /// Bounded retained capacity for reusable `TokenScratch` buffers across nodes.
 const SCRATCH_RETAIN_CAP: usize = 256_usize;
@@ -119,18 +119,14 @@ fn selection_wants_trivia(selection: TokenSelection) -> Flag {
         Kind::Extra(Extra::Hashbang),
         Kind::Extra(Extra::Error),
     ];
-    match selection {
-        TokenSelection::All => Flag::Raised,
-        TokenSelection::SignificantOnly => Flag::Lowered,
-        TokenSelection::Only(mask) => {
-            for kind in TRIVIA {
-                if mask[syntax_types::kind_bits(kind)] == Flag::Raised {
-                    return Flag::Raised;
-                }
-            }
-            Flag::Lowered
+    for kind in TRIVIA {
+        if selection.accepts(syntax_types::kind_bits(kind), TokenSignificance::Trivia)
+            == Flag::Raised
+        {
+            return Flag::Raised;
         }
     }
+    Flag::Lowered
 }
 
 /// Whether `selection` requests only template/regex token kinds that `node` cannot own.
@@ -161,14 +157,6 @@ fn skip_by_template_or_regex_owner(node: OxcNode<'_>, selection: TokenSelection)
         Flag::Lowered
     } else {
         Flag::Raised
-    }
-}
-
-/// Whether `selection` accepts `bits`.
-fn selection_accepts(selection: TokenSelection, bits: KindBits) -> Flag {
-    match selection {
-        TokenSelection::All | TokenSelection::SignificantOnly => Flag::Raised,
-        TokenSelection::Only(mask) => mask[bits],
     }
 }
 
@@ -263,7 +251,7 @@ impl GapEmitCtx<'_> {
             return;
         }
         let bits = syntax_types::kind_bits(entry.kind);
-        if selection_accepts(self.selection, bits) == Flag::Raised {
+        if self.selection.accepts(bits, TokenSignificance::Trivia) == Flag::Raised {
             out.push(SyntaxToken {
                 kind: bits,
                 field: FieldCode::NO_FIELD,
@@ -295,7 +283,7 @@ impl GapEmitCtx<'_> {
         };
         let field = self.token_field(gap.span, kind);
         let bits = syntax_types::kind_bits(kind);
-        if selection_accepts(self.selection, bits) == Flag::Raised {
+        if self.selection.accepts(bits, significance) == Flag::Raised {
             out.push(SyntaxToken {
                 kind: bits,
                 field,
@@ -572,7 +560,7 @@ impl<'ast> TokenScratch<'ast> {
 
         if let schemas::LeafTokenClass::Exact(mapped) = single_token_leaf(node) {
             let bits = syntax_types::kind_bits(mapped);
-            if selection_accepts(selection, bits) == Flag::Raised {
+            if selection.accepts(bits, TokenSignificance::Significant) == Flag::Raised {
                 out.push(SyntaxToken {
                     kind: bits,
                     field: FieldCode::NO_FIELD,
@@ -607,7 +595,7 @@ impl<'ast> TokenScratch<'ast> {
         let bytes = source.0.as_bytes();
         let mut emit_ctx = GapEmitCtx {
             source,
-            ranges: &self.contexts,
+            ranges: self.contexts,
             ctx_idx: Count(0),
             operator_window: operator_window_for(node.node, bounds, child_spans),
             operator_emitted: OperatorEmitted::Pending,

@@ -4,9 +4,7 @@ use super::super::schemas;
 use super::super::types::{
     LazySqlDirectTokens, NodeLink, SqlLexeme, SqlNodeRecord, TokenIndex, TokenRange,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    SyntaxToken, TokenSelection, TokenSignificance,
-};
+use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSelection};
 use ryo_language::{ByteSpan, FieldCode, Flag};
 
 /// Direct token bucketing cursor over `(nodes, lexemes)`.
@@ -152,21 +150,13 @@ pub(in super::super) fn filter_slice(
     selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
 ) {
-    match selection {
-        TokenSelection::All => out.extend_from_slice(slice),
-        TokenSelection::SignificantOnly => {
-            for &tok in slice {
-                if tok.significance == TokenSignificance::Significant {
-                    out.push(tok);
-                }
-            }
-        }
-        TokenSelection::Only(mask) => {
-            for &tok in slice {
-                if mask[tok.kind] == Flag::Raised {
-                    out.push(tok);
-                }
-            }
+    if selection == TokenSelection::All {
+        out.extend_from_slice(slice);
+        return;
+    }
+    for &tok in slice {
+        if selection.accepts(tok.kind, tok.significance) == Flag::Raised {
+            out.push(tok);
         }
     }
 }
@@ -178,7 +168,7 @@ pub(in super::super) fn push_lexemes(
     out: &mut Vec<SyntaxToken>,
 ) {
     for &lex in lexemes {
-        if matches_selection(lex, selection) == Flag::Raised {
+        if selection.accepts(lex.kind, lex.significance) == Flag::Raised {
             out.push(SyntaxToken {
                 kind: lex.kind,
                 field: FieldCode::NO_FIELD,
@@ -210,7 +200,7 @@ pub(in super::super) fn push_span_lexemes(
         if lex.span.start < span.start || lex.span.end > span.end {
             continue;
         }
-        if matches_selection(lex, selection) == Flag::Raised {
+        if selection.accepts(lex.kind, lex.significance) == Flag::Raised {
             out.push(SyntaxToken {
                 kind: lex.kind,
                 field: FieldCode::NO_FIELD,
@@ -218,22 +208,6 @@ pub(in super::super) fn push_span_lexemes(
                 significance: lex.significance,
             });
         }
-    }
-}
-
-/// Test whether `lex` satisfies `selection`.
-#[inline]
-fn matches_selection(lex: SqlLexeme, selection: TokenSelection) -> Flag {
-    match selection {
-        TokenSelection::All => Flag::Raised,
-        TokenSelection::SignificantOnly => {
-            if lex.significance == TokenSignificance::Significant {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            }
-        }
-        TokenSelection::Only(mask) => mask[lex.kind],
     }
 }
 

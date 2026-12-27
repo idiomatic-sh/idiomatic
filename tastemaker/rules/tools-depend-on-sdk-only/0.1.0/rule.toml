@@ -1,0 +1,351 @@
+description = "A tool or benchmark crate depends only on allowed local public SDK, language adapter, and shared tool manifests, and never directly on internal kernel/engine/workflow crates or forbidden parser packages."
+why = "Tools, runners, and benchmarks must exercise products through their public SDK edge (`crates/edges/sdk`), caller-selected language adapters, and shared tool utilities rather than reaching around the public boundary into internal kernel/engine/workflow crates or raw third-party parser libraries. Enforcing an explicit allowlist of resolved local manifest targets (`allowed-local-paths`) together with a package-identity denylist (`forbidden-packages`) across normal, dev, build, target-specific, workspace-inherited, renamed, patched, registry, and git dependencies fails closed against every bypass path."
+
+query = '''
+param allowed-local-paths: set<string>;
+param forbidden-packages: set<string>;
+
+let deps = select source, target, package, kind, origin from "package-dependency" where source != target;
+
+let explicit-paths = select source, target, package, kind from deps where origin = "path";
+let resolved-manifests = select source, target, package, kind from deps where target = "Cargo.toml" or glob_any(target, "**/Cargo.toml");
+let resolved-files = select l.source as source, l.target as target, l.package as package, l.kind as kind from deps as l join "filesystem.file" as r on l.target = r.path;
+let local-1 = union(left=explicit-paths, right=resolved-manifests);
+let local = union(left=local-1, right=resolved-files);
+
+let allowed-local = select source, target, package, kind from local where glob_any(target, $allowed-local-paths);
+let denied-local = antijoin(left=local, right=allowed-local, left-on=["source", "target", "package", "kind"], right-on=["source", "target", "package", "kind"]);
+let f-local = select source, target, package, kind, concat("local path dependency `", target, "` bypasses the allowed public SDK and tool boundary") as reason from denied-local;
+
+let denied-pkg-all = select source, target, package, kind from deps where glob_any(package, $forbidden-packages);
+let denied-pkg-only = antijoin(left=denied-pkg-all, right=denied-local, left-on=["source", "target", "package", "kind"], right-on=["source", "target", "package", "kind"]);
+let f-pkg = extend(from=denied-pkg-only, values={"reason": "direct dependency on a forbidden package is not allowed in tools"});
+
+let denied = union(left=f-local, right=f-pkg);
+let manifests = select file, span from "syntax-tree" where kind = "toml" and text = "";
+let found = select l.source as file, r.span as span, l.target as target, l.package as package, l.kind as kind, l.reason as reason from denied as l join manifests as r on l.source = r.file;
+emit found subject "file" key("file", "target", "package", "kind");
+'''
+
+[params.allowed-local-paths]
+type = "set<string>"
+description = "Glob patterns of resolved workspace-relative target manifest paths that governed tool crates are permitted to depend on locally (for example `**/crates/edges/sdk/Cargo.toml`, `**/crates/languages/adapters/*/Cargo.toml`, and `tools/**/Cargo.toml`)."
+
+[params.forbidden-packages]
+type = "set<string>"
+description = "Glob patterns of Cargo package identities forbidden from any origin (registry, git, path, or workspace inheritance), such as raw parser libraries (`oxc_*`, `ruff_*`, `ra_ap_*`, `tree-sitter*`) or internal kernel packages."
+
+[diagnostic]
+primary = "span"
+message = "tool `{file}` has a {kind} dependency on `{package}`: {reason}"
+help = "Route tool and benchmark execution through the public SDK crate (`crates/edges/sdk`), caller-selected language adapters, and shared tool utilities instead of importing internal kernel/engine/workflow crates or raw parser libraries directly."
+
+[given]
+include = ["tools/**/Cargo.toml"]
+params = { allowed-local-paths = ["**/crates/edges/sdk/Cargo.toml", "**/crates/languages/adapters/*/Cargo.toml", "crates/edges/sdk/Cargo.toml", "crates/languages/adapters/*/Cargo.toml", "tools/**/Cargo.toml"], forbidden-packages = ["oxc_*", "oxc-*", "ruff_*", "ruff-*", "ra_ap_*", "tree-sitter*", "tree_sitter*", "demo-kernel-*"] }
+files.'Cargo.toml' = '''
+[workspace]
+resolver = "3"
+members = [
+  "crates/edges/sdk",
+  "crates/languages/adapters/rust",
+  "crates/engine",
+  "crates/kernel/operators",
+  "crates/kernel/plan",
+  "crates/workflows/query",
+  "tools/perf/instrumentation/interface",
+  "tools/perf/runner",
+]
+'''
+files.'crates/edges/sdk/Cargo.toml' = '''
+[package]
+name = "demo-sdk"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/edges/sdk/src/lib.rs' = ''
+files.'crates/languages/adapters/rust/Cargo.toml' = '''
+[package]
+name = "demo-rust"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/languages/adapters/rust/src/lib.rs' = ''
+files.'crates/engine/Cargo.toml' = '''
+[package]
+name = "demo-engine"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/engine/src/lib.rs' = ''
+files.'crates/kernel/operators/Cargo.toml' = '''
+[package]
+name = "demo-kernel-operators"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/kernel/operators/src/lib.rs' = ''
+files.'crates/kernel/plan/Cargo.toml' = '''
+[package]
+name = "demo-kernel-plan"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/kernel/plan/src/lib.rs' = ''
+files.'crates/workflows/query/Cargo.toml' = '''
+[package]
+name = "demo-workflows-query"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/workflows/query/src/lib.rs' = ''
+files.'tools/perf/instrumentation/interface/Cargo.toml' = '''
+[package]
+name = "demo-instrumentation"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'tools/perf/instrumentation/interface/src/lib.rs' = ''
+files.'tools/perf/runner/Cargo.toml' = '''
+[package]
+name = "demo-runner"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+fixtures = []
+
+[dependencies]
+demo_sdk = { package = "demo-sdk", path = "../../../crates/edges/sdk" }
+demo_rust = { package = "demo-rust", path = "../../../crates/languages/adapters/rust" }
+demo_instrumentation = { package = "demo-instrumentation", path = "../instrumentation/interface" }
+serde = "1"
+
+[dev-dependencies]
+demo-runner = { path = ".", features = ["fixtures"] }
+'''
+files.'tools/perf/runner/src/lib.rs' = ''
+
+[[scenarios]]
+id = "allowed-sdk-adapters-and-tools-pass"
+scenario = "A tool crate depending only on crates/edges/sdk, crates/languages/adapters/*, tools/perf/instrumentation/*, ordinary registry crates, and itself passes."
+
+[[scenarios]]
+id = "standalone-nested-workspace-sdk-only-passes"
+scenario = "A standalone nested tool workspace depending only on the public SDK, language adapters, and shared tools passes."
+given.files.'projects/demo/crates/edges/sdk/Cargo.toml' = '''
+[package]
+name = "proj-sdk"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'projects/demo/crates/edges/sdk/src/lib.rs' = ''
+given.files.'projects/demo/crates/languages/adapters/rust/Cargo.toml' = '''
+[package]
+name = "proj-rust"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'projects/demo/crates/languages/adapters/rust/src/lib.rs' = ''
+given.files.'tools/perf/e2e/runner/Cargo.toml' = '''
+[package]
+name = "standalone-runner"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+proj_sdk = { package = "proj-sdk", path = "../../../../projects/demo/crates/edges/sdk" }
+proj_rust = { package = "proj-rust", path = "../../../../projects/demo/crates/languages/adapters/rust" }
+demo_instrumentation = { package = "demo-instrumentation", path = "../../instrumentation/interface" }
+serde = "1"
+'''
+given.files.'tools/perf/e2e/runner/src/main.rs' = ''
+
+[[scenarios]]
+id = "kernel-operators-and-plan-flagged"
+scenario = "Direct tool dependencies on internal crates/kernel/operators and crates/kernel/plan are rejected."
+given.files.'tools/perf/runner/Cargo.toml' = '''
+[package]
+name = "demo-runner"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo_operators = { package = "demo-kernel-operators", path = "../../../crates/kernel/operators" }
+demo_plan = { package = "demo-kernel-plan", path = "../../../crates/kernel/plan" }
+'''
+then.findings = [
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+]
+
+[[scenarios]]
+id = "engine-and-workflows-flagged"
+scenario = "Direct tool dependencies on internal crates/engine and crates/workflows/* are rejected."
+given.files.'tools/perf/runner/Cargo.toml' = '''
+[package]
+name = "demo-runner"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo_engine = { package = "demo-engine", path = "../../../crates/engine" }
+demo_query = { package = "demo-workflows-query", path = "../../../crates/workflows/query" }
+'''
+then.findings = [
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+]
+
+[[scenarios]]
+id = "raw-parser-crates-flagged"
+scenario = "Direct tool dependencies on raw third-party parser crates (oxc_*, ruff_*, ra_ap_*, tree-sitter*) are rejected."
+given.files.'tools/perf/runner/Cargo.toml' = '''
+[package]
+name = "demo-runner"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+oxc_parser = "0.142"
+ruff_python_parser = "0.0.18"
+ra_ap_parser = "0.0.347"
+tree-sitter = "0.24"
+'''
+then.findings = [
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+]
+
+[[scenarios]]
+id = "renamed-dev-build-and-target-bypasses-flagged"
+scenario = "Renamed aliases, dev-dependencies, build-dependencies, and target-conditional tables cannot bypass the boundary."
+given.files.'tools/perf/runner/Cargo.toml' = '''
+[package]
+name = "demo-runner"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+js_helper = { package = "oxc_parser", version = "0.142" }
+
+[dev-dependencies]
+ops_helper = { package = "demo-kernel-operators", path = "../../../crates/kernel/operators" }
+
+[build-dependencies]
+rust_helper = { package = "ra_ap_parser", version = "0.0.347" }
+
+[target.'cfg(unix)'.dependencies]
+eng_helper = { package = "demo-engine", path = "../../../crates/engine" }
+'''
+then.findings = [
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+]
+
+[[scenarios]]
+id = "workspace-inherited-and-patched-bypasses-flagged"
+scenario = "Workspace inheritance and crates.io local patches cannot smuggle forbidden kernel or parser dependencies."
+given.files.'Cargo.toml' = '''
+[workspace]
+resolver = "3"
+members = [
+  "crates/edges/sdk",
+  "crates/kernel/operators",
+  "crates/kernel/plan",
+  "tools/perf/runner",
+]
+
+[workspace.dependencies]
+innocent_plan = { package = "demo-kernel-plan", path = "crates/kernel/plan" }
+innocent_js = { package = "oxc_ast", version = "0.142" }
+
+[patch.crates-io]
+demo-kernel-operators = { path = "crates/kernel/operators" }
+'''
+given.files.'tools/perf/runner/Cargo.toml' = '''
+[package]
+name = "demo-runner"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+innocent_plan.workspace = true
+innocent_js.workspace = true
+patched_ops = { package = "demo-kernel-operators", version = "0.1.0" }
+'''
+then.findings = [
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+]
+
+[[scenarios]]
+id = "standalone-workspace-kernel-and-parser-flagged"
+scenario = "A standalone nested tool workspace importing a project kernel crate and a raw parser crate is rejected."
+given.files.'projects/demo/crates/kernel/operators/Cargo.toml' = '''
+[package]
+name = "proj-operators"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'projects/demo/crates/kernel/operators/src/lib.rs' = ''
+given.files.'tools/perf/e2e/runner/Cargo.toml' = '''
+[package]
+name = "standalone-runner"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+proj_ops = { package = "proj-operators", path = "../../../../projects/demo/crates/kernel/operators" }
+oxc_parser = "0.142"
+'''
+given.files.'tools/perf/e2e/runner/src/main.rs' = ''
+then.findings = [
+  { path = "tools/perf/e2e/runner/Cargo.toml", line = 1 },
+  { path = "tools/perf/e2e/runner/Cargo.toml", line = 1 },
+]
+
+[[scenarios]]
+id = "outside-repo-path-fails-closed"
+scenario = "A local path dependency climbing outside the repository fails closed."
+given.files.'tools/perf/runner/Cargo.toml' = '''
+[package]
+name = "demo-runner"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+escape = { path = "../../../../outside-secret" }
+'''
+then.findings = [
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+]
+
+[[scenarios]]
+id = "registry-and-git-forbidden-internal-package-flagged"
+scenario = "Published or Git-sourced forbidden internal packages are rejected even without a local path."
+given.files.'tools/perf/runner/Cargo.toml' = '''
+[package]
+name = "demo-runner"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+pub_ops = { package = "demo-kernel-operators", version = "0.1.0" }
+git_plan = { package = "demo-kernel-plan", git = "https://example.invalid/demo.git" }
+'''
+then.findings = [
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+  { path = "tools/perf/runner/Cargo.toml", line = 1 },
+]

@@ -396,12 +396,15 @@ pub fn generate_tastemaker_torture(root: &Path) -> Result<(PathBuf, PathBuf), St
         {
             "id": "torture/barrel-fanin-reexports",
             "category": "rule",
+            "language": "typescript",
             "query": concat!(
-                "let imp = select file, span, binding, target from \"static-import\" where file = \"src/index.ts\";\n",
-                "let defs = select name, file as def_file from \"defines\";\n",
-                "let joined = select l.file as file, l.span as span, l.binding as binding, r.def_file as def_file ",
-                "from imp as l join defs as r on l.binding = r.name;\n",
-                "emit joined subject \"file\" key(\"span\", \"binding\");\n"
+                "match imp: \"import-specifier\" { imported: nm: identifier } where imp.file = \"src/index.ts\";\n",
+                "extract barrel_imports (file = imp.file, loc = imp.span, binding = nm.text);\n",
+                "match fn_node: \"function-declaration\" { id: fn_name: identifier };\n",
+                "extract ts_defs (file = fn_node.file, name = fn_name.text);\n",
+                "compare l in barrel_imports, r in ts_defs\n",
+                "where l.binding = r.name;\n",
+                "emit l.loc (binding = l.binding, def_file = r.file);\n"
             ),
             "parameters": {},
             "include": ["**"],
@@ -410,25 +413,29 @@ pub fn generate_tastemaker_torture(root: &Path) -> Result<(PathBuf, PathBuf), St
         {
             "id": "torture/barrel-hub-fanin-limit",
             "category": "rule",
+            "language": "typescript",
             "query": concat!(
-                "let imp = select file, binding from \"static-import\";\n",
-                "let counts = group-count(from=imp, keys=[\"file\"], count=\"fanin\", distinct=\"binding\");\n",
-                "let hubs = select file, fanin from counts where fanin > 50;\n",
-                "emit hubs subject \"file\" key(\"file\");\n"
+                "param max_fanin: number;\n",
+                "match imp: \"import-specifier\" { imported: nm: identifier };\n",
+                "extract hub_imports (file = imp.file, binding = nm.text);\n",
+                "compare f in files\n",
+                "where count(i in hub_imports distinct binding where i.file = f.path) > $max_fanin;\n",
+                "emit f.path;\n"
             ),
-            "parameters": {},
+            "parameters": { "max_fanin": 50 },
             "include": ["**"],
             "exclude": [],
         },
         {
             "id": "torture/placed-functions",
             "category": "rule",
+            "language": "typescript",
             "query": concat!(
-                "let fns = select file, span, name from \"defines\" where kind = \"function\";\n",
-                "let placed = select path, spec from \"tastemaker.placed\";\n",
-                "let tracked = select l.file as file, l.span as span, l.name as name, r.spec as spec ",
-                "from fns as l join placed as r on l.file = r.path;\n",
-                "emit tracked subject \"file\" key(\"span\", \"name\");\n"
+                "match fn_node: \"function-declaration\" { id: nm: identifier };\n",
+                "extract placed_fns (file = fn_node.file, loc = fn_node.span, name = nm.text);\n",
+                "compare l in placed_fns, r in \"tastemaker.placed\"\n",
+                "where l.file = r.path;\n",
+                "emit l.loc (name = l.name, spec = r.spec);\n"
             ),
             "parameters": {},
             "include": ["**"],
@@ -437,20 +444,24 @@ pub fn generate_tastemaker_torture(root: &Path) -> Result<(PathBuf, PathBuf), St
         {
             "id": "torture/line-budget",
             "category": "rule",
+            "language": "rust",
             "query": concat!(
-                "let long = select path, lines from \"filesystem.line-count\" where lines > 80;\n",
-                "emit long subject \"path\" key(\"path\");\n"
+                "param max_lines: number;\n",
+                "compare f in files\n",
+                "where f.lines > $max_lines;\n",
+                "emit f.path;\n"
             ),
-            "parameters": {},
+            "parameters": { "max_lines": 80 },
             "include": ["**"],
             "exclude": [],
         },
         {
             "id": "torture/multi-lang-comments",
             "category": "rule",
+            "languages": ["rust", "python", "go"],
             "query": concat!(
-                "let comments = select file, span from \"comment\";\n",
-                "emit comments subject \"file\" key(\"span\");\n"
+                "match c: token comment;\n",
+                "emit c;\n"
             ),
             "parameters": {},
             "include": ["**"],

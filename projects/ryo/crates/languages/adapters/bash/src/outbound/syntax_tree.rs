@@ -1,4 +1,4 @@
-//! Outbound syntax-tree contract and `tree-sitter-bash` adapter.
+//! Outbound syntax-tree contract and pure-Rust Bash parser adapter.
 
 pub(crate) mod adapters;
 #[cfg(test)]

@@ -1,11 +1,12 @@
 //! Shared AST lowering cursor and span-anchoring helpers.
 
-use super::super::constants::{DOT_SEP, DOT_STAR_SUFFIX};
+use super::super::constants::{DOT_SEP, DOT_STAR_SUFFIX, KW_AS};
 use super::super::schemas;
 use super::super::types::{
     DecodedRange, LexemeLookup, NodeLink, ObjectNames, SpanLookup, SqlLabel, SqlNode,
     SqlNodeRecord, SqlSlice, SqlSource, SqlStorage, TextBytePos, TokenLookback,
 };
+use super::lower_expr::CastFormatPresence;
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
@@ -14,9 +15,41 @@ use core::fmt::Write as _;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, NodeOperator, TokenSignificance,
 };
-use ryo_language::{ByteSpan, FieldCode, KindBits, Offset};
+use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 use sqlparser::ast::{ObjectName, ObjectNamePart, TableAlias};
 use sqlparser::tokenizer::Span;
+
+/// Exact target-type and closing-parenthesis spans located for `CAST(expr AS type)`.
+#[derive(Clone, Copy)]
+pub(super) struct CastTailSpans {
+    /// Exact source span covering the target SQL `DataType` tokens.
+    pub(super) type_span: SpanLookup,
+    /// Exact source span of the structurally matched closing `)` of the cast expression.
+    pub(super) close_paren: SpanLookup,
+}
+
+/// Whether `word` can continue a multi-word SQL `DataType` after `::` (for example `DOUBLE PRECISION`).
+fn is_sql_type_tail_keyword(word: &str) -> Flag {
+    if word.eq_ignore_ascii_case("precision")
+        || word.eq_ignore_ascii_case("varying")
+        || word.eq_ignore_ascii_case("with")
+        || word.eq_ignore_ascii_case("without")
+        || word.eq_ignore_ascii_case("time")
+        || word.eq_ignore_ascii_case("zone")
+        || word.eq_ignore_ascii_case("local")
+        || word.eq_ignore_ascii_case("array")
+        || word.eq_ignore_ascii_case("unsigned")
+        || word.eq_ignore_ascii_case("signed")
+        || word.eq_ignore_ascii_case("character")
+        || word.eq_ignore_ascii_case("set")
+        || word.eq_ignore_ascii_case("int")
+        || word.eq_ignore_ascii_case("integer")
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
 
 /// Mutable AST lowering cursor building `SqlStorage::nodes` in preorder.
 pub(super) struct LowerCtx<'a> {
@@ -380,8 +413,134 @@ impl LowerCtx<'_> {
         span
     }
 
-    /// Scan forward from `after` for a closing `)` balancing nested `(` / `)` pairs within `limit` tokens.
-    pub(super) fn find_closing_rparen(&self, after: Offset, limit: TokenLookback) -> SpanLookup {
+    /// Structurally locate the target-type span and matching closing `)` of `CAST(expr AS type)` without any token cap.
+    pub(super) fn find_cast_type_and_rparen(
+        &self,
+        after_op: Offset,
+        has_format: CastFormatPresence,
+    ) -> CastTailSpans {
+        let lparen = syntax_types::kind_bits(Kind::Token(SqlToken::LParen));
+        let rparen = syntax_types::kind_bits(Kind::Token(SqlToken::RParen));
+        let kw_kind = syntax_types::kind_bits(Kind::Token(SqlToken::Keyword));
+        let idx = self
+            .storage
+            .lexemes
+            .partition_point(|lex| lex.span.start < after_op);
+        let Some(tail) = self.storage.lexemes.get(idx..) else {
+            return CastTailSpans {
+                type_span: SpanLookup::Absent,
+                close_paren: SpanLookup::Absent,
+            };
+        };
+        let mut depth = 0_usize;
+        let mut type_span = SpanLookup::Absent;
+        let mut in_format = Flag::Lowered;
+        let mut at_start = Flag::Raised;
+        for lex in tail {
+            if lex.significance == TokenSignificance::Trivia {
+                continue;
+            }
+            if at_start == Flag::Raised {
+                at_start = Flag::Lowered;
+                if lex.kind == kw_kind && self.raw_text(lex.span).0.eq_ignore_ascii_case(KW_AS) {
+                    continue;
+                }
+            }
+            if lex.kind == lparen {
+                depth = depth.saturating_add(1_usize);
+            } else if lex.kind == rparen {
+                if depth == 0_usize {
+                    return CastTailSpans {
+                        type_span,
+                        close_paren: SpanLookup::Found(lex.span),
+                    };
+                }
+                depth = depth.saturating_sub(1_usize);
+            } else if depth == 0_usize
+                && has_format == CastFormatPresence::Present
+                && lex.kind == kw_kind
+                && self.raw_text(lex.span).0.eq_ignore_ascii_case("format")
+            {
+                in_format = Flag::Raised;
+                continue;
+            } else {
+                // Ordinary target-type token.
+            }
+            if in_format == Flag::Lowered {
+                type_span = match type_span {
+                    SpanLookup::Absent => SpanLookup::Found(lex.span),
+                    SpanLookup::Found(prev) => SpanLookup::Found(Self::union_spans(prev, lex.span)),
+                };
+            }
+        }
+        CastTailSpans {
+            type_span,
+            close_paren: SpanLookup::Absent,
+        }
+    }
+
+    /// Structurally locate the full target-type span immediately following `::` in `expr::type`.
+    pub(super) fn find_double_colon_type_span(&self, after_colon: Offset) -> SpanLookup {
+        let lparen = syntax_types::kind_bits(Kind::Token(SqlToken::LParen));
+        let rparen = syntax_types::kind_bits(Kind::Token(SqlToken::RParen));
+        let lbrack = syntax_types::kind_bits(Kind::Token(SqlToken::LBracket));
+        let rbrack = syntax_types::kind_bits(Kind::Token(SqlToken::RBracket));
+        let lt = syntax_types::kind_bits(Kind::Token(SqlToken::Lt));
+        let gt = syntax_types::kind_bits(Kind::Token(SqlToken::Gt));
+        let period = syntax_types::kind_bits(Kind::Token(SqlToken::Period));
+        let kw_kind = syntax_types::kind_bits(Kind::Token(SqlToken::Keyword));
+        let idx = self
+            .storage
+            .lexemes
+            .partition_point(|lex| lex.span.start < after_colon);
+        let Some(tail) = self.storage.lexemes.get(idx..) else {
+            return SpanLookup::Absent;
+        };
+        let mut iter = tail
+            .iter()
+            .filter(|lex| lex.significance != TokenSignificance::Trivia);
+        let Some(first) = iter.next() else {
+            return SpanLookup::Absent;
+        };
+        let mut span = first.span;
+        let mut group_depth = 0_usize;
+        let mut expect_member = Flag::Lowered;
+        for lex in iter {
+            if group_depth > 0_usize {
+                span = Self::union_spans(span, lex.span);
+                if lex.kind == lparen || lex.kind == lbrack || lex.kind == lt {
+                    group_depth = group_depth.saturating_add(1_usize);
+                } else if lex.kind == rparen || lex.kind == rbrack || lex.kind == gt {
+                    group_depth = group_depth.saturating_sub(1_usize);
+                } else {
+                    // Inner type argument token.
+                }
+                continue;
+            }
+            if expect_member == Flag::Raised {
+                span = Self::union_spans(span, lex.span);
+                expect_member = Flag::Lowered;
+                continue;
+            }
+            if lex.kind == lparen || lex.kind == lbrack || lex.kind == lt {
+                span = Self::union_spans(span, lex.span);
+                group_depth = 1_usize;
+            } else if lex.kind == period {
+                span = Self::union_spans(span, lex.span);
+                expect_member = Flag::Raised;
+            } else if lex.kind == kw_kind
+                && is_sql_type_tail_keyword(self.raw_text(lex.span).0) == Flag::Raised
+            {
+                span = Self::union_spans(span, lex.span);
+            } else {
+                break;
+            }
+        }
+        SpanLookup::Found(span)
+    }
+
+    /// Structurally locate the closing `)` of the next parenthesized group starting at or after `after`.
+    pub(super) fn find_matching_rparen_after(&self, after: Offset) -> SpanLookup {
         let lparen = syntax_types::kind_bits(Kind::Token(SqlToken::LParen));
         let rparen = syntax_types::kind_bits(Kind::Token(SqlToken::RParen));
         let idx = self
@@ -392,24 +551,19 @@ impl LowerCtx<'_> {
             return SpanLookup::Absent;
         };
         let mut depth = 0_usize;
-        let mut seen = 0_usize;
         for lex in tail {
             if lex.significance == TokenSignificance::Trivia {
                 continue;
             }
             if lex.kind == lparen {
                 depth = depth.saturating_add(1_usize);
-            } else if lex.kind == rparen {
+            } else if lex.kind == rparen && depth > 0_usize {
+                depth = depth.saturating_sub(1_usize);
                 if depth == 0_usize {
                     return SpanLookup::Found(lex.span);
                 }
-                depth = depth.saturating_sub(1_usize);
             } else {
-                // Non-delimiter token inside parenthesized type/argument tail.
-            }
-            seen = seen.saturating_add(1_usize);
-            if seen >= limit.0 {
-                break;
+                // Token before or inside parenthesized group.
             }
         }
         SpanLookup::Absent

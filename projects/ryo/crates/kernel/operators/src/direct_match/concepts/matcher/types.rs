@@ -1,21 +1,32 @@
 //! Passive data types and reusable per-file scratch buffers for the flat register VM matcher.
 
 mod desc_cache;
+mod sib_cache;
+mod slots_buf;
+mod worker_scratch;
 
 pub(super) use self::desc_cache::{
-    BuildBucketLink, BuildMultiHead, BuildOpenFrame, CachedAncNode, CachedDescNode, DescBucketRef,
-    DescDfsStep, DescKeyCache, DescKeyIndex, EdgeShardList, NO_ANC_PARENT, NO_BY_START,
-    NO_OWNER_IDX, NO_STOP_REGION, OwnerInterval, PendingNestedCand, ShardRef, SnapEnd,
-    StopScopeKey,
+    BuildBucketLink, BuildMultiHead, BuildOpenFrame, CachedAncNode, CachedDescNode, CandMatSpec,
+    DescBucketRef, DescDfsStep, DescKeyCache, DescKeyIndex, EdgeShardList, NO_ANC_PARENT,
+    NO_MST_OFFSET, NO_OWNER_IDX, NO_STOP_REGION, OwnerInterval, OwnerKey, PendingNestedCand,
+    RecycledDescSlot, RecycledEdgeList, ShardEntry, SnapEnd, StopNodeEntry, StopNodeId,
+    StopPathCache, StopScopeKey,
 };
-use super::constants::{DIRECT_ITEMS_SLOTS, SIBLING_INDEX_SLOTS};
+pub(super) use self::sib_cache::{
+    SibBuildHead, SibBuildLink, SiblingBucket, SiblingIndexTag, SiblingKeyCache, SiblingKeyIndex,
+    SlotSelect,
+};
+pub(super) use self::slots_buf::BoundSlotsBuf;
+pub(super) use self::worker_scratch::MatcherWorkerScratch;
+use super::constants::DIRECT_ITEMS_SLOTS;
 use crate::direct_match::concepts::vm_ir::ops::VmProgram;
 use crate::direct_match::concepts::vm_ir::schema::{
     AncScope, AxisExec, EdgeId, KindFilter, KindSpec,
 };
+use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::internal::{AncCountQuery, MAX_VM_REGS, SlotAncCount};
 use crate::direct_match::schema::{
-    BoundSlot, ClauseId, MatcherTiming, Nanos, NodeIdentity, SourceBytes, StructuralHit,
+    BoundSlot, ClauseId, MatcherTiming, Nanos, NodeIdentity, SourceBytes,
 };
 use crate::direct_walk::schema::AncestorFrame;
 use compact_str::CompactString;
@@ -71,8 +82,8 @@ pub struct NodeStep<'a, Node> {
 pub struct MatchTarget<'a, 's, Node> {
     /// Per-node borrowed traversal context slices.
     pub step: &'a mut NodeStep<'s, Node>,
-    /// Output buffer collecting surviving structural hits.
-    pub hits: &'a mut Vec<StructuralHit<Node>>,
+    /// Output flat slab collecting surviving structural hits.
+    pub hits: &'a mut HitSlab<Node>,
 }
 
 /// Transparent VM register index.
@@ -454,60 +465,6 @@ pub(super) struct DirectItemsCache<Node> {
     pub(super) lru_tick: u64,
 }
 
-/// Cache key identifying a `(parent_node, edge_id, mode)` sibling hash index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct SiblingIndexTag<Node> {
-    /// Parent AST node owning the sibling list.
-    pub(super) owner: RootNode<Node>,
-    /// Compiled edge identifier distinguishing key definitions.
-    pub(super) edge: EdgeId,
-    /// Direct-items granularity under which item indices were computed.
-    pub(super) granularity: DirectItemsGranularity,
-}
-
-/// Bucket storage for a hashed sibling key.
-pub(super) enum SiblingBucket {
-    /// Exactly one sibling item index hashes to this bucket.
-    One(Count),
-    /// Multiple sibling item indices hash to this bucket.
-    Many(Vec<Count>),
-}
-
-/// One slot in the sibling key hash LRU cache.
-pub(super) struct SiblingKeyIndex<Node> {
-    /// Tag identifying which parent, edge, and mode built this index.
-    pub(super) tag: SiblingIndexTag<Node>,
-    /// Hash buckets mapping `KeyHash` to direct-item indices.
-    pub(super) buckets: FxHashMap<KeyHash, SiblingBucket>,
-    /// Raised when at least two items share a hash bucket.
-    pub(super) has_any_duplicate: Flag,
-    /// Monotonic LRU tick of the most recent access.
-    pub(super) last_used: u64,
-    /// Monotonic build generation incremented whenever this slot is populated.
-    pub(super) build_gen: u64,
-    /// Active `build_sibling_index` nesting depth pinning this slot against eviction.
-    pub(super) build_depth: u16,
-}
-
-/// Result of selecting a slot in `SiblingKeyCache`.
-#[derive(Clone, Copy)]
-pub(super) struct SlotSelect {
-    /// Index of the selected slot in `SiblingKeyCache::slots`.
-    pub(super) idx: Count,
-    /// Raised when the selected slot already matched the requested tag.
-    pub(super) hit: Flag,
-}
-
-/// Sibling key hash LRU cache owned by `MatcherState`.
-pub(super) struct SiblingKeyCache<Node> {
-    /// Fixed-size array of sibling hash index slots.
-    pub(super) slots: [SiblingKeyIndex<Node>; SIBLING_INDEX_SLOTS],
-    /// Monotonic LRU access counter.
-    pub(super) lru_tick: u64,
-    /// Monotonic build generation counter assigned when any slot is populated.
-    pub(super) next_gen: u64,
-}
-
 /// Active `CollectKeys` index-building slot watermark (skipping outer-slot joins/filters).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CollectKeysBase {
@@ -552,8 +509,8 @@ pub(super) struct MatcherState<Node> {
     pub(super) direct_items: DirectItemsCache<Node>,
     /// Flat inline register file holding active VM candidates (zero heap allocation).
     pub(super) regs: [RegSlot<Node>; MAX_VM_REGS],
-    /// Stack of bound capture slots for the active derivation path.
-    pub(super) slots: Vec<BoundSlot<Node>>,
+    /// Stack of bound capture slots for the active derivation path (inline for <= 8 slots).
+    pub(super) slots: BoundSlotsBuf<Node>,
     /// Continuation frame stack parallel to `cont_end_pc`.
     pub(super) conts: [EndFrame; MAX_VM_REGS],
     /// Expected `EndSub` program counter for each continuation depth.
@@ -580,18 +537,20 @@ pub(super) struct MatcherState<Node> {
     pub(super) anc_query_save: Vec<u32>,
     /// Total per-kind counter reads performed during `run_vm` ancestor initialization (O(1) per root).
     pub(super) anc_init_steps: u64,
-    /// Memoization table for ancestor probe outcomes keyed by `(edge_id, node_identity)`.
-    pub(super) anc_probe_memo: FxHashMap<(EdgeId, NodeIdentity), (Node, Flag)>,
+    /// Memoization table for ancestor probe outcomes keyed by `(edge_id, node_identity)`, referencing `memo_nodes`.
+    pub(super) anc_probe_memo: FxHashMap<(EdgeId, NodeIdentity), (u32, Flag)>,
     /// Memoization table for enclosing ancestor/nearest chain outcomes keyed by `(edge_id, node_identity)`.
-    pub(super) anc_chain_memo: FxHashMap<(EdgeId, NodeIdentity), (Node, Flag)>,
+    pub(super) anc_chain_memo: FxHashMap<(EdgeId, NodeIdentity), (u32, Flag)>,
+    /// Flat per-file node table verifying exact `Node` equality for recycled lifetime-free memo maps.
+    pub(super) memo_nodes: Vec<Node>,
     /// Reusable bounded scratch stack recording visited frames during one ancestor-chain walk.
     pub(super) anc_chain_scratch: Vec<(NodeIdentity, Node)>,
     /// Reusable bounded iterative DFS worklist stack for `descendant` traversal.
     pub(super) desc_stack: Vec<DescWorkItem<Node>>,
     /// Reusable bounded iterative worklist stack for `through` wrapper unwrapping.
     pub(super) through_work: Vec<ThroughWorkItem<Node>>,
-    /// Negative memoization table for semantic edge probes.
-    pub(super) sem_neg_memo: FxHashMap<(EdgeId, NodeIdentity), Node>,
+    /// Negative memoization table for semantic edge probes referencing `memo_nodes`.
+    pub(super) sem_neg_memo: FxHashMap<(EdgeId, NodeIdentity), u32>,
     /// Reusable encoded tuple key scratch buffer for `CheckTupleSet`.
     pub(super) tuple_buf: Vec<u8>,
 }
@@ -610,8 +569,8 @@ pub(super) struct VmRun<'a, 'b, Node> {
     pub(super) uses_index: Flag,
     /// Deduplicated `ancestor_count(slot, kinds)` specifications for this clause.
     pub(super) anc_count_queries: &'a [AncCountQuery],
-    /// Output sink accumulating surviving structural hits.
-    pub(super) hits: &'a mut Vec<StructuralHit<Node>>,
+    /// Output flat slab accumulating surviving structural hits.
+    pub(super) hits: &'a mut HitSlab<Node>,
 }
 
 /// Unified `Seal` quantifier frame tracking candidate counts and slot snapshots.

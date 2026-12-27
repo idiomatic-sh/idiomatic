@@ -1,4 +1,4 @@
-//! Zero-copy `tree-sitter-elixir` syntax-tree adapter.
+//! Pure-Rust strictly iterative flat-preorder Elixir syntax-tree adapter.
 
 mod adapter;
 mod constants;

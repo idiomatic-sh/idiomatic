@@ -1,4 +1,4 @@
-//! Factory constructing the zero-copy `tree-sitter-haskell` syntax-tree adapter.
+//! Factory constructing the zero-copy flat-preorder Haskell syntax-tree adapter.
 
 use super::adapter::SyntaxTreeTsTreeAdapter;
 use crate::domain::node::interface::NodeServicePort;
@@ -7,7 +7,7 @@ use crate::settings::Settings;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::{ByteSpan, Instruments};
 
-/// Construct a zero-shadow-tree `tree-sitter-haskell` fact adapter.
+/// Construct a zero-shadow-tree flat-preorder Haskell fact adapter.
 pub(crate) fn new<I, G, F, S>(
     settings: Settings,
     instruments: I,

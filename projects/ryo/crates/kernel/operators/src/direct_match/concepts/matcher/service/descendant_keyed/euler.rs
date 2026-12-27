@@ -1,12 +1,24 @@
-//! Subtree shard/owner lookup helpers and flat CSR bucket sealing for `descendant_keyed.rs`.
+//! Structural shard/owner lookup helpers and flat CSR + Merge-Sort Tree bucket sealing for `descendant_keyed.rs`.
 
-use super::super::super::constants::SCRATCH_RETAIN_CAP;
 use super::super::super::types::{
-    DescBucketRef, DescKeyCache, DescKeyIndex, EdgeShardList, NO_BY_START, OwnerInterval, ShardRef,
+    DescBucketRef, DescKeyCache, DescKeyIndex, EdgeShardList, NO_MST_OFFSET, NO_OWNER_IDX,
+    OwnerInterval, OwnerKey, RootNode, ShardEntry,
 };
 use crate::direct_walk::schema::AncestorFrame;
+use rustc_hash::FxHashMap;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
 use ryo_language::{ByteSpan, Count, Flag};
+use std::collections::BTreeMap;
+
+/// Outcome of indexing into the combined `[base_ancestors..., extra_ancestors...]` stack.
+#[derive(Clone, Copy)]
+pub(in super::super) enum AncAt<Node> {
+    /// Requested depth is out of bounds.
+    Absent,
+    /// Ancestor frame at the requested depth.
+    Frame(AncestorFrame<Node>),
+}
 
 /// Outcome of locating a nested `owner_node` inside a shard's `owners` table.
 pub(in super::super) enum OwnerLookup<Node> {
@@ -16,34 +28,37 @@ pub(in super::super) enum OwnerLookup<Node> {
     Absent,
 }
 
-/// Outcome of searching a sorted disjoint `ShardRef` slice for an enclosing shard.
-pub(in super::super) enum CoverPos {
-    /// Covering shard found at the given index.
-    At(usize),
-    /// No shard covers the target span.
-    None,
+/// Outcome of locating an active shard entry by root node in `EdgeShardList`.
+#[derive(Clone, Copy)]
+pub(in super::super) enum EntryFound {
+    /// No active shard entry matches the requested root node.
+    Absent,
+    /// Matching active entry index inside `EdgeShardList::entries`.
+    At(u32),
 }
 
-/// Return `Flag::Raised` if `target` appears in either `base_ancestors` or `extra_ancestors`.
+/// Read the ancestor frame at exact tree `depth` across `[base_ancestors..., extra_ancestors...]` in O(1).
 #[inline]
-pub(in super::super) fn is_ancestor_node<Node>(
-    target: &Node,
+pub(in super::super) fn ancestor_at<Node>(
     base_ancestors: &[AncestorFrame<Node>],
     extra_ancestors: &[AncestorFrame<Node>],
-) -> Flag
+    depth: usize,
+) -> AncAt<Node>
 where
-    Node: PartialEq,
+    Node: Copy,
 {
-    if extra_ancestors.iter().any(|frame| &frame.node == target)
-        || base_ancestors.iter().any(|frame| &frame.node == target)
+    if let Some(&frame) = base_ancestors.get(depth) {
+        AncAt::Frame(frame)
+    } else if let Some(extra_idx) = depth.checked_sub(base_ancestors.len())
+        && let Some(&frame) = extra_ancestors.get(extra_idx)
     {
-        Flag::Raised
+        AncAt::Frame(frame)
     } else {
-        Flag::Lowered
+        AncAt::Absent
     }
 }
 
-/// Return `Flag::Raised` if `outer` byte-contains `inner`.
+/// Return `Flag::Raised` if `outer` byte-contains `inner` (advisory heuristic for upward escalation only).
 #[inline]
 pub(in super::super) const fn span_covers(outer: ByteSpan, inner: ByteSpan) -> Flag {
     if outer.start.0 <= inner.start.0 && inner.end.0 <= outer.end.0 {
@@ -53,148 +68,204 @@ pub(in super::super) const fn span_covers(outer: ByteSpan, inner: ByteSpan) -> F
     }
 }
 
-/// Locate a shard in sorted disjoint `shards` whose span covers `span` in O(1) preorder / O(log S) general.
-pub(in super::super) fn find_covering_shard<Node>(
-    shards: &[ShardRef<Node>],
-    span: ByteSpan,
-) -> CoverPos {
-    let Some(last) = shards.last() else {
-        return CoverPos::None;
-    };
-    if span_covers(last.span, span) == Flag::Raised {
-        return CoverPos::At(shards.len() - 1);
+/// Return the number of bottom-up Merge-Sort Tree levels (including implicit level 0) for `len`.
+#[inline]
+pub(in super::super) const fn mst_levels(len: usize) -> usize {
+    if len <= 1 {
+        return 1_usize;
     }
-    if span.start.0 >= last.span.end.0 {
-        return CoverPos::None;
+    let mut levels = 1_usize;
+    let mut width = 1_usize;
+    while width < len {
+        width <<= 1_u32;
+        levels += 1;
     }
-    let pos = shards.partition_point(|shard| shard.span.start.0 <= span.start.0);
-    if pos > 0
-        && let Some(cand) = shards.get(pos - 1)
-        && span_covers(cand.span, span) == Flag::Raised
-    {
-        return CoverPos::At(pos - 1);
-    }
-    CoverPos::None
+    levels
 }
 
-/// Locate `owner_node` inside `idx_slot.owners` in O(log K) via monotonic or secondary start-sorted binary search.
+/// Locate `owner_node` inside `idx_slot.owners` in O(1) via `OwnerKey` hash lookup + exact `Node` verification.
 pub(in super::super) fn lookup_owner_in_slot<Node>(
     idx_slot: &DescKeyIndex<Node>,
     owner_node: Node,
-    owner_start: u32,
-) -> Result<OwnerLookup<Node>, WalkError>
+    owner_facts: NodeFacts,
+    owner_depth: u32,
+) -> Result<(OwnerLookup<Node>, u64), WalkError>
 where
     Node: Copy + PartialEq,
 {
-    if idx_slot.owners.is_empty() {
-        return Ok(OwnerLookup::Absent);
-    }
-    if idx_slot.owners_monotonic == Flag::Raised {
-        let pos = idx_slot
+    let key = OwnerKey {
+        start: owner_facts.span.start,
+        end: owner_facts.span.end,
+        kind: owner_facts.kind,
+        depth: owner_depth,
+    };
+    let mut steps = 1_u64;
+    let Some(&head) = idx_slot.owner_lookup.get(&key) else {
+        return Ok((OwnerLookup::Absent, steps));
+    };
+    let mut cur = head;
+    while cur != NO_OWNER_IDX {
+        steps = steps.saturating_add(1);
+        let idx = usize::try_from(cur).ok().ok_or(WalkError::Library)?;
+        let entry = idx_slot
             .owners
-            .partition_point(|entry| entry.start < owner_start);
-        if let Some(tail) = idx_slot.owners.get(pos..) {
-            for &entry in tail {
-                if entry.start != owner_start {
-                    break;
-                }
-                if entry.node == owner_node {
-                    return Ok(OwnerLookup::Found(entry));
-                }
-            }
+            .get(idx)
+            .copied()
+            .ok_or(WalkError::Library)?;
+        if entry.node == owner_node {
+            return Ok((OwnerLookup::Found(entry), steps));
         }
-        return Ok(OwnerLookup::Absent);
+        cur = entry.next_same_key;
     }
-    let mut err_seen = Flag::Lowered;
-    let pos = idx_slot.owners_by_start.partition_point(|&idx_u32| {
-        if let Ok(idx) = usize::try_from(idx_u32)
-            && let Some(entry) = idx_slot.owners.get(idx)
-        {
-            entry.start < owner_start
-        } else {
-            err_seen = Flag::Raised;
-            false
-        }
-    });
-    if err_seen == Flag::Raised {
-        return Err(WalkError::Library);
-    }
-    if let Some(tail) = idx_slot.owners_by_start.get(pos..) {
-        for &idx_u32 in tail {
-            let idx = usize::try_from(idx_u32).ok().ok_or(WalkError::Library)?;
-            let entry = idx_slot
-                .owners
-                .get(idx)
-                .copied()
-                .ok_or(WalkError::Library)?;
-            if entry.start != owner_start {
-                break;
-            }
-            if entry.node == owner_node {
-                return Ok(OwnerLookup::Found(entry));
-            }
-        }
-    }
-    Ok(OwnerLookup::Absent)
+    Ok((OwnerLookup::Absent, steps))
 }
 
 impl<Node> EdgeShardList<Node> {
-    /// Insert `shard_ref` into sorted disjoint `shards`, removing any smaller shards enclosed by it.
-    pub(in super::super) fn register(&mut self, shard_ref: ShardRef<Node>)
+    /// Construct an empty structural shard registry for one `(EdgeId, StopScopeKey)`.
+    pub(in super::super) fn empty() -> Self {
+        Self {
+            entries: Vec::new(),
+            root_to_entry: FxHashMap::default(),
+            depth_counts: BTreeMap::new(),
+            last_hit_entry: NO_OWNER_IDX,
+            last_built_entry: NO_OWNER_IDX,
+            active_count: 0,
+        }
+    }
+
+    /// Look up an active shard entry matching `(key, root_node)` in O(1), returning `(EntryFound, steps)`.
+    pub(in super::super) fn find_active_entry(
+        &self,
+        key: OwnerKey,
+        root_node: Node,
+    ) -> Result<(EntryFound, u64), WalkError>
+    where
+        Node: Copy + PartialEq,
+    {
+        let mut steps = 1_u64;
+        let Some(&head) = self.root_to_entry.get(&key) else {
+            return Ok((EntryFound::Absent, steps));
+        };
+        let mut cur = head;
+        while cur != NO_OWNER_IDX {
+            steps = steps.saturating_add(1);
+            let idx = usize::try_from(cur).ok().ok_or(WalkError::Library)?;
+            let entry = self.entries.get(idx).copied().ok_or(WalkError::Library)?;
+            if entry.active == Flag::Raised && entry.root_node == root_node {
+                return Ok((EntryFound::At(cur), steps));
+            }
+            cur = entry.next_same_key;
+        }
+        Ok((EntryFound::Absent, steps))
+    }
+
+    /// Register a new active shard entry in O(1) amortized (zero shifting or full retention passes).
+    pub(in super::super) fn register_entry(
+        &mut self,
+        key: OwnerKey,
+        root_node: Node,
+        root_span: ByteSpan,
+        parent_node: RootNode<Node>,
+        slot_idx: u32,
+        expansion_exp: u8,
+    ) -> Result<u32, WalkError>
     where
         Node: Copy,
     {
-        if self
-            .shards
-            .last()
-            .is_none_or(|last| last.span.end.0 <= shard_ref.span.start.0)
-        {
-            self.shards.push(shard_ref);
-            return;
+        let entry_idx = u32::try_from(self.entries.len())
+            .ok()
+            .ok_or(WalkError::Library)?;
+        if entry_idx == NO_OWNER_IDX {
+            return Err(WalkError::Library);
         }
-        self.shards
-            .retain(|existing| span_covers(shard_ref.span, existing.span) == Flag::Lowered);
-        if self.shards.capacity() > SCRATCH_RETAIN_CAP {
-            self.shards.shrink_to(SCRATCH_RETAIN_CAP);
+        let prev_head = match self.root_to_entry.get(&key) {
+            Some(&head) => head,
+            None => NO_OWNER_IDX,
+        };
+        self.entries.push(ShardEntry {
+            root_node,
+            root_span,
+            root_depth: key.depth,
+            parent_node,
+            slot_idx,
+            expansion_exp,
+            next_same_key: prev_head,
+            active: Flag::Raised,
+        });
+        self.root_to_entry.extend([(key, entry_idx)]);
+        let depth_slot = self.depth_counts.entry(key.depth).or_insert(0);
+        *depth_slot = depth_slot.checked_add(1).ok_or(WalkError::Library)?;
+        self.active_count = self.active_count.checked_add(1).ok_or(WalkError::Library)?;
+        self.last_hit_entry = entry_idx;
+        self.last_built_entry = entry_idx;
+        Ok(entry_idx)
+    }
+
+    /// Deactivate a superseded shard entry in O(1), updating depth counts and cached entry pointers.
+    pub(in super::super) fn deactivate_entry(&mut self, entry_idx: u32) -> Result<u32, WalkError> {
+        let idx = usize::try_from(entry_idx).ok().ok_or(WalkError::Library)?;
+        let entry = self.entries.get_mut(idx).ok_or(WalkError::Library)?;
+        if entry.active == Flag::Lowered {
+            return Err(WalkError::Library);
         }
-        let pos = self
-            .shards
-            .partition_point(|existing| existing.span.start.0 < shard_ref.span.start.0);
-        self.shards.insert(pos, shard_ref);
+        entry.active = Flag::Lowered;
+        let depth = entry.root_depth;
+        let slot_idx = entry.slot_idx;
+        let remove_depth = {
+            let count = self
+                .depth_counts
+                .get_mut(&depth)
+                .ok_or(WalkError::Library)?;
+            *count = count.checked_sub(1).ok_or(WalkError::Library)?;
+            *count == 0
+        };
+        if remove_depth && self.depth_counts.remove(&depth).is_some() {
+            // Removed exhausted depth bucket.
+        }
+        self.active_count = self.active_count.checked_sub(1).ok_or(WalkError::Library)?;
+        if self.last_hit_entry == entry_idx {
+            self.last_hit_entry = NO_OWNER_IDX;
+        }
+        if self.last_built_entry == entry_idx {
+            self.last_built_entry = NO_OWNER_IDX;
+        }
+        Ok(slot_idx)
     }
 }
 
-/// Borrowed flat-CSR bucket sealer operating on a `DescKeyCache`.
+/// Borrowed flat-CSR + Merge-Sort Tree bucket sealer operating on `cache.slots[dslot]`.
 pub(super) struct DescBucketSealer<'a, Node> {
     /// Target descendant key cache whose build postings are sealed into flat CSR arrays.
     pub(super) cache: &'a mut DescKeyCache<Node>,
+    /// Target shard slot index in `cache.slots`.
+    pub(super) dslot: usize,
+    /// Base offset in `cache.build_multi_heads` for this sweep.
+    pub(super) heads_base: usize,
 }
 
 impl<Node> DescBucketSealer<'_, Node> {
     /// Seal multi-entry buckets built in `heads_base..` and `links_base..` into flat CSR arrays in `slots[dslot]`.
-    pub(super) fn seal_desc_buckets(
-        &mut self,
-        dslot: usize,
-        heads_base: usize,
-        links_base: usize,
-    ) -> Result<(), WalkError> {
+    pub(super) fn seal_desc_buckets(&mut self, links_base: usize) -> Result<(), WalkError> {
         let heads_end = self.cache.build_multi_heads.len();
-        if heads_base >= heads_end {
+        if self.heads_base >= heads_end {
             return Ok(());
         }
-        let idx_slot = self.cache.slots.get_mut(dslot).ok_or(WalkError::Library)?;
+        let idx_slot = self
+            .cache
+            .slots
+            .get_mut(self.dslot)
+            .ok_or(WalkError::Library)?;
         let mut running = 0_u32;
         let heads_slice = self
             .cache
             .build_multi_heads
-            .get_mut(heads_base..heads_end)
+            .get_mut(self.heads_base..heads_end)
             .ok_or(WalkError::Library)?;
         for head in heads_slice.iter_mut() {
             head.write_pos = running;
             head.written = 0;
             head.prev_start = 0;
             head.non_monotonic = Flag::Lowered;
-            head.by_start_ord = NO_BY_START;
             let entry = idx_slot
                 .buckets
                 .get_mut(&head.key)
@@ -202,7 +273,7 @@ impl<Node> DescBucketSealer<'_, Node> {
             *entry = DescBucketRef::Span {
                 start: running,
                 len: head.len,
-                by_start_off: NO_BY_START,
+                mst_off: NO_MST_OFFSET,
             };
             running = running.checked_add(head.len).ok_or(WalkError::Library)?;
         }
@@ -251,105 +322,171 @@ impl<Node> DescBucketSealer<'_, Node> {
         if any_non_mono == Flag::Lowered {
             return Ok(());
         }
-        self.seal_non_monotonic_by_start(dslot, heads_base, links_base)
+        self.reserve_mst_storage(heads_end)?;
+        for head_idx in self.heads_base..heads_end {
+            self.seal_one_bucket_mst(head_idx)?;
+        }
+        Ok(())
     }
 
-    /// Populate flat CSR `bucket_by_start` for any non-monotonic buckets via a single batch sort.
-    fn seal_non_monotonic_by_start(
-        &mut self,
-        dslot: usize,
-        heads_base: usize,
-        links_base: usize,
-    ) -> Result<(), WalkError> {
-        let heads_end = self.cache.build_multi_heads.len();
-        let links_end = self.cache.build_links.len();
-        let idx_slot = self.cache.slots.get_mut(dslot).ok_or(WalkError::Library)?;
-        let mut next_ord = 0_u32;
-        let mut by_start_running = 0_u32;
+    /// Pre-reserve flat MST storage across all non-monotonic heads in `heads_base..heads_end`.
+    fn reserve_mst_storage(&mut self, heads_end: usize) -> Result<(), WalkError> {
         let heads_slice = self
             .cache
             .build_multi_heads
-            .get_mut(heads_base..heads_end)
+            .get(self.heads_base..heads_end)
             .ok_or(WalkError::Library)?;
-        for head in heads_slice.iter_mut() {
+        let mut total_mst_u32s = 0_usize;
+        for head in heads_slice {
             if head.non_monotonic == Flag::Lowered {
                 continue;
             }
-            head.by_start_ord = next_ord;
-            next_ord = next_ord.checked_add(1).ok_or(WalkError::Library)?;
-            let entry = idx_slot
-                .buckets
-                .get_mut(&head.key)
-                .ok_or(WalkError::Library)?;
-            if let DescBucketRef::Span { start, len, .. } = *entry {
-                *entry = DescBucketRef::Span {
-                    start,
-                    len,
-                    by_start_off: by_start_running,
-                };
-            }
-            by_start_running = by_start_running
-                .checked_add(head.len)
+            let len = usize::try_from(head.len).ok().ok_or(WalkError::Library)?;
+            let stored_levels = mst_levels(len).saturating_sub(1);
+            let needed = stored_levels.checked_mul(len).ok_or(WalkError::Library)?;
+            total_mst_u32s = total_mst_u32s
+                .checked_add(needed)
                 .ok_or(WalkError::Library)?;
         }
-        let total_by_start = usize::try_from(by_start_running)
-            .ok()
-            .ok_or(WalkError::Library)?;
-        self.cache.build_by_start_scratch.clear();
-        if self.cache.build_by_start_scratch.capacity() > SCRATCH_RETAIN_CAP {
-            self.cache
-                .build_by_start_scratch
-                .shrink_to(SCRATCH_RETAIN_CAP);
-        }
-        self.cache.build_by_start_scratch.reserve(total_by_start);
-        let links_slice = self
+        let idx_slot = self
             .cache
-            .build_links
-            .get(links_base..links_end)
+            .slots
+            .get_mut(self.dslot)
             .ok_or(WalkError::Library)?;
-        for link in links_slice {
-            let head_usize = usize::try_from(link.head_idx)
-                .ok()
-                .ok_or(WalkError::Library)?;
+        idx_slot.bucket_mst_starts.reserve(total_mst_u32s);
+        Ok(())
+    }
+
+    /// Build bottom-up Merge-Sort Tree levels `1..levels` for one non-monotonic bucket head.
+    fn seal_one_bucket_mst(&mut self, head_idx: usize) -> Result<(), WalkError> {
+        let (key, head_len, non_mono) = {
             let head = self
                 .cache
                 .build_multi_heads
-                .get(head_usize)
+                .get(head_idx)
                 .ok_or(WalkError::Library)?;
-            if head.by_start_ord == NO_BY_START {
-                continue;
-            }
-            let cand_usize = usize::try_from(link.cand_idx)
+            (head.key, head.len, head.non_monotonic)
+        };
+        if non_mono == Flag::Lowered {
+            return Ok(());
+        }
+        let len = usize::try_from(head_len).ok().ok_or(WalkError::Library)?;
+        let levels = mst_levels(len);
+        if levels <= 1 {
+            return Ok(());
+        }
+        let mst_base = {
+            let idx_slot = self
+                .cache
+                .slots
+                .get_mut(self.dslot)
+                .ok_or(WalkError::Library)?;
+            let mst_off = u32::try_from(idx_slot.bucket_mst_starts.len())
                 .ok()
                 .ok_or(WalkError::Library)?;
-            let cand_start = idx_slot
-                .cands
-                .get(cand_usize)
-                .ok_or(WalkError::Library)?
-                .start;
-            self.cache.build_by_start_scratch.push((
-                head.by_start_ord,
-                cand_start,
-                Count(cand_usize),
-            ));
+            if mst_off == NO_MST_OFFSET {
+                return Err(WalkError::Library);
+            }
+            let pre_start = {
+                let entry = idx_slot.buckets.get_mut(&key).ok_or(WalkError::Library)?;
+                let DescBucketRef::Span { start, .. } = *entry else {
+                    return Err(WalkError::Library);
+                };
+                *entry = DescBucketRef::Span {
+                    start,
+                    len: head_len,
+                    mst_off,
+                };
+                usize::try_from(start).ok().ok_or(WalkError::Library)?
+            };
+            let pre_hi = pre_start.checked_add(len).ok_or(WalkError::Library)?;
+            let preorder = idx_slot
+                .bucket_preorder
+                .get(pre_start..pre_hi)
+                .ok_or(WalkError::Library)?;
+            let cands = idx_slot.cands.as_slice();
+            for pair in preorder.chunks(2) {
+                let c0 = pair.first().ok_or(WalkError::Library)?.0;
+                let s0 = cands.get(c0).ok_or(WalkError::Library)?.start;
+                if let Some(second) = pair.get(1) {
+                    let s1 = cands.get(second.0).ok_or(WalkError::Library)?.start;
+                    if s0 <= s1 {
+                        idx_slot.bucket_mst_starts.push(s0);
+                        idx_slot.bucket_mst_starts.push(s1);
+                    } else {
+                        idx_slot.bucket_mst_starts.push(s1);
+                        idx_slot.bucket_mst_starts.push(s0);
+                    }
+                } else {
+                    idx_slot.bucket_mst_starts.push(s0);
+                }
+            }
+            usize::try_from(mst_off).ok().ok_or(WalkError::Library)?
+        };
+        for lvl in 2..levels {
+            self.merge_mst_level(mst_base, len, lvl)?;
         }
-        self.cache
-            .build_by_start_scratch
-            .sort_unstable_by_key(|&(ord, start, cand_idx)| (ord, start, cand_idx.0));
-        idx_slot
-            .bucket_by_start
-            .reserve(self.cache.build_by_start_scratch.len());
-        idx_slot.bucket_by_start.extend(
-            self.cache
-                .build_by_start_scratch
-                .iter()
-                .map(|&(_, _, idx)| idx),
-        );
-        self.cache.build_by_start_scratch.clear();
-        if self.cache.build_by_start_scratch.capacity() > SCRATCH_RETAIN_CAP {
-            self.cache
-                .build_by_start_scratch
-                .shrink_to(SCRATCH_RETAIN_CAP);
+        Ok(())
+    }
+
+    /// Merge all adjacent sorted runs of level `lvl - 1` into level `lvl` in one flat O(`len`) pass.
+    fn merge_mst_level(
+        &mut self,
+        mst_base: usize,
+        len: usize,
+        lvl: usize,
+    ) -> Result<(), WalkError> {
+        let prev_off = mst_base
+            .checked_add((lvl - 2).checked_mul(len).ok_or(WalkError::Library)?)
+            .ok_or(WalkError::Library)?;
+        let prev_end = prev_off.checked_add(len).ok_or(WalkError::Library)?;
+        let half = 1_usize << (lvl - 1);
+        let full = 1_usize << lvl;
+        let mst = &mut self
+            .cache
+            .slots
+            .get_mut(self.dslot)
+            .ok_or(WalkError::Library)?
+            .bucket_mst_starts;
+        let mut block = 0_usize;
+        let mut li = prev_off;
+        let mut mid_idx = prev_off
+            .checked_add(half.min(len))
+            .ok_or(WalkError::Library)?;
+        let mut ri = mid_idx;
+        let mut r_end = prev_off
+            .checked_add(full.min(len))
+            .ok_or(WalkError::Library)?;
+        for _ in 0..len {
+            if li == mid_idx && ri == r_end {
+                block = block.saturating_add(full);
+                let next_mid = block.saturating_add(half).min(len);
+                let next_hi = block.saturating_add(full).min(len);
+                li = prev_off.checked_add(block).ok_or(WalkError::Library)?;
+                mid_idx = prev_off.checked_add(next_mid).ok_or(WalkError::Library)?;
+                ri = mid_idx;
+                r_end = prev_off.checked_add(next_hi).ok_or(WalkError::Library)?;
+            }
+            if r_end > prev_end {
+                return Err(WalkError::Library);
+            }
+            let take_left = if li < mid_idx && ri < r_end {
+                let lv = *mst.get(li).ok_or(WalkError::Library)?;
+                let rv = *mst.get(ri).ok_or(WalkError::Library)?;
+                lv <= rv
+            } else {
+                li < mid_idx
+            };
+            let val = if take_left {
+                let lv = *mst.get(li).ok_or(WalkError::Library)?;
+                li += 1;
+                lv
+            } else {
+                let rv = *mst.get(ri).ok_or(WalkError::Library)?;
+                ri += 1;
+                rv
+            };
+            mst.push(val);
         }
         Ok(())
     }

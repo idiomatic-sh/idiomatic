@@ -1,0 +1,187 @@
+description = "Forbid `impl *ServicePort for ...` blocks in production Rust where every implemented method body is empty `{}`."
+why = "Implementing a `*ServicePort` trait with nothing but empty `{}` method bodies creates a no-op stub adapter that satisfies a port contract without performing any behavior. If an adapter has nothing to implement for a port, the port does not belong on that adapter — narrow or split the trait boundary or remove the unused port requirement instead of papering over it with empty methods. Skips `impl *ServicePort` blocks with at least one non-empty method body, non-`*ServicePort` traits, zero-method marker impls, and `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+
+let impls = select id, file, span from tree where kind = "impl";
+let impl-traits = select i.id as impl_id, e.child as ty_id from impls as i join "syntax-child" as e on i.id = e.parent where e.field = "trait";
+let impl-paths = select t.impl_id as impl_id, e.child as path_id from impl-traits as t join "syntax-child" as e on t.ty_id = e.parent where e.field = "path";
+let impl-segs = select p.impl_id as impl_id, e.child as seg_id from impl-paths as p join "syntax-child" as e on p.path_id = e.parent where e.field = "segment";
+let impl-nrefs = select s.impl_id as impl_id, e.child as nref_id from impl-segs as s join "syntax-child" as e on s.seg_id = e.parent where e.field = "name-ref";
+let impl-toks = select n.impl_id as impl_id, e.child as tok_id from impl-nrefs as n join "syntax-child" as e on n.nref_id = e.parent;
+let port-impls = select t.impl_id as id, i.file as file, i.span as span, i.text as trait_name from impl-toks as t join idents as i on t.tok_id = i.id where ends_with(i.text, "ServicePort");
+
+let impl-lists = select p.id as impl_id, e.child as list_id from port-impls as p join "syntax-child" as e on p.id = e.parent where e.field = "assoc-item-list";
+let fns = select id from tree where kind = "fn";
+let list-children = select l.impl_id as impl_id, e.child as child from impl-lists as l join "syntax-child" as e on l.list_id = e.parent;
+let impl-fns = select c.impl_id as impl_id, f.id as fn_id from list-children as c join fns as f on c.child = f.id;
+let impls-with-fns = project(from=impl-fns, columns=["impl_id"]);
+
+let fn-bodies = select f.impl_id as impl_id, f.fn_id as fn_id, e.child as body_id from impl-fns as f join "syntax-child" as e on f.fn_id = e.parent where e.field = "body";
+let stmt-lists = select id from tree where kind = "stmt-list";
+let body-children = select b.impl_id as impl_id, e.child as child from fn-bodies as b join "syntax-child" as e on b.body_id = e.parent;
+let body-sls = select c.impl_id as impl_id, s.id as sl_id from body-children as c join stmt-lists as s on c.child = s.id;
+let non-empty-edges = select s.impl_id as impl_id from body-sls as s join "syntax-child" as e on s.sl_id = e.parent where e.field = "statements" or e.field = "tail-expr";
+let non-empty-impls = project(from=non-empty-edges, columns=["impl_id"]);
+
+let noop-ids = antijoin(left=impls-with-fns, right=non-empty-impls, left-on=["impl_id"], right-on=["impl_id"]);
+let candidates = select p.id as id, p.file as file, p.span as span, p.trait_name as trait_name from port-impls as p join noop-ids as n on p.id = n.impl_id;
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test-raw = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let in-test = select id from in-test-raw;
+let self-test = select c.id as id from candidates as c join tests as t on c.id = t.id;
+let excluded = union(left=in-test, right=self-test);
+let found = antijoin(left=candidates, right=excluded, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "`impl {trait_name}` has only empty `{{}}` method bodies"
+help = "Remove this no-op `{trait_name}` implementation and narrow or split the port boundary so adapters only implement ports they genuinely fulfill."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "noop-service-port-impls-rejected"
+scenario = "Single-method, multi-method (including comment-only), path-qualified, and generic `impl *ServicePort` blocks whose method bodies are all empty `{}` are flagged."
+given.files.'src/service.rs' = '''
+pub mod ports {
+    pub trait HookServicePort {
+        fn on_end(&self);
+    }
+}
+
+pub trait ScratchServicePort {
+    fn reset(&mut self);
+}
+
+pub trait LifecycleServicePort {
+    fn begin(&mut self);
+    fn finish(&mut self);
+}
+
+pub trait SinkServicePort<T> {
+    fn push(&mut self, value: T);
+}
+
+pub struct Empty;
+
+impl ScratchServicePort for Empty {
+    fn reset(&mut self) {}
+}
+
+impl LifecycleServicePort for Empty {
+    fn begin(&mut self) {
+        // intentionally empty
+    }
+    fn finish(&mut self) {}
+}
+
+impl ports::HookServicePort for Empty {
+    fn on_end(&self) {}
+}
+
+impl<T> SinkServicePort<T> for Empty {
+    fn push(&mut self, _value: T) {}
+}
+'''
+then.findings = [
+  { path = "src/service.rs", line = 22 },
+  { path = "src/service.rs", line = 26 },
+  { path = "src/service.rs", line = 33 },
+  { path = "src/service.rs", line = 37 },
+]
+
+[[scenarios]]
+id = "real-impls-non-service-ports-and-tests-pass"
+scenario = "`impl *ServicePort` blocks with at least one non-empty method, non-`*ServicePort` traits, marker traits with zero methods, and `#[cfg(test)]` fakes pass."
+given.files.'src/service.rs' = '''
+pub trait WorkerServicePort {
+    fn reset(&mut self);
+    fn count(&self) -> usize;
+}
+
+pub trait MarkerServicePort {}
+
+pub trait LocalHook {
+    fn reset(&mut self);
+}
+
+pub struct Worker {
+    seen: usize,
+}
+
+impl WorkerServicePort for Worker {
+    fn reset(&mut self) {}
+    fn count(&self) -> usize {
+        self.seen
+    }
+}
+
+impl MarkerServicePort for Worker {}
+
+impl LocalHook for Worker {
+    fn reset(&mut self) {}
+}
+
+#[cfg(test)]
+impl WorkerServicePort for () {
+    fn reset(&mut self) {}
+    fn count(&self) -> usize {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LocalHook;
+
+    pub trait TestServicePort {
+        fn run(&mut self);
+    }
+
+    pub struct Fake;
+
+    impl TestServicePort for Fake {
+        fn run(&mut self) {}
+    }
+
+    impl LocalHook for Fake {
+        fn reset(&mut self) {}
+    }
+}
+'''

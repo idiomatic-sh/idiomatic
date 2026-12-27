@@ -5,6 +5,7 @@ mod round2;
 mod round3;
 mod round3_codex;
 mod round4_codex;
+mod round6_codex;
 
 use super::super::factory;
 use crate::cases::{self, Case, CaseName, Expect, Word};
@@ -489,6 +490,31 @@ fn run_symtable_compile_checks() {
     assert_eq!(
         collect_semantic_diags("match_or.py", b"match x:\n    case 1 | y: pass\n"),
         vec![(18, 23)]
+    );
+    assert_eq!(
+        collect_semantic_diags("dup_kw_nfkc.py", "f(fi=1, \u{fb01}=2)\n".as_bytes()),
+        vec![(8, 13)]
+    );
+    assert_eq!(
+        collect_semantic_diags(
+            "dup_kw_many.py",
+            b"f(a=1, b=2, c=3, d=4, e=5, g=6, h=7, i=8, a=9)\n"
+        ),
+        vec![(42, 45)]
+    );
+    assert_eq!(
+        collect_semantic_diags(
+            "dup_param_nfkc.py",
+            "def f(fi, \u{fb01}): pass\n".as_bytes()
+        ),
+        vec![(10, 13)]
+    );
+    assert_eq!(
+        collect_semantic_diags(
+            "dup_param_many.py",
+            b"def f(a, b, c, d, e, g, h, i, a):\n    global i\n"
+        ),
+        vec![(30, 31), (45, 46)]
     );
 }
 

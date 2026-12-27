@@ -1,30 +1,32 @@
-//! Bind caller-selected sealed executables, engines, and recorder ports for batch querying.
+//! Bind caller-selected sealed executables and recorder ports for batch querying.
 
 use crate::inbound::use_cases::query;
-use crate::inbound::use_cases::query::interface::QueryUseCase;
+use crate::inbound::use_cases::query::interface::StreamingQueryUseCase;
 use crate::inbound::use_cases::query::multi_file::MultiFileQueryUseCase;
 use crate::inbound::use_cases::query::sealed::{SealedMultiFileQuery, SealedQuery};
 use crate::inbound::use_cases::query::types::{BatchCache, ExecutionWorkers};
 use instrumentation::Instruments;
-use ryo_engine::execute::interface::ExecuteServicePort;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_operators::compare::interface::CompareServicePort;
 
-/// Construct the sequential structural batch query workflow.
-#[must_use = "use the query workflow to evaluate source batches against the bound program"]
-pub fn new(engine: impl ExecuteServicePort, instruments: impl Instruments) -> impl QueryUseCase {
-    query::factory::new(engine, instruments)
+/// Construct a single-worker, uncached structural batch query workflow from a [`SealedQuery`].
+#[must_use = "use the query workflow to evaluate source batches against the sealed program"]
+pub fn new<P>(sealed: SealedQuery<P>, instruments: impl Instruments) -> impl StreamingQueryUseCase
+where
+    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+{
+    query::factory::new(sealed, instruments)
 }
 
-/// Construct a parallel, content-addressed warm-cached structural batch query workflow from a [`SealedQuery`].
+/// Construct a parallel, content-addressed warm-cached, streaming batch query workflow from a [`SealedQuery`].
 #[must_use = "use the query workflow to evaluate source batches against the sealed program"]
 pub fn new_parallel<P>(
     sealed: SealedQuery<P>,
     workers: ExecutionWorkers,
     cache: BatchCache,
     instruments: impl Instruments,
-) -> impl QueryUseCase
+) -> impl StreamingQueryUseCase
 where
     P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
 {

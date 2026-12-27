@@ -1097,57 +1097,49 @@ pub struct CallgrindMetrics {
 }
 
 /// Default curated `(package, operation, bmf_benchmark_name)` workloads for `ryo-replay callgrind`.
-const DEFAULT_CALLGRIND_CASES: [(&str, &str, &str); 10] = [
+pub(crate) const DEFAULT_CALLGRIND_CASES: [(&str, &str, &str); 10] = [
+    ("idiomatic-sh-ryo-ryoql", "ryoql.pattern", "ryoql/pattern"),
     (
-        "idiomatic-sh-ryo-engine",
-        "engine.completeness.sensitivity_of",
-        "engine/completeness.sensitivity_of",
+        "idiomatic-sh-ryo-ryoql",
+        "ryoql.query_tokens",
+        "ryoql/query_tokens",
     ),
     (
-        "idiomatic-sh-ryo-engine",
-        "engine.cross_file.receive_and_evaluate",
-        "engine/cross_file.receive_and_evaluate",
-    ),
-    (
-        "idiomatic-sh-ryo-engine",
-        "engine.scan.visit_and_publish",
-        "engine/scan.visit_and_publish",
-    ),
-    (
-        "idiomatic-sh-ryo-engine",
-        "engine.screen.contents_and_checks",
-        "engine/screen.contents_and_checks",
-    ),
-    (
-        "idiomatic-sh-ryo-engine",
-        "engine.screen.prepare_screens",
-        "engine/screen.prepare_screens",
+        "idiomatic-sh-ryo-plan",
+        "plan.pattern_plan",
+        "plan/pattern_plan",
     ),
     (
         "idiomatic-sh-ryo-operators",
-        "item.antijoin",
-        "operators/item.antijoin",
+        "operators.direct_match.compiler",
+        "operators/direct_match.compiler",
     ),
     (
         "idiomatic-sh-ryo-operators",
-        "item.axis",
-        "operators/item.axis",
+        "operators.direct_match.screener",
+        "operators/direct_match.screener",
     ),
     (
         "idiomatic-sh-ryo-operators",
-        "item.group-count",
-        "operators/item.group-count",
+        "operators.direct_match.token_roots",
+        "operators/direct_match.token_roots",
     ),
     (
         "idiomatic-sh-ryo-operators",
-        "kernel.graph-publish",
-        "operators/kernel.graph-publish",
+        "operators.direct_match.evaluator",
+        "operators/direct_match.evaluator",
     ),
     (
         "idiomatic-sh-ryo-operators",
-        "kernel.sorted-band",
-        "operators/kernel.sorted-band",
+        "operators.direct_match.flow_reachability",
+        "operators/direct_match.flow_reachability",
     ),
+    (
+        "idiomatic-sh-ryo-operators",
+        "operators.direct_walk.file_walker",
+        "operators/direct_walk.file_walker",
+    ),
+    ("idiomatic-sh-ryo-query", "query", "query/query"),
 ];
 
 /// Fixed simulated cache hierarchy passed to Valgrind Callgrind for hardware-independent counts.

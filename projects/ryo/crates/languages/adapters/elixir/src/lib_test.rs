@@ -14,6 +14,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeFacts, NodeInterest, NodeLookup, SemanticEdge, WalkDecision,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::contract::{
+    ProviderContractSpec, check_provider_invariants,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
@@ -206,7 +209,7 @@ fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkE
     assert_eq!(
         grammar.fields.0.len(),
         10_usize,
-        "field vocabulary must match tree-sitter-elixir"
+        "field vocabulary must match Elixir field roles"
     );
     assert_ne!(
         grammar.fixed.0.len(),
@@ -385,9 +388,6 @@ fn refuses() {
 
 #[test]
 fn provider_invariants() {
-    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
-        ProviderContractSpec, check_provider_invariants,
-    };
     let provider = crate::factory::new(QuietKit);
     check_provider_invariants(
         &provider,

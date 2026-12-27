@@ -3,7 +3,7 @@
 use super::super::constants::{IMPORTANT_BANG, IMPORTANT_KEYWORD};
 use super::super::schemas;
 use super::super::types::{
-    CloseDelim, CssNodeRecord, CssSlice, CssSource, FactMiss, ShapeBuffer, SourcePos,
+    CloseDelim, CssNodeRecord, CssSlice, CssSource, ExprKeyScratch, FactMiss, SourcePos,
 };
 use super::facts;
 use crate::domain::nodes::types::Node;
@@ -83,12 +83,13 @@ const fn classify_delimiter(token: &Token<'_>) -> BlockDelimiter {
     }
 }
 
-/// Position-independent structural expression key for CSS preludes, declarations, functions, and simple blocks.
-pub(super) fn node_expression_key(
+/// Write a position-independent structural expression key into reusable `scratch` without heap churn.
+pub(in super::super) fn write_node_expression_key<'s>(
     record: &CssNodeRecord,
     source: CssSource<'_>,
     bom: Offset,
-) -> Result<SyntaxValue, FactMiss> {
+    scratch: &'s mut ExprKeyScratch,
+) -> Result<&'s str, FactMiss> {
     if !matches!(
         record.kind,
         Node::Prelude | Node::Declaration | Node::Function | Node::SimpleBlock
@@ -96,7 +97,6 @@ pub(super) fn node_expression_key(
         return Err(FactMiss::Inapplicable);
     }
     let slice = facts::span_slice(source, bom, record.span)?;
-    let mut normalizer = ShapeNormalizer(ShapeBuffer(String::with_capacity(slice.0.len())));
     let start_offset = if record.kind == Node::Declaration {
         let mut parser = make_parser(slice.0);
         let mut saw_colon = ColonSeen::No;
@@ -113,28 +113,40 @@ pub(super) fn node_expression_key(
     } else {
         SourcePos(0)
     };
-    normalizer.append_normalized_tokens(slice, start_offset);
+    scratch.buf.clear();
+    scratch.delims.clear();
+    ShapeNormalizer(scratch).append_normalized_tokens(slice, start_offset);
     let trimmed = if record.kind == Node::Declaration {
-        strip_trailing_important(normalizer.0.0.trim())
+        strip_trailing_important(scratch.buf.trim())
     } else {
-        normalizer.0.0.trim()
+        scratch.buf.trim()
     };
     if trimmed.is_empty() {
         return Err(FactMiss::Inapplicable);
     }
+    Ok(trimmed)
+}
+
+/// Position-independent structural expression key for CSS preludes, declarations, functions, and simple blocks.
+pub(in super::super) fn node_expression_key(
+    record: &CssNodeRecord,
+    source: CssSource<'_>,
+    bom: Offset,
+    scratch: &mut ExprKeyScratch,
+) -> Result<SyntaxValue, FactMiss> {
+    let trimmed = write_node_expression_key(record, source, bom, scratch)?;
     Ok(SyntaxValue::Expression(ExpressionKey {
         shape: trimmed.into(),
         literals: Vec::new().into_boxed_slice(),
     }))
 }
 
-/// Stateful accumulator building a normalized CSS expression-key shape buffer.
-struct ShapeNormalizer(ShapeBuffer);
+/// Stateful accumulator building a normalized CSS expression-key shape into reusable scratch.
+struct ShapeNormalizer<'a>(&'a mut ExprKeyScratch);
 
-impl ShapeNormalizer {
-    /// Append comment-free, whitespace-normalized tokens from `slice[start_offset..]` into `self.0`.
+impl ShapeNormalizer<'_> {
+    /// Append comment-free, whitespace-normalized tokens from `slice[start_offset..]` into `self.0.buf`.
     fn append_normalized_tokens(&mut self, slice: CssSlice<'_>, start_offset: SourcePos) {
-        let mut stack: Vec<CloseDelim> = Vec::with_capacity(8_usize);
         let mut shift = start_offset;
         let Some(initial) = slice.0.get(shift.0..) else {
             return;
@@ -150,7 +162,7 @@ impl ShapeNormalizer {
             let abs_start = SourcePos(shift.0 + local_start.0);
             let abs_end = SourcePos(shift.0 + local_end.0);
             if matches!(token, Token::WhiteSpace(_) | Token::Comment(_)) {
-                if !self.0.0.is_empty() {
+                if !self.0.buf.is_empty() {
                     pending_space = PendingSpace::Emit;
                 }
                 continue;
@@ -158,38 +170,38 @@ impl ShapeNormalizer {
             match classify_delimiter(&token) {
                 BlockDelimiter::Open(close_ch) => {
                     if pending_space == PendingSpace::Emit {
-                        self.0.0.push(' ');
+                        self.0.buf.push(' ');
                         pending_space = PendingSpace::None;
                     }
                     if let Some(tok_text) = slice.0.get(abs_start.0..abs_end.0) {
-                        self.0.0.push_str(tok_text);
+                        self.0.buf.push_str(tok_text);
                     }
-                    stack.push(close_ch);
+                    self.0.delims.push(close_ch);
                     shift = abs_end;
                     let Some(rest) = slice.0.get(shift.0..) else {
                         break;
                     };
                     parser = make_parser(rest);
                 }
-                BlockDelimiter::Close(close_ch) if stack.last() == Some(&close_ch) => {
-                    if let Some(popped) = stack.pop() {
+                BlockDelimiter::Close(close_ch) if self.0.delims.last() == Some(&close_ch) => {
+                    if let Some(popped) = self.0.delims.pop() {
                         pending_space = PendingSpace::None;
-                        self.0.0.push(popped.0);
+                        self.0.buf.push(popped.0);
                     }
                 }
                 BlockDelimiter::Close(_) | BlockDelimiter::Other => {
                     if pending_space == PendingSpace::Emit {
-                        self.0.0.push(' ');
+                        self.0.buf.push(' ');
                         pending_space = PendingSpace::None;
                     }
                     if let Some(tok_text) = slice.0.get(abs_start.0..abs_end.0) {
-                        self.0.0.push_str(tok_text);
+                        self.0.buf.push_str(tok_text);
                     }
                 }
             }
         }
-        while let Some(close_ch) = stack.pop() {
-            self.0.0.push(close_ch.0);
+        while let Some(close_ch) = self.0.delims.pop() {
+            self.0.buf.push(close_ch.0);
         }
     }
 }

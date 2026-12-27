@@ -1,195 +1,277 @@
-//! Batch structural query use-case implementation.
+//! Canonical batch and streaming structural query use case (single- or multi-worker, warm-cached).
 
-use super::errors::QueryError;
-use super::interface::QueryUseCase;
-use super::types::{
-    ActiveProfileRecorder, BatchExecutionStats, BatchPath, DiagnosticStage, FileDiagnostic,
-    FileFindings, FileIndex, ProfileRecorder, ProfileRecording, QueryPoint, QueryReport,
-    QueryRequest, QuietProfileRecorder, RejectedFile, SourceFile,
+use super::cache::CacheTable;
+use super::constants::{
+    WARM_CACHE_CREATED_OUTCOME, WARM_CACHE_LOAD_POINT, WARM_CACHE_LOADED_OUTCOME,
 };
-use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_engine::execute::interface::ExecuteServicePort;
-use ryo_engine::execute::types::FileInput;
-use ryo_language::author::types::ByteSlice;
-use ryo_language::connection::errors::WalkError;
-use ryo_language::{NameText, SyntaxAcceptance};
-use ryo_operators::direct_match::schema::{ExtractPlan, FileExecutionOutcome};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use super::errors::QueryError;
+use super::interface::{FileLoaderPort, QuerySinkPort, QueryUseCase, StreamingQueryUseCase};
+use super::scheduler::{WorkerFailure, run_scheduled_pool};
+use super::sealed::SealedQuery;
+use super::staging::{CollectingSink, InMemoryFileLoader};
+use super::types::{
+    ActiveProfileRecorder, BatchCache, BatchExecutionStats, CacheLoadOutcome, ExecutionWorkers,
+    ProfileRecorder, ProfileRecording, QueryPoint, QueryReport, QueryRequest, QuietProfileRecorder,
+    StreamFileEntry, StreamQueryReport, StreamQueryRequest,
+};
+use super::worker::SingleFileWorkload;
+use instrumentation::{
+    CountAmount, CountName, Instruments, MeasurementCount, PointName, outcome_literal,
+    point_literal,
+};
+use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 
-/// Co-mutated sequential batch output buffers and counters accumulated across input files.
-struct BatchAccumulator {
-    /// Emitted findings per file with at least one match.
-    files: Vec<FileFindings>,
-    /// Files rejected by the language parser.
-    rejected_files: Vec<RejectedFile>,
-    /// Diagnostics emitted during Stage-1 parsing.
-    diagnostics: Vec<FileDiagnostic>,
-    /// Batch execution and rejection counters.
-    stats: BatchExecutionStats,
-}
-
-impl BatchAccumulator {
-    /// Create an empty batch accumulator.
-    const fn new() -> Self {
-        Self {
-            files: Vec::new(),
-            rejected_files: Vec::new(),
-            diagnostics: Vec::new(),
-            stats: BatchExecutionStats::zero(),
-        }
-    }
-
-    /// Record one accepted or rejected file execution outcome without redundant path or diagnostic clones.
-    fn record_file_outcome(
-        &mut self,
-        index: FileIndex,
-        path: BatchPath,
-        outcome: FileExecutionOutcome,
-    ) -> Result<(), QueryError> {
-        if !outcome.hits.is_empty() {
-            self.files.push(FileFindings {
-                file_index: index,
-                hits: outcome.hits,
-            });
-        }
-        match outcome.acceptance {
-            SyntaxAcceptance::Accepted => {
-                if !outcome.diagnostics.is_empty() {
-                    self.diagnostics.push(FileDiagnostic {
-                        file_index: index,
-                        path,
-                        stage: DiagnosticStage::StageOne,
-                        spans: outcome.diagnostics,
-                    });
-                }
-                Ok(())
-            }
-            SyntaxAcceptance::Rejected => {
-                self.stats.files_rejected = self.stats.files_rejected.saturating_add(1_usize);
-                if !outcome.diagnostics.is_empty() {
-                    let mut spans = Vec::with_capacity(outcome.diagnostics.len());
-                    spans.extend_from_slice(&outcome.diagnostics);
-                    self.diagnostics.push(FileDiagnostic {
-                        file_index: index,
-                        path: path.clone(),
-                        stage: DiagnosticStage::StageOne,
-                        spans,
-                    });
-                }
-                self.rejected_files.push(RejectedFile {
-                    file_index: index,
-                    path,
-                    diagnostics: outcome.diagnostics,
-                });
-                Ok(())
-            }
-            SyntaxAcceptance::Undetermined => Err(QueryError::Walk(WalkError::Library)),
-        }
-    }
-
-    /// Record a syntax rejection returned directly as `Err(WalkError::Rejected)`.
-    fn record_walk_rejection(&mut self, index: FileIndex, path: BatchPath) {
-        self.stats.files_rejected = self.stats.files_rejected.saturating_add(1_usize);
-        self.rejected_files.push(RejectedFile {
-            file_index: index,
-            path,
-            diagnostics: Vec::new(),
-        });
-    }
-}
-
-/// Orchestrate sequential quiet or profiled batch execution over an injected `ExecuteServicePort`.
-#[derive(Debug)]
-pub(super) struct QueryUseCaseImpl<E: ExecuteServicePort, I: Instruments> {
-    /// Zero-copy per-file execution engine bound to one compiled program.
-    engine: E,
+/// Canonical single- or multi-worker, warm-cached, streaming batch query use case bound to [`SealedQuery`].
+pub(super) struct QueryUseCaseImpl<P, I> {
+    /// Sealed executable binding compiled `DirectProgram`, native provider `P`, and fingerprint.
+    sealed: SealedQuery<P>,
+    /// Concurrency policy (`Single` or `Parallel(n)`).
+    workers: ExecutionWorkers,
+    /// Content-addressed warm cache configuration.
+    cache: BatchCache,
     /// Instrumentation recorder selected at composition.
     instruments: I,
 }
 
-impl<E: ExecuteServicePort, I: Instruments> QueryUseCaseImpl<E, I> {
-    /// Bind the execution engine and instrumentation recorder.
-    pub(super) const fn new(engine: E, instruments: I) -> Self {
+impl<P, I> QueryUseCaseImpl<P, I>
+where
+    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    I: Instruments,
+{
+    /// Construct the canonical batch query use case from a [`SealedQuery`].
+    pub(super) const fn new(
+        sealed: SealedQuery<P>,
+        workers: ExecutionWorkers,
+        cache: BatchCache,
+        instruments: I,
+    ) -> Self {
         Self {
-            engine,
+            sealed,
+            workers,
+            cache,
             instruments,
         }
     }
 
-    /// Run the batch sequentially under static profiling strategy `R`, preserving hits and diagnostics.
-    fn execute_batch_with<R>(
-        &mut self,
-        source_files: Vec<SourceFile>,
-    ) -> Result<QueryReport, QueryError>
+    /// Run a streaming batch under static profiling strategy `R` on the shared LPT work-stealing
+    /// scheduler with 96 MiB in-flight byte budgeting, lazy `pread` warm cache, and atomic flush.
+    fn execute_stream_with<R, L, S>(
+        &self,
+        entries: &[StreamFileEntry],
+        loader: &L,
+        sink: &S,
+    ) -> Result<StreamQueryReport, QueryError>
     where
         R: ProfileRecorder,
+        L: FileLoaderPort,
+        S: QuerySinkPort,
     {
-        let mut acc = BatchAccumulator::new();
-        let mut unused_rows = Vec::new();
-        let mut profile = R::new_worker_state(&self.engine)?;
+        let fingerprint = self.sealed.fingerprint();
+        let domain = self.sealed.domain();
+        let mut cache_table = CacheTable::load(&self.cache, fingerprint, domain)?;
+        let cache_load = cache_table.load_outcome();
+        match cache_load {
+            CacheLoadOutcome::Loaded => {
+                self.instruments.outcome(
+                    point_literal(WARM_CACHE_LOAD_POINT),
+                    outcome_literal(WARM_CACHE_LOADED_OUTCOME),
+                );
+            }
+            CacheLoadOutcome::Created => {
+                self.instruments.outcome(
+                    point_literal(WARM_CACHE_LOAD_POINT),
+                    outcome_literal(WARM_CACHE_CREATED_OUTCOME),
+                );
+            }
+            CacheLoadOutcome::Disabled => {}
+        }
 
-        for (index, file) in source_files.into_iter().enumerate() {
-            let input = FileInput {
-                path: NameText::from(file.path.0.as_str()),
-                source: ByteSlice::from(file.source.0.as_slice()),
-            };
-            unused_rows.clear();
-            let eval_step = catch_unwind(AssertUnwindSafe(|| {
-                let sink = R::sink(&mut profile);
-                self.engine
-                    .execute_and_extract(ExtractPlan::None, input, sink, &mut unused_rows)
-            }));
-            let Ok(eval_result) = eval_step else {
-                return Err(QueryError::WorkerPanicked);
-            };
-            acc.stats.files_executed = acc.stats.files_executed.saturating_add(1_usize);
-            match eval_result {
-                Ok(outcome) => acc.record_file_outcome(FileIndex(index), file.path, outcome)?,
-                Err(WalkError::Rejected) => acc.record_walk_rejection(FileIndex(index), file.path),
-                Err(err) => return Err(QueryError::Walk(err)),
+        let recorder = cache_table.new_recorder();
+        let workload = SingleFileWorkload::<P, I, R, L, S>::new(
+            &self.sealed,
+            &self.instruments,
+            entries,
+            loader,
+            sink,
+            &cache_table,
+            &recorder,
+        );
+        let outputs = run_scheduled_pool(&workload, entries.len(), self.workers);
+        cache_table.release_entries();
+
+        let mut merged_failure = WorkerFailure::None;
+        let mut live_file_indices = Vec::new();
+        let mut replayed_file_indices = Vec::new();
+        let mut total_stats = BatchExecutionStats::zero();
+        let mut worker_profiles = Vec::with_capacity(outputs.len());
+        for out in outputs {
+            merged_failure.merge(out.failure);
+            live_file_indices.extend(out.live_file_indices);
+            replayed_file_indices.extend(out.replayed_file_indices);
+            total_stats.files_executed = total_stats
+                .files_executed
+                .saturating_add(out.stats.files_executed);
+            total_stats.files_from_cache = total_stats
+                .files_from_cache
+                .saturating_add(out.stats.files_from_cache);
+            total_stats.files_rejected = total_stats
+                .files_rejected
+                .saturating_add(out.stats.files_rejected);
+            total_stats.files_rejected_live = total_stats
+                .files_rejected_live
+                .saturating_add(out.stats.files_rejected_live);
+            worker_profiles.push(out.profile);
+        }
+        match merged_failure {
+            WorkerFailure::None => {}
+            WorkerFailure::Indexed { error, .. } | WorkerFailure::Unindexed(error) => {
+                return Err(error);
             }
         }
-        Ok(QueryReport {
-            files: acc.files,
-            rejected_files: acc.rejected_files,
-            diagnostics: acc.diagnostics,
-            stats: acc.stats,
-            profile: R::finish([profile]),
+        cache_table.absorb_recorded(recorder)?;
+        cache_table.flush(fingerprint)?;
+
+        live_file_indices.sort_unstable();
+        replayed_file_indices.sort_unstable();
+        Ok(StreamQueryReport {
+            live_file_indices,
+            replayed_file_indices,
+            stats: total_stats,
+            cache_load,
+            profile: R::finish(worker_profiles),
         })
     }
-}
 
-impl<E: ExecuteServicePort, I: Instruments> QueryUseCase for QueryUseCaseImpl<E, I> {
-    fn query(&mut self, request: QueryRequest) -> Result<QueryReport, QueryError> {
-        let start = self.instruments.enter(PointName::from(QueryPoint::Run));
-        let rows_in = u64::try_from(request.files.len()).unwrap_or(u64::MAX);
-        let verdict = if request.files.is_empty() {
-            Err(QueryError::EmptyFiles)
-        } else {
-            match request.recording {
-                ProfileRecording::Off => {
-                    self.execute_batch_with::<QuietProfileRecorder>(request.files)
-                }
-                ProfileRecording::On => {
-                    self.execute_batch_with::<ActiveProfileRecorder>(request.files)
-                }
+    /// Dispatch once at the streaming boundary to a monomorphized static profiling strategy.
+    fn execute_stream<L, S>(
+        &self,
+        request: &StreamQueryRequest,
+        loader: &L,
+        sink: &S,
+    ) -> Result<StreamQueryReport, QueryError>
+    where
+        L: FileLoaderPort,
+        S: QuerySinkPort,
+    {
+        if request.files.is_empty() {
+            return Err(QueryError::EmptyFiles);
+        }
+        match request.recording {
+            ProfileRecording::Off => {
+                self.execute_stream_with::<QuietProfileRecorder, L, S>(&request.files, loader, sink)
             }
-        };
-        let rows_out = match &verdict {
-            Ok(report) => u64::try_from(report.files.len()).unwrap_or(u64::MAX),
-            Err(_) => 0_u64,
-        };
+            ProfileRecording::On => self.execute_stream_with::<ActiveProfileRecorder, L, S>(
+                &request.files,
+                loader,
+                sink,
+            ),
+        }
+    }
+
+    /// Record standard `query.run` instrumentation counts on completion.
+    fn record_query_run(
+        &self,
+        start: I::Start,
+        rows_in: usize,
+        rows_out: usize,
+        stats: BatchExecutionStats,
+    ) {
+        let to_u64 = super::constants::usize_to_u64;
         let counts = [
             MeasurementCount {
                 name: CountName::from("rows_in"),
-                value: CountAmount::from(rows_in),
+                value: CountAmount::from(to_u64(rows_in)),
             },
             MeasurementCount {
                 name: CountName::from("rows_out"),
-                value: CountAmount::from(rows_out),
+                value: CountAmount::from(to_u64(rows_out)),
+            },
+            MeasurementCount {
+                name: CountName::from("files_executed"),
+                value: CountAmount::from(to_u64(stats.files_executed)),
+            },
+            MeasurementCount {
+                name: CountName::from("files_from_cache"),
+                value: CountAmount::from(to_u64(stats.files_from_cache)),
+            },
+            MeasurementCount {
+                name: CountName::from("files_rejected"),
+                value: CountAmount::from(to_u64(stats.files_rejected)),
             },
         ];
         self.instruments.leave(start, &counts);
+    }
+}
+
+impl<P, I> QueryUseCase for QueryUseCaseImpl<P, I>
+where
+    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    I: Instruments,
+{
+    fn query(&mut self, request: QueryRequest) -> Result<QueryReport, QueryError> {
+        let start = self.instruments.enter(PointName::from(QueryPoint::Run));
+        let rows_in = request.files.len();
+        let (entries, loader) = InMemoryFileLoader::from_sources(request.files);
+        let sink = CollectingSink::new();
+        let stream_req = StreamQueryRequest {
+            files: entries,
+            recording: request.recording,
+        };
+        let verdict = match self.execute_stream(&stream_req, &loader, &sink) {
+            Ok(summary) => {
+                let (files, rejected_files, diagnostics) = sink.into_sorted();
+                Ok(QueryReport {
+                    files,
+                    rejected_files,
+                    diagnostics,
+                    live_file_indices: summary.live_file_indices,
+                    replayed_file_indices: summary.replayed_file_indices,
+                    stats: summary.stats,
+                    cache_load: summary.cache_load,
+                    profile: summary.profile,
+                })
+            }
+            Err(err) => Err(err),
+        };
+        let (rows_out, stats) = match &verdict {
+            Ok(report) => (report.files.len(), report.stats),
+            Err(_) => (0_usize, BatchExecutionStats::zero()),
+        };
+        self.record_query_run(start, rows_in, rows_out, stats);
+        verdict
+    }
+}
+
+impl<P, I> StreamingQueryUseCase for QueryUseCaseImpl<P, I>
+where
+    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+    I: Instruments,
+{
+    fn query_stream<L, S>(
+        &mut self,
+        request: StreamQueryRequest,
+        loader: &L,
+        sink: &S,
+    ) -> Result<StreamQueryReport, QueryError>
+    where
+        L: FileLoaderPort,
+        S: QuerySinkPort,
+    {
+        let start = self.instruments.enter(PointName::from(QueryPoint::Run));
+        let rows_in = request.files.len();
+        let verdict = self.execute_stream(&request, loader, sink);
+        let (rows_out, stats) = match &verdict {
+            Ok(report) => (
+                report
+                    .live_file_indices
+                    .len()
+                    .saturating_add(report.replayed_file_indices.len()),
+                report.stats,
+            ),
+            Err(_) => (0_usize, BatchExecutionStats::zero()),
+        };
+        self.record_query_run(start, rows_in, rows_out, stats);
         verdict
     }
 }

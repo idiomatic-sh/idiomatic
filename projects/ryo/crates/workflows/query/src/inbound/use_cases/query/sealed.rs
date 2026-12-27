@@ -20,8 +20,10 @@ use ryo_operators::compare::interface::CompareServicePort as _;
 use ryo_operators::compare::schema::{CompareProgram, ExtractProgram};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
-use ryo_operators::direct_match::schema::DirectProgram;
-use ryo_plan::compare_plan::types::{CompareCellType, QueryPlan, StageOneMatch};
+use ryo_operators::direct_match::schema::{DirectProgram, ProgramProfile};
+use ryo_plan::compare_plan::types::{
+    CompareCellType, ComparePlan, ExtractPlan, QueryPlan, StageOneMatch,
+};
 use ryo_plan::pattern_plan::types::MatchPlan;
 use sha2::{Digest as _, Sha256};
 use std::cell::Cell;
@@ -81,14 +83,13 @@ impl Sha256Hasher {
 
     /// Feed a length-prefixed byte slice directly into the SHA-256 stream.
     fn write_len_bytes(&mut self, bytes: &[u8]) {
-        let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        self.inner.update(len.to_le_bytes());
+        self.write_count(bytes.len());
         self.inner.update(bytes);
     }
 
     /// Feed a `usize` value in canonical little-endian 64-bit encoding.
     fn write_count(&mut self, value: usize) {
-        let wide = u64::try_from(value).unwrap_or(u64::MAX);
+        let wide = super::constants::usize_to_u64(value);
         self.inner.update(wide.to_le_bytes());
     }
 
@@ -304,6 +305,8 @@ pub struct SealedQuery<P> {
     fingerprint: ProgramFingerprint,
     /// Validated hit-identity domain enforced on warm-cache decode and insertion.
     domain: CacheIdentityDomain,
+    /// Ordered vocabulary syntax kind names indexed by `KindBits` for explain/profile reporting.
+    kind_names: Box<[Box<str>]>,
 }
 
 impl<P> SealedQuery<P>
@@ -362,11 +365,14 @@ where
             rule_count: program.profile.rules.0,
             kind_count: vocab.kinds.0.len(),
         };
+        let kind_names: Box<[Box<str>]> =
+            vocab.kinds.0.iter().map(|kind| Box::from(kind.0)).collect();
         Ok(Self {
             program,
             provider,
             fingerprint,
             domain,
+            kind_names,
         })
     }
 
@@ -382,12 +388,32 @@ where
         self.domain
     }
 
-    /// Construct a worker-local execution engine bound strictly to this sealed executable.
-    pub(crate) fn build_worker_engine<I>(&self, instruments: I) -> impl ExecuteServicePort + '_
+    /// Borrow the static compile-time [`ProgramProfile`] for explain/hygiene inspection.
+    #[must_use]
+    pub const fn program_profile(&self) -> &ProgramProfile {
+        &self.program.profile
+    }
+
+    /// Borrow the ordered vocabulary syntax kind names indexed by `KindBits`.
+    #[must_use]
+    pub fn kind_names(&self) -> &[Box<str>] {
+        &self.kind_names
+    }
+
+    /// Borrow the compiled [`DirectProgram`] for worker-local execution.
+    pub(crate) const fn program(&self) -> &DirectProgram {
+        &self.program
+    }
+
+    /// Construct a worker-local `DirectMatchServicePort` bound strictly to this sealed provider.
+    pub(crate) fn build_worker_direct_match<I>(
+        &self,
+        instruments: I,
+    ) -> impl DirectMatchServicePort + '_
     where
         I: Instruments,
     {
-        build_worker_engine(self.program.clone(), &self.provider, instruments)
+        build_direct_match(&self.provider, instruments)
     }
 }
 
@@ -400,18 +426,41 @@ pub(crate) enum CompiledStageOneMatch {
     Present(Box<DirectProgram>),
 }
 
+/// Inputs required to compile a fused multi-rule 2-stage pack into [`SealedMultiFileQuery`].
+#[derive(Clone, Debug)]
+pub struct MultiFilePackInputs<'a> {
+    /// Logical adapter identifier baked into the derived cache fingerprint.
+    pub adapter_id: &'a str,
+    /// Stage-1 ordinary match plans for rules declaring single-file matching.
+    pub match_plans: &'a [MatchPlan],
+    /// Caller-assigned rule ordinal corresponding to each plan in `match_plans`.
+    pub match_rule_ordinals: Vec<usize>,
+    /// Merged Stage-1 summary extraction plan across all pack rules.
+    pub extract_plan: &'a ExtractPlan,
+    /// Stage-2 comparison plans for rules declaring cross-file comparisons.
+    pub compare_plans: &'a [ComparePlan],
+    /// Caller-assigned rule ordinal corresponding to each plan in `compare_plans`.
+    pub compare_rule_ordinals: Vec<usize>,
+    /// Expected caller-hosted relation schemas validated prior to Stage-2 execution.
+    pub expected_hosted_schemas: Vec<ExpectedHostedSchema>,
+}
+
 /// Sealed 2-stage multi-file executable retaining the compiled ordinary Stage-1 `DirectProgram`,
 /// Stage-1 `ExtractProgram`, Stage-2 `CompareProgram`, expected hosted schemas, and provider `P`.
 #[derive(Clone, Debug)]
 pub struct SealedMultiFileQuery<P> {
     /// Physically compiled ordinary Stage-1 match program when declared in the query plan.
     stage_one_match: CompiledStageOneMatch,
+    /// Mapping from compiled Stage-1 rule ordinal to caller-assigned pack rule ordinal.
+    match_rule_ordinals: Box<[usize]>,
     /// Zero-clause `DirectProgram` used to run canonical `execute_diagnosed` on screened files.
     empty_program: DirectProgram,
     /// Physically compiled Stage-1 summary extraction program (compiled with `provider.capabilities()`).
     extract: ExtractProgram,
     /// Physically compiled Stage-2 hash-indexed comparison program.
     compare: CompareProgram,
+    /// Mapping from compiled Stage-2 rule ordinal to caller-assigned pack rule ordinal.
+    compare_rule_ordinals: Box<[usize]>,
     /// Complete expected hosted relation schemas validated before Stage-2 execution.
     expected_hosted_schemas: Vec<ExpectedHostedSchema>,
     /// Native language syntax-tree and suppression-policy provider bound at compile time.
@@ -439,6 +488,53 @@ where
         expected_hosted_schemas: Vec<ExpectedHostedSchema>,
         instruments: impl Instruments,
     ) -> Result<Self, SealedCompileError> {
+        let (match_plans, match_ordinals): (Vec<MatchPlan>, Vec<usize>) =
+            match &query_plan.match_plan {
+                StageOneMatch::Absent => (Vec::new(), Vec::new()),
+                StageOneMatch::Present(plan) => (vec![plan.as_ref().clone()], vec![0_usize]),
+            };
+        let (compare_plans, compare_ordinals): (Vec<ComparePlan>, Vec<usize>) =
+            if query_plan.compare_plan.clauses.is_empty() {
+                (Vec::new(), Vec::new())
+            } else {
+                (vec![query_plan.compare_plan.clone()], vec![0_usize])
+            };
+        Self::compile_pack(
+            provider,
+            MultiFilePackInputs {
+                adapter_id,
+                match_plans: &match_plans,
+                match_rule_ordinals: match_ordinals,
+                extract_plan: &query_plan.extract_plan,
+                compare_plans: &compare_plans,
+                compare_rule_ordinals: compare_ordinals,
+                expected_hosted_schemas,
+            },
+            instruments,
+        )
+    }
+
+    /// Compile a fused multi-rule 2-stage pack against `provider`'s live grammar and capabilities,
+    /// preserving each rule's caller-assigned ordinal across both Stage-1 matches and Stage-2 comparisons.
+    ///
+    /// # Errors
+    /// Returns [`SealedCompileError::EmptyProviderIdentity`] if `provider.provider_identity()` is
+    /// empty or whitespace-only, or rejects unsupported provider properties, invalid regexes,
+    /// Cartesian joins, or schema errors.
+    pub fn compile_pack(
+        provider: P,
+        inputs: MultiFilePackInputs<'_>,
+        instruments: impl Instruments,
+    ) -> Result<Self, SealedCompileError> {
+        let MultiFilePackInputs {
+            adapter_id,
+            match_plans,
+            match_rule_ordinals,
+            extract_plan,
+            compare_plans,
+            compare_rule_ordinals,
+            expected_hosted_schemas,
+        } = inputs;
         let vocab = provider.grammar();
         let capabilities = provider.capabilities();
         let provider_identity = provider.provider_identity();
@@ -449,26 +545,25 @@ where
             ryo_operators::direct_match::concepts::compiler::factory::new(instruments.clone());
         let empty_program =
             compiler.compile_with_capabilities(&vocab.grammar, capabilities, &[])?;
-        let stage_one_match = match &query_plan.match_plan {
-            StageOneMatch::Absent => CompiledStageOneMatch::Absent,
-            StageOneMatch::Present(plan) => {
-                CompiledStageOneMatch::Present(Box::new(compiler.compile_with_capabilities(
-                    &vocab.grammar,
-                    capabilities,
-                    std::slice::from_ref(plan.as_ref()),
-                )?))
-            }
+        let stage_one_match = if match_plans.is_empty() {
+            CompiledStageOneMatch::Absent
+        } else {
+            CompiledStageOneMatch::Present(Box::new(compiler.compile_with_capabilities(
+                &vocab.grammar,
+                capabilities,
+                match_plans,
+            )?))
         };
         let compare_service = ryo_operators::compare::factory::new(instruments);
         let extract = compare_service.compile_extract_with_capabilities(
             &vocab.grammar,
             capabilities,
-            &query_plan.extract_plan,
+            extract_plan,
         )?;
-        let compare = if query_plan.compare_plan.clauses.is_empty() {
+        let compare = if compare_plans.is_empty() {
             compare_service.compile(&[])?
         } else {
-            compare_service.compile(std::slice::from_ref(&query_plan.compare_plan))?
+            compare_service.compile(compare_plans)?
         };
 
         let mut hasher = Sha256Hasher::new(MULTI_FILE_DOMAIN);
@@ -478,7 +573,15 @@ where
             &vocab,
             capabilities,
         );
-        query_plan.hash(&mut hasher);
+        hasher.write_count(match_plans.len());
+        for plan in match_plans {
+            plan.hash(&mut hasher);
+        }
+        extract_plan.hash(&mut hasher);
+        hasher.write_count(compare_plans.len());
+        for plan in compare_plans {
+            plan.hash(&mut hasher);
+        }
         expected_hosted_schemas.hash(&mut hasher);
         let (rule_count, clause_count) = match &stage_one_match {
             CompiledStageOneMatch::Absent => (0_usize, 0_usize),
@@ -490,9 +593,11 @@ where
 
         Ok(Self {
             stage_one_match,
+            match_rule_ordinals: match_rule_ordinals.into_boxed_slice(),
             empty_program,
             extract,
             compare,
+            compare_rule_ordinals: compare_rule_ordinals.into_boxed_slice(),
             expected_hosted_schemas,
             provider,
             fingerprint,
@@ -529,6 +634,24 @@ where
         match &self.stage_one_match {
             CompiledStageOneMatch::Absent => 0_usize,
             CompiledStageOneMatch::Present(prog) => prog.profile.clauses.0,
+        }
+    }
+
+    /// Map a compiled Stage-1 match rule ordinal back to its caller-assigned pack rule ordinal.
+    #[inline]
+    pub(crate) fn map_match_rule(&self, compiled_rule: usize) -> usize {
+        match self.match_rule_ordinals.get(compiled_rule) {
+            Some(&ordinal) => ordinal,
+            None => compiled_rule,
+        }
+    }
+
+    /// Map a compiled Stage-2 compare rule ordinal back to its caller-assigned pack rule ordinal.
+    #[inline]
+    pub(crate) fn map_compare_rule(&self, compiled_rule: usize) -> usize {
+        match self.compare_rule_ordinals.get(compiled_rule) {
+            Some(&ordinal) => ordinal,
+            None => compiled_rule,
         }
     }
 

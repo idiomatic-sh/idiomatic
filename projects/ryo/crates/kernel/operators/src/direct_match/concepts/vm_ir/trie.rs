@@ -2,7 +2,7 @@
 
 use super::fused::{ExactLineMap, ExcludePrefixIndex, MinLenIndex, OwnerKindMap};
 use super::schema::{ClauseFastGate, TrieId};
-use super::search::{CompiledAsciiCiMultiNeedle, CompiledByteRegexSet};
+use super::search::{CompiledAsciiCiMultiNeedle, CompiledByteRegex, CompiledByteRegexSet};
 use crate::direct_match::schema::ClauseId;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_tree::schema::SemanticEdge;
@@ -105,6 +105,8 @@ pub(crate) struct TextHashData {
     pub(crate) last_byte: [u64; 2],
     /// Exact byte-slice to child `TrieId` hash table.
     pub(crate) map: FxHashMap<Box<[u8]>, TrieId>,
+    /// Union of clause ordinals reachable through non-wildcard branches of this table.
+    pub(crate) branch_clauses: ClauseSet,
 }
 
 /// Fast byte-slice to `TrieId` lookup with length, exact-length bitmask, and ASCII edge-byte pre-filters.
@@ -168,8 +170,12 @@ impl AsciiEdgeMask {
     }
 }
 
-impl From<Vec<(Box<[u8]>, TrieId)>> for TextTrie {
-    fn from(mut entries: Vec<(Box<[u8]>, TrieId)>) -> Self {
+impl TextTrie {
+    /// Build a `TextTrie` from exact byte-slice branches and their reachable clause set.
+    pub(crate) fn from_entries(
+        mut entries: Vec<(Box<[u8]>, TrieId)>,
+        branch_clauses: ClauseSet,
+    ) -> Self {
         if entries.is_empty() {
             return Self::Empty;
         }
@@ -236,7 +242,15 @@ impl From<Vec<(Box<[u8]>, TrieId)>> for TextTrie {
             first_byte: first_byte.finish(),
             last_byte: last_byte.finish(),
             map: raw,
+            branch_clauses,
         }))
+    }
+}
+
+#[cfg(test)]
+impl From<Vec<(Box<[u8]>, TrieId)>> for TextTrie {
+    fn from(entries: Vec<(Box<[u8]>, TrieId)>) -> Self {
+        Self::from_entries(entries, ClauseSet::empty())
     }
 }
 
@@ -247,6 +261,8 @@ pub(crate) struct KindLutTable {
     pub(crate) kind_to_slot: Box<[u16]>,
     /// Compact array of target child `TrieId`s indexed by `kind_to_slot`.
     pub(crate) slots: Box<[TrieId]>,
+    /// Union of clause ordinals reachable through non-wildcard branches of this table.
+    pub(crate) branch_clauses: ClauseSet,
 }
 
 /// Compact `u16 -> TrieId` dispatch table (inline 0/1/2 entries, boxed dense LUT for `>= 3`).
@@ -262,8 +278,9 @@ pub(crate) enum KindLut {
     Table(Box<KindLutTable>),
 }
 
-impl From<Vec<(u16, TrieId)>> for KindLut {
-    fn from(pairs: Vec<(u16, TrieId)>) -> Self {
+impl KindLut {
+    /// Build a `KindLut` from `(kind_code, target)` pairs and their reachable clause set.
+    pub(crate) fn from_pairs(pairs: Vec<(u16, TrieId)>, branch_clauses: ClauseSet) -> Self {
         match pairs.as_slice() {
             [] => Self::Empty,
             &[(kind0, id0)] => Self::One(kind0, id0),
@@ -290,9 +307,17 @@ impl From<Vec<(u16, TrieId)>> for KindLut {
                 Self::Table(Box::new(KindLutTable {
                     kind_to_slot: kind_to_slot.into_boxed_slice(),
                     slots,
+                    branch_clauses,
                 }))
             }
         }
+    }
+}
+
+#[cfg(test)]
+impl From<Vec<(u16, TrieId)>> for KindLut {
+    fn from(pairs: Vec<(u16, TrieId)>) -> Self {
+        Self::from_pairs(pairs, ClauseSet::empty())
     }
 }
 
@@ -314,6 +339,8 @@ pub(crate) struct FirstByteSplit {
     pub(crate) buckets: Box<[TrieId]>,
     /// Target `TrieId` for non-ASCII leading bytes.
     pub(crate) non_ascii: TrieId,
+    /// Union of clause ordinals reachable through non-wildcard branches of this split.
+    pub(crate) branch_clauses: ClauseSet,
 }
 
 /// Same-node single-key discriminator behind `TrieNode::Split`.
@@ -333,7 +360,9 @@ pub(crate) enum SplitKey {
     BindingAccess(Box<[TrieId; 5]>),
     /// Branch on the node's `BindingKind` fact.
     BindingKind(TextTrie),
-    /// Branch on the node's `BindingTarget` fact.
+    /// Branch on textual `BindingTarget` values via zero-alloc `with_fact_bytes` (no `"string"`/`"template"` keys).
+    BindingTargetText(TextTrie),
+    /// Branch on `BindingTarget` values including item-form `"string"`/`"template"` keys.
     BindingTarget(TextTrie),
     /// Branch on the node's operator spelling text.
     Op(TextTrie),
@@ -387,8 +416,10 @@ pub(crate) enum ChunkPrefilter {
 /// One chunk of a fused multi-clause regex-set pre-dispatcher (`<= 16` patterns per chunk).
 #[derive(Clone, Debug)]
 pub(crate) struct FusedRegexChunk {
-    /// Compiled multi-pattern byte regex set.
+    /// Compiled multi-pattern byte regex set for single-pass zero-alloc pre-screening.
     pub(crate) set: CompiledByteRegexSet,
+    /// Per-pattern compiled regexes aligned 1:1 with `clauses` when `clauses.len() > 1` (zero-alloc match identification).
+    pub(crate) patterns: Box<[CompiledByteRegex]>,
     /// Clause ordinals aligned 1:1 with patterns in `set`.
     pub(crate) clauses: Box<[ClauseId]>,
     /// Raised when every pattern in this chunk requires at least one ASCII non-whitespace byte.

@@ -2,7 +2,7 @@
 
 use super::super::types::{CssNode, CssNodeRecord, NodeLink, SingleFieldMatch, TokenRange};
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FieldChild, SiblingEdges, SyntaxToken, TokenSelection, TokenSignificance,
+    FieldChild, SiblingEdges, SyntaxToken, TokenSelection,
 };
 use ryo_language::{FieldCode, Flag};
 
@@ -123,21 +123,13 @@ pub(in super::super) fn push_selected_tokens(
     let Some(slice) = tokens.get(start..end) else {
         return;
     };
-    match selection {
-        TokenSelection::All => out.extend_from_slice(slice),
-        TokenSelection::SignificantOnly => {
-            for &tok in slice {
-                if tok.significance == TokenSignificance::Significant {
-                    out.push(tok);
-                }
-            }
-        }
-        TokenSelection::Only(mask) => {
-            for &tok in slice {
-                if mask[tok.kind] == Flag::Raised {
-                    out.push(tok);
-                }
-            }
+    if selection == TokenSelection::All {
+        out.extend_from_slice(slice);
+        return;
+    }
+    for &tok in slice {
+        if selection.accepts(tok.kind, tok.significance) == Flag::Raised {
+            out.push(tok);
         }
     }
 }

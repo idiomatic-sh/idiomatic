@@ -339,8 +339,10 @@ pub struct BatchStats {
     pub files_executed: usize,
     /// Files replayed directly from the packed warm cache.
     pub files_from_cache: usize,
-    /// Files rejected by the language parser.
+    /// Total files rejected by the language parser (live + replayed).
     pub files_rejected: usize,
+    /// Live-evaluated files rejected by the language parser.
+    pub files_rejected_live: usize,
 }
 
 /// Whether batch execution records granular execution profile counters.
@@ -398,8 +400,14 @@ pub struct RunReport {
     pub rejected_files: Vec<RejectedFile>,
     /// Collected diagnostics tagged by file and execution stage.
     pub diagnostics: Vec<FileDiagnostic>,
+    /// Deterministic sorted indices of files evaluated live in this batch.
+    pub live_file_indices: Vec<FileIndex>,
+    /// Deterministic sorted indices of files replayed directly from warm cache.
+    pub replayed_file_indices: Vec<FileIndex>,
     /// Honest accounting of live executions, cache replays, and parser rejections.
     pub stats: BatchStats,
+    /// Whether the warm cache was disabled, newly created, or loaded from disk.
+    pub cache_load: super::stream_types::CacheLoadOutcome,
     /// Optional aggregated execution profile represented as an explicit state.
     pub profile: RecordedProfile,
 }

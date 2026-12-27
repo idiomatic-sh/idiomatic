@@ -304,33 +304,32 @@ impl Snapshot {
         for ((point, name), total) in &self.counts {
             writeln!(out, "{corpus}\tcount\t{point}\t0\t0\t0\t0\t{name}\t{total}")?;
         }
-        for (stage, t) in &self.stages {
+        let mut alloc_rows = |category: &str, name: &str, t: &Totals| -> io::Result<()> {
             if t.self_alloc_count > 0 || t.self_alloc_bytes > 0 {
                 writeln!(
                     out,
-                    "{corpus}\talloc\t{stage}\t0\t0\t{}\t0\tself_alloc_count\t{}",
+                    "{corpus}\t{category}\t{name}\t0\t0\t{}\t0\tself_alloc_count\t{}",
                     t.calls, t.self_alloc_count
                 )?;
                 writeln!(
                     out,
-                    "{corpus}\talloc\t{stage}\t0\t0\t{}\t0\tself_alloc_bytes\t{}",
+                    "{corpus}\t{category}\t{name}\t0\t0\t{}\t0\tself_alloc_bytes\t{}",
                     t.calls, t.self_alloc_bytes
                 )?;
             }
+            Ok(())
+        };
+        for (stage, t) in &self.stages {
+            alloc_rows("alloc", stage, t)?;
+        }
+        for (ordinal, t) in &self.rules {
+            alloc_rows("alloc_rule", &ordinal.to_string(), t)?;
+        }
+        for (name, t) in &self.operators {
+            alloc_rows("alloc_operator", name, t)?;
         }
         for (point, t) in &self.points {
-            if t.self_alloc_count > 0 || t.self_alloc_bytes > 0 {
-                writeln!(
-                    out,
-                    "{corpus}\talloc_point\t{point}\t0\t0\t{}\t0\tself_alloc_count\t{}",
-                    t.calls, t.self_alloc_count
-                )?;
-                writeln!(
-                    out,
-                    "{corpus}\talloc_point\t{point}\t0\t0\t{}\t0\tself_alloc_bytes\t{}",
-                    t.calls, t.self_alloc_bytes
-                )?;
-            }
+            alloc_rows("alloc_point", point, t)?;
         }
         Ok(())
     }
@@ -824,6 +823,15 @@ impl Drop for LeafGuard<'_> {
                         let outer_wall_ns = ow.elapsed().as_nanos();
                         parent.child_wall_ns += outer_wall_ns;
                         parent.child_cpu_ns += outer_cpu_ns;
+                        parent.child_alloc_count += alloc_count;
+                        parent.child_alloc_bytes += alloc_bytes;
+                    }
+                    if let Some(parent) = local.stack.last_mut() {
+                        let (after_count, after_bytes) = thread_alloc_totals();
+                        parent.child_alloc_count +=
+                            u128::from(after_count.wrapping_sub(end_alloc_count));
+                        parent.child_alloc_bytes +=
+                            u128::from(after_bytes.wrapping_sub(end_alloc_bytes));
                     }
                 } else {
                     abandon();
@@ -854,12 +862,22 @@ impl Instruments for ExclusiveProfiler {
     type Start = Start;
 
     fn enter(&self, point: PointName) -> Start {
+        let (before_count, before_bytes) = thread_alloc_totals();
         let mut local = self.local().borrow_mut();
         if local.stack.is_empty() {
             self.0.open_roots.fetch_add(1, Ordering::AcqRel);
         }
         local.stack.push(Frame::default());
         let (alloc_count, alloc_bytes) = thread_alloc_totals();
+        if let Some(parent) = local
+            .stack
+            .len()
+            .checked_sub(2)
+            .and_then(|idx| local.stack.get_mut(idx))
+        {
+            parent.child_alloc_count += u128::from(alloc_count.wrapping_sub(before_count));
+            parent.child_alloc_bytes += u128::from(alloc_bytes.wrapping_sub(before_bytes));
+        }
         Start {
             thread_bound: PhantomData,
             owner_id: self.0.owner_id,
@@ -906,6 +924,11 @@ impl Instruments for ExclusiveProfiler {
                 },
                 counts,
             );
+            if let Some(parent) = local.stack.last_mut() {
+                let (after_count, after_bytes) = thread_alloc_totals();
+                parent.child_alloc_count += u128::from(after_count.wrapping_sub(end_alloc_count));
+                parent.child_alloc_bytes += u128::from(after_bytes.wrapping_sub(end_alloc_bytes));
+            }
         } else {
             // A panic can skip manual leaves inside a guarded span. Discard
             // that subtree on unwind and treat out-of-order exits identically.
@@ -967,7 +990,13 @@ impl Instruments for ExclusiveProfiler {
             let s = local.leaf_sampling;
             let scale = local.leaf_scale;
             if !s {
+                let (before_count, before_bytes) = thread_alloc_totals();
                 local.record_unsampled_leaf(point.into(), counts);
+                if let Some(parent) = local.stack.last_mut() {
+                    let (after_count, after_bytes) = thread_alloc_totals();
+                    parent.child_alloc_count += u128::from(after_count.wrapping_sub(before_count));
+                    parent.child_alloc_bytes += u128::from(after_bytes.wrapping_sub(before_bytes));
+                }
             }
             (s, scale, if is_outer { scale } else { 1 }, is_outer, ow, oc)
         };
@@ -1354,6 +1383,228 @@ mod tests {
             text.contains(
                 "mem\talloc_point\trust.walk.syntax\t0\t0\t1\t0\tself_alloc_bytes\t768\n"
             )
+        );
+    }
+
+    #[test]
+    fn nested_and_sibling_allocations_conserve_exact_totals() {
+        let profiler = ExclusiveProfiler::default();
+        let (before_count, before_bytes) = super::thread_alloc_totals();
+        profiler.measure("ryo_engine::direct_walk::service.root".into(), || {
+            super::record_thread_alloc(10);
+            profiler.measure("rust.walk.syntax".into(), || {
+                super::record_thread_alloc(20);
+                profiler.measure("operators.kernel.base".into(), || {
+                    super::record_thread_alloc(30);
+                    super::record_thread_alloc(40);
+                });
+                super::record_thread_alloc(50);
+            });
+            profiler.measure("tree.write.present".into(), || {
+                super::record_thread_alloc(60);
+            });
+            super::record_thread_alloc(70);
+        });
+        let (after_count, after_bytes) = super::thread_alloc_totals();
+        let expected_count = u128::from(after_count.wrapping_sub(before_count));
+        let expected_bytes = u128::from(after_bytes.wrapping_sub(before_bytes));
+        assert_eq!((expected_count, expected_bytes), (7, 280));
+
+        let report = profiler.snapshot().unwrap();
+        assert_eq!(
+            (
+                report.points["ryo_engine::direct_walk::service.root"].self_alloc_count,
+                report.points["ryo_engine::direct_walk::service.root"].self_alloc_bytes,
+            ),
+            (2, 80)
+        );
+        assert_eq!(
+            (
+                report.points["rust.walk.syntax"].self_alloc_count,
+                report.points["rust.walk.syntax"].self_alloc_bytes,
+            ),
+            (2, 70)
+        );
+        assert_eq!(
+            (
+                report.points["operators.kernel.base"].self_alloc_count,
+                report.points["operators.kernel.base"].self_alloc_bytes,
+            ),
+            (2, 70)
+        );
+        assert_eq!(
+            (
+                report.points["tree.write.present"].self_alloc_count,
+                report.points["tree.write.present"].self_alloc_bytes,
+            ),
+            (1, 60)
+        );
+        assert_eq!(
+            report
+                .points
+                .values()
+                .map(|t| t.self_alloc_count)
+                .sum::<u128>(),
+            expected_count
+        );
+        assert_eq!(
+            report
+                .points
+                .values()
+                .map(|t| t.self_alloc_bytes)
+                .sum::<u128>(),
+            expected_bytes
+        );
+        assert_eq!(
+            report
+                .stages
+                .values()
+                .map(|t| t.self_alloc_count)
+                .sum::<u128>(),
+            expected_count
+        );
+        assert_eq!(
+            report
+                .stages
+                .values()
+                .map(|t| t.self_alloc_bytes)
+                .sum::<u128>(),
+            expected_bytes
+        );
+        assert_eq!(
+            (
+                report.operators["operators.kernel.base"].self_alloc_count,
+                report.operators["operators.kernel.base"].self_alloc_bytes,
+            ),
+            (2, 70)
+        );
+        let mut tsv = Vec::new();
+        report.write_tsv(&mut tsv, "nested", true).unwrap();
+        let text = String::from_utf8(tsv).unwrap();
+        assert!(text.contains(
+            "nested\talloc_operator\toperators.kernel.base\t0\t0\t1\t0\tself_alloc_count\t2\n"
+        ));
+        assert!(text.contains(
+            "nested\talloc_operator\toperators.kernel.base\t0\t0\t1\t0\tself_alloc_bytes\t70\n"
+        ));
+    }
+
+    #[test]
+    fn nested_sampled_leaf_subtracts_child_allocations_from_parent() {
+        let profiler = ExclusiveProfiler::with_leaf_stride(4);
+        profiler.measure("ryo_engine::direct_walk::service.root".into(), || {
+            super::record_thread_alloc(50);
+            for _ in 0..4 {
+                profiler.measure_leaf("ryo_engine::direct_match::service.outer".into(), || {
+                    super::record_thread_alloc(100);
+                    profiler.measure_leaf("rust.walk.syntax".into(), || {
+                        super::record_thread_alloc(200);
+                        super::record_thread_alloc(300);
+                    });
+                });
+            }
+        });
+        let report = profiler.snapshot().unwrap();
+        let root = report.points["ryo_engine::direct_walk::service.root"];
+        let outer = report.points["ryo_engine::direct_match::service.outer"];
+        let inner = report.points["rust.walk.syntax"];
+        assert_eq!((root.self_alloc_count, root.self_alloc_bytes), (1, 50));
+        assert_eq!((outer.self_alloc_count, outer.self_alloc_bytes), (4, 400));
+        assert_eq!((inner.self_alloc_count, inner.self_alloc_bytes), (8, 2000));
+        assert_eq!(
+            report
+                .points
+                .values()
+                .map(|t| t.self_alloc_count)
+                .sum::<u128>(),
+            13
+        );
+        assert_eq!(
+            report
+                .points
+                .values()
+                .map(|t| t.self_alloc_bytes)
+                .sum::<u128>(),
+            2450
+        );
+        assert_eq!(
+            report
+                .stages
+                .values()
+                .map(|t| t.self_alloc_bytes)
+                .sum::<u128>(),
+            2450
+        );
+    }
+
+    #[test]
+    fn worker_threads_isolate_and_merge_exclusive_allocations() {
+        let profiler = ExclusiveProfiler::default();
+        std::thread::scope(|scope| {
+            for (parent_bytes, child_bytes) in [(100_usize, 400_usize), (250_usize, 750_usize)] {
+                let kit = &profiler;
+                scope.spawn(move || {
+                    kit.measure_with_counts(
+                        "execute.rule.binding".into(),
+                        &[MeasurementCount {
+                            name: "rule_ordinal".into(),
+                            value: 7.into(),
+                        }],
+                        || {
+                            super::record_thread_alloc(parent_bytes);
+                            kit.measure("rust.walk.syntax".into(), || {
+                                super::record_thread_alloc(child_bytes);
+                            });
+                        },
+                    );
+                });
+            }
+        });
+        let report = profiler.snapshot().unwrap();
+        assert_eq!(
+            (
+                report.points["execute.rule.binding"].self_alloc_count,
+                report.points["execute.rule.binding"].self_alloc_bytes,
+            ),
+            (2, 350)
+        );
+        assert_eq!(
+            (
+                report.points["rust.walk.syntax"].self_alloc_count,
+                report.points["rust.walk.syntax"].self_alloc_bytes,
+            ),
+            (2, 1150)
+        );
+        assert_eq!(
+            (
+                report.rules[&7].self_alloc_count,
+                report.rules[&7].self_alloc_bytes,
+            ),
+            (2, 350)
+        );
+        assert_eq!(
+            report
+                .stages
+                .values()
+                .map(|t| t.self_alloc_bytes)
+                .sum::<u128>(),
+            1500
+        );
+        let mut tsv = Vec::new();
+        report.write_tsv(&mut tsv, "mt", true).unwrap();
+        let text = String::from_utf8(tsv).unwrap();
+        assert!(text.contains("mt\talloc_rule\t7\t0\t0\t2\t0\tself_alloc_count\t2\n"));
+        assert!(text.contains("mt\talloc_rule\t7\t0\t0\t2\t0\tself_alloc_bytes\t350\n"));
+
+        profiler.reset().unwrap();
+        let cleared = profiler.snapshot().unwrap();
+        assert_eq!(
+            cleared
+                .stages
+                .values()
+                .map(|t| t.self_alloc_bytes)
+                .sum::<u128>(),
+            0
         );
     }
 }

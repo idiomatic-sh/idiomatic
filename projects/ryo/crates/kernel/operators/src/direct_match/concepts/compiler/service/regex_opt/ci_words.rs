@@ -13,8 +13,12 @@ const MAX_CI_STACK_FRAMES: usize = 64;
 
 /// Returns whether `byte` is permitted inside a selective CI ASCII screening word.
 #[inline]
-const fn is_ci_word_char(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':')
+const fn is_ci_word_char(byte: u8) -> Flag {
+    if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':') {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
 }
 
 /// Returns the single ASCII lowercase byte matched case-insensitively by `hir`, or zero.
@@ -129,7 +133,7 @@ impl<'a> CiWordScanner<'a> {
             if low.is_ascii_alphabetic() {
                 self.cur_has_alpha = Flag::Raised;
             }
-            if !is_ci_word_char(low) {
+            if is_ci_word_char(low) == Flag::Lowered {
                 self.cur_all_word_chars = Flag::Lowered;
             }
             self.cur.push(low);
@@ -203,7 +207,7 @@ impl<'a> CiWordScanner<'a> {
                             if folded.0.is_ascii_alphabetic() {
                                 self.cur_has_alpha = Flag::Raised;
                             }
-                            if !is_ci_word_char(folded.0) {
+                            if is_ci_word_char(folded.0) == Flag::Lowered {
                                 self.cur_all_word_chars = Flag::Lowered;
                             }
                             self.cur.push(folded.0);

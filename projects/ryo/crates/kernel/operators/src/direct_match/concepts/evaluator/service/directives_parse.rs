@@ -474,11 +474,11 @@ pub(super) fn parse_directives<'a>(
         comments,
         end_off,
         line: 0,
-        open_stack: Vec::with_capacity(4),
-        out: Vec::with_capacity(comments.len().min(64)),
-        scratch_codes: Vec::with_capacity(4),
+        open_stack: Vec::new(),
+        out: Vec::new(),
+        scratch_codes: Vec::new(),
         seen_codes: FxHashSet::default(),
-        scratch_key: Vec::with_capacity(4),
+        scratch_key: Vec::new(),
     };
     for comment in comments {
         parser.parse_comment(comment)?;
@@ -531,12 +531,15 @@ pub(super) fn index_directives<'a>(
     comments: &[RawComment],
 ) -> Result<FxHashMap<DirectiveTarget<'a>, DirectiveMarks>, WalkError> {
     let parsed = parse_directives(dir_re, entry_re, groups, src, starts, comments)?;
+    if parsed.is_empty() {
+        return Ok(FxHashMap::default());
+    }
     let end_off = Offset(directives_scan::usize_to_u32(src.0.len())?);
     let mut table = DirectiveMarkTable {
         marks: FxHashMap::default(),
         end_off,
     };
-    let mut targets: Vec<DirectiveTarget<'a>> = Vec::with_capacity(8);
+    let mut targets: Vec<DirectiveTarget<'a>> = Vec::with_capacity(4);
     for item in parsed {
         targets.clear();
         if item.blanket == Flag::Raised {

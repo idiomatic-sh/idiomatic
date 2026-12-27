@@ -12,8 +12,8 @@ use super::multi_types::{
 use super::test_provider::{DemoDialect, DemoProvider};
 use super::types::{
     BatchBytes, BatchCache, BatchPath, BoundProvider, ByteOffset, MultiFileRunConfig,
-    ProfileRecording, ProviderName, ProviderRegistry, QueryPackSpec, QuerySetting, RuleSource,
-    RunConfig, RunRequest, SourceFile,
+    ProfileRecording, ProviderName, QueryPackSpec, QuerySetting, RuleSource, RunConfig, RunRequest,
+    SourceFile,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -138,7 +138,7 @@ fn make_hosted_meta_runner() -> impl super::interface::MultiFileRunEntryServiceP
         },
     )
     .expect("compile hosted schema query");
-    ProviderRegistry::empty().build_multi_file_runner(compiled, MultiFileRunConfig::single_worker())
+    crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker())
 }
 
 /// R2-P0-13: reject duplicate file identities in `request.files`.
@@ -280,8 +280,7 @@ fn sdk_screened_invalid_file_is_still_rejected_and_excluded_from_compare_and_hos
     )
     .expect("compile screened negative comparison query");
 
-    let mut runner = ProviderRegistry::empty()
-        .build_multi_file_runner(compiled, MultiFileRunConfig::single_worker());
+    let mut runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
 
     let files = vec![
         SourceFile {

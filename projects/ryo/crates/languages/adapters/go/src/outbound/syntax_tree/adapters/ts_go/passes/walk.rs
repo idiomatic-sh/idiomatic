@@ -1,24 +1,15 @@
-//! Ultra-fast linear-array preorder walk over 20-byte `FlatGoNode` slices.
+//! Ultra-fast linear-array preorder walk over 16-byte `FlatNode<GoNodeKind, GoField>` slices.
 
 use super::super::adapter::TsGoTreeService;
-use super::super::constants::WALK_STACK_INIT_CAP;
 use super::super::schemas;
 use super::super::types::GoNode;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort,
+    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort as _,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeInterest, WalkDecision};
+use ryo_language::walk::concepts::syntax_tree::service::walk_flat_preorder;
 use ryo_language::{Flag, Instruments};
-
-/// Active ancestor awaiting a balanced `visitor.leave` callback when preorder index reaches `end`.
-#[derive(Clone, Copy)]
-struct PendingLeave {
-    /// Exclusive preorder subtree end index at which this ancestor finishes.
-    end: usize,
-    /// Node handle passed to `visitor.leave`.
-    node: GoNode,
-}
+use ryo_parser_go::GoNodeKind;
 
 /// Bound linear-array preorder traversal session over `TsGoTreeService`.
 pub(crate) struct TsGoPreorderWalkService<'a, T, V> {
@@ -41,64 +32,32 @@ where
 {
     fn run(self) -> Result<(), WalkError> {
         let nodes = self.tree.nodes();
-        let mut leaves: Vec<PendingLeave> = Vec::with_capacity(WALK_STACK_INIT_CAP);
-        let mut idx = 0_usize;
-        while idx < nodes.len() || !leaves.is_empty() {
-            if let Some(&top) = leaves.last()
-                && top.end <= idx
-            {
-                if let Some(done) = leaves.pop() {
-                    self.visitor.leave(done.node);
-                }
-                continue;
-            }
-            let Some(&flat) = nodes.get(idx) else {
-                break;
-            };
-            let node = GoNode(schemas::usize_to_u32(idx));
-            let kind = schemas::flat_kind_bits(flat.kind_raw);
-            let leaf = schemas::flat_is_leaf(flat.kind_raw);
-            let subtree_end = schemas::u32_to_usize(flat.subtree_end);
-            let next_idx = match self.visitor.interest(kind) {
-                NodeInterest::SkipSubtree => subtree_end,
-                NodeInterest::DescendOnly => {
-                    if leaf == Flag::Lowered {
-                        idx.saturating_add(1_usize)
-                    } else {
-                        subtree_end
-                    }
-                }
-                NodeInterest::AncestorsOnly if leaf == Flag::Raised => subtree_end,
-                NodeInterest::Visit if leaf == Flag::Raised => {
-                    self.visitor.visit_leaf(node, self.tree.facts_of(flat))?;
-                    subtree_end
-                }
-                NodeInterest::AncestorsOnly => {
-                    if self.visitor.enter_ancestor(node, kind)? == WalkDecision::Descend {
-                        leaves.push(PendingLeave {
-                            end: subtree_end,
-                            node,
-                        });
-                        idx.saturating_add(1_usize)
-                    } else {
-                        subtree_end
-                    }
-                }
-                NodeInterest::Visit => {
-                    let facts = self.tree.facts_of(flat);
-                    if self.visitor.enter(node, facts)? == WalkDecision::Descend {
-                        leaves.push(PendingLeave {
-                            end: subtree_end,
-                            node,
-                        });
-                        idx.saturating_add(1_usize)
-                    } else {
-                        subtree_end
-                    }
-                }
-            };
-            idx = next_idx;
-        }
-        Ok(())
+        walk_flat_preorder(
+            nodes.len(),
+            |idx| {
+                nodes.get(idx).map_or_else(
+                    || schemas::flat_kind_bits(GoNodeKind::SourceFile),
+                    |flat| schemas::flat_kind_bits(flat.kind()),
+                )
+            },
+            |idx| {
+                nodes
+                    .get(idx)
+                    .map_or(Flag::Raised, |flat| schemas::flat_is_leaf(flat.kind()))
+            },
+            |idx| {
+                nodes.get(idx).map_or(idx.saturating_add(1_usize), |flat| {
+                    schemas::u32_to_usize(u32::from(flat.subtree_end()))
+                })
+            },
+            |idx| Ok(GoNode(schemas::try_node_index(idx)?)),
+            |idx, node| {
+                nodes.get(idx).map_or_else(
+                    || self.tree.node(node),
+                    |&flat| self.tree.facts_of(idx, flat),
+                )
+            },
+            self.visitor,
+        )
     }
 }

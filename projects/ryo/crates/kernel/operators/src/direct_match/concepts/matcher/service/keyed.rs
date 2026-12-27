@@ -1,6 +1,6 @@
 //! Canonical O(1) hash-indexed keyed sibling executor (`eval_keyed`).
 
-use super::super::constants::SCRATCH_RETAIN_CAP;
+use super::super::constants::{SCRATCH_RETAIN_CAP, SIBLING_BUCKETS_RETAIN_CAP};
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
     AxisEval, AxisStep, CachedDirectItem, CandFound, CollectKeysBase, DirectItemsGranularity,
@@ -331,8 +331,12 @@ where
                 cache::empty_sibling_tag()
             };
             idx_slot.buckets.clear();
-            if idx_slot.buckets.capacity() > SCRATCH_RETAIN_CAP {
-                idx_slot.buckets.shrink_to(SCRATCH_RETAIN_CAP);
+            if idx_slot.buckets.capacity() > SIBLING_BUCKETS_RETAIN_CAP {
+                idx_slot.buckets.shrink_to(SIBLING_BUCKETS_RETAIN_CAP);
+            }
+            idx_slot.bucket_entries.clear();
+            if idx_slot.bucket_entries.capacity() > SCRATCH_RETAIN_CAP {
+                idx_slot.bucket_entries.shrink_to(SCRATCH_RETAIN_CAP);
             }
             idx_slot.has_any_duplicate = if plan.is_child_nav == Flag::Lowered
                 && plan.key_is_root == Flag::Raised
@@ -348,6 +352,54 @@ where
         (items, build_gen)
     }
 
+    /// Run one nested `CollectKeys` sub-block for sibling candidate `cand` at index `idx`.
+    fn collect_nested_sibling_key(
+        &mut self,
+        axis: &mut AxisEval<'_, '_, '_, T::Node>,
+        kslot: usize,
+        build_gen: u64,
+        plan: &KeyedPlan<T::Node>,
+        cand: super::super::types::Cand<T::Node>,
+        idx: usize,
+    ) -> Result<(), WalkError> {
+        let saved = self.svc.state.slots.len();
+        let saved_anc_pool = self.svc.state.anc_pool.len();
+        let depth = self.svc.state.cont_depth.0;
+        self.svc.state.set_reg(axis.sess.dst, cand);
+        let Some(frame_slot) = self.svc.state.conts.get_mut(depth) else {
+            return Err(WalkError::Library);
+        };
+        *frame_slot = EndFrame::CollectKeys {
+            target: KeyCacheTarget::Sibling,
+            base_slot_len: Count(saved),
+            sibling: plan.sibling,
+            property: plan.property,
+            idx: Count(idx),
+            kslot: Count(kslot),
+            stop_region: NO_STOP_REGION,
+            build_gen,
+        };
+        let Some(end_slot) = self.svc.state.cont_end_pc.get_mut(depth) else {
+            return Err(WalkError::Library);
+        };
+        *end_slot = axis.sess.end_pc;
+        self.svc.state.cont_depth = Count(depth + 1);
+        let prev_ckb = self.svc.state.collect_keys_base;
+        if plan.cacheable == Flag::Raised {
+            self.svc.state.collect_keys_base = CollectKeysBase::Active(Count(saved));
+        }
+        let exec_res =
+            super::dispatch::DispatchStage { svc: self.svc }.exec_ops(axis.run, axis.sess.sub_pc);
+        self.svc.state.collect_keys_base = prev_ckb;
+        self.svc.state.cont_depth = Count(depth);
+        self.svc.state.truncate_slots(saved);
+        self.svc.state.unwind_anc_pool(saved_anc_pool);
+        match exec_res {
+            Ok(MatchFlow::Continue | MatchFlow::Stop) => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Populate `sibling_index.slots[target.kslot]` from the direct items of `plan.parent`,
     /// returning the new monotonic `build_gen` and restoring direct items before returning.
     fn build_sibling_index(
@@ -358,6 +410,8 @@ where
         plan: &KeyedPlan<T::Node>,
     ) -> Result<u64, WalkError> {
         let (items, build_gen) = self.begin_sibling_index_build(target, plan);
+        let base_heads = self.svc.state.sibling_index.build_heads.len();
+        let base_links = self.svc.state.sibling_index.build_links.len();
         let full_cache = plan.is_child_nav == Flag::Lowered
             && plan.key_is_root == Flag::Raised
             && plan.cacheable == Flag::Raised;
@@ -389,10 +443,14 @@ where
                     plan.property,
                 ) {
                     Ok(MatchKeyProbe::Present(key_hash)) => {
-                        if let Some(idx_slot) =
-                            self.svc.state.sibling_index.slots.get_mut(target.kslot)
-                        {
-                            keyed_extract::record_key_hash(idx_slot, key_hash, Count(idx));
+                        if let Err(err) = keyed_extract::record_key_hash(
+                            &mut self.svc.state.sibling_index,
+                            target.kslot,
+                            key_hash,
+                            Count(idx),
+                        ) {
+                            build_res = Err(err);
+                            break;
                         }
                     }
                     Ok(MatchKeyProbe::Absent) => {}
@@ -402,42 +460,15 @@ where
                     }
                 }
             } else {
-                let saved = self.svc.state.slots.len();
-                let saved_anc_pool = self.svc.state.anc_pool.len();
-                let depth = self.svc.state.cont_depth.0;
-                self.svc.state.set_reg(axis.sess.dst, cand);
-                let Some(frame_slot) = self.svc.state.conts.get_mut(depth) else {
-                    build_res = Err(WalkError::Library);
-                    break;
-                };
-                *frame_slot = EndFrame::CollectKeys {
-                    target: KeyCacheTarget::Sibling,
-                    base_slot_len: Count(saved),
-                    sibling: plan.sibling,
-                    property: plan.property,
-                    idx: Count(idx),
-                    kslot: Count(target.kslot),
-                    stop_region: NO_STOP_REGION,
+                match self.collect_nested_sibling_key(
+                    axis,
+                    target.kslot,
                     build_gen,
-                };
-                let Some(end_slot) = self.svc.state.cont_end_pc.get_mut(depth) else {
-                    build_res = Err(WalkError::Library);
-                    break;
-                };
-                *end_slot = axis.sess.end_pc;
-                self.svc.state.cont_depth = Count(depth + 1);
-                let prev_ckb = self.svc.state.collect_keys_base;
-                if plan.cacheable == Flag::Raised {
-                    self.svc.state.collect_keys_base = CollectKeysBase::Active(Count(saved));
-                }
-                let exec_res = super::dispatch::DispatchStage { svc: self.svc }
-                    .exec_ops(axis.run, axis.sess.sub_pc);
-                self.svc.state.collect_keys_base = prev_ckb;
-                self.svc.state.cont_depth = Count(depth);
-                self.svc.state.truncate_slots(saved);
-                self.svc.state.unwind_anc_pool(saved_anc_pool);
-                match exec_res {
-                    Ok(MatchFlow::Continue | MatchFlow::Stop) => {}
+                    plan,
+                    cand,
+                    idx,
+                ) {
+                    Ok(()) => {}
                     Err(err) => {
                         build_res = Err(err);
                         break;
@@ -445,6 +476,22 @@ where
                 }
             }
         }
+        let seal_res = if self.svc.state.sibling_index.build_heads.len() > base_heads {
+            if build_res.is_ok() {
+                self.svc
+                    .state
+                    .sibling_index
+                    .seal_buckets(target.kslot, base_heads, base_links)
+            } else {
+                self.svc
+                    .state
+                    .sibling_index
+                    .rewind_build_scratch(base_heads, base_links);
+                Ok(())
+            }
+        } else {
+            Ok(())
+        };
         if let Some(idx_slot) = self.svc.state.sibling_index.slots.get_mut(target.kslot) {
             idx_slot.build_depth = idx_slot.build_depth.saturating_sub(1);
         }
@@ -455,6 +502,7 @@ where
             slot.items = items;
         }
         build_res?;
+        seal_res?;
         Ok(build_gen)
     }
 

@@ -420,12 +420,17 @@ impl PySemantic {
             return FactBytesLookup::Absent;
         };
         match occ.res_kind {
-            FinalResKind::Symbol => self
-                .symbols
-                .get(usize::try_from(occ.symbol).unwrap_or(usize::MAX))
-                .map_or(FactBytesLookup::Absent, |sym| {
-                    FactBytesLookup::Found(inspect(<&'static str>::from(sym.kind).as_bytes()))
-                }),
+            FinalResKind::Symbol => {
+                match self
+                    .symbols
+                    .get(usize::try_from(occ.symbol).unwrap_or(usize::MAX))
+                {
+                    Some(sym) => {
+                        FactBytesLookup::Found(inspect(<&'static str>::from(sym.kind).as_bytes()))
+                    }
+                    None => FactBytesLookup::Absent,
+                }
+            }
             FinalResKind::ExternalGlobal => FactBytesLookup::Found(inspect(KIND_GLOBAL.as_bytes())),
             FinalResKind::Builtin | FinalResKind::Unbound => FactBytesLookup::Absent,
         }
@@ -633,12 +638,13 @@ impl PySemantic {
             return SyntaxValue::Number(i64::from(sym.writes.0).into());
         }
         if property == SyntaxProperty::BindingDepth {
-            return self
+            return match self
                 .scope_depths
                 .get(usize::try_from(sym.scope_id.0).unwrap_or(usize::MAX))
-                .map_or(SyntaxValue::Absent, |depth| {
-                    SyntaxValue::Number(i64::from(depth.0).into())
-                });
+            {
+                Some(depth) => SyntaxValue::Number(i64::from(depth.0).into()),
+                None => SyntaxValue::Absent,
+            };
         }
         if property == SyntaxProperty::BindingDeclaration {
             let add_start = usize::try_from(sym.additional_start).unwrap_or(0);

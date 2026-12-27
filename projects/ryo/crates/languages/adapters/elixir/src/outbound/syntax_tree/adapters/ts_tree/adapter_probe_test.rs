@@ -1,7 +1,8 @@
-//! Deterministic laziness and bounded-storage telemetry probe test for Elixir `ts_tree`.
+//! Deterministic laziness and bounded-storage telemetry probe test for pure-Rust Elixir `ts_tree`.
 
-use super::constants::{COMMENTS_RETAIN_CAP, DIAGNOSTICS_RETAIN_CAP, PARSER_RETAIN_BYTES};
-use super::types::{ExScopeBuilderService, ExTreeStorage, ParserSlot};
+use super::adapter::SyntaxTreeTsTreeAdapter;
+use super::constants::COMMENTS_RETAIN_CAP;
+use super::types::{ExScopeFactory, ExTreeStorage};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::marker::PhantomData;
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -12,8 +13,7 @@ use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factor
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::contract::{
-    ProviderContractSpec, ProviderTelemetryProbe, StorageTelemetry,
-    check_provider_invariants_with_probe,
+    self as provider_contract, ProviderContractSpec, ProviderTelemetryProbe, StorageTelemetry,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -24,8 +24,9 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 use ryo_language::{
     ByteSpan, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
 };
+use ryo_parser::{BufferCapacity, ParserStorageServicePort as _};
+use ryo_parser_elixir::{ElixirParserStorage, MAX_RETAINED_CAPACITY};
 use std::sync::Arc;
-use tree_sitter::Parser;
 
 #[derive(Clone)]
 struct LazyCountingKit(Arc<AtomicUsize>);
@@ -37,7 +38,7 @@ impl Instruments for LazyCountingKit {
         let leaf = <&str>::from(point).rsplit('.').next();
         if matches!(leaf, Some("comments" | "bindings" | "qualified")) {
             let prev = self.0.fetch_add(1_usize, Ordering::Relaxed);
-            assert!(prev < usize::MAX);
+            assert!(prev < usize::MAX, "counter overflow");
         }
     }
 
@@ -106,32 +107,20 @@ impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for ElixirAdapterP
         Self: 'a;
 }
 
-/// Measure actual heap capacity retained by every buffer and active parser handle in `ExTreeStorage`.
+/// Measure 100% of retained heap capacity owned by `ExTreeStorage`.
 fn retained_storage_bytes(storage: &ExTreeStorage) -> usize {
-    let parser_bytes = match &storage.parser {
-        ParserSlot::Uninitialized => 0_usize,
-        ParserSlot::Ready(_) => size_of::<Parser>(),
-    };
-    parser_bytes
-        .saturating_add(
-            storage
-                .comments
-                .capacity()
-                .saturating_mul(size_of::<RawComment>()),
-        )
-        .saturating_add(
-            storage
-                .diagnostics
-                .capacity()
-                .saturating_mul(size_of::<ByteSpan>()),
-        )
+    storage.parser.retained_bytes().saturating_add(
+        storage
+            .comments
+            .capacity()
+            .saturating_mul(size_of::<RawComment>()),
+    )
 }
 
-/// Upper bound on retained `ExTreeStorage` bytes derived directly from adapter retain caps.
+/// Upper bound on retained `ExTreeStorage` bytes derived directly from parser and adapter retain caps.
 const fn storage_cap_bytes() -> usize {
-    size_of::<Parser>()
+    ElixirParserStorage::max_retained_bytes()
         .saturating_add(COMMENTS_RETAIN_CAP.saturating_mul(size_of::<RawComment>()))
-        .saturating_add(DIAGNOSTICS_RETAIN_CAP.saturating_mul(size_of::<ByteSpan>()))
 }
 
 struct ElixirStorageProbe {
@@ -180,15 +169,32 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CommentQueryWalk<'_, T> {
     }
 }
 
+fn assert_storage_within_caps(
+    storage: &ExTreeStorage,
+    probe: &ElixirStorageProbe,
+    cap_bytes: usize,
+) {
+    assert!(
+        probe.sample(storage).retained_bytes <= cap_bytes,
+        "retained bytes after tiny file must stay bounded"
+    );
+    assert!(
+        storage.parser.retained_capacity() <= BufferCapacity::from(MAX_RETAINED_CAPACITY),
+        "parser retained element capacity must be capped"
+    );
+    assert!(
+        storage.comments.capacity() <= COMMENTS_RETAIN_CAP,
+        "comments capacity must be capped"
+    );
+}
+
 #[test]
 fn elixir_adapter_satisfies_probed_laziness_and_bounded_storage() {
     let lazy_calls = Arc::new(AtomicUsize::new(0_usize));
     let kit = LazyCountingKit(Arc::clone(&lazy_calls));
-    let nodes = crate::domain::node::factory::new(kit.clone());
-    let adapter = super::adapter::SyntaxTreeTsTreeAdapter::new(
+    let adapter = SyntaxTreeTsTreeAdapter::new(
         kit,
-        nodes,
-        ExScopeBuilderService(
+        ExScopeFactory(
             |scope_kit: LazyCountingKit, root_span: ByteSpan| {
                 lexical_scope_factory::new(scope_kit, root_span)
             },
@@ -201,7 +207,7 @@ fn elixir_adapter_satisfies_probed_laziness_and_bounded_storage() {
         lazy_calls,
         cap_bytes,
     };
-    check_provider_invariants_with_probe(
+    provider_contract::check_provider_invariants_with_probe(
         &provider,
         ProviderContractSpec {
             file: "demo.ex",
@@ -214,13 +220,13 @@ fn elixir_adapter_satisfies_probed_laziness_and_bounded_storage() {
         &probe,
     );
 
-    // Fresh storage starts at zero retained bytes (parser uninitialized, buffers empty).
     let mut storage = provider.storage();
-    assert_eq!(probe.sample(&storage).retained_bytes, 0_usize);
-    assert!(matches!(storage.parser, ParserSlot::Uninitialized));
+    assert_eq!(
+        probe.sample(&storage).retained_bytes,
+        0_usize,
+        "fresh storage must hold zero retained bytes"
+    );
 
-    // Walking a file with > COMMENTS_RETAIN_CAP comments grows buffers during the walk and shrinks
-    // them back to <= COMMENTS_RETAIN_CAP upon completion while retaining the reusable parser.
     let body = "    # comment\n    x = 1\n".repeat(COMMENTS_RETAIN_CAP.saturating_mul(2_usize));
     let many_comments = format!("defmodule Many do\n  def run do\n{body}    x\n  end\nend\n");
     let mut consumer = CommentQueryConsumer { count: 0_usize };
@@ -228,22 +234,54 @@ fn elixir_adapter_satisfies_probed_laziness_and_bounded_storage() {
         NameText::from("many.ex"),
         ByteSlice::from(many_comments.as_bytes()),
     );
-    assert_eq!(status, Ok(SyntaxAcceptance::Accepted));
-    assert!(consumer.count > COMMENTS_RETAIN_CAP);
-    assert!(matches!(storage.parser, ParserSlot::Ready(_)));
+    assert_eq!(
+        status,
+        Ok(SyntaxAcceptance::Accepted),
+        "many-comment module must parse cleanly"
+    );
+    assert!(
+        consumer.count > COMMENTS_RETAIN_CAP,
+        "must observe > COMMENTS_RETAIN_CAP comments"
+    );
     let after_many = probe.sample(&storage).retained_bytes;
-    assert!(after_many > 0_usize && after_many <= cap_bytes);
-    assert!(storage.comments.capacity() <= COMMENTS_RETAIN_CAP);
+    assert!(
+        after_many > 0_usize && after_many <= cap_bytes,
+        "retained storage must shrink back under cap"
+    );
 
-    // Parsing an oversized file (> PARSER_RETAIN_BYTES) drops the C parser to release C heap memory.
     let unit = "  # oversized line\n  def f, do: 1\n";
-    let reps = PARSER_RETAIN_BYTES / unit.len() + 2_usize;
+    let reps = (256_usize * 1024_usize) / unit.len() + 2_usize;
     let huge = format!("defmodule Huge do\n{}end\n", unit.repeat(reps));
-    assert!(huge.len() > PARSER_RETAIN_BYTES);
+    assert!(huge.len() > 256_usize * 1024_usize, "huge sample > 256 KiB");
     let mut huge_consumer = CommentQueryConsumer { count: 0_usize };
     let huge_status = ElixirProbeSession::from((&provider, &mut huge_consumer, &mut storage))
         .open_tree(NameText::from("huge.ex"), ByteSlice::from(huge.as_bytes()));
-    assert_eq!(huge_status, Ok(SyntaxAcceptance::Accepted));
-    assert!(matches!(storage.parser, ParserSlot::Uninitialized));
-    assert!(probe.sample(&storage).retained_bytes <= cap_bytes);
+    assert_eq!(
+        huge_status,
+        Ok(SyntaxAcceptance::Accepted),
+        "huge module must parse cleanly"
+    );
+    assert!(
+        huge_consumer.count > COMMENTS_RETAIN_CAP,
+        "huge module must report all comments"
+    );
+    let after_huge = probe.sample(&storage).retained_bytes;
+    assert!(
+        after_huge > 0_usize && after_huge <= cap_bytes,
+        "retained bytes after huge file must stay bounded"
+    );
+
+    let mut tiny_consumer = CommentQueryConsumer { count: 0_usize };
+    let tiny_status = ElixirProbeSession::from((&provider, &mut tiny_consumer, &mut storage))
+        .open_tree(
+            NameText::from("tiny.ex"),
+            ByteSlice::from(b"defmodule A do end\n".as_slice()),
+        );
+    assert_eq!(
+        tiny_status,
+        Ok(SyntaxAcceptance::Accepted),
+        "tiny module must parse cleanly"
+    );
+    assert_eq!(tiny_consumer.count, 0_usize, "tiny module has 0 comments");
+    assert_storage_within_caps(&storage, &probe, cap_bytes);
 }

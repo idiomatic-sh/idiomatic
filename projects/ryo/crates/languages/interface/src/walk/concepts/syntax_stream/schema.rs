@@ -380,6 +380,15 @@ pub enum PatternClass {
     Negated,
 }
 
+/// Result of parsing a closed semantic enum from its canonical byte spelling.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum ParsedEnum<T> {
+    /// Input matched one closed variant of `T`.
+    Matched(T),
+    /// Input did not match any known variant spelling.
+    Unknown,
+}
+
 /// Resolution of an identifier in its scope.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BindingState {
@@ -391,6 +400,48 @@ pub enum BindingState {
     UniqueDeclaration,
     /// Multiple declarations of the same symbol.
     AlternativeDeclarations,
+}
+
+impl BindingState {
+    /// Total number of closed `BindingState` variants.
+    pub const COUNT: usize = 4_usize;
+
+    /// Canonical lowercase kebab-case spelling of this binding state.
+    #[inline]
+    #[must_use = "binding state spellings identify closed enum variants"]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Builtin => "builtin",
+            Self::Unbound => "unbound",
+            Self::UniqueDeclaration => "unique-declaration",
+            Self::AlternativeDeclarations => "alternative-declarations",
+        }
+    }
+
+    /// Dense `0..Self::COUNT` index suitable for fixed-size dispatch tables.
+    #[inline]
+    #[must_use = "dense indices address fixed-size BindingState dispatch tables"]
+    pub const fn dense_index(self) -> usize {
+        match self {
+            Self::Builtin => 0_usize,
+            Self::Unbound => 1_usize,
+            Self::UniqueDeclaration => 2_usize,
+            Self::AlternativeDeclarations => 3_usize,
+        }
+    }
+
+    /// Parse a `BindingState` from its canonical UTF-8 byte spelling.
+    #[inline]
+    #[must_use = "inspect ParsedEnum to handle matched or unknown binding states"]
+    pub fn from_bytes(bytes: &[u8]) -> ParsedEnum<Self> {
+        match bytes {
+            b"builtin" => ParsedEnum::Matched(Self::Builtin),
+            b"unbound" => ParsedEnum::Matched(Self::Unbound),
+            b"unique-declaration" => ParsedEnum::Matched(Self::UniqueDeclaration),
+            b"alternative-declarations" => ParsedEnum::Matched(Self::AlternativeDeclarations),
+            _ => ParsedEnum::Unknown,
+        }
+    }
 }
 
 /// Role of a single occurrence of a name.
@@ -408,26 +459,60 @@ pub enum BindingAccess {
     Declaration,
 }
 
+impl BindingAccess {
+    /// Total number of closed `BindingAccess` variants.
+    pub const COUNT: usize = 5_usize;
+
+    /// Canonical lowercase kebab-case spelling of this binding access role.
+    #[inline]
+    #[must_use = "binding access spellings identify closed enum variants"]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::ReadWrite => "read-write",
+            Self::Type => "type",
+            Self::Declaration => "declaration",
+        }
+    }
+
+    /// Dense `0..Self::COUNT` index suitable for fixed-size dispatch tables.
+    #[inline]
+    #[must_use = "dense indices address fixed-size BindingAccess dispatch tables"]
+    pub const fn dense_index(self) -> usize {
+        match self {
+            Self::Read => 0_usize,
+            Self::Write => 1_usize,
+            Self::ReadWrite => 2_usize,
+            Self::Type => 3_usize,
+            Self::Declaration => 4_usize,
+        }
+    }
+
+    /// Parse a `BindingAccess` from its canonical UTF-8 byte spelling.
+    #[inline]
+    #[must_use = "inspect ParsedEnum to handle matched or unknown binding access roles"]
+    pub fn from_bytes(bytes: &[u8]) -> ParsedEnum<Self> {
+        match bytes {
+            b"read" => ParsedEnum::Matched(Self::Read),
+            b"write" => ParsedEnum::Matched(Self::Write),
+            b"read-write" => ParsedEnum::Matched(Self::ReadWrite),
+            b"type" => ParsedEnum::Matched(Self::Type),
+            b"declaration" => ParsedEnum::Matched(Self::Declaration),
+            _ => ParsedEnum::Unknown,
+        }
+    }
+}
+
 impl From<BindingAccess> for NameText<'static> {
     fn from(value: BindingAccess) -> Self {
-        match value {
-            BindingAccess::Read => "read".into(),
-            BindingAccess::Write => "write".into(),
-            BindingAccess::ReadWrite => "read-write".into(),
-            BindingAccess::Type => "type".into(),
-            BindingAccess::Declaration => "declaration".into(),
-        }
+        value.as_str().into()
     }
 }
 
 impl From<BindingState> for NameText<'static> {
     fn from(value: BindingState) -> Self {
-        match value {
-            BindingState::Builtin => "builtin".into(),
-            BindingState::Unbound => "unbound".into(),
-            BindingState::UniqueDeclaration => "unique-declaration".into(),
-            BindingState::AlternativeDeclarations => "alternative-declarations".into(),
-        }
+        value.as_str().into()
     }
 }
 
@@ -510,4 +595,73 @@ impl From<StreamCount> for MeasurementCount {
             value: amount.into(),
         }
     }
+}
+
+/// Convert a 4-bit value (`0..=15`) into a lowercase ASCII hexadecimal character.
+#[inline]
+fn hex_nibble(nibble: u8) -> char {
+    if nibble < 10_u8 {
+        char::from(b'0' + nibble)
+    } else {
+        char::from(b'a' + (nibble - 10_u8))
+    }
+}
+
+/// Encode a signed 128-bit integer magnitude into the canonical lexicographically sortable
+/// `SyntaxProperty::NumericOrder` key (`"i{0|1}{bits:032x}"`), normalizing `-0` to `+0`.
+#[must_use = "numeric order keys are emitted as SyntaxProperty::NumericOrder values"]
+pub fn encode_int_order(negative: Flag, magnitude: u128) -> SyntaxValue {
+    let (tag, bits) = if negative == Flag::Raised && magnitude > 0_u128 {
+        ('0', !magnitude)
+    } else {
+        ('1', magnitude)
+    };
+    let mut key = CompactString::with_capacity(34_usize);
+    key.push('i');
+    key.push(tag);
+    for byte in bits.to_be_bytes() {
+        key.push(hex_nibble(byte >> 4_u8));
+        key.push(hex_nibble(byte & 0x0f_u8));
+    }
+    SyntaxValue::Text(key)
+}
+
+/// Encode a signed `i128` into the canonical lexicographically sortable
+/// `SyntaxProperty::NumericOrder` key (`"i{0|1}{bits:032x}"`).
+#[must_use = "numeric order keys are emitted as SyntaxProperty::NumericOrder values"]
+pub fn encode_i128_order(value: i128) -> SyntaxValue {
+    let negative = if value < 0_i128 {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    encode_int_order(negative, value.unsigned_abs())
+}
+
+/// Encode an IEEE-754 `f64` into the canonical lexicographically sortable
+/// `SyntaxProperty::NumericOrder` key (`"f{ordered:016x}"`), normalizing `-0.0` to `+0.0`
+/// and mapping `NaN` to `SyntaxValue::Absent`.
+#[must_use = "numeric order keys are emitted as SyntaxProperty::NumericOrder values"]
+pub fn encode_float_order(value: f64) -> SyntaxValue {
+    if value.is_nan() {
+        return SyntaxValue::Absent;
+    }
+    let raw_bits = value.to_bits();
+    let bits = if raw_bits == (-0.0_f64).to_bits() {
+        0_u64
+    } else {
+        raw_bits
+    };
+    let ordered = if (bits & (1_u64 << 63_u32)) != 0_u64 {
+        !bits
+    } else {
+        bits ^ (1_u64 << 63_u32)
+    };
+    let mut key = CompactString::with_capacity(17_usize);
+    key.push('f');
+    for byte in ordered.to_be_bytes() {
+        key.push(hex_nibble(byte >> 4_u8));
+        key.push(hex_nibble(byte & 0x0f_u8));
+    }
+    SyntaxValue::Text(key)
 }

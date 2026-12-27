@@ -357,9 +357,9 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         self.instruments.leave(start, &[]);
         let outcome = outcome?;
         match outcome.acceptance {
-            SyntaxAcceptance::Rejected if outcome.hits.is_empty() => Err(WalkError::Rejected),
+            SyntaxAcceptance::Accepted => Ok(outcome.hits),
+            SyntaxAcceptance::Rejected => Err(WalkError::Rejected),
             SyntaxAcceptance::Undetermined => Err(WalkError::Library),
-            SyntaxAcceptance::Accepted | SyntaxAcceptance::Rejected => Ok(outcome.hits),
         }
     }
 
@@ -382,9 +382,9 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
             &mut unused_rows,
         )?;
         match outcome.acceptance {
-            SyntaxAcceptance::Rejected if outcome.hits.is_empty() => Err(WalkError::Rejected),
+            SyntaxAcceptance::Accepted => Ok(outcome.hits),
+            SyntaxAcceptance::Rejected => Err(WalkError::Rejected),
             SyntaxAcceptance::Undetermined => Err(WalkError::Library),
-            SyntaxAcceptance::Accepted | SyntaxAcceptance::Rejected => Ok(outcome.hits),
         }
     }
 
@@ -408,9 +408,9 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         )?;
         diagnostics.extend_from_slice(&outcome.diagnostics);
         match outcome.acceptance {
-            SyntaxAcceptance::Rejected if outcome.hits.is_empty() => Err(WalkError::Rejected),
+            SyntaxAcceptance::Accepted => Ok(outcome.hits),
+            SyntaxAcceptance::Rejected => Err(WalkError::Rejected),
             SyntaxAcceptance::Undetermined => Err(WalkError::Library),
-            SyntaxAcceptance::Accepted | SyntaxAcceptance::Rejected => Ok(outcome.hits),
         }
     }
 

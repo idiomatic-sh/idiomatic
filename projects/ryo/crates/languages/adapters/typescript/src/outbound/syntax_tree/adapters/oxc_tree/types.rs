@@ -13,19 +13,42 @@ use oxc_parser::ParserReturn;
 use oxc_regular_expression::Options;
 use oxc_semantic::{Semantic, SymbolId};
 use oxc_span::Span;
+use rustc_hash::FxHashMap;
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    BindingAccess, CharacterEscape, FlowEdge, PatternClass, PatternReference, PatternSequence,
-    PatternStatus,
+    BindingAccess, CharacterEscape, FlowEdge, FlowRegion, PatternClass, PatternReference,
+    PatternSequence, PatternStatus,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeInterest, SiblingEdges};
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, Offset, PointName};
 use strum::EnumCount as _;
 
-/// Reusable per-worker Oxc parser arena capped across files.
+/// Reusable non-`'ast` worker-local buffers retained and capped across files.
+pub(crate) struct OxcTreeScratch {
+    /// Bounded reusable UTF-8 scratch buffer for `QualifiedName`, `StaticName`, and `BindingTarget`.
+    pub text_scratch: String,
+    /// Memoized per-symbol read/write totals for the active `Scoping`.
+    pub access_counts: AccessCounts,
+    /// Sorted non-empty child byte ranges for `push_node_tokens`.
+    pub child_spans: Vec<OxcSpanBounds>,
+    /// Contextual lexical refinement ranges for `push_node_tokens`.
+    pub contexts: Vec<ContextRange>,
+    /// Comment and hashbang trivia buffer for `push_node_tokens`.
+    pub trivia: Vec<TriviaEntry>,
+    /// Memoized `ExpressionPure` verdicts keyed by arena address.
+    pub pure_cache: FxHashMap<Address, OxcExpressionEffect>,
+    /// Per-node parsed regular-expression cache keyed by `(AstType, Address)`.
+    pub regex_cache: FxHashMap<NodeKey, CachedPattern>,
+    /// Per-region lazy projected `FlowRegion` cache keyed by entry `NodeIdx`.
+    pub flow_regions: FxHashMap<NodeIdx, FlowRegion>,
+}
+
+/// Reusable per-worker Oxc parser arena and scratch buffers capped across files.
 pub(crate) struct OxcTreeStorage {
     /// Arena reset and capped after every file parse.
     pub allocator: Allocator,
+    /// Worker-local non-`'ast` buffers reused across files.
+    pub scratch: OxcTreeScratch,
 }
 
 /// Borrowed UTF-8 source text slice.
@@ -47,7 +70,7 @@ pub(super) struct ImportTable<'ast> {
     /// Flat pool of import specifier entries.
     pub entries: Vec<super::passes::imports::ImportTarget<'ast>>,
     /// Head entry index in `entries` keyed by local identifier name.
-    pub by_name: rustc_hash::FxHashMap<&'ast str, u32>,
+    pub by_name: FxHashMap<&'ast str, u32>,
 }
 
 /// Precomputed `OperatorTag` storage (`u16::MAX` = `Absent`, else `KindBits(raw)`).
@@ -259,6 +282,8 @@ pub(super) struct OxcTreeInput<'ast, I, D> {
     pub instruments: &'ast I,
     /// Numeric literal exactness decoder.
     pub decoder: &'ast D,
+    /// Worker-local reusable non-`'ast` scratch buffers lent for this file walk.
+    pub scratch: &'ast mut OxcTreeScratch,
 }
 
 /// Disjoint measurement points owned by the Oxc tree adapter.
@@ -415,12 +440,12 @@ pub(super) struct ContextRange {
 pub(super) struct TokenScratch<'ast> {
     /// Direct child nodes populated by the single authoritative `children::push_children`.
     pub child_nodes: Vec<OxcNode<'ast>>,
-    /// Sorted non-empty child byte ranges derived from `child_nodes`.
-    pub child_spans: Vec<OxcSpanBounds>,
-    /// Reusable contextual refinement buffer.
-    pub contexts: Vec<ContextRange>,
-    /// Reusable comment/hashbang trivia buffer.
-    pub trivia: Vec<TriviaEntry>,
+    /// Sorted non-empty child byte ranges derived from `child_nodes` (worker-local).
+    pub child_spans: &'ast mut Vec<OxcSpanBounds>,
+    /// Reusable contextual refinement buffer (worker-local).
+    pub contexts: &'ast mut Vec<ContextRange>,
+    /// Reusable comment/hashbang trivia buffer (worker-local).
+    pub trivia: &'ast mut Vec<TriviaEntry>,
 }
 
 /// Evaluation effect classification for `ExpressionPure`.
@@ -728,4 +753,6 @@ pub(super) struct OxcViewSpec<'ast> {
     pub source: SourceText<'ast>,
     /// Source byte length.
     pub source_len: Offset,
+    /// Worker-local reusable non-`'ast` scratch buffers lent for this file walk.
+    pub scratch: &'ast mut OxcTreeScratch,
 }

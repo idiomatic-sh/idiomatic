@@ -1,6 +1,6 @@
 //! File-preorder stream slot state machines and filtering helpers for `evaluator`.
 
-use super::super::types::{EvalCtx, EvalInt, EvalReject, FactRow, WinScalar};
+use super::super::types::{EvalCtx, EvalInt, EvalReject, FactRow, FactView, WinScalar};
 use super::window::{CondSlotRange, StreamEnv, StreamSlotState};
 use super::window_eval::StreamEvalScratch;
 use super::{condition, extent, row_eval, scalars, window};
@@ -79,7 +79,7 @@ struct CompiledStreamSlots<'a> {
 }
 
 /// Builder compiling file-stream slots into a flat CSR `CompiledStreamSlots` structure.
-struct StreamSlotBuilder<'a, 't, 'r, T: SyntaxTreeServicePort> {
+struct StreamSlotBuilder<'a, 't, 'r, 's, T: SyntaxTreeServicePort> {
     /// Live syntax tree for evaluating `FirstInFile` and `CountInFile` initial states.
     tree: &'t T,
     /// File-ordered rows for the clause.
@@ -88,15 +88,15 @@ struct StreamSlotBuilder<'a, 't, 'r, T: SyntaxTreeServicePort> {
     env: StreamEnv<'t>,
     /// Accumulated compiled slots and CSR condition tables.
     compiled: CompiledStreamSlots<'a>,
-    /// Reusable evaluation scratch buffers.
-    scratch: StreamEvalScratch<'a, T::Node>,
+    /// Borrowed reusable evaluation scratch buffers.
+    scratch: &'s mut StreamEvalScratch<'a, T::Node>,
     /// Reusable AST traversal stack for pure slot collection.
     ast_stack: Vec<&'a MatchValue>,
     /// Reusable pending slot buffer for one condition.
     pending: Vec<PendingStreamSlot<'a>>,
 }
 
-impl<'a, T> StreamSlotBuilder<'a, '_, '_, T>
+impl<'a, T> StreamSlotBuilder<'a, '_, '_, '_, T>
 where
     T: SyntaxTreeServicePort,
 {
@@ -327,20 +327,20 @@ where
 }
 
 /// Stateful per-file stream runner stepping compiled slot state machines and evaluating filters.
-struct StreamRunner<'a, 't, T: SyntaxTreeServicePort> {
+struct StreamRunner<'a, 't, 's, T: SyntaxTreeServicePort> {
     /// Live syntax tree.
     tree: &'t T,
     /// Borrowed file metadata and line-start index.
     env: StreamEnv<'t>,
     /// Compiled stream slots and CSR condition tables.
     compiled: CompiledStreamSlots<'a>,
-    /// Reusable operator/child-count evaluation scratch buffers.
-    scratch: StreamEvalScratch<'a, T::Node>,
+    /// Borrowed reusable operator/child-count evaluation scratch buffers.
+    scratch: &'s mut StreamEvalScratch<'a, T::Node>,
     /// Current row's stepped slot values aligned 1:1 with `compiled.slots`.
     row_vals: Vec<Result<WinScalar, EvalReject>>,
 }
 
-impl<T> StreamRunner<'_, '_, T>
+impl<T> StreamRunner<'_, '_, '_, T>
 where
     T: SyntaxTreeServicePort,
 {
@@ -434,22 +434,16 @@ where
             let Some(&(cond, range)) = self.compiled.conds.get(idx) else {
                 continue;
             };
-            self.scratch.collect_ops_for(
-                self.tree,
-                &[&cond.condition.left, &cond.condition.right],
-                &row.bindings,
-            );
-            self.scratch.collect_child_counts_for(
-                self.tree,
-                &[&cond.condition.left, &cond.condition.right],
-                &row.bindings,
-            );
+            self.scratch
+                .collect_ops_for_slots(self.tree, &cond.meta.op_slots, &row.bindings);
+            self.scratch
+                .collect_child_counts_for_cond(self.tree, cond, &row.bindings);
             let ctx = EvalCtx {
                 bindings: &row.bindings,
                 source: self.env.src,
                 file: self.env.file,
                 line_starts: self.env.starts,
-                facts: &row.facts,
+                facts: FactView::Shared(&row.facts),
                 ops: &self.scratch.ops,
                 anc_counts: &row.anc_counts,
                 anc_count_queries: self.env.anc_count_queries,
@@ -460,8 +454,12 @@ where
                 Some(vals) => vals,
                 None => &[],
             };
-            if row_eval::eval_result_to_flag(condition::eval_cond_with_windows(cond, &ctx, slice))?
-                == Flag::Lowered
+            if row_eval::eval_result_to_flag(condition::eval_cond_with_windows(
+                cond,
+                &ctx,
+                slice,
+                &mut self.scratch.cond_scratch,
+            ))? == Flag::Lowered
             {
                 return Ok(Flag::Lowered);
             }
@@ -516,13 +514,14 @@ where
 }
 
 /// Sort `rows` in file preorder and filter them in place through all file-stream conditions and `or` groups.
-pub(super) fn filter_file_stream_rows<T>(
+pub(super) fn filter_file_stream_rows<'a, T>(
     tree: &T,
-    clause: &CompiledClause,
+    clause: &'a CompiledClause,
     mut rows: Vec<FactRow<T::Node>>,
     file: FileContext<'_>,
     src: SourceBytes<'_>,
     line_starts: &mut Vec<Count>,
+    scratch: &mut StreamEvalScratch<'a, T::Node>,
 ) -> Result<Vec<FactRow<T::Node>>, WalkError>
 where
     T: SyntaxTreeServicePort,
@@ -535,20 +534,15 @@ where
         indexed.sort_unstable_by_key(|(idx, row)| (window::row_preorder_key(row), *idx));
         rows = indexed.into_iter().map(|(_, row)| row).collect();
     }
-    let cond_needs_lines = |cond: &CompiledCondition| {
-        condition::needs_line_index(&cond.condition.left) == Flag::Raised
-            || condition::needs_line_index(&cond.condition.right) == Flag::Raised
-    };
-    let need_lines =
-        clause.conditions.iter().any(|cond| {
-            window::cond_has_file_stream(cond) == Flag::Raised && cond_needs_lines(cond)
-        }) || clause
-            .or_groups
-            .iter()
-            .filter(|group| window::or_group_has_file_stream(group) == Flag::Raised)
-            .flat_map(|group| group.0.iter())
-            .flat_map(|branch| branch.iter())
-            .any(cond_needs_lines);
+    let need_lines = clause.conditions.iter().any(|cond| {
+        cond.meta.has_file_stream == Flag::Raised && cond.meta.needs_lines == Flag::Raised
+    }) || clause
+        .or_groups
+        .iter()
+        .filter(|group| window::or_group_has_file_stream(group) == Flag::Raised)
+        .flat_map(|group| group.0.iter())
+        .flat_map(|branch| branch.iter())
+        .any(|cond| cond.meta.needs_lines == Flag::Raised);
     let starts = if need_lines {
         extent::ensure_lines(src, line_starts)
     } else {
@@ -573,7 +567,7 @@ where
             branches: Vec::with_capacity(clause.or_groups.len()),
             group_count: 0,
         },
-        scratch: StreamEvalScratch::new(),
+        scratch,
         ast_stack: Vec::with_capacity(8),
         pending: Vec::with_capacity(4),
     };

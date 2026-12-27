@@ -3,6 +3,7 @@
 mod helpers;
 mod slots;
 
+use super::super::types::local::{PruneOutcome, PruneStats};
 use super::super::types::{
     AdmitTables, BuiltTries, ByteBox, CommentSpec, DraftClause, NeedleInterner, PackState,
     ProvenEdges, ProvenFacts,
@@ -14,19 +15,16 @@ use super::{
 use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, EdgeId};
 use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, FusedBucket, TrieNode};
 use crate::direct_match::errors::DirectCompileError;
-use crate::direct_match::schema::internal::{
-    ClauseSpatialRef, RegexScreenEntry, SpatialSetId, TokenRootPresence,
-};
+use crate::direct_match::schema::internal::{RegexScreenEntry, TokenRootPresence};
 use crate::direct_match::schema::{
     ClauseId, CompiledClause, DirectProgram, DirectProgramBody, RuleOrdinal,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Flag, GrammarClosure, KindBits};
-use ryo_plan::pattern_plan::types::{LineSpatialFilter, MatchElement, MatchExtent, MatchPlan};
+use ryo_plan::pattern_plan::types::{MatchElement, MatchExtent, MatchPlan};
 use ryo_relations::description::types::ProviderCapabilities;
 use ryo_table::table::types::Count;
-use std::collections::BTreeSet;
 use std::iter;
 
 /// Clause buckets grouped by root element type and root syntax kind.
@@ -216,53 +214,6 @@ fn lower_clauses_to_vm(
             Ok(draft.clause)
         })
         .collect()
-}
-
-/// Stateful interner deduplicating line spatial AST kind sets into dense `SpatialSetId`s.
-struct SpatialSetInterner<'a> {
-    /// Compiled clauses updated in place with deduplicated spatial references.
-    clauses: &'a mut [CompiledClause],
-}
-
-impl SpatialSetInterner<'_> {
-    /// Deduplicates line spatial AST kind sets and patches every clause's `spatial_ref`.
-    fn build(self) -> Result<Box<[Box<[KindBits]>]>, DirectCompileError> {
-        let mut intern: FxHashMap<Box<[KindBits]>, SpatialSetId> = FxHashMap::default();
-        let mut sets: Vec<Box<[KindBits]>> = Vec::with_capacity(self.clauses.len());
-        let mut norm_set: BTreeSet<KindBits> = BTreeSet::new();
-        let mut norm_buf: Vec<KindBits> = Vec::new();
-        for clause in self.clauses.iter_mut() {
-            let (is_outside, raw_kinds) = match &clause.line_spatial {
-                LineSpatialFilter::Any => {
-                    clause.spatial_ref = ClauseSpatialRef::None;
-                    continue;
-                }
-                LineSpatialFilter::Outside(kinds) => (Flag::Raised, kinds),
-                LineSpatialFilter::Inside(kinds) => (Flag::Lowered, kinds),
-            };
-            norm_set.clear();
-            norm_set.extend(raw_kinds.iter().copied());
-            norm_buf.clear();
-            norm_buf.extend(norm_set.iter().copied());
-            let set_id = if let Some(&existing) = intern.get(norm_buf.as_slice()) {
-                existing
-            } else {
-                let Ok(raw_id) = u16::try_from(sets.len()) else {
-                    return Err(DirectCompileError::InvalidCapture);
-                };
-                let id = SpatialSetId(raw_id);
-                sets.push(Box::<[KindBits]>::from(norm_buf.as_slice()));
-                intern.extend([(Box::<[KindBits]>::from(norm_buf.as_slice()), id)]);
-                id
-            };
-            clause.spatial_ref = if is_outside == Flag::Raised {
-                ClauseSpatialRef::Outside(set_id)
-            } else {
-                ClauseSpatialRef::Inside(set_id)
-            };
-        }
-        Ok(sets.into_boxed_slice())
-    }
 }
 
 /// Flat token-root bucket partitioner indexed by syntax kind.
@@ -521,7 +472,7 @@ impl PackCompiler {
         } else {
             PackScreening::AllScreened
         };
-        let lazy_recovered = match pack_screening {
+        let outcome = match pack_screening {
             PackScreening::HasUnscreened => helpers::prune_screens_for_unscreened_pack(
                 drafts,
                 &buckets.by_kind,
@@ -529,13 +480,17 @@ impl PackCompiler {
                 &self.st.needles.items,
                 &regex_entries,
             ),
-            PackScreening::AllScreened => FxHashSet::default(),
+            PackScreening::AllScreened => PruneOutcome {
+                lazy_recovered: FxHashSet::default(),
+                stats: profile::empty_prune_stats(),
+            },
         };
         Ok(RegexPrep {
             regex_entries,
             raw_ci_words,
             pack_screening,
-            lazy_recovered,
+            lazy_recovered: outcome.lazy_recovered,
+            prune_stats: outcome.stats,
         })
     }
 
@@ -568,11 +523,18 @@ impl PackCompiler {
         let regex_screen =
             helpers::build_regex_screen(prep.regex_entries, prep.raw_ci_words, clauses)?;
         let comment_grammar = helpers::compile_comment_grammar(self.st.comment_spec)?;
+        let screen_summary = profile::build_screen_summary(
+            clauses,
+            &literal_screen,
+            &regex_screen,
+            prep.prune_stats,
+        );
         Ok(PackScreens {
             directory_gate,
             literal_screen,
             regex_screen,
             comment_grammar,
+            screen_summary,
         })
     }
 }
@@ -616,6 +578,8 @@ struct PackScreens {
     regex_screen: crate::direct_match::schema::internal::RegexScreen,
     /// Compiled comment-directive grammar.
     comment_grammar: crate::direct_match::schema::internal::CommentDirectiveGrammar,
+    /// Post-pruning screening ROI summary for `ProgramProfile`.
+    screen_summary: crate::direct_match::schema::ScreenSummary,
 }
 
 /// Pack-wide file-screening coverage summary.
@@ -637,6 +601,8 @@ struct RegexPrep {
     pack_screening: PackScreening,
     /// Clause indices where lazy literal recovery was applied.
     lazy_recovered: FxHashSet<usize>,
+    /// Exact pruning counts recorded by `UnscreenedPackPruner`.
+    prune_stats: PruneStats,
 }
 
 /// Compiles a pack of `MatchPlan`s against `grammar` and `capabilities` into a fused `DirectProgram`.
@@ -679,7 +645,7 @@ pub(crate) fn compile_pack_with_exports(
         node_kind_mask,
         compiler.st.capabilities.multi_valued_fields,
     )?;
-    let prog_profile = profile::build_profile(
+    let mut prog_profile = profile::build_profile(
         plans,
         &drafts,
         &buckets.by_kind,
@@ -691,6 +657,7 @@ pub(crate) fn compile_pack_with_exports(
 
     let mut clauses = lower_clauses_to_vm(drafts, &built, node_kind_mask, extra_exported)?;
     let screens = compiler.build_screens(prep, &mut clauses)?;
+    prog_profile.screen_summary = screens.screen_summary;
 
     let kind_sets = build_kind_clause_sets(&buckets.emit_by_kind, &clauses);
     let AdmitTables {
@@ -707,10 +674,7 @@ pub(crate) fn compile_pack_with_exports(
         kind_reuse_tok_sets: &kind_sets.reuse_tok,
     })?;
     let token_root_clauses = collect_token_root_clauses(&clauses);
-    let spatial_sets = SpatialSetInterner {
-        clauses: &mut clauses,
-    }
-    .build()?;
+    let spatial_sets = slots::intern_spatial_sets(&mut clauses)?;
     let (node_token_dispatch, node_any_token_dispatch) = build_node_token_dispatch(
         &clauses,
         &fast_gates,

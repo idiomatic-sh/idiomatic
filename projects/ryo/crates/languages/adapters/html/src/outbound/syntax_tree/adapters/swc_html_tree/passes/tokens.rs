@@ -201,18 +201,7 @@ impl TokenEmitter<'_> {
     fn push_matching(&mut self, span: ByteSpan, packed: u8) {
         let (tok_kind, significance) = TokenBuffer::unpack_meta(packed);
         let kind = syntax_types::kind_bits(Kind::Token(tok_kind));
-        let include = match self.selection {
-            TokenSelection::All => Flag::Raised,
-            TokenSelection::SignificantOnly => {
-                if significance == TokenSignificance::Significant {
-                    Flag::Raised
-                } else {
-                    Flag::Lowered
-                }
-            }
-            TokenSelection::Only(mask) => mask[kind],
-        };
-        if include == Flag::Raised {
+        if self.selection.accepts(kind, significance) == Flag::Raised {
             self.out.push(SyntaxToken {
                 kind,
                 field: FieldCode::NO_FIELD,

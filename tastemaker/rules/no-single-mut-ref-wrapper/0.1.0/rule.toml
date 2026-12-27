@@ -1,0 +1,145 @@
+description = "Forbid production structs (named-field or tuple) whose only field is a single `&mut T` reference."
+why = "A single-field `&mut T` wrapper struct (`struct Stage<'a> { svc: &'a mut S }` or `struct Rewind<'a, T>(&'a mut Vec<T>)`) owns zero state of its own. It disguises free-function side-effect trampolines as methods, evading flat module structure, leaf-helper purity, and reusable-buffer capacity bounds. Put methods directly on the owning type or give the struct real cohesive state alongside any borrowed handle. Skips structs owning additional fields, read-only `&T` views, and `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+
+let structs = select id, file from tree where kind = "struct";
+let s-name-nodes = select s.id as id, s.file as file, e.child as name_node from structs as s join "syntax-child" as e on s.id = e.parent where e.field = "name";
+let s-name-toks = select n.id as id, n.file as file, e.child as tok from s-name-nodes as n join "syntax-child" as e on n.name_node = e.parent;
+let struct-named = select n.id as id, n.file as file, i.text as name, i.span as span from s-name-toks as n join idents as i on n.tok = i.id;
+
+let field-nodes = select id from tree where kind = "record-field" or kind = "tuple-field";
+let type-containers = select id from tree where kind = "struct" or kind = "enum" or kind = "union";
+let field-owners = axis(from=field-nodes, relation="syntax-child", direction=nearest-ancestor, domain=type-containers);
+let struct-fields = select f.id as field_id, f.related as struct_id from field-owners as f join structs as s on f.related = s.id;
+
+let field-counts = group-count(from=struct-fields, keys=[struct_id], count=n);
+let single-field-structs = select struct_id as id from field-counts where n = 1;
+let only-field = select f.field_id as field_id, f.struct_id as struct_id from struct-fields as f join single-field-structs as s on f.struct_id = s.id;
+let only-field-ty = select f.struct_id as struct_id, e.child as ty from only-field as f join "syntax-child" as e on f.field_id = e.parent where e.field = "ty";
+
+let paren-types = select id from tree where kind = "paren-type";
+let paren-edges = select p.id as src, e.child as dst from paren-types as p join "syntax-child" as e on p.id = e.parent;
+let paren-reach = closure(edges=paren-edges, source="src", destination="dst");
+let unwrapped-field-ty = select f.struct_id as struct_id, p.dst as ty from only-field-ty as f join paren-reach as p on f.ty = p.src;
+let all-field-ty = union(left=only-field-ty, right=unwrapped-field-ty);
+
+let ref-types = select id from tree where kind = "ref-type";
+let mut-kws = select id from tree where kind = "mut-kw";
+let ref-children = select r.id as id, e.child as child from ref-types as r join "syntax-child" as e on r.id = e.parent;
+let mut-ref-types = select c.id as id from ref-children as c join mut-kws as m on c.child = m.id;
+let mut-ref-ids = project(from=mut-ref-types, columns=["id"]);
+
+let direct-bad-raw = select f.struct_id as id from all-field-ty as f join mut-ref-ids as m on f.ty = m.id;
+
+let type-aliases = select id, file from tree where kind = "type-alias";
+let ta-name-nodes = select t.id as id, t.file as file, e.child as name_node from type-aliases as t join "syntax-child" as e on t.id = e.parent where e.field = "name";
+let ta-name-toks = select n.id as id, n.file as file, e.child as tok from ta-name-nodes as n join "syntax-child" as e on n.name_node = e.parent;
+let ta-named = select n.id as id, n.file as file, i.text as name from ta-name-toks as n join idents as i on n.tok = i.id;
+let ta-tys = select t.id as alias_id, t.file as file, t.name as name, e.child as ty from ta-named as t join "syntax-child" as e on t.id = e.parent where e.field = "ty";
+let ta-unwrapped = select a.alias_id as alias_id, a.file as file, a.name as name, p.dst as ty from ta-tys as a join paren-reach as p on a.ty = p.src;
+let ta-all-tys = union(left=ta-tys, right=ta-unwrapped);
+let ta-mut-names = select a.file as file, a.name as name from ta-all-tys as a join mut-ref-ids as m on a.ty = m.id;
+
+let path-types = select id from tree where kind = "path-type";
+let pty-path-edges = select p.id as id, e.child as occ from path-types as p join "syntax-child" as e on p.id = e.parent where e.field = "path";
+let pty-paths = select p.id as id, r.file as file, r.path as ty_name from pty-path-edges as p join refs as r on p.occ = r.occurrence;
+let field-ptys = select f.struct_id as id, p.file as file, p.ty_name as ty_name from all-field-ty as f join pty-paths as p on f.ty = p.id;
+let alias-bad-raw = select f.id as id from field-ptys as f join ta-mut-names as a on f.file = a.file where f.ty_name = a.name or f.ty_name = concat("self::", a.name);
+
+let bad-ids-raw = union(left=direct-bad-raw, right=alias-bad-raw);
+let bad-ids = project(from=bad-ids-raw, columns=["id"]);
+let candidates = select s.id as id, s.file as file, s.span as span, s.name as name from struct-named as s join bad-ids as b on s.id = b.id;
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test-raw = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let in-test = select id from in-test-raw;
+let self-test = select c.id as id from candidates as c join tests as t on c.id = t.id;
+let excluded = union(left=in-test, right=self-test);
+let found = antijoin(left=candidates, right=excluded, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Struct `{name}` wraps only a single `&mut` reference with no owned state"
+help = "Move the behavior onto the owning type itself or give `{name}` real cohesive state instead of wrapping a single `&mut` reference."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "single-mut-ref-named-and-tuple-structs-rejected"
+scenario = "Named-field and tuple structs whose sole field is `&mut T` (or a type alias to `&mut T`) are flagged."
+given.files.'src/lib.rs' = '''
+pub struct Service;
+type MutSvc<'a> = &'a mut Service;
+
+struct Stage<'a> {
+    svc: &'a mut Service,
+}
+
+struct Rewind<'a, T>(&'a mut Vec<T>);
+
+struct AliasedStage<'a> {
+    svc: MutSvc<'a>,
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 8 },
+  { path = "src/lib.rs", line = 10 },
+]
+
+[[scenarios]]
+id = "stateful-structs-readonly-views-and-tests-pass"
+scenario = "Structs owning additional state alongside `&mut`, read-only `&T` views, owned wrappers, and test structs pass."
+given.files.'src/lib.rs' = '''
+pub struct Cursor<'a> {
+    out: &'a mut Vec<u8>,
+    pos: usize,
+}
+
+pub struct ReadView<'a>(&'a [u8]);
+
+pub struct OwnedBuf(Vec<u8>);
+
+#[cfg(test)]
+mod tests {
+    struct TestWrap<'a>(&'a mut Vec<u8>);
+}
+'''

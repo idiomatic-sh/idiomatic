@@ -1,0 +1,78 @@
+description = "Standalone parser crates under `crates/languages/parsers` never depend on Ryo kernel, engine, workflow, SDK, or language-provider crates."
+why = "Keeping `idiomatic-sh-ryo-parser` and `idiomatic-sh-ryo-parser-<lang>` independent of Ryo's kernel and engine lets external Rust ecosystems adopt them directly without pulling in query planning, tables, or language provider contracts."
+
+query = '''
+let entries = project(from="entry", columns=["file", "key", "decoded"]);
+let own = select file, decoded from entries where key = "name";
+let dep-keys = select file, key as dep from entries where glob_any(key, "{ryo_*,idiomatic-sh-ryo-*}") and key != "ryo_parser" and key != "idiomatic-sh-ryo-parser";
+let dep-pkgs = select file, decoded as dep from entries where key = "package" and glob_any(decoded, "idiomatic-sh-ryo-*") and decoded != "idiomatic-sh-ryo-parser";
+let raw-deps = union(left=dep-keys, right=dep-pkgs);
+let own-deps = select l.file as file, l.dep as dep from raw-deps as l join own as r on l.file = r.file and l.dep = r.decoded;
+let forbidden = antijoin(left=raw-deps, right=own-deps, left-on=["file", "dep"], right-on=["file", "dep"]);
+let rows = project(from=forbidden, columns=["file", "dep"]);
+emit rows subject "file" key("file", "dep");
+'''
+
+[diagnostic]
+primary = "file"
+message = "standalone parser crate depends on Ryo internal crate `{dep}`"
+help = "Depend only on `idiomatic-sh-ryo-parser` (`ryo_parser`). Keep Ryo kernel, engine, and language-provider wiring inside `crates/languages/adapters/<lang>`."
+
+[given]
+include = ["**/Cargo.toml"]
+
+[[scenarios]]
+id = "standalone-parser-interface-passes"
+scenario = "The zero-dependency parser interface crate passes."
+given.files."Cargo.toml" = '''
+[package]
+name = "idiomatic-sh-ryo-parser"
+version = "0.4.0"
+edition = "2024"
+'''
+
+[[scenarios]]
+id = "standalone-parser-adapter-passes"
+scenario = "A parser adapter depending only on idiomatic-sh-ryo-parser passes."
+given.files."Cargo.toml" = '''
+[package]
+name = "idiomatic-sh-ryo-parser-json"
+version = "0.4.0"
+edition = "2024"
+
+[dependencies]
+idiomatic-sh-ryo-parser = { path = "../../interface" }
+'''
+
+[[scenarios]]
+id = "parser-depending-on-ryo-language-fails"
+scenario = "A parser adapter depending on idiomatic-sh-ryo-language is rejected."
+given.files."Cargo.toml" = '''
+[package]
+name = "idiomatic-sh-ryo-parser-json"
+version = "0.4.0"
+edition = "2024"
+
+[dependencies]
+idiomatic-sh-ryo-parser = { path = "../../interface" }
+idiomatic-sh-ryo-language = { path = "../../../interface" }
+'''
+then.findings = [
+  { path = "Cargo.toml" },
+]
+
+[[scenarios]]
+id = "parser-renaming-ryo-kernel-fails"
+scenario = "A parser adapter aliasing a Ryo kernel crate via package = ... is rejected."
+given.files."Cargo.toml" = '''
+[package]
+name = "idiomatic-sh-ryo-parser-go"
+version = "0.4.0"
+edition = "2024"
+
+[dependencies]
+kernel_tree = { package = "idiomatic-sh-ryo-tree", path = "../../../../kernel/tree" }
+'''
+then.findings = [
+  { path = "Cargo.toml" },
+]

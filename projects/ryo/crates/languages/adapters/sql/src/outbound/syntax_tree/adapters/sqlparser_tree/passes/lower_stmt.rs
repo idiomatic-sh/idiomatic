@@ -43,7 +43,6 @@ macro_rules! match_create_leaves {
 macro_rules! match_alter_leaves {
     () => {
         St::AlterSchema(_)
-            | St::AlterView(_)
             | St::AlterFunction(_)
             | St::AlterType(_)
             | St::AlterCollation(_)
@@ -168,6 +167,7 @@ pub(super) fn enter_other_statement<'a>(lo: &mut Lowerer<'a, '_, '_>, stmt: &'a 
         St::Merge(merge) => OtherStmtLower(lo).enter_merge(merge),
         St::Set(set) => OtherStmtLower(lo).enter_set(set),
         St::CreateFunction(func) => DdlLower(lo).enter_create_function(func),
+        St::AlterView(view) => DdlLower(lo).enter_alter_view(view),
         St::Copy { .. }
         | St::CopyIntoSnowflake { .. }
         | St::Directory { .. }

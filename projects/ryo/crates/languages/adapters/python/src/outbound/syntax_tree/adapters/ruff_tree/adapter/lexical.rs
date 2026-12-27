@@ -4,8 +4,9 @@ use super::super::passes::{annotations, facts, token_masks, tokens};
 use super::super::schemas;
 use super::super::types::{ManifestDiagnostic, SourceText, TokenKindMasks};
 use super::TreePoint;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
 use core::cell::OnceCell;
-use core::marker::PhantomData;
 use ruff_python_ast::token::Token as RuffToken;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -13,30 +14,45 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken,
-    TokenKindMasks as TreeTokenKindMasks, TokenSelection,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken,
+    TokenKindMasks as TreeTokenKindMasks, TokenSelection, WalkDecision,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, Instruments, KindBits, Offset, SyntaxProperty};
+use strum::IntoEnumIterator as _;
 
-/// Zero-sized synthetic file-root handle for a lexical-only Python view (zero AST nodes).
+/// Leaf `Node::Module` handle for a lexical-only Python view with zero child productions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct LexicalRootNode;
 
-/// No-op preorder traversal for [`RuffLexicalOnlyTree`] (visits zero AST productions).
+/// Vocabulary `KindBits` for Python's outermost `Node::Module` production.
+#[inline]
+fn module_kind() -> KindBits {
+    syntax_types::kind_bits(Kind::Node(Node::Module))
+}
+
+/// Exact absent-node mask for [`RuffLexicalOnlyTree`]: every AST node kind except `Node::Module` is absent.
+fn lexical_absent_nodes() -> KindMask {
+    let mut mask = KindMask::EMPTY;
+    mask.extend(
+        Node::iter()
+            .filter(|&node| node != Node::Module)
+            .map(|node| syntax_types::kind_bits(Kind::Node(node))),
+    );
+    mask
+}
+
+/// Preorder traversal for [`RuffLexicalOnlyTree`] visiting only its leaf `Node::Module` root.
 pub(super) struct RuffLexicalPreorderWalk<'a, T, V> {
-    /// Phantom borrow of the lexical-only tree view.
-    tree: PhantomData<&'a T>,
-    /// Phantom mutable borrow of the engine visitor.
-    visitor: PhantomData<&'a mut V>,
+    /// Borrowed lexical-only tree view.
+    tree: &'a T,
+    /// Borrowed engine preorder visitor.
+    visitor: &'a mut V,
 }
 
 impl<'a, T, V> From<(&'a T, &'a mut V)> for RuffLexicalPreorderWalk<'a, T, V> {
-    fn from((_, _): (&'a T, &'a mut V)) -> Self {
-        Self {
-            tree: PhantomData,
-            visitor: PhantomData,
-        }
+    fn from((tree, visitor): (&'a T, &'a mut V)) -> Self {
+        Self { tree, visitor }
     }
 }
 
@@ -46,15 +62,26 @@ where
     V: PreorderVisitorServicePort<LexicalRootNode>,
 {
     fn run(self) -> Result<(), WalkError> {
-        Ok(())
+        let root = self.tree.root();
+        let kind = self.tree.node_kind(root);
+        match self.visitor.interest(kind) {
+            NodeInterest::Visit => self.visitor.visit_leaf(root, self.tree.node(root)),
+            NodeInterest::AncestorsOnly => {
+                if self.visitor.enter_ancestor(root, kind)? == WalkDecision::Descend {
+                    self.visitor.leave(root);
+                }
+                Ok(())
+            }
+            NodeInterest::DescendOnly | NodeInterest::SkipSubtree => Ok(()),
+        }
     }
 }
 
 /// Read-only lexical-only view over a UTF-8-valid Python file whose parser reported syntax errors.
 ///
-/// Exposes only the synthetic file root (zero AST children) together with the raw lexed tokens and
-/// comments so syntax-independent file, line, and comment queries still evaluate cleanly while the
-/// session returns [`ryo_language::SyntaxAcceptance::Rejected`].
+/// Exposes a real leaf `Node::Module` root (`0..source_len`, zero child productions) together with
+/// the raw lexed tokens and comments so syntax-independent file, line, token, and comment queries
+/// still evaluate cleanly while the session returns [`ryo_language::SyntaxAcceptance::Rejected`].
 pub(super) struct RuffLexicalOnlyTree<'ast, I> {
     /// Raw lexed token slice from `ruff_python_parser::Parsed<Mod>`.
     tokens: &'ast [RuffToken],
@@ -88,16 +115,18 @@ impl<'ast, I> RuffLexicalOnlyTree<'ast, I> {
         }
     }
 
-    /// Compute and cache exact lexical token presence and adjacency masks.
+    /// Compute and cache exact lexical token presence, adjacency, and non-module absence masks.
     fn masks(&self) -> &TokenKindMasks {
         self.token_kinds.get_or_init(|| {
             let empty_annotations = annotations::empty();
-            token_masks::build_token_kind_masks(
+            let mut masks = token_masks::build_token_kind_masks(
                 ManifestDiagnostic::Valid,
                 self.source,
                 self.tokens,
                 &empty_annotations,
-            )
+            );
+            masks.absent_nodes = lexical_absent_nodes();
+            masks
         })
     }
 }
@@ -117,7 +146,7 @@ impl<I: Instruments> SyntaxTreeServicePort for RuffLexicalOnlyTree<'_, I> {
     #[inline]
     fn node(&self, _: Self::Node) -> NodeFacts {
         NodeFacts {
-            kind: KindBits(u16::MAX),
+            kind: module_kind(),
             field: FieldCode::NO_FIELD,
             tag: OperatorTag::Absent,
             span: ByteSpan {
@@ -129,7 +158,7 @@ impl<I: Instruments> SyntaxTreeServicePort for RuffLexicalOnlyTree<'_, I> {
 
     #[inline]
     fn node_kind(&self, _: Self::Node) -> KindBits {
-        KindBits(u16::MAX)
+        module_kind()
     }
 
     #[inline]

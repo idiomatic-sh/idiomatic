@@ -1,7 +1,7 @@
-//! Deterministic laziness and bounded-storage telemetry probe test for Haskell `ts_tree`.
+//! Deterministic laziness and bounded-storage telemetry probe test for pure-Rust Haskell `ts_tree`.
 
-use super::constants::{COMMENTS_RETAIN_CAP, DIAGNOSTICS_RETAIN_CAP, PARSER_RETAIN_BYTES};
-use super::types::{ParserSlot, TsTreeStorage};
+use super::constants::{COMMENTS_RETAIN_CAP, DIAGNOSTICS_RETAIN_CAP};
+use super::types::TsTreeStorage;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::settings::Settings;
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -24,8 +24,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 use ryo_language::{
     ByteSpan, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
 };
+use ryo_parser_haskell::HaskellParserStorage;
 use std::sync::Arc;
-use tree_sitter::Parser;
 
 #[derive(Clone)]
 struct LazyCountingKit(Arc<AtomicUsize>);
@@ -106,13 +106,11 @@ impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for HaskellAdapter
         Self: 'a;
 }
 
-/// Measure actual heap capacity retained by every buffer and active parser handle in `TsTreeStorage`.
+/// Measure 100% of retained heap capacity owned by `TsTreeStorage` (zero C FFI parser heap).
 fn retained_storage_bytes(storage: &TsTreeStorage) -> usize {
-    let parser_bytes = match &storage.parser {
-        ParserSlot::Uninitialized => 0_usize,
-        ParserSlot::Ready(_) => size_of::<Parser>(),
-    };
-    parser_bytes
+    storage
+        .parser
+        .retained_bytes()
         .saturating_add(
             storage
                 .comments
@@ -127,9 +125,9 @@ fn retained_storage_bytes(storage: &TsTreeStorage) -> usize {
         )
 }
 
-/// Upper bound on retained `TsTreeStorage` bytes derived directly from adapter retain caps.
+/// Upper bound on retained `TsTreeStorage` bytes derived directly from parser and adapter retain caps.
 const fn storage_cap_bytes() -> usize {
-    size_of::<Parser>()
+    HaskellParserStorage::max_retained_bytes()
         .saturating_add(COMMENTS_RETAIN_CAP.saturating_mul(size_of::<RawComment>()))
         .saturating_add(DIAGNOSTICS_RETAIN_CAP.saturating_mul(size_of::<ByteSpan>()))
 }
@@ -212,13 +210,9 @@ fn haskell_adapter_satisfies_probed_laziness_and_bounded_storage() {
         &probe,
     );
 
-    // Fresh storage starts at zero retained bytes (parser uninitialized, buffers empty).
     let mut storage = provider.storage();
     assert_eq!(probe.sample(&storage).retained_bytes, 0_usize);
-    assert!(matches!(storage.parser, ParserSlot::Uninitialized));
 
-    // Walking a file with > COMMENTS_RETAIN_CAP comments grows buffers during the walk and shrinks
-    // them back to <= COMMENTS_RETAIN_CAP upon completion while retaining the reusable parser.
     let body = "  -- comment\n  let x = 1\n".repeat(COMMENTS_RETAIN_CAP.saturating_mul(2_usize));
     let many_comments = format!("module Many where\nmain :: IO ()\nmain = do\n{body}  pure ()\n");
     let mut consumer = CommentQueryConsumer { count: 0_usize };
@@ -228,20 +222,32 @@ fn haskell_adapter_satisfies_probed_laziness_and_bounded_storage() {
     );
     assert_eq!(status, Ok(SyntaxAcceptance::Accepted));
     assert!(consumer.count > COMMENTS_RETAIN_CAP);
-    assert!(matches!(storage.parser, ParserSlot::Ready(_)));
     let after_many = probe.sample(&storage).retained_bytes;
     assert!(after_many > 0_usize && after_many <= cap_bytes);
     assert!(storage.comments.capacity() <= COMMENTS_RETAIN_CAP);
 
-    // Parsing an oversized file (> PARSER_RETAIN_BYTES) drops the C parser to release C heap memory.
     let unit = "-- oversized line\nf :: Int\nf = 1\n";
-    let reps = PARSER_RETAIN_BYTES / unit.len() + 2_usize;
+    let reps = (256_usize * 1024_usize) / unit.len() + 2_usize;
     let huge = format!("module Huge where\n{}", unit.repeat(reps));
-    assert!(huge.len() > PARSER_RETAIN_BYTES);
+    assert!(huge.len() > 256_usize * 1024_usize);
     let mut huge_consumer = CommentQueryConsumer { count: 0_usize };
     let huge_status = HaskellProbeSession::from((&provider, &mut huge_consumer, &mut storage))
         .open_tree(NameText::from("Huge.hs"), ByteSlice::from(huge.as_bytes()));
     assert_eq!(huge_status, Ok(SyntaxAcceptance::Accepted));
-    assert!(matches!(storage.parser, ParserSlot::Uninitialized));
+    assert!(huge_consumer.count > COMMENTS_RETAIN_CAP);
+    let after_huge = probe.sample(&storage).retained_bytes;
+    assert!(after_huge > 0_usize && after_huge <= cap_bytes);
+
+    let mut tiny_consumer = CommentQueryConsumer { count: 0_usize };
+    let tiny_status = HaskellProbeSession::from((&provider, &mut tiny_consumer, &mut storage))
+        .open_tree(
+            NameText::from("Tiny.hs"),
+            ByteSlice::from(b"module Main where\n".as_slice()),
+        );
+    assert_eq!(tiny_status, Ok(SyntaxAcceptance::Accepted));
+    assert_eq!(tiny_consumer.count, 0_usize);
     assert!(probe.sample(&storage).retained_bytes <= cap_bytes);
+    assert!(storage.parser.retained_bytes() <= HaskellParserStorage::max_retained_bytes());
+    assert!(storage.comments.capacity() <= COMMENTS_RETAIN_CAP);
+    assert!(storage.diagnostics.capacity() <= DIAGNOSTICS_RETAIN_CAP);
 }

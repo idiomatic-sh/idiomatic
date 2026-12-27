@@ -1,6 +1,9 @@
 //! Tree-backed child-count, operator-span, and group-window evaluation helpers.
 
-use super::super::types::{EvalCtx, EvalInt, EvalReject, FactRow, OpEntry, WinScalar, WindowValue};
+use super::super::types::{
+    EvalCtx, EvalInt, EvalReject, FactRow, FactView, OpEntry, WinScalar, WindowValue,
+};
+use super::condition::CondEvalScratch;
 use super::window::{GroupWinResult, StreamEnv};
 use super::{condition, extent, row_eval, scalars, window};
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
@@ -36,6 +39,8 @@ pub(super) struct StreamEvalScratch<'a, N> {
     distinct_keys: FxHashSet<WinScalar>,
     /// Reusable staging buffer for one condition's evaluated scalar window aggregates.
     win_values: Vec<Result<WinScalar, EvalReject>>,
+    /// Reusable scalar condition-evaluation frame and byte scratch buffers.
+    pub(super) cond_scratch: CondEvalScratch<'a>,
 }
 
 impl<'a, N> StreamEvalScratch<'a, N> {
@@ -50,6 +55,37 @@ impl<'a, N> StreamEvalScratch<'a, N> {
             kind_set: FxHashSet::default(),
             distinct_keys: FxHashSet::default(),
             win_values: Vec::new(),
+            cond_scratch: CondEvalScratch::new(),
+        }
+    }
+
+    /// Populate `self.ops` directly from precomputed `op_slots` without AST traversal (zero alloc).
+    #[inline]
+    pub(super) fn collect_ops_for_slots<T>(
+        &mut self,
+        tree: &T,
+        op_slots: &[Count],
+        bindings: &[BoundSlot<N>],
+    ) where
+        T: SyntaxTreeServicePort<Node = N>,
+        N: Copy,
+    {
+        if !self.ops.is_empty() {
+            self.ops.clear();
+            if self.ops.capacity() > SCRATCH_RETAIN_CAP {
+                self.ops.shrink_to(SCRATCH_RETAIN_CAP);
+            }
+        }
+        if op_slots.is_empty() {
+            return;
+        }
+        for &slot in op_slots {
+            if let row_eval::BoundLookup::Found(bound) = row_eval::find_bound(bindings, slot)
+                && let DirectBoundNode::Node(node) = bound.node
+                && let NodeOperator::Present { span, .. } = tree.operator(node)
+            {
+                self.ops.push(OpEntry { slot, span });
+            }
         }
     }
 
@@ -185,6 +221,30 @@ impl<'a, N> StreamEvalScratch<'a, N> {
         }
     }
 
+    /// Populate `self.child_counts` for `cond` only when `cond.meta.has_child_counts` is raised (O(1) fast path).
+    #[inline]
+    pub(super) fn collect_child_counts_for_cond<T>(
+        &mut self,
+        tree: &T,
+        cond: &'a CompiledCondition,
+        bindings: &[BoundSlot<N>],
+    ) where
+        T: SyntaxTreeServicePort<Node = N>,
+        N: Copy,
+    {
+        if !self.child_counts.is_empty() {
+            self.child_counts.clear();
+            if self.child_counts.capacity() > SCRATCH_RETAIN_CAP {
+                self.child_counts.shrink_to(SCRATCH_RETAIN_CAP);
+            }
+        }
+        if cond.meta.has_child_counts == Flag::Lowered {
+            return;
+        }
+        self.collect_child_counts_expr(tree, &cond.condition.left, bindings);
+        self.collect_child_counts_expr(tree, &cond.condition.right, bindings);
+    }
+
     /// Populate `self.child_counts` with all `ChildCount` subexpression values across `exprs`.
     pub(super) fn collect_child_counts_for<T>(
         &mut self,
@@ -195,19 +255,11 @@ impl<'a, N> StreamEvalScratch<'a, N> {
         T: SyntaxTreeServicePort<Node = N>,
         N: Copy,
     {
-        self.child_counts.clear();
-        if self.child_counts.capacity() > SCRATCH_RETAIN_CAP {
-            self.child_counts.shrink_to(SCRATCH_RETAIN_CAP);
-        }
-        let mut any_cc = Flag::Lowered;
-        for expr in exprs {
-            if scalars::count_child_counts(expr).0 > 0 {
-                any_cc = Flag::Raised;
-                break;
+        if !self.child_counts.is_empty() {
+            self.child_counts.clear();
+            if self.child_counts.capacity() > SCRATCH_RETAIN_CAP {
+                self.child_counts.shrink_to(SCRATCH_RETAIN_CAP);
             }
-        }
-        if any_cc == Flag::Lowered {
-            return;
         }
         for expr in exprs {
             self.collect_child_counts_expr(tree, expr, bindings);
@@ -235,7 +287,7 @@ impl<'a, N> StreamEvalScratch<'a, N> {
             source: env.src,
             file: env.file,
             line_starts: env.starts,
-            facts: &row.facts,
+            facts: FactView::Shared(&row.facts),
             ops: &self.ops,
             anc_counts: &row.anc_counts,
             anc_count_queries: env.anc_count_queries,
@@ -243,7 +295,13 @@ impl<'a, N> StreamEvalScratch<'a, N> {
             window: Err(EvalReject::Undefined),
         };
         let mut rx_cursor = rx_offset;
-        condition::eval_scalar_owned(expr, &ctx, expr_regexes, &mut rx_cursor)
+        condition::eval_scalar_owned(
+            expr,
+            &ctx,
+            expr_regexes,
+            &mut rx_cursor,
+            &mut self.cond_scratch,
+        )
     }
 
     /// Evaluate one pre-collected group-window aggregate task across all `rows`.
@@ -449,14 +507,13 @@ pub(super) fn compute_group_wins<'a, T>(
     file: FileContext<'_>,
     src: SourceBytes<'_>,
     line_starts: &mut Vec<Count>,
+    scratch: &mut StreamEvalScratch<'a, T::Node>,
 ) -> Vec<GroupWinResult<'a>>
 where
     T: SyntaxTreeServicePort,
 {
     let need_lines = clause.conditions.iter().any(|cond| {
-        window::cond_has_group_win(cond) == Flag::Raised
-            && (condition::needs_line_index(&cond.condition.left) == Flag::Raised
-                || condition::needs_line_index(&cond.condition.right) == Flag::Raised)
+        cond.meta.has_group_win == Flag::Raised && cond.meta.needs_lines == Flag::Raised
     });
     let starts = if need_lines {
         extent::ensure_lines(src, line_starts)
@@ -470,18 +527,17 @@ where
         anc_count_queries: &clause.anc_count_queries,
     };
     let mut out = Vec::with_capacity(clause.conditions.len());
-    let mut scratch = StreamEvalScratch::new();
     let mut collector = GroupWinTaskCollector {
-        tasks: Vec::with_capacity(4),
+        tasks: Vec::new(),
         rx_cursor: Count(0),
-        stack: Vec::with_capacity(8),
+        stack: Vec::new(),
     };
     for cond in &clause.conditions {
-        let left_win = window::has_group_window_expr(&cond.condition.left) == Flag::Raised;
-        let right_win = window::has_group_window_expr(&cond.condition.right) == Flag::Raised;
-        if !left_win && !right_win {
+        if cond.meta.has_group_win == Flag::Lowered {
             continue;
         }
+        let left_win = window::has_group_window_expr(&cond.condition.left) == Flag::Raised;
+        let right_win = window::has_group_window_expr(&cond.condition.right) == Flag::Raised;
         if left_win
             && !right_win
             && window::is_classic_int_window(&cond.condition.left) == Flag::Raised

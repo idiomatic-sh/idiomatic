@@ -11,10 +11,11 @@ use crate::domain::nodes::types::Node;
 use ryo_language::ByteSpan;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
 use sqlparser::ast::{
-    AlterPolicyOperation, ConditionalStatementBlock, ConditionalStatements, CreateFunction,
-    CreateFunctionBody, CreateProcedureBody, CreateRuleAction, Expr, Ident, MacroDefinition,
-    ObjectName, Query, RaiseStatementValue, ReturnStatementValue, SchemaName, ShowStatementFilter,
-    ShowStatementFilterPosition, ShowStatementOptions, Statement as St,
+    AlterColumnOperation, AlterPolicyOperation, AlterView, AlterViewOperation,
+    ConditionalStatementBlock, ConditionalStatements, CreateFunction, CreateFunctionBody,
+    CreateProcedureBody, CreateRuleAction, Expr, Ident, MacroDefinition, ObjectName, Query,
+    RaiseStatementValue, ReturnStatementValue, SchemaName, ShowStatementFilter,
+    ShowStatementFilterPosition, ShowStatementOptions, SqlOption, Statement as St,
 };
 
 /// Empty `ObjectNames` constant for unnamed `OtherStmt` productions.
@@ -149,6 +150,56 @@ impl<'a> DdlLower<'_, 'a, '_, '_> {
         self.push_cond_stmts(parent, &block.conditional_statements);
         if let Some(cond) = block.condition.as_ref() {
             self.push_stmt_expr(parent, cond);
+        }
+    }
+
+    /// Attach expression-bearing `SqlOption` entries to `parent` in source order.
+    fn push_sql_options(&mut self, parent: SqlNode, opts: &'a [SqlOption]) {
+        for opt in opts.iter().rev() {
+            match opt {
+                SqlOption::KeyValue { value, .. } => self.push_stmt_expr(parent, value),
+                SqlOption::Partition { for_values, .. } => self.push_stmt_exprs(parent, for_values),
+                SqlOption::Clustered(_)
+                | SqlOption::Ident(_)
+                | SqlOption::Comment(_)
+                | SqlOption::TableSpace(_)
+                | SqlOption::NamedParenthesizedList(_) => {}
+            }
+        }
+    }
+
+    /// Lower an `ALTER VIEW` statement including its replacement `AS <query>`, column defaults, and options.
+    pub(super) fn enter_alter_view(&mut self, view: &'a AlterView) {
+        let init = self.0.ctx.object_name_span(&view.name);
+        let names = self.0.ctx.intern_object_name(&view.name);
+        let node = self.alloc_other_stmt(init, names, SqlLabel("ALTER"), TokenLookback(8_usize));
+        match &view.operation {
+            AlterViewOperation::As {
+                query,
+                with_options,
+                ..
+            } => {
+                self.push_stmt_query(node, query);
+                self.push_sql_options(node, with_options);
+            }
+            AlterViewOperation::AlterColumn { op, .. } => match op {
+                AlterColumnOperation::SetDefault { value } => self.push_stmt_expr(node, value),
+                AlterColumnOperation::SetDataType {
+                    using: Some(expr), ..
+                } => self.push_stmt_expr(node, expr),
+                AlterColumnOperation::SetNotNull
+                | AlterColumnOperation::DropNotNull
+                | AlterColumnOperation::DropDefault
+                | AlterColumnOperation::SetDataType { using: None, .. }
+                | AlterColumnOperation::AddGenerated { .. }
+                | AlterColumnOperation::GenericOptions { .. } => {}
+            },
+            AlterViewOperation::SetOptions { options } => self.push_sql_options(node, options),
+            AlterViewOperation::OwnerTo(_)
+            | AlterViewOperation::RenameColumn { .. }
+            | AlterViewOperation::RenameTo { .. }
+            | AlterViewOperation::SetSchema { .. }
+            | AlterViewOperation::ResetOptions { .. } => {}
         }
     }
 

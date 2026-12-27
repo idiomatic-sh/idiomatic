@@ -1,16 +1,12 @@
-//! Representation boundaries used by the cells contract.
-use super::types::{FileId, Integer, NodeId, PlaceNumber, TextHash, WorkerNumber};
-#[test]
-fn identifiers_and_words_keep_their_full_width() {
-    assert_eq!(u32::from(FileId::from(u32::MAX)), u32::MAX);
-    assert_eq!(i64::from(Integer::from(i64::MIN)), i64::MIN);
-    assert_eq!(u64::from(NodeId::from(u64::MAX)), u64::MAX);
-    assert_eq!(u32::from(PlaceNumber::from(u32::MAX)), u32::MAX);
-    assert_eq!(u64::from(TextHash::from(u64::MAX)), u64::MAX);
-    assert_eq!(u32::from(WorkerNumber::from(u32::MAX)), u32::MAX);
-}
+//! Representation boundaries used by the scalar cell types.
+
+use super::types::{Flag, Integer};
 
 #[test]
-fn measured_value_layout_stays_compact() {
-    assert_eq!(size_of::<super::types::Value>(), 16);
+fn integer_and_flag_preserve_full_width_and_display() {
+    assert_eq!(i64::from(Integer::from(i64::MIN)), i64::MIN);
+    assert_eq!(i64::from(Integer::from(i64::MAX)), i64::MAX);
+    assert_eq!(Integer::from(-42_i64).to_string(), "-42");
+    assert_eq!(Flag::Raised.to_string(), "true");
+    assert_eq!(Flag::Lowered.to_string(), "false");
 }

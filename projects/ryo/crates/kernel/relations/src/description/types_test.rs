@@ -1,20 +1,51 @@
 //! Representation boundaries used by the description contract.
+
 use super::types::{
-    FieldMultiplicity, FlowOperator, HostRelationName, MultiValuedFields, PropertySupport,
-    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SuppressionKind,
-    SyntaxProperty, SyntaxPropertyMask, UnknownFlowOperator,
+    ChildOrdinal, FieldCode, FieldMultiplicity, FieldWord, FixedName, FlowOperator, GrammarClosure,
+    KindBits, KindVocabulary, KindWord, LanguageName, MultiValuedFields, PropertyId,
+    PropertySupport, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SuppressionKind, SyntaxAcceptance, SyntaxProperty, SyntaxPropertyMask, UnknownFlowOperator,
 };
-use ryo_tree::tree_read::types::FieldCode;
 use strum::{EnumCount as _, IntoEnumIterator as _};
 
 #[test]
-fn an_owned_host_name_keeps_its_original_buffer() {
-    let original = String::from("user-events");
+fn language_name_keeps_its_original_buffer() {
+    let original = String::from("demo-lang");
     let bytes = original.as_ptr();
-    let name = HostRelationName::from(original);
-    assert_eq!(name.as_ref(), "user-events");
+    let name = LanguageName::from(original);
+    assert_eq!(name.as_ref(), "demo-lang");
     let restored = String::from(name);
     assert_eq!(restored.as_ptr(), bytes);
+
+    let vocab = KindVocabulary {
+        grammar: vec![GrammarClosure {
+            root: 0_u16,
+            children: vec![1_u16],
+            descendants: vec![1_u16],
+        }],
+        roots: vec![KindWord::from("root".to_owned())],
+        language: LanguageName::from("demo".to_owned()),
+        kinds: vec![KindWord::from("root".to_owned())],
+        fields: vec![FieldWord::from("body".to_owned())],
+        fixed: vec![FixedName::from("kw".to_owned())],
+    };
+    assert_eq!(vocab.grammar.len(), 1_usize);
+    assert_eq!(vocab.roots.len(), 1_usize);
+    assert_eq!(vocab.fields[0].as_ref(), "body");
+    assert_eq!(vocab.fixed[0].as_ref(), "kw");
+}
+
+#[test]
+fn syntax_codes_and_acceptance_round_trip() {
+    assert_eq!(u16::from(FieldCode::NO_FIELD), 0_u16);
+    assert_eq!(u16::from(FieldCode::from(42_u16)), 42_u16);
+    assert_eq!(u16::from(KindBits::ZERO), 0_u16);
+    assert_eq!(usize::from(KindBits::KIND_LIMIT), 1024_usize);
+    assert_eq!(u16::from(KindBits::from(7_u16)), 7_u16);
+    assert_eq!(u32::from(ChildOrdinal::from(11_u32)), 11_u32);
+    assert_eq!(u16::from(PropertyId::from(3_u16)), 3_u16);
+    assert_ne!(SyntaxAcceptance::Accepted, SyntaxAcceptance::Rejected);
+    assert_ne!(SyntaxAcceptance::Rejected, SyntaxAcceptance::Undetermined);
 }
 
 /// Freeze the neutral, multi-language catalog. A single rule's policy must

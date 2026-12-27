@@ -47,6 +47,33 @@ pub(in super::super) fn decoded_string(kind: AstKind<'_>) -> Result<SourceText<'
     Err(OxcFactMiss::Dynamic)
 }
 
+/// Borrowed textual `BindingTarget` form for zero-alloc `with_fact_bytes`.
+#[derive(Clone, Copy)]
+pub(in super::super) enum TargetBytes<'ast> {
+    /// Target is absent or non-textual (`SyntaxValue::Items` for string/template literals).
+    Absent,
+    /// Bare identifier target slice borrowed directly from the Oxc arena.
+    Direct(&'ast str),
+    /// Constructor target `new <name>` whose `<name>` is borrowed directly from the Oxc arena.
+    NewCtor(&'ast str),
+}
+
+/// Extract the borrowed textual `BindingTarget` shape without heap allocation.
+pub(in super::super) fn target_bytes(resolved: OxcResolvedTarget<'_>) -> TargetBytes<'_> {
+    if resolved.depth.0 == 0 {
+        return TargetBytes::Absent;
+    }
+    if let AstKind::IdentifierReference(ident) = resolved.target {
+        return TargetBytes::Direct(ident.name.as_str());
+    }
+    if let AstKind::NewExpression(call) = resolved.target
+        && let Expression::Identifier(name) = &call.callee
+    {
+        return TargetBytes::NewCtor(name.name.as_str());
+    }
+    TargetBytes::Absent
+}
+
 /// Format `BindingTarget` for a resolved initializer chain.
 pub(in super::super) fn target_value(
     resolved: OxcResolvedTarget<'_>,

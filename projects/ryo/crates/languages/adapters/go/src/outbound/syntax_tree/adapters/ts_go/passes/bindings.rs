@@ -1,19 +1,17 @@
-//! Lazy pure Go lexical scope and binding resolution pass directly on `&[FlatGoNode]`.
+//! Lazy pure Go lexical scope and binding resolution pass directly on `&[GoFlatNode]`.
 
 use super::super::constants::BLANK_IDENT;
 use super::super::schemas;
 use super::super::types::{
-    BindingNodeAction, DecodedNodeKind, FlatGoNode, GoBindingKind, GoBindingsBuf, GoNode,
-    GoOccurrence, GoSymbol, NodeSlot, OpLookup, SourceText,
+    BindingNodeAction, GoBindingKind, GoBindingsBuf, GoFlatNode, GoNode, GoOccurrence, GoSymbol,
+    NodeSlot, SourceText,
 };
 use super::bindings_scope::{self, ActiveDeclOutcome, ActiveLookup, ActiveScopeTable, VisitAction};
-use super::go_scope::{self, ResolvedImport};
-use crate::domain::fields::types::Role;
-use crate::domain::nodes::types::Node;
-use crate::domain::tokens::types::Token;
+use super::go_scope::{self, NodeKindLookup, ResolvedImport};
+use ryo_language::Flag;
 use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
-use ryo_language::{Flag, Offset};
+use ryo_parser_go::{GoField, GoNodeKind, GoOperator, GoTokenKind};
 use std::borrow::Cow;
 
 /// Initial worklist capacity avoiding early reallocations during iterative binding traversal.
@@ -22,11 +20,11 @@ const WORK_STACK_INIT_CAP: usize = 48_usize;
 /// Pure Go lexical scope and binding walker populating reusable [`GoBindingsBuf`] in one pass.
 struct BindingWalker<'ast, 'buf> {
     /// Flat preorder Go AST slice.
-    nodes: &'ast [FlatGoNode],
+    nodes: &'ast [GoFlatNode],
+    /// 1-to-1 preorder operator tags aligned with `nodes`.
+    operators: &'ast [GoOperator],
     /// Borrowed Go source text.
     source: SourceText<'ast>,
-    /// BOM byte offset shift.
-    bom: Offset,
     /// Reusable worker-local flat binding tables populated directly during traversal.
     buf: &'buf mut GoBindingsBuf,
     /// Flat O(1) active-symbol table with undo log.
@@ -37,18 +35,18 @@ struct BindingWalker<'ast, 'buf> {
     next_scope_id: u32,
 }
 
-/// Populate `buf` directly with pure Go lexical scopes and bindings over `&[FlatGoNode]`.
+/// Populate `buf` directly with pure Go lexical scopes and bindings over `&[GoFlatNode]`.
 pub(in super::super) fn collect_bindings<'ast>(
-    nodes: &'ast [FlatGoNode],
+    nodes: &'ast [GoFlatNode],
+    operators: &'ast [GoOperator],
     source: SourceText<'ast>,
-    bom: Offset,
     buf: &mut GoBindingsBuf,
 ) {
     buf.scope_stack.push(0_u32);
     let mut walker = BindingWalker {
         nodes,
+        operators,
         source,
-        bom,
         buf,
         active: ActiveScopeTable::new(),
         work: Vec::with_capacity(WORK_STACK_INIT_CAP),
@@ -59,7 +57,7 @@ pub(in super::super) fn collect_bindings<'ast>(
     while let Some(action) = walker.work.pop() {
         match action {
             VisitAction::Visit(node) => {
-                let DecodedNodeKind::Known(kind) = go_scope::kind_of(walker.nodes, node) else {
+                let NodeKindLookup::Known(kind) = go_scope::kind_of(walker.nodes, node) else {
                     continue;
                 };
                 match schemas::binding_action_of(kind) {
@@ -151,9 +149,14 @@ impl<'ast> BindingWalker<'ast, '_> {
         if name.is_empty() || name.as_ref() == BLANK_IDENT {
             return;
         }
-        let decl_span = schemas::node_span(self.nodes, ident, self.bom);
-        let cur_scope = self.buf.scope_stack.last().copied().unwrap_or(0_u32);
-        let next_sym = schemas::usize_to_u32(self.buf.symbols.len());
+        let decl_span = schemas::node_span(self.nodes, ident);
+        let cur_scope = match self.buf.scope_stack.last() {
+            Some(&scope) => scope,
+            None => 0_u32,
+        };
+        let Ok(next_sym) = schemas::try_node_index(self.buf.symbols.len()) else {
+            return;
+        };
         match self.active.bind(name, next_sym, cur_scope) {
             ActiveDeclOutcome::Redeclared(existing_sym) => {
                 if let Some(sym) = self
@@ -176,8 +179,15 @@ impl<'ast> BindingWalker<'ast, '_> {
                 }
             }
             ActiveDeclOutcome::Primary(shadowed) => {
-                let depth = u16::try_from(self.buf.scope_stack.len().saturating_sub(1_usize))
-                    .unwrap_or(u16::MAX);
+                let clamped_depth = self
+                    .buf
+                    .scope_stack
+                    .len()
+                    .saturating_sub(1_usize)
+                    .min(usize::from(u16::MAX));
+                let Ok(depth) = u16::try_from(clamped_depth) else {
+                    return;
+                };
                 self.buf.symbols.push(GoSymbol {
                     anchor,
                     primary: decl_span,
@@ -208,7 +218,7 @@ impl<'ast> BindingWalker<'ast, '_> {
         if name.0.is_empty() || name.0 == BLANK_IDENT {
             return;
         }
-        let span = schemas::node_span(self.nodes, node, self.bom);
+        let span = schemas::node_span(self.nodes, node);
         let occ = match self.active.lookup(name.0) {
             ActiveLookup::Found(binding) => {
                 if let Some(sym) = self.buf.symbols.get_mut(schemas::u32_to_usize(binding.sym)) {
@@ -246,95 +256,108 @@ impl<'ast> BindingWalker<'ast, '_> {
         let nodes = self.nodes;
         let source = self.source;
         go_scope::for_each_child(nodes, GoNode(0_u32), |child, cflat| {
-            if let DecodedNodeKind::Known(kind) = schemas::decode_node(cflat.kind_raw) {
-                if kind == Node::ImportDeclaration {
-                    go_scope::for_each_import_spec(nodes, child, |spec| {
-                        if let ResolvedImport::Bound {
-                            local_name,
-                            ident_node,
-                            ..
-                        } = go_scope::resolve_import_spec(nodes, spec, source)
-                        {
-                            self.declare_name(ident_node, spec, local_name, GoBindingKind::Import);
-                        }
-                    });
-                } else if kind == Node::FunctionDeclaration {
-                    if let NodeSlot::Present(name) =
-                        schemas::child_by_role(nodes, child, Role::Name)
+            let kind = cflat.kind();
+            if kind == GoNodeKind::ImportDeclaration {
+                go_scope::for_each_import_spec(nodes, child, |spec| {
+                    if let ResolvedImport::Bound {
+                        local_name,
+                        ident_node,
+                        ..
+                    } = go_scope::resolve_import_spec(nodes, spec, source)
                     {
-                        self.declare_name(
-                            name,
-                            child,
-                            Cow::Borrowed(go_scope::text_of(nodes, name, source).0),
-                            GoBindingKind::Function,
-                        );
+                        self.declare_name(ident_node, spec, local_name, GoBindingKind::Import);
                     }
-                } else if matches!(kind, Node::VarDeclaration | Node::ConstDeclaration) {
-                    let bind_kind = if kind == Node::VarDeclaration {
-                        GoBindingKind::Var
-                    } else {
-                        GoBindingKind::Const
-                    };
-                    go_scope::for_each_decl_value_spec_name(nodes, child, |name, spec| {
-                        self.declare_name(
-                            name,
-                            spec,
-                            Cow::Borrowed(go_scope::text_of(nodes, name, source).0),
-                            bind_kind,
-                        );
-                    });
-                } else if kind == Node::TypeDeclaration {
-                    go_scope::for_each_type_spec(nodes, child, |name, spec| {
-                        self.declare_name(
-                            name,
-                            spec,
-                            Cow::Borrowed(go_scope::text_of(nodes, name, source).0),
-                            GoBindingKind::Type,
-                        );
-                    });
-                } else {
-                    // Other top-level nodes do not hoist package bindings.
+                });
+            } else if kind == GoNodeKind::FunctionDeclaration {
+                if let NodeSlot::Present(name) =
+                    schemas::child_by_field(nodes, child, GoField::Name)
+                {
+                    self.declare_name(
+                        name,
+                        child,
+                        Cow::Borrowed(go_scope::text_of(nodes, name, source).0),
+                        GoBindingKind::Function,
+                    );
                 }
+            } else if matches!(
+                kind,
+                GoNodeKind::VarDeclaration | GoNodeKind::ConstDeclaration
+            ) {
+                let bind_kind = if kind == GoNodeKind::VarDeclaration {
+                    GoBindingKind::Var
+                } else {
+                    GoBindingKind::Const
+                };
+                go_scope::for_each_decl_value_spec_name(nodes, child, |name, spec| {
+                    self.declare_name(
+                        name,
+                        spec,
+                        Cow::Borrowed(go_scope::text_of(nodes, name, source).0),
+                        bind_kind,
+                    );
+                });
+            } else if kind == GoNodeKind::TypeDeclaration {
+                go_scope::for_each_type_spec(nodes, child, |name, spec| {
+                    self.declare_name(
+                        name,
+                        spec,
+                        Cow::Borrowed(go_scope::text_of(nodes, name, source).0),
+                        GoBindingKind::Type,
+                    );
+                });
+            } else {
+                // Other top-level nodes do not hoist package bindings.
             }
         });
     }
 
     /// Dispatch single-child and leaf-adjacent node actions onto the worklist.
-    fn step_single_child_action(&mut self, node: GoNode, kind: Node) {
-        if kind == Node::SelectorExpression {
-            if let NodeSlot::Present(op) = schemas::child_by_role(self.nodes, node, Role::Operand) {
+    fn step_single_child_action(&mut self, node: GoNode, kind: GoNodeKind) {
+        if kind == GoNodeKind::SelectorExpression {
+            if let NodeSlot::Present(op) =
+                schemas::child_by_field(self.nodes, node, GoField::Operand)
+            {
                 self.work.push(VisitAction::Visit(op));
             }
-        } else if kind == Node::ParenthesizedExpression || kind == Node::ParenthesizedType {
+        } else if kind == GoNodeKind::ParenthesizedExpression
+            || kind == GoNodeKind::ParenthesizedType
+        {
             if let NodeSlot::Present(inner) = schemas::first_child(self.nodes, node) {
                 self.work.push(VisitAction::Visit(inner));
             }
-        } else if kind == Node::QualifiedType {
-            if let NodeSlot::Present(pkg) = schemas::child_by_role(self.nodes, node, Role::Package)
+        } else if kind == GoNodeKind::QualifiedType {
+            if let NodeSlot::Present(pkg) =
+                schemas::child_by_field(self.nodes, node, GoField::Package)
             {
                 self.record_use(pkg, BindingAccess::Read);
             }
         } else if matches!(
             kind,
-            Node::ShortVarDeclaration | Node::RangeClause | Node::ReceiveStatement
+            GoNodeKind::ShortVarDeclaration
+                | GoNodeKind::RangeClause
+                | GoNodeKind::ReceiveStatement
         ) {
-            let follow = if kind == Node::ShortVarDeclaration {
+            let follow = if kind == GoNodeKind::ShortVarDeclaration {
                 VisitAction::BindShortVarAnchor(node)
             } else {
                 VisitAction::RangeOrReceiveNode(node)
             };
             self.work.push(follow);
-            if let NodeSlot::Present(rhs) = schemas::child_by_role(self.nodes, node, Role::Right) {
+            if let NodeSlot::Present(rhs) =
+                schemas::child_by_field(self.nodes, node, GoField::Right)
+            {
                 self.work.push(VisitAction::Visit(rhs));
             }
-        } else if matches!(kind, Node::IncStatement | Node::DecStatement) {
+        } else if matches!(kind, GoNodeKind::IncStatement | GoNodeKind::DecStatement) {
             if let NodeSlot::Present(target) = schemas::first_child(self.nodes, node) {
                 self.work.push(VisitAction::AssignTarget {
                     target,
                     access: BindingAccess::ReadWrite,
                 });
             }
-        } else if let NodeSlot::Present(ty) = schemas::child_by_role(self.nodes, node, Role::Type) {
+        } else if let NodeSlot::Present(ty) =
+            schemas::child_by_field(self.nodes, node, GoField::Type)
+        {
             self.work.push(VisitAction::Visit(ty));
         } else {
             // Field declaration without explicit type child.
@@ -377,15 +400,19 @@ impl<'ast> BindingWalker<'ast, '_> {
 
     /// Handle `lhs := rhs` for a `short_var_declaration` anchor.
     fn step_bind_short_var(&mut self, anchor: GoNode) {
-        let NodeSlot::Present(lhs) = schemas::child_by_role(self.nodes, anchor, Role::Left) else {
+        let NodeSlot::Present(lhs) = schemas::child_by_field(self.nodes, anchor, GoField::Left)
+        else {
             return;
         };
         let start = self.work.len();
         let nodes = self.nodes;
         let source = self.source;
-        let cur_scope = self.buf.scope_stack.last().copied().unwrap_or(0_u32);
+        let cur_scope = match self.buf.scope_stack.last() {
+            Some(&scope) => scope,
+            None => 0_u32,
+        };
         go_scope::for_each_child(nodes, lhs, |item, _| {
-            if go_scope::kind_of(nodes, item) != DecodedNodeKind::Known(Node::Identifier) {
+            if go_scope::kind_of(nodes, item) != NodeKindLookup::Known(GoNodeKind::Identifier) {
                 self.work.push(VisitAction::Visit(item));
                 return;
             }
@@ -400,7 +427,7 @@ impl<'ast> BindingWalker<'ast, '_> {
                     sym.writes = sym.writes.saturating_add(1_u32);
                 }
                 match self.buf.occurrences.insert(
-                    schemas::node_span(nodes, item, self.bom),
+                    schemas::node_span(nodes, item),
                     GoOccurrence::Symbol {
                         id: binding.sym,
                         access: BindingAccess::Write,
@@ -421,10 +448,11 @@ impl<'ast> BindingWalker<'ast, '_> {
 
     /// Handle `range_clause` or `receive_statement` LHS (`:=` vs `=`).
     fn step_range_or_receive(&mut self, node: GoNode) {
-        let NodeSlot::Present(lhs) = schemas::child_by_role(self.nodes, node, Role::Left) else {
+        let NodeSlot::Present(lhs) = schemas::child_by_field(self.nodes, node, GoField::Left)
+        else {
             return;
         };
-        if go_scope::has_define_token(self.nodes, node) == Flag::Raised {
+        if go_scope::has_define_token(self.operators, node) == Flag::Raised {
             self.work.push(VisitAction::BindShortVarAnchor(node));
         } else {
             self.work.push(VisitAction::AssignLhs {
@@ -436,14 +464,14 @@ impl<'ast> BindingWalker<'ast, '_> {
 
     /// Process one assignment target expression, peeling parentheses via the worklist.
     fn step_assign_target(&mut self, target: GoNode, access: BindingAccess) {
-        let DecodedNodeKind::Known(kind) = go_scope::kind_of(self.nodes, target) else {
+        let NodeKindLookup::Known(kind) = go_scope::kind_of(self.nodes, target) else {
             return;
         };
-        if kind == Node::Identifier {
+        if kind == GoNodeKind::Identifier {
             self.record_use(target, access);
             return;
         }
-        if kind == Node::ParenthesizedExpression {
+        if kind == GoNodeKind::ParenthesizedExpression {
             if let NodeSlot::Present(inner) = schemas::first_child(self.nodes, target) {
                 self.work.push(VisitAction::AssignTarget {
                     target: inner,
@@ -499,7 +527,8 @@ impl<'ast> BindingWalker<'ast, '_> {
             self.work.push(VisitAction::VisitChildren(body));
         }
         if let NodeSlot::Present(result) = parts.result
-            && go_scope::kind_of(self.nodes, result) == DecodedNodeKind::Known(Node::ParameterList)
+            && go_scope::kind_of(self.nodes, result)
+                == NodeKindLookup::Known(GoNodeKind::ParameterList)
         {
             self.work.push(VisitAction::DeclareParamList {
                 list: result,
@@ -519,7 +548,8 @@ impl<'ast> BindingWalker<'ast, '_> {
             });
         }
         if let NodeSlot::Present(result) = parts.result {
-            if go_scope::kind_of(self.nodes, result) == DecodedNodeKind::Known(Node::ParameterList)
+            if go_scope::kind_of(self.nodes, result)
+                == NodeKindLookup::Known(GoNodeKind::ParameterList)
             {
                 bindings_scope::push_param_list_types(self.nodes, result, &mut self.work);
             } else {
@@ -539,17 +569,18 @@ impl<'ast> BindingWalker<'ast, '_> {
 
     /// Enqueue an assignment statement (`=` vs compound `+=`, `-=`, etc.).
     fn step_assignment(&mut self, node: GoNode) {
-        let access = if let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0))
-            && schemas::decode_op(flat.op_raw) == OpLookup::Present(Token::Assign)
-        {
+        let access = if matches!(
+            self.operators.get(schemas::u32_to_usize(node.0)),
+            Some(&GoOperator::Token(GoTokenKind::Assign))
+        ) {
             BindingAccess::Write
         } else {
             BindingAccess::ReadWrite
         };
-        if let NodeSlot::Present(lhs) = schemas::child_by_role(self.nodes, node, Role::Left) {
+        if let NodeSlot::Present(lhs) = schemas::child_by_field(self.nodes, node, GoField::Left) {
             self.work.push(VisitAction::AssignLhs { lhs, access });
         }
-        if let NodeSlot::Present(rhs) = schemas::child_by_role(self.nodes, node, Role::Right) {
+        if let NodeSlot::Present(rhs) = schemas::child_by_field(self.nodes, node, GoField::Right) {
             self.work.push(VisitAction::Visit(rhs));
         }
     }
@@ -562,10 +593,10 @@ impl<'ast> BindingWalker<'ast, '_> {
                 kind: bind_kind,
             });
         }
-        if let NodeSlot::Present(val) = schemas::child_by_role(self.nodes, node, Role::Value) {
+        if let NodeSlot::Present(val) = schemas::child_by_field(self.nodes, node, GoField::Value) {
             self.work.push(VisitAction::Visit(val));
         }
-        if let NodeSlot::Present(ty) = schemas::child_by_role(self.nodes, node, Role::Type) {
+        if let NodeSlot::Present(ty) = schemas::child_by_field(self.nodes, node, GoField::Type) {
             self.work.push(VisitAction::Visit(ty));
         }
     }
@@ -573,7 +604,8 @@ impl<'ast> BindingWalker<'ast, '_> {
     /// Visit a `type_spec` or `type_alias` and declare local type bindings before its body.
     fn step_local_type_spec(&mut self, node: GoNode) {
         if self.buf.scope_stack.len() > 1_usize
-            && let NodeSlot::Present(name) = schemas::child_by_role(self.nodes, node, Role::Name)
+            && let NodeSlot::Present(name) =
+                schemas::child_by_field(self.nodes, node, GoField::Name)
         {
             self.declare_name(
                 name,
@@ -583,7 +615,7 @@ impl<'ast> BindingWalker<'ast, '_> {
             );
         }
         if let NodeSlot::Present(tparams) =
-            schemas::child_by_role(self.nodes, node, Role::TypeParameters)
+            schemas::child_by_field(self.nodes, node, GoField::TypeParameters)
         {
             let scope_id = self.enter_scope(node);
             debug_assert!(scope_id > 0_u32, "nested type scope id must be non-zero");
@@ -597,11 +629,14 @@ impl<'ast> BindingWalker<'ast, '_> {
                 );
             });
             self.work.push(VisitAction::ExitScope);
-            if let NodeSlot::Present(ty) = schemas::child_by_role(self.nodes, node, Role::Type) {
+            if let NodeSlot::Present(ty) = schemas::child_by_field(self.nodes, node, GoField::Type)
+            {
                 self.work.push(VisitAction::Visit(ty));
             }
             bindings_scope::push_type_param_constraints(self.nodes, tparams, &mut self.work);
-        } else if let NodeSlot::Present(ty) = schemas::child_by_role(self.nodes, node, Role::Type) {
+        } else if let NodeSlot::Present(ty) =
+            schemas::child_by_field(self.nodes, node, GoField::Type)
+        {
             self.work.push(VisitAction::Visit(ty));
         } else {
             // Type spec without body.
@@ -615,7 +650,8 @@ impl<'ast> BindingWalker<'ast, '_> {
             scope_id > 0_u32,
             "nested type-switch scope id must be non-zero"
         );
-        if let NodeSlot::Present(alias) = schemas::child_by_role(self.nodes, node, Role::Alias) {
+        if let NodeSlot::Present(alias) = schemas::child_by_field(self.nodes, node, GoField::Alias)
+        {
             self.declare_name(
                 alias,
                 node,
@@ -629,14 +665,14 @@ impl<'ast> BindingWalker<'ast, '_> {
 
     /// Enqueue a `composite_literal` body and type expression.
     fn step_composite_literal(&mut self, node: GoNode) {
-        if let NodeSlot::Present(body) = schemas::child_by_role(self.nodes, node, Role::Body) {
+        if let NodeSlot::Present(body) = schemas::child_by_field(self.nodes, node, GoField::Body) {
             if bindings_scope::composite_has_expr_keys(self.nodes, node) == Flag::Raised {
                 self.work.push(VisitAction::VisitExprKeyLiteralBody(body));
             } else {
                 self.work.push(VisitAction::VisitStructLiteralBody(body));
             }
         }
-        if let NodeSlot::Present(ty) = schemas::child_by_role(self.nodes, node, Role::Type) {
+        if let NodeSlot::Present(ty) = schemas::child_by_field(self.nodes, node, GoField::Type) {
             self.work.push(VisitAction::Visit(ty));
         }
     }

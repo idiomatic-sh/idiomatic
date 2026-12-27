@@ -1,1 +1,1 @@
-imports-allow = ["oxc_yaml_parser::*"]
+imports-allow = ["rustc_hash::*", "ryo_parser::*", "ryo_parser_yaml::*"]

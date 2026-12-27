@@ -8,8 +8,8 @@ use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
-use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::{GrammarClosure, Instruments, NameText, PointName};
+use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
+use ryo_language::{GrammarClosure, Instruments, KindBits, NameText, PointName};
 use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(@names pub, types);
@@ -119,16 +119,20 @@ const EXPR_ONLY_WRAPPERS: &[Node] = &[
     Node::TypeVarTuple,
 ];
 
-/// Encode `nodes` plus every lexical token and extra into raw vocabulary kind codes.
-fn encode_kinds(nodes: &[Node]) -> Vec<u16> {
-    nodes
-        .iter()
-        .copied()
-        .map(Kind::Node)
-        .chain(Token::iter().map(Kind::Token))
-        .chain(Extra::iter().map(Kind::Extra))
-        .map(|kind| u16::from(types::kind_bits(kind)))
-        .collect()
+/// Contiguous kind-code range covering every Python lexical token and extra kind.
+const LEXICAL_KINDS: KindRange = KindRange {
+    start: KindBits(ryo_language::kinds!(@count Node)),
+    end: KindBits(
+        ryo_language::kinds!(@count Node)
+            + ryo_language::kinds!(@count Token)
+            + ryo_language::kinds!(@count Extra),
+    ),
+};
+
+/// Map one Python `Node` to its dense vocabulary `KindBits`.
+#[inline]
+const fn node_bits(node: Node) -> KindBits {
+    types::kind_bits(Kind::Node(node))
 }
 
 /// Static production closure bounds for the Python grammar.
@@ -136,29 +140,27 @@ fn encode_kinds(nodes: &[Node]) -> Vec<u16> {
 /// Includes all tokens and extras so lexical/extra queries are never pruned, while
 /// bounding which AST `Node` kinds can appear inside leaves, imports, and expressions.
 fn grammar() -> Vec<GrammarClosure> {
-    let code = |node| u16::from(types::kind_bits(Kind::Node(node)));
     let all_nodes: Vec<Node> = Node::iter().collect();
     let mut rows = Vec::with_capacity(all_nodes.len().saturating_add(Extra::iter().count()));
-    let mut closed = |root, children: &[Node], descendants: &[Node]| {
-        rows.push(GrammarClosure {
-            root: code(root),
-            children: encode_kinds(children),
-            descendants: encode_kinds(descendants),
-        });
+    let closure = |root: KindBits, children: &[Node], descendants: &[Node]| {
+        WalkVocabulary::build_closure_row(root, children, descendants, node_bits, LEXICAL_KINDS)
     };
     for &node in LEAF_NODES {
-        closed(node, &[], &[]);
+        rows.push(WalkVocabulary::build_leaf_closure_row(
+            node_bits(node),
+            LEXICAL_KINDS,
+        ));
     }
     for node in [Node::Import, Node::ImportFrom] {
-        closed(node, &[Node::Alias], &[Node::Alias]);
+        rows.push(closure(node_bits(node), &[Node::Alias], &[Node::Alias]));
     }
     for &node in EXPR_NODES {
         if !matches!(node, Node::Name) {
-            closed(node, EXPR_NODES, EXPR_NODES);
+            rows.push(closure(node_bits(node), EXPR_NODES, EXPR_NODES));
         }
     }
     for &node in EXPR_ONLY_WRAPPERS {
-        closed(node, EXPR_NODES, EXPR_NODES);
+        rows.push(closure(node_bits(node), EXPR_NODES, EXPR_NODES));
     }
 
     let mut covered_nodes = std::collections::BTreeSet::new();
@@ -166,29 +168,21 @@ fn grammar() -> Vec<GrammarClosure> {
         covered_nodes.extend([row.root]);
     }
     for &node in &all_nodes {
-        let root_code = code(node);
-        if !covered_nodes.contains(&root_code) {
-            rows.push(GrammarClosure {
-                root: root_code,
-                children: encode_kinds(&all_nodes),
-                descendants: encode_kinds(&all_nodes),
-            });
+        let root_bits = node_bits(node);
+        if !covered_nodes.contains(&u16::from(root_bits)) {
+            rows.push(closure(root_bits, &all_nodes, &all_nodes));
         }
     }
-    let mut closed_extra = |extra: Extra, children: &[Node], descendants: &[Node]| {
-        rows.push(GrammarClosure {
-            root: u16::from(types::kind_bits(Kind::Extra(extra))),
-            children: encode_kinds(children),
-            descendants: encode_kinds(descendants),
-        });
-    };
     for extra in [
         Extra::Identifier,
         Extra::StringPart,
         Extra::BytesPart,
         Extra::IpyEscapeCommand,
     ] {
-        closed_extra(extra, &[], &[]);
+        rows.push(WalkVocabulary::build_leaf_closure_row(
+            types::kind_bits(Kind::Extra(extra)),
+            LEXICAL_KINDS,
+        ));
     }
     for extra in [
         Extra::Decorator,
@@ -197,7 +191,11 @@ fn grammar() -> Vec<GrammarClosure> {
         Extra::FStringPart,
         Extra::TStringPart,
     ] {
-        closed_extra(extra, EXPR_NODES, EXPR_NODES);
+        rows.push(closure(
+            types::kind_bits(Kind::Extra(extra)),
+            EXPR_NODES,
+            EXPR_NODES,
+        ));
     }
     for extra in [
         Extra::TypeParams,
@@ -205,7 +203,11 @@ fn grammar() -> Vec<GrammarClosure> {
         Extra::PatternArguments,
         Extra::PatternKeyword,
     ] {
-        closed_extra(extra, &all_nodes, &all_nodes);
+        rows.push(closure(
+            types::kind_bits(Kind::Extra(extra)),
+            &all_nodes,
+            &all_nodes,
+        ));
     }
     rows
 }

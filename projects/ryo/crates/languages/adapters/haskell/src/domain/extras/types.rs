@@ -1,6 +1,6 @@
 //! Lexical trivia elements outside concrete grammar productions.
 
-/// Extra lexical elements not represented as tree-sitter grammar nodes.
+/// Extra lexical elements not represented as syntax-tree grammar nodes.
 #[derive(
     Clone,
     Copy,

@@ -1,10 +1,10 @@
 //! Reverse incidence delta tables and bitset-driven clause-slot indices for `screening_admit`.
 
-use super::super::super::constants::{WORD_MASK, WORD_SHIFT};
+use super::super::super::constants::{KF_ACTIVE, KF_CACHE_TOKS, WORD_MASK, WORD_SHIFT};
 use super::{AdmitTableInputs, for_each_clause_in_set};
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::internal::{ScreenedClauseDelta, TrieWordMask};
-use crate::direct_match::schema::{BitWord, ClauseId};
+use crate::direct_match::schema::{BitWord, ClauseId, KindFlagBits};
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::MatchExtent;
 
@@ -171,11 +171,78 @@ impl TrieMaskAccumulator {
     }
 }
 
+/// Accumulator recording active delta kinds while filtering no-op emit kinds already covered by `base_kind_flags`.
+struct DeltaKindAccumulator {
+    /// Flat concatenated root syntax kind codes.
+    kinds: Vec<u16>,
+}
+
+impl DeltaKindAccumulator {
+    /// Creates an empty delta-kind accumulator.
+    fn new() -> Self {
+        Self { kinds: Vec::new() }
+    }
+
+    /// Appends active delta kinds for one screened clause, omitting emit kinds already covered by `base_kind_flags`.
+    fn append_clause_kinds(
+        &mut self,
+        src_kinds: &[u16],
+        is_exclude: Flag,
+        clause: &crate::direct_match::schema::CompiledClause,
+        base_kind_flags: &[KindFlagBits],
+    ) {
+        if is_exclude == Flag::Raised {
+            self.kinds.extend_from_slice(src_kinds);
+            return;
+        }
+        let affects_tok_cache =
+            clause.root_needs_tokens == Flag::Raised || clause.reuses_root_tokens == Flag::Raised;
+        for &k16 in src_kinds {
+            let base_kf = base_kind_flags
+                .get(usize::from(k16))
+                .map_or(0_u8, |flag| flag.0);
+            let already_active = (base_kf & KF_ACTIVE) != 0;
+            let already_cached = (base_kf & KF_CACHE_TOKS) != 0;
+            if !already_active || (affects_tok_cache && !already_cached) {
+                self.kinds.push(k16);
+            }
+        }
+    }
+}
+
+/// Collects per-clause trie-node activation lists for all screened emit and exclude clauses.
+fn collect_clause_trie_nodes(
+    inputs: &AdmitTableInputs<'_>,
+    is_screened: &[Flag],
+    is_exclude_flag: &[Flag],
+    base_trie_live: &[BitWord],
+) -> Result<Vec<Vec<u32>>, DirectCompileError> {
+    let mut clause_trie_nodes: Vec<Vec<u32>> = vec![Vec::new(); inputs.clauses.len()];
+    for (nid, set) in inputs.node_live.iter().enumerate() {
+        let n32 = u32::try_from(nid)
+            .ok()
+            .ok_or(DirectCompileError::InvalidCapture)?;
+        let base_live = base_trie_live
+            .get(nid >> u32::from(WORD_SHIFT))
+            .is_some_and(|word| (word.0 & (1_u64 << (nid & usize::from(WORD_MASK)))) != 0);
+        for_each_clause_in_set(set, |cidx| {
+            if is_screened.get(cidx).copied() == Some(Flag::Raised)
+                && (!base_live || is_exclude_flag.get(cidx).copied() == Some(Flag::Raised))
+                && let Some(list) = clause_trie_nodes.get_mut(cidx)
+            {
+                list.push(n32);
+            }
+        });
+    }
+    Ok(clause_trie_nodes)
+}
+
 /// Builds per-screened-clause trie-node and root-kind delta tables via a linear reverse incidence index.
 pub(super) fn build_delta_tables(
     inputs: &AdmitTableInputs<'_>,
     screened_clauses: &[ClauseId],
     base_trie_live: &[BitWord],
+    base_kind_flags: &[KindFlagBits],
 ) -> Result<DeltaTables, DirectCompileError> {
     let clause_count = Count(inputs.clauses.len());
     let emit_clause_kinds = KindBucketInverter::invert(clause_count, inputs.emit_by_kind)?;
@@ -196,26 +263,11 @@ pub(super) fn build_delta_tables(
             *slot = Flag::Raised;
         }
     }
-    let mut clause_trie_nodes: Vec<Vec<u32>> = vec![Vec::new(); clause_count.0];
-    for (nid, set) in inputs.node_live.iter().enumerate() {
-        let n32 = u32::try_from(nid)
-            .ok()
-            .ok_or(DirectCompileError::InvalidCapture)?;
-        let base_live = base_trie_live
-            .get(nid >> u32::from(WORD_SHIFT))
-            .is_some_and(|word| (word.0 & (1_u64 << (nid & usize::from(WORD_MASK)))) != 0);
-        for_each_clause_in_set(set, |cidx| {
-            if is_screened.get(cidx).copied() == Some(Flag::Raised)
-                && (!base_live || is_exclude_flag.get(cidx).copied() == Some(Flag::Raised))
-                && let Some(list) = clause_trie_nodes.get_mut(cidx)
-            {
-                list.push(n32);
-            }
-        });
-    }
+    let clause_trie_nodes =
+        collect_clause_trie_nodes(inputs, &is_screened, &is_exclude_flag, base_trie_live)?;
 
     let mut delta_trie = TrieMaskAccumulator::new();
-    let mut delta_kinds = Vec::new();
+    let mut delta_kinds = DeltaKindAccumulator::new();
     let mut screened_deltas = Vec::with_capacity(screened_clauses.len());
     let mut exclude_deltas = Vec::with_capacity(screened_clauses.len());
 
@@ -223,32 +275,34 @@ pub(super) fn build_delta_tables(
         let Some(clause) = inputs.clauses.get(cid.0) else {
             continue;
         };
-        let is_exclude = is_exclude_flag.get(cid.0).copied() == Some(Flag::Raised);
-        let trie_start = u32::try_from(delta_trie.words.len())
+        let is_exclude = is_exclude_flag.get(cid.0).copied().unwrap_or(Flag::Lowered);
+        let trie_start_usize = delta_trie.words.len();
+        let trie_start = u32::try_from(trie_start_usize)
             .ok()
             .ok_or(DirectCompileError::InvalidCapture)?;
         let nodes = clause_trie_nodes.get(cid.0).map_or(&[][..], Vec::as_slice);
         delta_trie.append_nodes(nodes);
-        let trie_len = u32::try_from(
-            delta_trie
-                .words
-                .len()
-                .saturating_sub(usize::try_from(trie_start).unwrap_or(0)),
-        )
-        .ok()
-        .ok_or(DirectCompileError::InvalidCapture)?;
-        let kind_start = u32::try_from(delta_kinds.len())
+        let trie_len = u32::try_from(delta_trie.words.len().saturating_sub(trie_start_usize))
             .ok()
             .ok_or(DirectCompileError::InvalidCapture)?;
-        let src_kinds: &[u16] = if is_exclude {
-            exclude_clause_kinds.get(cid.0).map_or(&[], Vec::as_slice)
+        let kind_start_usize = delta_kinds.kinds.len();
+        let kind_start = u32::try_from(kind_start_usize)
+            .ok()
+            .ok_or(DirectCompileError::InvalidCapture)?;
+        let src_kinds = if is_exclude == Flag::Raised {
+            exclude_clause_kinds
+                .get(cid.0)
+                .map_or(&[][..], Vec::as_slice)
         } else {
-            emit_clause_kinds.get(cid.0).map_or(&[], Vec::as_slice)
+            emit_clause_kinds.get(cid.0).map_or(&[][..], Vec::as_slice)
         };
-        delta_kinds.extend_from_slice(src_kinds);
-        let kind_len = u16::try_from(src_kinds.len())
+        delta_kinds.append_clause_kinds(src_kinds, is_exclude, clause, base_kind_flags);
+        let kind_len = u16::try_from(delta_kinds.kinds.len().saturating_sub(kind_start_usize))
             .ok()
             .ok_or(DirectCompileError::InvalidCapture)?;
+        if is_exclude == Flag::Lowered && trie_len == 0 && kind_len == 0 {
+            continue;
+        }
         let delta = ScreenedClauseDelta {
             clause: cid,
             trie_start,
@@ -258,7 +312,7 @@ pub(super) fn build_delta_tables(
             root_needs_tokens: clause.root_needs_tokens,
             reuses_root_tokens: clause.reuses_root_tokens,
         };
-        if is_exclude {
+        if is_exclude == Flag::Raised {
             exclude_deltas.push(delta);
         } else {
             screened_deltas.push(delta);
@@ -267,7 +321,7 @@ pub(super) fn build_delta_tables(
 
     Ok(DeltaTables {
         delta_trie_words: delta_trie.words,
-        delta_kinds,
+        delta_kinds: delta_kinds.kinds,
         screened_deltas,
         exclude_deltas,
     })

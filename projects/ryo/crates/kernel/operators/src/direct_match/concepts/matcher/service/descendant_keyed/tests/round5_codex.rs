@@ -28,11 +28,11 @@ pub(super) fn eval_single_root_starts(
     let prog = compiler::factory::new(Off)
         .compile_with_capabilities(&[], default_test_caps(), &[plan])
         .expect("compile plan");
-    let matcher = MatcherService::new(Off);
-    let mut session = super::super::super::MatcherSessionService::from((&matcher, tree));
+    let mut matcher = MatcherService::new(Off);
+    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
-    let mut hits = Vec::new();
+    let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
     let src = vec![b'x'; src_len];
     let mut step = NodeStep {
         source: SourceBytes(&src),
@@ -69,7 +69,7 @@ pub(super) fn eval_single_root_starts(
             &prog,
             FileContext::from("round5.py"),
             SourceBytes(&src),
-            hits,
+            &mut hits,
         )
         .expect("evaluate succeeds");
     emitted.into_iter().map(|hit| hit.start.0).collect()
@@ -333,11 +333,11 @@ fn r5_07_depth_2000_nested_owners_share_one_o_n_file_level_descendant_index() {
         });
     }
     let tree = ChainTree { nodes };
-    let matcher = MatcherService::new(Off);
-    let mut session = super::super::super::MatcherSessionService::from((&matcher, &tree));
+    let mut matcher = MatcherService::new(Off);
+    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, &tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
-    let mut hits = Vec::new();
+    let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
     let src = vec![b'x'; 10_000];
     let mut base_anc: Vec<AncestorFrame<usize>> = Vec::with_capacity(DEPTH);
     for &block_id in &block_ids {
@@ -370,7 +370,7 @@ fn r5_07_depth_2000_nested_owners_share_one_o_n_file_level_descendant_index() {
         });
     }
 
-    assert!(hits.is_empty());
+    assert_eq!(hits.is_empty(), ryo_language::Flag::Raised);
     assert_eq!(
         session.state.desc_index.slots.len(),
         1,
@@ -502,12 +502,12 @@ fn r5_07_file_level_euler_index_honors_outside_stops_across_nested_owners() {
         )
         .expect("compile outside-stop plan");
     let tree = build_r5_07_outside_stops_tree(K_FUNC, K_ALIAS, K_NAME);
-    let matcher = MatcherService::new(Off);
-    let mut session = super::super::super::MatcherSessionService::from((&matcher, &tree));
+    let mut matcher = MatcherService::new(Off);
+    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, &tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
-    let mut outer_hits = Vec::new();
-    let mut inner_hits = Vec::new();
+    let mut outer_hits = crate::direct_match::schema::hit_slab::HitSlab::new();
+    let mut inner_hits = crate::direct_match::schema::hit_slab::HitSlab::new();
     let src = vec![b'x'; 64];
 
     let mut step_outer = NodeStep {
@@ -564,7 +564,21 @@ fn r5_07_file_level_euler_index_honors_outside_stops_across_nested_owners() {
 
     assert_eq!(session.state.desc_index.next_gen, 1);
     assert_eq!(outer_hits.len(), 1);
-    assert_eq!(outer_hits[0].bindings[1].start.0, 30);
+    assert_eq!(
+        outer_hits
+            .bindings_of(outer_hits.headers()[0])
+            .expect("outer")[1]
+            .start
+            .0,
+        30
+    );
     assert_eq!(inner_hits.len(), 1);
-    assert_eq!(inner_hits[0].bindings[1].start.0, 15);
+    assert_eq!(
+        inner_hits
+            .bindings_of(inner_hits.headers()[0])
+            .expect("inner")[1]
+            .start
+            .0,
+        15
+    );
 }

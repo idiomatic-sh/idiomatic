@@ -1,15 +1,24 @@
 //! Deterministic laziness and bounded-storage telemetry probe test for `oxc_tree`.
 
-use super::constants::ALLOCATOR_RETAIN_BYTES;
-use super::types::OxcTreeStorage;
+use super::constants::{
+    ACCESS_COUNTS_RETAIN_CAP, ALLOCATOR_RETAIN_BYTES, FLOW_REGIONS_RETAIN_CAP,
+    PURE_CACHE_RETAIN_CAP, REGEX_CACHE_RETAIN_CAP, TEXT_SCRATCH_RETAIN_BYTES,
+    TOKEN_SCRATCH_RETAIN_CAP,
+};
+use super::types::{
+    AccessCount, CachedPattern, ContextRange, NodeIdx, NodeKey, OxcExpressionEffect, OxcSpanBounds,
+    OxcTreeStorage, TriviaEntry,
+};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::sync::atomic::{AtomicUsize, Ordering};
+use oxc_allocator::Address;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
 use ryo_language::author::concepts::decoded::types::{DecodedText, FloatBits, FloatBuffer};
 use ryo_language::author::concepts::element_reads::types::Elements;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::FlowRegion;
 use ryo_language::walk::concepts::syntax_tree_provider::contract::{
     ProviderContractSpec, ProviderTelemetryProbe, StorageTelemetry,
     check_provider_invariants_with_probe,
@@ -124,10 +133,88 @@ struct OxcStorageProbe {
     cap_bytes: usize,
 }
 
+fn measure_storage_bytes(storage: &OxcTreeStorage) -> usize {
+    let sc = &storage.scratch;
+    storage
+        .allocator
+        .capacity()
+        .saturating_add(sc.text_scratch.capacity())
+        .saturating_add(
+            sc.access_counts
+                .reads
+                .capacity()
+                .saturating_mul(size_of::<AccessCount>()),
+        )
+        .saturating_add(
+            sc.access_counts
+                .writes
+                .capacity()
+                .saturating_mul(size_of::<AccessCount>()),
+        )
+        .saturating_add(
+            sc.child_spans
+                .capacity()
+                .saturating_mul(size_of::<OxcSpanBounds>()),
+        )
+        .saturating_add(
+            sc.contexts
+                .capacity()
+                .saturating_mul(size_of::<ContextRange>()),
+        )
+        .saturating_add(
+            sc.trivia
+                .capacity()
+                .saturating_mul(size_of::<TriviaEntry>()),
+        )
+        .saturating_add(
+            sc.pure_cache
+                .capacity()
+                .saturating_mul(size_of::<(Address, OxcExpressionEffect)>()),
+        )
+        .saturating_add(
+            sc.regex_cache
+                .capacity()
+                .saturating_mul(size_of::<(NodeKey, CachedPattern)>()),
+        )
+        .saturating_add(
+            sc.flow_regions
+                .capacity()
+                .saturating_mul(size_of::<(NodeIdx, FlowRegion)>()),
+        )
+}
+
+const fn storage_cap_bytes() -> usize {
+    ALLOCATOR_RETAIN_BYTES
+        .saturating_add(TEXT_SCRATCH_RETAIN_BYTES)
+        .saturating_add(
+            ACCESS_COUNTS_RETAIN_CAP
+                .saturating_mul(2_usize)
+                .saturating_mul(size_of::<AccessCount>()),
+        )
+        .saturating_add(TOKEN_SCRATCH_RETAIN_CAP.saturating_mul(size_of::<OxcSpanBounds>()))
+        .saturating_add(TOKEN_SCRATCH_RETAIN_CAP.saturating_mul(size_of::<ContextRange>()))
+        .saturating_add(TOKEN_SCRATCH_RETAIN_CAP.saturating_mul(size_of::<TriviaEntry>()))
+        .saturating_add(
+            PURE_CACHE_RETAIN_CAP
+                .saturating_mul(2_usize)
+                .saturating_mul(size_of::<(Address, OxcExpressionEffect)>()),
+        )
+        .saturating_add(
+            REGEX_CACHE_RETAIN_CAP
+                .saturating_mul(2_usize)
+                .saturating_mul(size_of::<(NodeKey, CachedPattern)>()),
+        )
+        .saturating_add(
+            FLOW_REGIONS_RETAIN_CAP
+                .saturating_mul(2_usize)
+                .saturating_mul(size_of::<(NodeIdx, FlowRegion)>()),
+        )
+}
+
 impl ProviderTelemetryProbe<OxcTreeStorage> for OxcStorageProbe {
     fn sample(&self, storage: &OxcTreeStorage) -> StorageTelemetry {
         StorageTelemetry {
-            retained_bytes: storage.allocator.capacity(),
+            retained_bytes: measure_storage_bytes(storage),
             lazy_pass_calls: self.lazy_calls.load(Ordering::Relaxed),
         }
     }
@@ -147,7 +234,7 @@ fn provider_invariants_with_probe() {
     let provider = OxcAdapterProvider(adapter);
     let probe = OxcStorageProbe {
         lazy_calls,
-        cap_bytes: ALLOCATOR_RETAIN_BYTES,
+        cap_bytes: storage_cap_bytes(),
     };
     check_provider_invariants_with_probe(
         &provider,

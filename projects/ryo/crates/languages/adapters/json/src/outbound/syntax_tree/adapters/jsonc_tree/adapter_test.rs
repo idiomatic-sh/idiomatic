@@ -211,7 +211,11 @@ where
 
 #[test]
 fn flat_parser_decodes_escapes_surrogates_pointers_and_rejects_malformed() {
-    assert_eq!(size_of::<super::types::FlatJsonNode>(), 16_usize);
+    assert_eq!(
+        size_of::<ryo_parser::FlatNode<ryo_parser_json::JsonNodeKind, ryo_parser_json::JsonField>>(
+        ),
+        16_usize
+    );
     assert_eq!(size_of::<super::types::JsonNode>(), 4_usize);
     let adapter = super::factory::new(QuietKit);
     let sample = br#"{"a/b~c": ["hello\nworld", "\uD83D\uDE00", 42], "k\"2": true}"#;

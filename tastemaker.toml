@@ -33,14 +33,14 @@ templates = [
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/Cargo.toml", description = "E2E gate native Rust runner manifest." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/main.rs", description = "E2E gate native Rust runner entry point." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/all_packs.rs", description = "Multi-language benchmark pack discovery and dispatch for the E2E gate runner." },
-  { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/warm_cache.rs", description = "Warm-cache persistence and verification helper for the E2E gate runner." },
+  { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/spill.rs", description = "Temporary hit-spill storage for bounded-RAM canonical JSONL merge sorting in the E2E gate runner." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/gate.rs", description = "Pure-Rust E2E parity, determinism, and nightly telemetry gate orchestrator." },
-  { template = "idiomatic.arch/unchecked", alias = "e2e-floor", file = "tools/perf/e2e-gate/runner/src/floor.rs", description = "Native parser, tree projection and screening benchmarks with oracle verification." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/torture.rs", description = "Pure-Rust synthetic pathological torture pack generator and runner." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/torture_suite.rs", description = "Pure-Rust adversarial torture fixture generator, torture suite, and N-vs-4N linearity gate." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/edge_gate.rs", description = "Pure-Rust synthetic Engine-Edge Stress Pack N-vs-4N linearity gate runner." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/pack_hygiene.rs", description = "Pure-Rust static and RYOQL-EXPLAIN query-pack hygiene auditor." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/bmf_ratchet.rs", description = "Deterministic multi-language Asymptote BMF ratchet workload runner." },
+  { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/tastemaker_p3.rs", description = "Canonical P3 Tastemaker multi-language, parameterized, 2-stage execution engine for the E2E gate runner." },
   { template = "idiomatic.arch/unchecked", alias = "instrumentation-adapter-manifest", file = "tools/perf/instrumentation/adapters/{adapter}/Cargo.toml", count = { min = 0 }, description = "Planned concrete instrumentation adapter manifests (.28), checked by `global-tool-dependencies`." },
   { template = "idiomatic.arch/unchecked", alias = "instrumentation-adapter-source", file = "tools/perf/instrumentation/adapters/{adapter}/src/{adapter_src}.rs", count = { min = 0 }, description = "Planned concrete instrumentation adapter Rust sources (.28)." },
   { template = "idiomatic.arch/unchecked", file = "tools/install.py", description = "The repository tool installer." },
@@ -81,6 +81,8 @@ specs = [
   { spec = "idiomatic.arch/global-instrumentation", include = ["tools/perf/instrumentation/interface"], description = "The standalone shared instrumentation utility and its proofs." },
   { spec = "idiomatic.arch/replay-runner", include = ["tools/perf/runners/replay"], description = "Generic workload replay and corpus-matrix sampling harness." },
   { spec = "idiomatic.arch/profiler-tool", include = ["tools/perf/runners/profiler"], description = "Generic profiler CLI over replay and instrumentation." },
+  { spec = "idiomatic.arch/rust-perf", include = ["tools/perf/e2e-gate/runner"], description = "General Rust performance, static-dispatch, and memory safety rules on the E2E gate runner." },
+  { spec = "idiomatic.arch/module-simplicity", include = ["tools/perf/e2e-gate/runner"], description = "Flat two-tier module simplicity rules on the E2E gate runner." },
   { spec = "idiomatic.arch/workflows", include = [".github/workflows"], description = "The workflows, with one CLI feature invocation per checking job and a separate release workflow." },
 ]
 
@@ -89,3 +91,33 @@ rule = "idiomatic.arch/global-tool-dependencies"
 include = ["tools/**/Cargo.toml"]
 exclude = ["tools/perf/e2e-gate/runner/Cargo.toml"]
 description = "A repository-wide tool may import external packages and other global tools. Product-owned crates, including their tools and fixtures, stay downstream (excluding the standalone Ryo E2E shootout harness in tools/perf/e2e-gate/runner)."
+
+[[rules]]
+rule = "idiomatic.arch/tools-depend-on-sdk-only"
+include = ["tools/**/Cargo.toml"]
+description = "Every tool and benchmark crate must go through the public SDK (`crates/edges/sdk`), caller-selected language adapters, and shared tools; never directly on internal kernel/engine/workflow crates or raw parser libraries."
+
+[rules.params]
+allowed-local-paths = [
+  "projects/*/crates/edges/sdk/Cargo.toml",
+  "projects/*/crates/languages/adapters/*/Cargo.toml",
+  "tools/**/Cargo.toml",
+]
+forbidden-packages = [
+  "oxc_*",
+  "oxc-*",
+  "ruff_*",
+  "ruff-*",
+  "ra_ap_*",
+  "tree-sitter*",
+  "tree_sitter*",
+  "idiomatic-sh-ryo-ryoql",
+  "idiomatic-sh-ryo-plan",
+  "idiomatic-sh-ryo-operators",
+  "idiomatic-sh-ryo-relations",
+  "idiomatic-sh-ryo-symbols",
+  "idiomatic-sh-ryo-tree",
+  "idiomatic-sh-ryo-table*",
+  "idiomatic-sh-ryo-engine",
+  "idiomatic-sh-ryo-query",
+]

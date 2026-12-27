@@ -15,10 +15,31 @@ let sf-tys = select f.field_id as field_id, f.file as file, f.span as span, e.ch
 
 let path-types = select id from tree where kind = "path-type";
 let pty-path-edges = select p.id as id, e.child as occ from path-types as p join "syntax-child" as e on p.id = e.parent where e.field = "path";
-let pty-paths = select p.id as id, r.path as ty_name from pty-path-edges as p join refs as r on p.occ = r.occurrence;
+let pty-paths = select p.id as id, r.file as file, r.path as ty_name from pty-path-edges as p join refs as r on p.occ = r.occurrence;
 
 let map-ptys = select id, ty_name from pty-paths where matches(ty_name, "(^|::)(HashMap|FxHashMap|BTreeMap|IndexMap)$");
-let nested-coll-ptys = select id, ty_name from pty-paths where matches(ty_name, "(^|::)(Vec|VecDeque|HashSet|FxHashSet|BTreeSet|IndexSet|HashMap|FxHashMap|BTreeMap|IndexMap)$");
+let nested-coll-direct = select id, ty_name from pty-paths where matches(ty_name, "(^|::)(Vec|VecDeque|HashSet|FxHashSet|BTreeSet|IndexSet|HashMap|FxHashMap|BTreeMap|IndexMap)$");
+
+let type-aliases = select id, file from tree where kind = "type-alias";
+let ta-name-nodes = select t.id as id, t.file as file, e.child as name_node from type-aliases as t join "syntax-child" as e on t.id = e.parent where e.field = "name";
+let ta-name-toks = select n.id as id, n.file as file, e.child as tok from ta-name-nodes as n join "syntax-child" as e on n.name_node = e.parent;
+let ta-named = select n.id as id, n.file as file, i.text as name from ta-name-toks as n join idents as i on n.tok = i.id;
+let ta-tys = select t.id as alias_id, t.file as file, t.name as name, e.child as ty from ta-named as t join "syntax-child" as e on t.id = e.parent where e.field = "ty";
+let ta-direct-ptys = select a.alias_id as alias_id, a.file as file, p.id as pty_id, p.ty_name as ty_name from ta-tys as a join pty-paths as p on a.ty = p.id;
+let ta-ty-roots = select alias_id, file, ty as id from ta-tys;
+let ta-desc-ptys-raw = axis(from=ta-ty-roots, relation="syntax-child", direction=descendant, domain=path-types);
+let ta-desc-ptys = select d.alias_id as alias_id, d.file as file, p.id as pty_id, p.ty_name as ty_name from ta-desc-ptys-raw as d join pty-paths as p on d.related = p.id;
+let ta-all-ptys = union(left=ta-direct-ptys, right=ta-desc-ptys);
+let direct-coll-aliases-raw = select a.alias_id as id from ta-all-ptys as a join nested-coll-direct as c on a.pty_id = c.id;
+let direct-coll-aliases = project(from=direct-coll-aliases-raw, columns=["id"]);
+let alias-edges-raw = select a.alias_id as src, b.id as dst from ta-all-ptys as a join ta-named as b on a.file = b.file where a.ty_name = b.name or a.ty_name = concat("self::", b.name);
+let alias-edges = project(from=alias-edges-raw, columns=["src", "dst"]);
+let alias-reach = closure(edges=alias-edges, source="src", destination="dst");
+let transitive-coll-aliases = select r.src as id from alias-reach as r join direct-coll-aliases as c on r.dst = c.id;
+let coll-alias-ids = union(left=direct-coll-aliases, right=transitive-coll-aliases);
+let coll-alias-names = select t.file as file, t.name as name from ta-named as t join coll-alias-ids as c on t.id = c.id;
+let alias-coll-ptys = select p.id as id, p.ty_name as ty_name from pty-paths as p join coll-alias-names as a on p.file = a.file where p.ty_name = a.name or p.ty_name = concat("self::", a.name);
+let nested-coll-ptys = union(left=nested-coll-direct, right=alias-coll-ptys);
 
 let direct-map-fields = select f.field_id as field_id, f.file as file, f.span as span, m.id as map_pty from sf-tys as f join map-ptys as m on f.ty = m.id;
 let sf-ty-roots = select field_id, file, span, ty as id from sf-tys;
@@ -35,7 +56,11 @@ let map-gargs = select c.field_id as field_id, c.file as file, c.span as span, g
 let type-args = select id from tree where kind = "type-arg";
 let list-children = select g.field_id as field_id, g.file as file, g.span as span, g.list as list, e.child as child, e.ordinal as ordinal from map-gargs as g join "syntax-child" as e on g.list = e.parent;
 let map-targs = select c.field_id as field_id, c.file as file, c.span as span, c.list as list, t.id as id, c.ordinal as ordinal from list-children as c join type-args as t on c.child = t.id;
-let val-targs-raw = select l.field_id as field_id, l.file as file, l.span as span, l.id as id from map-targs as l join map-targs as r on l.list = r.list where l.ordinal > r.ordinal;
+let non-first-targs-raw = select l.field_id as field_id, l.file as file, l.span as span, l.list as list, l.id as id, l.ordinal as ordinal from map-targs as l join map-targs as r on l.list = r.list where l.ordinal > r.ordinal;
+let non-first-targs = project(from=non-first-targs-raw, columns=["field_id", "file", "span", "list", "id", "ordinal"]);
+let third-plus-targs-raw = select l.id as id from non-first-targs as l join non-first-targs as r on l.list = r.list where l.ordinal > r.ordinal;
+let third-plus-targs = project(from=third-plus-targs-raw, columns=["id"]);
+let val-targs-raw = antijoin(left=non-first-targs, right=third-plus-targs, left-on=["id"], right-on=["id"]);
 let val-targs = project(from=val-targs-raw, columns=["field_id", "file", "span", "id"]);
 
 let val-nested-hits = axis(from=val-targs, relation="syntax-child", direction=descendant, domain=nested-coll-ptys);
@@ -89,32 +114,39 @@ include = ["**/*.rs"]
 
 [[scenarios]]
 id = "map-of-vec-set-map-in-struct-rejected"
-scenario = "Struct fields typed `HashMap<K, Vec<V>>`, `BTreeMap<K, BTreeSet<V>>`, or `Option<BTreeMap<K, BTreeMap<K2, V>>>` are flagged."
+scenario = "Struct fields typed `HashMap<K, Vec<V>>`, `BTreeMap<K, BTreeSet<V>>`, `Option<BTreeMap<K, BTreeMap<K2, V>>>`, or aliased collection values are flagged."
 given.files.'src/lib.rs' = '''
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+type Bucket = Vec<u32>;
 
 pub struct Index {
     pub by_key: HashMap<u32, Vec<u32>>,
     pub groups: BTreeMap<u32, BTreeSet<u32>>,
     pub nested: Option<BTreeMap<u32, BTreeMap<u32, u32>>>,
+    pub aliased: HashMap<u32, Bucket>,
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 4 },
-  { path = "src/lib.rs", line = 5 },
   { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 7 },
+  { path = "src/lib.rs", line = 8 },
+  { path = "src/lib.rs", line = 9 },
 ]
 
 [[scenarios]]
-id = "flat-csr-and-scalar-maps-pass"
-scenario = "Flat CSR arrays, maps with scalar/range values, and test-scoped structs pass."
+id = "flat-csr-custom-hasher-and-scalar-maps-pass"
+scenario = "Flat CSR arrays, maps with scalar/range values, maps with a 3rd custom-hasher generic argument (even containing collection types), and test-scoped structs pass."
 given.files.'src/lib.rs' = '''
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+
+pub struct CustomHasher<T>(std::marker::PhantomData<T>);
 
 pub struct FlatIndex {
     pub ranges: BTreeMap<u32, (u32, u32)>,
     pub values: Vec<u32>,
     pub counts: BTreeMap<(u32, u32), usize>,
+    pub custom: HashMap<u32, u32, CustomHasher<Vec<u32>>>,
 }
 
 #[cfg(test)]

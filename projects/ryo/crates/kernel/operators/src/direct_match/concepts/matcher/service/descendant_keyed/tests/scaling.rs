@@ -25,11 +25,11 @@ struct RunMetrics {
 }
 
 fn run_matcher_root(prog: &DirectProgram, tree: &ChainTree, src_len: usize) -> RunMetrics {
-    let matcher = MatcherService::new(Off);
-    let mut session = super::super::super::MatcherSessionService::from((&matcher, tree));
+    let mut matcher = MatcherService::new(Off);
+    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
-    let mut hits = Vec::new();
+    let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
     let src = vec![b'x'; src_len];
     let mut step = NodeStep {
         source: SourceBytes(&src),

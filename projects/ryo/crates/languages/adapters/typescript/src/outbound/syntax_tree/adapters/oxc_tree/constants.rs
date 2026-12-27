@@ -3,6 +3,24 @@
 /// Maximum retained Oxc arena capacity across files on one worker (256 KiB).
 pub(super) const ALLOCATOR_RETAIN_BYTES: usize = 256 * 1024;
 
+/// Maximum retained UTF-8 scratch bytes across files on one worker.
+pub(super) const TEXT_SCRATCH_RETAIN_BYTES: usize = 4_096_usize;
+
+/// Maximum retained per-symbol access-count vector entries across files on one worker.
+pub(super) const ACCESS_COUNTS_RETAIN_CAP: usize = 2_048_usize;
+
+/// Maximum retained lexical token-scratch buffer elements across files on one worker.
+pub(super) const TOKEN_SCRATCH_RETAIN_CAP: usize = 256_usize;
+
+/// Maximum retained `ExpressionPure` cache entries across files on one worker.
+pub(super) const PURE_CACHE_RETAIN_CAP: usize = 512_usize;
+
+/// Maximum retained parsed-regex cache entries across files on one worker.
+pub(super) const REGEX_CACHE_RETAIN_CAP: usize = 128_usize;
+
+/// Maximum retained per-region CFG cache entries across files on one worker.
+pub(super) const FLOW_REGIONS_RETAIN_CAP: usize = 64_usize;
+
 /// Empty string constant.
 pub(super) const EMPTY: &str = "";
 

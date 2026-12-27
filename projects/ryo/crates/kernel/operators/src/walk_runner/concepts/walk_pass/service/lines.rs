@@ -14,11 +14,64 @@ use crate::direct_match::schema::internal::{
     ClauseSpatialRef, FG_HAS_FIRST_BYTE, FG_HAS_MAX_END, FG_HAS_NEEDLES, FG_NEEDLE_TWICE,
     SpatialSetId,
 };
-use crate::direct_match::schema::{ClauseId, DirectProgram, SourceBytes};
+use crate::direct_match::schema::{ClauseId, DirectProgram, RuleOrdinal, SourceBytes};
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, TokenSignificance};
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
+
+/// Test whether `node_span` encloses any Phase-1 hit belonging to `rule`.
+#[inline]
+pub(super) fn span_contains_any_rule_hit(
+    node_span: ByteSpan,
+    rule: RuleOrdinal,
+    rule_hits: &[(RuleOrdinal, ByteSpan)],
+) -> Flag {
+    let idx = rule_hits.partition_point(|&(hit_rule, span)| {
+        hit_rule.0 < rule.0 || (hit_rule.0 == rule.0 && span.start < node_span.start)
+    });
+    let tail = match rule_hits.get(idx..) {
+        Some(slice) => slice,
+        None => &[],
+    };
+    for &(hit_rule, span) in tail {
+        if hit_rule.0 != rule.0 || span.start > node_span.end {
+            break;
+        }
+        if span.end <= node_span.end {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Test whether `node_span` encloses any sorted byte span in `tok_spans`.
+#[inline]
+pub(super) fn span_contains_any_tok(node_span: ByteSpan, tok_spans: &[ByteSpan]) -> Flag {
+    let Some(first) = tok_spans.first() else {
+        return Flag::Lowered;
+    };
+    let Some(last) = tok_spans.last() else {
+        return Flag::Lowered;
+    };
+    if node_span.end < first.start || node_span.start > last.end {
+        return Flag::Lowered;
+    }
+    let idx = tok_spans.partition_point(|span| span.start < node_span.start);
+    let tail = match tok_spans.get(idx..) {
+        Some(slice) => slice,
+        None => &[],
+    };
+    for &span in tail {
+        if span.start > node_span.end {
+            break;
+        }
+        if span.end <= node_span.end {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
 
 /// Test whether any compiled literal pattern in a disjunction appears in `hay`.
 #[inline]
@@ -99,8 +152,15 @@ struct SpanRange {
     len: u32,
 }
 
+/// Maximum retained capacity for reusable CSR spatial span buffers across files.
+const SPATIAL_CSR_RETAIN_CAP: usize = 4_096;
+/// Maximum retained capacity for reusable `SpatialSetCache` slots across files.
+const SPATIAL_SETS_RETAIN_CAP: usize = 128;
+
 /// Flat CSR storage of per-kind sorted, non-overlapping AST byte spans (`O(S)` contiguous memory).
 struct KindSpanCsr {
+    /// Reusable sorting scratch avoiding per-file `Vec` allocation.
+    sorted_scratch: Vec<(KindBits, ByteSpan)>,
     /// Map from present `KindBits` to its contiguous slice range inside `spans`.
     ranges: BTreeMap<KindBits, SpanRange>,
     /// Flat contiguous arena storing all merged per-kind spans back-to-back.
@@ -108,39 +168,51 @@ struct KindSpanCsr {
 }
 
 impl KindSpanCsr {
-    /// Sort and merge collected AST spatial spans ONCE globally into flat CSR storage.
-    fn from_collected(collected: &[SpatialSpan]) -> Self {
-        if collected.is_empty() {
-            return Self {
-                ranges: BTreeMap::new(),
-                spans: Vec::new(),
-            };
+    /// Construct an empty reusable CSR with zero eager heap allocations.
+    const fn empty() -> Self {
+        Self {
+            sorted_scratch: Vec::new(),
+            ranges: BTreeMap::new(),
+            spans: Vec::new(),
         }
-        let mut sorted: Vec<(KindBits, ByteSpan)> = collected
-            .iter()
-            .map(|entry| (entry.kind, entry.span))
-            .collect();
-        sorted.sort_unstable_by_key(|&(kind, span)| (kind, span.start, span.end));
-        let mut ranges: BTreeMap<KindBits, SpanRange> = BTreeMap::new();
-        let mut spans: Vec<ByteSpan> = Vec::with_capacity(sorted.len());
-        let mut iter = sorted.into_iter();
+    }
+
+    /// Reset and rebuild flat CSR storage from `collected` reusing internal scratch capacities.
+    fn reset_from_collected(&mut self, collected: &[SpatialSpan]) {
+        self.ranges = BTreeMap::new();
+        self.spans.clear();
+        if self.spans.capacity() > SPATIAL_CSR_RETAIN_CAP {
+            self.spans.shrink_to(SPATIAL_CSR_RETAIN_CAP);
+        }
+        self.sorted_scratch.clear();
+        if self.sorted_scratch.capacity() > SPATIAL_CSR_RETAIN_CAP {
+            self.sorted_scratch.shrink_to(SPATIAL_CSR_RETAIN_CAP);
+        }
+        if collected.is_empty() {
+            return;
+        }
+        self.sorted_scratch
+            .extend(collected.iter().map(|entry| (entry.kind, entry.span)));
+        self.sorted_scratch
+            .sort_unstable_by_key(|&(kind, span)| (kind, span.start, span.end));
+        let mut iter = self.sorted_scratch.drain(..);
         if let Some((mut cur_kind, first_span)) = iter.next() {
             let mut run_start = 0_usize;
-            spans.push(first_span);
+            self.spans.push(first_span);
             for (kind, span) in iter {
                 if kind == cur_kind {
-                    if let Some(last) = spans.last_mut()
+                    if let Some(last) = self.spans.last_mut()
                         && span.start <= last.end
                     {
                         if span.end > last.end {
                             last.end = span.end;
                         }
                     } else {
-                        spans.push(span);
+                        self.spans.push(span);
                     }
                 } else {
-                    let run_len = spans.len().saturating_sub(run_start);
-                    ranges.extend([(
+                    let run_len = self.spans.len().saturating_sub(run_start);
+                    self.ranges.extend([(
                         cur_kind,
                         SpanRange {
                             start: u32::try_from(run_start).unwrap_or(u32::MAX),
@@ -148,12 +220,12 @@ impl KindSpanCsr {
                         },
                     )]);
                     cur_kind = kind;
-                    run_start = spans.len();
-                    spans.push(span);
+                    run_start = self.spans.len();
+                    self.spans.push(span);
                 }
             }
-            let run_len = spans.len().saturating_sub(run_start);
-            ranges.extend([(
+            let run_len = self.spans.len().saturating_sub(run_start);
+            self.ranges.extend([(
                 cur_kind,
                 SpanRange {
                     start: u32::try_from(run_start).unwrap_or(u32::MAX),
@@ -161,7 +233,6 @@ impl KindSpanCsr {
                 },
             )]);
         }
-        Self { ranges, spans }
     }
 
     /// Return whether `kind` has at least one span recorded in this CSR.
@@ -214,9 +285,8 @@ pub(super) struct SpatialSetCache {
     merged_unions: Vec<Vec<ByteSpan>>,
 }
 
-/// Split `source` into line-span `SyntaxToken`s handling LF and CRLF endings.
-pub(super) fn collect_line_tokens(source: SourceBytes<'_>) -> Vec<SyntaxToken> {
-    let mut out = Vec::new();
+/// Split `source` into line-span `SyntaxToken`s handling LF and CRLF endings, appending into `out`.
+pub(super) fn collect_line_tokens_into(source: SourceBytes<'_>, out: &mut Vec<SyntaxToken>) {
     let bytes = source.0;
     let push_line = |tokens: &mut Vec<SyntaxToken>, lo: Count, hi: Count| {
         tokens.push(SyntaxToken {
@@ -234,7 +304,7 @@ pub(super) fn collect_line_tokens(source: SourceBytes<'_>) -> Vec<SyntaxToken> {
         if pos < cursor {
             continue;
         }
-        push_line(&mut out, Count(line_start), Count(pos));
+        push_line(out, Count(line_start), Count(pos));
         cursor = if bytes.get(pos) == Some(&b'\r') && bytes.get(pos + 1) == Some(&b'\n') {
             pos + 2
         } else {
@@ -243,9 +313,8 @@ pub(super) fn collect_line_tokens(source: SourceBytes<'_>) -> Vec<SyntaxToken> {
         line_start = cursor;
     }
     if line_start < bytes.len() || out.is_empty() {
-        push_line(&mut out, Count(line_start), Count(bytes.len()));
+        push_line(out, Count(line_start), Count(bytes.len()));
     }
-    out
 }
 
 /// Build the union kind mask required to collect AST spatial spans for `active_lines`.
@@ -363,17 +432,43 @@ fn line_inside_merged_spans(line: ByteSpan, spans: &[ByteSpan]) -> Flag {
 }
 
 impl SpatialSetCache {
-    /// Construct a per-file spatial containment cache from collected spans and total `SpatialSetId` count.
-    pub(super) fn new(collected: &[SpatialSpan], spatial_set_count: usize) -> Self {
-        let mut sets = Vec::with_capacity(spatial_set_count);
-        for _ in 0..spatial_set_count {
-            sets.push(CachedSpatialSet::Unbuilt);
-        }
+    /// Construct an empty reusable per-worker spatial containment cache with zero eager allocations.
+    pub(super) const fn empty() -> Self {
         Self {
-            by_kind: KindSpanCsr::from_collected(collected),
-            sets,
+            by_kind: KindSpanCsr::empty(),
+            sets: Vec::new(),
             merged_index: BTreeMap::new(),
             merged_unions: Vec::new(),
+        }
+    }
+
+    /// Construct a per-file spatial containment cache from collected spans and total `SpatialSetId` count.
+    #[cfg(test)]
+    pub(super) fn new(collected: &[SpatialSpan], spatial_set_count: usize) -> Self {
+        let mut cache = Self::empty();
+        cache.reset_from_collected(collected, spatial_set_count);
+        cache
+    }
+
+    /// Reset all cached projections and rebuild CSR storage from `collected` reusing capacities.
+    pub(super) fn reset_from_collected(
+        &mut self,
+        collected: &[SpatialSpan],
+        spatial_set_count: usize,
+    ) {
+        self.by_kind.reset_from_collected(collected);
+        self.sets.clear();
+        if self.sets.capacity() > SPATIAL_SETS_RETAIN_CAP {
+            self.sets.shrink_to(SPATIAL_SETS_RETAIN_CAP);
+        }
+        self.sets.reserve(spatial_set_count);
+        for _ in 0..spatial_set_count {
+            self.sets.push(CachedSpatialSet::Unbuilt);
+        }
+        self.merged_index = BTreeMap::new();
+        self.merged_unions.clear();
+        if self.merged_unions.capacity() > SPATIAL_SETS_RETAIN_CAP {
+            self.merged_unions.shrink_to(SPATIAL_SETS_RETAIN_CAP);
         }
     }
 

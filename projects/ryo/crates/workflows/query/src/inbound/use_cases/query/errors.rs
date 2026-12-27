@@ -59,4 +59,10 @@ pub enum QueryError {
     /// An execution worker panicked while evaluating a source file.
     #[error("execution worker panicked")]
     WorkerPanicked,
+    /// Caller-supplied file loader failed to read a batch file.
+    #[error("batch file loader failed")]
+    LoaderFailed,
+    /// Caller-supplied streaming findings sink rejected a delivered file outcome.
+    #[error("batch query findings sink failed")]
+    SinkFailed,
 }

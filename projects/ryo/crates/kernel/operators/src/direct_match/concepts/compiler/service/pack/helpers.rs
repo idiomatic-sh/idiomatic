@@ -5,10 +5,11 @@ use super::super::super::constants::{
     GROUP_ENABLE, GROUP_FILE, GROUP_FILE_ANY, GROUP_LINES, GROUP_LIST, GROUP_NAME, GROUP_NEXT,
     GROUP_PREV, GROUP_SAME, GROUP_SPAN,
 };
+use super::super::super::types::local::{PruneOutcome, PruneStats};
 use super::super::super::types::{
     BuiltTries, ByteBox, CommentSpec, CompilerStr, DraftClause, ScreenRemap,
 };
-use super::super::screening;
+use super::super::{profile, screening};
 use crate::direct_match::concepts::vm_ir::search::{CompiledByteRegex, NamedGroupLookup};
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::internal::{
@@ -133,18 +134,6 @@ fn draft_kind_screen_coverage(
     KindScreenCoverage::Partial
 }
 
-/// Returns [`Flag::Raised`] if every screen needle referenced by `grp` is a single byte.
-fn is_single_byte_group(grp: &[ScreenId], needles: &[ByteBox]) -> Flag {
-    if grp
-        .iter()
-        .all(|id| needles.get(id.0).is_some_and(|raw| raw.0.len() == 1))
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
 /// Returns [`Flag::Raised`] if `bucket` is non-empty and every clause in `bucket` has a literal screen.
 fn bucket_all_screened(bucket: &[ClauseId], drafts: &[DraftClause]) -> Flag {
     if bucket.is_empty() {
@@ -169,13 +158,124 @@ struct UnscreenedPackPruner<'a> {
     pack_needs: UnscreenedPackNeeds,
     /// Raw interned literal needles.
     needles: &'a [ByteBox],
-    /// Compiled whole-file regex screen entries.
+    /// Whole-file regex screen entries.
     regex_entries: &'a [RegexScreenEntry],
     /// Clause indices where lazy literal recovery was applied.
     lazy_recovered: FxHashSet<usize>,
+    /// Exact pruning counts accumulated across drafts.
+    stats: PruneStats,
 }
 
 impl UnscreenedPackPruner<'_> {
+    /// Prunes redundant literal screens for a single draft clause.
+    fn prune_draft_literals(
+        &mut self,
+        idx: usize,
+        draft: &mut DraftClause,
+        text_coverage: TextIndexCoverage,
+        kind_coverage: KindScreenCoverage,
+        keeps_heavy_fact_screen: Flag,
+    ) {
+        let clause = &mut draft.clause;
+        if !(draft.root.element == MatchElement::Node
+            && text_coverage == TextIndexCoverage::Full
+            && kind_coverage == KindScreenCoverage::Partial
+            && keeps_heavy_fact_screen == Flag::Lowered
+            && (clause.needs_cfg == Flag::Lowered || self.pack_needs.cfg == Flag::Raised)
+            && (clause.needs_tokens == Flag::Lowered || self.pack_needs.tokens == Flag::Raised))
+        {
+            return;
+        }
+        let before_lit = clause.literal_groups.len();
+        if before_lit == 0 {
+            return;
+        }
+        if has_selective_root_filter(&draft.root) == Flag::Lowered
+            && has_expensive_root_edge(&draft.root) == Flag::Raised
+        {
+            let lazy_groups: Vec<Box<[ScreenId]>> = clause
+                .literal_groups
+                .iter()
+                .filter(|group| is_high_selectivity_lazy_group(group, self.needles) == Flag::Raised)
+                .cloned()
+                .collect();
+            if lazy_groups.is_empty() {
+                clause.literal_groups = Box::new([]);
+                self.stats.pruned_literal_clauses.0 += 1;
+                self.stats.pruned_literal_groups.0 += before_lit;
+            } else {
+                let kept_len = lazy_groups.len();
+                clause.literal_groups = lazy_groups.into_boxed_slice();
+                self.lazy_recovered.extend([idx]);
+                self.stats.lazy_recovered_clauses.0 += 1;
+                self.stats.pruned_literal_groups.0 += before_lit.saturating_sub(kept_len);
+            }
+        } else {
+            clause.literal_groups = Box::new([]);
+            self.stats.pruned_literal_clauses.0 += 1;
+            self.stats.pruned_literal_groups.0 += before_lit;
+        }
+    }
+
+    /// Prunes redundant regex screens for a single draft clause.
+    fn prune_draft_regexes(
+        &mut self,
+        draft: &mut DraftClause,
+        text_coverage: TextIndexCoverage,
+        kind_coverage: KindScreenCoverage,
+        keeps_heavy_fact_screen: Flag,
+    ) {
+        let clause = &mut draft.clause;
+        if clause.regex_ids.is_empty()
+            || draft.root.element != MatchElement::Node
+            || (clause.needs_cfg == Flag::Raised && self.pack_needs.cfg == Flag::Lowered)
+            || (clause.needs_tokens == Flag::Raised && self.pack_needs.tokens == Flag::Lowered)
+        {
+            return;
+        }
+        let before_re = clause.regex_ids.len();
+        let tight_first_byte =
+            clause.first_byte[0].count_ones() + clause.first_byte[1].count_ones() <= 4;
+        if tight_first_byte
+            || text_coverage == TextIndexCoverage::Full
+            || !clause.literal_groups.is_empty()
+        {
+            clause.regex_ids = Box::new([]);
+        } else {
+            let drop_ci = kind_coverage == KindScreenCoverage::Partial
+                && has_expensive_root_edge(&draft.root) == Flag::Lowered
+                && keeps_heavy_fact_screen == Flag::Lowered;
+            let drop_general = kind_coverage == KindScreenCoverage::Partial
+                && keeps_heavy_fact_screen == Flag::Lowered;
+            let kept: Vec<ScreenId> = clause
+                .regex_ids
+                .iter()
+                .copied()
+                .filter(|id| {
+                    (!drop_general
+                        || !matches!(
+                            self.regex_entries.get(id.0),
+                            Some(RegexScreenEntry::General(_))
+                        ))
+                        && (!drop_ci
+                            || !matches!(
+                                self.regex_entries.get(id.0),
+                                Some(
+                                    RegexScreenEntry::CiAscii(_)
+                                        | RegexScreenEntry::CiAsciiEscape(_)
+                                )
+                            ))
+                })
+                .collect();
+            clause.regex_ids = kept.into_boxed_slice();
+        }
+        let dropped = before_re.saturating_sub(clause.regex_ids.len());
+        if dropped > 0 {
+            self.stats.pruned_regex_clauses.0 += 1;
+            self.stats.pruned_regex_refs.0 += dropped;
+        }
+    }
+
     /// Prunes literal and regex pre-parse screens for a single draft clause.
     fn prune_draft(
         &mut self,
@@ -184,8 +284,7 @@ impl UnscreenedPackPruner<'_> {
         text_coverage: TextIndexCoverage,
     ) {
         let kind_coverage = draft_kind_screen_coverage(&draft.root, &self.screened_kinds);
-        let clause = &mut draft.clause;
-        let keeps_heavy_fact_screen = draft.root.element == MatchElement::Node
+        let keeps_heavy_fact_screen = if draft.root.element == MatchElement::Node
             && draft
                 .root
                 .edges
@@ -202,76 +301,19 @@ impl UnscreenedPackPruner<'_> {
                             | SyntaxProperty::PatternReference
                             | SyntaxProperty::PatternSequence
                     )
-                });
-        if draft.root.element == MatchElement::Node
-            && text_coverage == TextIndexCoverage::Full
-            && kind_coverage == KindScreenCoverage::Partial
-            && !keeps_heavy_fact_screen
-            && (clause.needs_cfg == Flag::Lowered || self.pack_needs.cfg == Flag::Raised)
-            && (clause.needs_tokens == Flag::Lowered || self.pack_needs.tokens == Flag::Raised)
-        {
-            if has_selective_root_filter(&draft.root) == Flag::Lowered
-                && has_expensive_root_edge(&draft.root) == Flag::Raised
-                && !clause.literal_groups.is_empty()
-            {
-                let lazy_groups: Vec<Box<[ScreenId]>> = clause
-                    .literal_groups
-                    .iter()
-                    .filter(|group| {
-                        is_high_selectivity_lazy_group(group, self.needles) == Flag::Raised
-                    })
-                    .cloned()
-                    .collect();
-                if lazy_groups.is_empty() {
-                    clause.literal_groups = Box::new([]);
-                } else {
-                    clause.literal_groups = lazy_groups.into_boxed_slice();
-                    self.lazy_recovered.extend([idx]);
-                }
-            } else if !draft.root.edges.is_empty() && !clause.literal_groups.is_empty() {
-                let mut groups = mem::replace(&mut clause.literal_groups, Box::new([])).into_vec();
-                groups.retain(|grp| is_single_byte_group(grp, self.needles) == Flag::Raised);
-                clause.literal_groups = groups.into_boxed_slice();
-            } else {
-                clause.literal_groups = Box::new([]);
-            }
-        }
-        if !clause.regex_ids.is_empty()
-            && draft.root.element == MatchElement::Node
-            && (clause.needs_cfg == Flag::Lowered || self.pack_needs.cfg == Flag::Raised)
-            && (clause.needs_tokens == Flag::Lowered || self.pack_needs.tokens == Flag::Raised)
-        {
-            let tight_first_byte =
-                clause.first_byte[0].count_ones() + clause.first_byte[1].count_ones() <= 4;
-            if tight_first_byte
-                || text_coverage == TextIndexCoverage::Full
-                || !clause.literal_groups.is_empty()
-            {
-                clause.regex_ids = Box::new([]);
-            } else {
-                let drop_ci = kind_coverage == KindScreenCoverage::Partial
-                    && has_expensive_root_edge(&draft.root) == Flag::Lowered;
-                let drop_general = clause.needs_tokens == Flag::Lowered;
-                let kept: Vec<ScreenId> = clause
-                    .regex_ids
-                    .iter()
-                    .copied()
-                    .filter(|id| {
-                        (!drop_general
-                            || !matches!(
-                                self.regex_entries.get(id.0),
-                                Some(RegexScreenEntry::General(_))
-                            ))
-                            && (!drop_ci
-                                || !matches!(
-                                    self.regex_entries.get(id.0),
-                                    Some(RegexScreenEntry::CiAsciiEscape(_))
-                                ))
-                    })
-                    .collect();
-                clause.regex_ids = kept.into_boxed_slice();
-            }
-        }
+                }) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
+        self.prune_draft_literals(
+            idx,
+            draft,
+            text_coverage,
+            kind_coverage,
+            keeps_heavy_fact_screen,
+        );
+        self.prune_draft_regexes(draft, text_coverage, kind_coverage, keeps_heavy_fact_screen);
     }
 }
 
@@ -282,7 +324,7 @@ pub(super) fn prune_screens_for_unscreened_pack(
     built: &BuiltTries,
     needles: &[ByteBox],
     regex_entries: &[RegexScreenEntry],
-) -> FxHashSet<usize> {
+) -> PruneOutcome {
     let mut screened_kinds: FxHashSet<KindBits> = FxHashSet::default();
     for (kidx, bucket) in by_kind.iter().enumerate() {
         if bucket_all_screened(bucket, drafts) == Flag::Raised
@@ -324,6 +366,7 @@ pub(super) fn prune_screens_for_unscreened_pack(
         needles,
         regex_entries,
         lazy_recovered: FxHashSet::default(),
+        stats: profile::empty_prune_stats(),
     };
     for (idx, (draft, &is_text)) in drafts
         .iter_mut()
@@ -336,7 +379,10 @@ pub(super) fn prune_screens_for_unscreened_pack(
         };
         pruner.prune_draft(idx, draft, text_coverage);
     }
-    pruner.lazy_recovered
+    PruneOutcome {
+        lazy_recovered: pruner.lazy_recovered,
+        stats: pruner.stats,
+    }
 }
 
 /// Stateful compactor remapping live case-insensitive screening word IDs into a dense table.
@@ -380,29 +426,31 @@ impl CiWordCompactor {
     }
 }
 
-/// Compacts live case-insensitive words and builds the pack's `RegexScreen`.
+/// Compacts live case-insensitive words and builds `RegexScreen` with individual short-circuiting general regexes.
 pub(super) fn build_regex_screen(
-    mut regex_entries: Vec<RegexScreenEntry>,
+    mut entries: Vec<RegexScreenEntry>,
     raw_ci_words: Vec<ByteBox>,
     clauses: &[CompiledClause],
 ) -> Result<RegexScreen, DirectCompileError> {
-    if regex_entries.is_empty() {
+    if entries.is_empty() {
         return Ok(RegexScreen::Disabled);
     }
-    let mut live_regex = vec![Flag::Lowered; regex_entries.len()];
+    let total = entries.len();
+    let mut live_regex = vec![Flag::Lowered; total];
     for &rid in clauses.iter().flat_map(|clause| clause.regex_ids.iter()) {
         if let Some(slot) = live_regex.get_mut(rid.0) {
             *slot = Flag::Raised;
         }
     }
     let mut compactor = CiWordCompactor::new(raw_ci_words);
-    for (entry, &alive) in regex_entries.iter_mut().zip(&live_regex) {
+    for (entry, &alive) in entries.iter_mut().zip(&live_regex) {
         if alive == Flag::Lowered {
             *entry = RegexScreenEntry::Unused;
-            continue;
-        }
-        if let RegexScreenEntry::CiAscii(ids) | RegexScreenEntry::CiAsciiEscape(ids) = entry {
+        } else if let RegexScreenEntry::CiAscii(ids) | RegexScreenEntry::CiAsciiEscape(ids) = entry
+        {
             compactor.remap_ids(ids);
+        } else {
+            // Specialized and General entries require no CI-word remapping.
         }
     }
     let screening::CiChunks {
@@ -410,7 +458,7 @@ pub(super) fn build_regex_screen(
         word_chunk: ci_word_chunk,
     } = screening::build_ci_chunks(&compactor.kept_ci_words)?;
     Ok(RegexScreen::Patterns {
-        entries: regex_entries.into_boxed_slice(),
+        entries: entries.into_boxed_slice(),
         ci_chunks,
         ci_word_chunk,
         ci_word_count: Count(compactor.kept_ci_words.len()),

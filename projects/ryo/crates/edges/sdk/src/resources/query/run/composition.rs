@@ -1,16 +1,20 @@
 //! Edge composition for sealed single-file, parallel/cached, and multi-file SDK query entries.
 
 use super::compile::{CompiledMultiFileQuery, CompiledQuery};
-use super::interface::{MultiFileRunEntryServicePort, RunEntryServicePort};
+#[cfg(test)]
+use super::interface::RunEntryServicePort;
+use super::interface::{MultiFileRunEntryServicePort, StreamRunEntryServicePort};
 use super::schemas;
 use super::types::{MultiFileRunConfig, RunConfig};
 use instrumentation::Instruments;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
+#[cfg(test)]
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::multi_file::MultiFileQueryUseCase;
 
 /// Wire a query workflow into the `query run` SDK entry (internal composition boundary).
+#[cfg(test)]
 pub(crate) const fn build(operation: impl QueryUseCase) -> impl RunEntryServicePort {
     super::factory::new(operation)
 }
@@ -22,11 +26,11 @@ pub(crate) const fn build_multi_file(
     super::factory::new_multi_file(operation)
 }
 
-/// Compose a sealed [`CompiledQuery`] and caller-selected [`RunConfig`] into a [`RunEntryServicePort`].
+/// Compose a sealed [`CompiledQuery`] and caller-selected [`RunConfig`] into a [`StreamRunEntryServicePort`].
 pub(crate) fn build_compiled<P, I>(
     program: CompiledQuery<P>,
     config: RunConfig<I>,
-) -> impl RunEntryServicePort
+) -> impl StreamRunEntryServicePort
 where
     P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
     I: Instruments,
@@ -37,7 +41,7 @@ where
         schemas::to_core_cache(config.cache),
         config.instruments,
     );
-    build(workflow)
+    super::factory::new_streaming(workflow)
 }
 
 /// Compose a sealed [`CompiledMultiFileQuery`] and caller-selected [`MultiFileRunConfig`] into a [`MultiFileRunEntryServicePort`].

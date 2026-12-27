@@ -10,13 +10,13 @@ use crate::pattern_plan::types::{
     BoundInstructionSelector, BoundPathQuery, Comparison, MatchCondition, MatchProperty,
     MatchValue, OrBranches, PatternFault,
 };
+use ryo_relations::description::types::KindBits;
 use ryo_relations::description::types::{FlowOperator, KindVocabulary, SyntaxProperty};
 use ryo_ryoql::pattern::types::{
     ConstDefinition, PathQuery, WrittenComparison, WrittenOrBranches, WrittenValue,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
-use ryo_tree::tree_read::types::KindBits;
 use std::collections::BTreeMap;
 
 /// Shared compile-time environment for lowering `where` conditions and extents.

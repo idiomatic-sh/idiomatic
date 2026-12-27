@@ -3,12 +3,12 @@
 mod lines;
 mod post_walk;
 mod profile;
+pub(crate) mod stream;
 mod visit;
 
+use self::lines::{SpatialSetCache, span_contains_any_rule_hit, span_contains_any_tok};
 use super::interface::{WalkPassServicePort, WalkPassSessionServicePort};
-use super::types::{
-    PassClock, PassNodeSession, PassStamp, SpatialMask, SpatialSpan, WalkPassInput,
-};
+use super::types::{PassClock, PassNodeSession, PassStamp, SpatialSpan, WalkPassInput};
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
 use crate::direct_match::concepts::screener::constants::{KF_ACTIVE, KF_DESCEND};
 use crate::direct_match::concepts::screener::interface::{
@@ -18,9 +18,10 @@ use crate::direct_match::concepts::screener::types::{ExcludePlan, TokenRootPlan}
 use crate::direct_match::concepts::token_roots::interface::{TokenRootHit, TokenRootsServicePort};
 use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchSessionServicePort;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
+use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::{
     ClauseId, DirectHit, DirectProgram, FileContext, FileScreenFlags, KindFlagBits,
-    MatcherBreakdown, Nanos, RuleOrdinal, SourceBytes, StructuralHit,
+    MatcherBreakdown, Nanos, SourceBytes,
 };
 use crate::direct_walk::schema::AncestorFrame;
 use crate::walk_runner::types::{ActiveDispatch, WalkPhase, WalkProfile};
@@ -30,7 +31,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeFacts, NodeInterest, TokenSelection, WalkDecision,
+    KindMask, NodeFacts, NodeInterest, SyntaxToken, TokenSelection, WalkDecision,
 };
 use ryo_language::{ByteSpan, Count, Flag, KindBits};
 use std::mem;
@@ -43,59 +44,6 @@ fn ascii_mask_contains(mask: &[u64; 2], byte: u8) -> Flag {
         if let Some(&word) = mask.get(word_idx)
             && (word & (1_u64 << (byte & 63_u8))) != 0
         {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
-/// Test whether `node_span` encloses any Phase-1 hit belonging to `rule`.
-#[inline]
-fn span_contains_any_rule_hit(
-    node_span: ByteSpan,
-    rule: RuleOrdinal,
-    rule_hits: &[(RuleOrdinal, ByteSpan)],
-) -> Flag {
-    let idx = rule_hits.partition_point(|&(hit_rule, span)| {
-        hit_rule.0 < rule.0 || (hit_rule.0 == rule.0 && span.start < node_span.start)
-    });
-    let tail = match rule_hits.get(idx..) {
-        Some(slice) => slice,
-        None => &[],
-    };
-    for &(hit_rule, span) in tail {
-        if hit_rule.0 != rule.0 || span.start > node_span.end {
-            break;
-        }
-        if span.end <= node_span.end {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
-/// Test whether `node_span` encloses any sorted byte span in `tok_spans`.
-#[inline]
-fn span_contains_any_tok(node_span: ByteSpan, tok_spans: &[ByteSpan]) -> Flag {
-    let Some(first) = tok_spans.first() else {
-        return Flag::Lowered;
-    };
-    let Some(last) = tok_spans.last() else {
-        return Flag::Lowered;
-    };
-    if node_span.end < first.start || node_span.start > last.end {
-        return Flag::Lowered;
-    }
-    let idx = tok_spans.partition_point(|span| span.start < node_span.start);
-    let tail = match tok_spans.get(idx..) {
-        Some(slice) => slice,
-        None => &[],
-    };
-    for &span in tail {
-        if span.start > node_span.end {
-            break;
-        }
-        if span.end <= node_span.end {
             return Flag::Raised;
         }
     }
@@ -125,17 +73,30 @@ const fn trie_is_empty(id: TrieId) -> Flag {
 }
 
 /// Maximum retained capacity for reusable line-start offsets across files.
-const LINE_STARTS_RETAIN_CAP: usize = 512;
-/// Maximum retained capacity for accumulated per-pass structural hits.
-const HITS_RETAIN_CAP: usize = 64;
+const LINE_STARTS_RETAIN_CAP: usize = 8_192;
 /// Maximum retained capacity for the active preorder ancestor stack.
 const ANCESTORS_RETAIN_CAP: usize = 64;
 /// Maximum retained capacity for the incremental per-`KindBits` ancestor counter table.
 const ANC_KIND_COUNTS_RETAIN_CAP: usize = 512;
 /// Maximum retained capacity for collected spatial spans per pass.
-const SPATIAL_SPANS_RETAIN_CAP: usize = 256;
+const SPATIAL_SPANS_RETAIN_CAP: usize = 16_384;
 /// Maximum retained capacity for active line-clause lists across files.
 const ACTIVE_LINES_RETAIN_CAP: usize = 64;
+/// Maximum retained capacity for reusable per-file line tokens across files.
+const LINE_TOKENS_RETAIN_CAP: usize = 32_768;
+/// Maximum retained capacity for reusable line-bucket live chunk indices across files.
+const LINE_LIVE_CHUNKS_RETAIN_CAP: usize = 64;
+/// Maximum retained capacity for reusable lifetime-free token-root hits across files (8K hits = 256 KB).
+const TOKEN_HITS_RETAIN_CAP: usize = 8_192;
+
+/// Whether a `leave` callback observed an ancestor-stack or depth invariant violation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WalkBalanceState {
+    /// All `enter`/`leave` callbacks and ancestor counters remained balanced.
+    Balanced,
+    /// An unbalanced `leave`, mismatched node, or counter underflow occurred.
+    Corrupted,
+}
 
 /// Whether a visited node's span intersects any prechecked active token-root span.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -171,6 +132,22 @@ pub(super) struct WalkPassService<Sc, Tr, I> {
     candidates: Vec<ClauseId>,
     /// Reusable active line-clause buffer populated once per pass.
     active_lines: Vec<ClauseId>,
+    /// Reusable incremental O(1) per-`KindBits` ancestor counts persisted across files.
+    anc_kind_counts: Vec<u32>,
+    /// Reusable collected AST spans used for line spatial filtering across files.
+    spatial_spans: Vec<SpatialSpan>,
+    /// Reusable per-file line tokens buffer avoiding per-file `Vec<SyntaxToken>` allocations.
+    line_tokens: Vec<SyntaxToken>,
+    /// Reusable live regex chunk indices for `line_dispatch`.
+    line_live_cur: Vec<usize>,
+    /// Reusable live regex chunk indices for `line_prev_dispatch`.
+    line_live_prev: Vec<usize>,
+    /// Reusable live regex chunk indices for `line_next_dispatch`.
+    line_live_next: Vec<usize>,
+    /// Reusable lifetime-free token-root hit buffer persisted across files on this worker.
+    token_hits: Vec<TokenRootHit>,
+    /// Reusable spatial containment CSR cache avoiding per-file spatial allocation churn.
+    spatial_cache: SpatialSetCache,
 }
 
 impl<Sc, Tr, I> WalkPassService<Sc, Tr, I>
@@ -188,6 +165,50 @@ where
             line_starts: Vec::new(),
             candidates: Vec::with_capacity(16),
             active_lines: Vec::new(),
+            anc_kind_counts: Vec::new(),
+            spatial_spans: Vec::new(),
+            line_tokens: Vec::new(),
+            line_live_cur: Vec::new(),
+            line_live_prev: Vec::new(),
+            line_live_next: Vec::new(),
+            token_hits: Vec::new(),
+            spatial_cache: SpatialSetCache::empty(),
+        }
+    }
+
+    /// Clear and capacity-cap reusable per-pass scratch buffers before starting a pass.
+    fn reset_pass_scratch(&mut self) {
+        self.anc_kind_counts.clear();
+        if self.anc_kind_counts.capacity() > ANC_KIND_COUNTS_RETAIN_CAP {
+            self.anc_kind_counts.shrink_to(ANC_KIND_COUNTS_RETAIN_CAP);
+        }
+        self.spatial_spans.clear();
+        if self.spatial_spans.capacity() > SPATIAL_SPANS_RETAIN_CAP {
+            self.spatial_spans.shrink_to(SPATIAL_SPANS_RETAIN_CAP);
+        }
+        self.active_lines.clear();
+        if self.active_lines.capacity() > ACTIVE_LINES_RETAIN_CAP {
+            self.active_lines.shrink_to(ACTIVE_LINES_RETAIN_CAP);
+        }
+        self.line_tokens.clear();
+        if self.line_tokens.capacity() > LINE_TOKENS_RETAIN_CAP {
+            self.line_tokens.shrink_to(LINE_TOKENS_RETAIN_CAP);
+        }
+        self.line_live_cur.clear();
+        if self.line_live_cur.capacity() > LINE_LIVE_CHUNKS_RETAIN_CAP {
+            self.line_live_cur.shrink_to(LINE_LIVE_CHUNKS_RETAIN_CAP);
+        }
+        self.line_live_prev.clear();
+        if self.line_live_prev.capacity() > LINE_LIVE_CHUNKS_RETAIN_CAP {
+            self.line_live_prev.shrink_to(LINE_LIVE_CHUNKS_RETAIN_CAP);
+        }
+        self.line_live_next.clear();
+        if self.line_live_next.capacity() > LINE_LIVE_CHUNKS_RETAIN_CAP {
+            self.line_live_next.shrink_to(LINE_LIVE_CHUNKS_RETAIN_CAP);
+        }
+        self.token_hits.clear();
+        if self.token_hits.capacity() > TOKEN_HITS_RETAIN_CAP {
+            self.token_hits.shrink_to(TOKEN_HITS_RETAIN_CAP);
         }
     }
 
@@ -311,18 +332,14 @@ pub(super) struct WalkPassReader<'a, 'p, Owner, T: SyntaxTreeServicePort, MS, TD
     needs_ancestors: Flag,
     /// Raised during Phase-2 exclude walks when subtree span pruning is active.
     exclude_span_pruned: Flag,
-    /// Accumulated structural hits for the active pass.
-    hits: Vec<StructuralHit<T::Node>>,
+    /// Accumulated structural hits for the active pass (swapped with caller's `HitSlab`).
+    hits: HitSlab<T::Node>,
     /// Active ancestor stack along the current preorder path.
     ancestors: Vec<AncestorFrame<T::Node>>,
-    /// Incremental O(1) per-`KindBits` counts mirroring `ancestors` when any clause evaluates `ancestor_count`.
-    anc_kind_counts: Vec<u32>,
-    /// Raised when `anc_kind_counts` is actively maintained on ancestor push/pop.
+    /// Raised when `owner.anc_kind_counts` is actively maintained on ancestor push/pop.
     track_anc_counts: Flag,
     /// Scratch ancestor buffer used by matcher semantic-edge lookups.
     extra_anc: Vec<AncestorFrame<T::Node>>,
-    /// Scratch token-root hit buffer reused per node and for flat tokens.
-    token_hits: Vec<TokenRootHit<T::Node>>,
     /// Current preorder nesting depth.
     walk_depth: Count,
     /// Depth at which token-root subtree pruning became active (0 if unpruned).
@@ -331,8 +348,8 @@ pub(super) struct WalkPassReader<'a, 'p, Owner, T: SyntaxTreeServicePort, MS, TD
     active_spatial_mask: KindMask,
     /// Raised when any active line clause uses a spatial filter.
     has_spatial: Flag,
-    /// Collected AST spans used for line spatial filtering after the preorder walk.
-    spatial_spans: Vec<SpatialSpan>,
+    /// Latched release-mode balance state propagated to `WalkError::Library` on corruption.
+    balance: WalkBalanceState,
 }
 
 impl<Owner, T: SyntaxTreeServicePort, MS, TDS> WalkPassReader<'_, '_, Owner, T, MS, TDS> {
@@ -344,17 +361,23 @@ impl<Owner, T: SyntaxTreeServicePort, MS, TDS> WalkPassReader<'_, '_, Owner, T, 
             WalkProfile::Profiled(_) => PassClock::Recorded(MatcherBreakdown::empty()),
         }
     }
+}
 
-    /// Push one ancestor frame onto `self.ancestors` and update `anc_kind_counts` in O(1).
+impl<Sc, Tr, I, T, MS, TDS> WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>
+where
+    T: SyntaxTreeServicePort,
+{
+    /// Push one ancestor frame onto `self.ancestors` and update `owner.anc_kind_counts` in O(1).
     #[inline]
     fn push_ancestor(&mut self, node: T::Node, kind: KindBits) -> Result<(), WalkError> {
         self.ancestors.push(AncestorFrame { node, kind });
         if self.track_anc_counts == Flag::Raised {
             let kidx = usize::from(u16::from(kind));
-            if kidx >= self.anc_kind_counts.len() {
-                self.anc_kind_counts.resize(kidx + 1, 0);
+            if kidx >= self.owner.anc_kind_counts.len() {
+                self.owner.anc_kind_counts.resize(kidx + 1, 0);
             }
             let slot = self
+                .owner
                 .anc_kind_counts
                 .get_mut(kidx)
                 .ok_or(WalkError::Library)?;
@@ -363,23 +386,23 @@ impl<Owner, T: SyntaxTreeServicePort, MS, TDS> WalkPassReader<'_, '_, Owner, T, 
         Ok(())
     }
 
-    /// Pop the top ancestor frame from `self.ancestors` and decrement `anc_kind_counts` in O(1).
+    /// Pop the top ancestor frame from `self.ancestors` and decrement `owner.anc_kind_counts` with checked release checks.
     #[inline]
-    fn pop_ancestor(&mut self, node: T::Node) {
-        let popped = self.ancestors.pop();
-        debug_assert!(
-            popped.is_some_and(|frame| frame.node == node),
-            "ancestor stack balanced on leave"
-        );
-        if self.track_anc_counts == Flag::Raised
-            && let Some(frame) = popped
-        {
-            let kidx = usize::from(u16::from(frame.kind));
-            if let Some(slot) = self.anc_kind_counts.get_mut(kidx) {
-                debug_assert!(*slot > 0, "anc_kind_counts balanced on leave");
-                *slot = slot.saturating_sub(1);
-            }
+    fn pop_ancestor(&mut self, node: T::Node) -> Result<(), WalkError> {
+        let popped = self.ancestors.pop().ok_or(WalkError::Library)?;
+        if popped.node != node {
+            return Err(WalkError::Library);
         }
+        if self.track_anc_counts == Flag::Raised {
+            let kidx = usize::from(u16::from(popped.kind));
+            let slot = self
+                .owner
+                .anc_kind_counts
+                .get_mut(kidx)
+                .ok_or(WalkError::Library)?;
+            *slot = slot.checked_sub(1).ok_or(WalkError::Library)?;
+        }
+        Ok(())
     }
 }
 
@@ -418,17 +441,15 @@ impl<'a, 'p, Owner, T: SyntaxTreeServicePort, MS, TDS>
             },
             needs_ancestors: Flag::Lowered,
             exclude_span_pruned: Flag::Lowered,
-            hits: Vec::new(),
+            hits: HitSlab::new(),
             ancestors: Vec::new(),
-            anc_kind_counts: Vec::new(),
             track_anc_counts: Flag::Lowered,
             extra_anc: Vec::new(),
-            token_hits: Vec::new(),
             walk_depth: Count(0),
             token_pruned_depth: Count(0),
             active_spatial_mask: KindMask::EMPTY,
             has_spatial: Flag::Lowered,
-            spatial_spans: Vec::new(),
+            balance: WalkBalanceState::Balanced,
         }
     }
 }
@@ -479,36 +500,31 @@ impl<
         visit::visit_active_profiled(self, node, facts, kidx, kf, dispatch)
     }
 
-    fn execute_pass(
+    fn execute_pass<F>(
         &mut self,
         phase: WalkPhase,
         token_plan: TokenRootPlan,
-    ) -> Result<Vec<StructuralHit<T::Node>>, WalkError> {
+        hits: &mut HitSlab<T::Node>,
+        mut on_chunk: F,
+    ) -> Result<(), WalkError>
+    where
+        F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
+    {
         self.phase = phase;
         self.token_plan = token_plan;
-        self.hits.clear();
-        if self.hits.capacity() > HITS_RETAIN_CAP {
-            self.hits.shrink_to(HITS_RETAIN_CAP);
-        }
+        self.owner.reset_pass_scratch();
         self.ancestors.clear();
         if self.ancestors.capacity() > ANCESTORS_RETAIN_CAP {
             self.ancestors.shrink_to(ANCESTORS_RETAIN_CAP);
-        }
-        self.anc_kind_counts.clear();
-        if self.anc_kind_counts.capacity() > ANC_KIND_COUNTS_RETAIN_CAP {
-            self.anc_kind_counts.shrink_to(ANC_KIND_COUNTS_RETAIN_CAP);
         }
         self.track_anc_counts = self.input.program.body.has_anc_count_queries;
         self.extra_anc.clear();
         if self.extra_anc.capacity() > ANCESTORS_RETAIN_CAP {
             self.extra_anc.shrink_to(ANCESTORS_RETAIN_CAP);
         }
-        self.spatial_spans.clear();
-        if self.spatial_spans.capacity() > SPATIAL_SPANS_RETAIN_CAP {
-            self.spatial_spans.shrink_to(SPATIAL_SPANS_RETAIN_CAP);
-        }
         self.walk_depth = Count(0);
         self.token_pruned_depth = Count(0);
+        self.balance = WalkBalanceState::Balanced;
         self.needs_ancestors = self.owner.screener.file_flags().file_needs_ancestors;
         self.exclude_span_pruned = if matches!(phase, WalkPhase::Exclude)
             && self.owner.screener.active_view().has_exclude_hit_spans == Flag::Raised
@@ -517,66 +533,38 @@ impl<
         } else {
             Flag::Lowered
         };
-        let program = self.input.program;
-        self.owner.active_lines.clear();
-        if self.owner.active_lines.capacity() > ACTIVE_LINES_RETAIN_CAP {
-            self.owner.active_lines.shrink_to(ACTIVE_LINES_RETAIN_CAP);
-        }
-        if program.body.line_dispatch.is_empty() == Flag::Lowered
-            || program.body.line_prev_dispatch.is_empty() == Flag::Lowered
-            || program.body.line_next_dispatch.is_empty() == Flag::Lowered
-        {
-            for cid in program
-                .body
-                .line_dispatch
-                .clauses()
-                .chain(program.body.line_prev_dispatch.clauses())
-                .chain(program.body.line_next_dispatch.clauses())
-            {
-                if self.owner.clause_bit_set(cid) == Flag::Raised {
-                    self.owner.active_lines.push(cid);
+        let has_active_lines = post_walk::prepare_active_lines(self);
+        let t_walk = self.owner.stamp(self.input.profile);
+        mem::swap(&mut self.hits, hits);
+        let tree = self.tree;
+        let walk_res = {
+            let mut visitor = stream::StreamingWalkVisitor {
+                reader: &mut *self,
+                on_chunk: &mut on_chunk,
+            };
+            T::Preorder::from((tree, &mut visitor)).run()
+        };
+        let outcome = match walk_res {
+            Err(err) => Err(err),
+            Ok(()) => {
+                if self.balance == WalkBalanceState::Corrupted
+                    || self.walk_depth.0 != 0
+                    || !self.ancestors.is_empty()
+                {
+                    Err(WalkError::Library)
+                } else {
+                    post_walk::run_post_walk(self, &token_plan, has_active_lines, &mut on_chunk)
                 }
             }
-        }
-        let has_active_lines = !self.owner.active_lines.is_empty();
-        let SpatialMask {
-            mask: sp_mask,
-            active: has_sp,
-        } = if has_active_lines {
-            lines::build_spatial_mask(program, &self.owner.active_lines)
-        } else {
-            SpatialMask {
-                mask: KindMask::EMPTY,
-                active: Flag::Lowered,
-            }
         };
-        self.active_spatial_mask = sp_mask;
-        self.has_spatial = has_sp;
-        let t_walk = self.owner.stamp(self.input.profile);
-        let tree = self.tree;
-        T::Preorder::from((tree, self)).run()?;
-        if token_plan.has_flat_tokens == Flag::Raised
-            || !program.body.file_clauses.is_empty()
-            || has_active_lines
-        {
-            let root = self.tree.root();
-            let root_facts = self.tree.node(root);
-            if token_plan.has_flat_tokens == Flag::Raised {
-                post_walk::run_flat_token_roots(self, root, root_facts, &token_plan)?;
-            }
-            if !program.body.file_clauses.is_empty() {
-                post_walk::run_file_clauses(self, root, root_facts)?;
-            }
-            if has_active_lines {
-                post_walk::run_line_clauses(self, root, root_facts)?;
-            }
-        }
-        if let (PassStamp::Recorded(start), WalkProfile::Profiled(prof)) =
-            (t_walk, &mut *self.input.profile)
+        mem::swap(&mut self.hits, hits);
+        if outcome.is_ok()
+            && let (PassStamp::Recorded(start), WalkProfile::Profiled(prof)) =
+                (t_walk, &mut *self.input.profile)
         {
             prof.walk.total_walk_ns += self.owner.instruments.now_ns().saturating_sub(start.0);
         }
-        Ok(mem::take(&mut self.hits))
+        outcome
     }
 }
 
@@ -616,6 +604,9 @@ impl<
 
     #[inline]
     fn enter(&mut self, node: T::Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
+        if self.balance == WalkBalanceState::Corrupted {
+            return Err(WalkError::Library);
+        }
         if self.exclude_span_pruned == Flag::Raised
             && span_contains_any_tok(
                 facts.span,
@@ -626,7 +617,7 @@ impl<
         }
         if self.has_spatial == Flag::Raised && self.active_spatial_mask[facts.kind] == Flag::Raised
         {
-            self.spatial_spans.push(SpatialSpan {
+            self.owner.spatial_spans.push(SpatialSpan {
                 kind: facts.kind,
                 span: facts.span,
             });
@@ -682,11 +673,14 @@ impl<
 
     #[inline]
     fn enter_ancestor(&mut self, node: T::Node, kind: KindBits) -> Result<WalkDecision, WalkError> {
+        if self.balance == WalkBalanceState::Corrupted {
+            return Err(WalkError::Library);
+        }
         let start = self
             .owner
             .instruments
             .enter(PointName::from(module_path!()));
-        self.walk_depth.0 += 1;
+        self.walk_depth.0 = self.walk_depth.0.checked_add(1).ok_or(WalkError::Library)?;
         let res = self.push_ancestor(node, kind);
         self.owner.instruments.leave(start, &[]);
         res?;
@@ -698,14 +692,20 @@ impl<
         if self.token_pruned_depth == self.walk_depth {
             self.token_pruned_depth = Count(0);
         }
-        self.walk_depth.0 = self.walk_depth.0.saturating_sub(1);
-        if self.needs_ancestors == Flag::Raised {
-            self.pop_ancestor(node);
+        match self.walk_depth.0.checked_sub(1) {
+            Some(next) => self.walk_depth.0 = next,
+            None => self.balance = WalkBalanceState::Corrupted,
+        }
+        if self.needs_ancestors == Flag::Raised && self.pop_ancestor(node).is_err() {
+            self.balance = WalkBalanceState::Corrupted;
         }
     }
 
     #[inline]
     fn visit_leaf(&mut self, node: T::Node, facts: NodeFacts) -> Result<(), WalkError> {
+        if self.balance == WalkBalanceState::Corrupted {
+            return Err(WalkError::Library);
+        }
         if self.exclude_span_pruned == Flag::Raised
             && span_contains_any_tok(
                 facts.span,
@@ -716,7 +716,7 @@ impl<
         }
         if self.has_spatial == Flag::Raised && self.active_spatial_mask[facts.kind] == Flag::Raised
         {
-            self.spatial_spans.push(SpatialSpan {
+            self.owner.spatial_spans.push(SpatialSpan {
                 kind: facts.kind,
                 span: facts.span,
             });

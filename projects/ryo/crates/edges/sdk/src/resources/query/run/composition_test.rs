@@ -9,7 +9,8 @@ use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchExecutionStats, FileFindings, FileIndex, QueryReport, QueryRequest, RecordedProfile,
+    BatchExecutionStats, CacheLoadOutcome, FileFindings, FileIndex, QueryReport, QueryRequest,
+    RecordedProfile,
 };
 
 /// Extra hit count injected to distinguish baseline and replacement workflows.
@@ -56,11 +57,15 @@ impl QueryUseCase for StubQueryWorkflow {
             }],
             rejected_files: Vec::new(),
             diagnostics: Vec::new(),
+            live_file_indices: vec![FileIndex(0_usize)],
+            replayed_file_indices: Vec::new(),
             stats: BatchExecutionStats {
                 files_executed: 1_usize,
                 files_from_cache: 0_usize,
                 files_rejected: 0_usize,
+                files_rejected_live: 0_usize,
             },
+            cache_load: CacheLoadOutcome::Disabled,
             profile: RecordedProfile::Off,
         })
     }

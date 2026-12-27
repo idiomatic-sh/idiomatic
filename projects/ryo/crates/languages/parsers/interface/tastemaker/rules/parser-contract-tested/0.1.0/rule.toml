@@ -1,0 +1,71 @@
+description = "Every standalone parser adapter crate invokes `check_parser_invariants` in its test suite to prove 128 KiB O(1)-stack safety, structural invariants, bounded reuse, resilience, and determinism."
+why = "Declaring a parser adapter without executing the shared invariant harness allows recursive stack overflows, invalid UTF-8 spans, or unbounded worker buffer growth to ship unchecked."
+
+query = '''
+let manifests = select path as file from "filesystem.file" where glob_any(path, "{Cargo.toml,**/Cargo.toml}");
+let crates = capture(from=manifests, path="file", pattern="{*dir}/Cargo.toml", captures=["dir"]);
+let root-manifests = select file from manifests where file = "Cargo.toml";
+let root-crates = extend(from=root-manifests, values={"dir": "."});
+let all-crates = union(left=crates, right=root-crates);
+
+let calls = select file from "static-call" where ends_with(target, "check_parser_invariants");
+let nested-calls = capture(from=calls, path="file", pattern="{*dir}/src/{*rest}", captures=["dir", "rest"]);
+let nested-tests = capture(from=calls, path="file", pattern="{*dir}/tests/{*rest}", captures=["dir", "rest"]);
+let root-src-calls = select file from calls where glob_any(file, "{src/**,tests/**}");
+let root-dirs = extend(from=root-src-calls, values={"dir": "."});
+let d1 = project(from=nested-calls, columns=["dir"]);
+let d2 = project(from=nested-tests, columns=["dir"]);
+let d3 = project(from=root-dirs, columns=["dir"]);
+let d12 = union(left=d1, right=d2);
+let tested-dirs = union(left=d12, right=d3);
+
+let missing = antijoin(left=all-crates, right=tested-dirs, left-on=["dir"], right-on=["dir"]);
+let rows = project(from=missing, columns=["file"]);
+emit rows subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "parser adapter crate does not invoke `check_parser_invariants` in its test suite"
+help = "Add a test calling `ryo_parser::check_parser_invariants(&MyParser, &samples)` covering depths 250 and 1,000, malformed inputs, and bounded storage reuse."
+
+[given]
+include = ["**"]
+
+[[scenarios]]
+id = "tested-parser-passes"
+scenario = "A parser crate calling check_parser_invariants in a unit test passes."
+given.files."Cargo.toml" = '''
+[package]
+name = "idiomatic-sh-ryo-parser-demo"
+version = "0.4.0"
+edition = "2024"
+'''
+given.files."src/lib.rs" = '''
+#[cfg(test)]
+mod lib_test;
+'''
+given.files."src/lib_test.rs" = '''
+use ryo_parser::check_parser_invariants;
+
+#[test]
+fn contract_succeeds() {
+    let _ = check_parser_invariants(&Demo, &SAMPLES);
+}
+'''
+
+[[scenarios]]
+id = "untested-parser-fails"
+scenario = "A parser crate omitting check_parser_invariants fails."
+given.files."Cargo.toml" = '''
+[package]
+name = "idiomatic-sh-ryo-parser-demo"
+version = "0.4.0"
+edition = "2024"
+'''
+given.files."src/lib.rs" = '''
+pub struct Demo;
+'''
+then.findings = [
+  { path = "Cargo.toml" },
+]

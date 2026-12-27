@@ -209,8 +209,7 @@ impl ExcludePrefixIndex {
             return Ok(());
         }
         let mut matched_lo = 0_u64;
-        let hi_cap = self.nodes.len().saturating_sub(64).min(bytes.len());
-        let mut matched_hi: Vec<u32> = Vec::with_capacity(hi_cap);
+        let mut matched_hi: Vec<u32> = Vec::new();
         let mut cur = 0_usize;
         for &byte in bytes {
             let Some(node) = self.nodes.get(cur) else {
@@ -519,12 +518,15 @@ where
         {
             return Ok(());
         }
-        let matches = chunk.set.matches(bytes);
-        if matches.matched_any() == Flag::Raised {
-            for pat_idx in matches.iter() {
-                if let Some(&cid) = chunk.clauses.get(pat_idx) {
-                    (self.0)(cid)?;
-                }
+        if chunk.set.is_match(bytes) == Flag::Lowered {
+            return Ok(());
+        }
+        if let [only_cid] = chunk.clauses.as_ref() {
+            return (self.0)(*only_cid);
+        }
+        for (regex, &cid) in chunk.patterns.iter().zip(chunk.clauses.iter()) {
+            if regex.is_match(bytes) == Flag::Raised {
+                (self.0)(cid)?;
             }
         }
         Ok(())

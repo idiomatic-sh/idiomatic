@@ -6,59 +6,21 @@ use super::super::constants::{
 };
 use super::super::types::{DecodedRange, LowerError, SqlLabel, SqlNode};
 use super::builder::LowerCtx;
+pub(super) use super::lower_driver::{
+    CaseSpec, CastFormatPresence, Negation, OptionalExpr, OrderByPresence, WindowOrigin,
+};
 use super::lower_driver::{LowerStep, Lowerer};
 use super::lower_expr_nodes::ExprNodeLower;
 use super::lower_expr_other::{ExprOtherLower, OptionalExprSlice};
 use super::lower_query::QueryStep;
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
+use ryo_language::ByteSpan;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
-use ryo_language::{ByteSpan, Offset};
 use sqlparser::ast::{
-    BinaryOperator, CaseWhen, CastKind, DataType, DictionaryField, Expr as Ex, FunctionArg, Ident,
-    InTarget, MapEntry, ObjectName, Query, UnaryOperator, ValueWithSpan, WindowType,
+    BinaryOperator, CastKind, DataType, DictionaryField, Expr as Ex, FunctionArg, Ident, InTarget,
+    MapEntry, NamedWindowDefinition, ObjectName, Query, UnaryOperator, ValueWithSpan, WindowType,
 };
-
-/// Closed optional SQL expression reference for `CASE`, `SUBSTRING`, `TRIM`, `LIKE`, and `OVERLAY`.
-#[derive(Clone, Copy)]
-pub(super) enum OptionalExpr<'a> {
-    /// Expression is omitted.
-    Absent,
-    /// Expression is present.
-    Present(&'a Ex),
-}
-
-/// Whether a predicate (`IS [NOT] NULL`, `[NOT] EXISTS`) carries a `NOT` modifier.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Negation {
-    /// Positive form (`IS NULL`, `EXISTS`).
-    Positive,
-    /// Negated form (`IS NOT NULL`, `NOT EXISTS`).
-    Negated,
-}
-
-/// Whether a `WindowSpec` scheduled an `ORDER BY` node onto `driver.results`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum OrderByPresence {
-    /// Window specification has no `ORDER BY` list.
-    Absent,
-    /// Window specification pushed one `OrderByClause` atop its partition expressions.
-    Present,
-}
-
-/// Borrowed components of a SQL `CASE` expression for worklist lowering.
-pub(super) struct CaseSpec<'a> {
-    /// Span of the leading `CASE` keyword.
-    pub(super) case_span: ByteSpan,
-    /// Span of the closing `END` keyword.
-    pub(super) end_span: ByteSpan,
-    /// Optional `CASE <operand>` expression.
-    pub(super) operand: OptionalExpr<'a>,
-    /// `WHEN ... THEN ...` branches in source order.
-    pub(super) conditions: &'a [CaseWhen],
-    /// Optional `ELSE <expr>` result.
-    pub(super) else_result: OptionalExpr<'a>,
-}
 
 /// Trailing keywords for `IS TRUE`.
 const TAIL_IS_TRUE: &[SqlLabel] = &[SqlLabel(KW_IS), SqlLabel(KW_TRUE)];
@@ -160,6 +122,8 @@ pub(super) enum ExprStep<'a> {
         kind: &'a CastKind,
         /// Target SQL data type.
         data_type: &'a DataType,
+        /// Whether a `FORMAT` clause follows `data_type`.
+        has_format: CastFormatPresence,
         /// Structural role of the resulting node.
         role: Role,
     },
@@ -187,16 +151,25 @@ pub(super) enum ExprStep<'a> {
         /// Borrowed window specification.
         window: &'a WindowType,
     },
-    /// Finalize a `WindowSpec` after its `PARTITION BY` and optional `ORDER BY` lowered onto `results`.
+    /// Lower a `SELECT ... WINDOW w AS (...)` named window definition and attach it to `select_node`.
+    EnterNamedWindow {
+        /// Pre-allocated `Node::Select`.
+        select_node: SqlNode,
+        /// Borrowed named window definition.
+        def: &'a NamedWindowDefinition,
+    },
+    /// Finalize a `WindowSpec` after its partition, order, and frame bound expressions lowered.
     FinishWindowSpec {
-        /// Pre-allocated `Node::FunctionCall`.
-        func_node: SqlNode,
-        /// Source offset immediately after the function call's closing `)`.
-        after: Offset,
+        /// Pre-allocated parent node (`FunctionCall` or `Select`).
+        parent_node: SqlNode,
+        /// Whether this spec came from `OVER (...)` or `WINDOW w AS (...)`.
+        origin: WindowOrigin,
         /// Number of lowered `PARTITION BY` expressions on `results`.
         part_count: usize,
         /// Whether an `ORDER BY` clause node sits atop `results`.
         order_by: OrderByPresence,
+        /// Number of lowered `WindowFrame` boundary expressions (`0..=2`) on `results`.
+        frame_count: usize,
     },
 }
 
@@ -248,8 +221,9 @@ pub(super) fn step_expr<'a>(
         ExprStep::FinishCast {
             kind,
             data_type,
+            has_format,
             role,
-        } => ExprNodeLower(lo).finish_cast(kind, data_type, role)?,
+        } => ExprNodeLower(lo).finish_cast(kind, data_type, has_format, role)?,
         ExprStep::FinishNested { role } => ExprNodeLower(lo).finish_nested(role)?,
         ExprStep::EnterFunctionArg { func_node, arg } => {
             ExprOtherLower(lo).enter_function_arg(func_node, arg);
@@ -258,12 +232,22 @@ pub(super) fn step_expr<'a>(
         ExprStep::EnterWindow { func_node, window } => {
             ExprOtherLower(lo).enter_window(func_node, window);
         }
+        ExprStep::EnterNamedWindow { select_node, def } => {
+            ExprOtherLower(lo).enter_named_window(select_node, def);
+        }
         ExprStep::FinishWindowSpec {
-            func_node,
-            after,
+            parent_node,
+            origin,
             part_count,
             order_by,
-        } => ExprNodeLower(lo).finish_window_spec(func_node, after, part_count, order_by)?,
+            frame_count,
+        } => ExprNodeLower(lo).finish_window_spec(
+            parent_node,
+            origin,
+            part_count,
+            order_by,
+            frame_count,
+        )?,
     }
     Ok(())
 }
@@ -304,12 +288,7 @@ impl<'a> ExprLower<'_, 'a, '_, '_> {
                 expr, low, high, ..
             } => self.between(expr, low, high),
             Ex::In { expr, target, .. } => self.in_expr(expr, target),
-            Ex::Cast {
-                kind,
-                expr,
-                data_type,
-                ..
-            } => self.cast_expr(kind, expr, data_type),
+            Ex::Cast { .. } => self.cast_expr(expr),
             Ex::Nested(inner) => self.unary_step(ExprStep::FinishNested { role }, inner),
             Ex::Exists { .. } => self.enter_exists(expr),
             Ex::Subquery(sq) => self.subq(sq),
@@ -638,15 +617,30 @@ impl<'a> ExprLower<'_, 'a, '_, '_> {
     }
 
     /// Schedule `Expr::Cast`.
-    fn cast_expr(&mut self, kind: &'a CastKind, expr: &'a Ex, data_type: &'a DataType) {
+    fn cast_expr(&mut self, expr: &'a Ex) {
+        let Ex::Cast {
+            kind,
+            expr: inner,
+            data_type,
+            format,
+        } = expr
+        else {
+            return;
+        };
+        let has_format = if format.is_some() {
+            CastFormatPresence::Present
+        } else {
+            CastFormatPresence::Absent
+        };
         let role = self.role;
         self.unary_step(
             ExprStep::FinishCast {
                 kind,
                 data_type,
+                has_format,
                 role,
             },
-            expr,
+            inner,
         );
     }
 

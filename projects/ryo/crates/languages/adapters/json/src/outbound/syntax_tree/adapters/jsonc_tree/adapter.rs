@@ -1,11 +1,10 @@
 //! Zero-copy flat-preorder `SyntaxTreeServicePort` and `PreorderWalkServicePort` for JSON/JSONC.
 
-use super::constants::{BOM, RETAIN_ERROR_CAP, RETAIN_NODE_CAP, WALK_STACK_INIT_CAP};
-use super::passes::{facts, parse, pointer, tokens};
+use super::constants::BOM;
+use super::passes::{facts, pointer, tokens};
 use super::schemas;
 use super::types::{
-    FlatJsonNode, FlatKind, JsonNode, JsonPoint, JsonTreeInput, JsonTreeStorage, LazyJsonTokens,
-    SourceText,
+    JsonNode, JsonPoint, JsonTreeInput, JsonTreeStorage, LazyJsonTokens, SourceText,
 };
 use crate::domain::fields::types::Field;
 use crate::domain::syntax::types::JsonDialect;
@@ -18,9 +17,12 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
-    TokenSelection, WalkDecision,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup,
+    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
+    TokenSelection,
+};
+use ryo_language::walk::concepts::syntax_tree::service::{
+    slice_tokens_in_span, walk_flat_preorder,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     ProviderCapabilities, SyntaxTreeSessionServicePort,
@@ -32,24 +34,27 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
+use ryo_parser::{
+    FlatNode, ParserServicePort, ParserSessionServicePort as _, ParserSource,
+    ParserStorageServicePort as _,
+};
+use ryo_parser_json::{JsonField, JsonNodeKind, JsonParser, JsonParserStorage, JsoncParser};
 
-/// Local read-only syntax-tree view factory bound to one JSON session.
-trait SyntaxTreeViewServicePort<'a> {
+/// Local read-only syntax-tree view factory bound to one JSON adapter.
+trait SyntaxTreeViewServicePort {
     /// Borrowed read-only syntax tree implementation for one parsed JSON file.
     type View<'ast>: SyntaxTreeServicePort
     where
-        'a: 'ast;
+        Self: 'ast;
 
     /// Construct a borrowed read-only syntax-tree view over `nodes`.
     fn view<'ast>(
-        &self,
-        nodes: &'ast [FlatJsonNode],
+        &'ast self,
+        nodes: &'ast [FlatNode<JsonNodeKind, JsonField>],
         source: SourceText<'ast>,
         bom: Offset,
         source_len: Offset,
-    ) -> Self::View<'ast>
-    where
-        'a: 'ast;
+    ) -> Self::View<'ast>;
 }
 
 /// Zero-copy flat-preorder JSON/JSONC syntax-tree outbound adapter.
@@ -57,6 +62,30 @@ trait SyntaxTreeViewServicePort<'a> {
 pub(super) struct SyntaxTreeJsoncTreeAdapter<I> {
     /// Exclusive measurement kit supplied by the composition root.
     instruments: I,
+}
+
+impl<I: Instruments> SyntaxTreeViewServicePort for SyntaxTreeJsoncTreeAdapter<I> {
+    type View<'ast>
+        = JsonTreeReader<'ast, I>
+    where
+        Self: 'ast;
+
+    #[inline]
+    fn view<'ast>(
+        &'ast self,
+        nodes: &'ast [FlatNode<JsonNodeKind, JsonField>],
+        source: SourceText<'ast>,
+        bom: Offset,
+        source_len: Offset,
+    ) -> Self::View<'ast> {
+        Self::View::from(JsonTreeInput {
+            nodes,
+            source,
+            bom,
+            source_len,
+            instruments: &self.instruments,
+        })
+    }
 }
 
 impl<I: Instruments> SyntaxTreeJsoncTreeAdapter<I> {
@@ -72,8 +101,7 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeJsoncTreeAdapter<I> {
     fn storage(&self) -> Self::Storage {
         self.instruments
             .measure(JsonPoint::Storage.into(), || JsonTreeStorage {
-                nodes: Vec::new(),
-                errors: Vec::new(),
+                parser: JsonParser.storage(),
             })
     }
 
@@ -97,38 +125,8 @@ pub(super) struct JsonTreeSessionService<'a, I, C> {
     adapter: &'a SyntaxTreeJsoncTreeAdapter<I>,
     /// Downstream engine consumer walking the borrowed live tree.
     consumer: &'a mut C,
-    /// Reusable worker-local flat-node and error storage.
+    /// Reusable worker-local flat-node parser storage.
     storage: &'a mut JsonTreeStorage,
-}
-
-impl<'a, I, C> SyntaxTreeViewServicePort<'a> for JsonTreeSessionService<'a, I, C>
-where
-    I: Instruments,
-{
-    type View<'ast>
-        = JsonTreeReader<'ast, I>
-    where
-        'a: 'ast;
-
-    #[inline]
-    fn view<'ast>(
-        &self,
-        nodes: &'ast [FlatJsonNode],
-        source: SourceText<'ast>,
-        bom: Offset,
-        source_len: Offset,
-    ) -> Self::View<'ast>
-    where
-        'a: 'ast,
-    {
-        Self::View::from(JsonTreeInput {
-            nodes,
-            source,
-            bom,
-            source_len,
-            instruments: &self.adapter.instruments,
-        })
-    }
 }
 
 impl<'a, I, C>
@@ -153,17 +151,55 @@ impl<'a, I, C>
     }
 }
 
-impl<I, C> JsonTreeSessionService<'_, I, C> {
-    /// Clear and cap reusable worker storage buffers after completing or rejecting a file.
-    fn reset_storage(&mut self) {
-        self.storage.nodes.clear();
-        if self.storage.nodes.capacity() > RETAIN_NODE_CAP {
-            self.storage.nodes.shrink_to(RETAIN_NODE_CAP);
-        }
-        self.storage.errors.clear();
-        if self.storage.errors.capacity() > RETAIN_ERROR_CAP {
-            self.storage.errors.shrink_to(RETAIN_ERROR_CAP);
-        }
+impl<I, C> JsonTreeSessionService<'_, I, C>
+where
+    I: Instruments,
+    C: TreeConsumerServicePort,
+{
+    /// Parse `body_text` with standalone `parser` and walk the borrowed flat tree without copying.
+    fn open_with_parser<P>(
+        &mut self,
+        parser: &P,
+        body_text: &str,
+        bom: Offset,
+        source_len: Offset,
+    ) -> Result<SyntaxAcceptance, WalkError>
+    where
+        P: ParserServicePort<
+                Kind = JsonNodeKind,
+                Field = JsonField,
+                Storage = JsonParserStorage,
+                Extra = (),
+            >,
+    {
+        let walk_result = {
+            let mut session = P::Session::from((parser, &mut self.storage.parser));
+            let parse_res = self
+                .adapter
+                .instruments
+                .measure(JsonPoint::Parse.into(), || {
+                    session.parse(ParserSource::from(body_text))
+                });
+            match parse_res {
+                Ok(parsed) => {
+                    let view = self.adapter.view(
+                        parsed.tree.as_slice(),
+                        SourceText(body_text),
+                        bom,
+                        source_len,
+                    );
+                    C::Walk::from((&mut *self.consumer, &view)).run()
+                }
+                Err(error) => {
+                    self.consumer
+                        .syntax_diagnostic(schemas::parse_error_span(error, bom));
+                    Err(WalkError::Rejected)
+                }
+            }
+        };
+        self.storage.parser.reset_storage();
+        walk_result?;
+        Ok(SyntaxAcceptance::Accepted)
     }
 }
 
@@ -189,38 +225,23 @@ where
         let Ok(full_text) = str::from_utf8(bytes) else {
             return Err(WalkError::Rejected);
         };
-        let body_text = full_text.strip_prefix(BOM).unwrap_or(full_text);
-        let bom_len =
-            u32::try_from(full_text.len().saturating_sub(body_text.len())).unwrap_or(u32::MAX);
-        let bom = Offset::from(bom_len);
-
-        self.reset_storage();
-        let parse_res = self
-            .adapter
-            .instruments
-            .measure(JsonPoint::Parse.into(), || {
-                parse::parse_into_flat(body_text, dialect, bom, &mut self.storage.nodes)
-            });
-        if let Err(err_span) = parse_res {
-            self.consumer.syntax_diagnostic(err_span);
-            self.reset_storage();
-            return Err(WalkError::Rejected);
-        }
-
-        let walk_result = {
-            let view = self.view(&self.storage.nodes, SourceText(body_text), bom, source_len);
-            C::Walk::from((&mut *self.consumer, &view)).run()
+        let (body_text, bom) = match full_text.strip_prefix(BOM) {
+            Some(stripped) => (stripped, Offset::from(3_u32)),
+            None => (full_text, Offset::from(0_u32)),
         };
-        self.reset_storage();
-        walk_result?;
-        Ok(SyntaxAcceptance::Accepted)
+
+        match dialect {
+            JsonDialect::Strict => self.open_with_parser(&JsonParser, body_text, bom, source_len),
+            JsonDialect::Jsonc => self.open_with_parser(&JsoncParser, body_text, bom, source_len),
+            JsonDialect::Unsupported => Err(WalkError::Unsupported),
+        }
     }
 }
 
 /// Read-only zero-copy `SyntaxTreeServicePort` view over one flat preorder JSON AST slice.
 pub(super) struct JsonTreeReader<'ast, I> {
     /// Borrowed flat preorder AST nodes for this file.
-    nodes: &'ast [FlatJsonNode],
+    nodes: &'ast [FlatNode<JsonNodeKind, JsonField>],
     /// Borrowed UTF-8 source text (after optional BOM).
     source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
@@ -263,7 +284,7 @@ impl<I> JsonTreeReader<'_, I> {
     #[inline]
     fn ensure_tokens(&self) -> &LazyJsonTokens {
         self.lazy_tokens
-            .get_or_init(|| tokens::scan_tokens(self.source))
+            .get_or_init(|| tokens::scan_tokens(self.source, self.bom))
     }
 
     /// Lazily build the O(N) parent-link table at most once per file on first `QualifiedName`.
@@ -273,25 +294,16 @@ impl<I> JsonTreeReader<'_, I> {
             .get_or_init(|| pointer::ParentTable::build(self.nodes))
     }
 
-    /// Build `NodeFacts` for an already-fetched `FlatJsonNode`.
+    /// Build `NodeFacts` for an already-fetched flat node.
     #[inline]
-    fn facts_of(&self, flat: FlatJsonNode) -> NodeFacts {
+    fn facts_of(&self, flat: FlatNode<JsonNodeKind, JsonField>) -> NodeFacts {
         NodeFacts {
-            kind: schemas::flat_kind_bits(flat.kind),
-            field: schemas::flat_field_code(flat.field),
+            kind: schemas::flat_kind_bits(flat.kind()),
+            field: schemas::flat_field_code(flat.field()),
             tag: OperatorTag::Absent,
             span: schemas::flat_node_span(flat, self.bom, self.source_len),
         }
     }
-}
-
-/// Active ancestor awaiting a balanced `visitor.leave` callback when preorder index reaches `end`.
-#[derive(Clone, Copy)]
-struct PendingLeave {
-    /// Exclusive preorder subtree end index at which this ancestor finishes.
-    end: usize,
-    /// Node handle passed to `visitor.leave`.
-    node: JsonNode,
 }
 
 /// Bound linear-array preorder traversal session pairing `JsonTreeReader` with one engine visitor.
@@ -315,65 +327,32 @@ where
 {
     fn run(self) -> Result<(), WalkError> {
         let nodes = self.tree.nodes;
-        let mut leaves: Vec<PendingLeave> = Vec::with_capacity(WALK_STACK_INIT_CAP);
-        let mut idx = 0_usize;
-        while let Some(&flat) = nodes.get(idx) {
-            if let Some(&top) = leaves.last()
-                && top.end <= idx
-            {
-                if let Some(done) = leaves.pop() {
-                    self.visitor.leave(done.node);
-                }
-                continue;
-            }
-            let node = JsonNode(u32::try_from(idx).unwrap_or(u32::MAX));
-            let kind = schemas::flat_kind_bits(flat.kind);
-            let leaf = schemas::flat_is_leaf(flat.kind);
-            let subtree_end = schemas::u32_to_usize(flat.subtree_end);
-            let next_idx = match self.visitor.interest(kind) {
-                NodeInterest::SkipSubtree => subtree_end,
-                NodeInterest::DescendOnly => {
-                    if leaf == Flag::Lowered {
-                        idx.saturating_add(1_usize)
-                    } else {
-                        subtree_end
-                    }
-                }
-                NodeInterest::AncestorsOnly if leaf == Flag::Raised => subtree_end,
-                NodeInterest::Visit if leaf == Flag::Raised => {
-                    self.visitor.visit_leaf(node, self.tree.facts_of(flat))?;
-                    subtree_end
-                }
-                NodeInterest::AncestorsOnly => {
-                    if self.visitor.enter_ancestor(node, kind)? == WalkDecision::Descend {
-                        leaves.push(PendingLeave {
-                            end: subtree_end,
-                            node,
-                        });
-                        idx.saturating_add(1_usize)
-                    } else {
-                        subtree_end
-                    }
-                }
-                NodeInterest::Visit => {
-                    let node_facts = self.tree.facts_of(flat);
-                    if self.visitor.enter(node, node_facts)? == WalkDecision::Descend {
-                        leaves.push(PendingLeave {
-                            end: subtree_end,
-                            node,
-                        });
-                        idx.saturating_add(1_usize)
-                    } else {
-                        subtree_end
-                    }
-                }
-            };
-            idx = next_idx;
-        }
-        while let Some(done) = leaves.pop() {
-            self.visitor.leave(done.node);
-        }
-        Ok(())
+        walk_flat_preorder(
+            nodes.len(),
+            |idx| {
+                nodes.get(idx).map_or_else(
+                    || schemas::flat_kind_bits(JsonNodeKind::JsonText),
+                    |flat| schemas::flat_kind_bits(flat.kind()),
+                )
+            },
+            |idx| {
+                nodes
+                    .get(idx)
+                    .map_or(Flag::Raised, |flat| schemas::flat_is_leaf(flat.kind()))
+            },
+            |idx| {
+                nodes.get(idx).map_or(idx.saturating_add(1_usize), |flat| {
+                    schemas::u32_to_usize(u32::from(flat.subtree_end()))
+                })
+            },
+            |idx| Ok(JsonNode(schemas::usize_to_u32(idx))),
+            |idx, node| {
+                nodes
+                    .get(idx)
+                    .map_or_else(|| self.tree.node(node), |&flat| self.tree.facts_of(flat))
+            },
+            self.visitor,
+        )
     }
 }
 
@@ -391,32 +370,37 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
 
     #[inline]
     fn node(&self, node: Self::Node) -> NodeFacts {
-        self.nodes.get(schemas::u32_to_usize(node.0)).map_or(
+        if let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) {
+            self.facts_of(flat)
+        } else {
             NodeFacts {
-                kind: schemas::flat_kind_bits(FlatKind::JsonText),
+                kind: schemas::flat_kind_bits(JsonNodeKind::JsonText),
                 field: FieldCode::NO_FIELD,
                 tag: OperatorTag::Absent,
                 span: ByteSpan {
                     start: Offset::from(0_u32),
                     end: Offset::from(0_u32),
                 },
-            },
-            |&flat| self.facts_of(flat),
-        )
+            }
+        }
     }
 
     #[inline]
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        self.nodes
-            .get(schemas::u32_to_usize(node.0))
-            .map_or(Flag::Raised, |flat| schemas::flat_is_leaf(flat.kind))
+        if let Some(flat) = self.nodes.get(schemas::u32_to_usize(node.0)) {
+            schemas::flat_is_leaf(flat.kind())
+        } else {
+            Flag::Raised
+        }
     }
 
     #[inline]
     fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
-        self.nodes
-            .get(schemas::u32_to_usize(node.0))
-            .map_or(SiblingEdges::Neither, |flat| flat.edges)
+        if let Some(flat) = self.nodes.get(schemas::u32_to_usize(node.0)) {
+            schemas::sibling_edges(flat.sibling_position())
+        } else {
+            SiblingEdges::Neither
+        }
     }
 
     #[inline]
@@ -429,13 +413,14 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
         let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
             return;
         };
+        let end_idx = u32::from(flat.subtree_end());
         let mut child = node.0.saturating_add(1_u32);
-        while child < flat.subtree_end {
+        while child < end_idx {
             out.push(JsonNode(child));
             let Some(&child_flat) = self.nodes.get(schemas::u32_to_usize(child)) else {
                 break;
             };
-            child = child_flat.subtree_end;
+            child = u32::from(child_flat.subtree_end());
         }
     }
 
@@ -452,33 +437,35 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
         };
         let name_code = FieldCode::from(Field::Name);
         let value_code = FieldCode::from(Field::Value);
-        match flat.kind {
-            FlatKind::JsonText if field == value_code => {
-                if flat.subtree_end > 1_u32 {
+        let end_idx = u32::from(flat.subtree_end());
+        match flat.kind() {
+            JsonNodeKind::JsonText if field == value_code => {
+                if end_idx > 1_u32 {
                     FieldChild::Single(JsonNode(1_u32))
                 } else {
                     FieldChild::Absent
                 }
             }
-            FlatKind::Member if field == name_code => {
+            JsonNodeKind::Member if field == name_code => {
                 FieldChild::Single(JsonNode(node.0.saturating_add(1_u32)))
             }
-            FlatKind::Member if field == value_code => {
+            JsonNodeKind::Member if field == value_code => {
                 let val_idx = node.0.saturating_add(2_u32);
-                if val_idx < flat.subtree_end {
+                if val_idx < end_idx {
                     FieldChild::Single(JsonNode(val_idx))
                 } else {
                     FieldChild::Absent
                 }
             }
-            FlatKind::JsonText
-            | FlatKind::Object
-            | FlatKind::Member
-            | FlatKind::Array
-            | FlatKind::String
-            | FlatKind::Number
-            | FlatKind::Boolean
-            | FlatKind::Null => FieldChild::Absent,
+            JsonNodeKind::JsonText
+            | JsonNodeKind::Object
+            | JsonNodeKind::Member
+            | JsonNodeKind::Array
+            | JsonNodeKind::String
+            | JsonNodeKind::EscapedString
+            | JsonNodeKind::Number
+            | JsonNodeKind::Boolean
+            | JsonNodeKind::Null => FieldChild::Absent,
         }
     }
 
@@ -630,18 +617,15 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
             return Ok(SyntaxValue::Absent);
         }
         if property == SyntaxProperty::StaticName {
-            let shift = usize::try_from(u32::from(self.bom)).unwrap_or(0_usize);
-            let start = usize::try_from(u32::from(token.span.start))
-                .unwrap_or(0_usize)
-                .saturating_sub(shift);
-            let end = usize::try_from(u32::from(token.span.end))
-                .unwrap_or(0_usize)
-                .saturating_sub(shift);
-            Ok(self
-                .source
-                .0
-                .get(start..end)
-                .map_or(SyntaxValue::Absent, |text| SyntaxValue::Text(text.into())))
+            let shift = schemas::u32_to_usize(u32::from(self.bom));
+            let start = schemas::u32_to_usize(u32::from(token.span.start)).saturating_sub(shift);
+            let end = schemas::u32_to_usize(u32::from(token.span.end)).saturating_sub(shift);
+            let text_val = if let Some(text) = self.source.0.get(start..end) {
+                SyntaxValue::Text(text.into())
+            } else {
+                SyntaxValue::Absent
+            };
+            Ok(text_val)
         } else {
             Err(WalkError::Unsupported)
         }
@@ -658,10 +642,11 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
 
     #[inline]
     fn node_kind(&self, node: Self::Node) -> KindBits {
-        self.nodes.get(schemas::u32_to_usize(node.0)).map_or_else(
-            || schemas::flat_kind_bits(FlatKind::JsonText),
-            |flat| schemas::flat_kind_bits(flat.kind),
-        )
+        if let Some(flat) = self.nodes.get(schemas::u32_to_usize(node.0)) {
+            schemas::flat_kind_bits(flat.kind())
+        } else {
+            schemas::flat_kind_bits(JsonNodeKind::JsonText)
+        }
     }
 
     fn span_tokens(
@@ -677,12 +662,16 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
         } else {
             schemas::node_span(self.nodes, node, self.bom, self.source_len)
         };
-        tokens::span_tokens(&lazy.tokens, target, self.bom, selection, out);
+        slice_tokens_in_span(&lazy.tokens, target, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
         let lazy = self.ensure_tokens();
-        tokens::file_tokens(&lazy.tokens, self.bom, selection, out);
+        for &tok in &lazy.tokens {
+            if selection.accepts(tok.kind, tok.significance) == Flag::Raised {
+                out.push(tok);
+            }
+        }
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {

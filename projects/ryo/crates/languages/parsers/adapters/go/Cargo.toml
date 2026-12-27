@@ -1,0 +1,21 @@
+[package]
+name = "idiomatic-sh-ryo-parser-go"
+description = "Standalone, zero-Ryo-kernel-dep pure-Rust iterative O(1)-stack flat preorder Go 1.24 parser."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+autobenches = false
+keywords = ["go", "golang", "parser", "ast", "ryo"]
+categories = ["parsing", "development-tools"]
+
+[lib]
+name = "ryo_parser_go"
+
+[dependencies]
+ryo_parser = { package = "idiomatic-sh-ryo-parser", version = "0.4.0", path = "../../interface" }
+
+[lints]
+workspace = true

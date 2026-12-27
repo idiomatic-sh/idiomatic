@@ -1,21 +1,22 @@
-//! Unit tests for `ts_yaml::schemas` flat-node mapping and span conversion schemas.
+//! Unit tests for `ts_yaml::schemas` flat-node mapping and sibling-edge conversion.
 
-use super::super::schemas::{self, OffsetOverflow, TsRangeSpanSchema};
-use super::super::types::{FlatField, FlatKind};
+use super::super::schemas;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use ryo_language::connection::errors::WalkError;
-use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
+use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
+use ryo_language::{FieldCode, Flag, Offset};
+use ryo_parser::SiblingPosition;
+use ryo_parser_yaml::{YamlField, YamlNodeKind};
 
 #[derive(Clone, Copy, Debug)]
 enum Given {
-    SpanWithBom,
+    SiblingEdgesMapped,
     FieldCodesMapped,
     LeafClassification,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Seen {
-    Span(ByteSpan),
     Mapped(bool),
 }
 
@@ -25,13 +26,10 @@ type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("range_span_schema_applies_bom_shift"),
+        name: CaseName("sibling_positions_map_to_edges"),
         word: Word::Succeeds,
-        input: || Given::SpanWithBom,
-        expect: Expect::Value(Seen::Span(ByteSpan {
-            start: Offset(5_u32),
-            end: Offset(10_u32),
-        })),
+        input: || Given::SiblingEdgesMapped,
+        expect: Expect::Value(Seen::Mapped(true)),
     },
     Case {
         name: CaseName("flat_field_codes_bind_key_and_value"),
@@ -49,23 +47,27 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(input: Given) -> Seen {
     match input {
-        Given::SpanWithBom => Seen::Span(ByteSpan::from(TsRangeSpanSchema {
-            start: 2_usize,
-            end: 7_usize,
-            bom: Offset::from(3_u32),
-        })),
+        Given::SiblingEdgesMapped => Seen::Mapped(
+            schemas::sibling_position_to_edges(SiblingPosition::Only) == SiblingEdges::Neither
+                && schemas::sibling_position_to_edges(SiblingPosition::First)
+                    == SiblingEdges::NoPrev
+                && schemas::sibling_position_to_edges(SiblingPosition::Middle)
+                    == SiblingEdges::Both
+                && schemas::sibling_position_to_edges(SiblingPosition::Last)
+                    == SiblingEdges::NoNext,
+        ),
         Given::FieldCodesMapped => Seen::Mapped(
-            schemas::flat_field_code(FlatField::None) == FieldCode::NO_FIELD
-                && schemas::flat_field_code(FlatField::Key) != FieldCode::NO_FIELD
-                && schemas::flat_field_code(FlatField::Value) != FieldCode::NO_FIELD
-                && schemas::flat_field_code(FlatField::Key)
-                    != schemas::flat_field_code(FlatField::Value),
+            schemas::flat_field_code(YamlField::None) == FieldCode::NO_FIELD
+                && schemas::flat_field_code(YamlField::Key) != FieldCode::NO_FIELD
+                && schemas::flat_field_code(YamlField::Value) != FieldCode::NO_FIELD
+                && schemas::flat_field_code(YamlField::Key)
+                    != schemas::flat_field_code(YamlField::Value),
         ),
         Given::LeafClassification => Seen::Mapped(
-            schemas::flat_is_leaf(FlatKind::StringScalar) == Flag::Raised
-                && schemas::flat_is_leaf(FlatKind::BlockScalar) == Flag::Raised
-                && schemas::flat_is_leaf(FlatKind::BlockMapping) == Flag::Lowered
-                && schemas::flat_is_leaf(FlatKind::DoubleQuoteScalar) == Flag::Lowered,
+            schemas::flat_is_leaf(YamlNodeKind::StringScalar) == Flag::Raised
+                && schemas::flat_is_leaf(YamlNodeKind::BlockScalar) == Flag::Raised
+                && schemas::flat_is_leaf(YamlNodeKind::BlockMapping) == Flag::Lowered
+                && schemas::flat_is_leaf(YamlNodeKind::DoubleQuoteScalar) == Flag::Lowered,
         ),
     }
 }
@@ -76,7 +78,7 @@ fn succeeds() {
 }
 
 #[test]
-fn rejects_unrepresentable_source_len_and_bom_overflow() {
+fn rejects_unrepresentable_source_len() {
     let max_u32 = usize::try_from(u32::MAX).expect("64-bit usize holds u32::MAX");
     assert_eq!(
         schemas::validate_source_len(max_u32),
@@ -87,21 +89,5 @@ fn rejects_unrepresentable_source_len_and_bom_overflow() {
             schemas::validate_source_len(over_max),
             Err(WalkError::Library)
         );
-        assert_eq!(
-            schemas::checked_offset(over_max, Offset::from(0_u32)),
-            Err(OffsetOverflow)
-        );
     }
-    assert_eq!(
-        schemas::checked_offset(max_u32 - 3_usize, Offset::from(3_u32)),
-        Ok(Offset::from(u32::MAX))
-    );
-    assert_eq!(
-        schemas::checked_offset(max_u32 - 2_usize, Offset::from(3_u32)),
-        Err(OffsetOverflow)
-    );
-    assert_eq!(
-        schemas::checked_offset(max_u32, Offset::from(1_u32)),
-        Err(OffsetOverflow)
-    );
 }

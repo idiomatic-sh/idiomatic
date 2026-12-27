@@ -31,13 +31,21 @@ use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
 const RESOLVE_PATH_RETAIN_CAP: usize = 64_usize;
 
 /// Cached outcome of resolving one `SymbolId` to its canonical `ESTree` declaration node.
+#[derive(Clone, Copy)]
 enum CachedLocate<'ast> {
     /// Target span does not map to a tree `OxcNode`.
     Absent,
     /// Target `OxcNode` resolved without storing its ancestor chain.
     NodeOnly(OxcNode<'ast>),
-    /// Target `OxcNode` and its full ancestor chain from root.
-    WithAncestors(OxcNode<'ast>, Box<[OxcNode<'ast>]>),
+    /// Target `OxcNode` and its ancestor slice `(start, len)` inside `LocateCache::ancestors_arena`.
+    WithAncestors {
+        /// Resolved canonical `ESTree` declaration node.
+        node: OxcNode<'ast>,
+        /// Start offset into `LocateCache::ancestors_arena`.
+        start: u32,
+        /// Number of ancestor nodes stored at `start..start + len`.
+        len: u32,
+    },
 }
 
 /// Memoized resolution state for one `SymbolId` along an immutable variable initializer chain.
@@ -55,6 +63,8 @@ enum InitResolutionState<'ast> {
 pub(in super::super) struct LocateCache<'ast> {
     /// Memoized `SymbolId -> CachedLocate` entries for the current file.
     entries: FxHashMap<SymbolId, CachedLocate<'ast>>,
+    /// Flat contiguous arena storing cached ancestor chains without per-symbol `Box` allocations.
+    ancestors_arena: Vec<OxcNode<'ast>>,
     /// Memoized `SymbolId -> InitResolutionState` for O(N) total alias-chain resolution across all suffixes.
     init_targets: FxHashMap<SymbolId, InitResolutionState<'ast>>,
     /// Reusable stack of symbols along the active initializer-chain walk.
@@ -68,6 +78,7 @@ impl LocateCache<'_> {
     pub(in super::super) fn empty() -> Self {
         Self {
             entries: FxHashMap::default(),
+            ancestors_arena: Vec::new(),
             init_targets: FxHashMap::default(),
             resolve_path: Vec::new(),
             child_index: ChildIndex::empty(),
@@ -78,6 +89,8 @@ impl LocateCache<'_> {
     pub(in super::super) fn clear_symbol_caches(&mut self) {
         self.entries.clear();
         self.entries.shrink_to(0);
+        self.ancestors_arena.clear();
+        self.ancestors_arena.shrink_to(0);
         self.init_targets.clear();
         self.init_targets.shrink_to(0);
         self.resolve_path.clear();
@@ -311,17 +324,20 @@ impl<'ast> LocateCache<'ast> {
                 outer_sym
             }
         };
-        if let Some(hit) = self.entries.get(&target_sym) {
+        if let Some(&hit) = self.entries.get(&target_sym) {
             match hit {
                 CachedLocate::Absent => return NodeLookup::Absent,
                 CachedLocate::NodeOnly(node) if query.track_ancestors == Flag::Lowered => {
-                    return NodeLookup::Found(*node);
+                    return NodeLookup::Found(node);
                 }
-                CachedLocate::WithAncestors(node, chain) => {
-                    if query.track_ancestors == Flag::Raised {
+                CachedLocate::WithAncestors { node, start, len } => {
+                    if query.track_ancestors == Flag::Raised
+                        && let (Ok(lo), Ok(count)) = (usize::try_from(start), usize::try_from(len))
+                        && let Some(chain) = self.ancestors_arena.get(lo..lo.saturating_add(count))
+                    {
                         ancestors.extend_from_slice(chain);
                     }
-                    return NodeLookup::Found(*node);
+                    return NodeLookup::Found(node);
                 }
                 CachedLocate::NodeOnly(_) => {}
             }
@@ -347,20 +363,32 @@ impl<'ast> LocateCache<'ast> {
         }
         let DeclOwner::Found { node, anc_len } = best else {
             ancestors.truncate(anc_start);
-            drop(self.entries.insert(target_sym, CachedLocate::Absent));
+            self.entries.extend([(target_sym, CachedLocate::Absent)]);
             return NodeLookup::Absent;
         };
         let entry = if query.track_ancestors == Flag::Raised {
             ancestors.truncate(anc_start + anc_len);
-            let slice = match ancestors.get(anc_start..) {
-                Some(chain) => chain.into(),
-                None => Box::from([]),
-            };
-            CachedLocate::WithAncestors(node, slice)
+            let arena_start = self.ancestors_arena.len();
+            if let Some(chain) = ancestors.get(anc_start..) {
+                self.ancestors_arena.extend_from_slice(chain);
+            }
+            let arena_len = self.ancestors_arena.len().saturating_sub(arena_start);
+            if let (Ok(start_u32), Ok(len_u32)) =
+                (u32::try_from(arena_start), u32::try_from(arena_len))
+            {
+                CachedLocate::WithAncestors {
+                    node,
+                    start: start_u32,
+                    len: len_u32,
+                }
+            } else {
+                self.ancestors_arena.truncate(arena_start);
+                CachedLocate::NodeOnly(node)
+            }
         } else {
             CachedLocate::NodeOnly(node)
         };
-        drop(self.entries.insert(target_sym, entry));
+        self.entries.extend([(target_sym, entry)]);
         NodeLookup::Found(node)
     }
 
@@ -461,12 +489,12 @@ impl<'ast> LocateCache<'ast> {
         owner: DeclOwner<'ast>,
     ) -> InitStepTransition<'ast> {
         let DeclOwner::Found { node, .. } = owner else {
-            drop(self.entries.insert(sym, CachedLocate::Absent));
+            self.entries.extend([(sym, CachedLocate::Absent)]);
             self.init_targets
                 .extend([(sym, InitResolutionState::Unresolved)]);
             return InitStepTransition::Finish(InitWalkOutcome::Unresolved);
         };
-        drop(self.entries.insert(sym, CachedLocate::NodeOnly(node)));
+        self.entries.extend([(sym, CachedLocate::NodeOnly(node))]);
         let Ok(next_kind) = extract_immutable_init(node) else {
             self.init_targets
                 .extend([(sym, InitResolutionState::Unresolved)]);
@@ -523,7 +551,7 @@ impl<'ast> LocateCache<'ast> {
                         .extend([(sym, InitResolutionState::Unresolved)]);
                     return InitStepTransition::Finish(InitWalkOutcome::Unresolved);
                 }
-                CachedLocate::NodeOnly(node) | CachedLocate::WithAncestors(node, _) => *node,
+                CachedLocate::NodeOnly(node) | CachedLocate::WithAncestors { node, .. } => *node,
             };
             let Ok(next_kind) = extract_immutable_init(decl_node) else {
                 self.init_targets
@@ -611,8 +639,8 @@ pub(in super::super) fn resolve_target_from_scoping<'ast>(
     cache.resolve_target(ctx, kind)
 }
 
-/// Answer `SyntaxProperty::BindingKind` from `Scoping` + lazy imports without building `AstNodes` or `CFG`.
-pub(in super::super) fn scoping_binding_kind_fact<'ast>(
+/// Answer `SyntaxProperty::BindingKind` label as `&'static str` without building `AstNodes` or `CFG`.
+pub(in super::super) fn scoping_binding_kind_str<'ast>(
     scopes: &Scoping,
     root: OxcNode<'ast>,
     source_len: Offset,
@@ -620,7 +648,7 @@ pub(in super::super) fn scoping_binding_kind_fact<'ast>(
     imports: &OnceCell<ImportTable<'ast>>,
     kind: AstKind<'_>,
     cache: &mut LocateCache<'ast>,
-) -> Result<SyntaxValue, OxcFactMiss> {
+) -> Result<&'static str, OxcFactMiss> {
     let info = semantics::symbol_access(scopes, kind)?;
     let SymbolLookup::Bound(sym) = info.symbol else {
         return Err(OxcFactMiss::Binding);
@@ -686,5 +714,19 @@ pub(in super::super) fn scoping_binding_kind_fact<'ast>(
             DeclKindHint::Absent => VARIABLE,
         }
     };
-    Ok(SyntaxValue::Text(label.into()))
+    Ok(label)
+}
+
+/// Answer `SyntaxProperty::BindingKind` from `Scoping` + lazy imports without building `AstNodes` or `CFG`.
+pub(in super::super) fn scoping_binding_kind_fact<'ast>(
+    scopes: &Scoping,
+    root: OxcNode<'ast>,
+    source_len: Offset,
+    program: &'ast Program<'ast>,
+    imports: &OnceCell<ImportTable<'ast>>,
+    kind: AstKind<'_>,
+    cache: &mut LocateCache<'ast>,
+) -> Result<SyntaxValue, OxcFactMiss> {
+    scoping_binding_kind_str(scopes, root, source_len, program, imports, kind, cache)
+        .map(|label| SyntaxValue::Text(label.into()))
 }

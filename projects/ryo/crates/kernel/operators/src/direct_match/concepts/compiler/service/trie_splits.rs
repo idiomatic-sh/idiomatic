@@ -6,9 +6,9 @@ pub(super) mod structural;
 
 use super::super::constants::{
     PROVEN_BINDING_ACCESS, PROVEN_BINDING_KIND, PROVEN_BINDING_STATE, PROVEN_BINDING_TARGET,
-    PROVEN_QUALIFIED_NAME, PROVEN_STATIC_NAME, USED_BINDING_ACCESS, USED_BINDING_KIND,
-    USED_BINDING_STATE, USED_BINDING_TARGET, USED_FACT_CMP_SPAN, USED_OP, USED_QUALIFIED_NAME,
-    USED_STATIC_NAME, USED_TEXT,
+    PROVEN_QUALIFIED_NAME, PROVEN_STATIC_NAME, TARGET_STRING, TARGET_TEMPLATE, USED_BINDING_ACCESS,
+    USED_BINDING_KIND, USED_BINDING_STATE, USED_BINDING_TARGET, USED_FACT_CMP_SPAN, USED_OP,
+    USED_QUALIFIED_NAME, USED_STATIC_NAME, USED_TEXT,
 };
 use super::super::types::{
     ActiveFieldEdge, BuildCtx, Entry, FactSpanCmpKey, KindBucket, PendingChildSplit, ProvenFacts,
@@ -16,9 +16,14 @@ use super::super::types::{
 };
 use super::trie_select;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
-use crate::direct_match::concepts::vm_ir::trie::{KindLut, SplitKey, TextTrie, TrieNode};
+use crate::direct_match::concepts::vm_ir::trie::{
+    ClauseSet, KindLut, SplitKey, TextTrie, TrieNode,
+};
 use crate::direct_match::schema::internal::CompiledShape;
 use rustc_hash::FxHashMap;
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    BindingAccess, BindingState, ParsedEnum,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::SemanticEdge;
 use ryo_language::{Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::Comparison;
@@ -109,16 +114,12 @@ fn wrap_split_key(kind: SplitKind, trie: TextTrie) -> SplitKey {
 
 /// Lowers `BindingState` text entries into a dense 4-slot dispatch table.
 fn build_binding_state_key(entries: Vec<(Box<[u8]>, TrieId)>) -> SplitKey {
-    let mut table = [TRIE_EMPTY; 4];
+    let mut table = [TRIE_EMPTY; BindingState::COUNT];
     for (word, id) in entries {
-        let idx = match word.as_ref() {
-            b"builtin" => 0,
-            b"unbound" => 1,
-            b"unique-declaration" => 2,
-            b"alternative-declarations" => 3,
-            _ => continue,
+        let ParsedEnum::Matched(state) = BindingState::from_bytes(word.as_ref()) else {
+            continue;
         };
-        if let Some(slot) = table.get_mut(idx) {
+        if let Some(slot) = table.get_mut(state.dense_index()) {
             *slot = id;
         }
     }
@@ -127,17 +128,12 @@ fn build_binding_state_key(entries: Vec<(Box<[u8]>, TrieId)>) -> SplitKey {
 
 /// Lowers `BindingAccess` text entries into a dense 5-slot dispatch table.
 fn build_binding_access_key(entries: Vec<(Box<[u8]>, TrieId)>) -> SplitKey {
-    let mut table = [TRIE_EMPTY; 5];
+    let mut table = [TRIE_EMPTY; BindingAccess::COUNT];
     for (word, id) in entries {
-        let idx = match word.as_ref() {
-            b"read" => 0,
-            b"write" => 1,
-            b"read-write" => 2,
-            b"type" => 3,
-            b"declaration" => 4,
-            _ => continue,
+        let ParsedEnum::Matched(access) = BindingAccess::from_bytes(word.as_ref()) else {
+            continue;
         };
-        if let Some(slot) = table.get_mut(idx) {
+        if let Some(slot) = table.get_mut(access.dense_index()) {
             *slot = id;
         }
     }
@@ -201,12 +197,18 @@ pub(super) fn compile_kind_lut<'a>(
     } else {
         Vec::new()
     };
+    let mut branch_cids = Vec::with_capacity(buckets.len());
+    for bucket in &buckets {
+        for entry in &bucket.entries {
+            branch_cids.push(entry.cid.0);
+        }
+    }
     let pairs: Vec<(u16, TrieId)> = buckets
         .into_iter()
         .map(|bucket| (bucket.key.0, state.build_node(&bucket.entries, sub_ctx)))
         .collect();
     CompiledKindLut {
-        lut: KindLut::from(pairs),
+        lut: KindLut::from_pairs(pairs, ClauseSet::from(branch_cids)),
         overflow,
     }
 }
@@ -228,9 +230,11 @@ pub(super) fn build_text_split<'a>(
     }
     let mut by_key: FxHashMap<&'a [u8], Vec<Entry<'a>>> = FxHashMap::default();
     let mut wildcard = Vec::with_capacity(entries.len());
+    let mut branch_cids = Vec::with_capacity(entries.len());
     let fact_bit = split_proven_fact_bit(kind);
     for &entry in entries {
         if let TextSet::Set(words) = extract_split_set(kind, entry.shape) {
+            branch_cids.push(entry.cid.0);
             let mut proven_facts = entry.proven_facts;
             let mut proven_edges = entry.proven_edges;
             let mut active_field = entry.active_field;
@@ -281,12 +285,25 @@ pub(super) fn build_text_split<'a>(
     let key = match kind {
         SplitKind::BindingState => build_binding_state_key(entries_vec),
         SplitKind::BindingAccess => build_binding_access_key(entries_vec),
+        SplitKind::BindingTarget => {
+            let has_item_tag = entries_vec.iter().any(|(word, _)| {
+                word.as_ref() == TARGET_STRING || word.as_ref() == TARGET_TEMPLATE
+            });
+            let trie = TextTrie::from_entries(entries_vec, ClauseSet::from(branch_cids));
+            if has_item_tag {
+                SplitKey::BindingTarget(trie)
+            } else {
+                SplitKey::BindingTargetText(trie)
+            }
+        }
         SplitKind::Text
         | SplitKind::Op
         | SplitKind::StaticName
         | SplitKind::QualifiedName
-        | SplitKind::BindingKind
-        | SplitKind::BindingTarget => wrap_split_key(kind, TextTrie::from(entries_vec)),
+        | SplitKind::BindingKind => wrap_split_key(
+            kind,
+            TextTrie::from_entries(entries_vec, ClauseSet::from(branch_cids)),
+        ),
     };
     TrieChoice::Built(state.alloc(
         TrieNode::Split {

@@ -10,8 +10,14 @@ use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeLookup;
 use ryo_language::{ByteSpan, Flag, Offset};
 
-/// Bounded retained capacity for the direct-child scratch buffer in `ChildIndex`.
-const KIDS_RETAIN_CAP: usize = 256_usize;
+/// Contiguous slice range inside `ChildIndex::nodes` for one cached parent node.
+#[derive(Clone, Copy)]
+struct ChildRange {
+    /// Start index in `ChildIndex::nodes`.
+    start: u32,
+    /// Number of direct children stored at `start..start + len`.
+    len: u32,
+}
 
 /// Unique hashable identity of a parent `OxcNode` for caching projected child slices.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -57,10 +63,10 @@ fn parent_cache_key(node: OxcNode<'_>) -> ParentCacheKey {
 
 /// Memoized sorted projected child cache avoiding O(N²) wide-node rematerialization.
 pub(super) struct ChildIndex<'ast> {
-    /// Memoized sorted projected children per visited parent.
-    children_by_parent: FxHashMap<ParentCacheKey, Box<[OxcNode<'ast>]>>,
-    /// Reusable direct-child scratch buffer used only on first visit of a parent node.
-    kids: Vec<OxcNode<'ast>>,
+    /// Memoized `(start, len)` ranges into `nodes` per visited parent.
+    children_by_parent: FxHashMap<ParentCacheKey, ChildRange>,
+    /// Single flat contiguous arena holding all cached direct children across parents.
+    nodes: Vec<OxcNode<'ast>>,
 }
 
 impl<'ast> ChildIndex<'ast> {
@@ -68,39 +74,59 @@ impl<'ast> ChildIndex<'ast> {
     pub(super) fn empty() -> Self {
         Self {
             children_by_parent: FxHashMap::default(),
-            kids: Vec::new(),
+            nodes: Vec::new(),
         }
     }
 
     /// Borrow or lazily materialize and cache the sorted direct children of `parent`.
     fn cached_children(&mut self, parent: OxcNode<'ast>, source_len: Offset) -> &[OxcNode<'ast>] {
         let key = parent_cache_key(parent);
-        if !self.children_by_parent.contains_key(&key) {
-            self.kids.clear();
-            if self.kids.capacity() > KIDS_RETAIN_CAP {
-                self.kids.shrink_to(KIDS_RETAIN_CAP);
-            }
-            children::push_children(parent, source_len, &mut self.kids);
+        if let Some(&range) = self.children_by_parent.get(&key) {
+            let (Ok(start), Ok(len)) = (usize::try_from(range.start), usize::try_from(range.len))
+            else {
+                return &[];
+            };
+            return match self.nodes.get(start..start.saturating_add(len)) {
+                Some(slice) => slice,
+                None => &[],
+            };
+        }
+        let start = self.nodes.len();
+        children::push_children(parent, source_len, &mut self.nodes);
+        let end = self.nodes.len();
+        if let Some(slice) = self.nodes.get_mut(start..end) {
             let mut sorted = Flag::Raised;
             let mut prev_start = Offset::from(0);
-            for &child in &self.kids {
+            for &child in slice.iter() {
                 if child.span.start < prev_start {
                     sorted = Flag::Lowered;
                     break;
                 }
                 prev_start = child.span.start;
             }
-            if sorted == Flag::Lowered && self.kids.len() > 1 {
-                self.kids.sort_unstable_by_key(|child| {
+            if sorted == Flag::Lowered && slice.len() > 1 {
+                slice.sort_unstable_by_key(|child| {
                     (child.span.start, core::cmp::Reverse(child.span.end))
                 });
             }
-            let boxed: Box<[OxcNode<'ast>]> = self.kids.as_slice().into();
-            drop(self.children_by_parent.insert(key, boxed));
         }
-        self.children_by_parent
-            .get(&key)
-            .map_or(&[][..], Box::as_ref)
+        let len = end.saturating_sub(start);
+        if let (Ok(start_u32), Ok(len_u32)) = (u32::try_from(start), u32::try_from(len)) {
+            self.children_by_parent.extend([(
+                key,
+                ChildRange {
+                    start: start_u32,
+                    len: len_u32,
+                },
+            )]);
+            match self.nodes.get(start..end) {
+                Some(slice) => slice,
+                None => &[],
+            }
+        } else {
+            self.nodes.truncate(start);
+            &[]
+        }
     }
 
     /// Find the direct child of `cur` containing `target` via binary search over cached sorted children.

@@ -471,7 +471,15 @@ fn distinct_qualified_binding_targets_retain_linear_bytes_and_render_on_demand()
     )
     .expect("semantic build succeeds");
 
-    let target_table = binding_target::build_lazy_targets(parsed.syntax(), &empty_ann, &sem);
+    let mut target_scratch = binding_target::BindingTargetScratch::new();
+    let mut target_table = binding_target::BindingTargetTable::new_empty();
+    binding_target::build_lazy_targets_into(
+        parsed.syntax(),
+        &empty_ann,
+        &sem,
+        &mut target_scratch,
+        &mut target_table,
+    );
     assert_eq!(sem.module_prefixes.len(), 1_usize);
     assert_eq!(target_table.texts.len(), TARGET_COUNT);
 

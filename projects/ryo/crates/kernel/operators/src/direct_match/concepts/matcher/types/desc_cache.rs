@@ -1,19 +1,41 @@
 //! Subtree-sharded `skip_mask`-pruned per-`EdgeId` descendant hash cache and snapshot watermark types.
 
+use super::RootNode;
 use crate::direct_match::concepts::vm_ir::schema::{DescAncDepth, EdgeId};
-use crate::direct_match::schema::NodeIdentity;
 use rustc_hash::FxHashMap;
-use ryo_language::{ByteSpan, Count, Flag, KindBits};
+use ryo_language::{ByteSpan, Count, Flag, KindBits, Offset};
+use std::collections::BTreeMap;
+
+/// Dense per-session structural identifier for a concrete stop AST node (distinguishes same-span stops).
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in super::super) struct StopNodeId(
+    /// Index into `DescKeyCache::stop_nodes`.
+    pub(in super::super) u32,
+);
 
 /// Structural stop-boundary scope isolating disjoint subtree shards from crossing `spec.stops`.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in super::super) enum StopScopeKey {
     /// Shared scope used when `spec.stops` is empty or `owner` itself is a stop kind.
     WholeFile,
     /// Top-level scope outside any enclosing `spec.stops` ancestor.
     TopLevel,
-    /// Scope isolated strictly inside the nearest enclosing `spec.stops` ancestor.
-    InsideStop(NodeIdentity),
+    /// Scope isolated strictly inside one concrete enclosing `spec.stops` ancestor node.
+    InsideStop(StopNodeId),
+}
+
+/// Depth-disambiguated structural hash key for O(1) owner, shard-root, and stop-node lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in super::super) struct OwnerKey {
+    /// Inclusive UTF-8 start byte offset.
+    pub(in super::super) start: Offset,
+    /// Exclusive UTF-8 end byte offset.
+    pub(in super::super) end: Offset,
+    /// Vocabulary kind code.
+    pub(in super::super) kind: KindBits,
+    /// Exact tree depth (`base_ancestors.len() + extra_ancestors.len()`), separating nested same-span nodes.
+    pub(in super::super) depth: u32,
 }
 
 /// Sentinel parent index indicating the root of a parent-linked ancestor chain in `DescKeyIndex::anc_pool`.
@@ -22,10 +44,10 @@ pub(in super::super) const NO_ANC_PARENT: u32 = u32::MAX;
 /// Sentinel stop-region identifier indicating no proper ancestor matches `spec.stops`.
 pub(in super::super) const NO_STOP_REGION: u32 = u32::MAX;
 
-/// Sentinel `by_start` offset indicating bucket `preorder` is already start-monotonic.
-pub(in super::super) const NO_BY_START: u32 = u32::MAX;
+/// Sentinel `mst_off` offset indicating bucket `preorder` is already start-monotonic.
+pub(in super::super) const NO_MST_OFFSET: u32 = u32::MAX;
 
-/// Sentinel owner-table index indicating a build open frame has not yet been recorded in `owners`.
+/// Sentinel owner/entry index indicating absence or end of an intrusive hash collision chain.
 pub(in super::super) const NO_OWNER_IDX: u32 = u32::MAX;
 
 /// Explicit iterative DFS step for single-pass `skip_mask`-pruned subtree indexing.
@@ -66,8 +88,8 @@ pub(in super::super) struct OwnerInterval<Node> {
     pub(in super::super) node: Node,
     /// Vocabulary kind of `node` (used for ancestor frame reconstruction without duplicating `Node`).
     pub(in super::super) kind: KindBits,
-    /// Cached `span.start.0` byte offset for O(log K) binary search.
-    pub(in super::super) start: u32,
+    /// Next owner index sharing the same `OwnerKey`, or `NO_OWNER_IDX` at chain tail.
+    pub(in super::super) next_same_key: u32,
     /// Shard-local preorder `enter` ordinal.
     pub(in super::super) enter: u32,
     /// Exclusive shard-local preorder `exit` ordinal.
@@ -78,21 +100,58 @@ pub(in super::super) struct OwnerInterval<Node> {
     pub(in super::super) abs_off: u32,
 }
 
-/// Disjoint subtree root descriptor stored per `EdgeId` in `EdgeShardList::shards`.
+/// Interned stop-boundary node entry distinguishing distinct same-span stop nodes by exact `Node` equality.
 #[derive(Clone, Copy)]
-pub(in super::super) struct ShardRef<Node> {
+pub(in super::super) struct StopNodeEntry<Node> {
+    /// Concrete stop AST node handle.
+    pub(in super::super) node: Node,
+    /// Next stop entry sharing the same `OwnerKey`, or `NO_OWNER_IDX` at chain tail.
+    pub(in super::super) next_same_key: u32,
+}
+
+/// Incremental per-`EdgeId` ancestor-path cache avoiding Θ(D²) stop scans across nested non-stop owners.
+pub(in super::super) struct StopPathCache<Node> {
+    /// Cached ancestor node path from root down to the most recently queried depth.
+    pub(in super::super) path: Vec<Node>,
+    /// Strictly increasing `(depth, StopNodeId)` entries for stop ancestors present on `path`.
+    pub(in super::super) stops: Vec<(usize, StopNodeId)>,
+}
+
+/// Registered subtree shard descriptor stored per `(EdgeId, StopScopeKey)` in `EdgeShardList::entries`.
+#[derive(Clone, Copy)]
+pub(in super::super) struct ShardEntry<Node> {
     /// Root AST node of this indexed subtree shard.
     pub(in super::super) root_node: Node,
     /// Byte span of `root_node`.
-    pub(in super::super) span: ByteSpan,
+    pub(in super::super) root_span: ByteSpan,
+    /// Structural tree depth of `root_node` (`base_ancestors.len() + extra_ancestors.len()`).
+    pub(in super::super) root_depth: u32,
+    /// Immediate structural parent of `root_node` (`RootNode::Unset` at depth 0).
+    pub(in super::super) parent_node: RootNode<Node>,
     /// Index into `DescKeyCache::slots`.
     pub(in super::super) slot_idx: u32,
+    /// Geometric upward-escalation exponent (`0` for initial build, incremented on ancestor expansion).
+    pub(in super::super) expansion_exp: u8,
+    /// Next entry sharing the same `OwnerKey`, or `NO_OWNER_IDX` at chain tail.
+    pub(in super::super) next_same_key: u32,
+    /// Raised while this shard owns `slots[slot_idx]`; lowered once superseded and reclaimed.
+    pub(in super::super) active: Flag,
 }
 
-/// Sorted list of disjoint indexed subtree shards belonging to one `EdgeId`.
+/// Structural O(1) shard registry belonging to one `(EdgeId, StopScopeKey)`.
 pub(in super::super) struct EdgeShardList<Node> {
-    /// Disjoint subtree shards sorted by ascending `span.start`.
-    pub(in super::super) shards: Vec<ShardRef<Node>>,
+    /// Flat slab of registered shard entries (active and deactivated).
+    pub(in super::super) entries: Vec<ShardEntry<Node>>,
+    /// O(1) lookup from shard root `OwnerKey` to head index in `entries`.
+    pub(in super::super) root_to_entry: FxHashMap<OwnerKey, u32>,
+    /// Active shard counts keyed by `root_depth` for O(1) shallower-depth existence checks.
+    pub(in super::super) depth_counts: BTreeMap<u32, u32>,
+    /// Most recently hit or registered active entry index (`NO_OWNER_IDX` if none).
+    pub(in super::super) last_hit_entry: u32,
+    /// Most recently built active entry index (`NO_OWNER_IDX` if none), used for O(1) expansion detection.
+    pub(in super::super) last_built_entry: u32,
+    /// Total currently active shards in this list.
+    pub(in super::super) active_count: u32,
 }
 
 /// Compact 16-byte hash bucket descriptor inside a `DescKeyIndex` shard (zero per-bucket `Vec`).
@@ -107,8 +166,8 @@ pub(in super::super) enum DescBucketRef {
         start: u32,
         /// Number of candidate indices in this bucket.
         len: u32,
-        /// Start offset in `bucket_by_start`, or `NO_BY_START` when `preorder` is already start-monotonic.
-        by_start_off: u32,
+        /// Start offset in `bucket_mst_starts`, or `NO_MST_OFFSET` when `preorder` is start-monotonic.
+        mst_off: u32,
     },
 }
 
@@ -138,8 +197,6 @@ pub(in super::super) struct BuildMultiHead {
     pub(in super::super) prev_start: u32,
     /// Raised if candidate starts in this bucket are non-monotonic.
     pub(in super::super) non_monotonic: Flag,
-    /// Dense ordinal assigned to non-monotonic buckets during Pass 3 sorting (`NO_BY_START` if monotonic).
-    pub(in super::super) by_start_ord: u32,
 }
 
 /// Active open ancestor frame pushed onto `DescKeyCache::build_open_stack` during `build_desc_index`.
@@ -147,8 +204,12 @@ pub(in super::super) struct BuildMultiHead {
 pub(in super::super) struct BuildOpenFrame<Node> {
     /// AST node handle for this open ancestor.
     pub(in super::super) node: Node,
-    /// Cached `span.start.0` byte offset of this ancestor.
-    pub(in super::super) start: u32,
+    /// Cached `span.start` byte offset of this ancestor.
+    pub(in super::super) start: Offset,
+    /// Cached `span.end` byte offset of this ancestor.
+    pub(in super::super) end: Offset,
+    /// Structural tree depth of this open ancestor.
+    pub(in super::super) depth: u32,
     /// Shard-local preorder `enter` ordinal of this ancestor.
     pub(in super::super) enter: u32,
     /// Kind of this ancestor node.
@@ -165,9 +226,9 @@ pub(in super::super) struct BuildOpenFrame<Node> {
     pub(in super::super) abs_off: u32,
 }
 
-/// Pending `KeyedNested` descendant candidate awaiting its first `EndFrame::CollectKeys` hit.
+/// Minimal materialization state needed to append a matched candidate and its open owners into `slots[dslot]`.
 #[derive(Clone, Copy)]
-pub(in super::super) struct PendingNestedCand<Node> {
+pub(in super::super) struct CandMatSpec {
     /// Target slot index in `DescKeyCache::slots`.
     pub(in super::super) dslot: usize,
     /// Raised when `anc_pool` chains must be materialized lazily for matching candidates.
@@ -182,6 +243,13 @@ pub(in super::super) struct PendingNestedCand<Node> {
     pub(in super::super) open_base: usize,
     /// Base watermark in `build_abs_counts`.
     pub(in super::super) abs_base: usize,
+}
+
+/// Pending `KeyedNested` descendant candidate awaiting its first `EndFrame::CollectKeys` hit.
+#[derive(Clone, Copy)]
+pub(in super::super) struct PendingNestedCand<Node> {
+    /// Exact candidate materialization specification (zero dummy fields).
+    pub(in super::super) mat: CandMatSpec,
     /// Matched descendant AST node handle.
     pub(in super::super) node: Node,
     /// Cached `span.start.0` byte offset.
@@ -202,10 +270,8 @@ pub(in super::super) struct DescKeyIndex<Node> {
     pub(in super::super) anc_pool: Vec<CachedAncNode>,
     /// Preorder list of interior ancestor owners in this shard that contain >= 1 matching candidate.
     pub(in super::super) owners: Vec<OwnerInterval<Node>>,
-    /// Secondary owner indices sorted by `start` ONLY when `owners_monotonic == Flag::Lowered`.
-    pub(in super::super) owners_by_start: Vec<u32>,
-    /// Raised when `owners[i].start` is monotonically non-decreasing in preorder.
-    pub(in super::super) owners_monotonic: Flag,
+    /// O(1) structural owner lookup mapping `OwnerKey` to head index in `owners`.
+    pub(in super::super) owner_lookup: FxHashMap<OwnerKey, u32>,
     /// Flat absolute `AncCountQuery` counts for real candidates only (`cands.len() * query_len`).
     pub(in super::super) cand_abs_anc_counts: Vec<u32>,
     /// Flat absolute `AncCountQuery` counts for recorded ancestor owners (`owners.len() * query_len`).
@@ -214,24 +280,64 @@ pub(in super::super) struct DescKeyIndex<Node> {
     pub(in super::super) buckets: FxHashMap<(super::KeyHash, u32), DescBucketRef>,
     /// Single flat CSR backing array for all multi-entry buckets in exact grammar preorder.
     pub(in super::super) bucket_preorder: Vec<Count>,
-    /// Secondary flat CSR backing array sorted by `(span.start, cand_idx)` ONLY for non-monotonic buckets.
-    pub(in super::super) bucket_by_start: Vec<Count>,
+    /// Flat bottom-up Merge-Sort Tree `start` levels (`1..levels`) ONLY for non-monotonic buckets.
+    pub(in super::super) bucket_mst_starts: Vec<u32>,
     /// Monotonic build generation incremented whenever this slot is populated.
     pub(in super::super) build_gen: u64,
     /// Active `build_desc_index` nesting depth pinning this slot.
     pub(in super::super) build_depth: u16,
 }
 
+/// Lifetime-free buffers recycled across files from `DescKeyIndex` slots.
+pub(in super::super) struct RecycledDescSlot {
+    /// Recycled `anc_pool` buffer.
+    pub(in super::super) anc_pool: Vec<CachedAncNode>,
+    /// Recycled `owner_lookup` map.
+    pub(in super::super) owner_lookup: FxHashMap<OwnerKey, u32>,
+    /// Recycled `cand_abs_anc_counts` buffer.
+    pub(in super::super) cand_abs_anc_counts: Vec<u32>,
+    /// Recycled `owner_abs_anc_counts` buffer.
+    pub(in super::super) owner_abs_anc_counts: Vec<u32>,
+    /// Recycled `buckets` map.
+    pub(in super::super) buckets: FxHashMap<(super::KeyHash, u32), DescBucketRef>,
+    /// Recycled `bucket_preorder` buffer.
+    pub(in super::super) bucket_preorder: Vec<Count>,
+    /// Recycled `bucket_mst_starts` buffer.
+    pub(in super::super) bucket_mst_starts: Vec<u32>,
+}
+
+/// Lifetime-free maps recycled across files from `EdgeShardList` entries.
+pub(in super::super) struct RecycledEdgeList {
+    /// Recycled `root_to_entry` map.
+    pub(in super::super) root_to_entry: FxHashMap<OwnerKey, u32>,
+    /// Recycled `depth_counts` map.
+    pub(in super::super) depth_counts: BTreeMap<u32, u32>,
+}
+
 /// Subtree-sharded per-`EdgeId` descendant key hash index cache owned by `MatcherState`.
 pub(in super::super) struct DescKeyCache<Node> {
     /// Built subtree-sharded descendant hash index slots.
     pub(in super::super) slots: Vec<DescKeyIndex<Node>>,
-    /// Per-`EdgeId` sorted disjoint shard lists indexed via `slot_lookup`.
+    /// Reclaimed unpinned slot indices ready for zero-growth reuse on subsequent builds.
+    pub(in super::super) free_slots: Vec<usize>,
+    /// Recycled lifetime-free slot buffers carried across files from `MatcherWorkerScratch`.
+    pub(in super::super) recycled_slots: Vec<RecycledDescSlot>,
+    /// Per-`(EdgeId, StopScopeKey)` structural shard registries indexed via `slot_lookup`.
     pub(in super::super) edge_lists: Vec<EdgeShardList<Node>>,
+    /// Recycled lifetime-free `EdgeShardList` maps carried across files from `MatcherWorkerScratch`.
+    pub(in super::super) recycled_edge_lists: Vec<RecycledEdgeList>,
     /// O(1) lookup from `(EdgeId, StopScopeKey)` to its `EdgeShardList` index in `edge_lists`.
     pub(in super::super) slot_lookup: FxHashMap<(EdgeId, StopScopeKey), usize>,
-    /// Reusable scratch buffer for non-monotonic ordered span+Euler bucket intersections.
-    pub(in super::super) probe_scratch: Vec<Count>,
+    /// Interned stop-boundary nodes distinguishing same-span distinct stop AST nodes.
+    pub(in super::super) stop_nodes: Vec<StopNodeEntry<Node>>,
+    /// O(1) lookup from `OwnerKey` to head index in `stop_nodes`.
+    pub(in super::super) stop_node_lookup: FxHashMap<OwnerKey, u32>,
+    /// Per-`EdgeId` incremental ancestor-path stop caches indexed via `stop_cache_lookup`.
+    pub(in super::super) stop_caches: Vec<StopPathCache<Node>>,
+    /// Recycled lifetime-free `StopPathCache::stops` buffers carried across files.
+    pub(in super::super) recycled_stop_vecs: Vec<Vec<(usize, StopNodeId)>>,
+    /// O(1) lookup from `EdgeId` to its `StopPathCache` index in `stop_caches`.
+    pub(in super::super) stop_cache_lookup: FxHashMap<EdgeId, usize>,
     /// Re-entrant build-time iterative DFS stack across nested `build_desc_index`.
     pub(in super::super) build_dfs_stack: Vec<DescDfsStep<Node>>,
     /// Re-entrant build-time scratch stack of open ancestor frames across nested `build_desc_index`.
@@ -244,8 +350,6 @@ pub(in super::super) struct DescKeyCache<Node> {
     pub(in super::super) build_links: Vec<BuildBucketLink>,
     /// Re-entrant build-time multi-entry bucket headers prior to CSR sealing.
     pub(in super::super) build_multi_heads: Vec<BuildMultiHead>,
-    /// Reusable sorting scratch buffer for rare non-monotonic `bucket_by_start` sealing.
-    pub(in super::super) build_by_start_scratch: Vec<(u32, u32, Count)>,
     /// Re-entrant stack of pending `KeyedNested` candidates awaiting lazy materialization on key hit.
     pub(in super::super) pending_nested: Vec<PendingNestedCand<Node>>,
     /// Monotonic build generation counter assigned when any slot is populated.
@@ -256,8 +360,18 @@ pub(in super::super) struct DescKeyCache<Node> {
     pub(in super::super) peak_pinned: u16,
     /// Total candidate entries inspected during keyed descendant bucket probes in this session.
     pub(in super::super) probe_visits: u64,
+    /// Total cursor work steps (binary searches, Merge-Sort Tree nodes, and candidate pops) in this session.
+    pub(in super::super) probe_work_steps: u64,
     /// Total `anc_pool` parent links traversed during keyed descendant ancestor restoration.
     pub(in super::super) anc_walk_steps: u64,
+    /// Total candidate entries materialized across all shard builds in this session (R6.10 proof).
+    pub(in super::super) total_built_cands: u64,
+    /// Total owner-table probe steps executed across shard lookups (R6.11 equal-start proof).
+    pub(in super::super) owner_lookup_steps: u64,
+    /// Total shard-registry insertion/lookup steps executed (R6.11 reverse-sibling proof).
+    pub(in super::super) shard_register_steps: u64,
+    /// Total ancestor frames inspected by incremental stop-scope resolution (R6.11 stop proof).
+    pub(in super::super) stop_resolve_steps: u64,
 }
 
 /// Collector snapshot end boundary pairing `snap_slots` length with the live `anc_pool` watermark.

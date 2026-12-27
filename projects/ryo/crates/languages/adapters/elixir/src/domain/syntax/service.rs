@@ -8,9 +8,8 @@ use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
-use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::{GrammarClosure, Instruments, NameText, PointName};
-use strum::IntoEnumIterator as _;
+use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
+use ryo_language::{GrammarClosure, Instruments, KindBits, NameText, PointName};
 
 ryo_language::kinds!(@names pub, types);
 
@@ -61,27 +60,17 @@ where
     }
 }
 
-/// Build one `GrammarClosure` row carrying all Elixir lexical tokens and extras.
-fn closure_row(root: Node, children: &[Node], descendants: &[Node]) -> GrammarClosure {
-    let kinds = |nodes: &[Node]| {
-        nodes
-            .iter()
-            .copied()
-            .map(Kind::Node)
-            .chain(Token::iter().map(Kind::Token))
-            .chain(Extra::iter().map(Kind::Extra))
-            .map(|kind| u16::from(types::kind_bits(kind)))
-            .collect::<Vec<_>>()
-    };
-    GrammarClosure {
-        root: u16::from(types::kind_bits(Kind::Node(root))),
-        children: kinds(children),
-        descendants: kinds(descendants),
-    }
-}
-
 /// Static production closure bounds for pure leaf productions in the Elixir grammar.
 fn grammar() -> Vec<GrammarClosure> {
+    let nodes = ryo_language::kinds!(@count Node);
+    let lexical = KindRange {
+        start: KindBits(nodes),
+        end: KindBits(
+            nodes
+                .saturating_add(ryo_language::kinds!(@count Token))
+                .saturating_add(ryo_language::kinds!(@count Extra)),
+        ),
+    };
     let leaf_nodes = [
         Node::Alias,
         Node::Atom,
@@ -100,7 +89,10 @@ fn grammar() -> Vec<GrammarClosure> {
     ];
     let mut rows = Vec::with_capacity(leaf_nodes.len());
     for node in leaf_nodes {
-        rows.push(closure_row(node, &[], &[]));
+        rows.push(WalkVocabulary::build_leaf_closure_row(
+            types::kind_bits(Kind::Node(node)),
+            lexical,
+        ));
     }
     rows
 }

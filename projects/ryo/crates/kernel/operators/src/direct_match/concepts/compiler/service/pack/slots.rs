@@ -4,12 +4,16 @@ use super::super::super::types::{DraftClause, KindCodeKey, PrimarySortKey, Prima
 use super::super::classify;
 use crate::direct_match::concepts::vm_ir::ops::{VmTupleCol, VmTupleSetCheck};
 use crate::direct_match::concepts::vm_ir::schema::JoinTarget;
-use crate::direct_match::schema::internal::{CompiledPolicy, CompiledShape, CompiledTupleSet};
+use crate::direct_match::errors::DirectCompileError;
+use crate::direct_match::schema::internal::{
+    ClauseSpatialRef, CompiledPolicy, CompiledShape, CompiledTupleSet, SpatialSetId,
+};
 use crate::direct_match::schema::{CompiledClause, CompiledCondition, CompiledOrGroup};
-use ryo_language::{Flag, SyntaxProperty};
+use rustc_hash::{FxBuildHasher, FxHashMap};
+use ryo_language::{Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, Comparison, EdgeKey, MatchElement, MatchExtent, MatchProperty, MatchValue,
-    PolicyScope, Series, SpanBound,
+    CaptureMode, Comparison, EdgeKey, LineSpatialFilter, MatchElement, MatchExtent, MatchProperty,
+    MatchValue, PolicyScope, Series, SpanBound,
 };
 use ryo_table::table::types::Count;
 use std::collections::BTreeSet;
@@ -449,4 +453,46 @@ pub(super) fn primary_sort_key(draft: &DraftClause) -> PrimarySortKey {
             clause_in_rule: draft.clause.clause_in_rule,
         }
     }
+}
+
+/// Deduplicates line spatial AST kind sets into dense `SpatialSetId`s and patches each clause's `spatial_ref`.
+pub(super) fn intern_spatial_sets(
+    clauses: &mut [CompiledClause],
+) -> Result<Box<[Box<[KindBits]>]>, DirectCompileError> {
+    let mut intern: FxHashMap<Box<[KindBits]>, SpatialSetId> =
+        FxHashMap::with_hasher(FxBuildHasher);
+    let mut sets: Vec<Box<[KindBits]>> = Vec::with_capacity(clauses.len());
+    let mut norm_set: BTreeSet<KindBits> = BTreeSet::new();
+    let mut norm_buf: Vec<KindBits> = Vec::new();
+    for clause in clauses.iter_mut() {
+        let (is_outside, raw_kinds) = match &clause.line_spatial {
+            LineSpatialFilter::Any => {
+                clause.spatial_ref = ClauseSpatialRef::None;
+                continue;
+            }
+            LineSpatialFilter::Outside(kinds) => (Flag::Raised, kinds),
+            LineSpatialFilter::Inside(kinds) => (Flag::Lowered, kinds),
+        };
+        norm_set.clear();
+        norm_set.extend(raw_kinds.iter().copied());
+        norm_buf.clear();
+        norm_buf.extend(norm_set.iter().copied());
+        let set_id = if let Some(&existing) = intern.get(norm_buf.as_slice()) {
+            existing
+        } else {
+            let Ok(raw_id) = u16::try_from(sets.len()) else {
+                return Err(DirectCompileError::InvalidCapture);
+            };
+            let id = SpatialSetId(raw_id);
+            sets.push(Box::<[KindBits]>::from(norm_buf.as_slice()));
+            intern.extend([(Box::<[KindBits]>::from(norm_buf.as_slice()), id)]);
+            id
+        };
+        clause.spatial_ref = if is_outside == Flag::Raised {
+            ClauseSpatialRef::Outside(set_id)
+        } else {
+            ClauseSpatialRef::Inside(set_id)
+        };
+    }
+    Ok(sets.into_boxed_slice())
 }

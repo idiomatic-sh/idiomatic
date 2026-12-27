@@ -40,7 +40,7 @@ struct PassProbe<'a, P: WalkPassServicePort, M: MatcherServicePort, Td: TrieDisp
     /// Walk pass service under test.
     pass: &'a mut P,
     /// Matcher service paired with `pass`.
-    matcher: &'a M,
+    matcher: &'a mut M,
     /// Trie dispatch service paired with `pass`.
     trie_dispatch: &'a mut Td,
     /// Compiled program under test.
@@ -95,7 +95,7 @@ where
     T: SyntaxTreeServicePort,
 {
     fn run(&mut self) -> Result<(), WalkError> {
-        let mut m_sess = M::Session::from((self.probe.matcher, self.tree));
+        let mut m_sess = M::Session::from((&mut *self.probe.matcher, self.tree));
         let mut td_sess = Td::Session::from((&mut *self.probe.trie_dispatch, self.tree));
         let mut profile = WalkProfile::Quiet;
         let input = WalkPassInput {
@@ -154,11 +154,11 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     }
 
     let probe_provider = FixtureProvider::for_source(source.as_bytes());
-    let probe_matcher = matcher::factory::new(Off);
+    let mut probe_matcher = matcher::factory::new(Off);
     let mut probe_td = trie_dispatch::factory::new(Off);
     let mut probe = PassProbe {
         pass: &mut pass,
-        matcher: &probe_matcher,
+        matcher: &mut probe_matcher,
         trie_dispatch: &mut probe_td,
         program: &program,
         source: SourceBytes::from(source.as_bytes()),

@@ -619,10 +619,10 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
         &self,
         scope_id: ScopeId,
     ) -> impl Iterator<Item = (&'ast str, BindingId)> + '_ {
-        let first = self
-            .scopes
-            .get(scope_id.index())
-            .map_or(OptHeadIdx::None, |scope| scope.head_list);
+        let first = match self.scopes.get(scope_id.index()) {
+            Some(scope) => scope.head_list,
+            None => OptHeadIdx::None,
+        };
         core::iter::successors(
             match first {
                 OptHeadIdx::Some(hidx) => self

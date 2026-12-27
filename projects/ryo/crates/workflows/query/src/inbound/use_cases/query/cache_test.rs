@@ -20,10 +20,10 @@ use std::fs;
 use std::sync::Arc;
 use std::thread;
 
-/// Build a valid packed v3 cache buffer with custom raw entries (allowing duplicate keys in tests).
+/// Build a valid packed v4 cache buffer with custom raw entries (allowing duplicate keys in tests).
 fn pack_raw_entries(fp: &[u8; 32], raw_entries: &[(&CacheKey, &CachedOutcome)]) -> Vec<u8> {
     let mut out = Vec::new();
-    out.extend_from_slice(b"RYOC0003");
+    out.extend_from_slice(b"RYOC0004");
     out.extend_from_slice(fp);
     out.extend_from_slice(&(u64::try_from(raw_entries.len()).expect("len")).to_le_bytes());
     for (key, outcome) in raw_entries {
@@ -31,6 +31,10 @@ fn pack_raw_entries(fp: &[u8; 32], raw_entries: &[(&CacheKey, &CachedOutcome)]) 
         out.extend_from_slice(key.path.as_bytes());
         out.extend_from_slice(&key.source_len.to_le_bytes());
         out.extend_from_slice(&key.source_sha256);
+        out.push(u8::from(key.executable == Flag::Raised));
+        out.push(u8::from(key.readable == Flag::Raised));
+        out.extend_from_slice(&(u32::try_from(key.module.len()).expect("mlen")).to_le_bytes());
+        out.extend_from_slice(key.module.as_bytes());
         let (tag, hits, diagnostics) = match outcome {
             CachedOutcome::Rejected { hits, diagnostics } => (0_u8, hits, diagnostics),
             CachedOutcome::Accepted { hits, diagnostics } => (1_u8, hits, diagnostics),
@@ -315,13 +319,13 @@ fn retention_prunes_superseded_versions_and_enforces_capacity_and_overflow() {
         .insert_batch(vec![(alpha_v2.clone(), empty_rejected.clone())])
         .expect("update a.demo replaces superseded version");
     assert!(
-        matches!(table.get(&alpha_v1), CacheLookup::Miss),
+        matches!(table.get(&alpha_v1), Ok(CacheLookup::Miss)),
         "superseded version of a.demo must be evicted"
     );
     assert!(
         matches!(
             table.get(&alpha_v2),
-            CacheLookup::Hit(CachedOutcome::Rejected { .. })
+            Ok(CacheLookup::Hit(CachedOutcome::Rejected { .. }))
         ),
         "new version of a.demo must be retained"
     );
@@ -334,7 +338,7 @@ fn retention_prunes_superseded_versions_and_enforces_capacity_and_overflow() {
     assert!(
         matches!(
             table.get(&gamma_v1),
-            CacheLookup::Hit(CachedOutcome::Rejected { .. })
+            Ok(CacheLookup::Hit(CachedOutcome::Rejected { .. }))
         ),
         "newly inserted c.demo must remain"
     );
@@ -451,7 +455,7 @@ fn concurrent_cache_writers_preserve_all_disjoint_keys_with_zero_leftover_files(
         let path = format!("src/concurrent_{worker_idx}.demo");
         let body = format!("fn f{worker_idx} {{ 1 }}");
         let key = file_key(&path, body.as_bytes()).expect("file key");
-        match table.get(&key) {
+        match table.get(&key).expect("pread lookup succeeds") {
             CacheLookup::Hit(CachedOutcome::Accepted { hits, diagnostics }) => {
                 assert_eq!(
                     hits.len(),
@@ -714,8 +718,8 @@ fn streaming_load_verifies_checksum_trailing_bytes_and_file_size_limit() {
         domain,
     )
     .expect("streaming reload succeeds");
-    assert!(matches!(reloaded.get(&key_a), CacheLookup::Hit(_)));
-    assert!(matches!(reloaded.get(&key_b), CacheLookup::Hit(_)));
+    assert!(matches!(reloaded.get(&key_a), Ok(CacheLookup::Hit(_))));
+    assert!(matches!(reloaded.get(&key_b), Ok(CacheLookup::Hit(_))));
 
     let valid_bytes = fs::read(&cache_file).expect("read flushed file");
 

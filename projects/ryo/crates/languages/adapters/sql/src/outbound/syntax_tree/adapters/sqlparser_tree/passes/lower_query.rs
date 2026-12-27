@@ -8,7 +8,9 @@ use super::builder::LowerCtx;
 use super::lower_driver::{LowerStep, Lowerer};
 use super::lower_expr::ExprStep;
 use super::lower_from::FromStep;
-use super::lower_query_clauses::{ClauseStep, set_operation_label};
+use super::lower_query_clauses::{
+    ClauseStep, SelectItemTail, ValueKeywordForm, set_operation_label,
+};
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
@@ -16,20 +18,9 @@ use crate::domain::tokens::types::Token as SqlToken;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
 use ryo_language::{ByteSpan, Offset};
 use sqlparser::ast::{
-    Cte, Fetch, GroupByExpr, Ident, Query, Select, SelectItem, SelectItemQualifiedWildcardKind,
-    SetExpr, SetOperator, SetQuantifier, With,
+    Cte, Fetch, GroupByExpr, Query, Select, SelectItem, SelectItemQualifiedWildcardKind, SetExpr,
+    SetOperator, SetQuantifier, With,
 };
-
-/// Trailing alias metadata attached to a `SelectItem` after its operand expression is lowered.
-#[derive(Clone, Copy)]
-pub(super) enum SelectItemTail<'a> {
-    /// Unnamed projection expression with no alias.
-    None,
-    /// Single `AS alias` or bare `alias`.
-    Alias(&'a Ident),
-    /// Multi-alias projection expression.
-    Aliases(&'a [Ident]),
-}
 
 /// Pending work item for iterative `Query`, `With`, `Cte`, `SetExpr`, `Select`, and `SelectItem` lowering.
 #[derive(Clone, Copy)]
@@ -97,15 +88,6 @@ pub(super) enum QueryStep<'a> {
         /// Trailing `.*` wildcard token span.
         wildcard_span: ByteSpan,
     },
-}
-
-/// Keyword spelling variant for a SQL `VALUES` / `VALUE` table constructor.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ValueKeywordForm {
-    /// Standard plural `VALUES (...)`.
-    Values,
-    /// MySQL singular `VALUE (...)`.
-    Value,
 }
 
 /// Execute one iterative query-lowering step on `lo.driver`.
@@ -499,6 +481,14 @@ impl<'a> QueryLower<'_, 'a, '_, '_> {
         );
 
         self.0.driver.push_step(LowerStep::EmitNode(node));
+        for def in select.named_window.iter().rev() {
+            self.0
+                .driver
+                .push_step(LowerStep::Expr(ExprStep::EnterNamedWindow {
+                    select_node: node,
+                    def,
+                }));
+        }
         if let Some(having) = select.having.as_ref() {
             self.0
                 .driver

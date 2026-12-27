@@ -37,3 +37,18 @@ pub(super) const WORD_MASK: u8 = 63;
 
 /// Maximum retained element capacity for reusable per-session scratch vectors after clear.
 pub(super) const SCRATCH_RETAIN_CAP: usize = 65_536;
+
+/// Maximum retained bucket capacity for per-node `field_counts` maps after clear.
+pub(super) const FIELD_COUNTS_RETAIN_CAP: usize = 32;
+
+/// Maximum retained bucket capacity for per-slot `SiblingKeyIndex::buckets` maps after clear.
+pub(super) const SIBLING_BUCKETS_RETAIN_CAP: usize = 128;
+
+/// Maximum retained bucket capacity for cross-file recycled memo and descendant lookup maps.
+pub(super) const MEMO_RETAIN_CAP: usize = 512;
+
+/// Maximum retained bucket capacity for cross-file recycled descendant slot maps.
+pub(super) const DESC_MAP_RETAIN_CAP: usize = 512;
+
+/// In-file entry ceiling for `anc_probe_memo`, `anc_chain_memo`, `sem_neg_memo`, and `memo_nodes`.
+pub(super) const MEMO_MAX_ENTRIES: usize = 65_536;

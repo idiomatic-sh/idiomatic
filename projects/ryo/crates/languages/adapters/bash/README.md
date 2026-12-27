@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-bash
 
-Ryo’s Bash provider reads shell scripts with `tree-sitter-bash` so queries can inspect commands, expansions, control flow, comments, and lexical variable/function bindings.
+Ryo’s Bash provider parses shell scripts with a pure-Rust iterative flat-preorder parser so queries can inspect commands, expansions, control flow, comments, and lexical variable/function bindings.
 
 ## Usage example
 

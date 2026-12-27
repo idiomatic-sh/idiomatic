@@ -3,6 +3,9 @@
 mod r4_08_anc_counts;
 mod round5_anc_lifetime;
 mod round5_codex;
+mod round6_codex;
+mod round6_codex_perf;
+mod round6_diff;
 mod scaling;
 
 use super::super::super::interface::MatcherSessionServicePort as _;
@@ -371,11 +374,11 @@ fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
         .expect("compile depth-2000 keyed descendant plan");
 
     let tree = build_depth_chain_tree(K_MODULE, K_ALIAS, K_BLOCK, K_DELETE, K_NAME, DEPTH);
-    let matcher = MatcherService::new(Off);
-    let mut session = super::super::MatcherSessionService::from((&matcher, &tree));
+    let mut matcher = MatcherService::new(Off);
+    let mut session = super::super::MatcherSessionService::from((&mut matcher, &tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
-    let mut hits = Vec::new();
+    let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
     let src = vec![b'x'; 4_000];
     let mut step = NodeStep {
         source: SourceBytes(&src),
@@ -416,7 +419,11 @@ fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
         DEPTH / 2,
         "exact parent guard must match only the 1,000 leaves under K_BLOCK, rejecting 1,000 under K_DELETE"
     );
-    let retained_entries: usize = hits.iter().map(|hit| hit.anc_counts.len()).sum();
+    let retained_entries: usize = hits
+        .headers()
+        .iter()
+        .map(|hdr| usize::from(hdr.anc_len))
+        .sum();
     assert_eq!(
         retained_entries,
         DEPTH / 2,
@@ -435,7 +442,7 @@ fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
             &prog,
             FileContext::from("depth.py"),
             SourceBytes(&src),
-            hits,
+            &mut hits,
         )
         .expect("evaluate depth-2000 ancestor_count hits");
     // Even levels 0, 2, ..., 1998 have 1, 2, ..., 1000 K_BLOCK ancestors respectively;

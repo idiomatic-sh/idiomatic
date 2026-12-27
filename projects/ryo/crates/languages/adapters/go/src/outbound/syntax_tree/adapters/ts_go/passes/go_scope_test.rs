@@ -1,8 +1,9 @@
 //! Regression proofs for unified Go scope semantics, import identity, and linear spec-list indexing.
 
 use super::super::super::factory as ts_go_factory;
+use super::super::super::schemas;
 use super::super::super::types::{GoNode, QualifiedParts, QualifiedQuery, SourceText};
-use super::super::{parser, qualified};
+use super::super::qualified;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::fixtures::contract::QuietKit;
@@ -17,7 +18,9 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSes
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty};
+use ryo_language::{ByteSpan, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
+use ryo_parser::{ParserServicePort as _, ParserSessionServicePort as _, ParserSource};
+use ryo_parser_go::{GoParser, GoParserSession};
 
 /// Observed Go AST node facts captured for assertions in scope regression tests.
 #[derive(Debug)]
@@ -407,23 +410,24 @@ fn measure_grouped_var_scans(count: usize) -> (usize, usize, usize) {
     }
     src.push_str("    )\n    _ = pkg\n}\n");
 
-    let mut storage = crate::outbound::syntax_tree::adapters::ts_go::types::TsGoStorage {
-        nodes: Vec::new(),
-        tokens: Vec::new(),
-        draft: Vec::new(),
-        bindings:
-            crate::outbound::syntax_tree::adapters::ts_go::passes::bindings_scope::new_bindings_buf(
-            ),
-        comments: Vec::new(),
+    let mut parser_storage = GoParser.storage();
+    let summary = {
+        let mut session = GoParserSession::from((&GoParser, &mut parser_storage));
+        session
+            .parse(ParserSource::from(src.as_str()))
+            .expect("parse grouped var")
+            .extra
     };
-    let mask = parser::parse_into_flat(SourceText(&src), Offset::from(0_u32), &mut storage)
-        .expect("parse grouped var");
+    let token_kinds = schemas::build_token_mask(summary);
     assert_eq!(
-        mask[syntax_types::kind_bits(Kind::Token(crate::domain::tokens::types::Token::Var))],
+        token_kinds[syntax_types::kind_bits(Kind::Token(crate::domain::tokens::types::Token::Var))],
         ryo_language::Flag::Raised
     );
 
-    let nodes = &storage.nodes;
+    let flat_tree = parser_storage.tree().expect("valid flat tree");
+    let nodes = flat_tree.as_slice();
+    let parents = parser_storage.parents();
+    let operators = parser_storage.operators();
     let state = qualified::collect_file_imports(nodes, SourceText(&src));
     let mut resolved_count = 0_usize;
     let mut shadowed_count = 0_usize;
@@ -436,6 +440,8 @@ fn measure_grouped_var_scans(count: usize) -> (usize, usize, usize) {
                 &state,
                 QualifiedQuery {
                     nodes,
+                    parents,
+                    operators,
                     node,
                     pkg,
                     member,

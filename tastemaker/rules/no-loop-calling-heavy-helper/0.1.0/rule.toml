@@ -79,7 +79,7 @@ let field-names = select n.owner as id, n.method as name from named as n join fi
 let recv-field-calls = select r.id as call, f.name as name from contains-recvs as r join field-names as f on r.recv = f.id;
 let recv-named-calls = union(left=recv-ident-calls, right=recv-field-calls);
 
-let fast-param-names = select p.owner as fn, p.name as name from "parameter" as p join "annotates" as a on p.id = a.owner where glob_any(a.annotation, "{*Set*,*Map*,*Mask*,*Bits*,*Range*,*Filter*}");
+let fast-param-names = select p.owner as fn, p.name as name from "parameter" as p join "annotates" as a on p.id = a.owner where matches(a.annotation, "^(&('[A-Za-z0-9_]+ )?(mut )?)?([A-Za-z0-9_]+::)*(HashSet|FxHashSet|BTreeSet|IndexSet|HashMap|FxHashMap|BTreeMap|IndexMap|Range|RangeInclusive|RangeFrom|RangeTo|RangeToInclusive|BitSet|[A-Za-z0-9_]*(Set|Map|Mask|Bits))(<|$)");
 let let-stmts = select id from tree where kind = "let-stmt";
 let let-pats = select l.id as stmt, e.child as id from let-stmts as l join "syntax-child" as e on l.id = e.parent where e.field = "pat";
 let name-nodes = select id from tree where kind = "name";
@@ -87,12 +87,14 @@ let let-name-nodes = axis(from=let-pats, relation="syntax-child", direction=desc
 let let-tokens = select l.stmt as stmt, e.child as tok from let-name-nodes as l join "syntax-child" as e on l.related = e.parent;
 let let-bindings = select l.stmt as id, t.text as name from let-tokens as l join idents as t on l.tok = t.id;
 let let-fns = axis(from=let-bindings, relation="syntax-child", direction=nearest-ancestor, domain=functions);
-let let-typed = select l.id as stmt from let-stmts as l join "annotates" as a on l.id = a.owner where glob_any(a.annotation, "{*Set*,*Map*,*Mask*,*Bits*,*Range*,*Filter*}");
+let let-typed = select l.id as stmt from let-stmts as l join "annotates" as a on l.id = a.owner where matches(a.annotation, "^(&('[A-Za-z0-9_]+ )?(mut )?)?([A-Za-z0-9_]+::)*(HashSet|FxHashSet|BTreeSet|IndexSet|HashMap|FxHashMap|BTreeMap|IndexMap|Range|RangeInclusive|RangeFrom|RangeTo|RangeToInclusive|BitSet|[A-Za-z0-9_]*(Set|Map|Mask|Bits))(<|$)");
 let fast-typed-lets = select f.related as fn, f.name as name from let-fns as f join let-typed as t on f.id = t.stmt;
-let let-inits = select l.id as stmt, e.child as id from let-stmts as l join "syntax-child" as e on l.id = e.parent where e.field = "initializer";
-let fast-refs = select occurrence as id from "reference" where glob_any(target, "{*Set*,*Map*,*Mask*,*Bits*,*Range*}");
-let init-fast-refs = axis(from=let-inits, relation="syntax-child", direction=descendant, domain=fast-refs);
-let fast-init-lets = select f.related as fn, f.name as name from let-fns as f join init-fast-refs as r on f.id = r.stmt;
+let let-inits = select l.id as stmt, e.child as init from let-stmts as l join "syntax-child" as e on l.id = e.parent where e.field = "initializer";
+let fast-ctor-refs = select occurrence as id from "reference" where matches(target, "^([A-Za-z0-9_]+::)*(HashSet|FxHashSet|BTreeSet|IndexSet|HashMap|FxHashMap|BTreeMap|IndexMap|BitSet|[A-Za-z0-9_]*(Set|Map|Mask|Bits))::");
+let fast-ctor-path-exprs = select e.parent as id from fast-ctor-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let fast-ctor-calls = select e.parent as id from fast-ctor-path-exprs as p join "syntax-child" as e on p.id = e.child where e.field = "expr";
+let init-fast-stmts = select i.stmt as stmt from let-inits as i join fast-ctor-calls as c on i.init = c.id;
+let fast-init-lets = select f.related as fn, f.name as name from let-fns as f join init-fast-stmts as r on f.id = r.stmt;
 let fast-locals-a = union(left=fast-param-names, right=fast-typed-lets);
 let fast-fn-bindings = union(left=fast-locals-a, right=fast-init-lets);
 
@@ -104,9 +106,17 @@ let record-fields = select id, file from tree where kind = "record-field";
 let rf-name-nodes = select f.id as id, f.file as file, e.child as name-node from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
 let rf-name-tokens = select n.id as id, n.file as file, e.child as tok from rf-name-nodes as n join "syntax-child" as e on n.name-node = e.parent;
 let rf-named = select n.id as id, n.file as file, t.text as name from rf-name-tokens as n join idents as t on n.tok = t.id;
-let rf-tys = select f.id as field, e.child as id from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "ty";
-let rf-fast-refs = axis(from=rf-tys, relation="syntax-child", direction=descendant, domain=fast-refs);
-let fast-field-ids = project(from=rf-fast-refs, columns=["field"]);
+let rf-tys = select f.id as field, e.child as ty from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "ty";
+let rf-path-types = select id from tree where kind = "path-type";
+let rf-ref-types = select id from tree where kind = "ref-type";
+let rf-direct-ptys = select r.field as field, p.id as pty from rf-tys as r join rf-path-types as p on r.ty = p.id;
+let rf-ref-tys = select r.field as field, rt.id as rt_id from rf-tys as r join rf-ref-types as rt on r.ty = rt.id;
+let rf-ref-inner = select r.field as field, e.child as inner from rf-ref-tys as r join "syntax-child" as e on r.rt_id = e.parent where e.field = "ty";
+let rf-ref-ptys = select r.field as field, p.id as pty from rf-ref-inner as r join rf-path-types as p on r.inner = p.id;
+let rf-outer-ptys = union(left=rf-direct-ptys, right=rf-ref-ptys);
+let rf-pty-occ = select r.field as field, e.child as occ from rf-outer-ptys as r join "syntax-child" as e on r.pty = e.parent where e.field = "path";
+let fast-field-ids-raw = select o.field as field from rf-pty-occ as o join "reference" as r on o.occ = r.occurrence where matches(r.target, "^([A-Za-z0-9_]+::)*(HashSet|FxHashSet|BTreeSet|IndexSet|HashMap|FxHashMap|BTreeMap|IndexMap|Range|RangeInclusive|RangeFrom|RangeTo|RangeToInclusive|BitSet|[A-Za-z0-9_]*(Set|Map|Mask|Bits))$");
+let fast-field-ids = project(from=fast-field-ids-raw, columns=["field"]);
 let non-fast-fields = antijoin(left=rf-named, right=fast-field-ids, left-on=["id"], right-on=["field"]);
 let same-file-fast-fields = select n.file as file, n.name as name from rf-named as n join fast-field-ids as r on n.id = r.field;
 let unambiguous-fast-field-names = antijoin(left=same-file-fast-fields, right=non-fast-fields, left-on=["name"], right-on=["name"]);
@@ -223,13 +233,19 @@ include = ["**/*.rs"]
 
 [[scenarios]]
 id = "loop-calling-heavy-helpers-rejected"
-scenario = "Loops calling helpers (directly or transitively) that sort, linearly scan, allocate `Vec`/`String`/`format!`, or clone are flagged."
+scenario = "Loops calling helpers (directly or transitively) that sort, linearly scan (including slices of `*Range`/`*Set` items), allocate `Vec`/`String`/`format!`, or clone are flagged."
 given.files.'src/lib.rs' = '''
-pub fn process(items: &[u32], needles: &[u32]) -> usize {
+#[derive(PartialEq)]
+pub struct SetEntry(pub u32);
+
+pub fn process(items: &[u32], needles: &[u32], entries: &[SetEntry]) -> usize {
     let mut total = 0;
     for &x in items {
         if has_needle(needles, x) {
             total += format_len(x);
+        }
+        if has_entry(entries, &SetEntry(x)) {
+            total += 1;
         }
         total += indirect_alloc(x);
     }
@@ -238,6 +254,10 @@ pub fn process(items: &[u32], needles: &[u32]) -> usize {
 
 fn has_needle(needles: &[u32], target: u32) -> bool {
     needles.contains(&target)
+}
+
+fn has_entry(entries: &[SetEntry], target: &SetEntry) -> bool {
+    entries.contains(target)
 }
 
 fn format_len(x: u32) -> usize {
@@ -255,9 +275,10 @@ fn build_buf(x: u32) -> Vec<u32> {
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 4 },
-  { path = "src/lib.rs", line = 5 },
   { path = "src/lib.rs", line = 7 },
+  { path = "src/lib.rs", line = 8 },
+  { path = "src/lib.rs", line = 10 },
+  { path = "src/lib.rs", line = 13 },
 ]
 
 [[scenarios]]

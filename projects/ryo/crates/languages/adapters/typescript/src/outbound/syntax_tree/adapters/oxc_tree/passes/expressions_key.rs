@@ -217,7 +217,7 @@ impl ExprShapeState<'_> {
 }
 
 /// Explicit stack frame for iterative canonical preorder `ExpressionKey` hashing.
-enum HashTask<'ast> {
+pub(in super::super) enum HashTask<'ast> {
     /// Hash one `OxcNode` subtree.
     Node(OxcNode<'ast>),
     /// Hash a borrowed identifier leaf text directly.
@@ -260,6 +260,14 @@ enum HashTask<'ast> {
 /// Upper bound on retained child-enumeration scratch capacity during `ExpressionKey` hashing.
 const SCRATCH_RETAIN_CAP: usize = 256_usize;
 
+/// Bundled reusable child and traversal-stack buffers for zero-alloc `ExpressionKey` hashing.
+pub(in super::super) struct ExprKeyBuffers<'a, 'ast> {
+    /// Reusable child-enumeration scratch buffer.
+    pub(in super::super) scratch: &'a mut Vec<OxcNode<'ast>>,
+    /// Reusable explicit traversal worklist stack.
+    pub(in super::super) stack: &'a mut Vec<HashTask<'ast>>,
+}
+
 /// Cohesive iterative preorder `ExpressionKey` hasher over live Oxc AST nodes.
 struct ExprKeyHasher<'src, 'buf, 'ast> {
     /// Active 128-bit Merkle hash state.
@@ -269,7 +277,7 @@ struct ExprKeyHasher<'src, 'buf, 'ast> {
     /// Reusable child-enumeration scratch buffer.
     scratch: &'buf mut Vec<OxcNode<'ast>>,
     /// Explicit iterative traversal stack.
-    stack: Vec<HashTask<'ast>>,
+    stack: &'buf mut Vec<HashTask<'ast>>,
 }
 
 impl<'ast> ExprKeyHasher<'_, '_, 'ast> {
@@ -511,98 +519,137 @@ impl<'ast> ExprKeyHasher<'_, '_, 'ast> {
             }
         }
     }
-}
-
-/// Compute a zero-heap-alloc 128-bit Merkle `ExpressionKey` digest using a reusable scratch buffer.
-pub(in super::super) fn expression_key_with<'ast>(
-    kind: AstKind<'ast>,
-    source: SourceText<'_>,
-    len: Offset,
-    scratch: &mut Vec<OxcNode<'ast>>,
-) -> SyntaxValue {
-    let mut hasher = ExprKeyHasher {
-        state: ExprShapeState::from(source),
-        len,
-        scratch,
-        stack: Vec::with_capacity(16),
-    };
-    hasher
-        .stack
-        .push(HashTask::Node(expressions::wrap_ast_node(kind)));
-    while let Some(task) = hasher.stack.pop() {
-        match task {
-            HashTask::Node(node) => hasher.visit_hash_node(node),
-            HashTask::IdentLeaf(text) => hasher.state.hash_identifier(text),
-            HashTask::CloseParen => hasher.state.push_byte(HashByte(b')')),
-            HashTask::ArrayExprElems(elems) => {
-                if let Some((first, rest)) = elems.split_first() {
-                    if !rest.is_empty() {
-                        hasher.stack.push(HashTask::ArrayExprElems(rest));
+    /// Drain `self.stack` iteratively until the entire expression subtree has been hashed.
+    fn drain_stack(&mut self) {
+        while let Some(task) = self.stack.pop() {
+            match task {
+                HashTask::Node(node) => self.visit_hash_node(node),
+                HashTask::IdentLeaf(text) => self.state.hash_identifier(text),
+                HashTask::CloseParen => self.state.push_byte(HashByte(b')')),
+                HashTask::ArrayExprElems(elems) => {
+                    if let Some((first, rest)) = elems.split_first() {
+                        if !rest.is_empty() {
+                            self.stack.push(HashTask::ArrayExprElems(rest));
+                        }
+                        match first {
+                            ArrayExpressionElement::Elision(_) => {
+                                self.state
+                                    .push_bytes(ByteSlice::from(b"(elision)".as_slice()));
+                            }
+                            ArrayExpressionElement::SpreadElement(spread) => {
+                                self.stack.push(HashTask::Node(expressions::wrap_ast_node(
+                                    AstKind::SpreadElement(spread),
+                                )));
+                            }
+                            match_expression!(ArrayExpressionElement) => {
+                                let inner = AstKind::from_expression(
+                                    first.to_expression().without_parentheses(),
+                                );
+                                self.stack
+                                    .push(HashTask::Node(expressions::wrap_ast_node(inner)));
+                            }
+                        }
                     }
-                    match first {
-                        ArrayExpressionElement::Elision(_) => {
-                            hasher
-                                .state
+                }
+                HashTask::ArrayPatternElems { pat, idx } => {
+                    if let Some(elem) = pat.elements.get(idx) {
+                        self.stack
+                            .push(HashTask::ArrayPatternElems { pat, idx: idx + 1 });
+                        if let Some(binding) = elem {
+                            self.stack.push(HashTask::Node(expressions::wrap_ast_node(
+                                children::binding_kind(binding),
+                            )));
+                        } else {
+                            self.state
                                 .push_bytes(ByteSlice::from(b"(elision)".as_slice()));
                         }
-                        ArrayExpressionElement::SpreadElement(spread) => {
-                            hasher.stack.push(HashTask::Node(expressions::wrap_ast_node(
-                                AstKind::SpreadElement(spread),
-                            )));
-                        }
-                        match_expression!(ArrayExpressionElement) => {
-                            let inner = AstKind::from_expression(
-                                first.to_expression().without_parentheses(),
-                            );
-                            hasher
-                                .stack
-                                .push(HashTask::Node(expressions::wrap_ast_node(inner)));
-                        }
                     }
                 }
-            }
-            HashTask::ArrayPatternElems { pat, idx } => {
-                if let Some(elem) = pat.elements.get(idx) {
-                    hasher
-                        .stack
-                        .push(HashTask::ArrayPatternElems { pat, idx: idx + 1 });
-                    if let Some(binding) = elem {
-                        hasher.stack.push(HashTask::Node(expressions::wrap_ast_node(
-                            children::binding_kind(binding),
-                        )));
+                HashTask::ArrayAssignElems {
+                    arr,
+                    elem_idx,
+                    start,
+                    cursor,
+                    end,
+                } => self.step_array_assign_elems(arr, elem_idx, (start, cursor, end)),
+                HashTask::ScratchRange { start, cursor, end } => {
+                    if cursor < end {
+                        if let Some(&child) = self.scratch.get(cursor) {
+                            self.stack.push(HashTask::ScratchRange {
+                                start,
+                                cursor: cursor + 1,
+                                end,
+                            });
+                            self.stack.push(HashTask::Node(child));
+                        } else {
+                            self.scratch.truncate(start);
+                        }
                     } else {
-                        hasher
-                            .state
-                            .push_bytes(ByteSlice::from(b"(elision)".as_slice()));
+                        self.scratch.truncate(start);
                     }
-                }
-            }
-            HashTask::ArrayAssignElems {
-                arr,
-                elem_idx,
-                start,
-                cursor,
-                end,
-            } => hasher.step_array_assign_elems(arr, elem_idx, (start, cursor, end)),
-            HashTask::ScratchRange { start, cursor, end } => {
-                if cursor < end {
-                    if let Some(&child) = hasher.scratch.get(cursor) {
-                        hasher.stack.push(HashTask::ScratchRange {
-                            start,
-                            cursor: cursor + 1,
-                            end,
-                        });
-                        hasher.stack.push(HashTask::Node(child));
-                    } else {
-                        hasher.scratch.truncate(start);
-                    }
-                } else {
-                    hasher.scratch.truncate(start);
                 }
             }
         }
     }
-    let digest = hasher.state.finish_inline();
+}
+
+/// Compute a zero-heap-alloc 128-bit inline `ExpressionKey` digest using reusable buffers.
+pub(in super::super) fn expression_key_digest<'ast>(
+    mut kind: AstKind<'ast>,
+    source: SourceText<'_>,
+    len: Offset,
+    buffers: &mut ExprKeyBuffers<'_, 'ast>,
+) -> InlineDigest {
+    while let AstKind::ParenthesizedExpression(paren) = kind {
+        kind = AstKind::from_expression(paren.expression.without_parentheses());
+    }
+    let mut state = ExprShapeState::from(source);
+    if let AstKind::IdentifierReference(ident) = kind {
+        state.hash_identifier(ident.name.as_str());
+        return state.finish_inline();
+    }
+    if let AstKind::IdentifierName(ident) = kind {
+        state.hash_identifier(ident.name.as_str());
+        return state.finish_inline();
+    }
+    if matches!(kind, AstKind::ThisExpression(_)) {
+        state.push_bytes(ByteSlice::from(b"(this-expression:".as_slice()));
+        state.push_u64(HashWord(0));
+        state.push_bytes(ByteSlice::from(b":)".as_slice()));
+        return state.finish_inline();
+    }
+    if let AstKind::NumericLiteral(lit) = kind {
+        state.push_bytes(ByteSlice::from(b"(literal".as_slice()));
+        state.push_bytes(ByteSlice::from(KEY_NUMBER.as_bytes()));
+        state.push_u64(HashWord(lit.value.to_bits()));
+        state.push_byte(HashByte(b')'));
+        return state.finish_inline();
+    }
+    buffers.stack.clear();
+    if buffers.stack.capacity() > SCRATCH_RETAIN_CAP {
+        buffers.stack.shrink_to(SCRATCH_RETAIN_CAP);
+    }
+    let mut hasher = ExprKeyHasher {
+        state,
+        len,
+        scratch: buffers.scratch,
+        stack: buffers.stack,
+    };
+    hasher
+        .stack
+        .push(HashTask::Node(expressions::wrap_ast_node(kind)));
+    hasher.drain_stack();
+    hasher.state.finish_inline()
+}
+
+/// Compute a zero-heap-alloc 128-bit Merkle `ExpressionKey` `SyntaxValue` using reusable buffers.
+pub(in super::super) fn expression_key_with<'ast>(
+    kind: AstKind<'ast>,
+    source: SourceText<'_>,
+    len: Offset,
+    buffers: &mut ExprKeyBuffers<'_, 'ast>,
+) -> SyntaxValue {
+    let digest = expression_key_digest(kind, source, len, buffers);
     let text = std::str::from_utf8(&digest.0).unwrap_or(EMPTY);
     SyntaxValue::Text(text.into())
 }

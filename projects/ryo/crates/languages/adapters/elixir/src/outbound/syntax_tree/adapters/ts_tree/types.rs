@@ -1,157 +1,78 @@
-//! Domain-neutral typed wrappers for the `tree-sitter-elixir` adapter.
+//! Nominal types for the pure-Rust iterative flat-preorder Elixir syntax-tree adapter.
 
-use crate::domain::labels::types::Field;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
-use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
-use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
-use tree_sitter::{Node as TsNode, Parser, Tree};
+use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::{ByteSpan, PointName};
+use ryo_parser::FlatNode;
+use ryo_parser_elixir::{
+    ElixirCommentSpan, ElixirField, ElixirLexToken, ElixirNodeKind, ElixirOperator,
+    ElixirParserStorage,
+};
 
-/// O(1) root node identity avoiding `TsNode::parent()` C-FFI walks during span projection.
+/// Exclusive measurement points owned by the pure-Rust Elixir adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct ExRootNodeId(pub(super) usize);
-
-/// Zero-copy borrowed handle to one `tree-sitter-elixir` AST production.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ExNode<'ast> {
-    /// Live `tree-sitter` node handle inside the borrowed `Tree`.
-    pub(super) raw: TsNode<'ast>,
-    /// Incoming grammar field role from parent, or `FieldCode::NO_FIELD` at root.
-    pub(super) field_code: FieldCode,
-    /// O(1) sibling boundary edges resolved at child-enumeration time.
-    pub(super) edges: SiblingEdges,
+pub(super) enum ExTreePoint {
+    /// Allocate worker-local parser storage.
+    Storage,
+    /// Single-pass pure-Rust Elixir lexing and flat preorder parsing.
+    Parse,
+    /// Lazily materialize `#` comments on demand.
+    Comments,
+    /// Lazily resolve alias-aware qualified names for the file.
+    Qualified,
+    /// Lazily build Elixir lexical scopes and bindings for the file.
+    Bindings,
 }
 
-impl PartialEq for ExNode<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.raw.id() == other.raw.id()
-    }
-}
-
-impl Eq for ExNode<'_> {}
-
-/// Precomputed O(1) lookup tables mapping `tree-sitter-elixir` IDs to Ryo vocabulary codes.
-#[derive(Clone, Debug)]
-pub(super) struct ExGrammarTables {
-    /// `KindBits` indexed by `tree-sitter` `kind_id()`.
-    pub(super) kinds: Box<[KindBits]>,
-    /// `Flag::Raised` when `kind_id()` is a concrete AST `Node` (not a token or trivia).
-    pub(super) is_ast_node: Box<[Flag]>,
-    /// `Flag::Raised` when `kind_id()` is a pure leaf AST `Node` with zero child AST productions.
-    pub(super) is_leaf_node: Box<[Flag]>,
-    /// Lexical `Token` kind emitted by `tokens()` for leaf AST nodes, or `unknown_kind` when none.
-    pub(super) leaf_token_kind: Box<[KindBits]>,
-    /// `Flag::Raised` when `kind_id()` is comment trivia.
-    pub(super) is_trivia: Box<[Flag]>,
-    /// `FieldCode` indexed by `tree-sitter` `field_id()` (`0` maps to `FieldCode::NO_FIELD`).
-    pub(super) fields: Box<[FieldCode]>,
-    /// Reverse lookup from `FieldCode` to `tree-sitter` `field_id` (`0` when unmapped).
-    pub(super) ts_field_ids: Box<[u16]>,
-    /// Fallback sentinel `KindBits` for out-of-range IDs.
-    pub(super) unknown_kind: KindBits,
-}
-
-impl ExGrammarTables {
-    /// Lookup `KindBits` for a `tree-sitter` `kind_id` in O(1).
-    pub(super) fn kind_bits(&self, kind_id: u16) -> KindBits {
-        if let Some(&bits) = self.kinds.get(usize::from(kind_id)) {
-            return bits;
+impl From<ExTreePoint> for PointName {
+    fn from(point: ExTreePoint) -> Self {
+        match point {
+            ExTreePoint::Storage => {
+                concat!(module_path!(), stringify!(.), stringify!(storage)).into()
+            }
+            ExTreePoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
+            ExTreePoint::Comments => {
+                concat!(module_path!(), stringify!(.), stringify!(comments)).into()
+            }
+            ExTreePoint::Qualified => {
+                concat!(module_path!(), stringify!(.), stringify!(qualified)).into()
+            }
+            ExTreePoint::Bindings => {
+                concat!(module_path!(), stringify!(.), stringify!(bindings)).into()
+            }
         }
-        self.unknown_kind
-    }
-
-    /// Whether `kind_id` represents a concrete AST `Node` production.
-    pub(super) fn is_ast(&self, kind_id: u16) -> Flag {
-        if let Some(&flag) = self.is_ast_node.get(usize::from(kind_id)) {
-            return flag;
-        }
-        Flag::Lowered
-    }
-
-    /// Whether `kind_id` is a pure leaf AST production with zero child AST nodes.
-    pub(super) fn is_leaf(&self, kind_id: u16) -> Flag {
-        if let Some(&flag) = self.is_leaf_node.get(usize::from(kind_id)) {
-            return flag;
-        }
-        Flag::Lowered
-    }
-
-    /// Optional lexical `Token` kind representing a leaf AST production's own span.
-    pub(super) fn leaf_token(&self, kind_id: u16) -> ExLeafToken {
-        if let Some(&bits) = self.leaf_token_kind.get(usize::from(kind_id))
-            && bits != self.unknown_kind
-        {
-            return ExLeafToken::Present(bits);
-        }
-        ExLeafToken::Absent
-    }
-
-    /// Whether `kind_id` is lexical trivia (`comment`).
-    pub(super) fn is_trivia(&self, kind_id: u16) -> Flag {
-        if let Some(&flag) = self.is_trivia.get(usize::from(kind_id)) {
-            return flag;
-        }
-        Flag::Lowered
-    }
-
-    /// Lookup `FieldCode` for a `tree-sitter` `field_id` in O(1).
-    pub(super) fn field_code(&self, ts_field_id: u16) -> FieldCode {
-        if let Some(&code) = self.fields.get(usize::from(ts_field_id)) {
-            return code;
-        }
-        FieldCode::NO_FIELD
-    }
-
-    /// Lookup `tree-sitter` `field_id` for a `FieldCode` in O(1).
-    pub(super) fn ts_field_id(&self, field: FieldCode) -> u16 {
-        if let Some(&id) = self.ts_field_ids.get(usize::from(field.0)) {
-            return id;
-        }
-        0_u16
-    }
-
-    /// Lookup `tree-sitter` `field_id` for a typed `Field` in O(1).
-    pub(super) fn ts_field_id_for(&self, field: Field) -> u16 {
-        self.ts_field_id(FieldCode::from(field))
     }
 }
 
-/// Whether a leaf AST node also emits a direct lexical token for its own span.
+/// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into `&[FlatNode<ElixirNodeKind, ElixirField>]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ExNode(pub(crate) u32);
+
+/// Optional `u32` flat node handle without bare `Option`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ExLeafToken {
-    /// No synthetic leaf token.
+pub(crate) enum NodeSlot {
+    /// Valid flat preorder node handle.
+    Present(ExNode),
+    /// No matching node present.
     Absent,
-    /// Emit a direct significant token with this vocabulary kind.
-    Present(KindBits),
 }
 
-/// Reusable worker-local `tree_sitter::Parser` slot.
-pub(crate) enum ParserSlot {
-    /// Parser has not been initialized yet (or was released after an oversized file).
-    Uninitialized,
-    /// Configured `tree-sitter-elixir` parser ready for reuse.
-    Ready(Parser),
-}
-
-/// Worker-local reusable parser and bounded analysis scratch retained across Elixir files.
+/// Worker-local bounded reusable parser and lazy comment scratch retained across files.
 pub(crate) struct ExTreeStorage {
-    /// Lazily initialized `tree-sitter` parser reset on reuse and dropped above `PARSER_RETAIN_BYTES`.
-    pub(crate) parser: ParserSlot,
+    /// Standalone pure-Rust flat preorder Elixir parser storage shrunk to fixed caps between files.
+    pub(crate) parser: ElixirParserStorage,
     /// Reusable bounded raw comments buffer populated lazily on demand.
     pub(crate) comments: Vec<RawComment>,
-    /// Reusable bounded syntax-error span buffer used during parse validation.
-    pub(crate) diagnostics: Vec<ByteSpan>,
 }
 
 impl Debug for ExTreeStorage {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        let ready = matches!(self.parser, ParserSlot::Ready(_));
         f.debug_struct("ExTreeStorage")
-            .field("ready", &ready)
+            .field("parser_retained_bytes", &self.parser.retained_bytes())
             .field("comments_cap", &self.comments.capacity())
-            .field("diagnostics_cap", &self.diagnostics.capacity())
             .finish_non_exhaustive()
     }
 }
@@ -164,16 +85,16 @@ pub(super) enum CommentScratch<'ast> {
     Taken,
 }
 
-/// Borrowed UTF-8 source text of the parsed Elixir file.
+/// Borrowed full UTF-8 source text of the parsed Elixir file.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ExSourceText<'ast>(pub(super) &'ast str);
+pub(crate) struct ExSourceText<'ast>(pub(crate) &'ast str);
 
-/// Closure-backed zero-sized service constructing a per-file `LexicalScopeServicePort`.
-pub(super) struct ExScopeBuilderService<F, S>(pub(super) F, pub(super) PhantomData<fn() -> S>);
+/// Closure-backed zero-sized factory constructing a per-file `LexicalScopeServicePort`.
+pub(super) struct ExScopeFactory<F, S>(pub(super) F, pub(super) PhantomData<fn() -> S>);
 
-impl<F, S> Copy for ExScopeBuilderService<F, S> where F: Copy {}
+impl<F, S> Copy for ExScopeFactory<F, S> where F: Copy {}
 
-impl<F, S> Clone for ExScopeBuilderService<F, S>
+impl<F, S> Clone for ExScopeFactory<F, S>
 where
     F: Clone,
 {
@@ -183,25 +104,31 @@ where
 }
 
 /// Lazily constructed Elixir lexical scope service paired with O(1) declaration anchors.
-pub(super) struct ExBindings<'ast, S> {
+pub(super) struct ExBindings<S> {
     /// Shared arena-indexed lexical scope service answering `Binding*`, `ScopeId`, and `semantic_anchor`.
     pub(super) scope: S,
-    /// O(1) lookup from declaration anchor `ByteSpan` to its canonical `TsNode`.
-    pub(super) anchors: FxHashMap<ByteSpan, TsNode<'ast>>,
+    /// O(1) lookup from declaration anchor `ByteSpan` to its canonical `ExNode`.
+    pub(super) anchors: FxHashMap<ByteSpan, ExNode>,
 }
 
 /// Input bundle for constructing an `ExTreeReader` via `From`.
-pub(super) struct ExTreeInput<'ast, 'a, I, G, F> {
-    /// Parsed `tree-sitter` syntax tree.
-    pub(super) tree: &'ast Tree,
-    /// Validated UTF-8 source text.
+pub(super) struct ExTreeInput<'ast, 'a, I, F> {
+    /// Borrowed flat preorder AST nodes for this file (guaranteed non-empty and validated).
+    pub(super) nodes: &'ast [FlatNode<ElixirNodeKind, ElixirField>],
+    /// Borrowed 1-to-1 operator tags aligned with `nodes`.
+    pub(super) operators: &'ast [ElixirOperator],
+    /// Validated root `Source` node at index `0`.
+    pub(super) root_node: FlatNode<ElixirNodeKind, ElixirField>,
+    /// Borrowed pre-lexed Elixir tokens for this file.
+    pub(super) tokens: &'ast [ElixirLexToken],
+    /// Borrowed full-source `#` comment spans in byte order.
+    pub(super) comment_spans: &'ast [ElixirCommentSpan],
+    /// Exact lexical token-kind bitset accumulated during lexing.
+    pub(super) token_kinds: KindMask,
+    /// Validated full UTF-8 source text.
     pub(super) source: ExSourceText<'ast>,
-    /// Source byte length.
-    pub(super) source_len: Offset,
-    /// Precomputed O(1) grammar lookup tables.
-    pub(super) tables: &'a ExGrammarTables,
-    /// Field-code service.
-    pub(super) nodes: &'a G,
+    /// Leading UTF-8 BOM byte width (`0` or `3`).
+    pub(super) bom_len: u32,
     /// Exclusive measurement instruments.
     pub(super) instruments: &'a I,
     /// Shared lexical scope service factory.
@@ -243,3 +170,12 @@ pub(super) struct ExKeyBuffer(pub(super) String);
 /// Resolved qualified name text stored in the lazy per-file table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ExQualifiedText(pub(super) Box<str>);
+
+/// Outcome of scanning direct children for a single matching field child.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum SingleMatch {
+    /// No matching child seen yet.
+    Absent,
+    /// Exactly one matching child seen so far.
+    Single(ExNode),
+}

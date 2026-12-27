@@ -47,4 +47,10 @@ pub enum RunError {
     /// Stage-2 cross-file comparison evaluation failed.
     #[error("cross-file comparison failed: {0}")]
     Compare(String),
+    /// Caller-supplied streaming file loader failed to read a batch file.
+    #[error("streaming file loader failed")]
+    LoaderFailed,
+    /// Caller-supplied streaming findings sink rejected a delivered file outcome.
+    #[error("streaming findings sink failed")]
+    SinkFailed,
 }

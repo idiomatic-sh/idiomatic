@@ -10,7 +10,9 @@ use super::constants::{
     POINT_REGEX,
 };
 use super::interface::ScreenerServicePort;
-use super::types::{ActiveScreenView, ScreenWorkerScratch, Verdict};
+use super::types::{
+    ActiveScreenView, CtrlMaskCache, MaxLineLenCache, ScreenWorkerScratch, Verdict,
+};
 use crate::direct_match::concepts::evaluator::interface::EvaluatorServicePort;
 use crate::direct_match::schema::{
     ClauseId, DescendBits, DirectHit, DirectProgram, FileContext, FileScreenFlags, SourceBytes,
@@ -69,6 +71,12 @@ impl ScreenWorkerScratch {
     }
 }
 
+/// Expose SWAR rare-control and non-ASCII scanner for unit tests.
+#[cfg(test)]
+pub(super) fn scan_rare_ctrl_for_test(src: SourceBytes<'_>) -> (u32, Flag) {
+    bytes::scan_rare_ctrl_and_non_ascii(src)
+}
+
 /// Stateful per-worker file screener and table preparer.
 pub(super) struct ScreenerService<E, I> {
     /// Predicate evaluator used for file-path guards.
@@ -89,13 +97,17 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerService<E, I> {
                 admitted: Vec::new(),
                 admitted_bits: Vec::new(),
                 present_bits: Vec::new(),
-                lit_chunk_scanned: Vec::new(),
+                checked_bits: Vec::new(),
+                lit_chunk_state: Vec::new(),
+                lit_sub_state: Vec::new(),
                 single_byte_cache: Vec::new(),
                 ci_present_bits: Vec::new(),
                 ci_chunk_scanned: Vec::new(),
                 finder_cache: Vec::new(),
                 regex_cache: Vec::new(),
                 non_ascii_verdict: Verdict::Pending,
+                rare_ctrl_mask: CtrlMaskCache::Pending,
+                max_line_len: MaxLineLenCache::Pending,
                 backslash_verdict: Verdict::Pending,
                 file_descend: DescendBits::empty(),
                 descend_unknown: Flag::Lowered,
@@ -125,10 +137,20 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerService<E, I> {
                 kind_flags: Vec::new(),
                 kind_tok_scratch: Vec::new(),
                 trie_live: Vec::new(),
+                cached_tables_program: 0,
+                cached_delta_words: Vec::new(),
+                cached_extra_descend: DescendBits::empty(),
+                cached_descend_unknown: Flag::Lowered,
                 rule_has_emit: Vec::new(),
                 hit_rules: Vec::new(),
             },
         }
+    }
+
+    /// Inspect the cached `BaseAdmitState::program_id` stored in worker scratch (unit tests only).
+    #[cfg(test)]
+    pub(super) const fn cached_tables_program_for_test(&self) -> u64 {
+        self.scratch.cached_tables_program
     }
 
     /// Reset Phase-1 hit tracking buffers while capping retained capacities.

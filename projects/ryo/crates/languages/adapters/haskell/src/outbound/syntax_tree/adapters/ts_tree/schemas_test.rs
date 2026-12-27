@@ -1,21 +1,26 @@
-//! Unit tests for `ts_tree::schemas` span conversion and Haskell grammar tables.
+//! Unit tests for `ts_tree::schemas` flat-node layout, field encoding, and span helpers.
 
-use super::super::schemas::{self, TsRangeSpanSchema};
+use super::super::schemas;
+use super::super::types::HsFlatNode;
 use crate::cases::{self, Case, CaseName, Expect, Word};
-use crate::domain::labels::types::Field;
-use ryo_language::{ByteSpan, Offset};
-use tree_sitter::Language;
+use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
+use ryo_parser::{NodeIndex, SiblingPosition, SourceOffset, SourceSpan};
+use ryo_parser_haskell::{HaskellField, HaskellNodeKind};
 
 #[derive(Clone, Copy, Debug)]
 enum Given {
-    RangeSpan,
-    OperatorFieldMapped,
+    FlatNodeSize,
+    FlatSpan,
+    OperatorFieldRoundtrip,
+    LeafClassification,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Seen {
+    Size(usize),
     Span(ByteSpan),
-    FieldMapped(bool),
+    FieldCode(FieldCode),
+    LeafPair(Flag, Flag),
 }
 
 type Input = Given;
@@ -24,33 +29,51 @@ type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("ts_range_span_schema_converts_offsets"),
+        name: CaseName("flat_haskell_node_is_exactly_16_bytes"),
         word: Word::Succeeds,
-        input: || Given::RangeSpan,
+        input: || Given::FlatNodeSize,
+        expect: Expect::Value(Seen::Size(16_usize)),
+    },
+    Case {
+        name: CaseName("flat_span_projects_exact_byte_range"),
+        word: Word::Succeeds,
+        input: || Given::FlatSpan,
         expect: Expect::Value(Seen::Span(ByteSpan {
             start: Offset(4_u32),
             end: Offset(9_u32),
         })),
     },
     Case {
-        name: CaseName("grammar_tables_map_operator_field"),
+        name: CaseName("field_code_roundtrips_operator_field"),
         word: Word::Succeeds,
-        input: || Given::OperatorFieldMapped,
-        expect: Expect::Value(Seen::FieldMapped(true)),
+        input: || Given::OperatorFieldRoundtrip,
+        expect: Expect::Value(Seen::FieldCode(FieldCode(57_u16))),
+    },
+    Case {
+        name: CaseName("leaf_classification_distinguishes_variable_and_apply"),
+        word: Word::Succeeds,
+        input: || Given::LeafClassification,
+        expect: Expect::Value(Seen::LeafPair(Flag::Raised, Flag::Lowered)),
     },
 ];
 
 fn subject(input: Given) -> Seen {
     match input {
-        Given::RangeSpan => Seen::Span(ByteSpan::from(TsRangeSpanSchema {
-            start: 4_usize,
-            end: 9_usize,
-        })),
-        Given::OperatorFieldMapped => {
-            let lang = Language::new(tree_sitter_haskell::LANGUAGE);
-            let tables = schemas::build_tables(&lang);
-            Seen::FieldMapped(schemas::ts_field_id_for(&tables, Field::Operator) != 0_u16)
+        Given::FlatNodeSize => Seen::Size(size_of::<HsFlatNode>()),
+        Given::FlatSpan => Seen::Span(schemas::flat_span(HsFlatNode::new(
+            HaskellNodeKind::Variable,
+            HaskellField::None,
+            SourceSpan::new(SourceOffset::from(4_u32), SourceOffset::from(9_u32)),
+            NodeIndex::try_from(1_u32).unwrap_or(NodeIndex::ROOT),
+            SiblingPosition::Only,
+        ))),
+        Given::OperatorFieldRoundtrip => {
+            Seen::FieldCode(schemas::flat_field_code(HaskellField::Operator))
         }
+        Given::LeafClassification => Seen::LeafPair(
+            schemas::flat_is_leaf(HaskellNodeKind::Variable),
+            schemas::flat_is_leaf(HaskellNodeKind::Apply),
+        ),
     }
 }
 

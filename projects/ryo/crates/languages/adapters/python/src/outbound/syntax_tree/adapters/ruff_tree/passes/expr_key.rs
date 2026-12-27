@@ -8,10 +8,11 @@ use super::super::constants::{
     KEY_YIELD_OPEN,
 };
 use super::super::schemas;
-use super::super::types::{FactMiss, KeyBuffer, SourceText};
+use super::super::types::{FactMiss, SourceText};
 use core::fmt::{Arguments, Write as _};
 use ruff_python_ast::{AnyNodeRef, CmpOp, DictItem, Expr, ExprRef, Keyword, Number};
 use ruff_text_size::Ranged as _;
+use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 
 /// Lowercase hexadecimal ASCII table for encoding byte literals without `fmt::Write`.
@@ -32,36 +33,89 @@ enum KeyWork<'a> {
 }
 
 /// Cohesive iterative serializer building a canonical structural expression key.
-struct KeyBuilder<'a, 'src> {
+struct KeyBuilder<'a, 'src, 'buf> {
     /// Source slice used for raw fallback formatting of non-structural expressions.
     source: SourceText<'src>,
-    /// Output buffer accumulating the canonical expression key.
-    out: KeyBuffer,
+    /// Reusable output buffer accumulating the canonical expression key.
+    out: &'buf mut String,
     /// Worklist of pending delimiters, tokens, and child expressions.
     stack: Vec<KeyWork<'a>>,
 }
 
-impl<'a> KeyBuilder<'a, '_> {
-    /// Append formatted text into `self.out` (infallible on `String`).
-    fn append_fmt(&mut self, args: Arguments<'_>) {
-        if let Err(err) = self.out.0.write_fmt(args) {
-            debug_assert!(
-                matches!(err, core::fmt::Error),
-                "String fmt::Write never fails"
-            );
+/// Append formatted text into `out` (infallible on `String`).
+#[inline]
+fn push_fmt(out: &mut String, args: Arguments<'_>) {
+    if let Err(err) = out.write_fmt(args) {
+        debug_assert!(
+            matches!(err, core::fmt::Error),
+            "String fmt::Write never fails"
+        );
+    }
+}
+
+/// Append lowercase hex-encoded bytes for one `BytesLiteral` part into `out`.
+#[inline]
+fn push_bytes_part(out: &mut String, part: &[u8]) {
+    for &byte in part {
+        let hi = usize::from(byte >> 4_u8);
+        let lo = usize::from(byte & 0x0f_u8);
+        if let (Some(&high), Some(&low)) = (HEX_DIGITS.get(hi), HEX_DIGITS.get(lo)) {
+            out.push(char::from(high));
+            out.push(char::from(low));
         }
     }
+}
 
-    /// Append lowercase hex-encoded bytes for one `BytesLiteral` part into `self.out`.
-    fn write_bytes_part(&mut self, part: &[u8]) {
-        for &byte in part {
-            let hi = usize::from(byte >> 4_u8);
-            let lo = usize::from(byte & 0x0f_u8);
-            if let (Some(&high), Some(&low)) = (HEX_DIGITS.get(hi), HEX_DIGITS.get(lo)) {
-                self.out.0.push(char::from(high));
-                self.out.0.push(char::from(low));
-            }
+/// Serialize a terminal leaf expression directly into `out` without allocating a worklist stack.
+fn write_leaf_expr(expr: ExprRef<'_>, out: &mut String) -> Flag {
+    if let ExprRef::Name(node) = expr {
+        out.push_str(KEY_NAME_OPEN);
+        out.push_str(schemas::nfkc_ident(node.id.as_str()).as_ref());
+        out.push(')');
+        Flag::Raised
+    } else if matches!(expr, ExprRef::NoneLiteral(_)) {
+        out.push_str(KEY_NONE);
+        Flag::Raised
+    } else if matches!(expr, ExprRef::EllipsisLiteral(_)) {
+        out.push_str(KEY_ELLIPSIS);
+        Flag::Raised
+    } else if let ExprRef::BooleanLiteral(node) = expr {
+        out.push_str(if node.value {
+            KEY_BOOL_TRUE
+        } else {
+            KEY_BOOL_FALSE
+        });
+        Flag::Raised
+    } else if let ExprRef::NumberLiteral(node) = expr {
+        match &node.value {
+            Number::Int(val) => push_fmt(out, format_args!("Int({val})")),
+            Number::Float(val) => push_fmt(out, format_args!("Float({:x})", val.to_bits())),
+            Number::Complex { real, imag } => push_fmt(
+                out,
+                format_args!("Complex({:x},{:x})", real.to_bits(), imag.to_bits()),
+            ),
         }
+        Flag::Raised
+    } else if let ExprRef::StringLiteral(node) = expr {
+        let text = node.value.to_str();
+        push_fmt(out, format_args!("Str({}:{text})", text.len()));
+        Flag::Raised
+    } else if let ExprRef::BytesLiteral(node) = expr {
+        out.push_str(KEY_BYTES_OPEN);
+        for part in &node.value {
+            push_bytes_part(out, part.as_slice());
+        }
+        out.push(')');
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+impl<'a> KeyBuilder<'a, '_, '_> {
+    /// Append formatted text into `self.out` (infallible on `String`).
+    fn append_fmt(&mut self, args: Arguments<'_>) {
+        push_fmt(self.out, args);
     }
 
     /// Queue a comma-separated sequence of typed expressions onto `self.stack` in reverse source order.
@@ -116,50 +170,18 @@ impl<'a> KeyBuilder<'a, '_> {
 
     /// Expand literal and access expressions into `self.out` and `self.stack`.
     fn expand_literal_or_access(&mut self, expr: ExprRef<'a>) {
-        if let ExprRef::Name(node) = expr {
-            self.out.0.push_str(KEY_NAME_OPEN);
-            self.out
-                .0
-                .push_str(schemas::nfkc_ident(node.id.as_str()).as_ref());
-            self.out.0.push(')');
-        } else if matches!(expr, ExprRef::NoneLiteral(_)) {
-            self.out.0.push_str(KEY_NONE);
-        } else if matches!(expr, ExprRef::EllipsisLiteral(_)) {
-            self.out.0.push_str(KEY_ELLIPSIS);
-        } else if let ExprRef::BooleanLiteral(node) = expr {
-            self.out.0.push_str(if node.value {
-                KEY_BOOL_TRUE
-            } else {
-                KEY_BOOL_FALSE
-            });
-        } else if let ExprRef::NumberLiteral(node) = expr {
-            match &node.value {
-                Number::Int(val) => self.append_fmt(format_args!("Int({val})")),
-                Number::Float(val) => self.append_fmt(format_args!("Float({:x})", val.to_bits())),
-                Number::Complex { real, imag } => self.append_fmt(format_args!(
-                    "Complex({:x},{:x})",
-                    real.to_bits(),
-                    imag.to_bits()
-                )),
-            }
-        } else if let ExprRef::StringLiteral(node) = expr {
-            let text = node.value.to_str();
-            self.append_fmt(format_args!("Str({}:{text})", text.len()));
-        } else if let ExprRef::BytesLiteral(node) = expr {
-            self.out.0.push_str(KEY_BYTES_OPEN);
-            for part in &node.value {
-                self.write_bytes_part(part.as_slice());
-            }
-            self.out.0.push(')');
-        } else if let ExprRef::Attribute(node) = expr {
-            self.out.0.push_str(KEY_ATTR_OPEN);
+        if write_leaf_expr(expr, self.out) == Flag::Raised {
+            return;
+        }
+        if let ExprRef::Attribute(node) = expr {
+            self.out.push_str(KEY_ATTR_OPEN);
             self.stack.push(KeyWork::Char(')'));
             self.stack.push(KeyWork::Ident(node.attr.as_str()));
             self.stack.push(KeyWork::Char('.'));
             self.stack
                 .push(KeyWork::Expr(ExprRef::from(node.value.as_ref())));
         } else if let ExprRef::Subscript(node) = expr {
-            self.out.0.push_str(KEY_SUB_OPEN);
+            self.out.push_str(KEY_SUB_OPEN);
             self.stack.push(KeyWork::Str(KEY_SUB_CLOSE));
             self.stack
                 .push(KeyWork::Expr(ExprRef::from(node.slice.as_ref())));
@@ -167,7 +189,7 @@ impl<'a> KeyBuilder<'a, '_> {
             self.stack
                 .push(KeyWork::Expr(ExprRef::from(node.value.as_ref())));
         } else if let ExprRef::Slice(node) = expr {
-            self.out.0.push_str(KEY_SLICE_OPEN);
+            self.out.push_str(KEY_SLICE_OPEN);
             self.stack.push(KeyWork::Char(')'));
             if let Some(step) = &node.step {
                 self.stack.push(KeyWork::Expr(ExprRef::from(step.as_ref())));
@@ -207,7 +229,7 @@ impl<'a> KeyBuilder<'a, '_> {
             self.stack.push(KeyWork::Char(')'));
             self.push_expr_list(&node.values);
         } else if let ExprRef::Compare(node) = expr {
-            self.out.0.push_str(KEY_CMP_OPEN);
+            self.out.push_str(KEY_CMP_OPEN);
             self.stack.push(KeyWork::Char(')'));
             if let Some(tail) = node.operands.get(1..) {
                 self.push_compare_tail(&node.ops, tail);
@@ -216,7 +238,7 @@ impl<'a> KeyBuilder<'a, '_> {
                 self.stack.push(KeyWork::Expr(ExprRef::from(first)));
             }
         } else if let ExprRef::Call(node) = expr {
-            self.out.0.push_str(KEY_CALL_OPEN);
+            self.out.push_str(KEY_CALL_OPEN);
             self.stack.push(KeyWork::Str(KEY_SUB_CLOSE));
             self.push_keywords(&node.arguments.keywords);
             self.stack.push(KeyWork::Char(';'));
@@ -225,19 +247,19 @@ impl<'a> KeyBuilder<'a, '_> {
             self.stack
                 .push(KeyWork::Expr(ExprRef::from(node.func.as_ref())));
         } else if let ExprRef::Tuple(node) = expr {
-            self.out.0.push_str(KEY_TUPLE_OPEN);
+            self.out.push_str(KEY_TUPLE_OPEN);
             self.stack.push(KeyWork::Char(')'));
             self.push_expr_list(&node.elts);
         } else if let ExprRef::List(node) = expr {
-            self.out.0.push_str(KEY_LIST_OPEN);
+            self.out.push_str(KEY_LIST_OPEN);
             self.stack.push(KeyWork::Char(')'));
             self.push_expr_list(&node.elts);
         } else if let ExprRef::Set(node) = expr {
-            self.out.0.push_str(KEY_SET_OPEN);
+            self.out.push_str(KEY_SET_OPEN);
             self.stack.push(KeyWork::Char(')'));
             self.push_expr_list(&node.elts);
         } else if let ExprRef::Dict(node) = expr {
-            self.out.0.push_str(KEY_DICT_OPEN);
+            self.out.push_str(KEY_DICT_OPEN);
             self.stack.push(KeyWork::Char(')'));
             self.push_dict_items(&node.items);
         } else {
@@ -249,13 +271,13 @@ impl<'a> KeyBuilder<'a, '_> {
     fn expand_other_expr(&mut self, expr: ExprRef<'a>) {
         match expr {
             ExprRef::Starred(node) => {
-                self.out.0.push_str(KEY_STAR_OPEN);
+                self.out.push_str(KEY_STAR_OPEN);
                 self.stack.push(KeyWork::Char(')'));
                 self.stack
                     .push(KeyWork::Expr(ExprRef::from(node.value.as_ref())));
             }
             ExprRef::If(node) => {
-                self.out.0.push_str(KEY_IF_OPEN);
+                self.out.push_str(KEY_IF_OPEN);
                 self.stack.push(KeyWork::Char(')'));
                 self.stack
                     .push(KeyWork::Expr(ExprRef::from(node.orelse.as_ref())));
@@ -267,13 +289,13 @@ impl<'a> KeyBuilder<'a, '_> {
                     .push(KeyWork::Expr(ExprRef::from(node.test.as_ref())));
             }
             ExprRef::Await(node) => {
-                self.out.0.push_str(KEY_AWAIT_OPEN);
+                self.out.push_str(KEY_AWAIT_OPEN);
                 self.stack.push(KeyWork::Char(')'));
                 self.stack
                     .push(KeyWork::Expr(ExprRef::from(node.value.as_ref())));
             }
             ExprRef::Named(node) => {
-                self.out.0.push_str(KEY_NAMED_OPEN);
+                self.out.push_str(KEY_NAMED_OPEN);
                 self.stack.push(KeyWork::Char(')'));
                 self.stack
                     .push(KeyWork::Expr(ExprRef::from(node.value.as_ref())));
@@ -282,14 +304,14 @@ impl<'a> KeyBuilder<'a, '_> {
                     .push(KeyWork::Expr(ExprRef::from(node.target.as_ref())));
             }
             ExprRef::Yield(node) => {
-                self.out.0.push_str(KEY_YIELD_OPEN);
+                self.out.push_str(KEY_YIELD_OPEN);
                 self.stack.push(KeyWork::Char(')'));
                 if let Some(val) = &node.value {
                     self.stack.push(KeyWork::Expr(ExprRef::from(val.as_ref())));
                 }
             }
             ExprRef::YieldFrom(node) => {
-                self.out.0.push_str(KEY_YIELD_FROM_OPEN);
+                self.out.push_str(KEY_YIELD_FROM_OPEN);
                 self.stack.push(KeyWork::Char(')'));
                 self.stack
                     .push(KeyWork::Expr(ExprRef::from(node.value.as_ref())));
@@ -304,11 +326,11 @@ impl<'a> KeyBuilder<'a, '_> {
             | ExprRef::IpyEscapeCommand(_) => {
                 let start = usize::from(expr.range().start());
                 let end = usize::from(expr.range().end());
-                self.out.0.push_str(KEY_RAW_OPEN);
+                self.out.push_str(KEY_RAW_OPEN);
                 if let Some(slice) = self.source.0.get(start..end) {
-                    self.out.0.push_str(slice);
+                    self.out.push_str(slice);
                 }
-                self.out.0.push(')');
+                self.out.push(')');
             }
             ExprRef::Name(_)
             | ExprRef::NoneLiteral(_)
@@ -333,24 +355,25 @@ impl<'a> KeyBuilder<'a, '_> {
     }
 }
 
-/// Canonical structural key over a Python expression, ignoring formatting, parens, and quote style.
-pub(super) fn expression_key(
+/// Write a canonical structural expression key into caller-owned `out` (zero alloc on leaf expressions).
+pub(in super::super) fn write_expression_key(
     node: AnyNodeRef<'_>,
     source: SourceText<'_>,
-) -> Result<SyntaxValue, FactMiss> {
+    out: &mut String,
+) -> Result<(), FactMiss> {
     let expr = node.as_expr_ref().ok_or(FactMiss::Inapplicable)?;
+    out.clear();
+    if write_leaf_expr(expr, out) == Flag::Raised {
+        return Ok(());
+    }
     let mut stack = Vec::with_capacity(16);
     stack.push(KeyWork::Expr(expr));
-    let mut builder = KeyBuilder {
-        source,
-        out: KeyBuffer(String::with_capacity(64)),
-        stack,
-    };
+    let mut builder = KeyBuilder { source, out, stack };
     while let Some(item) = builder.stack.pop() {
         match item {
-            KeyWork::Str(text) => builder.out.0.push_str(text),
-            KeyWork::Char(ch) => builder.out.0.push(ch),
-            KeyWork::Ident(name) => builder.out.0.push_str(schemas::nfkc_ident(name).as_ref()),
+            KeyWork::Str(text) => builder.out.push_str(text),
+            KeyWork::Char(ch) => builder.out.push(ch),
+            KeyWork::Ident(name) => builder.out.push_str(schemas::nfkc_ident(name).as_ref()),
             KeyWork::CmpOp(op) => builder.append_fmt(format_args!(",{op:?},")),
             KeyWork::Expr(cur) => match cur {
                 ExprRef::Name(_)
@@ -389,5 +412,15 @@ pub(super) fn expression_key(
             },
         }
     }
-    Ok(SyntaxValue::Text(builder.out.0.into()))
+    Ok(())
+}
+
+/// Canonical structural key over a Python expression, ignoring formatting, parens, and quote style.
+pub(super) fn expression_key(
+    node: AnyNodeRef<'_>,
+    source: SourceText<'_>,
+) -> Result<SyntaxValue, FactMiss> {
+    let mut out = String::with_capacity(64);
+    write_expression_key(node, source, &mut out)?;
+    Ok(SyntaxValue::Text(out.into()))
 }

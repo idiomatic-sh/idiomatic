@@ -1,9 +1,7 @@
 //! Lexical token projection and lazy JSONC comment collection.
 
 use super::super::schemas;
-use super::super::types::{
-    FlatJsonNode, FlatKind, JsonNode, LazyJsonTokens, ScannedJsonToken, SourceText,
-};
+use super::super::types::{JsonNode, LazyJsonTokens, SourceText};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
@@ -14,7 +12,10 @@ use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, SyntaxToken, TokenSelection, TokenSignificance,
 };
-use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
+use ryo_language::walk::concepts::syntax_tree::service::slice_tokens_in_span;
+use ryo_language::{ByteSpan, FieldCode, KindBits, Offset};
+use ryo_parser::FlatNode;
+use ryo_parser_json::{JsonField, JsonNodeKind};
 
 /// Map a `jsonc_parser` scanned token to its JSON `KindBits`.
 pub(in super::super) fn token_kind(token: &Scanned<'_>) -> KindBits {
@@ -36,7 +37,7 @@ pub(in super::super) fn token_kind(token: &Scanned<'_>) -> KindBits {
 }
 
 /// Lazily scan all lexical tokens and compute their exact `KindMask` in one linear pass.
-pub(in super::super) fn scan_tokens(source: SourceText<'_>) -> LazyJsonTokens {
+pub(in super::super) fn scan_tokens(source: SourceText<'_>, bom: Offset) -> LazyJsonTokens {
     let mut tokens = Vec::with_capacity((source.0.len() / 4_usize).max(8_usize));
     let mut mask = KindMask::EMPTY;
     let mut prev_end = 0_usize;
@@ -47,12 +48,16 @@ pub(in super::super) fn scan_tokens(source: SourceText<'_>) -> LazyJsonTokens {
         let end = scanner.token_end();
         if start > prev_end {
             mask.extend([ws_kind]);
-            tokens.push(ScannedJsonToken {
-                range: Range {
-                    start: prev_end,
-                    end: start,
-                },
+            tokens.push(SyntaxToken {
                 kind: ws_kind,
+                field: FieldCode::NO_FIELD,
+                span: schemas::range_span(
+                    Range {
+                        start: prev_end,
+                        end: start,
+                    },
+                    bom,
+                ),
                 significance: TokenSignificance::Trivia,
             });
         }
@@ -72,21 +77,26 @@ pub(in super::super) fn scan_tokens(source: SourceText<'_>) -> LazyJsonTokens {
             | Scanned::Null => TokenSignificance::Significant,
         };
         mask.extend([kind]);
-        tokens.push(ScannedJsonToken {
-            range: Range { start, end },
+        tokens.push(SyntaxToken {
             kind,
+            field: FieldCode::NO_FIELD,
+            span: schemas::range_span(Range { start, end }, bom),
             significance,
         });
         prev_end = end;
     }
     if prev_end < source.0.len() {
         mask.extend([ws_kind]);
-        tokens.push(ScannedJsonToken {
-            range: Range {
-                start: prev_end,
-                end: source.0.len(),
-            },
+        tokens.push(SyntaxToken {
             kind: ws_kind,
+            field: FieldCode::NO_FIELD,
+            span: schemas::range_span(
+                Range {
+                    start: prev_end,
+                    end: source.0.len(),
+                },
+                bom,
+            ),
             significance: TokenSignificance::Trivia,
         });
     }
@@ -96,71 +106,11 @@ pub(in super::super) fn scan_tokens(source: SourceText<'_>) -> LazyJsonTokens {
     }
 }
 
-/// Stateful token emitter appending filtered `ScannedJsonToken`s into `out`.
-struct TokenEmitter<'a> {
-    /// Full scanned token slice for the file.
-    tokens: &'a [ScannedJsonToken],
-    /// Leading BOM byte shift.
-    bom: Offset,
-    /// Caller's token selection filter.
-    selection: TokenSelection,
-    /// Destination token sink.
-    out: &'a mut Vec<SyntaxToken>,
-}
-
-impl TokenEmitter<'_> {
-    /// Push `tok` into `self.out` when accepted by `self.selection`.
-    #[inline]
-    fn push_matching(&mut self, tok: ScannedJsonToken) {
-        let include = match self.selection {
-            TokenSelection::All => Flag::Raised,
-            TokenSelection::SignificantOnly => {
-                if tok.significance == TokenSignificance::Significant {
-                    Flag::Raised
-                } else {
-                    Flag::Lowered
-                }
-            }
-            TokenSelection::Only(mask) => mask[tok.kind],
-        };
-        if include == Flag::Raised {
-            self.out.push(SyntaxToken {
-                kind: tok.kind,
-                field: FieldCode::NO_FIELD,
-                span: schemas::range_span(tok.range, self.bom),
-                significance: tok.significance,
-            });
-        }
-    }
-
-    /// Binary-search and append all tokens contained in `[start_local, end_local)` in `O(log T + k)`.
-    fn emit_in_range(&mut self, start_local: usize, end_local: usize) {
-        if start_local >= end_local {
-            return;
-        }
-        let first_idx = self
-            .tokens
-            .partition_point(|tok| tok.range.end <= start_local);
-        let Some(tail) = self.tokens.get(first_idx..) else {
-            return;
-        };
-        for &tok in tail {
-            if tok.range.start >= end_local {
-                break;
-            }
-            if tok.range.start < start_local || tok.range.end > end_local {
-                continue;
-            }
-            self.push_matching(tok);
-        }
-    }
-}
-
 /// Collect direct lexical tokens owned by `node` (excluding tokens inside direct child AST nodes).
 pub(in super::super) fn direct_tokens(
-    nodes: &[FlatJsonNode],
+    nodes: &[FlatNode<JsonNodeKind, JsonField>],
     node: JsonNode,
-    tokens: &[ScannedJsonToken],
+    tokens: &[SyntaxToken],
     bom: Offset,
     source_len: Offset,
     selection: TokenSelection,
@@ -170,85 +120,43 @@ pub(in super::super) fn direct_tokens(
         return;
     };
     let span = schemas::flat_node_span(flat, bom, source_len);
-    let shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
-    let start_local = usize::try_from(u32::from(span.start))
-        .unwrap_or(0_usize)
-        .saturating_sub(shift);
-    let end_local = usize::try_from(u32::from(span.end))
-        .unwrap_or(0_usize)
-        .saturating_sub(shift);
-    let mut emitter = TokenEmitter {
-        tokens,
-        bom,
-        selection,
-        out,
-    };
-    let mut cursor = start_local;
+    let mut cursor = span.start;
     if matches!(
-        flat.kind,
-        FlatKind::JsonText | FlatKind::Object | FlatKind::Array | FlatKind::Member
+        flat.kind(),
+        JsonNodeKind::JsonText | JsonNodeKind::Object | JsonNodeKind::Array | JsonNodeKind::Member
     ) {
+        let end_idx = u32::from(flat.subtree_end());
         let mut child = node.0.saturating_add(1_u32);
-        while child < flat.subtree_end {
+        while child < end_idx {
             let Some(&child_flat) = nodes.get(schemas::u32_to_usize(child)) else {
                 break;
             };
-            let child_start = schemas::u32_to_usize(child_flat.start);
-            let child_end = schemas::u32_to_usize(child_flat.end);
-            if child_start > cursor {
-                emitter.emit_in_range(cursor, child_start.min(end_local));
+            let child_span = schemas::flat_node_span(child_flat, bom, source_len);
+            if child_span.start > cursor {
+                slice_tokens_in_span(
+                    tokens,
+                    ByteSpan {
+                        start: cursor,
+                        end: child_span.start.min(span.end),
+                    },
+                    selection,
+                    out,
+                );
             }
-            cursor = cursor.max(child_end);
-            child = child_flat.subtree_end;
+            cursor = cursor.max(child_span.end);
+            child = u32::from(child_flat.subtree_end());
         }
     }
-    if cursor < end_local {
-        emitter.emit_in_range(cursor, end_local);
-    }
-}
-
-/// Binary-search and append all tokens contained in `span` matching `selection` in `O(log T + k)`.
-pub(in super::super) fn span_tokens(
-    tokens: &[ScannedJsonToken],
-    span: ByteSpan,
-    bom: Offset,
-    selection: TokenSelection,
-    out: &mut Vec<SyntaxToken>,
-) {
-    if span.start >= span.end {
-        return;
-    }
-    let shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
-    let start_local = usize::try_from(u32::from(span.start))
-        .unwrap_or(0_usize)
-        .saturating_sub(shift);
-    let end_local = usize::try_from(u32::from(span.end))
-        .unwrap_or(0_usize)
-        .saturating_sub(shift);
-    let mut emitter = TokenEmitter {
-        tokens,
-        bom,
-        selection,
-        out,
-    };
-    emitter.emit_in_range(start_local, end_local);
-}
-
-/// Append all tokens in `tokens` matching `selection` in one linear `O(T)` pass.
-pub(in super::super) fn file_tokens(
-    tokens: &[ScannedJsonToken],
-    bom: Offset,
-    selection: TokenSelection,
-    out: &mut Vec<SyntaxToken>,
-) {
-    let mut emitter = TokenEmitter {
-        tokens,
-        bom,
-        selection,
-        out,
-    };
-    for &tok in tokens {
-        emitter.push_matching(tok);
+    if cursor < span.end {
+        slice_tokens_in_span(
+            tokens,
+            ByteSpan {
+                start: cursor,
+                end: span.end,
+            },
+            selection,
+            out,
+        );
     }
 }
 

@@ -13,10 +13,9 @@ use crate::direct_match::concepts::{
     evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
 };
 use crate::direct_match::interface::DirectMatchServicePort as _;
+use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::internal::{AncKindsRef, DirectBoundNode};
-use crate::direct_match::schema::{
-    BoundSlot, ClauseId, FileContext, NodeIdentity, SourceBytes, StructuralHit,
-};
+use crate::direct_match::schema::{BoundSlot, ClauseId, FileContext, NodeIdentity, SourceBytes};
 use crate::factory as direct_factory;
 use crate::walk_runner;
 use instrumentation::Off;
@@ -234,46 +233,45 @@ fn extraction_honors_policy_suppression() {
     );
 }
 
-/// Build a 2-slot `StructuralHit` for `(fn_node, name_node)` in `multi_fn_provider()`.
-fn make_fn_hit(
+/// Append a 2-slot structural hit for `(fn_node, name_node)` in `multi_fn_provider()`.
+fn push_fn_hit(
+    slab: &mut HitSlab<usize>,
     clause: ClauseId,
     fn_node: usize,
     fn_span: (u32, u32),
     name_node: usize,
     name_span: (u32, u32),
-) -> StructuralHit<usize> {
-    StructuralHit {
-        clause,
-        bindings: vec![
-            BoundSlot {
-                slot: Count(0_usize),
-                id: NodeIdentity {
-                    start: Offset(fn_span.0),
-                    end: Offset(fn_span.1),
-                    kind: KindBits(1_u16),
-                },
+) {
+    let bindings = [
+        BoundSlot {
+            slot: Count(0_usize),
+            id: NodeIdentity {
                 start: Offset(fn_span.0),
                 end: Offset(fn_span.1),
-                field_index: Count(0_usize),
-                node: DirectBoundNode::Node(fn_node),
-                anc_ref: AncKindsRef::None,
+                kind: KindBits(1_u16),
             },
-            BoundSlot {
-                slot: Count(1_usize),
-                id: NodeIdentity {
-                    start: Offset(name_span.0),
-                    end: Offset(name_span.1),
-                    kind: KindBits(2_u16),
-                },
+            start: Offset(fn_span.0),
+            end: Offset(fn_span.1),
+            field_index: Count(0_usize),
+            node: DirectBoundNode::Node(fn_node),
+            anc_ref: AncKindsRef::None,
+        },
+        BoundSlot {
+            slot: Count(1_usize),
+            id: NodeIdentity {
                 start: Offset(name_span.0),
                 end: Offset(name_span.1),
-                field_index: Count(0_usize),
-                node: DirectBoundNode::Node(name_node),
-                anc_ref: AncKindsRef::None,
+                kind: KindBits(2_u16),
             },
-        ],
-        anc_counts: Vec::new(),
-    }
+            start: Offset(name_span.0),
+            end: Offset(name_span.1),
+            field_index: Count(0_usize),
+            node: DirectBoundNode::Node(name_node),
+            anc_ref: AncKindsRef::None,
+        },
+    ];
+    slab.push_raw(clause, &bindings, &[])
+        .expect("push fn hit into slab");
 }
 
 /// R2-P0-14: exclusion clauses omit excluded spans during extraction identically to ordinary matching.
@@ -297,34 +295,38 @@ fn extraction_honors_exclusion_clauses() {
     let tree = super::MiniTree(&provider);
     let session = make_eval_session(&eval_unit, &tree);
 
-    let hit0 = make_fn_hit(
+    let mut hits = HitSlab::new();
+    push_fn_hit(
+        &mut hits,
         ClauseId(0_usize),
         1_usize,
         (0_u32, 11_u32),
         2_usize,
         (3_u32, 6_u32),
     );
-    let hit1 = make_fn_hit(
+    push_fn_hit(
+        &mut hits,
         ClauseId(0_usize),
         7_usize,
         (24_u32, 36_u32),
         8_usize,
         (27_u32, 31_u32),
     );
-    let excl_hit = StructuralHit {
-        clause: excl_cid,
-        bindings: hit0.bindings.clone(),
-        anc_counts: Vec::new(),
-    };
-    let mut excl_rows = Vec::new();
-    session
+    push_fn_hit(
+        &mut hits,
+        excl_cid,
+        1_usize,
+        (0_u32, 11_u32),
+        2_usize,
+        (3_u32, 6_u32),
+    );
+    let excl_rows = session
         .extract(
             &excl_prog.direct,
             &excl_prog.specs,
             FileContext::from("src/m.rs"),
             SourceBytes::from(src.as_bytes()),
-            vec![hit0, hit1, excl_hit],
-            &mut excl_rows,
+            &mut hits,
         )
         .expect("extract with exclusion");
     assert_eq!(

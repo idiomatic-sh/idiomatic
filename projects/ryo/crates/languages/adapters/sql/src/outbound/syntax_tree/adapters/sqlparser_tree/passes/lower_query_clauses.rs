@@ -16,9 +16,29 @@ use crate::domain::tokens::types::Token as SqlToken;
 use ryo_language::ByteSpan;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, TokenSignificance};
 use sqlparser::ast::{
-    GroupByExpr, LimitClause, OrderBy, OrderByExpr, OrderByKind, OrderBySort, SetOperator,
+    GroupByExpr, Ident, LimitClause, OrderBy, OrderByExpr, OrderByKind, OrderBySort, SetOperator,
     SetQuantifier,
 };
+
+/// Trailing alias metadata attached to a `SelectItem` after its operand expression is lowered.
+#[derive(Clone, Copy)]
+pub(super) enum SelectItemTail<'a> {
+    /// Unnamed projection expression with no alias.
+    None,
+    /// Single `AS alias` or bare `alias`.
+    Alias(&'a Ident),
+    /// Multi-alias projection expression.
+    Aliases(&'a [Ident]),
+}
+
+/// Keyword spelling variant for a SQL `VALUES` / `VALUE` table constructor.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ValueKeywordForm {
+    /// Standard plural `VALUES (...)`.
+    Values,
+    /// MySQL singular `VALUE (...)`.
+    Value,
+}
 
 /// Canonical pure SQL set-operation label combining operator and quantifier.
 pub(super) const fn set_operation_label(op: SetOperator, quantifier: SetQuantifier) -> SqlLabel {

@@ -1,4 +1,4 @@
-//! Lazy per-file analysis passes for the `tree-sitter-haskell` adapter.
+//! Lazy per-file analysis passes for the flat-preorder Haskell syntax-tree adapter.
 
 pub(super) mod bindings;
 pub(super) mod expr_key;

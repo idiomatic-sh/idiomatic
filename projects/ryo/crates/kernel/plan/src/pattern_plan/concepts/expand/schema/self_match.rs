@@ -4,13 +4,13 @@ use super::{ExpandedAxis, ExpandedEdge, ExpandedHead, ExpandedPattern};
 use crate::pattern_plan::constants as words;
 use crate::pattern_plan::types::PatternFault;
 use rustc_hash::FxHashMap;
+use ryo_relations::description::types::KindBits;
 use ryo_relations::description::types::KindVocabulary;
 use ryo_ryoql::pattern::types::{
     EdgeKeySpec, ElementClass, PatternEdge, PatternPath, Quantifier, WrittenSpatialFilter,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
-use ryo_tree::tree_read::types::KindBits;
 use std::ops::ControlFlow;
 
 /// Whether a resolved kind set represents an unconstrained wildcard for its class.

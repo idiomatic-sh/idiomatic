@@ -13,8 +13,9 @@ use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as SqlToken;
-use core::fmt::Write as _;
-use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    ExpressionKey, SyntaxValue, encode_float_order, encode_i128_order,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, SyntaxToken};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
@@ -476,17 +477,7 @@ fn numeric_order_key(raw: SqlSlice<'_>, form: SqlNumberForm) -> Result<SyntaxVal
                 debug_assert!(!err.to_string().is_empty(), "parse error must be non-empty");
                 FactMiss::Overflow
             })?;
-            let magnitude = signed.unsigned_abs();
-            let (tag, bits) = if signed < 0_i128 {
-                ('0', !magnitude)
-            } else {
-                ('1', magnitude)
-            };
-            let mut key = String::with_capacity(34_usize);
-            if write!(key, "i{tag}{bits:032x}").is_err() {
-                return Err(FactMiss::Overflow);
-            }
-            Ok(SyntaxValue::Text(key.into()))
+            Ok(encode_i128_order(signed))
         }
         SqlNumberForm::Float => {
             let parsed = raw.0.parse::<f64>().map_err(|err| {
@@ -496,17 +487,7 @@ fn numeric_order_key(raw: SqlSlice<'_>, form: SqlNumberForm) -> Result<SyntaxVal
             if parsed.is_nan() {
                 return Err(FactMiss::Inapplicable);
             }
-            let bits = parsed.to_bits();
-            let ordered = if (bits & (1_u64 << 63_u32)) != 0_u64 {
-                !bits
-            } else {
-                bits ^ (1_u64 << 63_u32)
-            };
-            let mut key = String::with_capacity(17_usize);
-            if write!(key, "f{ordered:016x}").is_err() {
-                return Err(FactMiss::Overflow);
-            }
-            Ok(SyntaxValue::Text(key.into()))
+            Ok(encode_float_order(parsed))
         }
     }
 }

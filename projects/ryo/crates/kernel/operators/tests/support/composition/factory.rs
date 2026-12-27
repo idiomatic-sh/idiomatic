@@ -1,6 +1,5 @@
 //! Shared read-only syntax-tree fixture, policy stub, and pack builders for external tests and replays.
 
-use instrumentation::Instruments;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
@@ -28,12 +27,6 @@ use ryo_language::{
     ByteSpan, Count, FieldCode, Flag, GrammarClosure, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
-use ryo_operators::direct_walk::concepts::file_walker;
-use ryo_operators::direct_walk::concepts::walk_visitor::interface::{
-    NodeVisitorServicePort, VisitStep, WalkVisitorServicePort,
-};
-use ryo_operators::direct_walk::interface::DirectWalkServicePort as _;
-use ryo_operators::direct_walk::schema::{ChildPreload, FileSelection, WalkAction};
 use ryo_plan::pattern_plan::types::{BoundInstructionSelector, BoundPathQuery};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
@@ -44,7 +37,6 @@ use ryo_ryoql::pattern::types::{OccurrenceTest, WitnessSelection};
 use ryo_ryoql::query_tokens::types::WordText;
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 /// Production kind for the synthetic file root.
 pub(crate) const KIND_ROOT: KindBits = KindBits(0);
@@ -424,66 +416,6 @@ impl SyntaxTreeProviderServicePort for FixtureProvider {
     }
 }
 
-/// Counting preorder visitor for `direct_walk` contract and replay verification.
-pub(crate) struct CountingVisitor {
-    /// File selection verdict returned by `enter_file`.
-    pub(crate) selection: FileSelection,
-    /// Shared counter of visited AST nodes.
-    pub(crate) visited: Rc<Cell<usize>>,
-}
-
-/// Default parse selection for `direct_walk` tests and replays.
-pub(crate) const fn parse_selection() -> FileSelection {
-    FileSelection::Parse
-}
-
-/// Per-file counting session bound to one `SyntaxTreeServicePort`.
-pub(crate) struct CountingSession<'a, T>(&'a mut CountingVisitor, &'a T);
-
-impl<'a, T> From<(&'a mut CountingVisitor, &'a T)> for CountingSession<'a, T> {
-    fn from((visitor, tree): (&'a mut CountingVisitor, &'a T)) -> Self {
-        Self(visitor, tree)
-    }
-}
-
-impl WalkVisitorServicePort for CountingVisitor {
-    fn enter_directory(&mut self, _directory: NameText<'_>) -> Result<WalkAction, WalkError> {
-        Ok(WalkAction::Descend)
-    }
-
-    fn enter_file(&mut self, _file: NameText<'_>) -> Result<FileSelection, WalkError> {
-        Ok(self.selection)
-    }
-
-    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
-
-    type Session<'a, T: SyntaxTreeServicePort + 'a>
-        = CountingSession<'a, T>
-    where
-        Self: 'a;
-}
-
-impl<T: SyntaxTreeServicePort> NodeVisitorServicePort<T::Node> for CountingSession<'_, T> {
-    fn preload_children(&self, _kind: KindBits) -> ChildPreload {
-        ChildPreload::Skip
-    }
-
-    fn visit(&mut self, _step: VisitStep<'_, T::Node>) -> Result<WalkAction, WalkError> {
-        let root = self.1.root();
-        debug_assert_eq!(
-            self.1.node(root).kind,
-            KIND_ROOT,
-            "fixture tree root must have KIND_ROOT"
-        );
-        self.0.visited.set(self.0.visited.get() + 1);
-        Ok(WalkAction::Descend)
-    }
-
-    fn finish(&mut self) -> Result<(), WalkError> {
-        Ok(())
-    }
-}
-
 /// Build a 2-plan pack exercising both node-root (`trie_dispatch`, `fast_gate`, `matcher`) and token-root (`token_roots`) execution.
 pub(crate) fn build_sample_pack(target: &str) -> (Vec<GrammarClosure>, Vec<MatchPlan>) {
     let node_plan = MatchPlan {
@@ -573,30 +505,4 @@ pub(crate) fn build_sample_flow() -> (FileFlow, BoundPathQuery, ByteSpan) {
         }],
     );
     (flow, query, owner)
-}
-
-/// Execute `direct_walk` on `FixtureProvider` with injected recorders, returning visited node count.
-pub(crate) fn run_direct_walk(
-    provider: FixtureProvider,
-    source: &[u8],
-    selection: FileSelection,
-    walk_kit: impl Instruments,
-    file_kit: impl Instruments,
-) -> Result<(usize, usize), WalkError> {
-    let visited = Rc::new(Cell::new(0));
-    let walker = file_walker::factory::new(
-        CountingVisitor {
-            selection,
-            visited: Rc::clone(&visited),
-        },
-        file_kit,
-    );
-    let mut direct = ryo_operators::direct_walk::factory::new(provider, walker, walk_kit);
-    let acceptance = direct.walk_file(NameText::from("sample.rs"), ByteSlice::from(source))?;
-    debug_assert_eq!(
-        acceptance,
-        SyntaxAcceptance::Accepted,
-        "fixture walk must accept sample source"
-    );
-    Ok((visited.get(), 1))
 }

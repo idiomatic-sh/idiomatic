@@ -1,7 +1,6 @@
 //! Compile-time provider capability and field-multiplicity contracts.
 
-use super::SyntaxProperty;
-use ryo_tree::tree_read::types::FieldCode;
+use super::{FieldCode, SyntaxProperty};
 
 /// Whether a language provider supports a given [`SyntaxProperty`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -687,3 +687,79 @@ fn dead_fact_zero_and_has_semantic_edge_splits_never_query_tree() {
     assert_eq!(out, vec![ClauseId(0), ClauseId(1)]);
     assert_eq!(tree.sem_edge_calls.get(), 1);
 }
+
+#[test]
+fn dead_binding_target_hash_split_skips_fact_query() {
+    let (_, mut program) = fast_path_test_program();
+    let gate = ClauseFastGate::empty();
+    let hash_entries: Vec<(Box<[u8]>, TrieId)> = [b"alpha", b"bravo", b"charl", b"delta"]
+        .into_iter()
+        .map(|word| (Box::<[u8]>::from(word.as_slice()), TrieId(0)))
+        .collect();
+    let hash_trie = TextTrie::from_entries(hash_entries, ClauseSet::from(vec![0_u16]));
+    assert!(matches!(hash_trie, TextTrie::Hash(_)));
+    program.body.trie_arena = Box::new([
+        TrieNode::SingleLeaf {
+            cid: 0,
+            word: 0,
+            bit: 1_u64,
+            gate,
+        },
+        TrieNode::SingleLeaf {
+            cid: 1,
+            word: 0,
+            bit: 1_u64 << 1_u32,
+            gate,
+        },
+        TrieNode::Split {
+            key: SplitKey::BindingTarget(hash_trie),
+            wildcard: TrieId(1),
+        },
+    ]);
+
+    let tree = CountingTree {
+        fact: NodeFacts {
+            kind: KindBits(1),
+            field: FieldCode(0),
+            span: ByteSpan {
+                start: Offset::from(0_u32),
+                end: Offset::from(5_u32),
+            },
+            tag: OperatorTag::Absent,
+        },
+        fact_calls: std::cell::Cell::new(0),
+        sem_edge_calls: std::cell::Cell::new(0),
+    };
+    let mut svc = super::service::TrieDispatchService::new(Off);
+    let mut out = Vec::new();
+    let admitted_wild_only = [BitWord(0b10_u64)];
+    let live_wild_only = [BitWord(0b110_u64)];
+    let dead_view = active_view(&admitted_wild_only, &live_wild_only);
+
+    svc.reset_file(Count(2));
+    let mut session =
+        <super::service::TrieDispatchService<Off> as TrieDispatchServicePort>::Session::from((
+            &mut svc, &tree,
+        ));
+    session
+        .dispatch(
+            dead_view,
+            TrieDispatchInput {
+                program: &program,
+                source: SourceBytes(b"alpha"),
+                ancestors: &[],
+                root: 0,
+                root_facts: tree.fact,
+                nbytes: SourceBytes(b"alpha"),
+                trie_id: TrieId(2),
+            },
+            &mut out,
+        )
+        .expect("dispatch succeeds");
+    assert_eq!(out, vec![ClauseId(1)]);
+    assert_eq!(
+        tree.fact_calls.get(),
+        0,
+        "dead TextTrie::Hash BindingTarget split must skip tree.fact(BindingTarget) via branch_clauses"
+    );
+}

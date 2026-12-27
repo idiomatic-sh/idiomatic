@@ -8,9 +8,8 @@ use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
-use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::{GrammarClosure, Instruments, NameText, PointName};
-use strum::IntoEnumIterator as _;
+use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
+use ryo_language::{GrammarClosure, Instruments, KindBits, NameText, PointName};
 
 ryo_language::kinds!(@names pub, types);
 
@@ -57,24 +56,20 @@ where
     }
 }
 
-/// Exact static child-kind and descendant-kind closures for every HTML5 AST production.
-/// Build one `GrammarClosure` row carrying all HTML lexical tokens and extras.
-fn closure_row(root: Node, children: &[Node], descendants: &[Node]) -> GrammarClosure {
-    let kinds = |nodes: &[Node]| {
-        nodes
-            .iter()
-            .copied()
-            .map(Kind::Node)
-            .chain(Token::iter().map(Kind::Token))
-            .chain(Extra::iter().map(Kind::Extra))
-            .map(|kind| u16::from(types::kind_bits(kind)))
-            .collect::<Vec<_>>()
-    };
-    GrammarClosure {
-        root: u16::from(types::kind_bits(Kind::Node(root))),
-        children: kinds(children),
-        descendants: kinds(descendants),
-    }
+/// Contiguous kind-code range covering every HTML5 lexical token and extra kind.
+const LEXICAL_KINDS: KindRange = KindRange {
+    start: KindBits(ryo_language::kinds!(@count Node)),
+    end: KindBits(
+        ryo_language::kinds!(@count Node)
+            + ryo_language::kinds!(@count Token)
+            + ryo_language::kinds!(@count Extra),
+    ),
+};
+
+/// Map one HTML5 `Node` to its dense vocabulary `KindBits`.
+#[inline]
+const fn node_bits(node: Node) -> KindBits {
+    types::kind_bits(Kind::Node(node))
 }
 
 /// Static production closure bounds for HTML5 document, element, fragment, and leaf productions.
@@ -94,6 +89,15 @@ fn grammar() -> Vec<GrammarClosure> {
         Node::Comment,
         Node::DocumentFragment,
     ];
+    let row = |root, children: &[Node], descendants: &[Node]| {
+        WalkVocabulary::build_closure_row(
+            node_bits(root),
+            children,
+            descendants,
+            node_bits,
+            LEXICAL_KINDS,
+        )
+    };
 
     let mut rows = Vec::with_capacity(7_usize);
     // Leaf productions have zero AST children.
@@ -103,16 +107,19 @@ fn grammar() -> Vec<GrammarClosure> {
         Node::Text,
         Node::Comment,
     ] {
-        rows.push(closure_row(leaf, &[], &[]));
+        rows.push(WalkVocabulary::build_leaf_closure_row(
+            node_bits(leaf),
+            LEXICAL_KINDS,
+        ));
     }
     // Document direct AST children are doctypes, elements, text, and comments.
-    rows.push(closure_row(
+    rows.push(row(
         Node::Document,
         &[Node::DocumentType, Node::Element, Node::Text, Node::Comment],
         &all_descendants,
     ));
     // Element direct AST children are attributes, elements, text, comments, and template fragments.
-    rows.push(closure_row(
+    rows.push(row(
         Node::Element,
         &[
             Node::Attribute,
@@ -124,7 +131,7 @@ fn grammar() -> Vec<GrammarClosure> {
         &subtree_descendants,
     ));
     // DocumentFragment direct AST children are elements, text, and comments.
-    rows.push(closure_row(
+    rows.push(row(
         Node::DocumentFragment,
         &[Node::Element, Node::Text, Node::Comment],
         &subtree_descendants,

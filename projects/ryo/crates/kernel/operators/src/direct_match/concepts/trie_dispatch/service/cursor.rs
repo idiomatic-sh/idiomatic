@@ -2,7 +2,10 @@
 
 use super::TrieDispatchState;
 use super::gates::{SiblingEdgesCache, SingleLeafSpec, gate_is_trivial, resolve_sib_edges};
-use super::lookup::{kind_lut_get, live_or_empty, lookup_split, trie_is_empty, trie_is_live};
+use super::lookup::{
+    kind_lut_all_dead, kind_lut_get, live_or_empty, lookup_split, split_branches_all_dead,
+    trie_is_empty, trie_is_live,
+};
 use super::stack::{PoppedFrame, TrieFrame, TrieFrameStack};
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchInput;
@@ -15,7 +18,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{FieldChild, KindMask, No
 use ryo_language::{FieldCode, Flag};
 
 /// Maximum retained capacity of `DispatchCursor::field_buf` across AST nodes.
-const FIELD_BUF_RETAIN_CAP: usize = 64;
+const FIELD_BUF_RETAIN_CAP: usize = 1_024;
 
 /// Zero-overhead iterator over set bit positions (`0..64`) of a single `u64` word.
 struct SetBits(u64);
@@ -32,43 +35,6 @@ impl Iterator for SetBits {
         self.0 &= self.0 - 1;
         Some(bit)
     }
-}
-
-/// Return `Flag::Raised` if every constrained branch of `key` is dead in `trie_live`,
-/// allowing the cursor to skip `tree.fact()` / `has_semantic_edge()` / byte scanning completely.
-#[inline]
-fn split_branches_all_dead(trie_live: &[BitWord], key: &SplitKey) -> Flag {
-    let dead = match key {
-        SplitKey::FactZero { next, .. }
-        | SplitKey::FactCmpSpan { next, .. }
-        | SplitKey::HasSemanticEdge { next, .. }
-        | SplitKey::HasByte { next, .. } => trie_is_live(trie_live, *next) == Flag::Lowered,
-        SplitKey::BindingState(table) => {
-            let [b0, b1, b2, b3] = **table;
-            trie_is_live(trie_live, b0) == Flag::Lowered
-                && trie_is_live(trie_live, b1) == Flag::Lowered
-                && trie_is_live(trie_live, b2) == Flag::Lowered
-                && trie_is_live(trie_live, b3) == Flag::Lowered
-        }
-        SplitKey::BindingAccess(table) => {
-            let [b0, b1, b2, b3, b4] = **table;
-            trie_is_live(trie_live, b0) == Flag::Lowered
-                && trie_is_live(trie_live, b1) == Flag::Lowered
-                && trie_is_live(trie_live, b2) == Flag::Lowered
-                && trie_is_live(trie_live, b3) == Flag::Lowered
-                && trie_is_live(trie_live, b4) == Flag::Lowered
-        }
-        SplitKey::Tag(_)
-        | SplitKey::Text(_)
-        | SplitKey::StaticName(_)
-        | SplitKey::QualifiedName(_)
-        | SplitKey::BindingKind(_)
-        | SplitKey::BindingTarget(_)
-        | SplitKey::Op(_)
-        | SplitKey::ParentKind(_)
-        | SplitKey::FirstByte(_) => false,
-    };
-    if dead { Flag::Raised } else { Flag::Lowered }
 }
 
 /// Report whether `id` points to a terminal leaf node (`SingleLeaf` or `Leaf`) that ignores `cursor.cur`.
@@ -402,11 +368,20 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
         &mut self,
         tree: &T,
         arena: &[TrieNode],
-        trie_live: &[BitWord],
+        active: ActiveScreenView<'_>,
         branch: &FieldBranch<'_>,
     ) where
         T: SyntaxTreeServicePort<Node = Node>,
     {
+        let trie_live = active.trie_live;
+        if kind_lut_all_dead(active, branch.by_kind) == Flag::Raised
+            && trie_is_empty(live_or_empty(trie_live, branch.any_kind)) == Flag::Raised
+            && trie_is_empty(live_or_empty(trie_live, branch.absent)) == Flag::Raised
+            && trie_is_empty(live_or_empty(trie_live, branch.multi_only)) == Flag::Raised
+        {
+            self.cur_id = live_or_empty(trie_live, branch.wildcard);
+            return;
+        }
         match tree.field_child(self.cur, branch.field) {
             FieldChild::Absent => self.step_absent_field(trie_live, branch.absent, branch.wildcard),
             FieldChild::Single(child) => {
@@ -448,7 +423,7 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
     fn step_split_node<T>(
         &mut self,
         tree: &T,
-        trie_live: &[BitWord],
+        active: ActiveScreenView<'_>,
         input: &TrieDispatchInput<'_, Node>,
         key: &SplitKey,
         wildcard: TrieId,
@@ -456,7 +431,8 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
     where
         T: SyntaxTreeServicePort<Node = Node>,
     {
-        if split_branches_all_dead(trie_live, key) == Flag::Raised {
+        let trie_live = active.trie_live;
+        if split_branches_all_dead(active, key) == Flag::Raised {
             self.cur_id = live_or_empty(trie_live, wildcard);
             return Ok(());
         }
@@ -483,7 +459,7 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
     fn step_parent_node<T>(
         &mut self,
         tree: &T,
-        trie_live: &[BitWord],
+        active: ActiveScreenView<'_>,
         input: &TrieDispatchInput<'_, Node>,
         steps: u8,
         by_kind: &KindLut,
@@ -491,6 +467,11 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
     ) where
         T: SyntaxTreeServicePort<Node = Node>,
     {
+        let trie_live = active.trie_live;
+        if kind_lut_all_dead(active, by_kind) == Flag::Raised {
+            self.cur_id = live_or_empty(trie_live, wildcard);
+            return;
+        }
         let step_n = usize::from(steps);
         if let Some(anc_idx) = input.ancestors.len().checked_sub(step_n)
             && let Some(&par) = input.ancestors.get(anc_idx)
@@ -514,12 +495,17 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
     fn step_child_kind_node<T>(
         &mut self,
         tree: &T,
-        trie_live: &[BitWord],
+        active: ActiveScreenView<'_>,
         by_kind: &KindLut,
         wildcard: TrieId,
     ) where
         T: SyntaxTreeServicePort<Node = Node>,
     {
+        let trie_live = active.trie_live;
+        if kind_lut_all_dead(active, by_kind) == Flag::Raised {
+            self.cur_id = live_or_empty(trie_live, wildcard);
+            return;
+        }
         let base = self.field_buf.len();
         tree.children(self.cur, self.field_buf);
         let end = self.field_buf.len();
@@ -585,7 +571,7 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
         loop {
             match node {
                 TrieNode::Split { key, wildcard } => {
-                    self.step_split_node(tree, active.trie_live, input, key, *wildcard)?;
+                    self.step_split_node(tree, active, input, key, *wildcard)?;
                 }
                 TrieNode::SingleLeaf {
                     cid,
@@ -619,7 +605,7 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
                 } => self.step_field_node(
                     tree,
                     arena,
-                    active.trie_live,
+                    active,
                     &FieldBranch {
                         field: *field,
                         by_kind,
@@ -634,17 +620,10 @@ impl<Node: Copy> DispatchCursor<'_, Node> {
                     by_kind,
                     wildcard,
                 } => {
-                    self.step_parent_node(
-                        tree,
-                        active.trie_live,
-                        input,
-                        *steps,
-                        by_kind,
-                        *wildcard,
-                    );
+                    self.step_parent_node(tree, active, input, *steps, by_kind, *wildcard);
                 }
                 TrieNode::ChildKind { by_kind, wildcard } => {
-                    self.step_child_kind_node(tree, active.trie_live, by_kind, *wildcard);
+                    self.step_child_kind_node(tree, active, by_kind, *wildcard);
                 }
             }
             if trie_is_empty(self.cur_id) == Flag::Raised {

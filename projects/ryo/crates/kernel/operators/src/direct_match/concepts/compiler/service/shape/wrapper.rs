@@ -327,7 +327,8 @@ pub(super) fn compute_shape_edge_flags(
                     | Navigation::Prior
                     | Navigation::Next
                     | Navigation::Leading
-            ) || edge.target.needs_parent == Flag::Raised
+            ) || (edge.navigation == Navigation::Descendant && edge.key != EdgeKey::Unkeyed)
+                || edge.target.needs_parent == Flag::Raised
         }) {
         Flag::Raised
     } else {

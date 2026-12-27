@@ -4,7 +4,8 @@ use super::super::super::constants::NEG_BIGINT_PREFIX;
 use super::super::super::types::FactMiss;
 use core::fmt::Write as _;
 use ruff_python_ast::{AnyNodeRef, Number, UnaryOp};
-use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+use ryo_language::Flag;
+use ryo_language::walk::concepts::syntax_stream::schema::{SyntaxValue, encode_int_order};
 
 /// Base `10^9` used for stack-allocated big-integer decimal expansion of large binary64 floats.
 const DECIMAL_LIMB_BASE: u64 = 1_000_000_000_u64;
@@ -47,26 +48,13 @@ impl OrderKeyBuf {
 
     /// Append a signed `u128` magnitude (`i0`/`i1` + 32 big-endian lowercase hex digits).
     fn push_u128_order(&mut self, magnitude: u128, sign: NumericSign) {
-        let (tag, bits) = if sign == NumericSign::Negative && magnitude > 0_u128 {
-            ('0', !magnitude)
+        let negative = if sign == NumericSign::Negative {
+            Flag::Raised
         } else {
-            ('1', magnitude)
+            Flag::Lowered
         };
-        self.out.push('i');
-        self.out.push(tag);
-        for byte in bits.to_be_bytes() {
-            let hi = (byte >> 4_u8) & 0x0f_u8;
-            let lo = byte & 0x0f_u8;
-            self.out.push(if hi < 10_u8 {
-                char::from(b'0' + hi)
-            } else {
-                char::from(b'a' + (hi - 10_u8))
-            });
-            self.out.push(if lo < 10_u8 {
-                char::from(b'0' + lo)
-            } else {
-                char::from(b'a' + (lo - 10_u8))
-            });
+        if let SyntaxValue::Text(key) = encode_int_order(negative, magnitude) {
+            self.out.push_str(&key);
         }
     }
 
@@ -328,7 +316,14 @@ pub(super) fn numeric_order_text(mut node: AnyNodeRef<'_>) -> Result<String, Fac
                 || raw.starts_with("0b")
                 || raw.starts_with("0B")
             {
-                super::bigint::BigInt::parse_python_digits(&raw)?.to_unsigned_decimal()
+                super::bigint::BigInt::parse_python_literal(&raw)
+                    .map_err(|err| match err {
+                        super::bigint::BigIntError::InvalidLiteral
+                        | super::bigint::BigIntError::DomainError => FactMiss::Inapplicable,
+                        super::bigint::BigIntError::FloatOverflow
+                        | super::bigint::BigIntError::LimitExceeded => FactMiss::Overflow,
+                    })?
+                    .to_unsigned_decimal()
             } else if raw.contains('_') {
                 let cleaned: String = raw
                     .bytes()

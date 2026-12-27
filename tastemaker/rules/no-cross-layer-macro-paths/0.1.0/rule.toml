@@ -1,0 +1,253 @@
+description = "Forbid `#[macro_export]` `macro_rules!` definitions from embedding paths or `use` imports targeting external crates not declared in the defining crate's `Cargo.toml`."
+why = "Because a `#[macro_export]` macro expands in its caller's crate, embedding an undeclared crate path (`other_crate::Item`, `::other_crate::Item`, or `use other_crate as alias;`) lets a shared library or tool crate smuggle cross-layer dependencies on downstream crates that never appear in its own `Cargo.toml`. Macro bodies must reference only `$crate::`, caller-supplied metavariables (`$ty::`), Rust standard/built-in crates (`core`, `std`, `alloc`, `proc_macro`, `test`), primitive types, tool attributes, locally introduced `mod`/`as` items, or crates explicitly declared in the defining package's `Cargo.toml`. Skips `#[cfg(test)]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let tree-tokens = select id, kind, file, span, text from tree where text != "";
+let token-trees = select id from tree where kind = "token-tree";
+let macro-rules = select id, file, span from tree where kind = "macro-rules";
+
+let export-names = select id from tree-tokens where text = "macro_export";
+let exported = axis(from=export-names, relation="syntax-child", direction=nearest-ancestor, domain=macro-rules);
+let exported-macros = select l.id as id, l.file as file, l.span as span from macro-rules as l join exported as r on l.id = r.related;
+
+let colons = select id from tree-tokens where kind = "colon";
+let body-colons = axis(from=exported-macros, relation="syntax-child", direction=descendant, domain=colons);
+let colon-ids = select r.id as id from body-colons as l join colons as r on l.related = r.id;
+let doubled = axis(from=colon-ids, relation="syntax-child", direction=next-sibling, domain=colons);
+let separators = project(from=doubled, columns=["id"]);
+let heads = axis(from=separators, relation="syntax-child", direction=previous-sibling, domain=tree-tokens);
+let head-tokens = select r.id as id, r.kind as kind, r.file as file, r.span as span, r.text as text from heads as l join tree-tokens as r on l.related = r.id;
+let lower-heads = select id, file, span, text from head-tokens where kind = "ident" and matches(text, "^[a-z][a-z0-9_]*$") and not glob_any(text, "{core,std,alloc,proc_macro,test,clippy,rustfmt,rustdoc,miri,diagnostic,bool,char,str,u8,u16,u32,u64,u128,usize,i8,i16,i32,i64,i128,isize,f16,f32,f64,f128}");
+
+let sep-after-edges = axis(from=separators, relation="syntax-child", direction=next-sibling, domain=tree-tokens);
+let sep-after-toks = select s.id as sep_id, r.id as second_colon from sep-after-edges as s join tree-tokens as r on s.related = r.id where r.kind = "colon";
+let second-colons = select second_colon as id from sep-after-toks;
+let after-double-colon = axis(from=second-colons, relation="syntax-child", direction=next-sibling, domain=tree-tokens);
+let turbo-second = select a.id as second_colon from after-double-colon as a join tree-tokens as r on a.related = r.id where r.kind = "l-angle";
+let turbo-sep = select s.sep_id as id from sep-after-toks as s join turbo-second as t on s.second_colon = t.second_colon;
+let turbo-heads = select h.related as id from heads as h join turbo-sep as t on h.id = t.id;
+
+let tt-before = axis(from=token-trees, relation="syntax-child", direction=previous-sibling, domain=tree-tokens);
+let use-group-tts = select b.id as id from tt-before as b join tree-tokens as r on b.related = r.id where r.kind = "colon";
+let in-use-group-raw = axis(from=use-group-tts, relation="syntax-child", direction=descendant, domain=lower-heads);
+let in-use-group = select related as id from in-use-group-raw;
+
+let before-heads = axis(from=lower-heads, relation="syntax-child", direction=previous-sibling, domain=tree-tokens);
+let before-tokens = select l.id as id, r.kind as kind, r.id as prev_id from before-heads as l join tree-tokens as r on l.related = r.id;
+let dollar-or-dot = select id from before-tokens where kind = "dollar" or kind = "dot";
+let colon-prev = select id, prev_id from before-tokens where kind = "colon";
+let prev-ids = select prev_id as id from colon-prev;
+let prev2-edges = axis(from=prev-ids, relation="syntax-child", direction=previous-sibling, domain=tree-tokens);
+let prev2-colon = select p.id as prev_id, r.id as prev2_id from prev2-edges as p join tree-tokens as r on p.related = r.id where r.kind = "colon";
+let prev2-ids = select prev2_id as id from prev2-colon;
+let prev3-edges = axis(from=prev2-ids, relation="syntax-child", direction=previous-sibling, domain=tree-tokens);
+let prev3-toks = select p.id as prev2_id, r.kind as prev3_kind from prev3-edges as p join tree-tokens as r on p.related = r.id;
+let chained-prev2 = select prev2_id from prev3-toks where glob_any(prev3_kind, "{ident,crate-kw,self-kw,super-kw,self-type-kw,r-angle}");
+let chained-prev = select c.prev_id as prev_id from prev2-colon as c join chained-prev2 as ch on c.prev2_id = ch.prev2_id;
+let chained = select c.id as id from colon-prev as c join chained-prev as ch on c.prev_id = ch.prev_id;
+
+let skip-0 = union(left=dollar-or-dot, right=chained);
+let skip-1 = union(left=skip-0, right=turbo-heads);
+let skip-heads = union(left=skip-1, right=in-use-group);
+let path-starts = antijoin(left=lower-heads, right=skip-heads, left-on=["id"], right-on=["id"]);
+
+let non-trivia = select id, kind, file, span, text from tree-tokens where kind != "whitespace" and kind != "comment";
+
+let use-kws = select id from tree-tokens where kind = "use-kw";
+let body-uses = axis(from=exported-macros, relation="syntax-child", direction=descendant, domain=use-kws);
+let use-ids = select related as id from body-uses;
+let use-s1 = axis(from=use-ids, relation="syntax-child", direction=next-sibling, domain=tree-tokens);
+let use-t1 = select u.id as kw_id, r.id as tok_id, r.kind as kind, r.file as file, r.span as span, r.text as text from use-s1 as u join tree-tokens as r on u.related = r.id;
+let use-w1 = select tok_id as id from use-t1 where kind = "whitespace" or kind = "comment";
+let use-s2 = axis(from=use-w1, relation="syntax-child", direction=next-sibling, domain=tree-tokens);
+let use-t2 = select u.id as prev_id, r.id as tok_id, r.kind as kind, r.file as file, r.span as span, r.text as text from use-s2 as u join tree-tokens as r on u.related = r.id;
+let use-w2 = select tok_id as id from use-t2 where kind = "whitespace" or kind = "comment";
+let use-s3 = axis(from=use-w2, relation="syntax-child", direction=next-sibling, domain=tree-tokens);
+let use-t3 = select u.id as prev_id, r.id as tok_id, r.kind as kind, r.file as file, r.span as span, r.text as text from use-s3 as u join tree-tokens as r on u.related = r.id;
+
+let use-nt1 = select tok_id as id, kind, file, span, text from use-t1 where kind != "whitespace" and kind != "comment";
+let use-nt2 = select tok_id as id, kind, file, span, text from use-t2 where kind != "whitespace" and kind != "comment";
+let use-nt3 = select tok_id as id, kind, file, span, text from use-t3 where kind != "whitespace" and kind != "comment";
+let use-nt-0 = union(left=use-nt1, right=use-nt2);
+let use-after = union(left=use-nt-0, right=use-nt3);
+
+let use-targets = select id, file, span, text from use-after where kind = "ident" and matches(text, "^[a-z][a-z0-9_]*$") and not glob_any(text, "{core,std,alloc,proc_macro,test}");
+let use-c1 = select id from use-after where kind = "colon";
+let use-c2-e = axis(from=use-c1, relation="syntax-child", direction=next-sibling, domain=colons);
+let use-c2 = select related as id from use-c2-e;
+let use-root-e = axis(from=use-c2, relation="syntax-child", direction=next-sibling, domain=non-trivia);
+let use-root-targets = select r.id as id, r.file as file, r.span as span, r.text as text from use-root-e as a join non-trivia as r on a.related = r.id where r.kind = "ident" and matches(r.text, "^[a-z][a-z0-9_]*$") and not glob_any(r.text, "{core,std,alloc,proc_macro,test}");
+
+let raw-0 = union(left=path-starts, right=use-targets);
+let raw-refs = union(left=raw-0, right=use-root-targets);
+let ref-macros = axis(from=raw-refs, relation="syntax-child", direction=nearest-ancestor, domain=exported-macros);
+let refs-with-macro = select r.id as id, r.file as file, r.span as span, r.text as text, m.related as macro_id from raw-refs as r join ref-macros as m on r.id = m.id;
+
+let local-intro-kws = select id from tree-tokens where kind = "as-kw" or kind = "mod-kw";
+let body-intros = axis(from=exported-macros, relation="syntax-child", direction=descendant, domain=local-intro-kws);
+let intro-pairs = select id as macro_id, related as kw_id from body-intros;
+let intro-kw-ids = select kw_id as id from intro-pairs;
+let intro-s1 = axis(from=intro-kw-ids, relation="syntax-child", direction=next-sibling, domain=tree-tokens);
+let intro-m1-raw = select p.macro_id as macro_id, s.related as tok_id from intro-pairs as p join intro-s1 as s on p.kw_id = s.id;
+let intro-t1 = select m.macro_id as macro_id, r.id as tok_id, r.kind as kind, r.text as text from intro-m1-raw as m join tree-tokens as r on m.tok_id = r.id;
+let intro-w1-pairs = select macro_id, tok_id as id from intro-t1 where kind = "whitespace" or kind = "comment";
+let intro-w1-ids = select id from intro-w1-pairs;
+let intro-s2 = axis(from=intro-w1-ids, relation="syntax-child", direction=next-sibling, domain=tree-tokens);
+let intro-m2-raw = select p.macro_id as macro_id, s.related as tok_id from intro-w1-pairs as p join intro-s2 as s on p.id = s.id;
+let intro-t2 = select m.macro_id as macro_id, r.id as tok_id, r.kind as kind, r.text as text from intro-m2-raw as m join tree-tokens as r on m.tok_id = r.id;
+let intro-w2-pairs = select macro_id, tok_id as id from intro-t2 where kind = "whitespace" or kind = "comment";
+let intro-w2-ids = select id from intro-w2-pairs;
+let intro-s3 = axis(from=intro-w2-ids, relation="syntax-child", direction=next-sibling, domain=tree-tokens);
+let intro-m3-raw = select p.macro_id as macro_id, s.related as tok_id from intro-w2-pairs as p join intro-s3 as s on p.id = s.id;
+let intro-t3 = select m.macro_id as macro_id, r.id as tok_id, r.kind as kind, r.text as text from intro-m3-raw as m join tree-tokens as r on m.tok_id = r.id;
+
+let intro-n1 = select macro_id, text from intro-t1 where kind = "ident";
+let intro-n2 = select macro_id, text from intro-t2 where kind = "ident";
+let intro-n3 = select macro_id, text from intro-t3 where kind = "ident";
+let intro-n0 = union(left=intro-n1, right=intro-n2);
+let local-names = union(left=intro-n0, right=intro-n3);
+
+let non-local = antijoin(left=refs-with-macro, right=local-names, left-on=["macro_id", "text"], right-on=["macro_id", "text"]);
+let prod-candidates = select id, file, span, text as crate_name from non-local;
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let in-test = axis(from=prod-candidates, relation="syntax-child", direction=nearest-ancestor, domain=test-only);
+let prod-only = antijoin(left=prod-candidates, right=in-test, left-on=["id"], right-on=["id"]);
+
+let with-pkg = select n.id as id, n.file as file, n.span as span, n.crate_name as crate_name, fp.package as pkg from prod-only as n join "file-package" as fp on n.file = fp.path;
+let declared-norm = replace(from="package-dependency", text="binding", pattern="-", replacement="_", output="crate_name");
+let declared = select source as pkg, crate_name from declared-norm;
+let found = antijoin(left=with-pkg, right=declared, left-on=["pkg", "crate_name"], right-on=["pkg", "crate_name"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Exported macro embeds undeclared external crate path `{crate_name}`"
+help = "Pass downstream types or traits as macro metavariable arguments (`$ty:ty`, `$path:path`), or move the macro into a crate that legitimately declares `{crate_name}` in its `Cargo.toml`."
+
+[given]
+include = ["**"]
+files.'Cargo.toml' = '''
+[package]
+name = "shared-tool"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+declared-dep = "1.0"
+'''
+
+[[scenarios]]
+id = "undeclared-crate-paths-in-exported-macros-rejected"
+scenario = "Bare paths, root `::` paths, and `use` aliases targeting external crates absent from `Cargo.toml` inside `#[macro_export]` macros are flagged."
+given.files.'src/lib.rs' = '''
+#[macro_export]
+macro_rules! smuggle_bare {
+    () => {
+        downstream_core::Engine::new()
+    };
+}
+
+#[macro_export]
+macro_rules! smuggle_root {
+    () => {
+        ::downstream_api::Runner::run()
+    };
+}
+
+#[macro_export]
+macro_rules! smuggle_use {
+    () => {{
+        use downstream_extra as ext;
+        ext::Item::build()
+    }};
+}
+
+#[macro_export]
+macro_rules! smuggle_use_root {
+    () => {{
+        use ::downstream_root as rt;
+        rt::Item::build()
+    }};
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 11 },
+  { path = "src/lib.rs", line = 18 },
+  { path = "src/lib.rs", line = 26 },
+]
+
+[[scenarios]]
+id = "declared-deps-dollar-crate-std-metavars-local-aliases-and-tests-pass"
+scenario = "`$crate::`, metavariables, stdlib/primitives/tool attributes, crates declared in `Cargo.toml`, turbofish method calls, local `mod`/`as` aliases, non-exported macros, and `#[cfg(test)]` macros pass."
+given.files.'src/lib.rs' = '''
+pub mod inner {
+    pub struct Helper;
+    impl Helper {
+        pub fn run<T>() {}
+    }
+}
+
+#[macro_export]
+macro_rules! clean_macro {
+    ($provider:ty) => {{
+        #[allow(clippy::all)]
+        let _limit = u32::MAX;
+        let _fmt = ::core::format_args!("ok");
+        let _dep = ::declared_dep::Client::new();
+        use $crate::inner as local_helper;
+        local_helper::Helper::run::<$provider>();
+        let items = ::std::vec::Vec::<u32>::new();
+        items.iter().collect::<::std::vec::Vec<_>>();
+        mod generated {
+            pub fn value() -> usize { 1 }
+        }
+        generated::value()
+    }};
+}
+
+macro_rules! private_macro {
+    () => {
+        inner::Helper::run::<u32>()
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    #[macro_export]
+    macro_rules! test_only_macro {
+        () => {
+            downstream_test_crate::Probe::check()
+        };
+    }
+}
+'''

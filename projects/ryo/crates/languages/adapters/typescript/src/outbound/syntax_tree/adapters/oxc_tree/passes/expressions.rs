@@ -1,16 +1,18 @@
 //! Live-AST expression purity, canonical `ExpressionKey`, `StaticName`, and numeric literal facts.
 
-pub(in super::super) use super::expressions_key::expression_key_with;
+pub(in super::super) use super::expressions_key::{
+    ExprKeyBuffers, HashTask, expression_key_digest, expression_key_with,
+};
 
 use super::super::constants::{LITERAL_FALSE, LITERAL_NULL, LITERAL_TRUE};
 use super::super::schemas;
 use super::super::types::{
-    LexicalContext, NodeForm, OxcExpressionEffect, OxcKind, OxcNode, SourceText, StaticNameBytes,
-    TagBits,
+    LexicalContext, NodeForm, OxcExpressionEffect, OxcKind, OxcNode, SourceText, TagBits,
 };
 use super::children;
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
+use core::fmt::Write as _;
 use oxc_allocator::{Address, GetAddress as _};
 use oxc_ast::AstKind;
 use oxc_ast::ast::{ClassElement, Decorator, PropertyKey, UnaryOperator};
@@ -92,8 +94,11 @@ fn classify_effect(kind: AstKind<'_>) -> EffectClass {
     }
 }
 
+/// Upper bound on retained `EffectTask` stack capacity across calls.
+const EFFECT_STACK_RETAIN_CAP: usize = 256_usize;
+
 /// Explicit stack frame for iterative memoized `expression_effect` evaluation.
-enum EffectTask<'ast> {
+pub(in super::super) enum EffectTask<'ast> {
     /// Evaluate a native `AstKind`.
     Kind(AstKind<'ast>),
     /// Evaluate an `OxcNode` (native or synthetic).
@@ -115,12 +120,16 @@ enum EffectTask<'ast> {
     FinishComposite(Address),
 }
 
-/// Bundled mutable memoization cache and child scratch buffer for expression fact evaluation.
+/// Bundled mutable memoization cache and child scratch buffers for expression fact evaluation.
 pub(in super::super) struct ExprEvalBuffers<'a, 'ast> {
     /// Memoized per-node expression effect verdicts.
     pub(in super::super) pure_cache: &'a mut FxHashMap<Address, OxcExpressionEffect>,
     /// Reusable child-enumeration scratch buffer.
     pub(in super::super) scratch: &'a mut Vec<OxcNode<'ast>>,
+    /// Reusable explicit worklist stack for `expression_effect`.
+    pub(in super::super) effect_stack: &'a mut Vec<EffectTask<'ast>>,
+    /// Reusable explicit worklist stack for `expression_key`.
+    pub(in super::super) key_stack: &'a mut Vec<HashTask<'ast>>,
 }
 
 /// Outcome of stepping one native `AstKind` inside `expression_effect`.
@@ -141,7 +150,7 @@ struct EffectEvaluator<'a, 'ast> {
     /// Reusable child-enumeration scratch buffer.
     scratch: &'a mut Vec<OxcNode<'ast>>,
     /// Explicit iterative worklist stack.
-    stack: Vec<EffectTask<'ast>>,
+    stack: &'a mut Vec<EffectTask<'ast>>,
 }
 
 impl<'ast> EffectEvaluator<'_, 'ast> {
@@ -272,11 +281,15 @@ pub(in super::super) fn expression_effect<'ast>(
         return cached;
     }
     let initial_scratch = buffers.scratch.len();
+    buffers.effect_stack.clear();
+    if buffers.effect_stack.capacity() > EFFECT_STACK_RETAIN_CAP {
+        buffers.effect_stack.shrink_to(EFFECT_STACK_RETAIN_CAP);
+    }
     let mut eval = EffectEvaluator {
         len,
         pure_cache: buffers.pure_cache,
         scratch: buffers.scratch,
-        stack: Vec::with_capacity(16),
+        stack: buffers.effect_stack,
     };
     eval.stack.push(EffectTask::Kind(root_kind));
     let mut outcome = EffectStep::Continue;
@@ -343,7 +356,7 @@ pub(in super::super) fn expression_effect<'ast>(
     }
     if outcome == EffectStep::Observable {
         eval.scratch.truncate(initial_scratch);
-        for task in eval.stack {
+        for task in eval.stack.drain(..) {
             if let EffectTask::FinishComposite(addr) = task {
                 eval.pure_cache
                     .extend([(addr, OxcExpressionEffect::Observable)]);
@@ -352,6 +365,50 @@ pub(in super::super) fn expression_effect<'ast>(
         return OxcExpressionEffect::Observable;
     }
     OxcExpressionEffect::Pure
+}
+
+/// Fixed-capacity stack UTF-8 formatter avoiding heap allocation for `i64`-bounded `f64` checks.
+struct StackFmtBuf {
+    /// Inline ASCII byte storage.
+    bytes: [u8; 32],
+    /// Number of written bytes.
+    len: usize,
+    /// Raised if formatted output exceeded `32` bytes.
+    overflow: Flag,
+}
+
+impl core::fmt::Write for StackFmtBuf {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let raw = s.as_bytes();
+        let next = self.len.saturating_add(raw.len());
+        if let Some(dest) = self.bytes.get_mut(self.len..next) {
+            dest.copy_from_slice(raw);
+            self.len = next;
+        } else {
+            self.overflow = Flag::Raised;
+        }
+        Ok(())
+    }
+}
+
+/// Parse an `f64` literal's exact Display string as `i64` without heap allocation.
+fn parse_f64_display_i64(value: f64) -> SyntaxValue {
+    if !value.is_finite() || value.fract() != 0.0_f64 {
+        return SyntaxValue::Absent;
+    }
+    let mut buf = StackFmtBuf {
+        bytes: [0_u8; 32],
+        len: 0_usize,
+        overflow: Flag::Lowered,
+    };
+    if write!(buf, "{value}").is_err() || buf.overflow == Flag::Raised {
+        return SyntaxValue::Absent;
+    }
+    buf.bytes
+        .get(..buf.len)
+        .and_then(|slice| core::str::from_utf8(slice).ok())
+        .and_then(|digits| digits.parse::<i64>().ok())
+        .map_or(SyntaxValue::Absent, |val| SyntaxValue::Number(val.into()))
 }
 
 /// Answer `StaticName` and non-exact `Numeric*` facts directly from a live AST node.
@@ -376,10 +433,7 @@ pub(in super::super) fn literal_or_name_fact(
                 .into(),
             )
         } else if property == SyntaxProperty::NumericValue {
-            lit.value
-                .to_string()
-                .parse::<i64>()
-                .map_or(SyntaxValue::Absent, |val| SyntaxValue::Number(val.into()))
+            parse_f64_display_i64(lit.value)
         } else {
             SyntaxValue::Absent
         };
@@ -406,43 +460,53 @@ pub(in super::super) fn literal_or_name_fact(
     SyntaxValue::Absent
 }
 
+/// Outcome of resolving `StaticName` bytes before optional `f64` scratch formatting.
+pub(in super::super) enum StaticNameLookup<R> {
+    /// Node does not carry a static name text value.
+    Absent,
+    /// Callback executed on borrowed UTF-8 bytes and produced `R`.
+    Found(R),
+    /// Node carries an `f64` numeric static name requiring caller scratch formatting.
+    Numeric(f64),
+}
+
 /// Inspect `StaticName` as borrowed UTF-8 bytes without heap allocation on common AST kinds.
 #[inline]
 pub(in super::super) fn with_static_name_bytes<R>(
     kind: AstKind<'_>,
     source: SourceText<'_>,
     mut inspect: impl FnMut(&[u8]) -> R,
-) -> StaticNameBytes<R> {
+) -> StaticNameLookup<R> {
     if let AstKind::IdentifierName(ident) = kind {
-        return StaticNameBytes::Found(inspect(ident.name.as_str().as_bytes()));
+        return StaticNameLookup::Found(inspect(ident.name.as_str().as_bytes()));
     }
     if let AstKind::IdentifierReference(ident) = kind {
-        return StaticNameBytes::Found(inspect(ident.name.as_str().as_bytes()));
+        return StaticNameLookup::Found(inspect(ident.name.as_str().as_bytes()));
     }
     if let AstKind::BindingIdentifier(ident) = kind {
-        return StaticNameBytes::Found(inspect(ident.name.as_str().as_bytes()));
+        return StaticNameLookup::Found(inspect(ident.name.as_str().as_bytes()));
     }
     if let AstKind::LabelIdentifier(ident) = kind {
-        return StaticNameBytes::Found(inspect(ident.name.as_str().as_bytes()));
+        return StaticNameLookup::Found(inspect(ident.name.as_str().as_bytes()));
     }
     if let AstKind::StringLiteral(lit) = kind {
-        return StaticNameBytes::Found(inspect(lit.value.as_str().as_bytes()));
+        return StaticNameLookup::Found(inspect(lit.value.as_str().as_bytes()));
     }
     if let AstKind::ObjectProperty(prop) = kind {
         if prop.computed && matches!(prop.key, PropertyKey::Identifier(_)) {
-            return StaticNameBytes::Absent;
+            return StaticNameLookup::Absent;
         }
         if let PropertyKey::StaticIdentifier(id) = &prop.key {
-            return StaticNameBytes::Found(inspect(id.name.as_str().as_bytes()));
+            return StaticNameLookup::Found(inspect(id.name.as_str().as_bytes()));
         }
         if let PropertyKey::StringLiteral(lit) = &prop.key {
-            return StaticNameBytes::Found(inspect(lit.value.as_str().as_bytes()));
+            return StaticNameLookup::Found(inspect(lit.value.as_str().as_bytes()));
         }
         if let PropertyKey::BigIntLiteral(lit) = &prop.key {
-            return StaticNameBytes::Found(inspect(lit.value.as_str().as_bytes()));
+            return StaticNameLookup::Found(inspect(lit.value.as_str().as_bytes()));
         }
         if let PropertyKey::BooleanLiteral(lit) = &prop.key {
-            return StaticNameBytes::Found(inspect(
+            return StaticNameLookup::Found(inspect(
                 if lit.value {
                     LITERAL_TRUE
                 } else {
@@ -452,10 +516,10 @@ pub(in super::super) fn with_static_name_bytes<R>(
             ));
         }
         if let PropertyKey::NullLiteral(_) = &prop.key {
-            return StaticNameBytes::Found(inspect(LITERAL_NULL.as_bytes()));
+            return StaticNameLookup::Found(inspect(LITERAL_NULL.as_bytes()));
         }
         if let PropertyKey::RegExpLiteral(re) = &prop.key {
-            return StaticNameBytes::Found(inspect(re.span.source_text(source.0).as_bytes()));
+            return StaticNameLookup::Found(inspect(re.span.source_text(source.0).as_bytes()));
         }
         if let PropertyKey::TemplateLiteral(tpl) = &prop.key
             && tpl.is_no_substitution_template()
@@ -464,24 +528,23 @@ pub(in super::super) fn with_static_name_bytes<R>(
                 .quasis
                 .first()
                 .and_then(|quasi| quasi.value.cooked)
-                .map_or(StaticNameBytes::Absent, |cooked| {
-                    StaticNameBytes::Found(inspect(cooked.as_str().as_bytes()))
+                .map_or(StaticNameLookup::Absent, |cooked| {
+                    StaticNameLookup::Found(inspect(cooked.as_str().as_bytes()))
                 });
         }
         if let PropertyKey::NumericLiteral(lit) = &prop.key {
-            let digits = lit.value.to_string();
-            return StaticNameBytes::Found(inspect(digits.as_bytes()));
+            return StaticNameLookup::Numeric(lit.value);
         }
-        return StaticNameBytes::Absent;
+        return StaticNameLookup::Absent;
     }
     if let AstKind::BigIntLiteral(lit) = kind {
-        return StaticNameBytes::Found(inspect(lit.value.as_str().as_bytes()));
+        return StaticNameLookup::Found(inspect(lit.value.as_str().as_bytes()));
     }
     if matches!(
         kind,
         AstKind::BooleanLiteral(_) | AstKind::NullLiteral(_) | AstKind::RegExpLiteral(_)
     ) {
-        return StaticNameBytes::Found(inspect(kind.span().source_text(source.0).as_bytes()));
+        return StaticNameLookup::Found(inspect(kind.span().source_text(source.0).as_bytes()));
     }
     if let AstKind::TemplateLiteral(tpl) = kind
         && tpl.is_no_substitution_template()
@@ -490,15 +553,14 @@ pub(in super::super) fn with_static_name_bytes<R>(
             .quasis
             .first()
             .and_then(|quasi| quasi.value.cooked)
-            .map_or(StaticNameBytes::Absent, |val| {
-                StaticNameBytes::Found(inspect(val.as_str().as_bytes()))
+            .map_or(StaticNameLookup::Absent, |val| {
+                StaticNameLookup::Found(inspect(val.as_str().as_bytes()))
             });
     }
     if let AstKind::NumericLiteral(lit) = kind {
-        let digits = lit.value.to_string();
-        return StaticNameBytes::Found(inspect(digits.as_bytes()));
+        return StaticNameLookup::Numeric(lit.value);
     }
-    StaticNameBytes::Absent
+    StaticNameLookup::Absent
 }
 
 /// Answer `StaticName` directly from a live `AstKind`.

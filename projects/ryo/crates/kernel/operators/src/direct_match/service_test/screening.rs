@@ -548,3 +548,72 @@ fn direct_match_service_contract_handles_empty_program() {
     let policy = RecordingPolicy::default();
     check(make_exec(&provider, &policy));
 }
+
+#[test]
+fn two_level_teddy_literal_screen_matches_across_sub_chunks_and_overlaps()
+-> Result<(), DirectTestError> {
+    use super::super::concepts::screener::interface::ScreenerServicePort as _;
+    use super::super::concepts::{evaluator, flow_reachability, screener};
+    use super::super::schema::SourceBytes;
+
+    // Build 20 distinct long literal plans (>= 2 sub-chunks of 8 in one 32-needle chunk).
+    let words: Vec<String> = (0_usize..20_usize)
+        .map(|idx| format!("needle_word_{idx:02}"))
+        .collect();
+    let plans: Vec<MatchPlan> = words
+        .iter()
+        .map(|word| MatchPlan {
+            first: MatchClause {
+                root: StructuralMatch {
+                    element: MatchElement::Token,
+                    kinds: vec![KindBits(1)],
+                    tests: vec![StructuralTest::Source(WordText::from(word.clone()))],
+                    capture: CaptureMode::Project,
+                    edges: vec![],
+                    line_spatial: LineSpatialFilter::Any,
+                },
+                extent: MatchExtent::Single,
+                conditions: vec![],
+                or_groups: vec![],
+                suppression: EmissionPolicy::Unconditional,
+            },
+            alternatives: vec![],
+        })
+        .collect();
+    let comp = compiler::factory::new(QuietKit);
+    let prog = comp.compile_with_capabilities(&[], super::harness::test_caps(), &plans)?;
+    assert_eq!(prog.profile.screen_summary.literal_chunks, Count(1));
+
+    let policy = RecordingPolicy::default();
+    let eval =
+        evaluator::factory::new(&policy, flow_reachability::factory::new(QuietKit), QuietKit);
+    let mut scr = screener::factory::new(eval, QuietKit);
+
+    // Miss file rejects all 20 clauses on chunk-level Teddy.
+    assert_eq!(
+        scr.screen_file(
+            &prog,
+            FileContext::from("miss.py"),
+            SourceBytes(b"plain text")
+        ),
+        ryo_language::Flag::Lowered
+    );
+
+    // Hit in sub-chunk 0 and sub-chunk 2 (sub-chunk 1 completely absent).
+    let hay = b"prefix needle_word_01 middle needle_word_18 suffix";
+    assert_eq!(
+        scr.screen_file(&prog, FileContext::from("hit.py"), SourceBytes(hay)),
+        ryo_language::Flag::Raised
+    );
+    let admitted = scr.active_view().admitted;
+    assert_eq!(admitted.len(), 20);
+    for (idx, &flag) in admitted.iter().enumerate() {
+        let expected = if idx == 1 || idx == 18 {
+            ryo_language::Flag::Raised
+        } else {
+            ryo_language::Flag::Lowered
+        };
+        assert_eq!(flag, expected, "unexpected admission for clause {idx}");
+    }
+    Ok(())
+}

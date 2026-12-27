@@ -1,8 +1,6 @@
 # The elixir language's own placement (paths are directory-relative).
-# The parser crates elixir reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
-# language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
-# nothing else does.
-variables = { domain-libraries = [], libraries = ["tree_sitter::*", "tree_sitter_elixir::*"] }
+# Elixir uses the standalone pure-Rust flat preorder `ryo_parser_elixir` parser with zero external C-FFI dependencies.
+variables = { domain-libraries = [], libraries = ["ryo_parser::*", "ryo_parser_elixir::*"] }
 imports-allow = [{ variable = "libraries" }, { variable = "domain-libraries" }]
 rules = [
   { rule = "idiomatic.ryo.language/source-import-allowlist", include = ["tastemaker.toml", "src/tastemaker.toml"] },

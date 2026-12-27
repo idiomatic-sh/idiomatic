@@ -8,7 +8,9 @@ use super::super::types::{
 };
 use crate::domain::nodes::types::Node;
 use core::fmt::Write as _;
-use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    ExpressionKey, SyntaxValue, encode_float_order, encode_i128_order,
+};
 use ryo_language::{Offset, SyntaxProperty};
 
 /// Zero-copy borrowed UTF-8 lookup for direct textual TOML facts when no formatting is required.
@@ -270,7 +272,7 @@ fn numeric_fact(
                 return Ok(SyntaxValue::Number(value.into()));
             }
             if property == SyntaxProperty::NumericOrder {
-                return integer_order_key(value);
+                return Ok(encode_i128_order(i128::from(value)));
             }
             Err(FactMiss::Inapplicable)
         }
@@ -296,22 +298,6 @@ fn numeric_fact(
     }
 }
 
-/// Build a lexicographically sortable key for a signed 64-bit integer.
-fn integer_order_key(value: i64) -> Result<SyntaxValue, FactMiss> {
-    let signed = i128::from(value);
-    let magnitude = signed.unsigned_abs();
-    let (tag, bits) = if signed < 0_i128 {
-        ('0', !magnitude)
-    } else {
-        ('1', magnitude)
-    };
-    let mut key = String::with_capacity(34_usize);
-    if write!(key, "i{tag}{bits:032x}").is_err() {
-        return Err(FactMiss::Overflow);
-    }
-    Ok(SyntaxValue::Text(key.into()))
-}
-
 /// Build a lexicographically sortable IEEE-754 key for a TOML float literal.
 fn float_order_key(raw: &str) -> Result<SyntaxValue, FactMiss> {
     let mut cleaned = String::with_capacity(raw.len());
@@ -324,20 +310,7 @@ fn float_order_key(raw: &str) -> Result<SyntaxValue, FactMiss> {
         debug_assert!(!err.to_string().is_empty(), "parse error must be non-empty");
         FactMiss::Inapplicable
     })?;
-    if parsed.is_nan() {
-        return Err(FactMiss::Inapplicable);
-    }
-    let bits = parsed.to_bits();
-    let ordered = if (bits & (1_u64 << 63_u32)) != 0_u64 {
-        !bits
-    } else {
-        bits ^ (1_u64 << 63_u32)
-    };
-    let mut key = String::with_capacity(17_usize);
-    if write!(key, "f{ordered:016x}").is_err() {
-        return Err(FactMiss::Overflow);
-    }
-    Ok(SyntaxValue::Text(key.into()))
+    Ok(encode_float_order(parsed))
 }
 
 /// Position-independent canonical TOML structural key for `ExpressionKey` comparison.

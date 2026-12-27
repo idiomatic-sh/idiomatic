@@ -1,78 +1,56 @@
-//! Domain-neutral typed wrappers for the `tree-sitter-haskell` adapter.
+//! Domain-neutral typed wrappers for the standalone `ryo_parser_haskell` adapter.
 
-use crate::domain::nodes::types::Node;
-use crate::domain::tokens::types::Token;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
-use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
-use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, NameText, Offset};
-use tree_sitter::{Node as TsNode, Parser, Tree, TreeCursor};
+use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::{ByteSpan, FieldCode, KindBits, NameText, Offset};
+use ryo_parser::{FlatNode, ParserStorageServicePort as _};
+use ryo_parser_haskell::{
+    HaskellCommentSpan, HaskellField, HaskellLexToken, HaskellNodeKind, HaskellParserStorage,
+};
 
-/// O(1) root node identity avoiding `TsNode::parent()` C-FFI walks during span projection.
+/// Contiguous 16-byte flat preorder Haskell AST node produced by `ryo_parser_haskell`.
+pub(super) type HsFlatNode = FlatNode<HaskellNodeKind, HaskellField>;
+
+/// Opaque 4-byte handle indexing into a validated `&[HsFlatNode]` slice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct HsNode(pub(crate) u32);
+
+/// Outcome of looking up one direct child node inside `&[HsFlatNode]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct RootNodeId(pub(super) usize);
-
-/// Zero-copy borrowed handle to one `tree-sitter-haskell` AST production.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct HsNode<'ast> {
-    /// Live `tree-sitter` node handle inside the borrowed `Tree`.
-    pub(crate) raw: TsNode<'ast>,
-    /// Incoming grammar field role from parent, or `FieldCode::NO_FIELD` at root.
-    pub(crate) field_code: FieldCode,
-    /// O(1) sibling boundary edges resolved at child-enumeration time.
-    pub(crate) edges: SiblingEdges,
+pub(super) enum NodeSlot {
+    /// Matching child found at preorder index.
+    Present(HsNode),
+    /// No child occupies the requested position or field.
+    Absent,
 }
 
-impl PartialEq for HsNode<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.raw.id() == other.raw.id()
-    }
-}
-
-impl Eq for HsNode<'_> {}
-
-/// Classification of one named `tree-sitter-haskell` symbol.
+/// Outcome of scanning direct children for a unique field match.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum NamedMapping {
-    /// Concrete AST production.
-    Ast(Node),
-    /// Named lexical trivia (`comment`, `haddock`, `cpp`).
-    Trivia(Token),
-    /// Hidden or unmapped symbol.
-    Other,
+pub(super) enum SingleMatch {
+    /// No child matching the field has been seen yet.
+    Absent,
+    /// Exactly one matching child has been seen so far.
+    Single(HsNode),
 }
 
 /// Result of direct operator lookup on a Haskell production.
-#[derive(Clone, Copy)]
-pub(super) enum OperatorLookup<'ast> {
+#[derive(Clone, Copy, Debug)]
+pub(super) enum OperatorLookup {
     /// Production has no direct operator child.
     Absent,
-    /// Production owns this direct operator node with its field code.
-    Found(TsNode<'ast>, FieldCode),
-}
-
-/// Precomputed O(1) lookup tables mapping `tree-sitter-haskell` IDs to Ryo vocabulary codes.
-#[derive(Clone, Debug)]
-pub(super) struct GrammarTables {
-    /// `KindBits` indexed by `tree-sitter` `kind_id()`.
-    pub(super) kinds: Box<[KindBits]>,
-    /// `Flag::Raised` when `kind_id()` is a concrete AST `Node` (not a token or trivia).
-    pub(super) is_ast_node: Box<[Flag]>,
-    /// `Flag::Raised` when `kind_id()` is a pure leaf AST `Node` with zero child AST productions.
-    pub(super) is_leaf_node: Box<[Flag]>,
-    /// Lexical `Token` kind emitted by `tokens()` for leaf AST nodes, or `unknown_kind` when none.
-    pub(super) leaf_token_kind: Box<[KindBits]>,
-    /// `Flag::Raised` when `kind_id()` is comment, haddock, or cpp trivia.
-    pub(super) is_trivia: Box<[Flag]>,
-    /// `FieldCode` indexed by `tree-sitter` `field_id()` (`0` maps to `FieldCode::NO_FIELD`).
-    pub(super) fields: Box<[FieldCode]>,
-    /// Reverse lookup from `FieldCode` to `tree-sitter` `field_id` (`0` when unmapped).
-    pub(super) ts_field_ids: Box<[u16]>,
-    /// Fallback sentinel `KindBits` for out-of-range IDs.
-    pub(super) unknown_kind: KindBits,
+    /// Production owns a direct operator node or keyword token.
+    Found {
+        /// Vocabulary `KindBits` of the operator node or token.
+        kind: KindBits,
+        /// Grammar field role (`Operator`, `Minus`, or `Associativity`).
+        field: FieldCode,
+        /// UTF-8 byte span of the operator.
+        span: ByteSpan,
+    },
 }
 
 /// Whether a leaf AST node also emits a direct lexical token for its own span.
@@ -84,18 +62,10 @@ pub(super) enum LeafToken {
     Present(KindBits),
 }
 
-/// Reusable worker-local `tree_sitter::Parser` slot.
-pub(crate) enum ParserSlot {
-    /// Parser has not been initialized yet (or was released after an oversized file).
-    Uninitialized,
-    /// Configured `tree-sitter-haskell` parser ready for reuse.
-    Ready(Parser),
-}
-
-/// Worker-local reusable parser and bounded analysis scratch retained across Haskell files.
+/// Worker-local bounded parser and analysis scratch retained across Haskell files.
 pub(crate) struct TsTreeStorage {
-    /// Lazily initialized `tree-sitter` parser reset on reuse and dropped above `PARSER_RETAIN_BYTES`.
-    pub(crate) parser: ParserSlot,
+    /// Reusable standalone `ryo_parser_haskell` flat preorder parser buffers.
+    pub(crate) parser: HaskellParserStorage,
     /// Reusable bounded raw comments buffer populated lazily on demand.
     pub(crate) comments: Vec<RawComment>,
     /// Reusable bounded syntax-error span buffer used during parse validation.
@@ -104,9 +74,8 @@ pub(crate) struct TsTreeStorage {
 
 impl Debug for TsTreeStorage {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        let ready = matches!(self.parser, ParserSlot::Ready(_));
         f.debug_struct("TsTreeStorage")
-            .field("ready", &ready)
+            .field("parser_retained", &self.parser.retained_capacity())
             .field("comments_cap", &self.comments.capacity())
             .field("diagnostics_cap", &self.diagnostics.capacity())
             .finish_non_exhaustive()
@@ -168,7 +137,7 @@ pub(super) enum ScopeAction<'ast> {
         /// Span of the declaration anchor node.
         node_span: ByteSpan,
         /// Canonical AST anchor node for O(1) `semantic_edge`.
-        anchor: HsNode<'ast>,
+        anchor: HsNode,
     },
     /// Record a variable read when the span is not already a declaration anchor.
     ReadIfUndeclared {
@@ -182,17 +151,23 @@ pub(super) enum ScopeAction<'ast> {
 }
 
 /// Lazily constructed Haskell lexical scope service paired with O(1) declaration anchors.
-pub(super) struct HsBindings<'ast, S> {
+pub(super) struct HsBindings<S> {
     /// Shared arena-indexed lexical scope service answering `Binding*`, `ScopeId`, and `semantic_anchor`.
     pub(super) scope: S,
     /// O(1) lookup from declaration anchor `ByteSpan` to its canonical `HsNode`.
-    pub(super) anchors: FxHashMap<ByteSpan, HsNode<'ast>>,
+    pub(super) anchors: FxHashMap<ByteSpan, HsNode>,
 }
 
 /// Per-file parse outputs passed into `SyntaxTreeViewServicePort::view`.
 pub(super) struct TsParseView<'ast> {
-    /// Parsed `tree-sitter` syntax tree.
-    pub(super) tree: &'ast Tree,
+    /// Validated flat preorder Haskell AST nodes for this file.
+    pub(super) nodes: &'ast [HsFlatNode],
+    /// Pre-lexed Haskell tokens for this file.
+    pub(super) tokens: &'ast [HaskellLexToken],
+    /// Comment, haddock, pragma, and CPP spans in byte order.
+    pub(super) comment_spans: &'ast [HaskellCommentSpan],
+    /// Exact lexical token-kind bitset accumulated during lexing.
+    pub(super) token_kinds: KindMask,
     /// Validated UTF-8 source text.
     pub(super) source: SourceText<'ast>,
     /// Source byte length.
@@ -203,16 +178,20 @@ pub(super) struct TsParseView<'ast> {
 
 /// Input bundle for constructing a `TsTreeReader` via `From`.
 pub(super) struct TsTreeInput<'ast, I, G, F, S> {
-    /// Parsed `tree-sitter` syntax tree.
-    pub(super) tree: &'ast Tree,
+    /// Validated flat preorder Haskell AST nodes for this file.
+    pub(super) nodes: &'ast [HsFlatNode],
+    /// Pre-lexed Haskell tokens for this file.
+    pub(super) tokens: &'ast [HaskellLexToken],
+    /// Comment, haddock, pragma, and CPP spans in byte order.
+    pub(super) comment_spans: &'ast [HaskellCommentSpan],
+    /// Exact lexical token-kind bitset accumulated during lexing.
+    pub(super) token_kinds: KindMask,
     /// Validated UTF-8 source text.
     pub(super) source: SourceText<'ast>,
     /// Source byte length.
     pub(super) source_len: Offset,
-    /// Precomputed O(1) grammar lookup tables.
-    pub(super) tables: &'ast GrammarTables,
     /// Field-code service.
-    pub(super) nodes: &'ast G,
+    pub(super) nodes_port: &'ast G,
     /// Exclusive measurement instruments.
     pub(super) instruments: &'ast I,
     /// Shared lexical scope service factory closure.
@@ -256,11 +235,3 @@ pub(super) struct KeyBuffer(pub(super) String);
 /// Resolved qualified name text stored in the lazy per-file table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct QualifiedText(pub(super) Box<str>);
-
-/// Borrowed cursor and output buffer for enumerating direct AST children with sibling edges.
-pub(super) struct AstChildSink<'a, 'ast> {
-    /// Reusable `tree-sitter` cursor reset to the parent node.
-    pub(super) cursor: &'a mut TreeCursor<'ast>,
-    /// Output buffer receiving direct AST children.
-    pub(super) out: &'a mut Vec<HsNode<'ast>>,
-}

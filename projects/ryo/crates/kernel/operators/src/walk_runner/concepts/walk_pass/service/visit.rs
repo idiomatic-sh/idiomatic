@@ -21,6 +21,7 @@ use crate::direct_match::concepts::trie_dispatch::interface::{
 };
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
 use crate::direct_match::schema::{DirectProgram, KindFlagBits, SourceBytes};
+use crate::direct_walk::schema::AncestorFrame;
 use crate::walk_runner::types::{ActiveDispatch, WalkPhase};
 use instrumentation::Instruments;
 use ryo_language::connection::errors::WalkError;
@@ -200,7 +201,7 @@ where
                     source,
                     line_starts: &mut self.reader.owner.line_starts,
                     base_ancestors: &self.reader.ancestors,
-                    base_anc_counts: &self.reader.anc_kind_counts,
+                    base_anc_counts: &self.reader.owner.anc_kind_counts,
                     extra_ancestors: &mut self.reader.extra_anc,
                     line_tokens: &[],
                     timing: O::matcher_timing(&mut self.matcher_clock),
@@ -243,6 +244,10 @@ where
         let program = self.reader.input.program;
         let source = self.reader.input.source;
         let (started, mut tok_clock) = O::on_tokens_start(self.reader);
+        let owner = AncestorFrame {
+            node: self.ctx.node,
+            kind: self.ctx.facts.kind,
+        };
         {
             let active = self.reader.owner.screener.active_view();
             let mut tr = Tr::Session::from((&mut self.reader.owner.token_roots, self.reader.tree));
@@ -258,10 +263,10 @@ where
                     ancestors: &self.reader.ancestors,
                     nbytes: self.nbytes,
                 },
-                &mut self.reader.token_hits,
+                &mut self.reader.owner.token_hits,
             )?;
         }
-        let total = self.reader.token_hits.len();
+        let total = self.reader.owner.token_hits.len();
         if total > 0 {
             if !self.reader.extra_anc.is_empty() {
                 self.reader.extra_anc.clear();
@@ -270,7 +275,7 @@ where
                 }
             }
             for idx in 0..total {
-                let Some(&hit) = self.reader.token_hits.get(idx) else {
+                let Some(&hit) = self.reader.owner.token_hits.get(idx) else {
                     continue;
                 };
                 let Some(clause) = program.body.clauses.get(hit.cid.0) else {
@@ -282,7 +287,7 @@ where
                     source,
                     line_starts: &mut self.reader.owner.line_starts,
                     base_ancestors: &self.reader.ancestors,
-                    base_anc_counts: &self.reader.anc_kind_counts,
+                    base_anc_counts: &self.reader.owner.anc_kind_counts,
                     extra_ancestors: &mut self.reader.extra_anc,
                     line_tokens: &[],
                     timing: O::matcher_timing(&mut tok_clock),
@@ -295,7 +300,7 @@ where
                     &mut target,
                     hit.cid,
                     TokenRootAnchor {
-                        owner: hit.owner,
+                        owner,
                         token: hit.token,
                         field_index: hit.field_index,
                     },

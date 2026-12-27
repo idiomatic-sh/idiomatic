@@ -1,7 +1,7 @@
 //! Extent span projection, line-index, and hit-recording helpers for `evaluator`.
 
 use super::super::types::{
-    AuditRequest, EvalSpanKey, ExcludedKey, GovernedHit, HitKey, OutState, PolicyCache,
+    AuditRequest, EvalSpanKey, ExcludedKey, GovernedHit, HitAnchor, HitKey, OutState, PolicyCache,
     ProjectedHit, PublishedHit, RecordAction,
 };
 use crate::direct_match::schema::internal::CompiledPolicy;
@@ -320,7 +320,7 @@ where
                 start,
                 end,
             },
-            anchor: anchor_slot.node,
+            anchor: HitAnchor::from(anchor_slot.node),
         })
     }
 }

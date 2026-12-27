@@ -398,12 +398,14 @@ impl Finalizer<'_, '_, '_, '_, '_> {
                                 .get_mut(usize::try_from(symbol.0).unwrap_or(usize::MAX))
                         {
                             sym.writes.0 = sym.writes.0.saturating_add(1);
-                            let reads = self.out.site_reads.get(idx).map_or(0, |count| count.0);
-                            let val_reads = self
-                                .out
-                                .site_value_reads
-                                .get(idx)
-                                .map_or(0, |count| count.0);
+                            let reads = match self.out.site_reads.get(idx) {
+                                Some(count) => count.0,
+                                None => 0_u32,
+                            };
+                            let val_reads = match self.out.site_value_reads.get(idx) {
+                                Some(count) => count.0,
+                                None => 0_u32,
+                            };
                             sym.reads.0 = sym.reads.0.saturating_add(reads);
                             sym.value_reads.0 = sym.value_reads.0.saturating_add(val_reads);
                         }

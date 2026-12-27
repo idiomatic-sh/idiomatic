@@ -51,6 +51,8 @@ pub struct ChildSummary {
     pub files_listed: usize,
     pub files_selected: usize,
     pub selected_paths_sha256: String,
+    pub live_paths_sha256: String,
+    pub replayed_paths_sha256: String,
     pub wall_ms: f64,
     pub cpu_ms: f64,
     pub rows_emitted: usize,
@@ -404,11 +406,16 @@ pub fn parse_summary(stdout: &str, label: &str) -> Result<ChildSummary, String> 
                 ("cpu_ms", summary.cpu_ms),
                 ("proc_wall_s", summary.proc_wall_s),
                 ("proc_cpu_s", summary.proc_cpu_s),
-                ("peak_rss_mb", summary.peak_rss_mb),
             ] {
                 if !value.is_finite() || value < 0.0 {
                     return Err(format!("{label}: invalid {metric} value {value}"));
                 }
+            }
+            if !summary.peak_rss_mb.is_finite() || summary.peak_rss_mb <= 0.0 {
+                return Err(format!(
+                    "{label}: invalid peak_rss_mb value {} (must be > 0.0)",
+                    summary.peak_rss_mb
+                ));
             }
             if summary.files_selected > summary.files_listed {
                 return Err(format!(
@@ -453,6 +460,8 @@ pub fn parse_summary(stdout: &str, label: &str) -> Result<ChildSummary, String> 
                 ("sha256_dedup", &summary.sha256_dedup),
                 ("sha256_unsorted", &summary.sha256_unsorted),
                 ("selected_paths_sha256", &summary.selected_paths_sha256),
+                ("live_paths_sha256", &summary.live_paths_sha256),
+                ("replayed_paths_sha256", &summary.replayed_paths_sha256),
             ] {
                 if !valid_sha256(digest) {
                     return Err(format!("{label}: invalid {field} digest {digest:?}"));
@@ -745,34 +754,6 @@ struct OracleFinding {
     file: String,
     start: usize,
     end: usize,
-}
-
-/// Check every finding against the file/rule pairs admitted by the screen.
-pub(super) fn missed_oracle_findings(
-    path: &Path,
-    admitted: &BTreeMap<&str, BTreeSet<&str>>,
-) -> Result<usize, String> {
-    let lines = fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
-    let mut missed = 0;
-    let mut any = false;
-    for (index, line) in lines.lines().enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        any = true;
-        let finding: OracleFinding = serde_json::from_str(line)
-            .map_err(|err| format!("{}:{}: {err}", path.display(), index + 1))?;
-        if !admitted
-            .get(finding.file.as_str())
-            .is_some_and(|rules| rules.contains(finding.rule.as_str()))
-        {
-            missed += 1;
-        }
-    }
-    if !any {
-        return Err(format!("{}: oracle has no findings", path.display()));
-    }
-    Ok(missed)
 }
 
 #[derive(Debug, Deserialize)]
@@ -1614,12 +1595,7 @@ fn discover_expected_workload_files(
         && let Some(root) = evidence_root
         && root.join(tm_rel).is_file()
     {
-        let corpus = crate::load_tastemaker_pack_files(&root.join(tm_rel))?;
-        if !corpus.is_empty() {
-            corpus
-        } else {
-            crate::walk_matching_files(repo_root, cfg.subdir.as_deref().map(Path::new), &["rs"])?
-        }
+        crate::load_tastemaker_pack_files(&root.join(tm_rel))?
     } else {
         let exts: &[&str] = match cfg.mode.as_str() {
             "python" => &["py", "pyi"],
@@ -1892,15 +1868,20 @@ fn evaluate_target(
                 p_cold.tally_refused_files, p_cold.tally_refused, cfg.max_refused_files
             ));
         }
+        let empty_paths_sha256 = crate::sha256_sorted_paths(std::iter::empty::<&str>());
         if p_cold.files_listed != expected_files_count
             || p_cold.files_selected != expected_files_count
             || p_cold.selected_paths_sha256 != expected_selected_paths_sha256
+            || p_cold.live_paths_sha256 != expected_selected_paths_sha256
+            || p_cold.replayed_paths_sha256 != empty_paths_sha256
         {
             failures.push(format!(
-                "{name} cold {workers}w: workload selection mismatch against parent inventory: files_listed={}/{expected_files_count} files_selected={}/{expected_files_count} selected_paths_sha256={} expected={}",
+                "{name} cold {workers}w: workload selection mismatch against parent inventory: files_listed={}/{expected_files_count} files_selected={}/{expected_files_count} selected_paths_sha256={} live_paths_sha256={} replayed_paths_sha256={} expected={}",
                 p_cold.files_listed,
                 p_cold.files_selected,
                 &p_cold.selected_paths_sha256[..p_cold.selected_paths_sha256.len().min(16)],
+                &p_cold.live_paths_sha256[..p_cold.live_paths_sha256.len().min(16)],
+                &p_cold.replayed_paths_sha256[..p_cold.replayed_paths_sha256.len().min(16)],
                 &expected_selected_paths_sha256[..expected_selected_paths_sha256.len().min(16)],
             ));
         }
@@ -2057,6 +2038,8 @@ fn evaluate_target(
             && p_warm.files_selected == expected_files_count
             && p_warm.selected_paths_sha256 == expected_selected_paths_sha256
             && p_warm.selected_paths_sha256 == p_cold.selected_paths_sha256
+            && p_warm.live_paths_sha256 == empty_paths_sha256
+            && p_warm.replayed_paths_sha256 == expected_selected_paths_sha256
             && p_warm.cache_replayed == expected_files_count;
         let mut warm_ok = warm_order;
         if p_warm.selected_paths_sha256 != expected_selected_paths_sha256
@@ -2320,18 +2303,28 @@ fn evaluate_target(
                                 p_inc.tally_files, p_inc.files_listed
                             ));
                         }
-                        if !is_cross_file {
-                            let expected_paths_sha =
-                                crate::sha256_sorted_paths([expected_edited.as_str()]);
-                            if p_inc.selected_paths_sha256 != expected_paths_sha {
-                                inc_ok = false;
-                                failures.push(format!(
+                        let expected_paths_sha =
+                            crate::sha256_sorted_paths([expected_edited.as_str()]);
+                        if p_inc.selected_paths_sha256 != expected_paths_sha {
+                            inc_ok = false;
+                            failures.push(format!(
                                 "{name} inc 1f: selected_paths_sha256 mismatch for pinned {expected_edited:?}: got {} expected {}",
                                 &p_inc.selected_paths_sha256
                                     [..p_inc.selected_paths_sha256.len().min(16)],
                                 &expected_paths_sha[..expected_paths_sha.len().min(16)],
                             ));
-                            }
+                        }
+                        if p_inc.live_paths_sha256 != expected_paths_sha
+                            || p_inc.replayed_paths_sha256 != empty_paths_sha256
+                        {
+                            inc_ok = false;
+                            failures.push(format!(
+                                "{name} inc 1f: live/replayed path inventory mismatch for pinned {expected_edited:?}: live={} replayed={} expected_live={}",
+                                &p_inc.live_paths_sha256[..p_inc.live_paths_sha256.len().min(16)],
+                                &p_inc.replayed_paths_sha256
+                                    [..p_inc.replayed_paths_sha256.len().min(16)],
+                                &expected_paths_sha[..expected_paths_sha.len().min(16)],
+                            ));
                         }
                         if p_cold.tally_evaluated > 1
                             && p_inc.tally_evaluated >= p_cold.tally_evaluated
@@ -2484,6 +2477,34 @@ fn evaluate_target(
                             p_inc.tally_files
                         ));
                         }
+                        if !is_cross_file {
+                            let expected_live_sha =
+                                crate::sha256_sorted_paths([expected_edited.as_str()]);
+                            let expected_replayed_sha = crate::sha256_sorted_paths(
+                                expected_files
+                                    .iter()
+                                    .map(String::as_str)
+                                    .filter(|p| *p != expected_edited.as_str()),
+                            );
+                            if p_inc.live_paths_sha256 != expected_live_sha {
+                                inc_ok = false;
+                                failures.push(format!(
+                                    "{name} inc full: live_paths_sha256 mismatch for edited {expected_edited:?}: got {} expected {}",
+                                    &p_inc.live_paths_sha256
+                                        [..p_inc.live_paths_sha256.len().min(16)],
+                                    &expected_live_sha[..expected_live_sha.len().min(16)],
+                                ));
+                            }
+                            if p_inc.replayed_paths_sha256 != expected_replayed_sha {
+                                inc_ok = false;
+                                failures.push(format!(
+                                    "{name} inc full: replayed_paths_sha256 mismatch for unchanged files: got {} expected {}",
+                                    &p_inc.replayed_paths_sha256
+                                        [..p_inc.replayed_paths_sha256.len().min(16)],
+                                    &expected_replayed_sha[..expected_replayed_sha.len().min(16)],
+                                ));
+                            }
+                        }
                         if !is_cross_file
                             && p_inc.files_selected >= 2
                             && p_inc.cache_replayed != p_inc.files_selected - 1
@@ -2607,6 +2628,12 @@ fn evaluate_target(
                         ("inc full", parity_str, wb, rb, det)
                     };
 
+                if inc_rss_mb <= 0.0 {
+                    inc_ok = false;
+                    failures.push(format!(
+                        "{name} {pass_label}: unavailable peak_rss_mb telemetry ({inc_rss_mb:.1} MB)"
+                    ));
+                }
                 if inc_wall_s > inc_wall_budget {
                     inc_ok = false;
                     failures.push(format!(
@@ -2718,11 +2745,14 @@ fn evaluate_target(
             let w1_cpu_s = p_1w.cpu_ms / 1000.0;
             let w1_rss_mb = p_1w.peak_rss_mb;
             let w1_wall_budget = cfg.max_cold_1w_wall_s * single_wall_scale;
-            let det_1w = p_1w.rules_loaded == p_cold.rules_loaded
+            let det_1w = p_1w.effective_workers == 1
+                && p_1w.rules_loaded == p_cold.rules_loaded
                 && p_1w.files_listed == expected_files_count
                 && p_1w.files_selected == expected_files_count
                 && p_1w.selected_paths_sha256 == expected_selected_paths_sha256
                 && p_1w.selected_paths_sha256 == p_cold.selected_paths_sha256
+                && p_1w.live_paths_sha256 == expected_selected_paths_sha256
+                && p_1w.replayed_paths_sha256 == empty_paths_sha256
                 && p_1w.rows_emitted == p_cold.rows_emitted
                 && p_1w.sha256_all == p_cold.sha256_all
                 && p_1w.sha256_dedup == p_cold.sha256_dedup
@@ -2735,6 +2765,12 @@ fn evaluate_target(
                 && p_1w.tally_refused == p_cold.tally_refused
                 && p_1w.refused_files == p_cold.refused_files
                 && p_1w.refused_error.is_none();
+            if p_1w.effective_workers != 1 {
+                failures.push(format!(
+                    "{name} cold 1w: effective_workers={} (expected exact 1)",
+                    p_1w.effective_workers
+                ));
+            }
             let stream_1w = read_publication(&publication_1w)?;
             let digest_1w = check_publication_digest(
                 &format!("{name} cold 1w"),
@@ -3987,12 +4023,16 @@ mod tests {
     const REORDERED: &str = "2\n1\n";
 
     fn child_summary_for_pass(stream: &str, warm: bool) -> serde_json::Value {
+        let one = crate::sha256_sorted_paths(["src/a.rs"]);
+        let empty = crate::sha256_sorted_paths(std::iter::empty::<&str>());
         serde_json::json!({
             "effective_workers": 10,
             "rules_loaded": 1,
             "files_listed": 1,
             "files_selected": 1,
-            "selected_paths_sha256": crate::sha256_sorted_paths(["src/a.rs"]),
+            "selected_paths_sha256": one,
+            "live_paths_sha256": if warm { empty.clone() } else { one.clone() },
+            "replayed_paths_sha256": if warm { one } else { empty },
             "rows_emitted": 2,
             "wall_ms": 1.0,
             "cpu_ms": 1.0,
@@ -4014,6 +4054,14 @@ mod tests {
         })
     }
 
+    fn set_pass_paths(s: &mut serde_json::Value, paths: &[&str], warm: bool) {
+        let sha = crate::sha256_sorted_paths(paths.iter().copied());
+        let empty = crate::sha256_sorted_paths(std::iter::empty::<&str>());
+        s["selected_paths_sha256"] = sha.clone().into();
+        s["live_paths_sha256"] = if warm { empty.clone() } else { sha.clone() }.into();
+        s["replayed_paths_sha256"] = if warm { sha } else { empty }.into();
+    }
+
     fn child_summary(stream: &str) -> serde_json::Value {
         child_summary_for_pass(stream, false)
     }
@@ -4023,6 +4071,8 @@ mod tests {
         for required in [
             "files_selected",
             "selected_paths_sha256",
+            "live_paths_sha256",
+            "replayed_paths_sha256",
             "sha256_dedup",
             "unknowns",
             "unread",
@@ -4315,8 +4365,7 @@ mod tests {
                 // Cold processed 2 files (1 hit-producing + 1 zero-hit).
                 summary["files_listed"] = 2.into();
                 summary["files_selected"] = 2.into();
-                summary["selected_paths_sha256"] =
-                    crate::sha256_sorted_paths(["src/a.rs", "src/b.rs"]).into();
+                set_pass_paths(&mut summary, &["src/a.rs", "src/b.rs"], false);
                 summary["tally_reads"] = 2.into();
                 summary["tally_files"] = 2.into();
                 summary["tally_evaluated"] = 2.into();
@@ -4324,7 +4373,7 @@ mod tests {
                 // Warm silently dropped the zero-hit file: files_listed=1, cache_replayed=1.
                 summary["files_listed"] = 1.into();
                 summary["files_selected"] = 1.into();
-                summary["selected_paths_sha256"] = crate::sha256_sorted_paths(["src/a.rs"]).into();
+                set_pass_paths(&mut summary, &["src/a.rs"], true);
                 summary["cache_replayed"] = 1.into();
             }
             Ok(ChildRun {
@@ -4399,7 +4448,7 @@ mod tests {
             let mut s = child_summary_for_pass(PUBLICATION, is_warm);
             s["files_listed"] = 2.into();
             s["files_selected"] = 2.into();
-            s["selected_paths_sha256"] = crate::sha256_sorted_paths(["a.rs", "b.rs"]).into();
+            set_pass_paths(&mut s, &["a.rs", "b.rs"], is_warm);
             if is_warm {
                 s["cache_replayed"] = 2.into();
             } else {
@@ -4442,8 +4491,7 @@ mod tests {
             let mut s = child_summary_for_pass(PUBLICATION, is_warm);
             s["files_listed"] = 3.into();
             s["files_selected"] = 3.into();
-            s["selected_paths_sha256"] =
-                crate::sha256_sorted_paths(["a.rs", "b.rs", "c.rs"]).into();
+            set_pass_paths(&mut s, &["a.rs", "b.rs", "c.rs"], is_warm);
             if is_warm {
                 s["cache_replayed"] = 3.into();
             } else {
@@ -4743,12 +4791,12 @@ mod tests {
             s["files_selected"] = 2.into();
             if is_warm {
                 s["cache_replayed"] = 2.into();
-                s["selected_paths_sha256"] = crate::sha256_sorted_paths(["a.rs", "a.rs"]).into();
+                set_pass_paths(&mut s, &["a.rs", "a.rs"], true);
             } else {
                 s["tally_reads"] = 2.into();
                 s["tally_files"] = 2.into();
                 s["tally_evaluated"] = 2.into();
-                s["selected_paths_sha256"] = crate::sha256_sorted_paths(["a.rs", "b.rs"]).into();
+                set_pass_paths(&mut s, &["a.rs", "b.rs"], false);
             }
             Ok(ChildRun {
                 rc: 0,
@@ -4788,7 +4836,7 @@ mod tests {
             let mut s = child_summary_for_pass(PUBLICATION, is_warm);
             s["files_listed"] = 2.into();
             s["files_selected"] = 2.into();
-            s["selected_paths_sha256"] = crate::sha256_sorted_paths(["a.rs", "b.rs"]).into();
+            set_pass_paths(&mut s, &["a.rs", "b.rs"], is_warm);
             if is_warm {
                 s["cache_replayed"] = 2.into();
             } else {
@@ -4850,12 +4898,12 @@ mod tests {
                 // Cheat: ignore caller's `--incremental-file a.rs`, report `b.rs`, and skip writing `--dump-jsonl`!
                 s["files_selected"] = 1.into();
                 s["edited_file"] = "b.rs".into();
-                s["selected_paths_sha256"] = crate::sha256_sorted_paths(["b.rs"]).into();
+                set_pass_paths(&mut s, &["b.rs"], false);
                 s["warm_cache_loaded"] = 1.into();
                 s["warm_cache_created"] = 0.into();
             } else {
                 s["files_selected"] = 2.into();
-                s["selected_paths_sha256"] = crate::sha256_sorted_paths(["a.rs", "b.rs"]).into();
+                set_pass_paths(&mut s, &["a.rs", "b.rs"], is_warm);
                 if is_warm {
                     s["cache_replayed"] = 2.into();
                 } else {
@@ -4950,7 +4998,7 @@ mod tests {
             s["files_listed"] = 2.into();
             s["files_selected"] = 2.into();
             // Both cold and warm consistently report [a.rs, a.rs] instead of [a.rs, b.rs]!
-            s["selected_paths_sha256"] = crate::sha256_sorted_paths(["a.rs", "a.rs"]).into();
+            set_pass_paths(&mut s, &["a.rs", "a.rs"], is_warm);
             if is_warm {
                 s["cache_replayed"] = 2.into();
             } else {
@@ -5022,12 +5070,12 @@ mod tests {
             if is_inc {
                 s["files_selected"] = 1.into();
                 s["edited_file"] = "b.rs".into(); // violates parent's pinned `a.rs`
-                s["selected_paths_sha256"] = crate::sha256_sorted_paths(["b.rs"]).into();
+                set_pass_paths(&mut s, &["b.rs"], false);
                 s["warm_cache_loaded"] = 1.into();
                 s["warm_cache_created"] = 0.into();
             } else {
                 s["files_selected"] = 2.into();
-                s["selected_paths_sha256"] = crate::sha256_sorted_paths(["a.rs", "b.rs"]).into();
+                set_pass_paths(&mut s, &["a.rs", "b.rs"], is_warm);
                 if is_warm {
                     s["cache_replayed"] = 2.into();
                 } else {
@@ -5092,7 +5140,7 @@ mod tests {
             s["sha256_dedup"] = format!("{:x}", Sha256::digest(b"")).into();
             s["files_listed"] = 0.into();
             s["files_selected"] = 0.into();
-            s["selected_paths_sha256"] = crate::sha256_sorted_paths([]).into();
+            set_pass_paths(&mut s, &[], is_warm);
             s["tally_reads"] = 0.into();
             s["tally_files"] = 0.into();
             s["tally_evaluated"] = 0.into();
@@ -5166,9 +5214,12 @@ mod tests {
                 s["sha256_dedup"] = format!("{:x}", Sha256::digest(cold_hit)).into();
                 s["files_listed"] = 2.into();
                 s["files_selected"] = 2.into();
-                s["selected_paths_sha256"] = crate::sha256_sorted_paths(["a.rs", "b.rs"]).into();
                 if is_inc {
                     s["edited_file"] = "a.rs".into();
+                    s["selected_paths_sha256"] =
+                        crate::sha256_sorted_paths(["a.rs", "b.rs"]).into();
+                    s["live_paths_sha256"] = crate::sha256_sorted_paths(["a.rs"]).into();
+                    s["replayed_paths_sha256"] = crate::sha256_sorted_paths(["b.rs"]).into();
                     s["tally_reads"] = 1.into();
                     s["tally_files"] = 1.into();
                     s["tally_evaluated"] = 1.into();
@@ -5176,8 +5227,10 @@ mod tests {
                     s["warm_cache_loaded"] = 1.into();
                     s["warm_cache_created"] = 0.into();
                 } else if is_warm {
+                    set_pass_paths(&mut s, &["a.rs", "b.rs"], true);
                     s["cache_replayed"] = 2.into();
                 } else {
+                    set_pass_paths(&mut s, &["a.rs", "b.rs"], false);
                     s["tally_reads"] = 2.into();
                     s["tally_files"] = 2.into();
                     s["tally_evaluated"] = 2.into();
@@ -5197,5 +5250,139 @@ mod tests {
                 "{case_name}: expected `{expected_err}`, got {failures_c:?}"
             );
         }
+    }
+
+    #[test]
+    fn r6_26_rejects_wrong_live_file_in_inc_full_non_unit_1w_workers_and_zero_rss() {
+        // 1. parse_summary rejects peak_rss_mb == 0.0 as invalid measurement telemetry.
+        let mut zero_rss = child_summary(PUBLICATION);
+        zero_rss["peak_rss_mb"] = 0.0.into();
+        let err_rss = parse_summary(&zero_rss.to_string(), "zero-rss")
+            .expect_err("peak_rss_mb == 0.0 must be rejected");
+        assert!(err_rss.contains("peak_rss_mb"), "{err_rss}");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let repo = dir.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        fs::write(repo.join("a.rs"), "fn a() {}\n").unwrap();
+        fs::write(repo.join("b.rs"), "fn b() {}\n").unwrap();
+
+        let mut budgets: BudgetsFile =
+            toml::from_str(&fs::read_to_string("../budgets.toml").unwrap()).unwrap();
+        let mut cfg = budgets.targets.remove("polars").unwrap();
+        cfg.repo_path_override = Some(repo);
+        cfg.expected_rules = Some(1);
+        cfg.sha256_unsorted = None;
+        cfg.unsorted_oracle_rel = None;
+
+        // 2. Full incremental pass with tally_files=1 & cache_replayed=1 that ran the WRONG file
+        //    live (`b.rs` live and `a.rs` replayed instead of edited `a.rs` live and `b.rs` replayed)
+        //    must fail closed via independent `live_paths_sha256` and `replayed_paths_sha256`!
+        let work_inc = dir.join("work_wrong_live");
+        fs::create_dir_all(&work_inc).unwrap();
+        let run_inc = GateRun {
+            binary: dir,
+            gate_dir: dir,
+            evidence_root: Some(dir),
+            targets_cache: dir,
+            py_pack: dir,
+            rs_pack: dir,
+            ts_pack: dir,
+            workers: 2,
+            include_1w: true,
+            include_incremental: true,
+            incremental_scope: "full",
+            work_dir: &work_inc,
+            multiworker_wall_scale: 1.0,
+            single_wall_scale: 1.0,
+        };
+        let cold_hit = "{\"rule\":\"R\",\"file\":\"a.rs\",\"start\":0,\"end\":2}\n";
+        let child_wrong_live_and_wrong_1w = |_: &Path, args: &[String]| {
+            if let Some(pair) = args
+                .windows(2)
+                .find(|pair| pair[0] == "--dump-unsorted-jsonl")
+            {
+                fs::write(&pair[1], cold_hit).unwrap();
+            }
+            if let Some(pair) = args.windows(2).find(|pair| pair[0] == "--dump-jsonl") {
+                fs::write(&pair[1], cold_hit).unwrap();
+            }
+            if let Some(pair) = args.windows(2).find(|pair| pair[0] == "--cache-dir") {
+                fs::create_dir_all(&pair[1]).unwrap();
+                fs::write(Path::new(&pair[1]).join("fp.ryocache"), b"stub").unwrap();
+            }
+            let is_inc = args.iter().any(|a| a == "--incremental-edit-one-file");
+            let is_1w = args
+                .windows(2)
+                .any(|pair| pair[0] == "--workers" && pair[1] == "1");
+            let is_warm = !is_inc
+                && !is_1w
+                && args.iter().any(|a| a == "--cache-dir")
+                && !args.iter().any(|a| a == "--dump-unsorted-jsonl");
+            let mut s = child_summary_for_pass(cold_hit, is_warm);
+            s["rows_emitted"] = 1.into();
+            s["sha256_all"] = format!("{:x}", Sha256::digest(cold_hit)).into();
+            s["sha256_dedup"] = format!("{:x}", Sha256::digest(cold_hit)).into();
+            s["files_listed"] = 2.into();
+            s["files_selected"] = 2.into();
+            if is_inc {
+                // Swap live vs replayed! Claims edited_file="a.rs", tally_files=1, cache_replayed=1,
+                // but actually ran `b.rs` live and replayed `a.rs`!
+                s["edited_file"] = "a.rs".into();
+                s["selected_paths_sha256"] = crate::sha256_sorted_paths(["a.rs", "b.rs"]).into();
+                s["live_paths_sha256"] = crate::sha256_sorted_paths(["b.rs"]).into();
+                s["replayed_paths_sha256"] = crate::sha256_sorted_paths(["a.rs"]).into();
+                s["tally_reads"] = 1.into();
+                s["tally_files"] = 1.into();
+                s["tally_evaluated"] = 1.into();
+                s["cache_replayed"] = 1.into();
+                s["warm_cache_loaded"] = 1.into();
+                s["warm_cache_created"] = 0.into();
+            } else if is_1w {
+                // Cheat: 1w determinism pass reports effective_workers=4 instead of 1!
+                s["effective_workers"] = 4.into();
+                set_pass_paths(&mut s, &["a.rs", "b.rs"], false);
+                s["tally_reads"] = 2.into();
+                s["tally_files"] = 2.into();
+                s["tally_evaluated"] = 2.into();
+            } else if is_warm {
+                set_pass_paths(&mut s, &["a.rs", "b.rs"], true);
+                s["cache_replayed"] = 2.into();
+            } else {
+                set_pass_paths(&mut s, &["a.rs", "b.rs"], false);
+                s["tally_reads"] = 2.into();
+                s["tally_files"] = 2.into();
+                s["tally_evaluated"] = 2.into();
+            }
+            Ok(ChildRun {
+                rc: 0,
+                proc_wall_s: 0.0,
+                stderr: String::new(),
+                stdout: s.to_string(),
+            })
+        };
+        let (rows, failures) =
+            evaluate_target("r6-26", &cfg, &run_inc, child_wrong_live_and_wrong_1w).unwrap();
+        assert!(!rows[2].ok, "inc full with swapped live/replayed must fail");
+        assert!(!rows[3].ok, "cold 1w with effective_workers != 1 must fail");
+        assert!(
+            failures
+                .iter()
+                .any(|f| f.contains("live_paths_sha256 mismatch")),
+            "expected live_paths_sha256 mismatch, got {failures:?}"
+        );
+        assert!(
+            failures
+                .iter()
+                .any(|f| f.contains("replayed_paths_sha256 mismatch")),
+            "expected replayed_paths_sha256 mismatch, got {failures:?}"
+        );
+        assert!(
+            failures
+                .iter()
+                .any(|f| f.contains("effective_workers=4 (expected exact 1)")),
+            "expected effective_workers == 1 check failure, got {failures:?}"
+        );
     }
 }

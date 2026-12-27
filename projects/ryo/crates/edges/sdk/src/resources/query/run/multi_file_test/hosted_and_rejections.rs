@@ -10,7 +10,7 @@ use super::super::multi_types::{
 use super::super::test_provider::{DemoDialect, DemoProvider};
 use super::super::types::{
     BatchBytes, BatchPath, BoundProvider, FileIndex, MultiFileRunConfig, ProfileRecording,
-    ProviderName, ProviderRegistry, QueryPackSpec, RuleSource, SourceFile,
+    ProviderName, QueryPackSpec, RuleSource, SourceFile,
 };
 use super::{bound_demo, duplicate_body_spec};
 use instrumentation::Off;
@@ -61,8 +61,7 @@ fn sdk_hosted_compare_matches_stage_one_file_lines() {
         },
     )
     .expect("compile files+hosted query");
-    let mut runner = ProviderRegistry::empty()
-        .build_multi_file_runner(compiled, MultiFileRunConfig::single_worker());
+    let mut runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
     let report = runner
         .run_multi(MultiFileRunRequest {
             files: vec![
@@ -123,8 +122,7 @@ fn sdk_compare_only_validates_syntax_and_excludes_rejected_files() {
         },
     )
     .expect("compile compare-only query");
-    let mut runner = ProviderRegistry::empty()
-        .build_multi_file_runner(compiled, MultiFileRunConfig::single_worker());
+    let mut runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
     let req = MultiFileRunRequest {
         files: vec![
             SourceFile {

@@ -65,16 +65,25 @@ where
             }
             AncDelta::Pushed { saved_extra_len } => {
                 let save_start = self.svc.state.anc_save.len();
-                if let Some(pushed) = run.step.extra_ancestors.get(saved_extra_len.0..) {
-                    self.svc.state.anc_save.extend_from_slice(pushed);
-                }
+                let pushed = run
+                    .step
+                    .extra_ancestors
+                    .get(saved_extra_len.0..)
+                    .ok_or(WalkError::Library)?;
+                self.svc.state.anc_save.extend_from_slice(pushed);
                 run.step.extra_ancestors.truncate(saved_extra_len.0);
                 let flow = super::dispatch::DispatchStage { svc: self.svc }.exec_ops(run, cont_pc);
-                if let Some(restored) = self.svc.state.anc_save.get(save_start..) {
-                    run.step.extra_ancestors.extend_from_slice(restored);
-                }
+                let restore_res = match self.svc.state.anc_save.get(save_start..) {
+                    Some(restored) => {
+                        run.step.extra_ancestors.extend_from_slice(restored);
+                        Ok(())
+                    }
+                    None => Err(WalkError::Library),
+                };
                 self.svc.state.truncate_anc_save(save_start);
-                flow
+                let flow = flow?;
+                restore_res?;
+                Ok(flow)
             }
             AncDelta::Truncated {
                 saved_base_len,
@@ -84,18 +93,24 @@ where
             } => {
                 let cur_base = run.step.base_ancestors;
                 let save_start = self.svc.state.anc_save.len();
-                if let Some(pushed) = run.step.extra_ancestors.get(ne.0..) {
-                    self.svc.state.anc_save.extend_from_slice(pushed);
-                }
+                let pushed = run
+                    .step
+                    .extra_ancestors
+                    .get(ne.0..)
+                    .ok_or(WalkError::Library)?;
+                self.svc.state.anc_save.extend_from_slice(pushed);
                 run.step.extra_ancestors.truncate(ne.0);
-                if let Some(saved_tail) = self
+                let tail_end = tail_start
+                    .0
+                    .checked_add(tail_len.0)
+                    .ok_or(WalkError::Library)?;
+                let saved_tail = self
                     .svc
                     .state
                     .anc_save
-                    .get(tail_start.0..tail_start.0 + tail_len.0)
-                {
-                    run.step.extra_ancestors.extend_from_slice(saved_tail);
-                }
+                    .get(tail_start.0..tail_end)
+                    .ok_or(WalkError::Library)?;
+                run.step.extra_ancestors.extend_from_slice(saved_tail);
                 run.step.base_ancestors = run
                     .orig_base
                     .get(..saved_base_len.0)
@@ -103,11 +118,17 @@ where
                 let flow = super::dispatch::DispatchStage { svc: self.svc }.exec_ops(run, cont_pc);
                 run.step.base_ancestors = cur_base;
                 run.step.extra_ancestors.truncate(ne.0);
-                if let Some(restored) = self.svc.state.anc_save.get(save_start..) {
-                    run.step.extra_ancestors.extend_from_slice(restored);
-                }
+                let restore_res = match self.svc.state.anc_save.get(save_start..) {
+                    Some(restored) => {
+                        run.step.extra_ancestors.extend_from_slice(restored);
+                        Ok(())
+                    }
+                    None => Err(WalkError::Library),
+                };
                 self.svc.state.truncate_anc_save(save_start);
-                flow
+                let flow = flow?;
+                restore_res?;
+                Ok(flow)
             }
         }
     }
@@ -160,15 +181,25 @@ where
         if let Some(filter) = saved_filter {
             self.svc.state.key_stack.push(filter);
         }
-        if let Some(frame_slot) = self.svc.state.conts.get_mut(top) {
-            *frame_slot = updated;
-        }
-        if let Some(end_slot) = self.svc.state.cont_end_pc.get_mut(top) {
-            *end_slot = saved_end_pc;
-        }
+        let frame_restore = match self.svc.state.conts.get_mut(top) {
+            Some(frame_slot) => {
+                *frame_slot = updated;
+                Ok(())
+            }
+            None => Err(WalkError::Library),
+        };
+        let end_restore = match self.svc.state.cont_end_pc.get_mut(top) {
+            Some(end_slot) => {
+                *end_slot = saved_end_pc;
+                Ok(())
+            }
+            None => Err(WalkError::Library),
+        };
         self.svc.state.cont_depth = Count(top + 1);
         let flow = res?;
         restore_res?;
+        frame_restore?;
+        end_restore?;
         Ok(flow)
     }
 
@@ -202,14 +233,18 @@ where
         {
             match target {
                 KeyCacheTarget::Sibling => {
-                    let Some(index_slot) = self.svc.state.sibling_index.slots.get_mut(kslot.0)
-                    else {
+                    let Some(index_slot) = self.svc.state.sibling_index.slots.get(kslot.0) else {
                         return Err(WalkError::Library);
                     };
                     if index_slot.build_gen != build_gen {
                         return Err(WalkError::Library);
                     }
-                    keyed_extract::record_key_hash(index_slot, key_hash, idx);
+                    keyed_extract::record_key_hash(
+                        &mut self.svc.state.sibling_index,
+                        kslot.0,
+                        key_hash,
+                        idx,
+                    )?;
                 }
                 KeyCacheTarget::Descendant => {
                     let Some(index_slot) = self.svc.state.desc_index.slots.get(kslot.0) else {
@@ -255,9 +290,13 @@ where
         match frame {
             EndFrame::Emit => Ok(MatchFlow::Continue),
             EndFrame::Probe { .. } => {
-                if let Some(frame_slot) = self.svc.state.conts.get_mut(top) {
-                    *frame_slot = EndFrame::Probe { hit: Flag::Raised };
-                }
+                let frame_slot = self
+                    .svc
+                    .state
+                    .conts
+                    .get_mut(top)
+                    .ok_or(WalkError::Library)?;
+                *frame_slot = EndFrame::Probe { hit: Flag::Raised };
                 Ok(MatchFlow::Stop)
             }
             EndFrame::Stream {
@@ -275,15 +314,23 @@ where
                 saved_anc_counts,
             ),
             EndFrame::Collect { base_slot_len, .. } => {
-                if let Some(frame_slot) = self.svc.state.conts.get_mut(top) {
-                    *frame_slot = EndFrame::Collect {
-                        base_slot_len,
-                        cand_hit: Flag::Raised,
-                    };
-                }
-                if let Some(captured) = self.svc.state.slots.get(base_slot_len.0..) {
-                    self.svc.state.snap_slots.extend_from_slice(captured);
-                }
+                let frame_slot = self
+                    .svc
+                    .state
+                    .conts
+                    .get_mut(top)
+                    .ok_or(WalkError::Library)?;
+                *frame_slot = EndFrame::Collect {
+                    base_slot_len,
+                    cand_hit: Flag::Raised,
+                };
+                let captured = self
+                    .svc
+                    .state
+                    .slots
+                    .get(base_slot_len.0..)
+                    .ok_or(WalkError::Library)?;
+                self.svc.state.snap_slots.extend_from_slice(captured);
                 self.svc.state.snap_ends.push(SnapEnd {
                     slots_end: Count(self.svc.state.snap_slots.len()),
                     anc_end: Count(self.svc.state.anc_pool.len()),

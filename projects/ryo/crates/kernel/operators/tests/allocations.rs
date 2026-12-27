@@ -1,4 +1,4 @@
-//! Dedicated heap allocation budget runner for direct-match, direct-walk, and walk-runner services.
+//! Dedicated heap allocation budget runner for direct-match and walk-runner services.
 #![cfg(test)]
 
 use dhat::Alloc;
@@ -16,7 +16,6 @@ mod suites;
 fn main() -> Result<()> {
     ryo_replay::run_allocations(&[
         suites::direct_match::allocations::ALLOCATION_CASES,
-        suites::direct_walk::allocations::ALLOCATION_CASES,
         suites::walk_runner::allocations::ALLOCATION_CASES,
     ])
 }

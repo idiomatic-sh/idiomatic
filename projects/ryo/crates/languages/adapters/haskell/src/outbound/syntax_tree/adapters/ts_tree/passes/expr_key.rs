@@ -1,17 +1,16 @@
 //! Canonical structural expression and pattern key (`SyntaxProperty::ExpressionKey`) for Haskell.
 
 use super::super::schemas;
-use super::super::types::{FactMiss, GrammarTables, KeyBuffer, SourceText};
-use crate::domain::labels::types::Field;
+use super::super::types::{HsFlatNode, HsNode, KeyBuffer, NodeSlot, SourceText};
 use core::fmt::{Arguments, Write as _};
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use tree_sitter::Node as TsNode;
+use ryo_parser_haskell::{HaskellField, HaskellNodeKind};
 
 /// One pending work item for iterative canonical Haskell key serialization.
-enum CanonicalStep<'a> {
+enum CanonicalStep {
     /// Serialize an AST node (unwrapping redundant `parens` wrappers iteratively).
-    Node(TsNode<'a>),
+    Node(HsNode),
     /// Emit a comma and optional field-name prefix before an AST child.
     AstChildPrefix {
         /// Optional grammar field name, empty when unnamed.
@@ -21,23 +20,19 @@ enum CanonicalStep<'a> {
     CloseParen,
 }
 
-/// Iterative serializer writing a canonical structural key for a Haskell AST subtree.
-struct CanonicalWriter<'ast, 't> {
+/// Iterative serializer writing a canonical structural key for a flat Haskell AST subtree.
+struct CanonicalWriter<'ast> {
+    /// Validated flat preorder nodes.
+    nodes: &'ast [HsFlatNode],
     /// Source text for leaf node slices.
     source: SourceText<'ast>,
-    /// Precomputed grammar tables.
-    tables: &'t GrammarTables,
-    /// `tree-sitter` field id for `expression`.
-    expr_id: u16,
-    /// `tree-sitter` field id for `pattern`.
-    pat_id: u16,
     /// Destination key buffer.
     out: KeyBuffer,
     /// Explicit serialization worklist.
-    stack: Vec<CanonicalStep<'ast>>,
+    stack: Vec<CanonicalStep>,
 }
 
-impl<'ast> CanonicalWriter<'ast, '_> {
+impl CanonicalWriter<'_> {
     /// Append formatted text into `self.out` (infallible on `String`).
     fn append_fmt(&mut self, args: Arguments<'_>) {
         if let Err(err) = self.out.0.write_fmt(args) {
@@ -45,24 +40,22 @@ impl<'ast> CanonicalWriter<'ast, '_> {
         }
     }
 
-    /// Push serialization steps for AST children of `node` onto `self.stack` in source pop order.
-    fn push_ast_child_steps(&mut self, node: TsNode<'ast>) {
+    /// Push serialization steps for direct AST children of `node` onto `self.stack` in source pop order.
+    fn push_ast_child_steps(&mut self, node: HsNode) {
         self.stack.push(CanonicalStep::CloseParen);
         let base = self.stack.len();
-        let mut cursor = node.walk();
-        if cursor.goto_first_child() {
-            for _ in 0_usize..node.child_count() {
-                let child = cursor.node();
-                if schemas::is_ast(self.tables, child.kind_id()) == Flag::Raised {
-                    let field_name = cursor.field_name().unwrap_or("");
-                    self.stack
-                        .push(CanonicalStep::AstChildPrefix { field_name });
-                    self.stack.push(CanonicalStep::Node(child));
-                }
-                if !cursor.goto_next_sibling() {
-                    break;
-                }
-            }
+        let pflat = schemas::require_node(self.nodes, node);
+        let subtree_end = u32::from(pflat.subtree_end());
+        let mut idx = node.0.saturating_add(1_u32);
+        while idx < subtree_end {
+            let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(idx)) else {
+                break;
+            };
+            let field_name = schemas::field_kebab_name(cflat.field());
+            self.stack
+                .push(CanonicalStep::AstChildPrefix { field_name });
+            self.stack.push(CanonicalStep::Node(HsNode(idx)));
+            idx = u32::from(cflat.subtree_end());
         }
         if let Some(added) = self.stack.get_mut(base..) {
             added.reverse();
@@ -82,22 +75,31 @@ impl<'ast> CanonicalWriter<'ast, '_> {
                     }
                 }
                 CanonicalStep::Node(node) => {
-                    if node.kind() == "parens"
-                        && let Some(inner) = node
-                            .child_by_field_id(self.expr_id)
-                            .or_else(|| node.child_by_field_id(self.pat_id))
-                    {
-                        self.stack.push(CanonicalStep::Node(inner));
-                        continue;
+                    let flat = schemas::require_node(self.nodes, node);
+                    if flat.kind() == HaskellNodeKind::Parens {
+                        let inner = match schemas::child_by_field(
+                            self.nodes,
+                            node,
+                            HaskellField::Expression,
+                        ) {
+                            NodeSlot::Present(child) => NodeSlot::Present(child),
+                            NodeSlot::Absent => {
+                                schemas::child_by_field(self.nodes, node, HaskellField::Pattern)
+                            }
+                        };
+                        if let NodeSlot::Present(inner_node) = inner {
+                            self.stack.push(CanonicalStep::Node(inner_node));
+                            continue;
+                        }
                     }
-                    let kind_id = node.kind_id();
-                    if schemas::is_leaf(self.tables, kind_id) == Flag::Raised {
-                        let text = schemas::node_text(node, self.source);
-                        self.append_fmt(format_args!("L({}:{}:{text})", node.kind(), text.len()));
+                    let kind_name = schemas::node_kebab_name(flat.kind());
+                    if schemas::flat_is_leaf(flat.kind()) == Flag::Raised {
+                        let text = schemas::flat_text(flat, self.source);
+                        self.append_fmt(format_args!("L({kind_name}:{}:{text})", text.len()));
                         continue;
                     }
                     self.out.0.push_str("N(");
-                    self.out.0.push_str(node.kind());
+                    self.out.0.push_str(kind_name);
                     self.push_ast_child_steps(node);
                 }
             }
@@ -105,24 +107,19 @@ impl<'ast> CanonicalWriter<'ast, '_> {
     }
 }
 
-/// Compute `SyntaxProperty::ExpressionKey` for any Haskell AST node.
+/// Compute `SyntaxProperty::ExpressionKey` for any flat Haskell AST node.
 pub(super) fn expression_key(
-    node: TsNode<'_>,
+    nodes: &[HsFlatNode],
+    node: HsNode,
     source: SourceText<'_>,
-    tables: &GrammarTables,
-) -> Result<SyntaxValue, FactMiss> {
-    if schemas::is_ast(tables, node.kind_id()) == Flag::Lowered {
-        return Err(FactMiss::Inapplicable);
-    }
+) -> SyntaxValue {
     let mut writer = CanonicalWriter {
+        nodes,
         source,
-        tables,
-        expr_id: schemas::ts_field_id_for(tables, Field::Expression),
-        pat_id: schemas::ts_field_id_for(tables, Field::Pattern),
         out: KeyBuffer(String::with_capacity(64_usize)),
         stack: Vec::with_capacity(32_usize),
     };
     writer.stack.push(CanonicalStep::Node(node));
     writer.write_all();
-    Ok(SyntaxValue::Text(writer.out.0.into()))
+    SyntaxValue::Text(writer.out.0.into())
 }

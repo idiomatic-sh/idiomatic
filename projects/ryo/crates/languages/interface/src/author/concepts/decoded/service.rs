@@ -9,8 +9,8 @@ use crate::author::concepts::element_reads::types::{ElementPropertyKey, Elements
 use crate::author::types::ByteSlice;
 use instrumentation::{Instruments, PointName};
 use ryo_relations::cells::types::Flag;
+use ryo_relations::description::types::PropertyId;
 use ryo_table::table::types::{NameText, Position};
-use ryo_tree::tree_read::types::PropertyId;
 use std::io::Write as _;
 
 /// Bit width of one digit in a prefixed binary, octal, or hexadecimal literal.
@@ -85,9 +85,8 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
         at: Position,
         property: PropertyId,
     ) -> DecodedText<'e> {
-        let table = &elements.0.engine;
-        let properties = &table.decoded;
-        let text = table.decoded_text.as_ref();
+        let properties = &elements.decoded;
+        let text = elements.decoded_text.as_slice();
         let target = ElementPropertyKey {
             element: at,
             property,

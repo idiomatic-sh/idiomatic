@@ -58,18 +58,41 @@ let v-yes = select enum_id from enum-variant-names where vname = "Yes";
 let v-no = select enum_id from enum-variant-names where vname = "No";
 let pair-yes-no = select l.enum_id as enum_id from v-yes as l join v-no as r on l.enum_id = r.enum_id;
 
+let v-quiet = select enum_id from enum-variant-names where vname = "Quiet";
+let v-profiled = select enum_id from enum-variant-names where vname = "Profiled";
+let pair-quiet-profiled = select l.enum_id as enum_id from v-quiet as l join v-profiled as r on l.enum_id = r.enum_id;
+
+let v-unobserved = select enum_id from enum-variant-names where vname = "Unobserved";
+let pair-unobserved-active = select l.enum_id as enum_id from v-unobserved as l join v-active as r on l.enum_id = r.enum_id;
+
 let toggle-0 = union(left=pair-on-off, right=pair-enabled-disabled);
 let toggle-1 = union(left=toggle-0, right=pair-enable-disable);
 let toggle-2 = union(left=toggle-1, right=pair-active-inactive);
-let toggle-all = union(left=toggle-2, right=pair-yes-no);
+let toggle-3 = union(left=toggle-2, right=pair-yes-no);
+let mode-toggle-pairs = union(left=pair-quiet-profiled, right=pair-unobserved-active);
+let toggle-all = union(left=toggle-3, right=mode-toggle-pairs);
 let two-toggle-enums = select t.enum_id as enum_id from toggle-all as t join two-variant-enums as c on t.enum_id = c.enum_id;
 let toggle-enum-names = select n.enum_name as name, n.file as file from two-toggle-enums as t join enum-names as n on t.enum_id = n.enum_id;
+
+let two-mode-toggle-enums = select t.enum_id as enum_id from mode-toggle-pairs as t join two-variant-enums as c on t.enum_id = c.enum_id;
+let mode-toggle-enum-names = select n.enum_name as name, n.file as file from two-mode-toggle-enums as t join enum-names as n on t.enum_id = n.enum_id;
 
 let param-all-ident-hits = axis(from=param-tys, relation="syntax-child", direction=descendant, domain=idents);
 let param-all-idents = select r.id as id, r.text as name, r.file as file, r.span as span from param-all-ident-hits as h join idents as r on h.related = r.id;
 let bad-toggle-enum-params = select p.id as id, p.name as name, p.file as file, p.span as span from param-all-idents as p join toggle-enum-names as e on p.file = e.file and p.name = e.name;
 
-let bad-params = union(left=bad-named-params, right=bad-toggle-enum-params);
+let structs = select id from tree where kind = "struct";
+let type-containers = select id from tree where kind = "struct" or kind = "enum" or kind = "union";
+let field-nodes = select id from tree where kind = "record-field" or kind = "tuple-field";
+let field-owners = axis(from=field-nodes, relation="syntax-child", direction=nearest-ancestor, domain=type-containers);
+let struct-fields = select f.id as id from field-owners as f join structs as s on f.related = s.id;
+let field-tys = select e.child as id from struct-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "ty";
+let field-ident-hits = axis(from=field-tys, relation="syntax-child", direction=descendant, domain=idents);
+let field-idents = select r.id as id, r.text as name, r.file as file, r.span as span from field-ident-hits as h join idents as r on h.related = r.id;
+let bad-mode-toggle-fields = select f.id as id, f.name as name, f.file as file, f.span as span from field-idents as f join mode-toggle-enum-names as e on f.file = e.file and f.name = e.name;
+
+let bad-params-0 = union(left=bad-named-params, right=bad-toggle-enum-params);
+let bad-params = union(left=bad-params-0, right=bad-mode-toggle-fields);
 
 let const-params = select id from tree where kind = "const-param";
 let const-tys = select e.child as id from const-params as c join "syntax-child" as e on c.id = e.parent where e.field = "ty";
@@ -224,16 +247,25 @@ then.findings = [
 
 [[scenarios]]
 id = "two-variant-toggle-enum-params-rejected"
-scenario = "Passing renamed 2-variant runtime toggle enums (`Off`/`On`, `Enabled`/`Disabled`, `Active`/`Inactive`, `Yes`/`No`) into functions fails."
+scenario = "Passing renamed 2-variant runtime toggle enums (`Off`/`On`, `Enabled`/`Disabled`, `Active`/`Inactive`, `Yes`/`No`, `Quiet`/`Profiled`, `Unobserved`/`Active`) into functions or storing `Quiet`/`Profiled` / `Unobserved`/`Active` toggles in structs fails."
 given.files."src/recording.rs" = '''
 pub enum ProfileRecording { Off, On }
 pub enum TraceCapture { Enabled, Disabled }
+pub enum ProfileSink { Quiet, Profiled(u64) }
+pub enum MatcherTiming { Unobserved, Active(u64) }
+
+pub struct Runner {
+    sink: ProfileSink,
+    timing: MatcherTiming,
+}
 
 pub fn execute(recording: ProfileRecording, capture: &TraceCapture) {}
 '''
 then.findings = [
-  { path = "src/recording.rs", line = 4 },
-  { path = "src/recording.rs", line = 4 },
+  { path = "src/recording.rs", line = 7 },
+  { path = "src/recording.rs", line = 8 },
+  { path = "src/recording.rs", line = 11 },
+  { path = "src/recording.rs", line = 11 },
 ]
 
 [[scenarios]]

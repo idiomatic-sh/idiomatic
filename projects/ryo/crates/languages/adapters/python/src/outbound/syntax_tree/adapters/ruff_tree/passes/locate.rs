@@ -2,44 +2,127 @@
 
 mod child_index;
 
+use super::super::constants::{
+    LOCATE_CHILDREN_SOFT_CAP, LOCATE_ENTRIES_SOFT_CAP, LOCATE_PENDING_SOFT_CAP,
+};
 use super::super::types::{
     AnnotationOrigin, PackedOrigin, ParentNode, PyNode, ScopedSpan, SpanKey, StringAnnotations,
 };
 use super::semantic_types::SemanticTarget;
 use crate::domain::labels::types::Field;
-use child_index::ChildIndex;
+use child_index::{CachedChildren, ParentCacheKey};
 use ruff_python_ast::{AnyNodeRef, NodeKind as RuffNodeKind};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_tree::schema::NodeLookup;
 use ryo_language::{FieldCode, Offset};
 
 /// High-water capacity cap for caller-supplied ancestor chains after failed-descent truncation.
 const ANCESTORS_RETAIN_CAP: usize = 256_usize;
 
-/// Cached outcome of resolving one `SemanticTarget` in a parsed Python module.
-enum CachedLocate<'ast> {
+/// Compact `'static` cached outcome referencing nodes stored in [`LocateCache::node_arena`].
+#[derive(Clone, Copy, Debug)]
+pub(super) enum CachedLocateSlot {
     /// Target identity does not map to a tree `PyNode`.
     Absent,
-    /// Target `PyNode` resolved without storing its ancestor chain.
-    NodeOnly(PyNode<'ast>),
-    /// Target `PyNode` and its full ancestor chain from root.
-    WithAncestors(PyNode<'ast>, Box<[PyNode<'ast>]>),
+    /// Target `PyNode` stored at `LocateCache::node_arena[node_idx]`.
+    NodeOnly {
+        /// Index of the resolved `PyNode` inside `LocateCache::node_arena`.
+        node_idx: u32,
+    },
+    /// Target `PyNode` and its root-to-parent ancestors stored contiguously in `node_arena`.
+    WithAncestors {
+        /// Index of the resolved `PyNode` inside `LocateCache::node_arena`.
+        node_idx: u32,
+        /// Start offset of the ancestor slice inside `LocateCache::node_arena`.
+        anc_start: u32,
+        /// Number of ancestor nodes stored at `anc_start..anc_start + anc_len`.
+        anc_len: u32,
+    },
+}
+
+/// Reusable worker-local `'static` hash tables and stacks backing [`LocateCache`] across files.
+#[derive(Debug)]
+pub(in super::super) struct LocateScratch {
+    /// Memoized `SemanticTarget -> CachedLocateSlot` entries for the current file.
+    entries: FxHashMap<SemanticTarget, CachedLocateSlot>,
+    /// Reusable pending-target stack for nested stringized annotation sub-AST resolution.
+    pending: Vec<SemanticTarget>,
+    /// Memoized sorted direct-child ranges per visited parent.
+    children_by_parent: FxHashMap<ParentCacheKey, CachedChildren>,
+}
+
+impl LocateScratch {
+    /// Construct empty reusable locate scratch with zero eager heap allocations.
+    pub(in super::super) fn new() -> Self {
+        Self {
+            entries: FxHashMap::with_hasher(FxBuildHasher),
+            pending: Vec::new(),
+            children_by_parent: FxHashMap::with_hasher(FxBuildHasher),
+        }
+    }
+
+    /// Clear all per-file locate maps and shrink oversized capacities back to bounded soft caps.
+    pub(in super::super) fn reset_bounded(&mut self) {
+        self.entries.clear();
+        if self.entries.capacity() > LOCATE_ENTRIES_SOFT_CAP {
+            self.entries.shrink_to(LOCATE_ENTRIES_SOFT_CAP);
+        }
+        self.pending.clear();
+        if self.pending.capacity() > LOCATE_PENDING_SOFT_CAP {
+            self.pending.shrink_to(LOCATE_PENDING_SOFT_CAP);
+        }
+        self.children_by_parent.clear();
+        if self.children_by_parent.capacity() > LOCATE_CHILDREN_SOFT_CAP {
+            self.children_by_parent.shrink_to(LOCATE_CHILDREN_SOFT_CAP);
+        }
+    }
+
+    /// Measure retained heap capacity bytes across all reusable locate scratch containers (telemetry tests).
+    #[cfg(test)]
+    pub(in super::super) fn retained_capacity_bytes(&self) -> usize {
+        self.entries
+            .capacity()
+            .saturating_mul(size_of::<(SemanticTarget, CachedLocateSlot)>())
+            .saturating_add(
+                self.pending
+                    .capacity()
+                    .saturating_mul(size_of::<SemanticTarget>()),
+            )
+            .saturating_add(
+                self.children_by_parent
+                    .capacity()
+                    .saturating_mul(size_of::<(ParentCacheKey, CachedChildren)>()),
+            )
+    }
+
+    /// Upper bound on retained `LocateScratch` bytes derived from soft caps (telemetry tests).
+    #[cfg(test)]
+    pub(in super::super) const fn soft_cap_bytes() -> usize {
+        let entries_cap = LOCATE_ENTRIES_SOFT_CAP.saturating_mul(2_usize);
+        let children_cap = LOCATE_CHILDREN_SOFT_CAP.saturating_mul(2_usize);
+        entries_cap
+            .saturating_mul(size_of::<(SemanticTarget, CachedLocateSlot)>())
+            .saturating_add(LOCATE_PENDING_SOFT_CAP.saturating_mul(size_of::<SemanticTarget>()))
+            .saturating_add(
+                children_cap.saturating_mul(size_of::<(ParentCacheKey, CachedChildren)>()),
+            )
+    }
 }
 
 /// Per-file cache and per-parent sorted child index for O(log N) semantic edge resolution.
 pub(in super::super) struct LocateCache<'ast> {
-    /// Memoized `SemanticTarget -> CachedLocate` entries for the current file.
-    entries: FxHashMap<SemanticTarget, CachedLocate<'ast>>,
-    /// Memoized sorted direct children per visited parent.
-    child_index: ChildIndex<'ast>,
+    /// Borrowed worker-local `'static` hash tables and pending stack (reused across files).
+    scratch: &'ast mut LocateScratch,
+    /// Single flat per-file arena holding located `PyNode`s, cached ancestors, and sorted child lists.
+    node_arena: Vec<PyNode<'ast>>,
 }
 
 impl<'ast> LocateCache<'ast> {
-    /// Allocate an empty per-file semantic-edge location cache.
-    pub(in super::super) fn empty() -> Self {
+    /// Bind a per-file semantic-edge location cache to reusable worker-local `scratch`.
+    pub(in super::super) const fn new(scratch: &'ast mut LocateScratch) -> Self {
         Self {
-            entries: FxHashMap::default(),
-            child_index: ChildIndex::empty(),
+            scratch,
+            node_arena: Vec::new(),
         }
     }
 
@@ -53,7 +136,7 @@ impl<'ast> LocateCache<'ast> {
     ) -> NodeLookup<PyNode<'ast>> {
         let mut locator = Locator {
             cache: self,
-            sink: IgnoreAncestors,
+            sink: AncestorSink::Ignore,
         };
         locator.resolve(root, source_len, annotations, target)
     }
@@ -69,7 +152,7 @@ impl<'ast> LocateCache<'ast> {
     ) -> NodeLookup<PyNode<'ast>> {
         let mut locator = Locator {
             cache: self,
-            sink: RecordAncestors(ancestors),
+            sink: AncestorSink::Record(ancestors),
         };
         locator.resolve(root, source_len, annotations, target)
     }
@@ -85,125 +168,139 @@ enum CacheLookup<'ast> {
     Found(PyNode<'ast>),
 }
 
-/// Ancestor recording sink specialized for node-only vs ancestor-tracking semantic lookups.
-trait AncestorSink<'ast> {
-    /// Check the cache for `target`, appending cached ancestors when tracking is enabled.
+/// Closed ancestor-recording policy for node-only vs ancestor-tracking semantic lookups.
+enum AncestorSink<'buf, 'ast> {
+    /// Discard ancestor chains during descent.
+    Ignore,
+    /// Record every traversed ancestor into a caller-supplied vector.
+    Record(&'buf mut Vec<PyNode<'ast>>),
+}
+
+impl<'ast> AncestorSink<'_, 'ast> {
+    /// Check `cache` for `target`, appending cached ancestors when recording is active.
+    #[inline]
     fn lookup_cache(
         &mut self,
         cache: &LocateCache<'ast>,
         target: SemanticTarget,
-    ) -> CacheLookup<'ast>;
+    ) -> CacheLookup<'ast> {
+        match self {
+            Self::Ignore => match cache.scratch.entries.get(&target).copied() {
+                Some(CachedLocateSlot::Absent) => CacheLookup::Absent,
+                Some(
+                    CachedLocateSlot::NodeOnly { node_idx }
+                    | CachedLocateSlot::WithAncestors { node_idx, .. },
+                ) => usize::try_from(node_idx)
+                    .ok()
+                    .and_then(|idx| cache.node_arena.get(idx).copied())
+                    .map_or(CacheLookup::Miss, CacheLookup::Found),
+                None => CacheLookup::Miss,
+            },
+            Self::Record(buf) => match cache.scratch.entries.get(&target).copied() {
+                Some(CachedLocateSlot::Absent) => CacheLookup::Absent,
+                Some(CachedLocateSlot::WithAncestors {
+                    node_idx,
+                    anc_start,
+                    anc_len,
+                }) => {
+                    let Some(node) = usize::try_from(node_idx)
+                        .ok()
+                        .and_then(|idx| cache.node_arena.get(idx).copied())
+                    else {
+                        return CacheLookup::Miss;
+                    };
+                    if let (Ok(lo), Ok(count)) =
+                        (usize::try_from(anc_start), usize::try_from(anc_len))
+                        && let Some(chain) = cache.node_arena.get(lo..lo.saturating_add(count))
+                    {
+                        buf.extend_from_slice(chain);
+                    }
+                    CacheLookup::Found(node)
+                }
+                Some(CachedLocateSlot::NodeOnly { .. }) | None => CacheLookup::Miss,
+            },
+        }
+    }
 
     /// Record the current ancestor buffer length before descending into one target.
-    fn mark(&self) -> usize;
+    #[inline]
+    fn mark(&self) -> usize {
+        match self {
+            Self::Ignore => 0_usize,
+            Self::Record(buf) => buf.len(),
+        }
+    }
 
     /// Push one traversed ancestor node.
-    fn push(&mut self, node: PyNode<'ast>);
-
-    /// Roll back recorded ancestors to `mark` on a failed descent.
-    fn rollback(&mut self, mark: usize);
-
-    /// Build the cache entry to store for a resolved `node` starting at `mark`.
-    fn cache_entry(&self, node: PyNode<'ast>, mark: usize) -> CachedLocate<'ast>;
-}
-
-/// Zero-sized sink that discards ancestor chains during descent.
-struct IgnoreAncestors;
-
-impl<'ast> AncestorSink<'ast> for IgnoreAncestors {
-    #[inline]
-    fn lookup_cache(
-        &mut self,
-        cache: &LocateCache<'ast>,
-        target: SemanticTarget,
-    ) -> CacheLookup<'ast> {
-        match cache.entries.get(&target) {
-            Some(CachedLocate::Absent) => CacheLookup::Absent,
-            Some(CachedLocate::NodeOnly(node) | CachedLocate::WithAncestors(node, _)) => {
-                CacheLookup::Found(*node)
-            }
-            None => CacheLookup::Miss,
-        }
-    }
-
-    #[inline]
-    fn mark(&self) -> usize {
-        0_usize
-    }
-
-    #[inline]
-    fn push(&mut self, _: PyNode<'ast>) {}
-
-    #[inline]
-    fn rollback(&mut self, _: usize) {}
-
-    #[inline]
-    fn cache_entry(&self, node: PyNode<'ast>, _: usize) -> CachedLocate<'ast> {
-        CachedLocate::NodeOnly(node)
-    }
-}
-
-/// Sink that records every traversed ancestor into a caller-supplied vector.
-struct RecordAncestors<'buf, 'ast>(&'buf mut Vec<PyNode<'ast>>);
-
-impl<'ast> AncestorSink<'ast> for RecordAncestors<'_, 'ast> {
-    #[inline]
-    fn lookup_cache(
-        &mut self,
-        cache: &LocateCache<'ast>,
-        target: SemanticTarget,
-    ) -> CacheLookup<'ast> {
-        match cache.entries.get(&target) {
-            Some(CachedLocate::Absent) => CacheLookup::Absent,
-            Some(CachedLocate::WithAncestors(node, chain)) => {
-                self.0.extend_from_slice(chain);
-                CacheLookup::Found(*node)
-            }
-            Some(CachedLocate::NodeOnly(_)) | None => CacheLookup::Miss,
-        }
-    }
-
-    #[inline]
-    fn mark(&self) -> usize {
-        self.0.len()
-    }
-
     #[inline]
     fn push(&mut self, node: PyNode<'ast>) {
-        self.0.push(node);
-    }
-
-    #[inline]
-    fn rollback(&mut self, mark: usize) {
-        self.0.truncate(mark);
-        if self.0.capacity() > ANCESTORS_RETAIN_CAP {
-            self.0.shrink_to(ANCESTORS_RETAIN_CAP);
+        if let Self::Record(buf) = self {
+            buf.push(node);
         }
     }
 
+    /// Roll back recorded ancestors to `mark` on a failed descent.
     #[inline]
-    fn cache_entry(&self, node: PyNode<'ast>, mark: usize) -> CachedLocate<'ast> {
-        let chain: Box<[PyNode<'ast>]> = match self.0.get(mark..) {
-            Some(slice) => slice.into(),
-            None => Box::new([]),
+    fn rollback(&mut self, mark: usize) {
+        if let Self::Record(buf) = self {
+            buf.truncate(mark);
+            if buf.capacity() > ANCESTORS_RETAIN_CAP {
+                buf.shrink_to(ANCESTORS_RETAIN_CAP);
+            }
+        }
+    }
+
+    /// Store `node` and its optional ancestor slice into `arena` and return a `'static` cache slot.
+    #[inline]
+    fn cache_entry(
+        &self,
+        node: PyNode<'ast>,
+        mark: usize,
+        arena: &mut Vec<PyNode<'ast>>,
+    ) -> CachedLocateSlot {
+        let Ok(node_idx) = u32::try_from(arena.len()) else {
+            return CachedLocateSlot::Absent;
         };
-        CachedLocate::WithAncestors(node, chain)
+        arena.push(node);
+        match self {
+            Self::Ignore => CachedLocateSlot::NodeOnly { node_idx },
+            Self::Record(buf) => {
+                let start = arena.len();
+                if let Some(slice) = buf.get(mark..) {
+                    arena.extend_from_slice(slice);
+                }
+                let len = arena.len().saturating_sub(start);
+                if let (Ok(anc_start), Ok(anc_len)) = (u32::try_from(start), u32::try_from(len)) {
+                    CachedLocateSlot::WithAncestors {
+                        node_idx,
+                        anc_start,
+                        anc_len,
+                    }
+                } else {
+                    arena.truncate(start);
+                    CachedLocateSlot::NodeOnly { node_idx }
+                }
+            }
+        }
     }
 }
 
 /// Cohesive span-descent runner pairing a mutable cache borrow with an [`AncestorSink`].
-struct Locator<'cache, 'ast, S> {
+struct Locator<'cache, 'buf, 'ast> {
     /// Per-file target memoization table and child index.
     cache: &'cache mut LocateCache<'ast>,
     /// Ancestor recording or discarding sink.
-    sink: S,
+    sink: AncestorSink<'buf, 'ast>,
 }
 
-impl<'ast, S: AncestorSink<'ast>> Locator<'_, 'ast, S> {
+impl<'ast> Locator<'_, '_, 'ast> {
     /// Roll back recorded ancestors and memoize a negative lookup for `target`.
     fn abort(&mut self, target: SemanticTarget, initial_mark: usize) -> NodeLookup<PyNode<'ast>> {
         self.sink.rollback(initial_mark);
-        drop(self.cache.entries.insert(target, CachedLocate::Absent));
+        self.cache
+            .scratch
+            .entries
+            .extend([(target, CachedLocateSlot::Absent)]);
         NodeLookup::Absent
     }
 
@@ -239,26 +336,24 @@ impl<'ast, S: AncestorSink<'ast>> Locator<'_, 'ast, S> {
         annotations: &'ast StringAnnotations,
         target: SemanticTarget,
     ) -> NodeLookup<PyNode<'ast>> {
-        let mut pending = Vec::with_capacity(4_usize);
-        pending.push(target);
+        match self.sink.lookup_cache(self.cache, target) {
+            CacheLookup::Absent => return NodeLookup::Absent,
+            CacheLookup::Found(node) => return NodeLookup::Found(node),
+            CacheLookup::Miss => {}
+        }
+        let initial_mark = self.sink.mark();
+        self.cache.scratch.pending.clear();
+        if self.cache.scratch.pending.capacity() > LOCATE_PENDING_SOFT_CAP {
+            self.cache
+                .scratch
+                .pending
+                .shrink_to(LOCATE_PENDING_SOFT_CAP);
+        }
+        self.cache.scratch.pending.push(target);
         let mut cur_target = target;
         let mut base_start = NodeLookup::Absent;
-        let initial_mark = self.sink.mark();
 
         loop {
-            match self.sink.lookup_cache(self.cache, cur_target) {
-                CacheLookup::Absent => return self.abort(target, initial_mark),
-                CacheLookup::Found(node) => {
-                    if pending.len() == 1_usize {
-                        return NodeLookup::Found(node);
-                    }
-                    base_start = NodeLookup::Found(node);
-                    let popped = pending.pop();
-                    debug_assert!(popped.is_some(), "pending target stack is non-empty");
-                    break;
-                }
-                CacheLookup::Miss => {}
-            }
             match cur_target.span.origin.unpack() {
                 AnnotationOrigin::Main => break,
                 AnnotationOrigin::SubAst(idx) => {
@@ -272,13 +367,22 @@ impl<'ast, S: AncestorSink<'ast>> Locator<'_, 'ast, S> {
                         },
                         kind: RuffNodeKind::ExprStringLiteral,
                     };
-                    pending.push(lit_target);
-                    cur_target = lit_target;
+                    match self.sink.lookup_cache(self.cache, lit_target) {
+                        CacheLookup::Absent => return self.abort(target, initial_mark),
+                        CacheLookup::Found(node) => {
+                            base_start = NodeLookup::Found(node);
+                            break;
+                        }
+                        CacheLookup::Miss => {
+                            self.cache.scratch.pending.push(lit_target);
+                            cur_target = lit_target;
+                        }
+                    }
                 }
             }
         }
 
-        let Some(mut step_target) = pending.pop() else {
+        let Some(mut step_target) = self.cache.scratch.pending.pop() else {
             return base_start;
         };
         let mut cur = match step_target.span.origin.unpack() {
@@ -301,9 +405,13 @@ impl<'ast, S: AncestorSink<'ast>> Locator<'_, 'ast, S> {
                 && cur_span == step_target.span.span
                 && cur.ast.kind() == step_target.kind
             {
-                let entry = self.sink.cache_entry(cur, initial_mark);
-                drop(self.cache.entries.insert(step_target, entry));
-                let Some(next_target) = pending.pop() else {
+                let entry = self
+                    .sink
+                    .cache_entry(cur, initial_mark, &mut self.cache.node_arena);
+                if !matches!(entry, CachedLocateSlot::Absent) {
+                    self.cache.scratch.entries.extend([(step_target, entry)]);
+                }
+                let Some(next_target) = self.cache.scratch.pending.pop() else {
                     return NodeLookup::Found(cur);
                 };
                 let NodeLookup::Found(sub_root) =
@@ -315,12 +423,17 @@ impl<'ast, S: AncestorSink<'ast>> Locator<'_, 'ast, S> {
                 step_target = next_target;
                 continue;
             }
-            let NodeLookup::Found(next) =
+            let NodeLookup::Found(next) = child_index::find_covering_child(
+                &mut self.cache.scratch.children_by_parent,
+                &mut self.cache.node_arena,
+                cur,
+                source_len,
+                step_target,
+            ) else {
                 self.cache
-                    .child_index
-                    .find_covering_child(cur, source_len, step_target)
-            else {
-                drop(self.cache.entries.insert(step_target, CachedLocate::Absent));
+                    .scratch
+                    .entries
+                    .extend([(step_target, CachedLocateSlot::Absent)]);
                 return self.abort(target, initial_mark);
             };
             self.sink.push(cur);

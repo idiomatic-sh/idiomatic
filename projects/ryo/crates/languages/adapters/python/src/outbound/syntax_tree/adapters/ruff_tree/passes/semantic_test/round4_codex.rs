@@ -211,7 +211,7 @@ fn strict_expression_key_and_sound_constant_key_cover_codex_round4() {
     for absent_case in [
         b"d = {1e309 - 1e309: 1, 1e309 - 1e309: 2}\n".as_slice(),
         b"d = {1 / 0: 1, 1 // 0: 2}\n".as_slice(),
-        b"d = {2 ** 1000000000: 1, 1 << 1000000: 2}\n".as_slice(),
+        b"d = {2 ** 1000000000: 1, 1 << 1048576: 2}\n".as_slice(),
         b"d = {f'{x}': 1, f'{x}': 2}\n".as_slice(),
         b"d = {(name, 1): 1, (name, 1): 2}\n".as_slice(),
     ] {
@@ -251,6 +251,8 @@ fn codex_round5_constant_key_complex_float_pow_and_huge_literals() {
         b"d = {(-1e999) ** -1.0: 1, 0: 2}\n".as_slice(),
         b"d = {2 ** 2048: 1, 1 << 2048: 2}\n".as_slice(),
         b"d = {2 ** 4095: 1, 1 << 4095: 2}\n".as_slice(),
+        b"d = {2 ** 4096: 1, 1 << 4096: 2}\n".as_slice(),
+        b"d = {2 ** 16384: 1, 1 << 16384: 2}\n".as_slice(),
         b"d = {(True,): 1, (1,): 2}\n".as_slice(),
     ] {
         assert_dict_keys_constant_equal(equal_case);
@@ -267,7 +269,7 @@ fn codex_round5_constant_key_complex_float_pow_and_huge_literals() {
         b"d = {0.0 ** -1.0: 1, 0.0 ** -1.0: 2}\n".as_slice(),
         b"d = {2.0 ** 1024: 1, 2.0 ** 1024: 2}\n".as_slice(),
         b"d = {(1e300 + 0j) ** 2: 1, (1e300 + 0j) ** 2: 2}\n".as_slice(),
-        b"d = {2 ** 4096: 1, 1 << 4096: 2}\n".as_slice(),
+        b"d = {2 ** 1048576: 1, 1 << 1048576: 2}\n".as_slice(),
     ] {
         assert_dict_keys_constant_absent(absent_case);
     }
@@ -308,9 +310,12 @@ fn codex_round5_constant_key_complex_float_pow_and_huge_literals() {
     assert_dict_keys_constant_equal(neg_hex_vs_bin_10k.as_bytes());
     assert_dict_keys_constant_equal(pos_hex_vs_bin_10k.as_bytes());
 
-    // Arithmetic on oversized (>4096-bit) bare literals cleanly respects bounded arithmetic domain.
-    let huge_arith = format!("d = {{{hex_10k} + 0: 1, {hex_10k} + 0: 2}}\n");
-    assert_dict_keys_constant_absent(huge_arith.as_bytes());
+    // Arithmetic on 10,001-bit literals succeeds under the 1 MiB-bit BigInt representation,
+    // while exceeding the 1 MiB-bit bound cleanly returns Absent (EvalFailure::LimitExceeded).
+    let huge_arith = format!("d = {{{hex_10k} + 0: 1, {hex_10k}: 2}}\n");
+    assert_dict_keys_constant_equal(huge_arith.as_bytes());
+    let over_limit = b"d = {2 ** 1048576: 1, 1 << 1048576: 2}\n";
+    assert_dict_keys_constant_absent(over_limit);
 }
 
 struct FullLifecycleConsumer {

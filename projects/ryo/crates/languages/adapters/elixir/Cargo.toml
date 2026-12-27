@@ -18,10 +18,9 @@ name = "ryo_elixir"
 [dependencies]
 rustc-hash.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0" }
+ryo_parser = { package = "idiomatic-sh-ryo-parser", path = "../../parsers/interface", version = "0.4.0" }
+ryo_parser_elixir = { package = "idiomatic-sh-ryo-parser-elixir", path = "../../parsers/adapters/elixir", version = "0.4.0" }
 strum.workspace = true
-# The tree-sitter Elixir grammar and its runtime.
-tree-sitter = "=0.26.9"
-tree-sitter-elixir = "=0.3.5"
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0", features = ["testing"] }

@@ -16,22 +16,15 @@ fn comp_cell_policy(generators: &[Comprehension]) -> CompClassCellPolicy {
 }
 
 /// Owned LIFO worklist stack for iterative Python expression traversal.
-pub(super) struct ExprQueue<'ast> {
+pub(in super::super) struct ExprQueue<'ast> {
     /// Pending work items evaluated in LIFO order.
     pub(super) stack: Vec<ExprWork<'ast>>,
 }
 
 impl<'ast> ExprQueue<'ast> {
-    /// Construct an empty worklist queue with preallocated capacity.
-    pub(super) fn with_capacity(capacity: usize) -> Self {
-        Self {
-            stack: Vec::with_capacity(capacity),
-        }
-    }
-
-    /// Construct a worklist queue seeded with one initial work item.
-    pub(super) fn from_work(work: ExprWork<'ast>) -> Self {
-        Self { stack: vec![work] }
+    /// Construct an empty reusable worklist queue without upfront allocation.
+    pub(in super::super) const fn new() -> Self {
+        Self { stack: Vec::new() }
     }
 
     /// Queue call or class arguments in exact forward evaluation order.

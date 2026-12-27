@@ -13,7 +13,7 @@ use crate::direct_match::concepts::vm_ir::fused::{
 };
 use crate::direct_match::concepts::vm_ir::schema::ClauseFastGate;
 use crate::direct_match::concepts::vm_ir::search::{
-    CompiledAsciiCiMultiNeedle, CompiledByteRegexSet,
+    CompiledAsciiCiMultiNeedle, CompiledByteRegex, CompiledByteRegexSet,
 };
 use crate::direct_match::concepts::vm_ir::trie::{
     ChunkPrefilter, ExactClauseMap, FusedBucket, FusedRegexChunk,
@@ -87,8 +87,21 @@ fn finalize_chunk<'a>(
     meta: ChunkMeta,
     lits: impl Iterator<Item = &'a [u8]>,
 ) -> Result<FusedRegexChunk, DirectCompileError> {
-    let Ok(set) = CompiledByteRegexSet::build(pats, 64 * 1024 * 1024) else {
+    const REGEX_SIZE_LIMIT: usize = 64 * 1024 * 1024;
+    let Ok(set) = CompiledByteRegexSet::build(pats, REGEX_SIZE_LIMIT) else {
         return Err(DirectCompileError::InvalidRegex);
+    };
+    let patterns = if pats.len() > 1 {
+        let mut compiled = Vec::with_capacity(pats.len());
+        for pat in pats {
+            let Ok(regex) = CompiledByteRegex::new_with_size_limit(pat, REGEX_SIZE_LIMIT) else {
+                return Err(DirectCompileError::InvalidRegex);
+            };
+            compiled.push(regex);
+        }
+        compiled.into_boxed_slice()
+    } else {
+        Box::new([])
     };
     let prefilter = if matches!(
         meta.tier,
@@ -114,6 +127,7 @@ fn finalize_chunk<'a>(
     };
     Ok(FusedRegexChunk {
         set,
+        patterns,
         clauses: Box::from(cids),
         needs_ascii_non_ws: meta.ascii_non_ws,
         needs_digit: meta.needs_digit,

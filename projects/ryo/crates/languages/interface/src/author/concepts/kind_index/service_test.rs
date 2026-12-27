@@ -1,16 +1,8 @@
-//! Unit tests for the `kinds!` macro (4 cases) and `index_kinds`.
+//! Unit tests for the `kinds!` macro (4 cases) and `KindIndexService`.
 use super::interface::KindIndexServicePort;
-use super::service;
-use crate::author::concepts::builders::interface::BuildersServicePort as _;
-use crate::author::types_test::author_fixture;
-use ryo_table::table::types::NameText;
-
-use crate::author::concepts::element_reads::types::Elements;
-use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::types::ByteSlice;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_table::table::types::{Count, Offset, Position};
-use ryo_tree::tree_read::types::KindBits;
+use ryo_relations::description::types::KindBits;
+use ryo_table::table::types::NameText;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -254,58 +246,6 @@ fn a_number_no_kind_has_returns_explicit_error() {
         without_extras::kind_of(KindBits::from(5_u16)),
         Err(KindBits::from(5_u16)),
         "unknown number without extras returns explicit Err without substitution"
-    );
-}
-
-#[test]
-fn index_kinds_groups_positions_by_kind_in_order() {
-    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
-    {
-        let mut builder = author_fixture::writer(Off).table_builder(
-            crate::author::concepts::element_reads::types::TableStorage {
-                elements: &mut elements,
-                symbols: &mut symbols,
-            },
-            ByteSlice::from(&b"ab"[..]),
-        );
-        author_fixture::writer(Off).enter_node(
-            &mut builder,
-            KindBits::from(2_u16),
-            Offset::from(0_u32),
-        );
-        author_fixture::writer(Off).token(
-            &mut builder,
-            KindBits::from(1_u16),
-            Offset::from(0_u32),
-            Offset::from(1_u32),
-        );
-        author_fixture::writer(Off).token(
-            &mut builder,
-            KindBits::from(2_u16),
-            Offset::from(1_u32),
-            Offset::from(2_u32),
-        );
-        author_fixture::writer(Off).leave_node(&mut builder, Offset::from(2_u32));
-    }
-    service::index_kinds(&mut elements);
-    assert_eq!(
-        elements.0.engine.kind_start,
-        vec![
-            Count::from(0_usize),
-            Count::from(0_usize),
-            Count::from(1_usize),
-            Count::from(3_usize),
-        ],
-        "kind_start marks cumulative buckets"
-    );
-    assert_eq!(
-        elements.0.engine.kind_order,
-        vec![
-            Position::from(1_u32),
-            Position::from(0_u32),
-            Position::from(2_u32),
-        ],
-        "kind_order groups positions in ascending order within each kind"
     );
 }
 

@@ -6,7 +6,9 @@ use aho_corasick::packed::{
 use aho_corasick::{AhoCorasick, MatchKind};
 use memchr::memmem::Finder;
 use regex::Regex as TextRegex;
-use regex::bytes::{Captures, Regex as BytesRegex, RegexSet, RegexSetBuilder, SetMatches};
+use regex::bytes::{
+    Captures, Regex as BytesRegex, RegexBuilder as BytesRegexBuilder, RegexSet, RegexSetBuilder,
+};
 use ryo_language::Flag;
 use ryo_table::table::types::Count;
 
@@ -105,6 +107,20 @@ impl CompiledByteRegex {
         }
     }
 
+    /// Compile a byte regular expression pattern with an explicit compiled-size ceiling.
+    pub(crate) fn new_with_size_limit(
+        pattern: &str,
+        size_limit: usize,
+    ) -> Result<Self, SearchBuildError> {
+        match BytesRegexBuilder::new(pattern)
+            .size_limit(size_limit)
+            .build()
+        {
+            Ok(compiled) => Ok(Self(compiled)),
+            Err(_) => Err(SearchBuildError::Regex),
+        }
+    }
+
     /// Report whether the regex matches anywhere in `haystack`.
     #[inline]
     pub(crate) fn is_match(&self, haystack: &[u8]) -> Flag {
@@ -186,29 +202,6 @@ impl CompiledByteRegex {
     }
 }
 
-/// Zero-cost wrapper around a `RegexSet` match bitvector.
-#[repr(transparent)]
-#[derive(Clone, Debug)]
-pub(crate) struct CompiledByteRegexSetMatches(SetMatches);
-
-impl CompiledByteRegexSetMatches {
-    /// Report whether at least one pattern in the set matched.
-    #[inline]
-    pub(crate) fn matched_any(&self) -> Flag {
-        if self.0.matched_any() {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
-
-    /// Iterate over the matched pattern indices in ascending order.
-    #[inline]
-    pub(crate) fn iter(&self) -> impl Iterator<Item = usize> + '_ {
-        self.0.iter()
-    }
-}
-
 /// Zero-cost wrapper around a fused multi-pattern byte `RegexSet`.
 #[repr(transparent)]
 #[derive(Clone, Debug)]
@@ -226,10 +219,14 @@ impl CompiledByteRegexSet {
         }
     }
 
-    /// Evaluate all patterns in the set against `haystack`.
+    /// Report whether at least one pattern in the set matches anywhere in `haystack` (zero heap allocation).
     #[inline]
-    pub(crate) fn matches(&self, haystack: &[u8]) -> CompiledByteRegexSetMatches {
-        CompiledByteRegexSetMatches(self.0.matches(haystack))
+    pub(crate) fn is_match(&self, haystack: &[u8]) -> Flag {
+        if self.0.is_match(haystack) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
     }
 }
 
@@ -248,32 +245,30 @@ pub(crate) enum MultiNeedleMatch {
     },
 }
 
-/// Compiled case-sensitive multi-needle automaton pairing mandatory `aho_corasick::packed::Searcher`
-/// (Teddy) lead construction with a `MatchKind::Standard` DFA for single-pass overlapping tail scans.
+/// Sub-chunk width for 2-level zero-collision Slim Teddy screening (8 SIMD buckets = 1 needle/bucket).
+pub(crate) const MULTI_NEEDLE_SUB_WIDTH: usize = 8;
+
+/// Compiled case-sensitive multi-needle SIMD index pairing a mandatory chunk-level `PackedSearcher`
+/// (Teddy) with 8-needle zero-collision sub-chunk `PackedSearcher`s and per-needle `CompiledByteFinder`s.
 ///
-/// Zero repository-side fallback: construction fails loudly if `PackedSearcher` cannot be built;
-/// `aho-corasick` itself handles sub-minimum-length haystacks internally.
+/// Zero byte-by-byte Aho-Corasick DFA tail scans and zero repository-side fallback:
+/// construction fails loudly if any `PackedSearcher` cannot be built; `aho-corasick` itself
+/// handles sub-minimum-length haystacks internally.
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledMultiNeedle {
-    /// Standard Aho-Corasick DFA supporting single-pass overlapping scans.
-    ac: AhoCorasick,
-    /// Mandatory `aho_corasick::packed::Searcher` (`LeftmostFirst`, guarantees leftmost match start;
-    /// uses SIMD Teddy above minimum haystack length and `aho-corasick`'s internal short-haystack path below it).
+    /// Mandatory chunk-level `aho_corasick::packed::Searcher` (`LeftmostFirst`, guarantees leftmost match start).
     teddy: PackedSearcher,
+    /// Optional 8-needle zero-collision sub-chunk `PackedSearcher`s (populated when `patterns.len() > 8`).
+    sub_teddies: Box<[PackedSearcher]>,
+    /// Per-pattern owned SIMD `memmem` finders for lazy single-needle verification starting at `resume_at`.
+    finders: Box<[CompiledByteFinder]>,
 }
 
 impl CompiledMultiNeedle {
-    /// Build a case-sensitive standard multi-needle automaton paired with a mandatory `PackedSearcher` lead searcher.
+    /// Build a case-sensitive 2-level SIMD Teddy + per-needle `Finder` multi-needle index.
     pub(crate) fn build_standard_case_sensitive(
         patterns: &[&[u8]],
     ) -> Result<Self, SearchBuildError> {
-        let Ok(ac) = AhoCorasick::builder()
-            .ascii_case_insensitive(false)
-            .match_kind(MatchKind::Standard)
-            .build(patterns)
-        else {
-            return Err(SearchBuildError::MultiNeedle);
-        };
         let Some(teddy) = PackedConfig::new()
             .match_kind(PackedMatchKind::LeftmostFirst)
             .builder()
@@ -282,11 +277,36 @@ impl CompiledMultiNeedle {
         else {
             return Err(SearchBuildError::MultiNeedle);
         };
-        Ok(Self { ac, teddy })
+        let sub_teddies: Box<[PackedSearcher]> = if patterns.len() > MULTI_NEEDLE_SUB_WIDTH {
+            let mut built = Vec::with_capacity(patterns.len().div_ceil(MULTI_NEEDLE_SUB_WIDTH));
+            for group in patterns.chunks(MULTI_NEEDLE_SUB_WIDTH) {
+                let Some(sub) = PackedConfig::new()
+                    .match_kind(PackedMatchKind::LeftmostFirst)
+                    .builder()
+                    .extend(group)
+                    .build()
+                else {
+                    return Err(SearchBuildError::MultiNeedle);
+                };
+                built.push(sub);
+            }
+            built.into_boxed_slice()
+        } else {
+            Box::new([])
+        };
+        let finders: Box<[CompiledByteFinder]> = patterns
+            .iter()
+            .map(|pat| CompiledByteFinder::new(pat))
+            .collect();
+        Ok(Self {
+            teddy,
+            sub_teddies,
+            finders,
+        })
     }
 
-    /// Find the leftmost match in `haystack` via `aho_corasick::packed::Searcher`, returning its
-    /// pattern ordinal and exact leftmost start offset for overlapping follow-up scanning.
+    /// Find the leftmost match in `haystack` via chunk-level `aho_corasick::packed::Searcher`,
+    /// returning its pattern ordinal and exact leftmost start offset.
     #[inline]
     pub(crate) fn find_first(&self, haystack: &[u8]) -> MultiNeedleMatch {
         match self.teddy.find(haystack) {
@@ -298,16 +318,33 @@ impl CompiledMultiNeedle {
         }
     }
 
-    /// Iterate over zero-based pattern ordinals for every overlapping match in `haystack`
-    /// in a single O(N) forward pass.
+    /// Return the number of 8-needle sub-chunk Teddy searchers (`0` when `patterns.len() <= 8`).
     #[inline]
-    pub(crate) fn overlapping_patterns<'a>(
-        &'a self,
-        haystack: &'a [u8],
-    ) -> impl Iterator<Item = usize> + 'a {
-        self.ac
-            .find_overlapping_iter(haystack)
-            .map(|found| found.pattern().as_usize())
+    pub(crate) const fn sub_chunk_count(&self) -> usize {
+        self.sub_teddies.len()
+    }
+
+    /// Find the leftmost match within 8-needle sub-chunk `sub_idx` over `haystack`.
+    #[inline]
+    pub(crate) fn find_sub_first(&self, sub_idx: usize, haystack: &[u8]) -> MultiNeedleMatch {
+        let Some(sub) = self.sub_teddies.get(sub_idx) else {
+            return MultiNeedleMatch::Absent;
+        };
+        match sub.find(haystack) {
+            Some(found) => MultiNeedleMatch::Found {
+                pattern: sub_idx * MULTI_NEEDLE_SUB_WIDTH + found.pattern().as_usize(),
+                resume_at: found.start(),
+            },
+            None => MultiNeedleMatch::Absent,
+        }
+    }
+
+    /// Test whether local pattern `local_idx` occurs anywhere in `haystack` via SIMD `memmem`.
+    #[inline]
+    pub(crate) fn pattern_matches(&self, local_idx: usize, haystack: &[u8]) -> Flag {
+        self.finders
+            .get(local_idx)
+            .map_or(Flag::Lowered, |finder| finder.is_match(haystack))
     }
 }
 

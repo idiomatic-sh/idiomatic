@@ -432,6 +432,17 @@ enum CharClassScreen {
     Fallback,
 }
 
+/// Pack low-32-bit ASCII control byte bitmask (`0x00..0x20`) from `low_word`.
+fn pack_control_mask(low_word: u64) -> u32 {
+    let mut control_mask = 0_u32;
+    for byte in 0_u8..32_u8 {
+        if (low_word & (1_u64 << byte)) != 0 {
+            control_mask |= 1_u32 << byte;
+        }
+    }
+    control_mask
+}
+
 /// Lowers a pure non-printable/non-ASCII Unicode character class into a fast lead-byte screen.
 fn try_unicode_char_class_screen(cu: &ClassUnicode) -> CharClassScreen {
     let mut ascii_mask = TwoWordMask::empty();
@@ -468,11 +479,9 @@ fn try_unicode_char_class_screen(cu: &ClassUnicode) -> CharClassScreen {
     }
     let common_low: u64 = (1_u64 << b'\t') | (1_u64 << b'\n') | (1_u64 << b'\r') | (!0_u64 << 32);
     if (ascii_mask.0[0] & common_low) == 0 && ascii_mask.0[1] == 0 {
-        let ctrl: Vec<u8> = (0_u8..32_u8)
-            .filter(|&byte| (ascii_mask.0[0] & (1_u64 << byte)) != 0)
-            .collect();
+        let control_mask = pack_control_mask(ascii_mask.0[0]);
         return CharClassScreen::Entry(RegexScreenEntry::CharClass {
-            control_bytes: ctrl.into_boxed_slice(),
+            control_mask,
             unicode_lead_mask: unicode_lead_mask.0,
             unicode_ranges: unicode_ranges.into_boxed_slice(),
         });
@@ -522,16 +531,14 @@ pub(super) fn compile_regex_screen_entry(
         let common_low: u64 =
             (1_u64 << b'\t') | (1_u64 << b'\n') | (1_u64 << b'\r') | (!0_u64 << 32);
         if (collector.mask[0] & common_low) == 0 && collector.mask[1] == 0 {
-            let ctrl: Vec<u8> = (0_u8..32_u8)
-                .filter(|&byte| (collector.mask[0] & (1_u64 << byte)) != 0)
-                .collect();
+            let control_mask = pack_control_mask(collector.mask[0]);
             let needs_non_ascii = if (collector.mask[2] | collector.mask[3]) != 0 {
                 Flag::Raised
             } else {
                 Flag::Lowered
             };
             return Ok(RegexScreenEntry::NonPrintable {
-                control_bytes: ctrl.into_boxed_slice(),
+                control_mask,
                 needs_non_ascii,
                 regex,
             });

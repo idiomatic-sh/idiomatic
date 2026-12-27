@@ -1,4 +1,4 @@
-//! Elixir grammar field roles matching `tree-sitter-elixir` field IDs `1..=9` in exact order.
+//! Elixir grammar field roles matching canonical field IDs `1..=9` in exact order.
 
 use ryo_language::{FieldCode, NameText};
 

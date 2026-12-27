@@ -12,13 +12,13 @@ use super::super::types::{
 use super::builder::LowerCtx;
 use super::format_type;
 use super::lower_driver::Lowerer;
-use super::lower_expr::{Negation, OrderByPresence};
+use super::lower_expr::{CastFormatPresence, Negation, OrderByPresence, WindowOrigin};
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as SqlToken;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, TokenSignificance};
-use ryo_language::{ByteSpan, FieldCode, Offset};
+use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
+use ryo_language::{ByteSpan, FieldCode};
 use sqlparser::ast::{
     BinaryOperator, CastKind, DataType, FunctionArgExpr, Ident, UnaryOperator, Value, ValueWithSpan,
 };
@@ -351,41 +351,44 @@ impl ExprNodeLower<'_, '_, '_, '_> {
         &mut self,
         kind: &CastKind,
         data_type: &DataType,
+        has_format: CastFormatPresence,
         role: Role,
     ) -> Result<(), LowerError> {
         let operand = self.0.driver.pop_node()?;
         let op_span = self.0.ctx.node_span(operand);
         let type_name = format_type::intern_data_type(self.0.ctx, data_type);
-        let type_span = ByteSpan {
-            start: op_span.end,
-            end: op_span.end,
-        };
-        let dt_node = self.0.ctx.alloc_node(
-            Node::DataType,
-            Role::TargetType,
-            type_span,
-            NodeOperator::Absent,
-            type_name,
-            DecodedRange::Absent,
-        );
         let mut span = op_span;
         let dc_kind = syntax_types::kind_bits(Kind::Token(SqlToken::DoubleColon));
-        let operator = if matches!(kind, CastKind::DoubleColon) {
+        let (type_span, operator) = if matches!(kind, CastKind::DoubleColon) {
             match self.0.ctx.find_next_token(op_span.end, dc_kind) {
                 SpanLookup::Found(colon_span) => {
                     span = LowerCtx::union_spans(span, colon_span);
-                    if let SpanLookup::Found(type_tok) =
-                        find_next_sig_span(self.0.ctx, colon_span.end)
-                    {
-                        span = LowerCtx::union_spans(span, type_tok);
-                    }
-                    NodeOperator::Present {
-                        kind: dc_kind,
-                        field: FieldCode::NO_FIELD,
-                        span: colon_span,
-                    }
+                    let target_span = match self.0.ctx.find_double_colon_type_span(colon_span.end) {
+                        SpanLookup::Found(ts) => {
+                            span = LowerCtx::union_spans(span, ts);
+                            ts
+                        }
+                        SpanLookup::Absent => ByteSpan {
+                            start: colon_span.end,
+                            end: colon_span.end,
+                        },
+                    };
+                    (
+                        target_span,
+                        NodeOperator::Present {
+                            kind: dc_kind,
+                            field: FieldCode::NO_FIELD,
+                            span: colon_span,
+                        },
+                    )
                 }
-                SpanLookup::Absent => NodeOperator::Absent,
+                SpanLookup::Absent => (
+                    ByteSpan {
+                        start: op_span.end,
+                        end: op_span.end,
+                    },
+                    NodeOperator::Absent,
+                ),
             }
         } else {
             let cast_kw = match kind {
@@ -400,15 +403,33 @@ impl ExprNodeLower<'_, '_, '_, '_> {
             {
                 span = LowerCtx::union_spans(kw_span, span);
             }
-            if let SpanLookup::Found(close_paren) = self
+            let tail = self
                 .0
                 .ctx
-                .find_closing_rparen(op_span.end, TokenLookback(16_usize))
-            {
+                .find_cast_type_and_rparen(op_span.end, has_format);
+            let target_span = match tail.type_span {
+                SpanLookup::Found(ts) => {
+                    span = LowerCtx::union_spans(span, ts);
+                    ts
+                }
+                SpanLookup::Absent => ByteSpan {
+                    start: op_span.end,
+                    end: op_span.end,
+                },
+            };
+            if let SpanLookup::Found(close_paren) = tail.close_paren {
                 span = LowerCtx::union_spans(span, close_paren);
             }
-            NodeOperator::Absent
+            (target_span, NodeOperator::Absent)
         };
+        let dt_node = self.0.ctx.alloc_node(
+            Node::DataType,
+            Role::TargetType,
+            type_span,
+            NodeOperator::Absent,
+            type_name,
+            DecodedRange::Absent,
+        );
         let cast_style = match kind {
             CastKind::Cast => self.0.ctx.intern_label(SqlLabel(KW_CAST)),
             CastKind::TryCast => self.0.ctx.intern_label(SqlLabel(CAST_TRY)),
@@ -512,22 +533,41 @@ impl ExprNodeLower<'_, '_, '_, '_> {
         self.0.ctx.attach_child(func_node, child);
     }
 
-    /// Finalize an `OVER (PARTITION BY ... ORDER BY ...)` window spec and attach it to `func_node`.
+    /// Finalize an `OVER (...)` or `WINDOW w AS (...)` window spec and attach it to `parent_node`.
     pub(super) fn finish_window_spec(
         &mut self,
-        func_node: SqlNode,
-        after: Offset,
+        parent_node: SqlNode,
+        origin: WindowOrigin,
         part_count: usize,
         order_by: OrderByPresence,
+        frame_count: usize,
     ) -> Result<(), LowerError> {
+        let frame_end = if frame_count >= 2_usize {
+            NodeLink::Node(self.0.driver.pop_node()?)
+        } else {
+            NodeLink::None
+        };
+        let frame_start = if frame_count >= 1_usize {
+            NodeLink::Node(self.0.driver.pop_node()?)
+        } else {
+            NodeLink::None
+        };
+        let frame_nodes = [frame_start, frame_end];
         let order_node = match order_by {
             OrderByPresence::Present => NodeLink::Node(self.0.driver.pop_node()?),
             OrderByPresence::Absent => NodeLink::None,
         };
         let base = self.0.driver.checked_base(part_count)?;
-        let mut win_span = ByteSpan {
-            start: after,
-            end: after,
+        let (mut win_span, win_name, paren_search_after) = match origin {
+            WindowOrigin::Over { after } => (
+                ByteSpan {
+                    start: after,
+                    end: after,
+                },
+                DecodedRange::Absent,
+                after,
+            ),
+            WindowOrigin::Named { name_span, name } => (name_span, name, name_span.end),
         };
         if let Some(parts) = self.0.driver.results.get(base..) {
             for &part_node in parts {
@@ -537,19 +577,31 @@ impl ExprNodeLower<'_, '_, '_, '_> {
         if let NodeLink::Node(ord) = order_node {
             win_span = LowerCtx::union_spans(win_span, self.0.ctx.node_span(ord));
         }
-        if let SpanLookup::Found(over_kw) =
-            self.0
-                .ctx
-                .scan_prev_keyword(win_span.start, SqlLabel(KW_OVER), TokenLookback(4_usize))
+        for bound in frame_nodes {
+            if let NodeLink::Node(bound_node) = bound {
+                win_span = LowerCtx::union_spans(win_span, self.0.ctx.node_span(bound_node));
+            }
+        }
+        if matches!(origin, WindowOrigin::Over { .. })
+            && let SpanLookup::Found(over_kw) = self.0.ctx.scan_prev_keyword(
+                win_span.start,
+                SqlLabel(KW_OVER),
+                TokenLookback(4_usize),
+            )
         {
             win_span = LowerCtx::union_spans(over_kw, win_span);
+        }
+        if let SpanLookup::Found(close_paren) =
+            self.0.ctx.find_matching_rparen_after(paren_search_after)
+        {
+            win_span = LowerCtx::union_spans(win_span, close_paren);
         }
         let win_node = self.0.ctx.alloc_node(
             Node::WindowSpec,
             Role::Window,
             win_span,
             NodeOperator::Absent,
-            DecodedRange::Absent,
+            win_name,
             DecodedRange::Absent,
         );
         if let Some(parts) = self.0.driver.results.get(base..) {
@@ -561,13 +613,43 @@ impl ExprNodeLower<'_, '_, '_, '_> {
         if let NodeLink::Node(ord) = order_node {
             self.0.ctx.attach_child(win_node, ord);
         }
-        let func_span = LowerCtx::union_spans(
-            self.0.ctx.node_span(func_node),
+        for bound in frame_nodes {
+            if let NodeLink::Node(bound_node) = bound {
+                self.0.ctx.attach_child(win_node, bound_node);
+            }
+        }
+        let parent_span = LowerCtx::union_spans(
+            self.0.ctx.node_span(parent_node),
             self.0.ctx.node_span(win_node),
         );
-        self.0.ctx.set_span(func_node, func_span);
-        self.0.ctx.attach_child(func_node, win_node);
+        self.0.ctx.set_span(parent_node, parent_span);
+        self.0.ctx.attach_child(parent_node, win_node);
         Ok(())
+    }
+
+    /// Lower a named `WINDOW w AS base_win` alias definition and attach it to `select_node`.
+    pub(super) fn lower_named_window_alias(
+        &mut self,
+        select_node: SqlNode,
+        name_span: ByteSpan,
+        name: DecodedRange,
+        ref_ident: &Ident,
+    ) {
+        let win_span = LowerCtx::union_spans(name_span, self.0.ctx.raw_span(ref_ident.span));
+        let win_node = self.0.ctx.alloc_node(
+            Node::WindowSpec,
+            Role::Window,
+            win_span,
+            NodeOperator::Absent,
+            name,
+            DecodedRange::Absent,
+        );
+        let select_span = LowerCtx::union_spans(
+            self.0.ctx.node_span(select_node),
+            self.0.ctx.node_span(win_node),
+        );
+        self.0.ctx.set_span(select_node, select_span);
+        self.0.ctx.attach_child(select_node, win_node);
     }
 
     /// Lower a named `OVER window_name` reference and attach it to `func_node`.
@@ -629,23 +711,6 @@ impl ExprNodeLower<'_, '_, '_, '_> {
             DecodedRange::Absent,
         )
     }
-}
-
-/// Find the immediately following significant token after `after` (for `expr::type` tail spans).
-fn find_next_sig_span(ctx: &LowerCtx<'_>, after: Offset) -> SpanLookup {
-    let idx = ctx
-        .storage
-        .lexemes
-        .partition_point(|lex| lex.span.start < after);
-    if let Some(tail) = ctx.storage.lexemes.get(idx..) {
-        for lex in tail {
-            if lex.significance == TokenSignificance::Trivia {
-                continue;
-            }
-            return SpanLookup::Found(lex.span);
-        }
-    }
-    SpanLookup::Absent
 }
 
 /// Extract the decoded text of any SQL string literal `Value` variant.

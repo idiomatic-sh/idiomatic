@@ -1,4 +1,4 @@
-//! Publish Elixir field names in their exact `tree-sitter-elixir` field-id order.
+//! Publish Elixir field names in their exact canonical field-id order.
 
 use super::interface::LabelsServicePort;
 use super::types::Field;

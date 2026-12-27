@@ -5,10 +5,10 @@ use super::super::types::{
 };
 use super::condition;
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
+use crate::direct_match::schema::hit_slab::HitHeader;
 use crate::direct_match::schema::internal::AncCountQuery;
 use crate::direct_match::schema::{
     BoundSlot, CompiledClause, CompiledCondition, CompiledOrGroup, FileContext, SourceBytes,
-    StructuralHit,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::{Count, Flag, Offset, SyntaxProperty};
@@ -100,6 +100,25 @@ pub(super) struct StreamEnv<'a> {
 
 /// Return whether `expr` contains any group-window aggregate (`Maximum` or `DistinctCount`).
 pub(super) fn has_group_window_expr(expr: &MatchValue) -> Flag {
+    if matches!(expr, MatchValue::Maximum(_) | MatchValue::DistinctCount(_)) {
+        return Flag::Raised;
+    }
+    if matches!(
+        expr,
+        MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_)
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
+            | MatchValue::AncestorCount(..)
+            | MatchValue::ChildCount(..)
+    ) {
+        return Flag::Lowered;
+    }
     let mut stack = vec![expr];
     while let Some(cur) = stack.pop() {
         match cur {
@@ -138,67 +157,16 @@ pub(super) fn has_group_window_expr(expr: &MatchValue) -> Flag {
     Flag::Lowered
 }
 
-/// Return whether `expr` contains any file-preorder stream operator.
-pub(super) fn has_file_stream_expr(expr: &MatchValue) -> Flag {
-    let mut stack = vec![expr];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            MatchValue::FirstInFile(_)
-            | MatchValue::PrevInFile(_)
-            | MatchValue::PriorCountInFile(_)
-            | MatchValue::CountInFile(_) => return Flag::Raised,
-            MatchValue::StripPrefix(inner, _)
-            | MatchValue::StripSuffix(inner, _)
-            | MatchValue::Lower(inner)
-            | MatchValue::NaturalKey(inner)
-            | MatchValue::CharLen(inner)
-            | MatchValue::CountMatches(inner, _)
-            | MatchValue::DistinctMatches(inner, _) => stack.push(inner),
-            MatchValue::Tuple(items) => stack.extend(items.iter()),
-            MatchValue::Concat(lhs, rhs)
-            | MatchValue::Add(lhs, rhs)
-            | MatchValue::Subtract(lhs, rhs) => {
-                stack.push(rhs);
-                stack.push(lhs);
-            }
-            MatchValue::Path(_)
-            | MatchValue::Bytes(_)
-            | MatchValue::ByteSet(_)
-            | MatchValue::TupleSet(_)
-            | MatchValue::Number(_)
-            | MatchValue::Read(..)
-            | MatchValue::Between(..)
-            | MatchValue::LeadingGap(_)
-            | MatchValue::TrailingGap(_)
-            | MatchValue::AncestorCount(..)
-            | MatchValue::ChildCount(..)
-            | MatchValue::Maximum(_)
-            | MatchValue::DistinctCount(_) => {}
-        }
-    }
-    Flag::Lowered
-}
-
 /// Return whether either side of `cond` uses a file-stream operator.
-pub(super) fn cond_has_file_stream(cond: &CompiledCondition) -> Flag {
-    if has_file_stream_expr(&cond.condition.left) == Flag::Raised
-        || has_file_stream_expr(&cond.condition.right) == Flag::Raised
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
+#[inline]
+pub(super) const fn cond_has_file_stream(cond: &CompiledCondition) -> Flag {
+    cond.meta.has_file_stream
 }
 
 /// Return whether either side of `cond` uses a group-window operator.
-pub(super) fn cond_has_group_win(cond: &CompiledCondition) -> Flag {
-    if has_group_window_expr(&cond.condition.left) == Flag::Raised
-        || has_group_window_expr(&cond.condition.right) == Flag::Raised
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
+#[inline]
+pub(super) const fn cond_has_group_win(cond: &CompiledCondition) -> Flag {
+    cond.meta.has_group_win
 }
 
 /// Return whether any branch of `or_group` contains a file-stream condition.
@@ -265,9 +233,9 @@ pub(super) fn is_simple_clause(clause: &CompiledClause) -> Flag {
     }
 }
 
-/// Partition hits stably so clauses requiring CFG flow queries execute before non-CFG clauses.
-pub(super) fn sort_cfg_hits_first<N>(clauses: &[CompiledClause], hits: &mut Vec<StructuralHit<N>>) {
-    let cfg_count = hits
+/// Partition hit headers stably so clauses requiring CFG flow queries execute before non-CFG clauses.
+pub(super) fn sort_cfg_hits_first(clauses: &[CompiledClause], headers: &mut [HitHeader]) {
+    let cfg_count = headers
         .iter()
         .filter(|hit| {
             clauses
@@ -275,21 +243,23 @@ pub(super) fn sort_cfg_hits_first<N>(clauses: &[CompiledClause], hits: &mut Vec<
                 .is_some_and(|clause| clause.needs_cfg == Flag::Raised)
         })
         .count();
-    if cfg_count == 0 || cfg_count == hits.len() {
+    if cfg_count == 0 || cfg_count == headers.len() {
         return;
     }
-    let mut indexed: Vec<(u8, usize, StructuralHit<N>)> = hits
-        .drain(..)
+    let mut indexed: Vec<(u8, usize, HitHeader)> = headers
+        .iter()
         .enumerate()
-        .map(|(idx, hit)| {
+        .map(|(idx, &hdr)| {
             let is_cfg = clauses
-                .get(hit.clause.0)
+                .get(hdr.clause.0)
                 .is_some_and(|clause| clause.needs_cfg == Flag::Raised);
-            (u8::from(!is_cfg), idx, hit)
+            (u8::from(!is_cfg), idx, hdr)
         })
         .collect();
     indexed.sort_unstable_by_key(|&(rank, idx, _)| (rank, idx));
-    hits.extend(indexed.into_iter().map(|(_, _, hit)| hit));
+    for (dst, (_, _, hdr)) in headers.iter_mut().zip(indexed) {
+        *dst = hdr;
+    }
 }
 
 /// Post-order evaluation step for iterative `eval_series` (zero recursion).

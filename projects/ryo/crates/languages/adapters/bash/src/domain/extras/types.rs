@@ -1,6 +1,6 @@
 //! Lexical trivia elements outside concrete Bash grammar productions.
 
-/// Extra lexical elements not represented as tree-sitter grammar nodes.
+/// Extra lexical elements not represented as named AST grammar nodes.
 #[derive(
     Clone,
     Copy,

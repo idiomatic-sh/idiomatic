@@ -229,7 +229,7 @@ fn only_command_and_entry_compositions_are_roots() {
 }
 
 #[test]
-fn provider_bootstrap_requires_the_resolved_registration_trait() {
+fn retired_provider_family_construct_has_no_exception() {
     let consumer = NativeConsumer::new("construction-provider");
     write(consumer.root.path(), "foreign/src/lib.rs", SERVICES);
     write(
@@ -255,10 +255,7 @@ fn provider_bootstrap_requires_the_resolved_registration_trait() {
             .unwrap(),
     );
     let source = "mod commands { mod composition { struct Bridged; impl ryo_language::registration::types::ProviderFamily for Bridged { fn construct() { build_bridged(); } } fn build_bridged() { let _ = foreign::factory::selected(); } } }";
-    assert_success(consumer.check_tests(source));
-    let bypass = source.to_owned()
-        + "\nmod other { pub trait ProviderFamily { fn construct(); } }\nmod entries { mod composition { struct Bridged; impl crate::other::ProviderFamily for Bridged { fn construct() { let _ = foreign::factory::selected(); } } } }";
-    let output = consumer.check(&bypass);
+    let output = consumer.check(source);
     assert!(!output.status.success());
     assert!(
         String::from_utf8_lossy(&output.stdout).contains("composition_construction")

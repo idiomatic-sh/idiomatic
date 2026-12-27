@@ -1,16 +1,16 @@
 //! Concurrency and deadlock-freedom tests for `InFlightByteBudget` in parallel batch execution.
 
-use super::parallel::{InFlightByteBudget, MAX_INFLIGHT_BYTES};
+use super::scheduler::{InFlightByteBudget, MAX_INFLIGHT_BYTES};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::Duration;
 
 #[test]
 fn in_flight_byte_budget_admits_oversized_single_file_without_deadlock() {
-    let limit = 1024_usize;
-    let oversized = limit * 4_usize;
+    let limit = 1024_u64;
+    let oversized = limit * 4_u64;
     let budget = Arc::new(InFlightByteBudget::new(limit));
 
     // When `in_flight == 0`, an oversized file (> limit) must be admitted immediately.
@@ -26,11 +26,11 @@ fn in_flight_byte_budget_admits_oversized_single_file_without_deadlock() {
     let entered_clone = Arc::clone(&entered);
     let budget_clone = Arc::clone(&budget);
     let waiter = thread::spawn(move || {
-        let small = budget_clone.acquire(1_usize);
+        let small = budget_clone.acquire(1_u64);
         entered_clone.store(true, Ordering::SeqCst);
         assert_eq!(
             budget_clone.current_in_flight(),
-            1_usize,
+            1_u64,
             "second worker should observe only its own bytes once oversized permit drops"
         );
         drop(small);
@@ -51,28 +51,28 @@ fn in_flight_byte_budget_admits_oversized_single_file_without_deadlock() {
     );
     assert_eq!(
         budget.current_in_flight(),
-        0_usize,
+        0_u64,
         "in-flight bytes must return to 0 after all permits drop"
     );
 }
 
 #[test]
 fn in_flight_byte_budget_bounds_concurrent_in_flight_bytes_across_workers() {
-    let limit = 32_usize * 1024_usize;
+    let limit = 32_u64 * 1024_u64;
     let budget = Arc::new(InFlightByteBudget::new(limit));
     let worker_count = 8_usize;
     let file_sizes = [
-        20_usize * 1024_usize,
-        18_usize * 1024_usize,
-        16_usize * 1024_usize,
-        14_usize * 1024_usize,
-        12_usize * 1024_usize,
-        10_usize * 1024_usize,
-        8_usize * 1024_usize,
-        6_usize * 1024_usize,
+        20_u64 * 1024_u64,
+        18_u64 * 1024_u64,
+        16_u64 * 1024_u64,
+        14_u64 * 1024_u64,
+        12_u64 * 1024_u64,
+        10_u64 * 1024_u64,
+        8_u64 * 1024_u64,
+        6_u64 * 1024_u64,
     ];
-    let active_bytes = Arc::new(AtomicUsize::new(0_usize));
-    let peak_bytes = Arc::new(AtomicUsize::new(0_usize));
+    let active_bytes = Arc::new(AtomicU64::new(0_u64));
+    let peak_bytes = Arc::new(AtomicU64::new(0_u64));
     let start_barrier = Arc::new(Barrier::new(worker_count));
 
     thread::scope(|scope| {
@@ -104,53 +104,53 @@ fn in_flight_byte_budget_bounds_concurrent_in_flight_bytes_across_workers() {
         "observed peak in-flight bytes must stay within budget limit"
     );
     assert!(
-        peak_bytes.load(Ordering::SeqCst) >= 20_usize * 1024_usize,
+        peak_bytes.load(Ordering::SeqCst) >= 20_u64 * 1024_u64,
         "workers must actually execute and record in-flight bytes"
     );
     assert_eq!(
         active_bytes.load(Ordering::SeqCst),
-        0_usize,
+        0_u64,
         "active byte counter must return to zero"
     );
     assert_eq!(
         budget.current_in_flight(),
-        0_usize,
+        0_u64,
         "budget must return to zero after all workers finish"
     );
     assert_eq!(
         MAX_INFLIGHT_BYTES,
-        192_usize * 1024_usize * 1024_usize,
-        "production default cap must be 192 MiB"
+        96_u64 * 1024_u64 * 1024_u64,
+        "production default cap must be 96 MiB"
     );
 }
 
 #[test]
 fn in_flight_byte_budget_releases_permit_on_unwind() {
-    let budget = InFlightByteBudget::new(1024_usize);
+    let budget = InFlightByteBudget::new(1024_u64);
     let panicked = catch_unwind(AssertUnwindSafe(|| {
-        let _permit = budget.acquire(4096_usize);
+        let _permit = budget.acquire(4096_u64);
         panic!("simulated worker panic while holding permit");
     }));
     assert!(panicked.is_err(), "simulated panic must unwind");
     assert_eq!(
         budget.current_in_flight(),
-        0_usize,
+        0_u64,
         "RAII Drop guard must release bytes even on panic unwind"
     );
-    let next = budget.acquire(512_usize);
-    assert_eq!(budget.current_in_flight(), 512_usize);
+    let next = budget.acquire(512_u64);
+    assert_eq!(budget.current_in_flight(), 512_u64);
     drop(next);
-    assert_eq!(budget.current_in_flight(), 0_usize);
+    assert_eq!(budget.current_in_flight(), 0_u64);
 }
 
 #[test]
 fn in_flight_byte_budget_blocks_new_small_acquisitions_while_oversized_waiter_is_queued() {
-    let limit = 1024_usize;
-    let oversized = limit * 2_usize;
+    let limit = 1024_u64;
+    let oversized = limit * 2_u64;
     let budget = Arc::new(InFlightByteBudget::new(limit));
 
     // Hold a small initial permit so the oversized waiter must block.
-    let initial = budget.acquire(256_usize);
+    let initial = budget.acquire(256_u64);
     let oversized_entered = Arc::new(AtomicBool::new(false));
     let small_entered = Arc::new(AtomicBool::new(false));
 
@@ -176,7 +176,7 @@ fn in_flight_byte_budget_blocks_new_small_acquisitions_while_oversized_waiter_is
     let b_small = Arc::clone(&budget);
     let small_flag = Arc::clone(&small_entered);
     let small_thread = thread::spawn(move || {
-        let permit = b_small.acquire(64_usize);
+        let permit = b_small.acquire(64_u64);
         small_flag.store(true, Ordering::SeqCst);
         drop(permit);
     });
@@ -193,7 +193,7 @@ fn in_flight_byte_budget_blocks_new_small_acquisitions_while_oversized_waiter_is
     small_thread.join().expect("small thread completes");
     assert!(oversized_entered.load(Ordering::SeqCst));
     assert!(small_entered.load(Ordering::SeqCst));
-    assert_eq!(budget.current_in_flight(), 0_usize);
+    assert_eq!(budget.current_in_flight(), 0_u64);
 }
 
 #[test]

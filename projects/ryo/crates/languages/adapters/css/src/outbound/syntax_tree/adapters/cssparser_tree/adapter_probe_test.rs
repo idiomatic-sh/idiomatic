@@ -1,7 +1,10 @@
 //! Deterministic laziness and bounded-storage telemetry probe test for `cssparser_tree`.
 
-use super::constants::{SOFT_CAP_NODES, SOFT_CAP_TEXT_BYTES};
-use super::types::{CssNodeRecord, CssStorage, OpenFrame};
+use super::constants::{
+    SOFT_CAP_EXPR_DELIMS, SOFT_CAP_EXPR_KEY_BYTES, SOFT_CAP_EXPR_KEY_SLOTS, SOFT_CAP_NODES,
+    SOFT_CAP_TEXT_BYTES,
+};
+use super::types::{CloseDelim, CssNodeRecord, CssStorage, ExprKeyScratch, OpenFrame};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
@@ -101,7 +104,7 @@ struct CssStorageProbe {
 
 impl ProviderTelemetryProbe<CssStorage> for CssStorageProbe {
     fn sample(&self, storage: &CssStorage) -> StorageTelemetry {
-        let retained_bytes = storage
+        let mut retained_bytes = storage
             .nodes
             .capacity()
             .saturating_mul(size_of::<CssNodeRecord>())
@@ -117,7 +120,23 @@ impl ProviderTelemetryProbe<CssStorage> for CssStorageProbe {
                     .diagnostics
                     .capacity()
                     .saturating_mul(size_of::<ByteSpan>()),
+            )
+            .saturating_add(
+                storage
+                    .expr_key_pool
+                    .capacity()
+                    .saturating_mul(size_of::<ExprKeyScratch>()),
             );
+        for scratch in &storage.expr_key_pool {
+            retained_bytes = retained_bytes
+                .saturating_add(scratch.buf.capacity())
+                .saturating_add(
+                    scratch
+                        .delims
+                        .capacity()
+                        .saturating_mul(size_of::<CloseDelim>()),
+                );
+        }
         StorageTelemetry {
             retained_bytes,
             lazy_pass_calls: self.lazy_calls.load(Ordering::Relaxed),
@@ -140,7 +159,14 @@ fn css_adapter_satisfies_probed_laziness_and_bounded_storage() {
         .saturating_mul(size_of::<CssNodeRecord>())
         .saturating_add(SOFT_CAP_TEXT_BYTES)
         .saturating_add(64_usize.saturating_mul(size_of::<OpenFrame>()))
-        .saturating_add(64_usize.saturating_mul(size_of::<ByteSpan>()));
+        .saturating_add(64_usize.saturating_mul(size_of::<ByteSpan>()))
+        .saturating_add(SOFT_CAP_EXPR_KEY_SLOTS.saturating_mul(size_of::<ExprKeyScratch>()))
+        .saturating_add(SOFT_CAP_EXPR_KEY_SLOTS.saturating_mul(SOFT_CAP_EXPR_KEY_BYTES))
+        .saturating_add(
+            SOFT_CAP_EXPR_KEY_SLOTS
+                .saturating_mul(SOFT_CAP_EXPR_DELIMS)
+                .saturating_mul(size_of::<CloseDelim>()),
+        );
     let probe = CssStorageProbe {
         lazy_calls,
         cap_bytes,

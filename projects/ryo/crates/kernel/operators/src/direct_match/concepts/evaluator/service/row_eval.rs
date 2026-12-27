@@ -1,19 +1,19 @@
-//! Tree-backed per-row fact materialization, condition stepping, and annotation collection helpers.
+//! Tree-backed per-row fact materialization and condition stepping helpers.
 
-use super::super::types::{EvalCtx, EvalReject, FactEntry, FactRow, OutState};
+use super::super::types::{
+    DirectFactEntry, EvalCtx, EvalReject, FactEntry, FactRow, FactView, OutState,
+};
 use super::window::GroupWinResult;
 use super::window_eval::StreamEvalScratch;
 use super::{condition, extent, scalars, window};
 use crate::direct_match::schema::internal::{AncCountQuery, DirectBoundNode, SlotAncCount};
 use crate::direct_match::schema::{
     BoundSlot, CompiledClause, CompiledCondition, CompiledOrGroup, FileContext, SourceBytes,
-    StructuralHit,
 };
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{ScopedAnnotation, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::AnnotationKind;
-use ryo_language::{ByteSpan, Flag, KindBits, SyntaxProperty};
+use ryo_language::{ByteSpan, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{BoundPathQuery, MatchExtent, MatchValue};
 use ryo_table::table::types::Count;
 use std::mem;
@@ -93,9 +93,7 @@ fn wins_need_lines(wins: &[GroupWinResult<'_>]) -> Flag {
             GroupWinResult::Int(win_val) => win_val.cond,
             GroupWinResult::Scalars { cond, .. } => cond,
         };
-        if condition::needs_line_index(&cond.condition.left) == Flag::Raised
-            || condition::needs_line_index(&cond.condition.right) == Flag::Raised
-        {
+        if cond.meta.needs_lines == Flag::Raised {
             return Flag::Raised;
         }
     }
@@ -129,66 +127,102 @@ where
     }
 }
 
-/// Iterative annotation walker collecting scoped annotations with reusable traversal buffers.
-struct AnnotationWalker<N> {
-    /// Target AST kind code identifying annotations.
-    ann_kind: KindBits,
-    /// Collected scoped annotations.
-    acc: Vec<ScopedAnnotation>,
-    /// Explicit DFS worklist stack `(node, owner_span)`.
-    stack: Vec<(N, ByteSpan)>,
-    /// Reusable children buffer populated by `tree.children`.
-    children: Vec<N>,
+/// Static fact-storage policy avoiding runtime mode flags between direct inline and `Rc`-shared rows.
+trait FactStorePolicy {
+    /// Materialize `(slot, prop)` into this policy's store if absent; returns `Flag::Lowered` on miss/absent.
+    fn load_fact<T>(
+        bufs: &mut RowWorkBufs<'_, T::Node>,
+        tree: &T,
+        bindings: &[BoundSlot<T::Node>],
+        slot: Count,
+        prop: SyntaxProperty,
+    ) -> Result<Flag, WalkError>
+    where
+        T: SyntaxTreeServicePort;
+    /// Borrow the policy's store as a `FactView`.
+    fn view<'b>(direct_facts: &'b [DirectFactEntry], shared_facts: &'b [FactEntry])
+    -> FactView<'b>;
 }
 
-impl<N> AnnotationWalker<N>
-where
-    N: Copy,
-{
-    /// Record annotations and enqueue child nodes in one pass over `self.children`.
-    fn push_children<T>(&mut self, tree: &T, owner: ByteSpan)
+/// Zero-`Rc` inline fact store for simple single-row clauses.
+struct DirectFactPolicy;
+impl FactStorePolicy for DirectFactPolicy {
+    #[inline]
+    fn load_fact<T>(
+        bufs: &mut RowWorkBufs<'_, T::Node>,
+        tree: &T,
+        bindings: &[BoundSlot<T::Node>],
+        slot: Count,
+        prop: SyntaxProperty,
+    ) -> Result<Flag, WalkError>
     where
-        T: SyntaxTreeServicePort<Node = N>,
+        T: SyntaxTreeServicePort,
     {
-        let base = self.stack.len();
-        for &child in &self.children {
-            let info = tree.node(child);
-            if info.kind == self.ann_kind {
-                self.acc.push(ScopedAnnotation {
-                    span: info.span,
-                    owner,
-                });
-            }
-            self.stack.push((child, info.span));
+        if bufs
+            .direct_facts
+            .iter()
+            .any(|entry| entry.slot == slot && entry.prop == prop)
+        {
+            return Ok(Flag::Raised);
         }
-        if let Some(pushed) = self.stack.get_mut(base..) {
-            pushed.reverse();
+        let BoundLookup::Found(bound) = find_bound(bindings, slot) else {
+            return Ok(Flag::Lowered);
+        };
+        let val = read_fact(tree, bound, prop)?;
+        if matches!(val, SyntaxValue::Absent) {
+            return Ok(Flag::Lowered);
         }
+        bufs.direct_facts.push(DirectFactEntry { slot, prop, val });
+        Ok(Flag::Raised)
+    }
+
+    #[inline]
+    fn view<'b>(
+        direct_facts: &'b [DirectFactEntry],
+        _shared_facts: &'b [FactEntry],
+    ) -> FactView<'b> {
+        FactView::Direct(direct_facts)
     }
 }
 
-/// Walk `tree` to collect all scoped annotations for lazy policy initialization.
-pub(super) fn collect_annotations<T>(tree: &T) -> Vec<ScopedAnnotation>
-where
-    T: SyntaxTreeServicePort,
-{
-    match tree.annotation_kind() {
-        AnnotationKind::Absent => Vec::new(),
-        AnnotationKind::Kind(ann_kind) => {
-            let root = tree.root();
-            let mut walker = AnnotationWalker {
-                ann_kind,
-                acc: Vec::new(),
-                stack: vec![(root, tree.node(root).span)],
-                children: Vec::new(),
-            };
-            while let Some((node, owner)) = walker.stack.pop() {
-                walker.children.clear();
-                tree.children(node, &mut walker.children);
-                walker.push_children(tree, owner);
-            }
-            walker.acc
+/// `Rc`-shared fact store for collection-expanded multi-row clauses.
+struct SharedFactPolicy;
+impl FactStorePolicy for SharedFactPolicy {
+    #[inline]
+    fn load_fact<T>(
+        bufs: &mut RowWorkBufs<'_, T::Node>,
+        tree: &T,
+        bindings: &[BoundSlot<T::Node>],
+        slot: Count,
+        prop: SyntaxProperty,
+    ) -> Result<Flag, WalkError>
+    where
+        T: SyntaxTreeServicePort,
+    {
+        if has_fact(&bufs.facts, slot, prop) == Flag::Raised {
+            return Ok(Flag::Raised);
         }
+        let BoundLookup::Found(bound) = find_bound(bindings, slot) else {
+            return Ok(Flag::Lowered);
+        };
+        let val = read_fact(tree, bound, prop)?;
+        if matches!(val, SyntaxValue::Absent) {
+            return Ok(Flag::Lowered);
+        }
+        bufs.facts.push(FactEntry {
+            slot,
+            prop,
+            val: Rc::new(val),
+        });
+        Ok(Flag::Raised)
+    }
+
+    #[inline]
+    fn view<'b>(
+        _direct_facts: &'b [DirectFactEntry],
+        shared_facts: &'b [FactEntry],
+    ) -> FactView<'b> {
+        FactView::Shared(shared_facts)
     }
 }
 
@@ -206,8 +240,12 @@ pub(super) struct RowWorkBufs<'a, N> {
     pub(super) next: Vec<FactRow<N>>,
     /// Stack of rows expanded by collection properties during one condition step.
     pub(super) work: Vec<FactRow<N>>,
-    /// Reusable per-row materialized facts buffer for simple clauses and `or`-group evaluation.
+    /// Reusable per-row materialized facts buffer for expanded `or`-group evaluation.
     pub(super) facts: Vec<FactEntry>,
+    /// Reusable zero-`Rc` inline facts buffer for simple clauses (zero heap `Rc` allocations per hit).
+    pub(super) direct_facts: Vec<DirectFactEntry>,
+    /// Shared empty `anc_counts` slice eliminating per-hit `Rc::from(vec![])` allocations.
+    pub(super) empty_anc_counts: Rc<[SlotAncCount]>,
     /// Reusable operator-span and child-count evaluation scratch buffers.
     pub(super) eval: StreamEvalScratch<'a, N>,
 }
@@ -225,9 +263,49 @@ where
             rows: Vec::new(),
             next: Vec::new(),
             work: Vec::new(),
-            facts: Vec::with_capacity(8),
+            facts: Vec::new(),
+            direct_facts: Vec::new(),
+            empty_anc_counts: Rc::from([]),
             eval: StreamEvalScratch::new(),
         }
+    }
+
+    /// Share `empty_anc_counts` when `anc_counts` is empty, otherwise wrap `anc_counts` in `Rc`.
+    #[inline]
+    pub(super) fn wrap_anc_counts(&self, anc_counts: &[SlotAncCount]) -> Rc<[SlotAncCount]> {
+        if anc_counts.is_empty() {
+            Rc::clone(&self.empty_anc_counts)
+        } else {
+            Rc::from(anc_counts)
+        }
+    }
+
+    /// Build a `FactRow` for a surviving simple-clause hit during Stage-1 extraction.
+    pub(super) fn make_simple_extract_row(
+        &mut self,
+        bindings: &[BoundSlot<N>],
+        anc_counts: &[SlotAncCount],
+    ) -> FactRow<N> {
+        let mut owned_bindings = Vec::with_capacity(bindings.len());
+        owned_bindings.extend_from_slice(bindings);
+        FactRow {
+            bindings: owned_bindings,
+            facts: self.drain_direct_facts_shared(),
+            anc_counts: self.wrap_anc_counts(anc_counts),
+        }
+    }
+
+    /// Convert materialized `direct_facts` into `Rc`-backed `FactEntry`s only when extracting a surviving row.
+    pub(super) fn drain_direct_facts_shared(&mut self) -> Vec<FactEntry> {
+        let mut out = Vec::with_capacity(self.direct_facts.len());
+        for entry in self.direct_facts.drain(..) {
+            out.push(FactEntry {
+                slot: entry.slot,
+                prop: entry.prop,
+                val: Rc::new(entry.val),
+            });
+        }
+        out
     }
 
     /// Populate `self.line_starts` lazily if projecting `extent` needs physical line offsets.
@@ -245,16 +323,19 @@ where
         &self.line_starts
     }
 
-    /// Reset `self.rows` and seed it with one `StructuralHit`.
-    pub(super) fn seed_hit(&mut self, hit: StructuralHit<N>) {
+    /// Reset `self.rows` and seed it from one flat-slab hit's binding and ancestor-count slices.
+    pub(super) fn seed_hit(&mut self, bindings: &[BoundSlot<N>], anc_counts: &[SlotAncCount]) {
         self.rows.clear();
         if self.rows.capacity() > ROW_SCRATCH_RETAIN_CAP {
             self.rows.shrink_to(ROW_SCRATCH_RETAIN_CAP);
         }
+        let mut owned_bindings = Vec::with_capacity(bindings.len());
+        owned_bindings.extend_from_slice(bindings);
+        let shared_anc = self.wrap_anc_counts(anc_counts);
         self.rows.push(FactRow {
-            bindings: hit.bindings,
+            bindings: owned_bindings,
             facts: Vec::new(),
-            anc_counts: Rc::from(hit.anc_counts),
+            anc_counts: shared_anc,
         });
     }
 
@@ -285,8 +366,8 @@ where
         }
     }
 
-    /// Evaluate one non-expanding condition against `bindings` using `self.facts` as the fact cache.
-    fn eval_simple<T>(
+    /// Evaluate one non-expanding condition against `bindings` under static fact policy `P`.
+    fn eval_simple_with<T, P>(
         &mut self,
         tree: &T,
         cond: &'a CompiledCondition,
@@ -296,56 +377,48 @@ where
     ) -> Result<Flag, WalkError>
     where
         T: SyntaxTreeServicePort<Node = N>,
+        P: FactStorePolicy,
     {
         for read in &cond.reads {
-            if has_fact(&self.facts, read.slot, read.property) == Flag::Lowered {
-                let BoundLookup::Found(bound) = find_bound(bindings, read.slot) else {
-                    return Ok(Flag::Lowered);
-                };
-                let val = match bound.node {
-                    DirectBoundNode::Node(node) => tree.fact(node, read.property)?,
-                    DirectBoundNode::Token { owner, token } => {
-                        tree.token_fact(owner, token, read.property)?
-                    }
-                    DirectBoundNode::Leaf => SyntaxValue::Absent,
-                };
-                if matches!(val, SyntaxValue::Absent) {
-                    return Ok(Flag::Lowered);
-                }
-                self.facts.push(FactEntry {
-                    slot: read.slot,
-                    prop: read.property,
-                    val: Rc::new(val),
-                });
+            if P::load_fact(self, tree, bindings, read.slot, read.property)? == Flag::Lowered {
+                return Ok(Flag::Lowered);
             }
         }
-        let exprs = [&cond.condition.left, &cond.condition.right];
-        self.eval.collect_ops_for(tree, &exprs, bindings);
-        self.eval.collect_child_counts_for(tree, &exprs, bindings);
-        let starts = if condition::needs_line_index(&cond.condition.left) == Flag::Lowered
-            && condition::needs_line_index(&cond.condition.right) == Flag::Lowered
-        {
-            &[][..]
+        self.eval
+            .collect_ops_for_slots(tree, &cond.meta.op_slots, bindings);
+        self.eval
+            .collect_child_counts_for_cond(tree, cond, bindings);
+        let line_count = if cond.meta.needs_lines == Flag::Raised {
+            extent::ensure_lines(self.source, &mut self.line_starts).len()
         } else {
-            extent::ensure_lines(self.source, &mut self.line_starts)
+            0_usize
+        };
+        let starts = if line_count > 0 {
+            self.line_starts.as_slice()
+        } else {
+            &[][..]
         };
         let ctx = EvalCtx {
             bindings,
             source: self.source,
             file: self.file,
             line_starts: starts,
-            facts: &self.facts,
+            facts: P::view(&self.direct_facts, &self.facts),
             ops: &self.eval.ops,
             anc_counts,
             anc_count_queries,
             child_counts: &self.eval.child_counts,
             window: Err(EvalReject::Undefined),
         };
-        eval_result_to_flag(condition::eval_cond(cond, &ctx))
+        eval_result_to_flag(condition::eval_cond(
+            cond,
+            &ctx,
+            &mut self.eval.cond_scratch,
+        ))
     }
 
-    /// Evaluate one disjunctive `or` group against `bindings` using `self.facts` without nested loops.
-    fn eval_or_group<T>(
+    /// Evaluate one disjunctive `or` group against `bindings` under static policy `P` without nested loops.
+    fn eval_or_group_with<T, P>(
         &mut self,
         tree: &T,
         or_group: &'a CompiledOrGroup,
@@ -355,6 +428,7 @@ where
     ) -> Result<Flag, WalkError>
     where
         T: SyntaxTreeServicePort<Node = N>,
+        P: FactStorePolicy,
     {
         for branch in &or_group.0 {
             if branch.is_empty() {
@@ -376,7 +450,7 @@ where
             if failed_branch == branch_idx {
                 continue;
             }
-            if self.eval_simple(tree, cond, bindings, anc_counts, anc_count_queries)?
+            if self.eval_simple_with::<T, P>(tree, cond, bindings, anc_counts, anc_count_queries)?
                 == Flag::Lowered
             {
                 failed_branch = branch_idx;
@@ -388,7 +462,7 @@ where
         Ok(Flag::Lowered)
     }
 
-    /// Evaluate all conditions and `or` groups of a simple non-expanding clause on one hit.
+    /// Evaluate all conditions and `or` groups of a simple non-expanding clause on one hit with zero `Rc` allocations.
     pub(super) fn eval_simple_clause<T>(
         &mut self,
         tree: &T,
@@ -399,19 +473,26 @@ where
     where
         T: SyntaxTreeServicePort<Node = N>,
     {
-        self.facts.clear();
-        if self.facts.capacity() > ROW_SCRATCH_RETAIN_CAP {
-            self.facts.shrink_to(ROW_SCRATCH_RETAIN_CAP);
+        if !self.direct_facts.is_empty() {
+            self.direct_facts.clear();
+            if self.direct_facts.capacity() > ROW_SCRATCH_RETAIN_CAP {
+                self.direct_facts.shrink_to(ROW_SCRATCH_RETAIN_CAP);
+            }
         }
         for cond in &clause.conditions {
-            if self.eval_simple(tree, cond, bindings, anc_counts, &clause.anc_count_queries)?
-                == Flag::Lowered
+            if self.eval_simple_with::<T, DirectFactPolicy>(
+                tree,
+                cond,
+                bindings,
+                anc_counts,
+                &clause.anc_count_queries,
+            )? == Flag::Lowered
             {
                 return Ok(Flag::Lowered);
             }
         }
         for or_group in &clause.or_groups {
-            if self.eval_or_group(
+            if self.eval_or_group_with::<T, DirectFactPolicy>(
                 tree,
                 or_group,
                 bindings,
@@ -484,35 +565,42 @@ where
             });
         }
         if matches!(cond.condition.right, MatchValue::Path(_))
-            || condition::has_window_expr(&cond.condition.left) == Flag::Raised
-            || condition::has_window_expr(&cond.condition.right) == Flag::Raised
+            || cond.meta.has_window == Flag::Raised
         {
             return Ok(RowStep::Keep(row));
         }
-        let exprs = [&cond.condition.left, &cond.condition.right];
-        self.eval.collect_ops_for(tree, &exprs, &row.bindings);
         self.eval
-            .collect_child_counts_for(tree, &exprs, &row.bindings);
-        let starts = if condition::needs_line_index(&cond.condition.left) == Flag::Lowered
-            && condition::needs_line_index(&cond.condition.right) == Flag::Lowered
-        {
-            &[][..]
+            .collect_ops_for_slots(tree, &cond.meta.op_slots, &row.bindings);
+        self.eval
+            .collect_child_counts_for_cond(tree, cond, &row.bindings);
+        let line_count = if cond.meta.needs_lines == Flag::Raised {
+            extent::ensure_lines(self.source, &mut self.line_starts).len()
         } else {
-            extent::ensure_lines(self.source, &mut self.line_starts)
+            0_usize
+        };
+        let starts = if line_count > 0 {
+            self.line_starts.as_slice()
+        } else {
+            &[][..]
         };
         let ctx = EvalCtx {
             bindings: &row.bindings,
             source: self.source,
             file: self.file,
             line_starts: starts,
-            facts: &row.facts,
+            facts: FactView::Shared(&row.facts),
             ops: &self.eval.ops,
             anc_counts: &row.anc_counts,
             anc_count_queries,
             child_counts: &self.eval.child_counts,
             window: Err(EvalReject::Undefined),
         };
-        if eval_result_to_flag(condition::eval_cond(cond, &ctx))? == Flag::Raised {
+        if eval_result_to_flag(condition::eval_cond(
+            cond,
+            &ctx,
+            &mut self.eval.cond_scratch,
+        ))? == Flag::Raised
+        {
             Ok(RowStep::Keep(row))
         } else {
             Ok(RowStep::Done)
@@ -540,42 +628,54 @@ where
         for win in wins {
             let matched = match win {
                 GroupWinResult::Int(win_val) => {
-                    let exprs = [&win_val.cond.condition.left, &win_val.cond.condition.right];
-                    self.eval.collect_ops_for(tree, &exprs, &row.bindings);
+                    self.eval.collect_ops_for_slots(
+                        tree,
+                        &win_val.cond.meta.op_slots,
+                        &row.bindings,
+                    );
                     self.eval
-                        .collect_child_counts_for(tree, &exprs, &row.bindings);
+                        .collect_child_counts_for_cond(tree, win_val.cond, &row.bindings);
                     let ctx = EvalCtx {
                         bindings: &row.bindings,
                         source: self.source,
                         file: self.file,
                         line_starts: &self.line_starts,
-                        facts: &row.facts,
+                        facts: FactView::Shared(&row.facts),
                         ops: &self.eval.ops,
                         anc_counts: &row.anc_counts,
                         anc_count_queries,
                         child_counts: &self.eval.child_counts,
                         window: win_val.value,
                     };
-                    eval_result_to_flag(condition::eval_cond(win_val.cond, &ctx))?
+                    eval_result_to_flag(condition::eval_cond(
+                        win_val.cond,
+                        &ctx,
+                        &mut self.eval.cond_scratch,
+                    ))?
                 }
                 GroupWinResult::Scalars { cond, values } => {
-                    let exprs = [&cond.condition.left, &cond.condition.right];
-                    self.eval.collect_ops_for(tree, &exprs, &row.bindings);
                     self.eval
-                        .collect_child_counts_for(tree, &exprs, &row.bindings);
+                        .collect_ops_for_slots(tree, &cond.meta.op_slots, &row.bindings);
+                    self.eval
+                        .collect_child_counts_for_cond(tree, cond, &row.bindings);
                     let ctx = EvalCtx {
                         bindings: &row.bindings,
                         source: self.source,
                         file: self.file,
                         line_starts: &self.line_starts,
-                        facts: &row.facts,
+                        facts: FactView::Shared(&row.facts),
                         ops: &self.eval.ops,
                         anc_counts: &row.anc_counts,
                         anc_count_queries,
                         child_counts: &self.eval.child_counts,
                         window: Err(EvalReject::Undefined),
                     };
-                    eval_result_to_flag(condition::eval_cond_with_windows(cond, &ctx, values))?
+                    eval_result_to_flag(condition::eval_cond_with_windows(
+                        cond,
+                        &ctx,
+                        values,
+                        &mut self.eval.cond_scratch,
+                    ))?
                 }
             };
             if matched == Flag::Lowered {
@@ -608,7 +708,7 @@ where
         let mut active = mem::take(&mut self.rows);
         for mut row in active.drain(..) {
             mem::swap(&mut self.facts, &mut row.facts);
-            let keep = self.eval_or_group(
+            let keep = self.eval_or_group_with::<T, SharedFactPolicy>(
                 tree,
                 or_group,
                 &row.bindings,

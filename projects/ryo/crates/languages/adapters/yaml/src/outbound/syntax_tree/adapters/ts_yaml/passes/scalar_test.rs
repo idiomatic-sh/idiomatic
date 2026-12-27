@@ -3,12 +3,11 @@
 use super::super::super::factory as ts_yaml_factory;
 use super::super::super::schemas;
 use super::super::super::types::{ScalarText, SourceText};
-use super::super::{facts, lower};
+use super::super::facts;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use oxc_yaml_parser::{Allocator, Parser};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
@@ -19,6 +18,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, SyntaxProperty};
+use ryo_parser::{ParserSessionServicePort as _, ParserSource};
+use ryo_parser_yaml::{YamlParser, YamlSession};
 
 fn open_with_storage<P, C>(
     adapter: &P,
@@ -39,23 +40,26 @@ where
 fn single_line_plain_scalar_borrows_without_allocating() {
     let yaml = "key: hello\n";
     let mut storage = schemas::new_storage();
-    let allocator = Allocator::new();
-    let root = Parser::new(&allocator, yaml).parse().expect("parse yaml");
-    lower::lower_root_into(yaml, &root, &mut storage.flat);
+    {
+        let mut session = YamlSession::from((&YamlParser, &mut storage.parser));
+        let _parsed = session.parse(ParserSource::from(yaml)).expect("parse yaml");
+    }
+    let parsed = storage.parser.view();
     let pos = u32::try_from(yaml.find("hello").expect("hello offset")).expect("u32");
     let end = pos + u32::try_from("hello".len()).expect("u32");
-    let idx = storage
-        .flat
-        .nodes
+    let idx = parsed
+        .tree
+        .as_slice()
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, flat)| flat.start == pos && flat.end == end)
+        .find(|(_, flat)| u32::from(flat.start()) == pos && u32::from(flat.end()) == end)
         .map(|(i, _)| u32::try_from(i).expect("u32"))
         .expect("plain scalar node");
     let decoded = facts::decode_scalar(
-        &storage.flat.nodes,
-        &storage.flat.block_scalars,
+        parsed.tree.as_slice(),
+        parsed.node_flags,
+        parsed.block_scalars,
         idx,
         SourceText(yaml),
     )

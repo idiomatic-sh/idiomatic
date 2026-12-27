@@ -1,6 +1,5 @@
 //! Replay workload exercising `LexicalScopeServicePort` across scope nesting, shadowing, and O(1) queries.
 
-use crate::language_capture;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{
     AnchorSpan, BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, LexicalScopeId,
@@ -47,11 +46,13 @@ impl<S: LexicalScopeServicePort + 'static> ReplayCase<RecordingKit, S> for Lexic
         capture: &Capture,
         kit: S,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        language_capture::check_operation_count(
-            capture,
-            <Self as ReplayCase<RecordingKit, S>>::OPERATION,
-            1,
-        )?;
+        let expected_calls =
+            capture.operation_count(<Self as ReplayCase<RecordingKit, S>>::OPERATION)?;
+        if expected_calls != 1_u64 {
+            return Err(ReplayError::new(format!(
+                "operation expected {expected_calls} calls, capture decoded 1"
+            )));
+        }
         let name = str::from_utf8(capture.file("input.txt")?)
             .map_err(|error| ReplayError::new(error.to_string()))?
             .trim();

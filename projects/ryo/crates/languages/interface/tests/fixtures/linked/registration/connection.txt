@@ -1,8 +1,0 @@
-file-facts
-2.3.7
-4
-pyproject.toml
-package.json
-Cargo.toml
-shared walk true
-shared project true

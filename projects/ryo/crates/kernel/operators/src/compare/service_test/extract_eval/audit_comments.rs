@@ -7,10 +7,9 @@ use super::super::{AllowAllPolicy, MiniProvider, MiniTree, MiniWalk};
 use super::make_eval_session;
 use crate::direct_match::concepts::evaluator::interface::EvaluatorSessionServicePort as _;
 use crate::direct_match::concepts::{evaluator, flow_reachability};
+use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::internal::{AncKindsRef, DirectBoundNode};
-use crate::direct_match::schema::{
-    BoundSlot, ClauseId, FileContext, NodeIdentity, SourceBytes, StructuralHit,
-};
+use crate::direct_match::schema::{BoundSlot, ClauseId, FileContext, NodeIdentity, SourceBytes};
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -250,12 +249,7 @@ fn build_audit_comments_extract_plan() -> ExtractPlan {
 /// Build source, comments, provider, and structural hits for the `AuditComments` parity test.
 fn build_audit_comments_fixture(
     prog: &ExtractProgram,
-) -> (
-    &'static str,
-    [RawComment; 4],
-    MiniProvider,
-    Vec<StructuralHit<usize>>,
-) {
+) -> (&'static str, [RawComment; 4], MiniProvider, HitSlab<usize>) {
     // 4 comments:
     // L0: used directive suppressing fn1 on L1
     // L2: unused directive (next line has no fn hit) -> MUST be audited!
@@ -336,9 +330,9 @@ fn build_audit_comments_fixture(
             .position(|clause| clause.rule.0 == 1_usize)
             .expect("audit clause"),
     );
-    let make_hit = |clause: ClauseId, kind: u16, span: (u32, u32)| StructuralHit {
-        clause,
-        bindings: vec![BoundSlot {
+    let mut hits = HitSlab::new();
+    let mut push_hit = |clause: ClauseId, kind: u16, span: (u32, u32)| {
+        let bindings = [BoundSlot {
             slot: Count(0_usize),
             id: NodeIdentity {
                 start: Offset(span.0),
@@ -350,15 +344,14 @@ fn build_audit_comments_fixture(
             field_index: Count(0_usize),
             node: DirectBoundNode::Leaf,
             anc_ref: AncKindsRef::None,
-        }],
-        anc_counts: Vec::new(),
+        }];
+        hits.push_raw(clause, &bindings, &[])
+            .expect("push audit hit into slab");
     };
-    let hits = vec![
-        make_hit(comment_cid, 1_u16, fn_a),
-        make_hit(comment_cid, 1_u16, fn_b),
-        make_hit(comment_cid, 1_u16, fn_c),
-        make_hit(audit_cid, 0_u16, (0_u32, src_len)),
-    ];
+    push_hit(comment_cid, 1_u16, fn_a);
+    push_hit(comment_cid, 1_u16, fn_b);
+    push_hit(comment_cid, 1_u16, fn_c);
+    push_hit(audit_cid, 0_u16, (0_u32, src_len));
     (src, comments, provider, hits)
 }
 
@@ -373,7 +366,7 @@ fn extraction_audit_comments_matches_ordinary_evaluation_exactly() {
             &build_audit_comments_extract_plan(),
         )
         .expect("compile audit comments extract program");
-    let (src, comments, provider, hits) = build_audit_comments_fixture(&prog);
+    let (src, comments, provider, mut hits) = build_audit_comments_fixture(&prog);
     let tree = CommentedTree {
         inner: MiniTree(&provider),
         comments: &comments,
@@ -383,23 +376,22 @@ fn extraction_audit_comments_matches_ordinary_evaluation_exactly() {
     let eval_unit = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
     let session = make_eval_session(&eval_unit, &tree);
 
+    let mut ordinary_slab = hits.clone();
     let ordinary_hits = session
         .evaluate(
             &prog.direct,
             FileContext::from("src/audit.rs"),
             SourceBytes::from(src.as_bytes()),
-            hits.clone(),
+            &mut ordinary_slab,
         )
         .expect("ordinary evaluate");
-    let mut extracted_rows = Vec::new();
-    session
+    let extracted_rows = session
         .extract(
             &prog.direct,
             &prog.specs,
             FileContext::from("src/audit.rs"),
             SourceBytes::from(src.as_bytes()),
-            hits,
-            &mut extracted_rows,
+            &mut hits,
         )
         .expect("extract with audit comments");
 

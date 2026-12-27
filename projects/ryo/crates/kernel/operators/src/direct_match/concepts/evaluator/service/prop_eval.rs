@@ -1,12 +1,16 @@
 //! Leaf property reading, span slicing, and ancestor-count lookup helpers for scalar evaluation.
 
-use super::super::types::{EvalBytes, EvalCtx, EvalFloatKey, EvalInt, EvalReject, Scalar};
+use super::super::types::{
+    EvalBytes, EvalCtx, EvalFloatKey, EvalInt, EvalReject, FactView, Scalar,
+};
 use super::scalars;
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
 use crate::direct_match::schema::internal::FactBytes;
 use crate::direct_match::schema::{BoundSlot, SourceBytes};
-use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::{Count, Flag, KindBits, NameText, Offset};
+use ryo_language::walk::concepts::syntax_stream::schema::{ScopedAnnotation, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::AnnotationKind;
+use ryo_language::{ByteSpan, Count, Flag, KindBits, NameText, Offset};
 use ryo_plan::pattern_plan::types::MatchProperty;
 use std::borrow::Cow;
 
@@ -172,10 +176,22 @@ where
     N: Copy,
 {
     let mut found = None;
-    for fact in ctx.facts {
-        if fact.slot == slot && fact.prop == fact_prop {
-            found = Some(fact.val.as_ref());
-            break;
+    match ctx.facts {
+        FactView::Direct(direct) => {
+            for fact in direct {
+                if fact.slot == slot && fact.prop == fact_prop {
+                    found = Some(&fact.val);
+                    break;
+                }
+            }
+        }
+        FactView::Shared(shared) => {
+            for fact in shared {
+                if fact.slot == slot && fact.prop == fact_prop {
+                    found = Some(fact.val.as_ref());
+                    break;
+                }
+            }
         }
     }
     let val = found.ok_or(EvalReject::Undefined)?;
@@ -282,6 +298,69 @@ where
         MatchProperty::Fact(fact_prop) => {
             let bound = lookup_slot(ctx.bindings, slot)?;
             eval_fact_val(bound.slot, fact_prop, ctx)
+        }
+    }
+}
+
+/// Iterative annotation walker collecting scoped annotations with reusable traversal buffers.
+struct AnnotationWalker<N> {
+    /// Target AST kind code identifying annotations.
+    ann_kind: KindBits,
+    /// Collected scoped annotations.
+    acc: Vec<ScopedAnnotation>,
+    /// Explicit DFS worklist stack `(node, owner_span)`.
+    stack: Vec<(N, ByteSpan)>,
+    /// Reusable children buffer populated by `tree.children`.
+    children: Vec<N>,
+}
+
+impl<N> AnnotationWalker<N>
+where
+    N: Copy,
+{
+    /// Record annotations and enqueue child nodes in one pass over `self.children`.
+    fn push_children<T>(&mut self, tree: &T, owner: ByteSpan)
+    where
+        T: SyntaxTreeServicePort<Node = N>,
+    {
+        let base = self.stack.len();
+        for &child in &self.children {
+            let info = tree.node(child);
+            if info.kind == self.ann_kind {
+                self.acc.push(ScopedAnnotation {
+                    span: info.span,
+                    owner,
+                });
+            }
+            self.stack.push((child, info.span));
+        }
+        if let Some(pushed) = self.stack.get_mut(base..) {
+            pushed.reverse();
+        }
+    }
+}
+
+/// Walk `tree` to collect all scoped annotations for lazy policy initialization.
+pub(super) fn collect_annotations<T>(tree: &T) -> Vec<ScopedAnnotation>
+where
+    T: SyntaxTreeServicePort,
+{
+    match tree.annotation_kind() {
+        AnnotationKind::Absent => Vec::new(),
+        AnnotationKind::Kind(ann_kind) => {
+            let root = tree.root();
+            let mut walker = AnnotationWalker {
+                ann_kind,
+                acc: Vec::new(),
+                stack: vec![(root, tree.node(root).span)],
+                children: Vec::new(),
+            };
+            while let Some((node, owner)) = walker.stack.pop() {
+                walker.children.clear();
+                tree.children(node, &mut walker.children);
+                walker.push_children(tree, owner);
+            }
+            walker.acc
         }
     }
 }

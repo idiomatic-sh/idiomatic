@@ -1,20 +1,16 @@
-//! Subtree-sharded `DescKeyCache` management, lazy ancestor/owner materialization, and CSR posting recording.
+//! Subtree-sharded `DescKeyCache` slot initialization, lazy ancestor/owner materialization, and CSR posting recording.
 
+use super::super::constants::SCRATCH_RETAIN_CAP;
 use super::super::types::{
-    BuildBucketLink, BuildMultiHead, BuildOpenFrame, CachedAncNode, CachedDescNode, DescBucketRef,
-    DescKeyCache, DescKeyIndex, EdgeShardList, HashedKey, KeyHash, NO_ANC_PARENT, NO_BY_START,
-    NO_OWNER_IDX, OwnerInterval, ShardRef, StopScopeKey,
+    BuildBucketLink, BuildMultiHead, BuildOpenFrame, CachedAncNode, CachedDescNode, CandMatSpec,
+    DescBucketRef, DescKeyCache, DescKeyIndex, HashedKey, KeyHash, NO_ANC_PARENT, NO_MST_OFFSET,
+    NO_OWNER_IDX, OwnerInterval, OwnerKey, RecycledDescSlot, RecycledEdgeList,
 };
 use super::descendant_keyed::BuildSweepSpec;
-use super::descendant_keyed::euler::{
-    CoverPos, OwnerLookup, find_covering_shard, is_ancestor_node, lookup_owner_in_slot,
-};
-use crate::direct_match::concepts::vm_ir::schema::{DescAncDepth, EdgeId};
+use crate::direct_match::concepts::vm_ir::schema::DescAncDepth;
 use crate::direct_match::schema::internal::AncCountQuery;
-use crate::direct_walk::schema::AncestorFrame;
 use rustc_hash::FxHashMap;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
 use ryo_language::{Count, Flag};
 
 /// Resolved shard hit metadata returned by `DescKeyCache::lookup_existing_shard`.
@@ -34,173 +30,176 @@ pub(super) struct ShardHit {
     pub(super) owner_abs_off: usize,
 }
 
-/// Result of looking up `(edge, owner_node)` in `DescKeyCache`'s disjoint subtree shards.
+/// Result of looking up `(edge, owner_node)` in `DescKeyCache`'s structural subtree shards.
 #[derive(Clone, Copy)]
 pub(super) enum ShardLookup {
-    /// Owner is covered by an existing non-empty shard with resolved interval and metadata.
+    /// Owner is a proven structural member of an existing non-empty shard with resolved interval and metadata.
     Hit(ShardHit),
-    /// Owner is covered by an existing shard and proven to contain zero matching candidates.
+    /// Owner is a proven structural member of an existing shard containing zero matching candidates.
     Empty,
-    /// Owner is not covered by any existing shard; caller should check needles and call `alloc_shard`.
+    /// Owner is not a structural member of any existing shard; caller should check needles and build a shard.
     Miss,
 }
 
+/// Allocated slot and shard-registry index returned by `DescKeyCache::alloc_shard`.
+#[derive(Clone, Copy)]
+pub(super) struct AllocatedShard {
+    /// Index in `DescKeyCache::slots` (reused from `free_slots` when available).
+    pub(super) dslot: usize,
+    /// Index in `DescKeyCache::edge_lists` owning this shard registration.
+    pub(super) edge_idx: usize,
+}
+
 /// Construct an empty sparse subtree-sharded `DescKeyIndex` slot (zero heap allocations).
-fn empty_desc_index<Node>() -> DescKeyIndex<Node> {
+pub(super) fn empty_desc_index<Node>() -> DescKeyIndex<Node> {
     DescKeyIndex {
         root_exit: 0,
         cands: Vec::new(),
         anc_pool: Vec::new(),
         owners: Vec::new(),
-        owners_by_start: Vec::new(),
-        owners_monotonic: Flag::Raised,
+        owner_lookup: FxHashMap::default(),
         cand_abs_anc_counts: Vec::new(),
         owner_abs_anc_counts: Vec::new(),
         buckets: FxHashMap::default(),
         bucket_preorder: Vec::new(),
-        bucket_by_start: Vec::new(),
+        bucket_mst_starts: Vec::new(),
         build_gen: 0,
         build_depth: 0,
     }
 }
 
-/// Scoped helper truncating a reusable `Vec` back to a watermark.
-struct BoundedRewind<'a, T>(&'a mut Vec<T>);
+/// Construct a `DescKeyIndex` slot backed by recycled lifetime-free worker buffers (zero alloc on warm reuse).
+pub(super) fn desc_index_from_recycled<Node>(recycled: RecycledDescSlot) -> DescKeyIndex<Node> {
+    DescKeyIndex {
+        root_exit: 0,
+        cands: Vec::new(),
+        anc_pool: recycled.anc_pool,
+        owners: Vec::new(),
+        owner_lookup: recycled.owner_lookup,
+        cand_abs_anc_counts: recycled.cand_abs_anc_counts,
+        owner_abs_anc_counts: recycled.owner_abs_anc_counts,
+        buckets: recycled.buckets,
+        bucket_preorder: recycled.bucket_preorder,
+        bucket_mst_starts: recycled.bucket_mst_starts,
+        build_gen: 0,
+        build_depth: 0,
+    }
+}
 
-impl<T> BoundedRewind<'_, T> {
-    /// Truncate the borrowed vector to `base`.
+/// Clear and capacity-cap all payload buffers owned by a superseded unpinned `DescKeyIndex` slot
+/// while preserving warm lifetime-free capacities for subsequent `free_slots` reuse.
+pub(super) fn release_desc_index_payload<Node>(slot: &mut DescKeyIndex<Node>) {
+    slot.root_exit = 0;
+    slot.cands.clear();
+    if slot.cands.capacity() > SCRATCH_RETAIN_CAP {
+        slot.cands.shrink_to(SCRATCH_RETAIN_CAP);
+    }
+    slot.owners.clear();
+    if slot.owners.capacity() > SCRATCH_RETAIN_CAP {
+        slot.owners.shrink_to(SCRATCH_RETAIN_CAP);
+    }
+    slot.anc_pool.clear();
+    if slot.anc_pool.capacity() > SCRATCH_RETAIN_CAP {
+        slot.anc_pool.shrink_to(SCRATCH_RETAIN_CAP);
+    }
+    slot.owner_lookup.clear();
+    if slot.owner_lookup.capacity() > SCRATCH_RETAIN_CAP {
+        slot.owner_lookup.shrink_to(SCRATCH_RETAIN_CAP);
+    }
+    slot.cand_abs_anc_counts.clear();
+    if slot.cand_abs_anc_counts.capacity() > SCRATCH_RETAIN_CAP {
+        slot.cand_abs_anc_counts.shrink_to(SCRATCH_RETAIN_CAP);
+    }
+    slot.owner_abs_anc_counts.clear();
+    if slot.owner_abs_anc_counts.capacity() > SCRATCH_RETAIN_CAP {
+        slot.owner_abs_anc_counts.shrink_to(SCRATCH_RETAIN_CAP);
+    }
+    slot.buckets.clear();
+    if slot.buckets.capacity() > SCRATCH_RETAIN_CAP {
+        slot.buckets.shrink_to(SCRATCH_RETAIN_CAP);
+    }
+    slot.bucket_preorder.clear();
+    if slot.bucket_preorder.capacity() > SCRATCH_RETAIN_CAP {
+        slot.bucket_preorder.shrink_to(SCRATCH_RETAIN_CAP);
+    }
+    slot.bucket_mst_starts.clear();
+    if slot.bucket_mst_starts.capacity() > SCRATCH_RETAIN_CAP {
+        slot.bucket_mst_starts.shrink_to(SCRATCH_RETAIN_CAP);
+    }
+}
+
+/// Scoped helper rewinding a re-entrant scratch stack to `base`, capping oversized capacity when emptied (`base == 0`).
+pub(super) struct StackRewind<'a, T> {
+    /// Borrowed scratch buffer to truncate.
+    buf: &'a mut Vec<T>,
+    /// Target watermark length.
+    base: usize,
+}
+
+impl<'a, T> StackRewind<'a, T> {
+    /// Construct a rewind operation truncating `buf` to `base`.
     #[inline]
-    fn to(&mut self, base: usize) {
-        self.0.truncate(base);
+    pub(super) const fn new(buf: &'a mut Vec<T>, base: usize) -> Self {
+        Self { buf, base }
+    }
+
+    /// Truncate the borrowed stack to `base`, shrinking capacity to `SCRATCH_RETAIN_CAP` once at the empty boundary.
+    #[inline]
+    pub(super) fn apply(self) {
+        self.buf.truncate(self.base);
+        if self.base == 0 && self.buf.capacity() > SCRATCH_RETAIN_CAP {
+            self.buf.shrink_to(SCRATCH_RETAIN_CAP);
+        }
     }
 }
 
 impl<Node> DescKeyCache<Node> {
-    /// Look up any existing disjoint subtree shard covering `(edge, scope, owner_node)` without mutating state.
-    pub(super) fn lookup_existing_shard(
-        &self,
-        edge: EdgeId,
-        scope: StopScopeKey,
-        owner_node: Node,
-        owner_facts: NodeFacts,
-        base_ancestors: &[AncestorFrame<Node>],
-        extra_ancestors: &[AncestorFrame<Node>],
-    ) -> Result<ShardLookup, WalkError>
-    where
-        Node: Copy + PartialEq,
-    {
-        let Some(&edge_idx) = self.slot_lookup.get(&(edge, scope)) else {
-            return Ok(ShardLookup::Miss);
-        };
-        let list = self.edge_lists.get(edge_idx).ok_or(WalkError::Library)?;
-        let CoverPos::At(pos) = find_covering_shard(&list.shards, owner_facts.span) else {
-            return Ok(ShardLookup::Miss);
-        };
-        let shard = list.shards.get(pos).copied().ok_or(WalkError::Library)?;
-        let dslot = usize::try_from(shard.slot_idx)
-            .ok()
-            .ok_or(WalkError::Library)?;
-        let idx_slot = self.slots.get(dslot).ok_or(WalkError::Library)?;
-        if idx_slot.build_depth != 0 {
-            return Err(WalkError::Library);
+    /// Reset all per-program descendant shards and lookup tables while retaining warm slot capacities.
+    pub(super) fn reset_for_program(&mut self) {
+        const RECYCLE_CAP: usize = 16;
+        self.free_slots.clear();
+        for (idx, slot) in self.slots.iter_mut().enumerate() {
+            release_desc_index_payload(slot);
+            slot.build_gen = 0;
+            slot.build_depth = 0;
+            self.free_slots.push(idx);
         }
-        if owner_node == shard.root_node {
-            if idx_slot.cands.is_empty() {
-                return Ok(ShardLookup::Empty);
+        for mut list in self.edge_lists.drain(..) {
+            if self.recycled_edge_lists.len() >= RECYCLE_CAP {
+                break;
             }
-            let root_owner = idx_slot.owners.first().copied().ok_or(WalkError::Library)?;
-            let owner_abs_off = usize::try_from(root_owner.abs_off)
-                .ok()
-                .ok_or(WalkError::Library)?;
-            return Ok(ShardLookup::Hit(ShardHit {
-                dslot,
-                build_gen: idx_slot.build_gen,
-                owner_enter: 0,
-                owner_exit: idx_slot.root_exit,
-                owner_region: root_owner.stop_region,
-                owner_abs_off,
-            }));
+            list.root_to_entry.clear();
+            if list.root_to_entry.capacity() > SCRATCH_RETAIN_CAP {
+                list.root_to_entry.shrink_to(SCRATCH_RETAIN_CAP);
+            }
+            list.depth_counts.clear();
+            self.recycled_edge_lists.push(RecycledEdgeList {
+                root_to_entry: list.root_to_entry,
+                depth_counts: list.depth_counts,
+            });
         }
-        if let OwnerLookup::Found(owner) =
-            lookup_owner_in_slot(idx_slot, owner_node, owner_facts.span.start.0)?
-        {
-            let owner_abs_off = usize::try_from(owner.abs_off)
-                .ok()
-                .ok_or(WalkError::Library)?;
-            return Ok(ShardLookup::Hit(ShardHit {
-                dslot,
-                build_gen: idx_slot.build_gen,
-                owner_enter: owner.enter,
-                owner_exit: owner.exit,
-                owner_region: owner.stop_region,
-                owner_abs_off,
-            }));
+        self.slot_lookup.clear();
+        self.stop_nodes.clear();
+        self.stop_node_lookup.clear();
+        for mut stop_cache in self.stop_caches.drain(..) {
+            if self.recycled_stop_vecs.len() >= RECYCLE_CAP {
+                break;
+            }
+            stop_cache.stops.clear();
+            if stop_cache.stops.capacity() > SCRATCH_RETAIN_CAP {
+                stop_cache.stops.shrink_to(SCRATCH_RETAIN_CAP);
+            }
+            self.recycled_stop_vecs.push(stop_cache.stops);
         }
-        if owner_facts.span != shard.span
-            || is_ancestor_node(&shard.root_node, base_ancestors, extra_ancestors) == Flag::Raised
-        {
-            return Ok(ShardLookup::Empty);
-        }
-        Ok(ShardLookup::Miss)
-    }
-
-    /// Resolve `ShardLookup` for the freshly built shard root `dslot` (empty if no candidates matched).
-    pub(super) fn root_shard_lookup(
-        &self,
-        dslot: usize,
-        build_gen: u64,
-    ) -> Result<ShardLookup, WalkError>
-    where
-        Node: Copy,
-    {
-        let idx_slot = self.slots.get(dslot).ok_or(WalkError::Library)?;
-        let Some(&root) = idx_slot.owners.first() else {
-            return Ok(ShardLookup::Empty);
-        };
-        Ok(ShardLookup::Hit(ShardHit {
-            dslot,
-            build_gen,
-            owner_enter: 0,
-            owner_exit: idx_slot.root_exit,
-            owner_region: root.stop_region,
-            owner_abs_off: usize::try_from(root.abs_off)
-                .ok()
-                .ok_or(WalkError::Library)?,
-        }))
-    }
-
-    /// Allocate and register a new disjoint subtree shard for `(edge, scope, owner_node)`.
-    pub(super) fn alloc_shard(
-        &mut self,
-        edge: EdgeId,
-        scope: StopScopeKey,
-        owner_node: Node,
-        owner_facts: NodeFacts,
-    ) -> Result<Count, WalkError>
-    where
-        Node: Copy,
-    {
-        let edge_idx = if let Some(&idx) = self.slot_lookup.get(&(edge, scope)) {
-            idx
-        } else {
-            let idx = self.edge_lists.len();
-            self.edge_lists.push(EdgeShardList { shards: Vec::new() });
-            self.slot_lookup.extend([((edge, scope), idx)]);
-            idx
-        };
-        let dslot = self.slots.len();
-        let dslot_u32 = u32::try_from(dslot).ok().ok_or(WalkError::Library)?;
-        self.slots.push(empty_desc_index());
-        let list = self
-            .edge_lists
-            .get_mut(edge_idx)
-            .ok_or(WalkError::Library)?;
-        list.register(ShardRef {
-            root_node: owner_node,
-            span: owner_facts.span,
-            slot_idx: dslot_u32,
-        });
-        Ok(Count(dslot))
+        self.stop_cache_lookup.clear();
+        self.build_dfs_stack.clear();
+        self.build_open_stack.clear();
+        self.build_abs_counts.clear();
+        self.build_frame_abs.clear();
+        self.build_links.clear();
+        self.build_multi_heads.clear();
+        self.pending_nested.clear();
+        self.active_pinned = 0;
     }
 
     /// Initialize `slots[dslot]` for an active `build_desc_index` sweep, returning its `build_gen`.
@@ -212,13 +211,12 @@ impl<Node> DescKeyCache<Node> {
         idx_slot.cands.clear();
         idx_slot.anc_pool.clear();
         idx_slot.owners.clear();
-        idx_slot.owners_by_start.clear();
-        idx_slot.owners_monotonic = Flag::Raised;
+        idx_slot.owner_lookup.clear();
         idx_slot.cand_abs_anc_counts.clear();
         idx_slot.owner_abs_anc_counts.clear();
         idx_slot.buckets.clear();
         idx_slot.bucket_preorder.clear();
-        idx_slot.bucket_by_start.clear();
+        idx_slot.bucket_mst_starts.clear();
         idx_slot.build_gen = build_gen;
         let was_zero = idx_slot.build_depth == 0;
         idx_slot.build_depth = idx_slot
@@ -237,17 +235,34 @@ impl<Node> DescKeyCache<Node> {
         Ok(build_gen)
     }
 
+    /// Checked unpinning of `slots[dslot]` after `build_desc_index` completes (release-mode underflow error).
+    pub(super) fn unpin_slot(&mut self, dslot: usize) -> Result<(), WalkError> {
+        let idx_slot = self.slots.get_mut(dslot).ok_or(WalkError::Library)?;
+        let was_one = idx_slot.build_depth == 1;
+        idx_slot.build_depth = idx_slot
+            .build_depth
+            .checked_sub(1)
+            .ok_or(WalkError::Library)?;
+        if was_one {
+            self.active_pinned = self
+                .active_pinned
+                .checked_sub(1)
+                .ok_or(WalkError::Library)?;
+        }
+        Ok(())
+    }
+
     /// Lazily materialize the 8-byte parent-linked `anc_pool` chain referencing recorded `owners`.
     fn materialize_anc_head(
         &mut self,
-        cfg: BuildSweepSpec,
+        mat: CandMatSpec,
         open_len: usize,
     ) -> Result<u32, WalkError> {
-        let idx_slot = self.slots.get_mut(cfg.dslot).ok_or(WalkError::Library)?;
-        if cfg.track_anc_pool == Flag::Lowered || open_len <= cfg.open_base {
+        let idx_slot = self.slots.get_mut(mat.dslot).ok_or(WalkError::Library)?;
+        if mat.track_anc_pool == Flag::Lowered || open_len <= mat.open_base {
             return Ok(NO_ANC_PARENT);
         }
-        if cfg.anc_depth == DescAncDepth::Bounded(1) {
+        if mat.anc_depth == DescAncDepth::Bounded(1) {
             let top = self
                 .build_open_stack
                 .get_mut(open_len - 1)
@@ -268,14 +283,14 @@ impl<Node> DescKeyCache<Node> {
             return Ok(top.anc_pool_idx);
         }
         let mut first_unmat = open_len;
-        for pos in (cfg.open_base..open_len).rev() {
+        for pos in (mat.open_base..open_len).rev() {
             let frame = self.build_open_stack.get(pos).ok_or(WalkError::Library)?;
             if frame.anc_pool_idx != NO_ANC_PARENT {
                 break;
             }
             first_unmat = pos;
         }
-        let mut parent_idx = if first_unmat > cfg.open_base {
+        let mut parent_idx = if first_unmat > mat.open_base {
             self.build_open_stack
                 .get(first_unmat - 1)
                 .ok_or(WalkError::Library)?
@@ -304,17 +319,17 @@ impl<Node> DescKeyCache<Node> {
         Ok(parent_idx)
     }
 
-    /// Lazily record `OwnerInterval` and `owner_abs_anc_counts` for live open ancestors of a candidate.
-    fn record_open_owners(&mut self, cfg: BuildSweepSpec, open_len: usize) -> Result<(), WalkError>
+    /// Lazily record `OwnerInterval`, `owner_lookup`, and `owner_abs_anc_counts` for live open ancestors.
+    fn record_open_owners(&mut self, mat: CandMatSpec, open_len: usize) -> Result<(), WalkError>
     where
         Node: Copy,
     {
-        if open_len <= cfg.open_base {
+        if open_len <= mat.open_base {
             return Ok(());
         }
-        let idx_slot = self.slots.get_mut(cfg.dslot).ok_or(WalkError::Library)?;
+        let idx_slot = self.slots.get_mut(mat.dslot).ok_or(WalkError::Library)?;
         let mut first_unrec = open_len;
-        for pos in (cfg.open_base..open_len).rev() {
+        for pos in (mat.open_base..open_len).rev() {
             let frame = self.build_open_stack.get(pos).ok_or(WalkError::Library)?;
             if frame.owner_idx != NO_OWNER_IDX {
                 break;
@@ -326,7 +341,7 @@ impl<Node> DescKeyCache<Node> {
                 .build_open_stack
                 .get_mut(pos)
                 .ok_or(WalkError::Library)?;
-            let abs_off = if cfg.track_counts == Flag::Raised {
+            let abs_off = if mat.track_counts == Flag::Raised {
                 let off_u32 = u32::try_from(idx_slot.owner_abs_anc_counts.len())
                     .ok()
                     .ok_or(WalkError::Library)?;
@@ -334,7 +349,7 @@ impl<Node> DescKeyCache<Node> {
                     .ok()
                     .ok_or(WalkError::Library)?;
                 let src_hi = src_lo
-                    .checked_add(cfg.query_len)
+                    .checked_add(mat.query_len)
                     .ok_or(WalkError::Library)?;
                 let snap = self
                     .build_frame_abs
@@ -345,26 +360,32 @@ impl<Node> DescKeyCache<Node> {
             } else {
                 0
             };
-            if let Some(prev) = idx_slot.owners.last()
-                && frame.start < prev.start
-            {
-                idx_slot.owners_monotonic = Flag::Lowered;
-            }
             let owner_idx = u32::try_from(idx_slot.owners.len())
                 .ok()
                 .ok_or(WalkError::Library)?;
             if owner_idx == NO_OWNER_IDX {
                 return Err(WalkError::Library);
             }
+            let key = OwnerKey {
+                start: frame.start,
+                end: frame.end,
+                kind: frame.kind,
+                depth: frame.depth,
+            };
+            let prev_head = match idx_slot.owner_lookup.get(&key) {
+                Some(&head) => head,
+                None => NO_OWNER_IDX,
+            };
             idx_slot.owners.push(OwnerInterval {
                 node: frame.node,
                 kind: frame.kind,
-                start: frame.start,
+                next_same_key: prev_head,
                 enter: frame.enter,
                 exit: 0,
                 stop_region: frame.child_stop,
                 abs_off,
             });
+            idx_slot.owner_lookup.extend([(key, owner_idx)]);
             frame.owner_idx = owner_idx;
         }
         Ok(())
@@ -373,7 +394,7 @@ impl<Node> DescKeyCache<Node> {
     /// Lazily materialize `owners`, 8-byte `anc_pool`, counts, and `cands`, returning `cand_idx`.
     pub(super) fn append_materialized_cand(
         &mut self,
-        cfg: BuildSweepSpec,
+        mat: CandMatSpec,
         node: Node,
         start: u32,
         enter: u32,
@@ -382,17 +403,17 @@ impl<Node> DescKeyCache<Node> {
         Node: Copy,
     {
         let open_len = self.build_open_stack.len();
-        self.record_open_owners(cfg, open_len)?;
-        let anc_head = self.materialize_anc_head(cfg, open_len)?;
-        let idx_slot = self.slots.get_mut(cfg.dslot).ok_or(WalkError::Library)?;
-        if cfg.track_counts == Flag::Raised {
-            let abs_hi = cfg
+        self.record_open_owners(mat, open_len)?;
+        let anc_head = self.materialize_anc_head(mat, open_len)?;
+        let idx_slot = self.slots.get_mut(mat.dslot).ok_or(WalkError::Library)?;
+        if mat.track_counts == Flag::Raised {
+            let abs_hi = mat
                 .abs_base
-                .checked_add(cfg.query_len)
+                .checked_add(mat.query_len)
                 .ok_or(WalkError::Library)?;
             let running = self
                 .build_abs_counts
-                .get(cfg.abs_base..abs_hi)
+                .get(mat.abs_base..abs_hi)
                 .ok_or(WalkError::Library)?;
             idx_slot.cand_abs_anc_counts.extend_from_slice(running);
         }
@@ -403,6 +424,7 @@ impl<Node> DescKeyCache<Node> {
             enter,
             anc_head,
         });
+        self.total_built_cands = self.total_built_cands.saturating_add(1);
         Ok(cand_idx)
     }
 
@@ -438,21 +460,22 @@ impl<Node> DescKeyCache<Node> {
                 .ok_or(WalkError::Library)?;
             let owner = self
                 .slots
-                .get_mut(cfg.dslot)
+                .get_mut(cfg.mat.dslot)
                 .ok_or(WalkError::Library)?
                 .owners
                 .get_mut(oidx)
                 .ok_or(WalkError::Library)?;
             owner.exit = exit_enter;
         }
-        if cfg.track_counts == Flag::Raised {
+        if cfg.mat.track_counts == Flag::Raised {
             let abs_hi = cfg
+                .mat
                 .abs_base
-                .checked_add(cfg.query_len)
+                .checked_add(cfg.mat.query_len)
                 .ok_or(WalkError::Library)?;
             let abs_slice = self
                 .build_abs_counts
-                .get_mut(cfg.abs_base..abs_hi)
+                .get_mut(cfg.mat.abs_base..abs_hi)
                 .ok_or(WalkError::Library)?;
             super::cache::anc_counts_sub_kind(abs_slice, queries, popped.kind)?;
             let prev_frame_abs = usize::try_from(popped.abs_off)
@@ -470,8 +493,8 @@ impl<Node> DescKeyCache<Node> {
         frame: BuildOpenFrame<Node>,
         queries: &[AncCountQuery],
     ) -> Result<(), WalkError> {
-        let abs_off = if cfg.track_counts == Flag::Raised {
-            self.push_frame_abs_snapshot(cfg.abs_base, cfg.query_len)?
+        let abs_off = if cfg.mat.track_counts == Flag::Raised {
+            self.push_frame_abs_snapshot(cfg.mat.abs_base, cfg.mat.query_len)?
         } else {
             0
         };
@@ -479,44 +502,25 @@ impl<Node> DescKeyCache<Node> {
         let pushed_kind = pushed.kind;
         pushed.abs_off = abs_off;
         self.build_open_stack.push(pushed);
-        if cfg.track_counts == Flag::Raised {
+        if cfg.mat.track_counts == Flag::Raised {
             let abs_hi = cfg
+                .mat
                 .abs_base
-                .checked_add(cfg.query_len)
+                .checked_add(cfg.mat.query_len)
                 .ok_or(WalkError::Library)?;
             let abs_slice = self
                 .build_abs_counts
-                .get_mut(cfg.abs_base..abs_hi)
+                .get_mut(cfg.mat.abs_base..abs_hi)
                 .ok_or(WalkError::Library)?;
             super::cache::anc_counts_add_kind(abs_slice, queries, pushed_kind)?;
         }
         Ok(())
     }
 
-    /// Finalize `root_exit` and secondary start-sorted owner index (only when non-monotonic).
-    pub(super) fn seal_owner_index(
-        &mut self,
-        dslot: usize,
-        root_exit: u32,
-    ) -> Result<(), WalkError> {
+    /// Record the final exclusive preorder exit ordinal `root_exit` on `slots[dslot]`.
+    pub(super) fn seal_root_exit(&mut self, dslot: usize, root_exit: u32) -> Result<(), WalkError> {
         let idx_slot = self.slots.get_mut(dslot).ok_or(WalkError::Library)?;
         idx_slot.root_exit = root_exit;
-        if idx_slot.owners_monotonic == Flag::Raised || idx_slot.owners.len() <= 1 {
-            return Ok(());
-        }
-        let len_u32 = u32::try_from(idx_slot.owners.len())
-            .ok()
-            .ok_or(WalkError::Library)?;
-        idx_slot.owners_by_start.reserve(idx_slot.owners.len());
-        idx_slot.owners_by_start.extend(0..len_u32);
-        let owners = idx_slot.owners.as_slice();
-        idx_slot.owners_by_start.sort_unstable_by_key(|&idx_u32| {
-            let start = usize::try_from(idx_u32)
-                .ok()
-                .and_then(|idx| owners.get(idx))
-                .map_or(u32::MAX, |entry| entry.start);
-            (start, idx_u32)
-        });
         Ok(())
     }
 
@@ -549,7 +553,6 @@ impl<Node> DescKeyCache<Node> {
                         written: 0,
                         prev_start: 0,
                         non_monotonic: Flag::Lowered,
-                        by_start_ord: NO_BY_START,
                     });
                     self.build_links.push(BuildBucketLink {
                         head_idx,
@@ -562,7 +565,7 @@ impl<Node> DescKeyCache<Node> {
                     *entry = DescBucketRef::Span {
                         start: head_idx,
                         len: 2,
-                        by_start_off: NO_BY_START,
+                        mst_off: NO_MST_OFFSET,
                     };
                 }
                 DescBucketRef::Span { start, .. } => {
@@ -584,7 +587,7 @@ impl<Node> DescKeyCache<Node> {
                     *entry = DescBucketRef::Span {
                         start,
                         len: new_len,
-                        by_start_off: NO_BY_START,
+                        mst_off: NO_MST_OFFSET,
                     };
                 }
             },
@@ -635,27 +638,16 @@ impl<Node> DescKeyCache<Node> {
             .get(pending_idx.0)
             .copied()
             .ok_or(WalkError::Library)?;
-        if pending.dslot != dslot {
+        if pending.mat.dslot != dslot {
             return Err(WalkError::Library);
         }
         let cand_idx = if pending.materialized == NO_OWNER_IDX {
-            let cfg = BuildSweepSpec {
-                dslot: pending.dslot,
-                build_gen: 0,
-                track_anc_pool: pending.track_anc_pool,
-                anc_depth: pending.anc_depth,
-                track_anc_frames: Flag::Lowered,
-                track_counts: pending.track_counts,
-                query_len: pending.query_len,
-                has_stops: Flag::Lowered,
-                dfs_base: 0,
-                open_base: pending.open_base,
-                abs_base: pending.abs_base,
-                links_base: 0,
-                heads_base: 0,
-            };
-            let idx =
-                self.append_materialized_cand(cfg, pending.node, pending.start, pending.enter)?;
+            let idx = self.append_materialized_cand(
+                pending.mat,
+                pending.node,
+                pending.start,
+                pending.enter,
+            )?;
             let idx_u32 = u32::try_from(idx.0).ok().ok_or(WalkError::Library)?;
             if idx_u32 == NO_OWNER_IDX {
                 return Err(WalkError::Library);
@@ -675,32 +667,27 @@ impl<Node> DescKeyCache<Node> {
         self.record_desc_key_hash(dslot, key_hash, stop_region, cand_idx)
     }
 
-    /// Truncate `pending_nested` back to `base` while capping peak retained capacity.
+    /// Rewind `pending_nested` back to `base`, capping oversized capacity when emptied (`base == 0`).
     #[inline]
     pub(super) fn truncate_pending_nested(&mut self, base: usize) {
-        BoundedRewind(&mut self.pending_nested).to(base);
+        StackRewind::new(&mut self.pending_nested, base).apply();
     }
 
-    /// Truncate `probe_scratch` back to `base` while capping peak retained capacity.
-    #[inline]
-    pub(super) fn truncate_probe_scratch(&mut self, base: usize) {
-        BoundedRewind(&mut self.probe_scratch).to(base);
-    }
-
-    /// Truncate `build_frame_abs` back to `len` while capping peak retained capacity.
+    /// Rewind `build_frame_abs` back to `len`, capping oversized capacity when emptied (`len == 0`).
     #[inline]
     pub(super) fn truncate_frame_abs(&mut self, len: usize) {
-        BoundedRewind(&mut self.build_frame_abs).to(len);
+        StackRewind::new(&mut self.build_frame_abs, len).apply();
     }
 
-    /// Release all re-entrant build-time scratch stacks back to their saved base watermarks.
+    /// Rewind all re-entrant build-time scratch stacks back to their saved base watermarks,
+    /// capping oversized capacity at the outermost build boundary (`base == 0`).
     pub(super) fn release_build_scratch(&mut self, marks: BuildScratchMarks) {
-        BoundedRewind(&mut self.build_dfs_stack).to(marks.dfs);
-        BoundedRewind(&mut self.build_open_stack).to(marks.open);
-        BoundedRewind(&mut self.build_abs_counts).to(marks.abs_counts);
-        BoundedRewind(&mut self.build_frame_abs).to(marks.frame_abs);
-        BoundedRewind(&mut self.build_links).to(marks.links);
-        BoundedRewind(&mut self.build_multi_heads).to(marks.heads);
+        StackRewind::new(&mut self.build_dfs_stack, marks.dfs).apply();
+        StackRewind::new(&mut self.build_open_stack, marks.open).apply();
+        StackRewind::new(&mut self.build_abs_counts, marks.abs_counts).apply();
+        StackRewind::new(&mut self.build_frame_abs, marks.frame_abs).apply();
+        StackRewind::new(&mut self.build_links, marks.links).apply();
+        StackRewind::new(&mut self.build_multi_heads, marks.heads).apply();
     }
 }
 

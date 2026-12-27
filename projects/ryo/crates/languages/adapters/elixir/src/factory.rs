@@ -13,12 +13,10 @@ pub fn new<I>(
 where
     I: Instruments,
 {
-    let nodes = crate::domain::node::factory::new(instruments.clone());
     let labels = crate::domain::labels::factory::new(instruments.clone());
     let syntax = crate::domain::syntax::factory::new(instruments.clone(), labels);
     let tree = crate::outbound::syntax_tree::adapters::ts_tree::factory::new(
         instruments,
-        nodes,
         |kit: I, root_span: ByteSpan| lexical_scope_factory::new(kit, root_span),
     );
     crate::inbound::use_cases::walk::factory::new(syntax, tree)

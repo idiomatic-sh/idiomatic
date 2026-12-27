@@ -7,9 +7,9 @@ use crate::pattern_plan::constants as words;
 use crate::pattern_plan::schema::{BoundProperty, ScalarDomain};
 use crate::pattern_plan::types::{MatchValue, PatternFault};
 use rustc_hash::FxHashMap;
+use ryo_relations::description::types::KindBits;
 use ryo_ryoql::pattern::types::WrittenValue;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_tree::tree_read::types::KindBits;
 use std::ops::ControlFlow;
 
 /// Complete a `FinishTextWithArg` task cleanly outside the main worklist loop.

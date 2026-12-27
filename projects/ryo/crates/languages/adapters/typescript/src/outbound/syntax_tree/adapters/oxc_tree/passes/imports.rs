@@ -60,9 +60,6 @@ pub(in super::super) enum ImportSymbolMatch<'ast> {
     Found(ImportTarget<'ast>),
 }
 
-/// Upper bound on retained UTF-8 scratch capacity for `QualifiedName` materialization.
-pub(in super::super) const QNAME_SCRATCH_RETAIN_BYTES: usize = 4_096_usize;
-
 /// Upper bound on retained member-segment scratch capacity for `QualifiedName` extraction.
 pub(in super::super) const QNAME_PARTS_RETAIN_CAP: usize = 64_usize;
 

@@ -510,14 +510,13 @@ pub(super) fn collect_comments(tokens: &[RuffToken], source: &str) -> Box<[RawCo
         }
         let start = tok.start().to_u32();
         let end = tok.end().to_u32();
-        let body_end = source
-            .get(
-                usize::try_from(start).unwrap_or(usize::MAX)
-                    ..usize::try_from(end).unwrap_or(usize::MAX),
-            )
-            .map_or(end, |text| {
-                end.saturating_sub(u32::from(text.ends_with('\r')))
-            });
+        let body_end = match source.get(
+            usize::try_from(start).unwrap_or(usize::MAX)
+                ..usize::try_from(end).unwrap_or(usize::MAX),
+        ) {
+            Some(text) => end.saturating_sub(u32::from(text.ends_with('\r'))),
+            None => end,
+        };
         out.push(RawComment {
             span: ByteSpan {
                 start: Offset::from(start),

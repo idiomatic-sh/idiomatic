@@ -3,7 +3,7 @@
 use super::super::constants::MAX_NESTING_DEPTH;
 use super::super::schemas;
 use super::super::types::{
-    LazyTomlTokens, NodeLink, SourceText, StoredToken, StringForm, TomlNodeId, TomlTreeArena,
+    LazyTomlTokens, NodeLink, SourceText, StringForm, TomlNodeId, TomlTreeArena,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
@@ -27,7 +27,7 @@ struct TokenScanner<'a> {
     /// Reusable scalar decoding scratch buffer.
     decode_buf: String,
     /// Collected lexical tokens in source order.
-    tokens: Vec<StoredToken>,
+    tokens: Vec<SyntaxToken>,
     /// Bitset of observed token kinds.
     token_kinds: KindMask,
 }
@@ -106,8 +106,9 @@ impl TokenScanner<'_> {
         };
         let bits = syntax_types::kind_bits(kind);
         self.token_kinds.extend([bits]);
-        self.tokens.push(StoredToken {
+        self.tokens.push(SyntaxToken {
             kind: bits,
+            field: FieldCode::NO_FIELD,
             span: schemas::span_to_bytes(span, self.bom),
             significance,
         });
@@ -139,7 +140,7 @@ pub(in super::super) fn collect_tokens(source: SourceText<'_>, bom: Offset) -> L
 /// Collect direct lexical tokens owned by `node_id` (excluding tokens inside direct child AST nodes).
 pub(in super::super) fn direct_tokens(
     arena: &TomlTreeArena,
-    stored_tokens: &[StoredToken],
+    stored_tokens: &[SyntaxToken],
     node_id: TomlNodeId,
     selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
@@ -168,33 +169,17 @@ pub(in super::super) fn direct_tokens(
     let Some(tail) = stored_tokens.get(first_idx..) else {
         return;
     };
-    for tok in tail {
+    for &tok in tail {
         if tok.span.start >= owner_span.end {
             break;
         }
         if is_inside_any(tok.span, &child_spans) == Flag::Raised {
             continue;
         }
-        let include = match selection {
-            TokenSelection::All => Flag::Raised,
-            TokenSelection::SignificantOnly => {
-                if tok.significance == TokenSignificance::Significant {
-                    Flag::Raised
-                } else {
-                    Flag::Lowered
-                }
-            }
-            TokenSelection::Only(mask) => mask[tok.kind],
-        };
-        if include == Flag::Lowered {
+        if selection.accepts(tok.kind, tok.significance) == Flag::Lowered {
             continue;
         }
-        out.push(SyntaxToken {
-            kind: tok.kind,
-            field: FieldCode::NO_FIELD,
-            span: tok.span,
-            significance: tok.significance,
-        });
+        out.push(tok);
     }
 }
 

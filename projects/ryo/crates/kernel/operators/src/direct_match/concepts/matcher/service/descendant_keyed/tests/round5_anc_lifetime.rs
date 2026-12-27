@@ -252,6 +252,110 @@ fn r5_04_collector_snapshot_preserves_anc_pool_across_replacement() {
     );
 }
 
+#[test]
+fn r6_13_collect_last_2000_replacements_keep_anc_pool_peak_o1() {
+    const K_MODULE: u16 = 1;
+    const K_BLOCK: u16 = 2;
+    const K_EXPR: u16 = 3;
+    const K_NAME: u16 = 4;
+    const REPLACEMENTS: usize = 2_000;
+
+    // R6.13: 2,000 consecutive CollectLast replacements each producing ancestor evidence must
+    // immediately reclaim discarded evidence so `anc_pool_peak` stays O(1), NOT Theta(N) = 2,000!
+    let mut nodes = vec![ChainNode {
+        facts: mk_facts(K_MODULE, 0, 100_000),
+        children: Vec::with_capacity(REPLACEMENTS),
+        name: None,
+    }];
+    for idx in 0..REPLACEMENTS {
+        let block_id = nodes.len();
+        let expr_id = block_id + 1;
+        let name_id = block_id + 2;
+        let base = u32::try_from(idx * 10 + 1).unwrap_or(1);
+        nodes[0].children.push(block_id);
+        nodes.push(ChainNode {
+            facts: mk_facts(K_BLOCK, base, base + 8),
+            children: vec![expr_id],
+            name: None,
+        });
+        nodes.push(ChainNode {
+            facts: mk_facts(K_EXPR, base + 1, base + 6),
+            children: vec![name_id],
+            name: None,
+        });
+        nodes.push(ChainNode {
+            facts: mk_facts(K_NAME, base + 2, base + 3),
+            children: Vec::new(),
+            name: Some("v"),
+        });
+    }
+    let tree = ChainTree { nodes };
+    let prog = compiler::factory::new(Off)
+        .compile_with_capabilities(
+            &[],
+            default_test_caps(),
+            &[build_r5_04_collector_plan(
+                K_MODULE, K_BLOCK, K_EXPR, K_NAME,
+            )],
+        )
+        .expect("compile R6.13 replacement plan");
+    let mut matcher = MatcherService::new(Off);
+    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, &tree));
+    let mut line_starts = Vec::new();
+    let mut extra_ancestors = Vec::new();
+    let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
+    let src = vec![b'x'; 100_000];
+    let mut step = NodeStep {
+        source: SourceBytes(&src),
+        line_starts: &mut line_starts,
+        base_ancestors: &[],
+        base_anc_counts: &[],
+        extra_ancestors: &mut extra_ancestors,
+        line_tokens: &[],
+        timing: MatcherTiming::Unobserved,
+    };
+    session.begin_node(0, RootTokenCache::Direct);
+    let mut target = MatchTarget {
+        step: &mut step,
+        hits: &mut hits,
+    };
+    session
+        .match_root(
+            &mut target,
+            ClauseId(0),
+            0,
+            tree.node(0),
+            &prog.body.clauses[0],
+        )
+        .expect("match_root succeeds");
+    assert!(
+        session.state.anc_pool_peak <= 4,
+        "R6.13: CollectLast replacement must reclaim discarded anc_pool evidence immediately (peak <= 4, got {})",
+        session.state.anc_pool_peak
+    );
+    let policy = AllowAllPolicy;
+    let eval_svc = evaluator::factory::new(
+        &policy,
+        crate::direct_match::concepts::flow_reachability::factory::new(Off),
+        Off,
+    );
+    let eval_session = make_eval_session(&eval_svc, &tree);
+    let emitted = eval_session
+        .evaluate(
+            &prog,
+            FileContext::from("r6_13.py"),
+            SourceBytes(&src),
+            &mut hits,
+        )
+        .expect("evaluate succeeds");
+    let expected_last_expr_start = u32::try_from((REPLACEMENTS - 1) * 10 + 2).unwrap_or(0);
+    assert_eq!(
+        emitted.iter().map(|hit| hit.start.0).collect::<Vec<_>>(),
+        vec![expected_last_expr_start],
+        "R6.13: 2,000th CollectLast replacement must survive with valid ancestor count evidence"
+    );
+}
+
 fn build_r5_04_nested_collector_plan(
     k_module: u16,
     k_block: u16,
@@ -453,11 +557,11 @@ fn r5_08_repeated_root_depth_2000_ancestor_init_is_linear() {
         });
     }
     let tree = ChainTree { nodes };
-    let matcher = MatcherService::new(Off);
-    let mut session = super::super::super::MatcherSessionService::from((&matcher, &tree));
+    let mut matcher = MatcherService::new(Off);
+    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, &tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
-    let mut hits = Vec::new();
+    let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
     let src = vec![b'x'; 4_000];
     let mut base_anc: Vec<AncestorFrame<usize>> = Vec::with_capacity(DEPTH);
     let mut base_counts: Vec<u32> = vec![0; usize::from(K_BLOCK) + 1];
@@ -510,7 +614,7 @@ fn r5_08_repeated_root_depth_2000_ancestor_init_is_linear() {
             &prog,
             FileContext::from("r5_08.py"),
             SourceBytes(&src),
-            hits,
+            &mut hits,
         )
         .expect("evaluate succeeds");
     assert_eq!(

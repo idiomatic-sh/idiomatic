@@ -172,25 +172,6 @@ pub(super) fn record_local_ns<Owner, T>(
     }
 }
 
-/// Collect precomputed O(1) `SlotAncCount` entries for active bound slots from the flat `anc_pool`.
-pub(super) fn collect_hit_anc_counts<Node>(
-    slots: &[BoundSlot<Node>],
-    anc_pool: &[SlotAncCount],
-) -> Result<Vec<SlotAncCount>, WalkError> {
-    let mut out = Vec::new();
-    for bound in slots {
-        if let AncKindsRef::Range { start, len } = bound.anc_ref {
-            let Ok(lo) = usize::try_from(start) else {
-                return Err(WalkError::Library);
-            };
-            let hi = lo.checked_add(usize::from(len)).ok_or(WalkError::Library)?;
-            let slice = anc_pool.get(lo..hi).ok_or(WalkError::Library)?;
-            out.extend_from_slice(slice);
-        }
-    }
-    Ok(out)
-}
-
 /// Return `Flag::Raised` when `queries` contains at least one `ancestor_count` query for `slot`.
 #[inline]
 pub(super) fn slot_needs_anc_count(queries: &[AncCountQuery], slot: Count) -> Flag {
@@ -277,8 +258,20 @@ where
         let cand = self.svc.state.reg(reg)?;
         let mut any = Flag::Lowered;
         for test in tests {
-            let val = read_fact(self.svc, cand, test.property)?;
-            if local::check_fact_test(&val, test) == Flag::Raised {
+            let matched = if let Cand::Node { node, .. } = cand
+                && local::is_borrowed_fact_test(test) == Flag::Raised
+            {
+                self.svc
+                    .tree
+                    .with_fact_bytes(node, test.property, |bytes| {
+                        local::check_fact_test_bytes(bytes, test)
+                    })?
+                    .unwrap_or(Flag::Lowered)
+            } else {
+                let val = read_fact(self.svc, cand, test.property)?;
+                local::check_fact_test(&val, test)
+            };
+            if matched == Flag::Raised {
                 any = Flag::Raised;
                 break;
             }

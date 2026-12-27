@@ -1,4 +1,4 @@
-//! Concrete named AST production kinds for Bash (`tree-sitter-bash`).
+//! Concrete named AST production kinds for Bash.
 
 /// Every concrete named AST production in the Bash grammar.
 #[derive(

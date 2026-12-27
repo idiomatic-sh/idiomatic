@@ -7,6 +7,7 @@ mod steps;
 use self::steps::{ExpandAction, ExpanderStatus, PatternExpander, record_node_self_aliases};
 use crate::pattern_plan::types::PatternFault;
 use rustc_hash::FxHashSet;
+use ryo_relations::description::types::KindBits;
 use ryo_relations::description::types::KindVocabulary;
 use ryo_ryoql::pattern::types::{
     EdgeKeySpec, ElementClass, NodeProperty, PatternDefinition, PatternPath, Quantifier,
@@ -14,7 +15,6 @@ use ryo_ryoql::pattern::types::{
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
-use ryo_tree::tree_read::types::KindBits;
 use std::collections::BTreeMap;
 
 /// Compile-time cap on DNF clause expansion to prevent exponential blowup.

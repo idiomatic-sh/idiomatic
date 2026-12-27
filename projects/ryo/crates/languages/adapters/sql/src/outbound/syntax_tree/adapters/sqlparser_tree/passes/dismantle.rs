@@ -9,9 +9,10 @@ use super::{dismantle_expr, dismantle_stmt, dismantle_type};
 use sqlparser::ast::{
     DataType, Expr, ExprWithAlias, Function, FunctionArg, FunctionArgExpr, FunctionArgumentClause,
     FunctionArguments, GroupByExpr, HavingBound, JoinConstraint, JoinOperator, LimitClause,
-    ListAggOnOverflow, Measure, OrderByExpr, OrderByKind, PivotValueSource, Query, Select,
-    SelectItem, SelectItemQualifiedWildcardKind, SetExpr, Statement, SymbolDefinition, TableFactor,
-    TableWithJoins, WindowType, XmlNamespaceDefinition, XmlPassingClause,
+    ListAggOnOverflow, Measure, NamedWindowDefinition, NamedWindowExpr, OrderByExpr, OrderByKind,
+    PivotValueSource, Query, Select, SelectItem, SelectItemQualifiedWildcardKind, SetExpr,
+    Statement, SymbolDefinition, TableFactor, TableWithJoins, WindowFrameBound, WindowSpec,
+    WindowType, XmlNamespaceDefinition, XmlPassingClause,
 };
 
 /// Compact single-pointer worklist item for iterative SQL AST dismantling.
@@ -175,6 +176,11 @@ impl Dismantler {
         }
         if let Some(having) = select.having {
             self.0.push(DismantleItem::Expr(Box::new(having)));
+        }
+        for NamedWindowDefinition(_, win_expr) in select.named_window {
+            if let NamedWindowExpr::WindowSpec(spec) = win_expr {
+                self.dismantle_window_spec(spec);
+            }
         }
         if let Some(qualify) = select.qualify {
             self.0.push(DismantleItem::Expr(Box::new(qualify)));
@@ -432,6 +438,34 @@ impl Dismantler {
         }
     }
 
+    /// Push nested expressions of a `WindowFrameBound` onto `self.0`.
+    fn dismantle_window_frame_bound(&mut self, bound: WindowFrameBound) {
+        match bound {
+            WindowFrameBound::Preceding(Some(expr)) | WindowFrameBound::Following(Some(expr)) => {
+                self.0.push(DismantleItem::Expr(expr));
+            }
+            WindowFrameBound::CurrentRow
+            | WindowFrameBound::Preceding(None)
+            | WindowFrameBound::Following(None) => {}
+        }
+    }
+
+    /// Push nested AST children of a `WindowSpec` (partition, order, and frame bounds) onto `self.0`.
+    fn dismantle_window_spec(&mut self, spec: WindowSpec) {
+        for part in spec.partition_by {
+            self.0.push(DismantleItem::Expr(Box::new(part)));
+        }
+        for ord in spec.order_by {
+            self.0.push(DismantleItem::OrderByExpr(Box::new(ord)));
+        }
+        if let Some(frame) = spec.window_frame {
+            self.dismantle_window_frame_bound(frame.start_bound);
+            if let Some(end_bound) = frame.end_bound {
+                self.dismantle_window_frame_bound(end_bound);
+            }
+        }
+    }
+
     /// Push nested AST children of a `Function` onto `self.0`.
     fn dismantle_function(&mut self, func: Function) {
         self.dismantle_function_args(func.parameters);
@@ -443,12 +477,7 @@ impl Dismantler {
             self.0.push(DismantleItem::OrderByExpr(Box::new(ord)));
         }
         if let Some(WindowType::WindowSpec(spec)) = func.over {
-            for part in spec.partition_by {
-                self.0.push(DismantleItem::Expr(Box::new(part)));
-            }
-            for ord in spec.order_by {
-                self.0.push(DismantleItem::OrderByExpr(Box::new(ord)));
-            }
+            self.dismantle_window_spec(spec);
         }
     }
 

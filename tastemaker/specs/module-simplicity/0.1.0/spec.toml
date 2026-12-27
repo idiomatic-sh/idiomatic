@@ -20,6 +20,7 @@ rules = [
   { rule = "idiomatic.arch/max-private-call-depth@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid intra-file private helper call chains deeper than 2 hops (`A -> B -> C -> D`)." },
   { rule = "idiomatic.arch/no-mut-ref-in-leaf-helpers@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid private top-level free functions outside `impl`/`trait` blocks from taking `&mut` parameters." },
   { rule = "idiomatic.arch/no-multi-mut-params@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid functions or methods taking 2 or more non-`self` `&mut` parameters." },
+  { rule = "idiomatic.arch/no-single-mut-ref-wrapper@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid production structs whose only field is a single `&mut T` reference." },
 ]
 
 [given]
@@ -95,9 +96,12 @@ pub fn thread_two(a: &mut Vec<u32>, b: &mut Vec<u32>) {
     mutate_leaf(a, 1);
     mutate_leaf(b, 2);
 }
+
+struct DisguisedMut<'a>(&'a mut Vec<u32>);
 '''
 then.findings = [
   { rule = "idiomatic.arch/max-private-call-depth", path = "src/trampoline.rs", line = 10 },
   { rule = "idiomatic.arch/no-mut-ref-in-leaf-helpers", path = "src/trampoline.rs", line = 17 },
   { rule = "idiomatic.arch/no-multi-mut-params", path = "src/trampoline.rs", line = 21 },
+  { rule = "idiomatic.arch/no-single-mut-ref-wrapper", path = "src/trampoline.rs", line = 26 },
 ]

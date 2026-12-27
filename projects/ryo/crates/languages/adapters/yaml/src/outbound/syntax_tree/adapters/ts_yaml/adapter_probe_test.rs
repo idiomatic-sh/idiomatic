@@ -1,10 +1,7 @@
-//! Deterministic laziness and bounded-storage telemetry probe test for YAML `ts_yaml`.
+//! Deterministic laziness and bounded-storage telemetry probe test for pure-Rust YAML `ts_yaml`.
 
-use super::constants::{
-    ALLOCATOR_RETAIN_BYTES, COMMENTS_RETAIN_CAP, DIAGNOSTICS_RETAIN_CAP, RETAIN_BLOCK_SCALAR_CAP,
-    RETAIN_NODE_CAP,
-};
-use super::types::{AllocatorSlot, BlockScalarInfo, CommentSpan, FlatYamlNode, TsYamlStorage};
+use super::constants::{COMMENTS_RETAIN_CAP, DIAGNOSTICS_RETAIN_CAP};
+use super::types::{FlatYamlNode, TsYamlStorage};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
@@ -25,6 +22,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 use ryo_language::{
     ByteSpan, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
 };
+use ryo_parser::ParserStorageServicePort as _;
+use ryo_parser_yaml::{RETAIN_NODE_CAP, YamlStorage};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -102,34 +101,11 @@ impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for YamlAdapterPro
         Self: 'a;
 }
 
-/// Measure actual heap capacity retained by every buffer and bump arena in `TsYamlStorage`.
+/// Measure actual heap capacity retained by `TsYamlStorage` (including `ryo_parser_yaml::YamlStorage`).
 fn retained_storage_bytes(storage: &TsYamlStorage) -> usize {
-    let allocator_bytes = match &storage.allocator {
-        AllocatorSlot::Uninitialized => 0_usize,
-        AllocatorSlot::Ready(alloc) => alloc.capacity(),
-    };
-    allocator_bytes
-        .saturating_add(
-            storage
-                .flat
-                .nodes
-                .capacity()
-                .saturating_mul(size_of::<FlatYamlNode>()),
-        )
-        .saturating_add(
-            storage
-                .flat
-                .block_scalars
-                .capacity()
-                .saturating_mul(size_of::<BlockScalarInfo>()),
-        )
-        .saturating_add(
-            storage
-                .flat
-                .comment_spans
-                .capacity()
-                .saturating_mul(size_of::<CommentSpan>()),
-        )
+    storage
+        .parser
+        .retained_bytes()
         .saturating_add(
             storage
                 .comments
@@ -144,14 +120,12 @@ fn retained_storage_bytes(storage: &TsYamlStorage) -> usize {
         )
 }
 
-/// Upper bound on retained `TsYamlStorage` bytes derived directly from adapter retain caps.
+/// Upper bound on retained `TsYamlStorage` bytes derived directly from parser and adapter retain caps.
 const fn storage_cap_bytes() -> usize {
-    ALLOCATOR_RETAIN_BYTES
-        .saturating_add(RETAIN_NODE_CAP.saturating_mul(size_of::<FlatYamlNode>()))
-        .saturating_add(RETAIN_BLOCK_SCALAR_CAP.saturating_mul(size_of::<BlockScalarInfo>()))
-        .saturating_add(COMMENTS_RETAIN_CAP.saturating_mul(size_of::<CommentSpan>()))
-        .saturating_add(COMMENTS_RETAIN_CAP.saturating_mul(size_of::<RawComment>()))
-        .saturating_add(DIAGNOSTICS_RETAIN_CAP.saturating_mul(size_of::<ByteSpan>()))
+    let adapter_raw = COMMENTS_RETAIN_CAP
+        .saturating_mul(size_of::<RawComment>())
+        .saturating_add(DIAGNOSTICS_RETAIN_CAP.saturating_mul(size_of::<ByteSpan>()));
+    YamlStorage::retained_bytes_cap().saturating_add(adapter_raw.saturating_mul(2_usize))
 }
 
 struct YamlStorageProbe {
@@ -229,13 +203,12 @@ fn yaml_adapter_satisfies_probed_laziness_and_bounded_storage() {
         &probe,
     );
 
-    // Fresh storage starts at zero retained bytes (allocator uninitialized, buffers empty).
+    // Fresh storage starts at zero retained bytes (all buffers empty).
     let mut storage = provider.storage();
     assert_eq!(probe.sample(&storage).retained_bytes, 0_usize);
-    assert!(matches!(storage.allocator, AllocatorSlot::Uninitialized));
 
     // Walking a file with > COMMENTS_RETAIN_CAP comments grows buffers during the walk and shrinks
-    // them back to <= COMMENTS_RETAIN_CAP upon completion while retaining the reusable allocator.
+    // them back to <= COMMENTS_RETAIN_CAP upon completion.
     let many_comments = "- item: 1 # comment\n".repeat(COMMENTS_RETAIN_CAP.saturating_mul(2_usize));
     let mut consumer = CommentQueryConsumer { count: 0_usize };
     let status = YamlProbeSession::from((&provider, &mut consumer, &mut storage)).open_tree(
@@ -244,15 +217,14 @@ fn yaml_adapter_satisfies_probed_laziness_and_bounded_storage() {
     );
     assert_eq!(status, Ok(SyntaxAcceptance::Accepted));
     assert!(consumer.count > COMMENTS_RETAIN_CAP);
-    assert!(matches!(storage.allocator, AllocatorSlot::Ready(_)));
     let after_many = probe.sample(&storage).retained_bytes;
     assert!(after_many > 0_usize && after_many <= cap_bytes);
     assert!(storage.comments.capacity() <= COMMENTS_RETAIN_CAP);
-    assert!(storage.flat.comment_spans.capacity() <= COMMENTS_RETAIN_CAP);
+    assert!(storage.parser.retained_capacity() <= YamlStorage::retained_elements_cap());
 
-    // Parsing an oversized file whose arena exceeds ALLOCATOR_RETAIN_BYTES drops the bump arena.
+    // Parsing a large file exceeding RETAIN_NODE_CAP shrinks flat nodes and scanner stacks back to cap.
     let unit = "- item: 1 # oversized line\n";
-    let reps = ALLOCATOR_RETAIN_BYTES / unit.len() + 2_usize;
+    let reps = RETAIN_NODE_CAP / 3_usize;
     let huge = unit.repeat(reps);
     let mut huge_consumer = CommentQueryConsumer { count: 0_usize };
     let huge_status = YamlProbeSession::from((&provider, &mut huge_consumer, &mut storage))
@@ -261,7 +233,113 @@ fn yaml_adapter_satisfies_probed_laziness_and_bounded_storage() {
             ByteSlice::from(huge.as_bytes()),
         );
     assert_eq!(huge_status, Ok(SyntaxAcceptance::Accepted));
-    assert!(matches!(storage.allocator, AllocatorSlot::Uninitialized));
-    assert!(storage.flat.nodes.capacity() <= RETAIN_NODE_CAP);
+    assert!(storage.parser.retained_capacity() <= YamlStorage::retained_elements_cap());
     assert!(probe.sample(&storage).retained_bytes <= cap_bytes);
+}
+
+#[test]
+fn token_queries_and_mask_match_without_whole_file_cache() {
+    use super::passes::tokens::{
+        TokenView, direct_tokens, file_tokens, span_tokens, token_kind_mask,
+    };
+    use super::types::{SourceText, YamlNode};
+    use crate::domain::syntax::types::{self as syntax_types, Kind};
+    use crate::domain::tokens::types::Token;
+    use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
+    use ryo_language::{Flag, Offset};
+    use ryo_parser::{ParserSessionServicePort as _, ParserSource};
+    use ryo_parser_yaml::{YamlParser, YamlSession};
+
+    let yaml = "---\n# lead\na: &anc [1, 2]\nb: *anc\nc: \"hi\"\nd: 'lo'\ne: |\n  body\nf: >\n  fold\n? k\n: v\n...\n";
+    let mut storage = YamlStorage::empty();
+    {
+        let mut session = YamlSession::from((&YamlParser, &mut storage));
+        let _parsed = session
+            .parse(ParserSource::from(yaml))
+            .expect("fixture parses");
+    }
+    let view = storage.view();
+    let mask = token_kind_mask(view.present_tokens);
+    let token_view = TokenView {
+        nodes: view.tree.as_slice(),
+        node_flags: view.node_flags,
+        comments: view.comment_spans,
+        source: SourceText(yaml),
+        present: view.present_tokens,
+    };
+
+    let mut all_tokens = Vec::new();
+    file_tokens(token_view, TokenSelection::All, &mut all_tokens);
+    assert_ne!(all_tokens.len(), 0_usize);
+    for pair in all_tokens.windows(2_usize) {
+        if let [lhs, rhs] = pair {
+            assert!(
+                (lhs.span.start, lhs.span.end) <= (rhs.span.start, rhs.span.end),
+                "file_tokens must be sorted by span"
+            );
+        }
+    }
+    for tok in [
+        Token::DocStart,
+        Token::DocEnd,
+        Token::LBracket,
+        Token::RBracket,
+        Token::Comma,
+        Token::Colon,
+        Token::Question,
+        Token::Ampersand,
+        Token::Star,
+        Token::Pipe,
+        Token::Greater,
+        Token::SingleQuote,
+        Token::DoubleQuote,
+        Token::Comment,
+    ] {
+        let bits = syntax_types::kind_bits(Kind::Token(tok));
+        assert_eq!(mask[bits], Flag::Raised);
+        assert!(all_tokens.iter().any(|found| found.kind == bits));
+    }
+    assert_eq!(
+        mask[syntax_types::kind_bits(Kind::Token(Token::LBrace))],
+        Flag::Lowered
+    );
+
+    // Comment-only selection returns only comments with zero AST scan.
+    let comment_bits = syntax_types::kind_bits(Kind::Token(Token::Comment));
+    let mut comment_only_mask = KindMask::EMPTY;
+    comment_only_mask.extend([comment_bits]);
+    let mut only_comments = Vec::new();
+    file_tokens(
+        token_view,
+        TokenSelection::Only(comment_only_mask),
+        &mut only_comments,
+    );
+    assert_eq!(only_comments.len(), 1_usize);
+    assert_eq!(only_comments[0].kind, comment_bits);
+
+    // span_tokens over the flow sequence slice finds `[`, `,`, `]`.
+    let seq_start = yaml.find('[').expect("bracket offset");
+    let seq_end = yaml.find(']').expect("close bracket offset") + 1_usize;
+    let mut seq_toks = Vec::new();
+    span_tokens(
+        token_view,
+        YamlNode(0_u32),
+        ByteSpan {
+            start: Offset::from(u32::try_from(seq_start).expect("u32")),
+            end: Offset::from(u32::try_from(seq_end).expect("u32")),
+        },
+        TokenSelection::SignificantOnly,
+        &mut seq_toks,
+    );
+    assert_eq!(seq_toks.len(), 3_usize);
+
+    // direct_tokens on the root stream finds zero significant tokens.
+    let mut root_sig = Vec::new();
+    direct_tokens(
+        token_view,
+        YamlNode(0_u32),
+        TokenSelection::SignificantOnly,
+        &mut root_sig,
+    );
+    assert_eq!(root_sig.len(), 0_usize);
 }

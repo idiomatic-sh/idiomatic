@@ -1,10 +1,11 @@
-//! O(log B) Euler-tour and span-bounded flat CSR bucket range planning and cursor iteration.
+//! O(log B) Euler-tour + O(log^2 B) Merge-Sort Tree output-sensitive cursor over flat CSR buckets.
 
 use super::super::super::super::interface::MatcherServicePort;
 use super::super::super::super::types::{
-    CachedDescNode, DescBucketRef, DescKeyCache, DescKeyIndex, HashedKey, KeyHash, NO_BY_START,
+    CachedDescNode, DescBucketRef, DescKeyIndex, HashedKey, KeyHash, NO_MST_OFFSET,
 };
 use super::super::super::MatcherSessionService;
+use super::super::euler::mst_levels;
 use super::super::{DescKeyedPlan, DescProbeState};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -12,12 +13,12 @@ use ryo_language::{Count, Flag};
 use std::cmp::Ordering;
 use std::slice;
 
-/// Half-open index cursor `[lo, hi)` over one bucket slice (`preorder`, `by_start`, or `probe_scratch`).
+/// Half-open index cursor `[lo, hi)` over one bucket's grammar-preorder slice.
 #[derive(Clone, Copy)]
 pub(in super::super) struct DescBucketRange {
-    /// Inclusive lower bound in the slice.
+    /// Inclusive lower bound in the bucket slice.
     pub(super) lo: usize,
-    /// Exclusive upper bound in the slice.
+    /// Exclusive upper bound in the bucket slice.
     pub(super) hi: usize,
 }
 
@@ -31,12 +32,6 @@ impl DescBucketRange {
             Flag::Lowered
         }
     }
-
-    /// Return the number of indices covered by this half-open range.
-    #[inline]
-    pub(super) const fn len(self) -> usize {
-        self.hi.saturating_sub(self.lo)
-    }
 }
 
 /// Next candidate index peeked from a descendant bucket cursor.
@@ -48,13 +43,32 @@ pub(super) enum PeekDescIdx {
     Some(Count),
 }
 
+/// Cached peek slot for one bucket inside `DescProbeCursor`.
+#[derive(Clone, Copy)]
+enum BucketPeek {
+    /// Next qualifying position has not yet been fetched.
+    Pending,
+    /// Bucket has a ready qualifying candidate at local index `pos`.
+    Ready {
+        /// Local index inside the bucket's preorder slice.
+        pos: usize,
+        /// Candidate index inside `DescKeyIndex::cands`.
+        cand_idx: Count,
+    },
+    /// No further qualifying candidates exist in this bucket.
+    Exhausted,
+}
+
 /// Static ZST scan-direction adapter preserving exact grammar preorder forward or reverse (`CollectLast`).
 pub(in super::super) trait DescBucketOrder {
+    /// Raised for descending (`CollectLast`) order, lowered for ascending grammar preorder.
+    const IS_REVERSE: Flag;
+
     /// Return the next slice index to peek inside non-empty `range`.
     fn peek_pos(range: DescBucketRange) -> usize;
 
-    /// Advance `range` by one element in this scan direction.
-    fn advance(range: &mut DescBucketRange);
+    /// Advance `range` past matched position `pos` in this scan direction.
+    fn advance_past(range: &mut DescBucketRange, pos: usize);
 
     /// Compare two `cand_idx` ordinals (strictly monotone with grammar-preorder `enter`).
     fn cmp_priority(lhs: Count, rhs: Count) -> Ordering;
@@ -64,14 +78,16 @@ pub(in super::super) trait DescBucketOrder {
 pub(in super::super) struct ForwardDescScan;
 
 impl DescBucketOrder for ForwardDescScan {
+    const IS_REVERSE: Flag = Flag::Lowered;
+
     #[inline]
     fn peek_pos(range: DescBucketRange) -> usize {
         range.lo
     }
 
     #[inline]
-    fn advance(range: &mut DescBucketRange) {
-        range.lo = range.lo.saturating_add(1);
+    fn advance_past(range: &mut DescBucketRange, pos: usize) {
+        range.lo = pos.saturating_add(1);
     }
 
     #[inline]
@@ -84,14 +100,16 @@ impl DescBucketOrder for ForwardDescScan {
 pub(in super::super) struct ReverseDescScan;
 
 impl DescBucketOrder for ReverseDescScan {
+    const IS_REVERSE: Flag = Flag::Raised;
+
     #[inline]
     fn peek_pos(range: DescBucketRange) -> usize {
         range.hi - 1
     }
 
     #[inline]
-    fn advance(range: &mut DescBucketRange) {
-        range.hi = range.hi.saturating_sub(1);
+    fn advance_past(range: &mut DescBucketRange, pos: usize) {
+        range.hi = pos;
     }
 
     #[inline]
@@ -120,441 +138,499 @@ fn bucket_preorder_slice<'a, Node>(
     }
 }
 
-/// Borrow the secondary `by_start` slice of `bucket` (empty when `preorder` is already monotonic).
-#[inline]
-fn bucket_by_start_slice<'a, Node>(
-    idx_slot: &'a DescKeyIndex<Node>,
-    bucket: &'a DescBucketRef,
-) -> Result<&'a [Count], WalkError> {
-    match *bucket {
-        DescBucketRef::One(_) => Ok(&[]),
-        DescBucketRef::Span { by_start_off, .. } if by_start_off == NO_BY_START => Ok(&[]),
-        DescBucketRef::Span {
-            len, by_start_off, ..
-        } => {
-            let lo = usize::try_from(by_start_off)
-                .ok()
-                .ok_or(WalkError::Library)?;
-            let count = usize::try_from(len).ok().ok_or(WalkError::Library)?;
-            let hi = lo.checked_add(count).ok_or(WalkError::Library)?;
-            idx_slot
-                .bucket_by_start
-                .get(lo..hi)
-                .ok_or(WalkError::Library)
-        }
-    }
-}
-
-/// Binary-search `preorder` slice for strict descendants with `enter in [owner_enter + 1, owner_exit)`.
+/// Binary-search `preorder` slice for strict descendants with `enter in [owner_enter + 1, owner_exit)`,
+/// returning `(range, comparisons)`.
 fn euler_range_in_preorder<Node>(
     idxs: &[Count],
     cands: &[CachedDescNode<Node>],
     owner_enter: u32,
     owner_exit: u32,
-) -> Result<DescBucketRange, WalkError> {
+) -> Result<(DescBucketRange, u64), WalkError> {
     let min_enter = owner_enter.checked_add(1).ok_or(WalkError::Library)?;
     if min_enter >= owner_exit || idxs.is_empty() {
-        return Ok(DescBucketRange { lo: 0, hi: 0 });
+        return Ok((DescBucketRange { lo: 0, hi: 0 }, 0_u64));
     }
-    let mut err_seen = Flag::Lowered;
-    let lo = idxs.partition_point(|cand_idx| {
-        if let Some(cand) = cands.get(cand_idx.0) {
-            cand.enter < min_enter
+    let mut steps = 0_u64;
+    let mut lo_l = 0_usize;
+    let mut lo_r = idxs.len();
+    while lo_l < lo_r {
+        steps = steps.saturating_add(1);
+        let mid = lo_l + (lo_r - lo_l) / 2;
+        let cand_idx = idxs.get(mid).ok_or(WalkError::Library)?;
+        let cand = cands.get(cand_idx.0).ok_or(WalkError::Library)?;
+        if cand.enter < min_enter {
+            lo_l = mid + 1;
         } else {
-            err_seen = Flag::Raised;
-            false
+            lo_r = mid;
         }
-    });
-    if err_seen == Flag::Raised {
-        return Err(WalkError::Library);
     }
-    let tail = idxs.get(lo..).ok_or(WalkError::Library)?;
-    let hi = lo
-        + tail.partition_point(|cand_idx| {
-            if let Some(cand) = cands.get(cand_idx.0) {
-                cand.enter < owner_exit
-            } else {
-                err_seen = Flag::Raised;
-                false
-            }
-        });
-    if err_seen == Flag::Raised {
-        return Err(WalkError::Library);
+    let lo = lo_l;
+    let mut hi_l = lo;
+    let mut hi_r = idxs.len();
+    while hi_l < hi_r {
+        steps = steps.saturating_add(1);
+        let mid = hi_l + (hi_r - hi_l) / 2;
+        let cand_idx = idxs.get(mid).ok_or(WalkError::Library)?;
+        let cand = cands.get(cand_idx.0).ok_or(WalkError::Library)?;
+        if cand.enter < owner_exit {
+            hi_l = mid + 1;
+        } else {
+            hi_r = mid;
+        }
     }
-    Ok(DescBucketRange { lo, hi })
+    Ok((DescBucketRange { lo, hi: hi_l }, steps))
 }
 
-/// Binary-search a start-monotonic candidate index slice `idxs[range]` for `[min_start, max_start]`.
+/// Binary-search a start-monotonic slice `idxs[range]` for `[min_start, max_start]`, returning `(range, steps)`.
 fn span_range_in_monotonic<Node>(
     idxs: &[Count],
     range: DescBucketRange,
     cands: &[CachedDescNode<Node>],
     min_start: u32,
     max_start: u32,
-) -> Result<DescBucketRange, WalkError> {
+) -> Result<(DescBucketRange, u64), WalkError> {
     if range.is_empty() == Flag::Raised || (min_start == 0 && max_start == u32::MAX) {
-        return Ok(range);
+        return Ok((range, 0_u64));
     }
-    let sub = idxs.get(range.lo..range.hi).ok_or(WalkError::Library)?;
-    let mut err_seen = Flag::Lowered;
-    let rel_lo = if min_start > 0 {
-        sub.partition_point(|cand_idx| {
-            if let Some(cand) = cands.get(cand_idx.0) {
-                cand.start < min_start
+    let mut steps = 0_u64;
+    let lo = if min_start > 0 {
+        let mut bl = range.lo;
+        let mut br = range.hi;
+        while bl < br {
+            steps = steps.saturating_add(1);
+            let mid = bl + (br - bl) / 2;
+            let cand_idx = idxs.get(mid).ok_or(WalkError::Library)?;
+            let cand = cands.get(cand_idx.0).ok_or(WalkError::Library)?;
+            if cand.start < min_start {
+                bl = mid + 1;
             } else {
-                err_seen = Flag::Raised;
-                false
+                br = mid;
             }
-        })
+        }
+        bl
     } else {
-        0
+        range.lo
     };
-    if err_seen == Flag::Raised {
-        return Err(WalkError::Library);
-    }
-    let lo = range.lo + rel_lo;
     let hi = if max_start < u32::MAX {
-        let tail = idxs.get(lo..range.hi).ok_or(WalkError::Library)?;
-        lo + tail.partition_point(|cand_idx| {
-            if let Some(cand) = cands.get(cand_idx.0) {
-                cand.start <= max_start
+        let mut bl = lo;
+        let mut br = range.hi;
+        while bl < br {
+            steps = steps.saturating_add(1);
+            let mid = bl + (br - bl) / 2;
+            let cand_idx = idxs.get(mid).ok_or(WalkError::Library)?;
+            let cand = cands.get(cand_idx.0).ok_or(WalkError::Library)?;
+            if cand.start <= max_start {
+                bl = mid + 1;
             } else {
-                err_seen = Flag::Raised;
-                false
+                br = mid;
             }
-        })
+        }
+        bl
     } else {
         range.hi
     };
-    if err_seen == Flag::Raised {
-        return Err(WalkError::Library);
+    Ok((DescBucketRange { lo, hi }, steps))
+}
+
+/// Test whether sorted `slice` contains any value in `[min_start, max_start]`, returning `(Flag, steps)`.
+#[inline]
+fn sorted_slice_has_in_range(slice: &[u32], min_start: u32, max_start: u32) -> (Flag, u64) {
+    let Some(&first) = slice.first() else {
+        return (Flag::Lowered, 1_u64);
+    };
+    let Some(&last) = slice.last() else {
+        return (Flag::Lowered, 1_u64);
+    };
+    if last < min_start || first > max_start {
+        return (Flag::Lowered, 1_u64);
     }
-    Ok(DescBucketRange { lo, hi })
+    if first >= min_start && last <= max_start {
+        return (Flag::Raised, 1_u64);
+    }
+    let idx = slice.partition_point(|&val| val < min_start);
+    let steps = u64::from(slice.len().bit_width()).max(1);
+    let found = if slice.get(idx).is_some_and(|&val| val <= max_start) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    (found, steps)
 }
 
-/// Classification of one bucket's Euler-tour and span-range windows for a probe query.
+/// Outcome of querying the Merge-Sort Tree for the next qualifying candidate in `range`.
 #[derive(Clone, Copy)]
-struct BucketProbePlan {
-    /// Range in `preorder` covering `[owner_enter + 1, owner_exit)` (and span bounds if monotonic).
-    preorder_range: DescBucketRange,
-    /// Non-empty range in `by_start` when the bucket is non-monotonic AND span bounds are active.
-    by_start_range: DescBucketRange,
-    /// Raised when `by_start` is present and span bounds are active.
-    use_by_start: Flag,
+enum MstNext {
+    /// No qualifying candidate remains in `range`.
+    None,
+    /// Exact first (or last) qualifying candidate at bucket-local index `pos`.
+    Found {
+        /// Bucket-local index in `preorder`.
+        pos: usize,
+        /// Candidate index in `DescKeyIndex::cands`.
+        cand_idx: Count,
+    },
 }
 
-/// Compute the O(log B) Euler-tour (and optional span-bounded) ranges for one `(hash_val, region)` bucket.
-fn plan_one_bucket<Owner, T>(
-    session_svc: &MatcherSessionService<'_, Owner, T>,
-    probe: DescProbeState,
-    hash_val: KeyHash,
+/// Output-sensitive O(log^2 B) query finding the exact next qualifying candidate in a non-monotonic bucket.
+fn find_next_in_mst<O, Node>(
+    idx_slot: &DescKeyIndex<Node>,
+    preorder: &[Count],
+    mst_off: u32,
+    range: DescBucketRange,
     min_start: u32,
     max_start: u32,
-) -> Result<BucketProbePlan, WalkError>
-where
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
-{
-    let idx_slot = session_svc
-        .state
-        .desc_index
-        .slots
-        .get(probe.dslot)
-        .ok_or(WalkError::Library)?;
-    let Some(bucket) = idx_slot.buckets.get(&(hash_val, probe.owner_region)) else {
-        return Ok(BucketProbePlan {
-            preorder_range: DescBucketRange { lo: 0, hi: 0 },
-            by_start_range: DescBucketRange { lo: 0, hi: 0 },
-            use_by_start: Flag::Lowered,
-        });
-    };
-    let cands = idx_slot.cands.as_slice();
-    let preorder = bucket_preorder_slice(idx_slot, bucket)?;
-    let euler_range =
-        euler_range_in_preorder(preorder, cands, probe.owner_enter, probe.owner_exit)?;
-    if euler_range.is_empty() == Flag::Raised {
-        return Ok(BucketProbePlan {
-            preorder_range: DescBucketRange { lo: 0, hi: 0 },
-            by_start_range: DescBucketRange { lo: 0, hi: 0 },
-            use_by_start: Flag::Lowered,
-        });
-    }
-    let has_span_bounds = min_start > 0 || max_start < u32::MAX;
-    let by_start = bucket_by_start_slice(idx_slot, bucket)?;
-    if by_start.is_empty() {
-        let narrowed = if has_span_bounds {
-            span_range_in_monotonic(preorder, euler_range, cands, min_start, max_start)?
-        } else {
-            euler_range
-        };
-        return Ok(BucketProbePlan {
-            preorder_range: narrowed,
-            by_start_range: DescBucketRange { lo: 0, hi: 0 },
-            use_by_start: Flag::Lowered,
-        });
-    }
-    if !has_span_bounds {
-        return Ok(BucketProbePlan {
-            preorder_range: euler_range,
-            by_start_range: DescBucketRange { lo: 0, hi: 0 },
-            use_by_start: Flag::Lowered,
-        });
-    }
-    let full_span = DescBucketRange {
-        lo: 0,
-        hi: by_start.len(),
-    };
-    let by_start_range = span_range_in_monotonic(by_start, full_span, cands, min_start, max_start)?;
-    if by_start_range.is_empty() == Flag::Raised {
-        return Ok(BucketProbePlan {
-            preorder_range: DescBucketRange { lo: 0, hi: 0 },
-            by_start_range: DescBucketRange { lo: 0, hi: 0 },
-            use_by_start: Flag::Lowered,
-        });
-    }
-    Ok(BucketProbePlan {
-        preorder_range: euler_range,
-        by_start_range,
-        use_by_start: Flag::Raised,
-    })
-}
-
-/// Peek the next candidate index from `preorder` of `(hash_val, region)` at `range`.
-#[inline]
-fn peek_desc_bucket<O, Owner, T>(
-    session_svc: &MatcherSessionService<'_, Owner, T>,
-    dslot: usize,
-    hash_val: KeyHash,
-    region: u32,
-    range: DescBucketRange,
-) -> Result<PeekDescIdx, WalkError>
+) -> Result<(MstNext, u64), WalkError>
 where
     O: DescBucketOrder,
-    Owner: MatcherServicePort,
-    T: SyntaxTreeServicePort,
 {
-    if range.is_empty() == Flag::Raised {
-        return Ok(PeekDescIdx::None);
+    let len = preorder.len();
+    if range.is_empty() == Flag::Raised || len == 0 {
+        return Ok((MstNext::None, 0_u64));
     }
-    let idx_slot = session_svc
-        .state
-        .desc_index
-        .slots
-        .get(dslot)
+    let levels = mst_levels(len);
+    let mst_base = usize::try_from(mst_off).ok().ok_or(WalkError::Library)?;
+    let root_lvl = u8::try_from(levels.saturating_sub(1))
+        .ok()
         .ok_or(WalkError::Library)?;
-    let bucket = idx_slot
-        .buckets
-        .get(&(hash_val, region))
-        .ok_or(WalkError::Library)?;
-    let idx = bucket_preorder_slice(idx_slot, bucket)?
-        .get(O::peek_pos(range))
-        .copied()
-        .ok_or(WalkError::Library)?;
-    Ok(PeekDescIdx::Some(idx))
-}
-
-/// Active candidate iteration source: zero-alloc direct merge over 1-2 `preorder` slices,
-/// or a bounded re-entrant slice in `DescKeyCache::probe_scratch` for non-monotonic span pruning.
-pub(super) enum DescProbeCursor {
-    /// Zero-allocation exact grammar-preorder merge over 1 or 2 `preorder` bucket slices.
-    Direct {
-        /// Primary bucket hash key.
-        hash_a: KeyHash,
-        /// Remaining half-open slice in bucket A's `preorder`.
-        range_a: DescBucketRange,
-        /// Raised when a distinct secondary bucket (inferred float) is also merged.
-        use_second: Flag,
-        /// Secondary bucket hash key.
-        hash_b: KeyHash,
-        /// Remaining half-open slice in bucket B's `preorder`.
-        range_b: DescBucketRange,
-    },
-    /// Bounded re-entrant slice inside `DescKeyCache::probe_scratch` (truncated on exit).
-    Scratch {
-        /// Saved `probe_scratch.len()` watermark to restore on exit.
-        base: usize,
-        /// Active remaining half-open cursor `[lo, hi)` within `probe_scratch`.
-        range: DescBucketRange,
-    },
-}
-
-impl DescProbeCursor {
-    /// Return `Flag::Raised` when no indices remain in this cursor.
-    #[inline]
-    pub(super) const fn is_empty(&self) -> Flag {
-        match *self {
-            Self::Direct {
-                range_a, range_b, ..
-            } => {
-                if range_a.lo >= range_a.hi && range_b.lo >= range_b.hi {
-                    Flag::Raised
-                } else {
-                    Flag::Lowered
-                }
+    let mut stack = [(0_u8, 0_usize); 64];
+    stack[0] = (root_lvl, 0_usize);
+    let mut sp = 1_usize;
+    let mut steps = 0_u64;
+    while sp > 0 {
+        sp -= 1;
+        let (lvl_u8, left) = *stack.get(sp).ok_or(WalkError::Library)?;
+        let lvl = usize::from(lvl_u8);
+        let width = 1_usize << lvl;
+        let right = left.saturating_add(width).min(len);
+        if right <= range.lo || left >= range.hi {
+            continue;
+        }
+        if lvl == 0 {
+            steps = steps.saturating_add(1);
+            let cand_idx = *preorder.get(left).ok_or(WalkError::Library)?;
+            let start = idx_slot
+                .cands
+                .get(cand_idx.0)
+                .ok_or(WalkError::Library)?
+                .start;
+            if start >= min_start && start <= max_start {
+                return Ok((
+                    MstNext::Found {
+                        pos: left,
+                        cand_idx,
+                    },
+                    steps,
+                ));
             }
-            Self::Scratch { range, .. } => range.is_empty(),
+            continue;
+        }
+        let lvl_off = mst_base
+            .checked_add((lvl - 1).checked_mul(len).ok_or(WalkError::Library)?)
+            .ok_or(WalkError::Library)?;
+        let slice_lo = lvl_off.checked_add(left).ok_or(WalkError::Library)?;
+        let slice_hi = lvl_off.checked_add(right).ok_or(WalkError::Library)?;
+        let sorted_block = idx_slot
+            .bucket_mst_starts
+            .get(slice_lo..slice_hi)
+            .ok_or(WalkError::Library)?;
+        let (has_match, check_steps) =
+            sorted_slice_has_in_range(sorted_block, min_start, max_start);
+        steps = steps.saturating_add(check_steps);
+        if has_match == Flag::Lowered {
+            continue;
+        }
+        let half = 1_usize << (lvl - 1);
+        let mid = left.saturating_add(half);
+        let has_left = range.lo < mid;
+        let has_right = mid < len && mid < range.hi;
+        let child_lvl = lvl_u8 - 1;
+        if O::IS_REVERSE == Flag::Lowered {
+            if has_right {
+                let slot = stack.get_mut(sp).ok_or(WalkError::Library)?;
+                *slot = (child_lvl, mid);
+                sp += 1;
+            }
+            if has_left {
+                let slot = stack.get_mut(sp).ok_or(WalkError::Library)?;
+                *slot = (child_lvl, left);
+                sp += 1;
+            }
+        } else {
+            if has_left {
+                let slot = stack.get_mut(sp).ok_or(WalkError::Library)?;
+                *slot = (child_lvl, left);
+                sp += 1;
+            }
+            if has_right {
+                let slot = stack.get_mut(sp).ok_or(WalkError::Library)?;
+                *slot = (child_lvl, mid);
+                sp += 1;
+            }
+        }
+    }
+    Ok((MstNext::None, steps))
+}
+
+/// State of one bucket stream inside `DescProbeCursor`.
+#[derive(Clone, Copy)]
+struct BucketCursor {
+    /// Bucket key hash.
+    hash: KeyHash,
+    /// Remaining unconsumed grammar-preorder range inside this bucket.
+    range: DescBucketRange,
+    /// Merge-Sort Tree offset in `bucket_mst_starts`, or `NO_MST_OFFSET` if monotonic / unbounded.
+    mst_off: u32,
+    /// Cached next qualifying candidate in this bucket.
+    peek: BucketPeek,
+}
+
+impl BucketCursor {
+    /// Construct an empty exhausted bucket cursor.
+    const fn empty(hash: KeyHash) -> Self {
+        Self {
+            hash,
+            range: DescBucketRange { lo: 0, hi: 0 },
+            mst_off: NO_MST_OFFSET,
+            peek: BucketPeek::Exhausted,
         }
     }
 
-    /// Pop the next deduplicated candidate index in exact grammar preorder (forward or reverse).
+    /// Return `Flag::Raised` if no further candidates can come from this bucket.
+    #[inline]
+    const fn is_exhausted(&self) -> Flag {
+        if matches!(self.peek, BucketPeek::Exhausted)
+            || (matches!(self.peek, BucketPeek::Pending) && self.range.lo >= self.range.hi)
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Ensure `self.peek` holds the next qualifying candidate (or `Exhausted`), returning work steps.
+    fn ensure_peek<O, Node>(
+        &mut self,
+        idx_slot: &DescKeyIndex<Node>,
+        region: u32,
+        min_start: u32,
+        max_start: u32,
+    ) -> Result<u64, WalkError>
+    where
+        O: DescBucketOrder,
+    {
+        if !matches!(self.peek, BucketPeek::Pending) {
+            return Ok(0_u64);
+        }
+        if self.range.is_empty() == Flag::Raised {
+            self.peek = BucketPeek::Exhausted;
+            return Ok(0_u64);
+        }
+        let bucket = idx_slot
+            .buckets
+            .get(&(self.hash, region))
+            .ok_or(WalkError::Library)?;
+        let preorder = bucket_preorder_slice(idx_slot, bucket)?;
+        if self.mst_off == NO_MST_OFFSET {
+            let pos = O::peek_pos(self.range);
+            let cand_idx = *preorder.get(pos).ok_or(WalkError::Library)?;
+            self.peek = BucketPeek::Ready { pos, cand_idx };
+            return Ok(0_u64);
+        }
+        let (found, steps) = find_next_in_mst::<O, _>(
+            idx_slot,
+            preorder,
+            self.mst_off,
+            self.range,
+            min_start,
+            max_start,
+        )?;
+        match found {
+            MstNext::Found { pos, cand_idx } => {
+                self.peek = BucketPeek::Ready { pos, cand_idx };
+            }
+            MstNext::None => {
+                self.range.lo = self.range.hi;
+                self.peek = BucketPeek::Exhausted;
+            }
+        }
+        Ok(steps)
+    }
+
+    /// Consume the currently peeked candidate under scan direction `O`.
+    #[inline]
+    fn consume_with<O>(&mut self)
+    where
+        O: DescBucketOrder,
+    {
+        if let BucketPeek::Ready { pos, .. } = self.peek {
+            O::advance_past(&mut self.range, pos);
+        }
+        self.peek = if self.range.is_empty() == Flag::Raised {
+            BucketPeek::Exhausted
+        } else {
+            BucketPeek::Pending
+        };
+    }
+}
+
+/// Zero-allocation exact grammar-preorder cursor merging 1 or 2 CSR buckets with output-sensitive MST selection.
+pub(super) struct DescProbeCursor {
+    /// Primary bucket cursor.
+    bucket_a: BucketCursor,
+    /// Raised when a distinct secondary bucket (inferred float) is also merged.
+    use_second: Flag,
+    /// Secondary bucket cursor.
+    bucket_b: BucketCursor,
+    /// Minimum allowed `span.start` byte offset for span-bounded probes.
+    min_start: u32,
+    /// Maximum allowed `span.start` byte offset for span-bounded probes.
+    max_start: u32,
+}
+
+impl DescProbeCursor {
+    /// Return `Flag::Raised` when no candidates remain in either bucket.
+    #[inline]
+    pub(super) const fn is_empty(&self) -> Flag {
+        if matches!(self.bucket_a.is_exhausted(), Flag::Raised)
+            && (matches!(self.use_second, Flag::Lowered)
+                || matches!(self.bucket_b.is_exhausted(), Flag::Raised))
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Pop the next deduplicated qualifying candidate index in exact grammar preorder (forward or reverse),
+    /// returning `(PeekDescIdx, work_steps)`.
     pub(super) fn pop_next<O, Owner, T>(
         &mut self,
         session_svc: &MatcherSessionService<'_, Owner, T>,
         dslot: usize,
         region: u32,
-    ) -> Result<PeekDescIdx, WalkError>
+    ) -> Result<(PeekDescIdx, u64), WalkError>
     where
         O: DescBucketOrder,
         Owner: MatcherServicePort,
         T: SyntaxTreeServicePort,
     {
-        match self {
-            Self::Scratch { range, .. } => {
-                if range.is_empty() == Flag::Raised {
-                    return Ok(PeekDescIdx::None);
-                }
-                let pos = O::peek_pos(*range);
-                let idx = session_svc
-                    .state
-                    .desc_index
-                    .probe_scratch
-                    .get(pos)
-                    .copied()
-                    .ok_or(WalkError::Library)?;
-                O::advance(range);
-                Ok(PeekDescIdx::Some(idx))
-            }
-            Self::Direct {
-                hash_a,
-                range_a,
-                use_second,
-                hash_b,
-                range_b,
-            } => {
-                let next_a =
-                    peek_desc_bucket::<O, _, _>(session_svc, dslot, *hash_a, region, *range_a)?;
-                let next_b = if *use_second == Flag::Raised {
-                    peek_desc_bucket::<O, _, _>(session_svc, dslot, *hash_b, region, *range_b)?
-                } else {
-                    PeekDescIdx::None
-                };
-                match (next_a, next_b) {
-                    (PeekDescIdx::None, PeekDescIdx::None) => Ok(PeekDescIdx::None),
-                    (PeekDescIdx::Some(idx_a), PeekDescIdx::None) => {
-                        O::advance(range_a);
-                        Ok(PeekDescIdx::Some(idx_a))
-                    }
-                    (PeekDescIdx::None, PeekDescIdx::Some(idx_b)) => {
-                        O::advance(range_b);
-                        Ok(PeekDescIdx::Some(idx_b))
-                    }
-                    (PeekDescIdx::Some(idx_a), PeekDescIdx::Some(idx_b)) => {
-                        match O::cmp_priority(idx_a, idx_b) {
-                            Ordering::Less => {
-                                O::advance(range_a);
-                                Ok(PeekDescIdx::Some(idx_a))
-                            }
-                            Ordering::Greater => {
-                                O::advance(range_b);
-                                Ok(PeekDescIdx::Some(idx_b))
-                            }
-                            Ordering::Equal => {
-                                O::advance(range_a);
-                                O::advance(range_b);
-                                Ok(PeekDescIdx::Some(idx_a))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Borrowed scratch-slice collector operating on `DescKeyCache::probe_scratch`.
-struct DescScratchCollector<'a, Node> {
-    /// Target descendant key cache whose `probe_scratch` buffer receives bucket candidates.
-    cache: &'a mut DescKeyCache<Node>,
-}
-
-impl<Node> DescScratchCollector<'_, Node> {
-    /// Append matching candidates from `bucket` (preferring `by_start` when smaller) into `probe_scratch`.
-    fn collect_bucket_into_scratch(
-        &mut self,
-        hash_val: KeyHash,
-        bplan: BucketProbePlan,
-        probe: DescProbeState,
-        min_end_req: u32,
-        max_start_allowed: u32,
-    ) -> Result<(), WalkError> {
-        if bplan.preorder_range.is_empty() == Flag::Raised {
-            return Ok(());
-        }
-        let idx_slot = self
-            .cache
+        let idx_slot = session_svc
+            .state
+            .desc_index
             .slots
-            .get(probe.dslot)
+            .get(dslot)
             .ok_or(WalkError::Library)?;
-        let bucket = idx_slot
-            .buckets
-            .get(&(hash_val, probe.owner_region))
-            .ok_or(WalkError::Library)?;
-        let cands = idx_slot.cands.as_slice();
-        let min_enter = probe.owner_enter.checked_add(1).ok_or(WalkError::Library)?;
-        if bplan.use_by_start == Flag::Raised
-            && bplan.by_start_range.len() <= bplan.preorder_range.len()
-        {
-            let slice = bucket_by_start_slice(idx_slot, bucket)?
-                .get(bplan.by_start_range.lo..bplan.by_start_range.hi)
-                .ok_or(WalkError::Library)?;
-            for &cand_idx in slice {
-                let cand = cands.get(cand_idx.0).ok_or(WalkError::Library)?;
-                if cand.enter >= min_enter && cand.enter < probe.owner_exit {
-                    self.cache.probe_scratch.push(cand_idx);
-                }
+        let steps_a =
+            self.bucket_a
+                .ensure_peek::<O, _>(idx_slot, region, self.min_start, self.max_start)?;
+        let steps_b = if self.use_second == Flag::Raised {
+            self.bucket_b
+                .ensure_peek::<O, _>(idx_slot, region, self.min_start, self.max_start)?
+        } else {
+            0_u64
+        };
+        let steps = steps_a.saturating_add(steps_b);
+        let peek_a = match self.bucket_a.peek {
+            BucketPeek::Ready { cand_idx, .. } => PeekDescIdx::Some(cand_idx),
+            BucketPeek::Pending | BucketPeek::Exhausted => PeekDescIdx::None,
+        };
+        let peek_b = if self.use_second == Flag::Raised {
+            match self.bucket_b.peek {
+                BucketPeek::Ready { cand_idx, .. } => PeekDescIdx::Some(cand_idx),
+                BucketPeek::Pending | BucketPeek::Exhausted => PeekDescIdx::None,
             }
         } else {
-            let slice = bucket_preorder_slice(idx_slot, bucket)?
-                .get(bplan.preorder_range.lo..bplan.preorder_range.hi)
-                .ok_or(WalkError::Library)?;
-            for &cand_idx in slice {
-                let cand = cands.get(cand_idx.0).ok_or(WalkError::Library)?;
-                if cand.start >= min_end_req && cand.start <= max_start_allowed {
-                    self.cache.probe_scratch.push(cand_idx);
-                }
+            PeekDescIdx::None
+        };
+        match (peek_a, peek_b) {
+            (PeekDescIdx::None, PeekDescIdx::None) => Ok((PeekDescIdx::None, steps)),
+            (PeekDescIdx::Some(idx_a), PeekDescIdx::None) => {
+                self.bucket_a.consume_with::<O>();
+                Ok((PeekDescIdx::Some(idx_a), steps))
             }
-        }
-        Ok(())
-    }
-
-    /// Restore grammar preorder on `probe_scratch[base..]` by sorting on ascending candidate ordinal.
-    fn sort_scratch_preorder(&mut self, base: usize) {
-        if let Some(tail) = self.cache.probe_scratch.get_mut(base..)
-            && tail.len() > 1
-        {
-            tail.sort_unstable_by_key(|cand_idx| cand_idx.0);
-        }
-    }
-
-    /// Deduplicate an already-sorted `probe_scratch[base..]` slice in place.
-    fn dedup_sorted_scratch(&mut self, base: usize) {
-        if let Some(tail) = self.cache.probe_scratch.get_mut(base..)
-            && tail.len() > 1
-        {
-            let mut write = 1_usize;
-            for read in 1..tail.len() {
-                if tail.get(read) != tail.get(write - 1) {
-                    if let Some(&val) = tail.get(read)
-                        && let Some(dst) = tail.get_mut(write)
-                    {
-                        *dst = val;
+            (PeekDescIdx::None, PeekDescIdx::Some(idx_b)) => {
+                self.bucket_b.consume_with::<O>();
+                Ok((PeekDescIdx::Some(idx_b), steps))
+            }
+            (PeekDescIdx::Some(idx_a), PeekDescIdx::Some(idx_b)) => {
+                match O::cmp_priority(idx_a, idx_b) {
+                    Ordering::Less => {
+                        self.bucket_a.consume_with::<O>();
+                        Ok((PeekDescIdx::Some(idx_a), steps))
                     }
-                    write += 1;
+                    Ordering::Greater => {
+                        self.bucket_b.consume_with::<O>();
+                        Ok((PeekDescIdx::Some(idx_b), steps))
+                    }
+                    Ordering::Equal => {
+                        self.bucket_a.consume_with::<O>();
+                        self.bucket_b.consume_with::<O>();
+                        Ok((PeekDescIdx::Some(idx_a), steps))
+                    }
                 }
             }
-            self.cache.truncate_probe_scratch(base + write);
         }
     }
+}
+
+/// Plan one bucket's Euler-tour range and optional monotonic span range, returning `(BucketCursor, steps)`.
+fn plan_bucket_cursor<Node>(
+    idx_slot: &DescKeyIndex<Node>,
+    probe: DescProbeState,
+    hash: KeyHash,
+    min_start: u32,
+    max_start: u32,
+) -> Result<(BucketCursor, u64), WalkError> {
+    let Some(bucket) = idx_slot.buckets.get(&(hash, probe.owner_region)) else {
+        return Ok((BucketCursor::empty(hash), 1_u64));
+    };
+    let cands = idx_slot.cands.as_slice();
+    let preorder = bucket_preorder_slice(idx_slot, bucket)?;
+    let (euler_range, euler_steps) =
+        euler_range_in_preorder(preorder, cands, probe.owner_enter, probe.owner_exit)?;
+    if euler_range.is_empty() == Flag::Raised {
+        return Ok((BucketCursor::empty(hash), euler_steps));
+    }
+    let has_span_bounds = min_start > 0 || max_start < u32::MAX;
+    let bucket_mst_off = match *bucket {
+        DescBucketRef::One(_) => NO_MST_OFFSET,
+        DescBucketRef::Span { mst_off, .. } => mst_off,
+    };
+    if bucket_mst_off == NO_MST_OFFSET {
+        let (narrowed, span_steps) = if has_span_bounds {
+            span_range_in_monotonic(preorder, euler_range, cands, min_start, max_start)?
+        } else {
+            (euler_range, 0_u64)
+        };
+        let peek = if narrowed.is_empty() == Flag::Raised {
+            BucketPeek::Exhausted
+        } else {
+            BucketPeek::Pending
+        };
+        return Ok((
+            BucketCursor {
+                hash,
+                range: narrowed,
+                mst_off: NO_MST_OFFSET,
+                peek,
+            },
+            euler_steps.saturating_add(span_steps),
+        ));
+    }
+    let effective_mst = if has_span_bounds {
+        bucket_mst_off
+    } else {
+        NO_MST_OFFSET
+    };
+    Ok((
+        BucketCursor {
+            hash,
+            range: euler_range,
+            mst_off: effective_mst,
+            peek: BucketPeek::Pending,
+        },
+        euler_steps,
+    ))
 }
 
 /// Borrowed execution stage for `descendant_keyed/probe/cursor.rs`.
@@ -568,7 +644,7 @@ where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    /// Build the O(log B) Euler-tour + span-bounded `DescProbeCursor` for `probe` and `plan`.
+    /// Build the zero-alloc output-sensitive `DescProbeCursor` for `probe` and `plan`, accounting all work in `probe_visits`.
     pub(super) fn init_desc_cursor(
         &mut self,
         probe: DescProbeState,
@@ -578,89 +654,46 @@ where
             HashedKey::Two(first, second) if second != first => (first, Flag::Raised, second),
             HashedKey::One(first) | HashedKey::Two(first, _) => (first, Flag::Lowered, first),
         };
-        let plan_a = plan_one_bucket(
-            self.svc,
-            probe,
-            hash_a,
-            plan.min_end_req,
-            plan.max_start_allowed,
-        )?;
-        let plan_b = if use_second == Flag::Raised {
-            plan_one_bucket(
-                self.svc,
+        let (bucket_a, steps_a, bucket_b, steps_b) = {
+            let idx_slot = self
+                .svc
+                .state
+                .desc_index
+                .slots
+                .get(probe.dslot)
+                .ok_or(WalkError::Library)?;
+            let (ba, sa) = plan_bucket_cursor(
+                idx_slot,
                 probe,
-                hash_b,
-                plan.min_end_req,
-                plan.max_start_allowed,
-            )?
-        } else {
-            BucketProbePlan {
-                preorder_range: DescBucketRange { lo: 0, hi: 0 },
-                by_start_range: DescBucketRange { lo: 0, hi: 0 },
-                use_by_start: Flag::Lowered,
-            }
-        };
-        let prefer_scratch = (plan_a.use_by_start == Flag::Raised
-            && plan_a.by_start_range.len() <= plan_a.preorder_range.len())
-            || (plan_b.use_by_start == Flag::Raised
-                && plan_b.by_start_range.len() <= plan_b.preorder_range.len());
-        if !prefer_scratch {
-            return Ok(DescProbeCursor::Direct {
                 hash_a,
-                range_a: plan_a.preorder_range,
-                use_second,
-                hash_b,
-                range_b: plan_b.preorder_range,
-            });
-        }
-        let base = self.svc.state.desc_index.probe_scratch.len();
-        let collect_res = (|| -> Result<(), WalkError> {
-            let mut collector = DescScratchCollector {
-                cache: &mut self.svc.state.desc_index,
-            };
-            collector.collect_bucket_into_scratch(
-                hash_a,
-                plan_a,
-                probe,
                 plan.min_end_req,
                 plan.max_start_allowed,
             )?;
-            if use_second == Flag::Raised {
-                collector.collect_bucket_into_scratch(
-                    hash_b,
-                    plan_b,
+            let (bb, sb) = if use_second == Flag::Raised {
+                plan_bucket_cursor(
+                    idx_slot,
                     probe,
+                    hash_b,
                     plan.min_end_req,
                     plan.max_start_allowed,
-                )?;
-            }
-            Ok(())
-        })();
-        if let Err(err) = collect_res {
-            self.svc.state.desc_index.truncate_probe_scratch(base);
-            return Err(err);
-        }
-        if plan.order_sensitive == Flag::Raised || use_second == Flag::Raised {
-            let mut collector = DescScratchCollector {
-                cache: &mut self.svc.state.desc_index,
+                )?
+            } else {
+                (BucketCursor::empty(hash_b), 0_u64)
             };
-            collector.sort_scratch_preorder(base);
-            if use_second == Flag::Raised {
-                collector.dedup_sorted_scratch(base);
-            }
-        }
-        let end = self.svc.state.desc_index.probe_scratch.len();
-        Ok(DescProbeCursor::Scratch {
-            base,
-            range: DescBucketRange { lo: base, hi: end },
+            (ba, sa, bb, sb)
+        };
+        self.svc.state.desc_index.probe_work_steps = self
+            .svc
+            .state
+            .desc_index
+            .probe_work_steps
+            .saturating_add(steps_a.saturating_add(steps_b));
+        Ok(DescProbeCursor {
+            bucket_a,
+            use_second,
+            bucket_b,
+            min_start: plan.min_end_req,
+            max_start: plan.max_start_allowed,
         })
-    }
-
-    /// Release any `probe_scratch` slice borrowed by `cursor`.
-    #[inline]
-    pub(super) fn release_cursor_scratch(&mut self, cursor: &DescProbeCursor) {
-        if let DescProbeCursor::Scratch { base, .. } = *cursor {
-            self.svc.state.desc_index.truncate_probe_scratch(base);
-        }
     }
 }

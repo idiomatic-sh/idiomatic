@@ -358,8 +358,15 @@ fn wide_from_imports_and_chained_assigns_store_linear_bytes() {
             &mut scratch,
         )
         .expect("chained assignment semantic build succeeds");
-    let target_table =
-        binding_target::build_lazy_targets(parsed_assign.syntax(), &empty_ann, &sem_assign);
+    let mut target_scratch = binding_target::BindingTargetScratch::new();
+    let mut target_table = binding_target::BindingTargetTable::new_empty();
+    binding_target::build_lazy_targets_into(
+        parsed_assign.syntax(),
+        &empty_ann,
+        &sem_assign,
+        &mut target_scratch,
+        &mut target_table,
+    );
     assert_eq!(target_table.texts.len(), 1_usize);
     let retained_target_bytes: usize = target_table
         .texts

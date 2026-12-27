@@ -15,12 +15,12 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::{
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::{NameText, SuppressionKind, SyntaxAcceptance};
 
-/// Bash language provider lending live `tree-sitter-bash` syntax trees.
+/// Bash language provider lending pure-Rust flat-preorder Bash syntax trees.
 #[derive(Clone, Debug)]
 pub(super) struct WalkUseCaseImpl<Y, Tr> {
     /// Static Bash grammar vocabulary service.
     syntax: Y,
-    /// Zero-shadow-tree `tree-sitter-bash` parser adapter.
+    /// Pure-Rust flat-preorder Bash parser adapter.
     tree: Tr,
 }
 

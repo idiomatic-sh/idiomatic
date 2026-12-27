@@ -129,6 +129,6 @@ pub(crate) fn check(adapter: &impl SyntaxTreeOutboundPort) {
             NameText::from("bad.hs"),
             ByteSlice::from(&[0xff_u8, 0xfe_u8][..]),
         ),
-        Ok(SyntaxAcceptance::Rejected)
+        Err(WalkError::Rejected)
     );
 }

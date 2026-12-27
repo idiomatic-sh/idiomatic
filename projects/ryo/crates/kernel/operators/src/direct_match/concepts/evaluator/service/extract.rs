@@ -1,8 +1,8 @@
 //! Stage-1 summary row projection and canonical finalization helpers for `EvaluatorSessionServicePort::extract`.
 
 use super::super::types::{
-    EvalCtx, EvalReject, EvalSpanKey, ExcludedKey, FactEntry, FactRow, GovernedHit, HitKey,
-    PolicyCache, ProjectedHit, PublishedHit, WinScalar,
+    EvalCtx, EvalReject, EvalSpanKey, ExcludedKey, FactEntry, FactRow, FactView, GovernedHit,
+    HitAnchor, HitKey, PolicyCache, ProjectedHit, PublishedHit, WinScalar,
 };
 use super::window_eval::StreamEvalScratch;
 use super::{condition, directives, extent, row_eval};
@@ -411,7 +411,7 @@ where
                 start: span.start,
                 end: span.end,
             },
-            anchor: DirectBoundNode::Leaf,
+            anchor: HitAnchor::Leaf,
         },
         row: audit_row,
     }
@@ -486,7 +486,7 @@ where
             source: self.source,
             file: self.file,
             line_starts: starts,
-            facts: &row.facts,
+            facts: FactView::Shared(&row.facts),
             ops: &self.scratch.ops,
             anc_counts: &row.anc_counts,
             anc_count_queries,
@@ -494,7 +494,13 @@ where
             window: Err(EvalReject::Undefined),
         };
         let mut rx_idx = Count(0_usize);
-        let scalar = match condition::eval_scalar_owned(expr, &ctx, &col.regexes, &mut rx_idx) {
+        let scalar = match condition::eval_scalar_owned(
+            expr,
+            &ctx,
+            &col.regexes,
+            &mut rx_idx,
+            &mut self.scratch.cond_scratch,
+        ) {
             Ok(val) => val,
             Err(EvalReject::Undefined | EvalReject::Mismatch) => {
                 return Ok(ExtractCellOutcome::Absent);

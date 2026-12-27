@@ -3,7 +3,7 @@
 use super::super::super::interface::MatcherServicePort;
 use super::super::super::types::{
     ActiveKeyFilter, AxisEval, AxisStep, CachedDirectItem, CandFound, HashedKey, KeyHash,
-    MatchFlow, MatchKeyProbe, SiblingBucket, SiblingIndexTag,
+    MatchFlow, MatchKeyProbe, SiblingIndexTag,
 };
 use super::super::{MatcherSessionService, keyed_extract, local, sibling};
 use super::{KeyedPlan, KeyedProbeState};
@@ -14,7 +14,6 @@ use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::Navigation;
 use std::cmp::Ordering;
-use std::slice;
 
 /// Half-open cursor `[lo, hi)` over a single sorted `SiblingBucket`.
 #[derive(Clone, Copy)]
@@ -53,25 +52,19 @@ fn compute_bucket_range<Owner, T>(
     hash_val: KeyHash,
     spec: &SibAxisData,
     plan: &KeyedPlan<T::Node>,
-) -> BucketRange
+) -> Result<BucketRange, WalkError>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    let Some(bucket) = session_svc
-        .state
-        .sibling_index
-        .slots
-        .get(kslot)
-        .and_then(|idx_slot| idx_slot.buckets.get(&hash_val))
-    else {
-        return BucketRange { lo: 0, hi: 0 };
+    let Some(idx_slot) = session_svc.state.sibling_index.slots.get(kslot) else {
+        return Ok(BucketRange { lo: 0, hi: 0 });
     };
-    let idxs = match bucket {
-        SiblingBucket::One(single) => slice::from_ref(single),
-        SiblingBucket::Many(list) => list.as_slice(),
+    let Some(bucket) = idx_slot.buckets.get(&hash_val) else {
+        return Ok(BucketRange { lo: 0, hi: 0 });
     };
-    match spec.nav {
+    let idxs = idx_slot.bucket_slice(bucket)?;
+    Ok(match spec.nav {
         Navigation::After => BucketRange {
             lo: 0,
             hi: idxs.partition_point(|cand_idx| cand_idx.0 < plan.opos.0),
@@ -111,7 +104,7 @@ where
                 }
             }
         }
-    }
+    })
 }
 
 /// Test whether a child/field candidate item passes `KeyOrderGuard::AfterOwnerStart`.
@@ -194,32 +187,26 @@ fn peek_bucket<O, Owner, T>(
     kslot: usize,
     hash_val: KeyHash,
     range: BucketRange,
-) -> PeekIdx
+) -> Result<PeekIdx, WalkError>
 where
     O: BucketScanOrder,
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
     if range.is_empty() == Flag::Raised {
-        return PeekIdx::None;
+        return Ok(PeekIdx::None);
     }
-    let Some(bucket) = session_svc
-        .state
-        .sibling_index
-        .slots
-        .get(kslot)
-        .and_then(|idx_slot| idx_slot.buckets.get(&hash_val))
-    else {
-        return PeekIdx::None;
+    let Some(idx_slot) = session_svc.state.sibling_index.slots.get(kslot) else {
+        return Ok(PeekIdx::None);
     };
-    let idxs = match bucket {
-        SiblingBucket::One(single) => slice::from_ref(single),
-        SiblingBucket::Many(list) => list.as_slice(),
+    let Some(bucket) = idx_slot.buckets.get(&hash_val) else {
+        return Ok(PeekIdx::None);
     };
-    match idxs.get(O::peek_pos(range)).copied() {
+    let idxs = idx_slot.bucket_slice(bucket)?;
+    Ok(match idxs.get(O::peek_pos(range)).copied() {
         Some(idx) => PeekIdx::Some(idx),
         None => PeekIdx::None,
-    }
+    })
 }
 
 /// Zero-allocation sorted merge cursor over 1 or 2 `SiblingBucket` slices.
@@ -252,19 +239,19 @@ impl BucketCursor {
         &mut self,
         session_svc: &MatcherSessionService<'_, Owner, T>,
         kslot: usize,
-    ) -> PeekIdx
+    ) -> Result<PeekIdx, WalkError>
     where
         O: BucketScanOrder,
         Owner: MatcherServicePort,
         T: SyntaxTreeServicePort,
     {
-        let next_a = peek_bucket::<O, _, _>(session_svc, kslot, self.hash_a, self.range_a);
+        let next_a = peek_bucket::<O, _, _>(session_svc, kslot, self.hash_a, self.range_a)?;
         let next_b = if self.use_second == Flag::Raised {
-            peek_bucket::<O, _, _>(session_svc, kslot, self.hash_b, self.range_b)
+            peek_bucket::<O, _, _>(session_svc, kslot, self.hash_b, self.range_b)?
         } else {
             PeekIdx::None
         };
-        match (next_a, next_b) {
+        Ok(match (next_a, next_b) {
             (PeekIdx::None, PeekIdx::None) => PeekIdx::None,
             (PeekIdx::Some(idx_a), PeekIdx::None) => {
                 O::advance(&mut self.range_a);
@@ -289,7 +276,7 @@ impl BucketCursor {
                     PeekIdx::Some(idx_a)
                 }
             },
-        }
+        })
     }
 }
 
@@ -320,9 +307,9 @@ where
             HashedKey::Two(first, second) if second != first => (first, Flag::Raised, second),
             HashedKey::One(first) | HashedKey::Two(first, _) => (first, Flag::Lowered, first),
         };
-        let range_a = compute_bucket_range(self.svc, probe.kslot, hash_a, spec, plan);
+        let range_a = compute_bucket_range(self.svc, probe.kslot, hash_a, spec, plan)?;
         let range_b = if use_second == Flag::Raised {
-            compute_bucket_range(self.svc, probe.kslot, hash_b, spec, plan)
+            compute_bucket_range(self.svc, probe.kslot, hash_b, spec, plan)?
         } else {
             BucketRange { lo: 0, hi: 0 }
         };
@@ -374,7 +361,7 @@ where
                 expected_gen = rebuilt_gen;
                 cur_sidx = next_sidx;
             }
-            let PeekIdx::Some(cand_idx) = cursor.pop_next::<O, _, _>(self.svc, cur_kslot) else {
+            let PeekIdx::Some(cand_idx) = cursor.pop_next::<O, _, _>(self.svc, cur_kslot)? else {
                 break;
             };
             let (lookup, next_sidx) =

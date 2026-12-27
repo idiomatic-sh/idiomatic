@@ -36,6 +36,6 @@ pub enum BashVersion {
     Bash3,
     /// GNU Bash 4.4.
     Bash4,
-    /// GNU Bash 5.2 (latest supported by the linked grammar).
+    /// GNU Bash 5.2 (latest supported grammar dialect).
     Bash5,
 }

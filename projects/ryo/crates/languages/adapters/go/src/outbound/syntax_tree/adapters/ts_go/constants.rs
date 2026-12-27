@@ -1,25 +1,4 @@
-//! Lexical, grammar, parser-arena, and binding constants for the pure-Rust flat Go adapter.
-
-/// UTF-8 byte order mark skipped at the start of a Go source file.
-pub(super) const BOM: char = '\u{feff}';
-
-/// Initial preorder traversal stack capacity.
-pub(super) const WALK_STACK_INIT_CAP: usize = 32_usize;
-
-/// Estimated source bytes per Go AST node for upfront arena reservation.
-pub(super) const BYTES_PER_NODE_ESTIMATE: usize = 8_usize;
-
-/// Estimated source bytes per Go lexical token for upfront token reservation.
-pub(super) const BYTES_PER_TOKEN_ESTIMATE: usize = 5_usize;
-
-/// Minimum initial node buffer reservation for small Go files.
-pub(super) const MIN_NODE_CAP: usize = 32_usize;
-
-/// Minimum initial token buffer reservation for small Go files.
-pub(super) const MIN_TOKEN_CAP: usize = 32_usize;
-
-/// Sentinel node index indicating an absent draft child or sibling link.
-pub(super) const NONE_NODE: u32 = u32::MAX;
+//! Lexical, binding, and worker-storage retention constants for the pure-Rust flat Go adapter.
 
 /// Hexadecimal integer literal lowercase prefix.
 pub(super) const HEX_LOWER: &str = "0x";
@@ -64,15 +43,6 @@ pub(super) const PRIMARY_DECL: &str = "primary";
 
 /// Additional declaration item key for `SyntaxProperty::BindingDeclaration`.
 pub(super) const ADDITIONAL_DECL: &str = "additional";
-
-/// Retained flat-node capacity cap in worker-local `TsGoStorage`.
-pub(super) const NODES_RETAIN_CAP: usize = 4_096_usize;
-
-/// Retained pre-lexed token capacity cap in worker-local `TsGoStorage`.
-pub(super) const TOKENS_RETAIN_CAP: usize = 4_096_usize;
-
-/// Retained draft-node capacity cap in worker-local `TsGoStorage`.
-pub(super) const DRAFT_RETAIN_CAP: usize = 4_096_usize;
 
 /// Retained symbol capacity cap in worker-local `GoBindingsBuf`.
 pub(super) const BINDING_SYMBOLS_RETAIN_CAP: usize = 512_usize;

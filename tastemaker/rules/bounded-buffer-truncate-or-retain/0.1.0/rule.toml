@@ -176,10 +176,11 @@ include = ["**/*.rs"]
 
 [[scenarios]]
 id = "unbounded-self-truncate-and-retain-rejected"
-scenario = "Calling `self.buf.truncate(0)` or `self.items.retain(..)` without a companion `.shrink_to` / `.shrink_to_fit` is flagged."
+scenario = "Calling `self.buf.truncate(0)`, `self.items.retain(..)`, tuple-field `self.0.truncate(0)`, shrinking before truncating, or shrinking a different field is flagged."
 given.files.'src/lib.rs' = '''
 pub struct Worker {
     buf: Vec<u8>,
+    other: Vec<u8>,
     items: Vec<u32>,
 }
 
@@ -188,11 +189,29 @@ impl Worker {
         self.buf.truncate(0);
         self.items.retain(|&x| x > 0);
     }
+
+    pub fn shrink_wrong_order_or_field(&mut self) {
+        self.buf.shrink_to(64);
+        self.buf.truncate(0);
+        self.items.retain_mut(|x| *x > 0);
+        self.other.shrink_to(64);
+    }
+}
+
+pub struct TupleBuf(Vec<u8>);
+
+impl TupleBuf {
+    pub fn reset(&mut self) {
+        self.0.truncate(0);
+    }
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 8 },
   { path = "src/lib.rs", line = 9 },
+  { path = "src/lib.rs", line = 10 },
+  { path = "src/lib.rs", line = 15 },
+  { path = "src/lib.rs", line = 16 },
+  { path = "src/lib.rs", line = 25 },
 ]
 
 [[scenarios]]

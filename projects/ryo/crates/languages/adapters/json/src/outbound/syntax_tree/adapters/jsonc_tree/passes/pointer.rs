@@ -1,13 +1,15 @@
 //! Lazy O(N) parent-indexed, O(depth) zero-alloc RFC 6901 JSON Pointer (`QualifiedName`) resolver.
 
 use super::super::constants::{
-    PARSE_STACK_INIT_CAP, SCRATCH_RETAIN_BYTES, SCRATCH_RETAIN_SEGMENTS,
+    PARENT_STACK_INIT_CAP, SCRATCH_RETAIN_BYTES, SCRATCH_RETAIN_SEGMENTS,
 };
 use super::super::schemas;
-use super::super::types::{EscapePresence, FlatJsonNode, FlatKind, JsonNode, SourceText};
+use super::super::types::{JsonNode, SourceText};
 use super::facts;
 use core::cell::RefCell;
 use core::fmt::Write as _;
+use ryo_parser::FlatNode;
+use ryo_parser_json::{JsonEscapeState, JsonField, JsonNodeKind};
 
 /// Parent index and positional child index stored lazily only when `QualifiedName` is queried.
 #[derive(Clone, Copy)]
@@ -37,12 +39,12 @@ pub(in super::super) struct ParentTable {
 
 impl ParentTable {
     /// Build the dense parent and child-index table from flat preorder `nodes` in one linear O(N) pass.
-    pub(in super::super) fn build(nodes: &[FlatJsonNode]) -> Self {
+    pub(in super::super) fn build(nodes: &[FlatNode<JsonNodeKind, JsonField>]) -> Self {
         let mut slots = Vec::with_capacity(nodes.len());
-        let mut stack: Vec<OpenParent> = Vec::with_capacity(PARSE_STACK_INIT_CAP);
+        let mut stack: Vec<OpenParent> = Vec::with_capacity(PARENT_STACK_INIT_CAP);
         let mut raw_idx = 0_usize;
         while let Some(&flat) = nodes.get(raw_idx) {
-            let idx = u32::try_from(raw_idx).unwrap_or(u32::MAX);
+            let idx = schemas::usize_to_u32(raw_idx);
             if let Some(&top) = stack.last()
                 && top.subtree_end <= idx
             {
@@ -62,10 +64,11 @@ impl ParentTable {
                 parent,
                 child_index,
             });
-            if flat.subtree_end > idx.saturating_add(1_u32) {
+            let end_idx = u32::from(flat.subtree_end());
+            if end_idx > idx.saturating_add(1_u32) {
                 stack.push(OpenParent {
                     node_idx: idx,
-                    subtree_end: flat.subtree_end,
+                    subtree_end: end_idx,
                     child_count: 0_u32,
                 });
             }
@@ -132,7 +135,7 @@ impl PointerScratch {
     /// Populate `self.output` with the RFC 6901 JSON Pointer for `node`.
     fn fill_pointer(
         &mut self,
-        nodes: &[FlatJsonNode],
+        nodes: &[FlatNode<JsonNodeKind, JsonField>],
         parents: &ParentTable,
         node: JsonNode,
         source: SourceText<'_>,
@@ -155,17 +158,21 @@ impl PointerScratch {
             let Some(&parent_flat) = nodes.get(schemas::u32_to_usize(parent)) else {
                 return PointerLookup::Absent;
             };
-            match parent_flat.kind {
-                FlatKind::JsonText => break,
-                FlatKind::Member => {}
-                FlatKind::Object => {
+            match parent_flat.kind() {
+                JsonNodeKind::JsonText => break,
+                JsonNodeKind::Member => {}
+                JsonNodeKind::Object => {
                     self.segments
                         .push(PointerSeg::Key(cur.saturating_add(1_u32)));
                 }
-                FlatKind::Array => {
+                JsonNodeKind::Array => {
                     self.segments.push(PointerSeg::Index(slot.child_index));
                 }
-                FlatKind::String | FlatKind::Number | FlatKind::Boolean | FlatKind::Null => {
+                JsonNodeKind::String
+                | JsonNodeKind::EscapedString
+                | JsonNodeKind::Number
+                | JsonNodeKind::Boolean
+                | JsonNodeKind::Null => {
                     return PointerLookup::Absent;
                 }
             }
@@ -176,20 +183,19 @@ impl PointerScratch {
             match seg {
                 PointerSeg::Index(index) => {
                     self.output.push('/');
-                    if write!(self.output, "{index}").is_err() {
-                        debug_assert!(false, "writing to String is infallible");
-                    }
+                    let formatted = write!(self.output, "{index}");
+                    debug_assert!(formatted.is_ok(), "writing to String is infallible");
                 }
                 PointerSeg::Key(key_idx) => {
                     let Some(&key_flat) = nodes.get(schemas::u32_to_usize(key_idx)) else {
                         continue;
                     };
                     let inner = facts::string_inner_slice(key_flat, source);
-                    match key_flat.escaped {
-                        EscapePresence::Plain => {
+                    match key_flat.kind().escape_state() {
+                        JsonEscapeState::Plain => {
                             Self::push_rfc6901_segment(&mut self.output, inner);
                         }
-                        EscapePresence::Escaped => {
+                        JsonEscapeState::Escaped => {
                             self.key_buf.clear();
                             if self.key_buf.capacity() > SCRATCH_RETAIN_BYTES {
                                 self.key_buf.shrink_to(SCRATCH_RETAIN_BYTES);
@@ -236,7 +242,7 @@ fn restore_pointer_scratch(mut local: PointerScratch, scratch: &RefCell<PointerS
 /// Materialize the exact RFC 6901 JSON Pointer for `node` into reusable scratch without holding a `RefCell` borrow across `inspect`.
 #[inline]
 pub(in super::super) fn with_pointer<R>(
-    nodes: &[FlatJsonNode],
+    nodes: &[FlatNode<JsonNodeKind, JsonField>],
     parents: &ParentTable,
     node: JsonNode,
     source: SourceText<'_>,

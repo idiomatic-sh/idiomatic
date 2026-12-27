@@ -2,7 +2,8 @@
 name = "bang-on-constructor-app"
 comparison = "full"
 files = { "Case.hs" = "{-# LANGUAGE BangPatterns #-}\nmodule Case where\nfoo !(Just x) = x\n" }
-expected = [{ rule = "redundant-bang-pattern", file = "Case.hs", start = 51, end = 61 }]
+# Bang pattern `!(Just x)` starts at `!` (byte 52); previous `start = 51` included leading space due to tree-sitter-haskell's external scanner.
+expected = [{ rule = "redundant-bang-pattern", file = "Case.hs", start = 52, end = 61 }]
 
 [[cases]]
 name = "no-bang-negative"

@@ -75,13 +75,9 @@ pub(super) fn visit_control_stmt<'ast>(
 ) -> Result<(), ArenaHandleError> {
     match stmt {
         Stmt::For(stmt_for) => {
-            semantic_expr::visit_expr(visitor.driver, &stmt_for.iter)?;
+            visitor.visit_expr(&stmt_for.iter)?;
             visitor.driver.branch_depth.0 += 1;
-            semantic_expr::visit_target(
-                visitor.driver,
-                &stmt_for.target,
-                semantic_expr::TargetBindingKind::LoopVar,
-            )?;
+            visitor.visit_target(&stmt_for.target, semantic_expr::TargetBindingKind::LoopVar)?;
             visitor.stack.push(StmtWork::DecBranchDepth);
             if !stmt_for.orelse.is_empty() {
                 visitor.stack.push(StmtWork::BranchBody(&stmt_for.orelse));
@@ -89,7 +85,7 @@ pub(super) fn visit_control_stmt<'ast>(
             visitor.stack.push(StmtWork::BranchBody(&stmt_for.body));
         }
         Stmt::While(stmt_while) => {
-            semantic_expr::visit_expr(visitor.driver, &stmt_while.test)?;
+            visitor.visit_expr(&stmt_while.test)?;
             visitor.driver.branch_depth.0 += 1;
             visitor.stack.push(StmtWork::DecBranchDepth);
             if !stmt_while.orelse.is_empty() {
@@ -98,7 +94,7 @@ pub(super) fn visit_control_stmt<'ast>(
             visitor.stack.push(StmtWork::BranchBody(&stmt_while.body));
         }
         Stmt::If(stmt_if) => {
-            semantic_expr::visit_expr(visitor.driver, &stmt_if.test)?;
+            visitor.visit_expr(&stmt_if.test)?;
             visitor.driver.branch_depth.0 += 1;
             visitor.stack.push(StmtWork::DecBranchDepth);
             for clause in stmt_if.elif_else_clauses.iter().rev() {
@@ -108,19 +104,15 @@ pub(super) fn visit_control_stmt<'ast>(
         }
         Stmt::With(stmt_with) => {
             for item in &stmt_with.items {
-                semantic_expr::visit_expr(visitor.driver, &item.context_expr)?;
+                visitor.visit_expr(&item.context_expr)?;
                 if let Some(vars) = &item.optional_vars {
-                    semantic_expr::visit_target(
-                        visitor.driver,
-                        vars,
-                        semantic_expr::TargetBindingKind::WithItemVar,
-                    )?;
+                    visitor.visit_target(vars, semantic_expr::TargetBindingKind::WithItemVar)?;
                 }
             }
             push_stmts(visitor, &stmt_with.body);
         }
         Stmt::Match(stmt_match) => {
-            semantic_expr::visit_expr(visitor.driver, &stmt_match.subject)?;
+            visitor.visit_expr(&stmt_match.subject)?;
             visitor.driver.branch_depth.0 += 1;
             visitor.stack.push(StmtWork::DecBranchDepth);
             for case in stmt_match.cases.iter().rev() {
@@ -175,7 +167,7 @@ pub(super) fn step_elif_else<'ast>(
     clause: &'ast ElifElseClause,
 ) -> Result<(), ArenaHandleError> {
     if let Some(test) = &clause.test {
-        semantic_expr::visit_expr(visitor.driver, test)?;
+        visitor.visit_expr(test)?;
     }
     visitor.stack.push(StmtWork::BranchBody(&clause.body));
     Ok(())
@@ -186,10 +178,10 @@ pub(super) fn step_match_case<'ast>(
     visitor: &mut StmtVisitor<'ast, '_, '_>,
     case: &'ast MatchCase,
 ) -> Result<(), ArenaHandleError> {
-    semantic_targets::visit_pattern(visitor.driver, &case.pattern)?;
+    semantic_targets::visit_pattern(visitor.driver, &mut visitor.expr_queue, &case.pattern)?;
     let saved = visitor.driver.arena.push_branch();
     if let Some(guard) = &case.guard {
-        semantic_expr::visit_expr(visitor.driver, guard)?;
+        visitor.visit_expr(guard)?;
     }
     visitor.stack.push(StmtWork::RestoreBranch(saved));
     push_stmts(visitor, &case.body);
@@ -203,7 +195,7 @@ pub(super) fn step_except_handler<'ast>(
 ) -> Result<(), ArenaHandleError> {
     let ExceptHandler::ExceptHandler(except_handler) = handler;
     if let Some(exc_type) = &except_handler.type_ {
-        semantic_expr::visit_expr(visitor.driver, exc_type)?;
+        visitor.visit_expr(exc_type)?;
     }
     let cleanup = if let Some(name) = &except_handler.name {
         let scope = visitor.driver.arena.scope_id;

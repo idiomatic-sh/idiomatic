@@ -4,81 +4,17 @@ use super::super::constants::{EMPTY_SUFFIX, PERCENT_SUFFIX};
 use super::super::types::{
     CssFloat, CssInt, CssNodeRecord, CssSlice, CssSource, DecodedRange, FactMiss, NumericParts,
 };
-use super::expr_key;
 use crate::domain::fields::types::Role;
-use core::fmt::Write as _;
 use cssparser::{Parser, Token};
-use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    ExpressionKey, SyntaxValue, encode_float_order,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::SyntaxToken;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset, SyntaxProperty};
-
-/// Resolve a pure CSS syntax property on a structural `CssNodeRecord`.
-pub(in super::super) fn node_fact(
-    record: &CssNodeRecord,
-    decoded_text: CssSlice<'_>,
-    source: CssSource<'_>,
-    bom: Offset,
-    property: SyntaxProperty,
-) -> Result<SyntaxValue, FactMiss> {
-    match property {
-        SyntaxProperty::StaticName => match record.name {
-            DecodedRange::Absent => Err(FactMiss::Inapplicable),
-            DecodedRange::Present { start, end } => {
-                let from = usize::try_from(start.0).unwrap_or(0);
-                let to = usize::try_from(end.0).unwrap_or(0);
-                decoded_text
-                    .0
-                    .get(from..to)
-                    .map(|text| SyntaxValue::Text(text.into()))
-                    .ok_or(FactMiss::Inapplicable)
-            }
-        },
-        SyntaxProperty::ExpressionKey => expr_key::node_expression_key(record, source, bom),
-        SyntaxProperty::StringDecoded
-        | SyntaxProperty::StringRaw
-        | SyntaxProperty::StringEscaped
-        | SyntaxProperty::NumericValue
-        | SyntaxProperty::NumericFloat
-        | SyntaxProperty::NumericDigits
-        | SyntaxProperty::NumericSuffix
-        | SyntaxProperty::NumericOrder
-        | SyntaxProperty::ExpressionPure
-        | SyntaxProperty::NumericRadix
-        | SyntaxProperty::NumericExact
-        | SyntaxProperty::RangeStart
-        | SyntaxProperty::RangeEnd
-        | SyntaxProperty::QualifiedName
-        | SyntaxProperty::DecorationTarget
-        | SyntaxProperty::DecorationArguments
-        | SyntaxProperty::DecorationItem
-        | SyntaxProperty::BindingId
-        | SyntaxProperty::BindingKind
-        | SyntaxProperty::BindingState
-        | SyntaxProperty::BindingAccess
-        | SyntaxProperty::BindingReads
-        | SyntaxProperty::BindingWrites
-        | SyntaxProperty::BindingDepth
-        | SyntaxProperty::BindingValueReads
-        | SyntaxProperty::BindingDeclaration
-        | SyntaxProperty::BindingTarget
-        | SyntaxProperty::ConstantKey
-        | SyntaxProperty::ScopeId
-        | SyntaxProperty::FlowReachable
-        | SyntaxProperty::FlowImplicitReturn
-        | SyntaxProperty::FlowPath
-        | SyntaxProperty::PatternStatus
-        | SyntaxProperty::PatternFlags
-        | SyntaxProperty::PatternCharacter
-        | SyntaxProperty::PatternClass
-        | SyntaxProperty::PatternSequence
-        | SyntaxProperty::PatternIssue
-        | SyntaxProperty::PatternReference => Err(FactMiss::Inapplicable),
-    }
-}
 
 /// Borrow a zero-copy UTF-8 text slice for a node-local CSS syntax property when applicable.
 pub(in super::super) fn borrowed_node_text<'a>(
@@ -516,7 +452,7 @@ fn token_numeric_fact(
             }
             Err(FactMiss::Inapplicable)
         }
-        SyntaxProperty::NumericOrder => encode_float_order(extracted.value),
+        SyntaxProperty::NumericOrder => Ok(encode_float_order(extracted.value.0)),
         SyntaxProperty::ExpressionKey
         | SyntaxProperty::ExpressionPure
         | SyntaxProperty::NumericRadix
@@ -598,23 +534,4 @@ fn split_numeric_parts(raw: CssSlice<'_>) -> NumericParts<'_> {
         digits,
         has_float_syntax,
     }
-}
-
-/// Encode an IEEE-754 `f64` into a lexicographically sortable order key (normalizing `-0.0` to `+0.0`).
-fn encode_float_order(value: CssFloat) -> Result<SyntaxValue, FactMiss> {
-    if value.0.is_nan() {
-        return Err(FactMiss::Inapplicable);
-    }
-    let normalized = if value.0 == 0.0_f64 { 0.0_f64 } else { value.0 };
-    let bits = normalized.to_bits();
-    let ordered = if (bits & (1_u64 << 63_u32)) != 0 {
-        !bits
-    } else {
-        bits ^ (1_u64 << 63_u32)
-    };
-    let mut key = String::with_capacity(17);
-    if write!(key, "f{ordered:016x}").is_err() {
-        return Err(FactMiss::Inapplicable);
-    }
-    Ok(SyntaxValue::Text(key.into()))
 }

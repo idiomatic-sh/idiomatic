@@ -482,6 +482,9 @@ impl<'a> DescAncScanner<'a> {
                     self.stack
                         .push((&edge.target, upward_steps, downward_steps));
                 }
+                Navigation::Descendant if edge.key != EdgeKey::Unkeyed => {
+                    return DescAncDepth::Full;
+                }
                 Navigation::Field(_) | Navigation::Child | Navigation::Descendant => {
                     self.stack
                         .push((&edge.target, upward_steps, downward_steps.saturating_add(1)));

@@ -555,3 +555,118 @@ fn capabilities_declare_verbatim_or_backslash_escaped_static_names() {
         RawNameNormalization::VerbatimOrBackslashEscaped
     );
 }
+
+#[test]
+#[should_panic(expected = "invalid GoNode index 999999")]
+fn r6_20_invalid_go_node_lookup_fails_loudly_instead_of_fabricating_source_file() {
+    use super::adapter::{SyntaxTreeTsGoAdapter, TsGoTreeService};
+    use super::schemas;
+    use super::types::{GoNode, SourceText, TsGoTreeInput};
+    use ryo_parser::{ParserSessionServicePort as _, ParserSource};
+    use ryo_parser_go::{GoParser, GoParserSession};
+
+    let src = "package p\n";
+    let mut storage = SyntaxTreeTsGoAdapter::new(QuietKit).storage();
+    let summary = {
+        let mut session = GoParserSession::from((&GoParser, &mut storage.parser));
+        let parsed = session
+            .parse(ParserSource::from(src))
+            .expect("parse valid Go source");
+        parsed.extra
+    };
+    let flat_tree = storage.parser.tree().expect("valid flat tree");
+    let nodes = flat_tree.as_slice();
+    let root_node = nodes[0];
+    let kit = QuietKit;
+    let tree = TsGoTreeService::from(TsGoTreeInput {
+        nodes,
+        root_node,
+        parents: storage.parser.parents(),
+        operators: storage.parser.operators(),
+        tokens: storage.parser.tokens(),
+        token_kinds: schemas::build_token_mask(summary),
+        source: SourceText(src),
+        instruments: &kit,
+        bindings: &mut storage.bindings,
+        comments: &mut storage.comments,
+    });
+    let _facts = tree.node(GoNode(999_999_u32));
+}
+
+#[test]
+fn r6_18_index_call_records_value_binding_reads_on_callee_and_index() {
+    struct IndexCallCheck {
+        fs_reads: i64,
+        i_reads: i64,
+        saw_index_expr: bool,
+    }
+    struct IndexCallWalk<'a, T>(&'a mut IndexCallCheck, &'a T);
+    impl<'a, T> From<(&'a mut IndexCallCheck, &'a T)> for IndexCallWalk<'a, T> {
+        fn from((check, tree): (&'a mut IndexCallCheck, &'a T)) -> Self {
+            Self(check, tree)
+        }
+    }
+    impl TreeConsumerServicePort for IndexCallCheck {
+        fn finish_unreported(&mut self) {}
+        fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+        type Walk<'a, T: SyntaxTreeServicePort + 'a>
+            = IndexCallWalk<'a, T>
+        where
+            Self: 'a;
+    }
+    impl<T: SyntaxTreeServicePort> TreeWalkServicePort for IndexCallWalk<'_, T> {
+        fn run(&mut self) -> Result<(), WalkError> {
+            let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
+            let index_kind = syntax_types::kind_bits(Kind::Node(Node::IndexExpression));
+            let mut stack = vec![self.1.root()];
+            let mut children = Vec::new();
+            while let Some(node) = stack.pop() {
+                let facts = self.1.node(node);
+                if facts.kind == index_kind {
+                    self.0.saw_index_expr = true;
+                }
+                if facts.kind == ident_kind
+                    && let SyntaxValue::Text(name) =
+                        self.1.fact(node, SyntaxProperty::StaticName)?
+                    && self.1.fact(node, SyntaxProperty::BindingAccess)?
+                        == SyntaxValue::BindingAccess(BindingAccess::Read)
+                {
+                    if name == "fs" {
+                        self.0.fs_reads += 1_i64;
+                    } else if name == "i" {
+                        self.0.i_reads += 1_i64;
+                    } else {
+                        // Other identifier.
+                    }
+                }
+                children.clear();
+                self.1.children(node, &mut children);
+                for child in children.iter().rev().copied() {
+                    stack.push(child);
+                }
+            }
+            Ok(())
+        }
+    }
+
+    let src = "package p\nfunc f(fs []func(), i int) { fs[i]() }\n";
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+    let mut check = IndexCallCheck {
+        fs_reads: 0_i64,
+        i_reads: 0_i64,
+        saw_index_expr: false,
+    };
+    let status = open_outbound(
+        &adapter,
+        &mut check,
+        &mut storage,
+        NameText::from("index_call.go"),
+        ByteSlice::from(src.as_bytes()),
+    )
+    .expect("parse index call");
+    assert_eq!(status, SyntaxAcceptance::Accepted);
+    assert!(check.saw_index_expr, "fs[i]() must emit IndexExpression");
+    assert_eq!(check.fs_reads, 1_i64, "fs must have 1 value Read");
+    assert_eq!(check.i_reads, 1_i64, "i must have 1 value Read");
+}

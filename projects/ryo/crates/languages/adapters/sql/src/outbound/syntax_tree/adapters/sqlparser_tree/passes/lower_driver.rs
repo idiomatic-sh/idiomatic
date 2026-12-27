@@ -1,13 +1,81 @@
 //! Single shared iterative worklist driver unifying all SQL AST lowering modules.
 
-use super::super::types::{LowerError, SqlLabel, SqlNode, TokenLookback};
+use super::super::types::{DecodedRange, LowerError, SqlLabel, SqlNode, TokenLookback};
 use super::builder::LowerCtx;
 use super::lower;
 use super::lower_expr::{self, ExprStep};
 use super::lower_from::{self, FromStep};
 use super::lower_query::{self, QueryStep};
 use super::lower_query_clauses::{self, ClauseStep};
-use sqlparser::ast::Statement;
+use ryo_language::{ByteSpan, Offset};
+use sqlparser::ast::{CaseWhen, Expr as Ex, Statement};
+
+/// Closed optional SQL expression reference for `CASE`, `SUBSTRING`, `TRIM`, `LIKE`, and `OVERLAY`.
+#[derive(Clone, Copy)]
+pub(super) enum OptionalExpr<'a> {
+    /// Expression is omitted.
+    Absent,
+    /// Expression is present.
+    Present(&'a Ex),
+}
+
+/// Whether a predicate (`IS [NOT] NULL`, `[NOT] EXISTS`) carries a `NOT` modifier.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Negation {
+    /// Positive form (`IS NULL`, `EXISTS`).
+    Positive,
+    /// Negated form (`IS NOT NULL`, `NOT EXISTS`).
+    Negated,
+}
+
+/// Whether a `WindowSpec` scheduled an `ORDER BY` node onto `driver.results`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OrderByPresence {
+    /// Window specification has no `ORDER BY` list.
+    Absent,
+    /// Window specification pushed one `OrderByClause` atop its partition expressions.
+    Present,
+}
+
+/// Origin context of a lowered `WindowSpec` (`OVER (...)` vs `WINDOW w AS (...)`).
+#[derive(Clone, Copy)]
+pub(super) enum WindowOrigin {
+    /// Inline `OVER (...)` specification attached to a function call.
+    Over {
+        /// Byte offset immediately after the function call's closing `)`.
+        after: Offset,
+    },
+    /// Named `WINDOW w AS (...)` definition attached to a `SELECT` clause.
+    Named {
+        /// Span of the window identifier `w`.
+        name_span: ByteSpan,
+        /// Interned window name in `decoded_text`.
+        name: DecodedRange,
+    },
+}
+
+/// Whether `Expr::Cast` carries a `FORMAT` clause after the target data type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CastFormatPresence {
+    /// Standard `CAST(expr AS type)` without `FORMAT`.
+    Absent,
+    /// `CAST(expr AS type FORMAT ...)`.
+    Present,
+}
+
+/// Borrowed components of a SQL `CASE` expression for worklist lowering.
+pub(super) struct CaseSpec<'a> {
+    /// Span of the leading `CASE` keyword.
+    pub(super) case_span: ByteSpan,
+    /// Span of the closing `END` keyword.
+    pub(super) end_span: ByteSpan,
+    /// Optional `CASE <operand>` expression.
+    pub(super) operand: OptionalExpr<'a>,
+    /// `WHEN ... THEN ...` branches in source order.
+    pub(super) conditions: &'a [CaseWhen],
+    /// Optional `ELSE <expr>` result.
+    pub(super) else_result: OptionalExpr<'a>,
+}
 
 /// Unified pending work item across statement, query, clause, FROM/JOIN, and expression lowering.
 pub(super) enum LowerStep<'a> {

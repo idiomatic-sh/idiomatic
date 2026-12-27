@@ -4,8 +4,9 @@ use super::super::constants::{DECIMAL_RADIX, HTML_WHITESPACE};
 use super::super::schemas;
 use super::super::types::{FactMiss, HtmlInner, HtmlNode, HtmlNumberForm, SourceText};
 use crate::domain::fields::types::Field;
-use core::fmt::Write as _;
-use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    ExpressionKey, SyntaxValue, encode_float_order, encode_i128_order,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
@@ -344,35 +345,14 @@ fn numeric_order_key(trimmed: &str, form: HtmlNumberForm) -> Result<SyntaxValue,
                 debug_assert!(!err.to_string().is_empty(), "parse error must be non-empty");
                 FactMiss::Overflow
             })?;
-            let magnitude = signed.unsigned_abs();
-            let (tag, bits) = if signed < 0_i128 {
-                ('0', !magnitude)
-            } else {
-                ('1', magnitude)
-            };
-            let mut key = String::with_capacity(34_usize);
-            if write!(key, "i{tag}{bits:032x}").is_err() {
-                return Err(FactMiss::Overflow);
-            }
-            Ok(SyntaxValue::Text(key.into()))
+            Ok(encode_i128_order(signed))
         }
         HtmlNumberForm::Float => {
             let parsed = trimmed.parse::<f64>().map_err(|err| {
                 debug_assert!(!err.to_string().is_empty(), "parse error must be non-empty");
                 FactMiss::Inapplicable
             })?;
-            let normalized = if parsed == 0.0_f64 { 0.0_f64 } else { parsed };
-            let bits = normalized.to_bits();
-            let ordered = if (bits & (1_u64 << 63_u32)) != 0_u64 {
-                !bits
-            } else {
-                bits ^ (1_u64 << 63_u32)
-            };
-            let mut key = String::with_capacity(17_usize);
-            if write!(key, "f{ordered:016x}").is_err() {
-                return Err(FactMiss::Overflow);
-            }
-            Ok(SyntaxValue::Text(key.into()))
+            Ok(encode_float_order(parsed))
         }
     }
 }

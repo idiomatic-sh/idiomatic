@@ -10,8 +10,8 @@ use super::cacheable::{
 use super::descendant::DescendantKeyCtx;
 use super::summary::EdgeTargetId;
 use super::{
-    FramePhase, KeyFrame, KeyInferState, KeyedNestedScope, KeyedNestedSibling, PendingPost,
-    SIBLING_NONE, SiblingSlotNode,
+    BoundedFrameIdx, FramePhase, KeyFrame, KeyInferState, KeyedNestedScope, KeyedNestedSibling,
+    PendingPost, SIBLING_NONE, SiblingSlotNode,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_relations::description::types::FieldMultiplicity;
@@ -52,9 +52,21 @@ pub(super) struct KeyInferEngine<'a, 'b> {
     pub(super) state: KeyInferState<'b>,
     /// Active DFS frame stack.
     pub(super) stack: Vec<KeyFrame<'a>>,
+    /// Stack indices of enclosing frames carrying `KeyedNestedScope::Active`.
+    pub(super) active_keyed_frames: Vec<usize>,
 }
 
 impl<'a> KeyInferEngine<'a, '_> {
+    /// Record `slot` in `owner_set`, `undo_slots`, and `owner_slot_pos` if not already visible.
+    #[inline]
+    fn insert_owner_slot(&mut self, slot: Count) {
+        if self.state.owner_set.insert(slot) {
+            let pos = self.state.undo_slots.len();
+            self.state.undo_slots.push(slot);
+            self.state.owner_slot_pos.extend([(slot, pos)]);
+        }
+    }
+
     /// Enter a non-leaf `StructuralMatch`, recording its capture slot and pushing its stack frame.
     pub(super) fn push_shape_frame(
         &mut self,
@@ -73,16 +85,35 @@ impl<'a> KeyInferEngine<'a, '_> {
             },
             KeyedNestedSibling::Absent => KeyedNestedScope::None,
         };
+        let (prev_top, prev_strict_bounded, prev_nearest_bounded) = match self.stack.last() {
+            Some(parent) => (
+                parent.top_keyed_watermark,
+                parent.strict_bounded_keyed_watermark,
+                parent.nearest_bounded_idx,
+            ),
+            None => (0_usize, 0_usize, BoundedFrameIdx::None),
+        };
+        let my_idx = self.stack.len();
+        let top_keyed_watermark = match keyed_nested {
+            KeyedNestedScope::Active {
+                outer_watermark, ..
+            } => prev_top.max(outer_watermark),
+            KeyedNestedScope::None => prev_top,
+        };
+        let strict_bounded_keyed_watermark = if entry_seal == Seal::Exists {
+            prev_strict_bounded
+        } else {
+            prev_top
+        };
+        let nearest_bounded_idx = if entry_seal == Seal::Exists {
+            prev_nearest_bounded
+        } else {
+            BoundedFrameIdx::At(my_idx)
+        };
         match shape.capture {
-            CaptureMode::Project => {
-                if self.state.owner_set.insert(Count(0)) {
-                    self.state.undo_slots.push(Count(0));
-                }
-            }
+            CaptureMode::Project => self.insert_owner_slot(Count(0)),
             CaptureMode::Operand(index) | CaptureMode::KeyOnly(index) => {
-                if self.state.owner_set.insert(index) {
-                    self.state.undo_slots.push(index);
-                }
+                self.insert_owner_slot(index);
             }
             CaptureMode::Local => {}
         }
@@ -90,12 +121,17 @@ impl<'a> KeyInferEngine<'a, '_> {
         if let ShapeSlot::Slot(slot) = self.state.summary.direct_user_slot(shape_id) {
             collected_bound.push(slot);
         }
+        if matches!(keyed_nested, KeyedNestedScope::Active { .. }) {
+            self.active_keyed_frames.push(my_idx);
+        }
         self.stack.push(KeyFrame {
             shape_id,
             edge_cursor: 0,
             enclosing,
-            entry_seal,
             keyed_nested,
+            top_keyed_watermark,
+            strict_bounded_keyed_watermark,
+            nearest_bounded_idx,
             watermark,
             phase: FramePhase::Direct,
             remaining: shape.edges.iter_mut(),
@@ -109,26 +145,43 @@ impl<'a> KeyInferEngine<'a, '_> {
         });
     }
 
-    /// Compute the minimum `undo_slots` watermark permitted for `owner` when inferring a key on `edge`.
-    fn min_allowed_owner_watermark(&self, target_id: usize, edge: &StructuralEdge) -> usize {
-        let mut min_watermark = 0_usize;
-        let mut crossed_bounded = if edge.seal == Seal::Exists {
-            SeenRef::No
-        } else {
-            SeenRef::Yes
+    /// Compute the minimum `undo_slots` watermark permitted for `owner` in O(1) when no keyed nested scope is active.
+    fn min_allowed_owner_watermark(&mut self, target_id: usize, edge: &StructuralEdge) -> usize {
+        self.state.frame_inspections = self.state.frame_inspections.saturating_add(1);
+        if self.active_keyed_frames.is_empty() {
+            return 0_usize;
+        }
+        let Some(top) = self.stack.last() else {
+            return 0_usize;
         };
-        for frame in self.stack.iter().rev() {
+        if edge.seal != Seal::Exists {
+            return top.top_keyed_watermark;
+        }
+        let mut min_watermark = top.strict_bounded_keyed_watermark;
+        let stop_below = match top.nearest_bounded_idx {
+            BoundedFrameIdx::None => 0_usize,
+            BoundedFrameIdx::At(idx) => idx,
+        };
+        for &frame_idx in self.active_keyed_frames.iter().rev() {
+            if frame_idx < stop_below {
+                break;
+            }
+            self.state.frame_inspections = self.state.frame_inspections.saturating_add(1);
+            let Some(frame) = self.stack.get(frame_idx) else {
+                break;
+            };
             if let KeyedNestedScope::Active {
                 sibling,
                 outer_watermark,
             } = frame.keyed_nested
-                && (crossed_bounded == SeenRef::Yes
-                    || self.state.summary.slot_presence(target_id, sibling) == SlotPresence::Bound)
             {
-                min_watermark = min_watermark.max(outer_watermark);
-            }
-            if frame.entry_seal != Seal::Exists {
-                crossed_bounded = SeenRef::Yes;
+                if outer_watermark <= min_watermark {
+                    break;
+                }
+                if self.state.summary.slot_presence(target_id, sibling) == SlotPresence::Bound {
+                    min_watermark = outer_watermark;
+                    break;
+                }
             }
         }
         min_watermark
@@ -142,10 +195,12 @@ impl<'a> KeyInferEngine<'a, '_> {
         if let Some(tail) = self.state.undo_slots.get(min_watermark..) {
             self.state.restricted_owners.extend(tail.iter().copied());
         }
-        for frame in &self.stack {
-            if let KeyedNestedScope::Active {
-                outer_watermark, ..
-            } = frame.keyed_nested
+        for &frame_idx in &self.active_keyed_frames {
+            self.state.frame_inspections = self.state.frame_inspections.saturating_add(1);
+            if let Some(frame) = self.stack.get(frame_idx)
+                && let KeyedNestedScope::Active {
+                    outer_watermark, ..
+                } = frame.keyed_nested
                 && outer_watermark <= min_watermark
             {
                 self.state.remove_skipped_slots(&frame.skipped_slots);
@@ -174,12 +229,15 @@ impl<'a> KeyInferEngine<'a, '_> {
         };
         if let ShapeSlot::Slot(owner) = key_owner
             && !bound.is_empty()
+            && !self.active_keyed_frames.is_empty()
         {
-            let owner_pos = self.state.undo_slots.iter().position(|slot| *slot == owner);
-            for frame in &mut self.stack {
-                if let KeyedNestedScope::Active {
-                    outer_watermark, ..
-                } = frame.keyed_nested
+            let owner_pos = self.state.owner_slot_pos.get(&owner).copied();
+            for &frame_idx in &self.active_keyed_frames {
+                self.state.frame_inspections = self.state.frame_inspections.saturating_add(1);
+                if let Some(frame) = self.stack.get_mut(frame_idx)
+                    && let KeyedNestedScope::Active {
+                        outer_watermark, ..
+                    } = frame.keyed_nested
                 {
                     let is_outer = owner_pos.is_some_and(|pos| pos < outer_watermark);
                     if is_outer || frame.skipped_slots.contains(&owner) {
@@ -215,9 +273,7 @@ impl<'a> KeyInferEngine<'a, '_> {
                 }
             }
             for slot in bound {
-                if self.state.owner_set.insert(slot) {
-                    self.state.undo_slots.push(slot);
-                }
+                self.insert_owner_slot(slot);
             }
         }
     }
@@ -368,9 +424,16 @@ impl<'a> KeyInferEngine<'a, '_> {
                 let Some(popped) = self.stack.pop() else {
                     return;
                 };
+                if matches!(popped.keyed_nested, KeyedNestedScope::Active { .. })
+                    && self.active_keyed_frames.pop().is_some()
+                {
+                    // Popped active keyed nested scope index.
+                }
                 for slot in self.state.undo_slots.drain(popped.watermark..) {
-                    if self.state.owner_set.remove(&slot) {
-                        // Unwound a slot inserted by this frame.
+                    if self.state.owner_set.remove(&slot)
+                        && self.state.owner_slot_pos.remove(&slot).is_some()
+                    {
+                        // Unwound owner slot position.
                     }
                 }
                 if let Some(parent) = self.stack.last_mut()

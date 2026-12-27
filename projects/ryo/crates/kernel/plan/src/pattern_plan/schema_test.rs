@@ -133,11 +133,11 @@ fn lowers_correlated_not_exists_joins_and_file_stream_or_groups() {
 #[test]
 fn stage1_cartesian_guard_rejects_unkeyed_distinct_multi_valued_fields_and_accepts_singleton_or_keyed()
  {
+    use ryo_relations::description::types::FieldCode;
     use ryo_relations::description::types::{
         MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
         SyntaxPropertyMask,
     };
-    use ryo_tree::tree_read::types::FieldCode;
 
     let vocabulary = KindVocabulary {
         grammar: Vec::new(),
@@ -209,11 +209,11 @@ fn stage1_cartesian_guard_rejects_unkeyed_distinct_multi_valued_fields_and_accep
 
 #[test]
 fn stage1_cartesian_guard_rejects_multi_valued_named_wrapper_fanout() {
+    use ryo_relations::description::types::FieldCode;
     use ryo_relations::description::types::{
         MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
         SyntaxPropertyMask,
     };
-    use ryo_tree::tree_read::types::FieldCode;
 
     // R4-P0-04: Independent captured traversals through a named multi-valued wrapper field
     // (`list.elts` on `[1, 2, 3] + [4, 5, 6]`) must be rejected by the logical Stage-1 guard.

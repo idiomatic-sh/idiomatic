@@ -58,9 +58,12 @@ fn sdk_multi_file_validates_invalid_requests_at_resource_boundary() {
     let provider = bound_demo("demo-provider", Arc::new(AtomicUsize::new(0_usize)));
     let compiled = CompiledMultiFileQuery::compile(provider, &duplicate_body_spec())
         .expect("compile multi-file query");
-    let registry = ProviderRegistry::empty().with_provider(compiled.provider_descriptor());
-    let mut runner =
-        registry.build_multi_file_runner(compiled, MultiFileRunConfig::single_worker());
+    let registry = ProviderRegistry::empty()
+        .with_provider(compiled.provider_descriptor())
+        .expect("register provider");
+    let mut runner = registry
+        .build_multi_file_runner(compiled, MultiFileRunConfig::single_worker())
+        .expect("build multi-file runner");
 
     assert_eq!(
         runner.run_multi(MultiFileRunRequest {
@@ -123,12 +126,10 @@ fn sdk_multi_file_executes_extract_and_compare_end_to_end() {
     );
 
     let compiled = CompiledMultiFileQuery::compile(provider, &spec).expect("compile multi-file");
-    let registry = ProviderRegistry::empty().with_provider(compiled.provider_descriptor());
-    let mut runner = registry.build_multi_file_runner(
+    let workers = ExecutionWorkers::Parallel(NonZeroUsize::new(2_usize).expect("2"));
+    let mut runner = crate::factory::new_multi_file(
         compiled,
-        MultiFileRunConfig::single_worker().with_workers(ExecutionWorkers::Parallel(
-            NonZeroUsize::new(2_usize).expect("2"),
-        )),
+        MultiFileRunConfig::single_worker().with_workers(workers),
     );
 
     let report = runner
@@ -257,11 +258,10 @@ fn sdk_multi_file_retains_distinct_ordinary_stage_one_match_programs_in_one_sess
     assert_eq!(compiled_ident.summary().match_clauses, 1_usize);
     assert_eq!(compiled_block.summary().match_clauses, 1_usize);
 
-    let registry = ProviderRegistry::empty();
     let mut runner_ident =
-        registry.build_multi_file_runner(compiled_ident, MultiFileRunConfig::single_worker());
+        crate::factory::new_multi_file(compiled_ident, MultiFileRunConfig::single_worker());
     let mut runner_block =
-        registry.build_multi_file_runner(compiled_block, MultiFileRunConfig::single_worker());
+        crate::factory::new_multi_file(compiled_block, MultiFileRunConfig::single_worker());
 
     let request = MultiFileRunRequest {
         files: vec![
@@ -463,8 +463,7 @@ fn sdk_compile_rejects_unsupported_provider_capabilities_and_reordered_hosted_co
         },
     )
     .expect("compile hosted schema query");
-    let mut runner = ProviderRegistry::empty()
-        .build_multi_file_runner(compiled, MultiFileRunConfig::single_worker());
+    let mut runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
     let mismatch = runner.run_multi(MultiFileRunRequest {
         files: vec![SourceFile {
             path: BatchPath(String::from("src/a.demo")),
@@ -510,8 +509,7 @@ fn sdk_negative_stage_two_excludes_rejected_files_and_preserves_diagnostics() {
         },
     )
     .expect("compile negative compare query");
-    let mut runner = ProviderRegistry::empty()
-        .build_multi_file_runner(compiled, MultiFileRunConfig::single_worker());
+    let mut runner = crate::factory::new_multi_file(compiled, MultiFileRunConfig::single_worker());
     let batch = vec![
         SourceFile {
             path: BatchPath(String::from("src/with_def.demo")),

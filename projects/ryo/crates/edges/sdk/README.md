@@ -120,8 +120,12 @@ let compiled = CompiledQuery::compile(provider, &QueryPackSpec {
     rules: vec![RuleSource { name: String::from("r0"), source: String::from("match x: item; emit x;") }],
     settings: Vec::new(),
 }).expect("compile");
-let registry = ProviderRegistry::empty().with_provider(compiled.provider_descriptor());
-let mut runner = registry.build_runner(compiled, RunConfig::single_worker());
+let registry = ProviderRegistry::empty()
+    .with_provider(compiled.provider_descriptor())
+    .expect("register");
+let mut runner = registry
+    .build_runner(compiled, RunConfig::single_worker())
+    .expect("build runner");
 let report = runner.run(RunRequest {
     files: vec![SourceFile { path: BatchPath(String::from("sample.txt")), source: BatchBytes(b"body".to_vec()) }],
     recording: ProfileRecording::Off,

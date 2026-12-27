@@ -2,9 +2,9 @@
 
 use super::schema::{
     AbsentNodeMask, AnnotationKind, KindMask, MaskAvailability, NodeFacts, OperatorTag,
-    SyntaxToken, TokenKindMasks, TokenSignificance,
+    SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
 };
-use crate::{ByteSpan, FieldCode, KindBits};
+use crate::{ByteSpan, FieldCode, Flag, KindBits};
 
 #[test]
 fn node_facts_and_syntax_token_preserve_typed_fields() {
@@ -55,5 +55,38 @@ fn node_facts_and_syntax_token_preserve_typed_fields() {
     assert_eq!(
         TokenKindMasks::supported(KindMask::EMPTY, KindMask::EMPTY).availability,
         MaskAvailability::Supported
+    );
+}
+
+#[test]
+fn token_selection_accepts_filters_by_kind_and_significance() {
+    let ident = KindBits(3);
+    let comment = KindBits(12);
+    let mut mask = KindMask::EMPTY;
+    mask.extend([comment]);
+
+    assert_eq!(
+        TokenSelection::All.accepts(ident, TokenSignificance::Significant),
+        Flag::Raised
+    );
+    assert_eq!(
+        TokenSelection::All.accepts(comment, TokenSignificance::Trivia),
+        Flag::Raised
+    );
+    assert_eq!(
+        TokenSelection::SignificantOnly.accepts(ident, TokenSignificance::Significant),
+        Flag::Raised
+    );
+    assert_eq!(
+        TokenSelection::SignificantOnly.accepts(comment, TokenSignificance::Trivia),
+        Flag::Lowered
+    );
+    assert_eq!(
+        TokenSelection::Only(mask).accepts(ident, TokenSignificance::Significant),
+        Flag::Lowered
+    );
+    assert_eq!(
+        TokenSelection::Only(mask).accepts(comment, TokenSignificance::Trivia),
+        Flag::Raised
     );
 }

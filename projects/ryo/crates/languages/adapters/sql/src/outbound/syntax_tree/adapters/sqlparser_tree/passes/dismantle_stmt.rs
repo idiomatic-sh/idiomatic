@@ -5,12 +5,13 @@ use super::dismantle_dml::{
     dismantle_create_function, dismantle_delete, dismantle_insert, dismantle_merge, dismantle_set,
     dismantle_update, push_expr, push_exprs,
 };
-use super::dismantle_type::{dismantle_column_def, dismantle_sql_option};
+use super::dismantle_type::{dismantle_column_def, dismantle_sql_option, dismantle_sql_options};
 use sqlparser::ast::{
-    AlterPolicyOperation, ConditionalStatementBlock, ConditionalStatements, CopySource,
-    CreateProcedureBody, CreateRuleAction, DeclareAssignment, FunctionDesc, MacroDefinition,
-    RaiseStatementValue, ReturnStatementValue, ShowStatementFilter, ShowStatementFilterPosition,
-    ShowStatementOptions, Statement as St, TableConstraint, UserDefinedTypeRepresentation,
+    AlterColumnOperation, AlterPolicyOperation, AlterViewOperation, ConditionalStatementBlock,
+    ConditionalStatements, CopySource, CreateProcedureBody, CreateRuleAction, DeclareAssignment,
+    FunctionDesc, MacroDefinition, RaiseStatementValue, ReturnStatementValue, ShowStatementFilter,
+    ShowStatementFilterPosition, ShowStatementOptions, Statement as St, TableConstraint,
+    UserDefinedTypeRepresentation,
 };
 
 /// Exhaustive pattern matching every shallow leaf `Statement` variant with no nested ASTs.
@@ -47,7 +48,6 @@ macro_rules! match_leaf_stmt {
             | St::AlterTable(_)
             | St::AlterSchema(_)
             | St::AlterIndex { .. }
-            | St::AlterView(_)
             | St::AlterType(_)
             | St::AlterCollation(_)
             | St::AlterOperator(_)
@@ -508,6 +508,43 @@ impl StmtDismantler<'_> {
             // Routed exclusively from matching arms in `dismantle_statement`.
         }
     }
+    /// Dismantle an `AlterView` statement's replacement query, column default, and options.
+    fn dismantle_alter_view(&mut self, view: sqlparser::ast::AlterView) {
+        match view.operation {
+            AlterViewOperation::As {
+                query,
+                with_options,
+                ..
+            } => {
+                dismantle_sql_options(with_options, self.0);
+                self.0.push(DismantleItem::Query(query));
+            }
+            AlterViewOperation::AlterColumn { op, .. } => match op {
+                AlterColumnOperation::SetDefault { value } => push_expr(value, self.0),
+                AlterColumnOperation::SetDataType {
+                    data_type, using, ..
+                } => {
+                    self.0.push(DismantleItem::DataType(Box::new(data_type)));
+                    if let Some(expr) = using {
+                        push_expr(expr, self.0);
+                    }
+                }
+                AlterColumnOperation::SetNotNull
+                | AlterColumnOperation::DropNotNull
+                | AlterColumnOperation::DropDefault
+                | AlterColumnOperation::AddGenerated { .. }
+                | AlterColumnOperation::GenericOptions { .. } => {}
+            },
+            AlterViewOperation::SetOptions { options } => {
+                dismantle_sql_options(options, self.0);
+            }
+            AlterViewOperation::OwnerTo(_)
+            | AlterViewOperation::RenameColumn { .. }
+            | AlterViewOperation::RenameTo { .. }
+            | AlterViewOperation::SetSchema { .. }
+            | AlterViewOperation::ResetOptions { .. } => {}
+        }
+    }
 }
 
 /// Exhaustively push nested AST children of one `Statement` onto `wl`.
@@ -521,6 +558,7 @@ pub(super) fn dismantle_statement(stmt: St, wl: &mut Vec<DismantleItem>) {
             ..
         } => dismantler.0.push(DismantleItem::Query(query)),
         St::CreateView(view) => dismantler.0.push(DismantleItem::Query(view.query)),
+        St::AlterView(view) => dismantler.dismantle_alter_view(view),
         St::Insert(insert) => dismantle_insert(insert, dismantler.0),
         St::Update(update) => dismantle_update(update, dismantler.0),
         St::Delete(delete) => dismantle_delete(delete, dismantler.0),

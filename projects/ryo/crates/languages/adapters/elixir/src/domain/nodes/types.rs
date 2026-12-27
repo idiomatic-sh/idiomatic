@@ -1,4 +1,4 @@
-//! Concrete named AST production kinds for Elixir (`tree-sitter-elixir`).
+//! Concrete named AST production kinds for Elixir.
 
 /// Every concrete named AST production in the Elixir grammar.
 #[derive(

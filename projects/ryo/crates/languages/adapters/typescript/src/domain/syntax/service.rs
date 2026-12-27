@@ -9,10 +9,11 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::GrammarClosure;
 use ryo_language::Instruments;
+use ryo_language::KindBits;
 use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::author::types::FixedNames;
-use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
 use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(@names pub(super), types);
@@ -54,29 +55,26 @@ impl<I: Instruments, F: FieldsServicePort> SyntaxServicePort for SyntaxService<I
     }
 }
 
+/// Contiguous kind-code range covering every TypeScript lexical token and extra kind.
+const LEXICAL_KINDS: KindRange = KindRange {
+    start: KindBits(ryo_language::kinds!(@count Node)),
+    end: KindBits(
+        ryo_language::kinds!(@count Node)
+            + ryo_language::kinds!(@count Token)
+            + ryo_language::kinds!(@count Extra),
+    ),
+};
+
+/// Map one TypeScript `Node` to its dense vocabulary `KindBits`.
+#[inline]
+const fn node_bits(node: Node) -> KindBits {
+    types::kind_bits(Kind::Node(node))
+}
+
 /// Static bounds for the native grammar. Include trivia and contextual tokens
 /// independently of the enclosing node's spelling.
 fn grammar() -> Vec<GrammarClosure> {
-    let code = |node| u16::from(types::kind_bits(Kind::Node(node)));
-    let kinds = |nodes: &[Node]| {
-        nodes
-            .iter()
-            .copied()
-            .map(Kind::Node)
-            .chain(Token::iter().map(Kind::Token))
-            .chain(Extra::iter().map(Kind::Extra))
-            .map(|kind| u16::from(types::kind_bits(kind)))
-            .collect::<Vec<_>>()
-    };
     let mut rows = Vec::new();
-    let mut closed = |root, children: &[Node], descendants: &[Node]| {
-        rows.push(GrammarClosure {
-            root: code(root),
-            children: kinds(children),
-            descendants: kinds(descendants),
-        });
-    };
-
     for node in [
         Node::Literal,
         Node::EmptyStatement,
@@ -99,8 +97,20 @@ fn grammar() -> Vec<GrammarClosure> {
         Node::TSUnknownKeyword,
         Node::TSVoidKeyword,
     ] {
-        closed(node, &[], &[]);
+        rows.push(WalkVocabulary::build_leaf_closure_row(
+            node_bits(node),
+            LEXICAL_KINDS,
+        ));
     }
+    let mut closed = |root, children: &[Node], descendants: &[Node]| {
+        rows.push(WalkVocabulary::build_closure_row(
+            node_bits(root),
+            children,
+            descendants,
+            node_bits,
+            LEXICAL_KINDS,
+        ));
+    };
     let names = [
         Node::TSQualifiedName,
         Node::Identifier,

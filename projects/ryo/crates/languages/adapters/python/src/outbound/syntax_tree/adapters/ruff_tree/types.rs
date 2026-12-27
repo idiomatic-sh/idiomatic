@@ -3,8 +3,11 @@
 use super::constants::{
     CHILD_SPANS_SOFT_CAP, KIND_ANNOTATION, KIND_CLASS, KIND_COMPREHENSION, KIND_EXCEPTION,
     KIND_FUNCTION, KIND_IMPORT, KIND_LOOP, KIND_PARAMETER, KIND_TYPE_ALIAS, KIND_TYPE_PARAM,
-    KIND_VARIABLE, TARGET_RENDER_BUF_SOFT_CAP, TOKEN_CSR_SOFT_CAP, TOKEN_MERGED_SOFT_CAP,
+    KIND_VARIABLE, TARGET_RENDER_BUF_SOFT_CAP, TEXT_SCRATCH_SOFT_CAP, TOKEN_CSR_SOFT_CAP,
+    TOKEN_MERGED_SOFT_CAP,
 };
+use super::passes::binding_target::{BindingTargetScratch, BindingTargetTable};
+use super::passes::locate::LocateScratch;
 use super::passes::semantic::PySemantic;
 use super::passes::semantic_types::SemanticScratch;
 use crate::domain::labels::types::Field;
@@ -216,10 +219,6 @@ pub(crate) struct QualifiedText(pub(crate) CompactString);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct IdentSlice<'a>(pub(crate) &'a str);
 
-/// Reusable buffer accumulating a canonical structural expression key.
-#[derive(Debug)]
-pub(crate) struct KeyBuffer(pub(crate) String);
-
 /// Lexical scope ordinal inside a single file's scope arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ScopeIdx(pub(crate) u32);
@@ -350,7 +349,7 @@ impl TokenScratch {
     }
 }
 
-/// Worker-local reusable parse, token-CSR, and semantic scratch retained across Python files.
+/// Worker-local reusable parse, token-CSR, locate, and semantic scratch retained across Python files.
 #[derive(Debug)]
 pub(crate) struct RuffTreeStorage {
     /// Reusable per-file token CSR index and child-span buffers.
@@ -359,8 +358,16 @@ pub(crate) struct RuffTreeStorage {
     pub(crate) semantic: PySemantic,
     /// Reusable transient semantic-driver scratch buffers.
     pub(crate) semantic_scratch: SemanticScratch,
+    /// Reusable finalized `SyntaxProperty::BindingTarget` lookup table.
+    pub(crate) binding_targets: BindingTargetTable,
+    /// Reusable transient build scratch for `BindingTargetTable`.
+    pub(crate) binding_target_scratch: BindingTargetScratch,
+    /// Reusable `'static` hash maps and stacks for `semantic_edge` node location.
+    pub(crate) locate_scratch: LocateScratch,
     /// Reusable on-demand formatting scratch for `with_fact_bytes(BindingTarget)`.
     pub(crate) target_render_buf: Vec<u8>,
+    /// Reusable worker-local UTF-8 scratch for `ExpressionKey`, `ConstantKey`, and `StringDecoded`.
+    pub(crate) text_scratch: String,
 }
 
 impl RuffTreeStorage {
@@ -370,7 +377,11 @@ impl RuffTreeStorage {
             token_scratch: TokenScratch::new(),
             semantic: PySemantic::new_empty(),
             semantic_scratch: SemanticScratch::new(),
+            binding_targets: BindingTargetTable::new_empty(),
+            binding_target_scratch: BindingTargetScratch::new(),
+            locate_scratch: LocateScratch::new(),
             target_render_buf: Vec::new(),
+            text_scratch: String::new(),
         }
     }
 
@@ -379,9 +390,16 @@ impl RuffTreeStorage {
         self.token_scratch.reset_bounded();
         self.semantic.reset_bounded();
         self.semantic_scratch.reset_bounded();
+        self.binding_targets.reset_bounded();
+        self.binding_target_scratch.reset_bounded();
+        self.locate_scratch.reset_bounded();
         self.target_render_buf.clear();
         if self.target_render_buf.capacity() > TARGET_RENDER_BUF_SOFT_CAP {
             self.target_render_buf.shrink_to(TARGET_RENDER_BUF_SOFT_CAP);
+        }
+        self.text_scratch.clear();
+        if self.text_scratch.capacity() > TEXT_SCRATCH_SOFT_CAP {
+            self.text_scratch.shrink_to(TEXT_SCRATCH_SOFT_CAP);
         }
     }
 }

@@ -1,4 +1,4 @@
-//! Unit tests for `tree-sitter-elixir` adapter facts, operators, lexical scopes, and semantic edges.
+//! Unit tests for pure-Rust Elixir adapter facts, operators, lexical scopes, and semantic edges.
 
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
@@ -15,12 +15,12 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
+    RawNameNormalization, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, Flag, NameText, SyntaxAcceptance, SyntaxProperty};
+use ryo_language::{ByteSpan, Flag, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
 
 struct FactReport {
     static_names: Vec<String>,
@@ -110,7 +110,7 @@ impl<T> PreorderVisitorServicePort<T::Node> for FactVisitor<'_, T>
 where
     T: SyntaxTreeServicePort,
 {
-    fn interest(&self, _: ryo_language::KindBits) -> NodeInterest {
+    fn interest(&self, _: KindBits) -> NodeInterest {
         NodeInterest::Visit
     }
 
@@ -122,7 +122,7 @@ where
     fn enter_ancestor(
         &mut self,
         _node: T::Node,
-        _kind: ryo_language::KindBits,
+        _kind: KindBits,
     ) -> Result<WalkDecision, WalkError> {
         Ok(WalkDecision::Descend)
     }
@@ -291,7 +291,7 @@ impl<T> PreorderVisitorServicePort<T::Node> for RangeVisitor<'_, '_, T>
 where
     T: SyntaxTreeServicePort,
 {
-    fn interest(&self, _: ryo_language::KindBits) -> NodeInterest {
+    fn interest(&self, _: KindBits) -> NodeInterest {
         NodeInterest::Visit
     }
 
@@ -303,7 +303,7 @@ where
     fn enter_ancestor(
         &mut self,
         _node: T::Node,
-        _kind: ryo_language::KindBits,
+        _kind: KindBits,
     ) -> Result<WalkDecision, WalkError> {
         Ok(WalkDecision::Descend)
     }
@@ -501,10 +501,6 @@ fn elixir_whitespace_token_presence_tracks_actual_gaps() {
 
 #[test]
 fn capabilities_declare_verbatim_or_backslash_escaped_static_names() {
-    use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-        RawNameNormalization, SyntaxTreeProviderServicePort as _,
-    };
-
     let provider = crate::factory::new(QuietKit);
     assert_eq!(
         provider.capabilities().static_name_raw_bytes,

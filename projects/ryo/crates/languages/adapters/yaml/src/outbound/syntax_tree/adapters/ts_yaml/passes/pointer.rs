@@ -1,15 +1,14 @@
 //! Lazy O(N) parent-linked RFC 6901 JSON Pointer (`QualifiedName`) table over flat YAML nodes.
 
 use super::super::schemas;
-use super::super::types::{
-    BlockScalarInfo, FactMiss, FlatField, FlatKind, FlatYamlNode, SourceText, YamlNode,
-};
+use super::super::types::{FactMiss, FlatYamlNode, SourceText, YamlNode};
 use super::facts;
 use core::cell::RefCell;
 use core::fmt::Write as _;
 use core::hash::{BuildHasher as _, Hasher as _};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_tree::schema::FieldChild;
+use ryo_parser_yaml::{YamlBlockScalarInfo, YamlField, YamlNodeFlagEntry, YamlNodeKind};
 
 /// Initial ancestor stack capacity during linear preorder pointer table construction.
 const STACK_INIT_CAP: usize = 64_usize;
@@ -20,13 +19,28 @@ const SCRATCH_RETAIN_BYTES: usize = 4_096_usize;
 /// Upper bound on scratch segment-stack slots retained between pointer materializations.
 const SCRATCH_RETAIN_SEGMENTS: usize = 128_usize;
 
+/// Sentinel encoding `PointerEntry::Excluded` inside a 4-byte [`CompactPointerEntry`].
+const ENTRY_EXCLUDED: u32 = u32::MAX;
+
+/// Sentinel encoding `PointerEntry::Root` inside a 4-byte [`CompactPointerEntry`].
+const ENTRY_ROOT: u32 = u32::MAX - 1_u32;
+
+/// Sentinel encoding `PointerEntry::Unrepresentable` inside a 4-byte [`CompactPointerEntry`].
+const ENTRY_UNREPRESENTABLE: u32 = u32::MAX - 2_u32;
+
+/// Maximum valid dense [`PointerNodeIdx`] representable without colliding with sentinels.
+const MAX_POINTER_NODE_IDX: u32 = u32::MAX - 3_u32;
+
+/// Sentinel encoding `ParentPointer::Root` inside a 4-byte [`CompactParent`].
+const PARENT_ROOT: u32 = u32::MAX;
+
 /// Explicit internal invariant failure during pointer table build or materialization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) struct PointerInvariantError;
 
-/// Dense index into [`PointerTable::nodes`].
+/// Compact 4-byte dense index into [`PointerTable::nodes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PointerNodeIdx(usize);
+struct PointerNodeIdx(u32);
 
 /// Parent link in the O(N) parent-linked RFC 6901 pointer tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,26 +51,49 @@ enum ParentPointer {
     Node(PointerNodeIdx),
 }
 
-/// Half-open UTF-8 byte range inside [`PointerTable::segment_buf`].
+/// Compact 4-byte encoding of [`ParentPointer`] (`PARENT_ROOT` = `Root`, otherwise `Node(idx)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CompactParent(u32);
+
+impl CompactParent {
+    /// Pack a [`ParentPointer`] into 4 bytes.
+    #[inline]
+    const fn encode(parent: ParentPointer) -> Self {
+        match parent {
+            ParentPointer::Root => Self(PARENT_ROOT),
+            ParentPointer::Node(idx) => Self(idx.0),
+        }
+    }
+
+    /// Unpack into a closed [`ParentPointer`] enum.
+    #[inline]
+    const fn decode(self) -> ParentPointer {
+        if self.0 == PARENT_ROOT {
+            ParentPointer::Root
+        } else {
+            ParentPointer::Node(PointerNodeIdx(self.0))
+        }
+    }
+}
+
+/// Compact 8-byte half-open UTF-8 byte range inside [`PointerTable::segment_buf`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SegmentRange {
     /// Inclusive start byte offset in `segment_buf`.
-    start: usize,
+    start: u32,
     /// Exclusive end byte offset in `segment_buf`.
-    end: usize,
+    end: u32,
 }
 
-/// One segment node in the parent-linked RFC 6901 pointer tree.
+/// Compact 16-byte segment node in the parent-linked RFC 6901 pointer tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PointerNode {
     /// Parent pointer node (or root).
-    parent: ParentPointer,
+    parent: CompactParent,
     /// Interned escaped `"/<segment>"` slice inside `segment_buf`.
     segment: SegmentRange,
     /// Total materialized UTF-8 byte length from root to this node.
-    total_len: usize,
-    /// Segment depth from root (1 for direct children of root).
-    depth: usize,
+    total_len: u32,
 }
 
 /// Explicit JSON Pointer eligibility state for one flat YAML AST node.
@@ -70,6 +107,37 @@ enum PointerEntry {
     Valid(PointerNodeIdx),
     /// Unrepresentable pointer (pair with nonscalar/missing key or any descendant).
     Unrepresentable,
+}
+
+/// Compact 4-byte encoding of [`PointerEntry`] stored densely per flat YAML AST node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CompactPointerEntry(u32);
+
+impl CompactPointerEntry {
+    /// Pack a [`PointerEntry`] into 4 bytes.
+    #[inline]
+    const fn encode(entry: PointerEntry) -> Self {
+        match entry {
+            PointerEntry::Excluded => Self(ENTRY_EXCLUDED),
+            PointerEntry::Root => Self(ENTRY_ROOT),
+            PointerEntry::Unrepresentable => Self(ENTRY_UNREPRESENTABLE),
+            PointerEntry::Valid(idx) => Self(idx.0),
+        }
+    }
+
+    /// Unpack into a closed [`PointerEntry`] enum.
+    #[inline]
+    const fn decode(self) -> PointerEntry {
+        if self.0 == ENTRY_EXCLUDED {
+            PointerEntry::Excluded
+        } else if self.0 == ENTRY_ROOT {
+            PointerEntry::Root
+        } else if self.0 == ENTRY_UNREPRESENTABLE {
+            PointerEntry::Unrepresentable
+        } else {
+            PointerEntry::Valid(PointerNodeIdx(self.0))
+        }
+    }
 }
 
 /// Closed outcome of looking up one YAML node's RFC 6901 JSON Pointer.
@@ -98,7 +166,7 @@ struct AncestorFrame {
     /// Exclusive preorder end index of this ancestor's subtree.
     subtree_end: u32,
     /// Kind of this ancestor node.
-    kind: FlatKind,
+    kind: YamlNodeKind,
     /// Pointer entry assigned to this ancestor node.
     entry: PointerEntry,
     /// Zero-based sequence element counter when `kind` is `BlockSequence` or `FlowSequence`.
@@ -141,52 +209,52 @@ impl PointerScratch {
 pub(in super::super) struct PointerTable {
     /// Contiguous UTF-8 storage for all distinct interned escaped `"/<segment>"` slices.
     segment_buf: Box<str>,
-    /// Parent-linked segment tree (`O(N)` nodes even for depth-N nested sequences).
+    /// Parent-linked segment tree (`O(N)` 16-byte nodes even for depth-N nested sequences).
     nodes: Box<[PointerNode]>,
-    /// Dense slice indexed by preorder `YamlNode(idx)` storing each node's pointer entry.
-    by_node: Box<[PointerEntry]>,
+    /// Dense 4-byte slice indexed by preorder `YamlNode(idx)` storing each node's pointer entry.
+    by_node: Box<[CompactPointerEntry]>,
     /// Reusable per-file scratch buffers for on-demand pointer materialization.
     scratch: RefCell<PointerScratch>,
 }
 
 /// Classify whether `kind` participates in the RFC 6901 JSON Pointer projection.
 #[inline]
-const fn pointer_projection(kind: FlatKind) -> PointerProjection {
+const fn pointer_projection(kind: YamlNodeKind) -> PointerProjection {
     match kind {
-        FlatKind::Anchor
-        | FlatKind::AnchorName
-        | FlatKind::Tag
-        | FlatKind::YamlDirective
-        | FlatKind::YamlVersion
-        | FlatKind::TagDirective
-        | FlatKind::TagHandle
-        | FlatKind::TagPrefix
-        | FlatKind::ReservedDirective
-        | FlatKind::DirectiveName
-        | FlatKind::DirectiveParameter
-        | FlatKind::EscapeSequence
-        | FlatKind::AliasName => PointerProjection::Excluded,
-        FlatKind::Stream
-        | FlatKind::Document
-        | FlatKind::BlockValue
-        | FlatKind::FlowValue
-        | FlatKind::PlainScalar
-        | FlatKind::BlockSequenceItem
-        | FlatKind::BlockMapping
-        | FlatKind::FlowMapping
-        | FlatKind::BlockMappingPair
-        | FlatKind::FlowPair
-        | FlatKind::BlockSequence
-        | FlatKind::FlowSequence
-        | FlatKind::BlockScalar
-        | FlatKind::SingleQuoteScalar
-        | FlatKind::DoubleQuoteScalar
-        | FlatKind::BooleanScalar
-        | FlatKind::FloatScalar
-        | FlatKind::IntegerScalar
-        | FlatKind::NullScalar
-        | FlatKind::StringScalar
-        | FlatKind::Alias => PointerProjection::Included,
+        YamlNodeKind::Anchor
+        | YamlNodeKind::AnchorName
+        | YamlNodeKind::Tag
+        | YamlNodeKind::YamlDirective
+        | YamlNodeKind::YamlVersion
+        | YamlNodeKind::TagDirective
+        | YamlNodeKind::TagHandle
+        | YamlNodeKind::TagPrefix
+        | YamlNodeKind::ReservedDirective
+        | YamlNodeKind::DirectiveName
+        | YamlNodeKind::DirectiveParameter
+        | YamlNodeKind::EscapeSequence
+        | YamlNodeKind::AliasName => PointerProjection::Excluded,
+        YamlNodeKind::Stream
+        | YamlNodeKind::Document
+        | YamlNodeKind::BlockValue
+        | YamlNodeKind::FlowValue
+        | YamlNodeKind::PlainScalar
+        | YamlNodeKind::BlockSequenceItem
+        | YamlNodeKind::BlockMapping
+        | YamlNodeKind::FlowMapping
+        | YamlNodeKind::BlockMappingPair
+        | YamlNodeKind::FlowPair
+        | YamlNodeKind::BlockSequence
+        | YamlNodeKind::FlowSequence
+        | YamlNodeKind::BlockScalar
+        | YamlNodeKind::SingleQuoteScalar
+        | YamlNodeKind::DoubleQuoteScalar
+        | YamlNodeKind::BooleanScalar
+        | YamlNodeKind::FloatScalar
+        | YamlNodeKind::IntegerScalar
+        | YamlNodeKind::NullScalar
+        | YamlNodeKind::StringScalar
+        | YamlNodeKind::Alias => PointerProjection::Included,
     }
 }
 
@@ -220,19 +288,15 @@ impl PointerBuilder {
         &mut self,
         parent_entry: PointerEntry,
     ) -> Result<PointerEntry, PointerInvariantError> {
-        let (parent, parent_len, parent_depth) = match parent_entry {
+        let (parent, parent_len) = match parent_entry {
             PointerEntry::Excluded => return Ok(PointerEntry::Excluded),
             PointerEntry::Unrepresentable => return Ok(PointerEntry::Unrepresentable),
-            PointerEntry::Root => (ParentPointer::Root, 0_usize, 0_usize),
+            PointerEntry::Root => (ParentPointer::Root, 0_u32),
             PointerEntry::Valid(idx) => {
-                let Some(parent_node) = self.nodes.get(idx.0) else {
+                let Some(parent_node) = self.nodes.get(schemas::u32_to_usize(idx.0)) else {
                     return Err(PointerInvariantError);
                 };
-                (
-                    ParentPointer::Node(idx),
-                    parent_node.total_len,
-                    parent_node.depth,
-                )
+                (ParentPointer::Node(idx), parent_node.total_len)
             }
         };
         let candidate = self.seg_scratch.as_str();
@@ -240,16 +304,21 @@ impl PointerBuilder {
         hasher.write(candidate.as_bytes());
         let hash = hasher.finish();
         let segment = if let Some(&existing) = self.intern.get(&hash)
-            && self.segment_buf.get(existing.start..existing.end) == Some(candidate)
+            && self
+                .segment_buf
+                .get(schemas::u32_to_usize(existing.start)..schemas::u32_to_usize(existing.end))
+                == Some(candidate)
         {
             existing
         } else {
-            let start = self.segment_buf.len();
-            self.segment_buf.push_str(candidate);
-            let range = SegmentRange {
-                start,
-                end: self.segment_buf.len(),
+            let Ok(start) = u32::try_from(self.segment_buf.len()) else {
+                return Err(PointerInvariantError);
             };
+            self.segment_buf.push_str(candidate);
+            let Ok(end) = u32::try_from(self.segment_buf.len()) else {
+                return Err(PointerInvariantError);
+            };
+            let range = SegmentRange { start, end };
             self.intern.extend([(hash, range)]);
             range
         };
@@ -257,15 +326,17 @@ impl PointerBuilder {
         let Some(total_len) = parent_len.checked_add(seg_len) else {
             return Err(PointerInvariantError);
         };
-        let Some(depth) = parent_depth.checked_add(1_usize) else {
+        let Ok(raw_idx) = u32::try_from(self.nodes.len()) else {
             return Err(PointerInvariantError);
         };
-        let idx = PointerNodeIdx(self.nodes.len());
+        if raw_idx > MAX_POINTER_NODE_IDX {
+            return Err(PointerInvariantError);
+        }
+        let idx = PointerNodeIdx(raw_idx);
         self.nodes.push(PointerNode {
-            parent,
+            parent: CompactParent::encode(parent),
             segment,
             total_len,
-            depth,
         });
         Ok(PointerEntry::Valid(idx))
     }
@@ -325,10 +396,11 @@ impl PointerBuilder {
         idx: u32,
         flat: FlatYamlNode,
         nodes: &[FlatYamlNode],
-        block_scalars: &[BlockScalarInfo],
+        node_flags: &[YamlNodeFlagEntry],
+        block_scalars: &[YamlBlockScalarInfo],
         source: SourceText<'_>,
     ) -> Result<PointerEntry, PointerInvariantError> {
-        if pointer_projection(flat.kind) == PointerProjection::Excluded {
+        if pointer_projection(flat.kind()) == PointerProjection::Excluded {
             return Ok(PointerEntry::Excluded);
         }
         let Some(parent) = self.stack.last_mut() else {
@@ -339,7 +411,7 @@ impl PointerBuilder {
         }
         let inherited = if matches!(
             parent.kind,
-            FlatKind::BlockSequence | FlatKind::FlowSequence
+            YamlNodeKind::BlockSequence | YamlNodeKind::FlowSequence
         ) {
             let elem_idx = parent.seq_index;
             let Some(next_idx) = elem_idx.checked_add(1_usize) else {
@@ -355,19 +427,24 @@ impl PointerBuilder {
         if inherited == PointerEntry::Unrepresentable {
             return Ok(PointerEntry::Unrepresentable);
         }
-        if !matches!(flat.kind, FlatKind::BlockMappingPair | FlatKind::FlowPair) {
+        if !matches!(
+            flat.kind(),
+            YamlNodeKind::BlockMappingPair | YamlNodeKind::FlowPair
+        ) {
             return Ok(inherited);
         }
-        let FieldChild::Single(key_node) = schemas::pair_field_child(nodes, idx, FlatField::Key)
+        let FieldChild::Single(key_node) = schemas::pair_field_child(nodes, idx, YamlField::Key)
         else {
             return Ok(PointerEntry::Unrepresentable);
         };
-        let key_text = match facts::decode_scalar(nodes, block_scalars, key_node.0, source) {
-            Ok(val) => val,
-            Err(FactMiss::Inapplicable | FactMiss::Overflow) => {
-                return Ok(PointerEntry::Unrepresentable);
-            }
-        };
+        let key_text =
+            match facts::decode_scalar(nodes, node_flags, block_scalars, key_node.0, source) {
+                Ok(val) => val,
+                Err(FactMiss::Inapplicable | FactMiss::Overflow) => {
+                    return Ok(PointerEntry::Unrepresentable);
+                }
+                Err(FactMiss::Invariant) => return Err(PointerInvariantError),
+            };
         self.push_key(inherited, key_text.as_str())
     }
 }
@@ -376,20 +453,25 @@ impl PointerTable {
     /// Build the complete parent-linked RFC 6901 JSON Pointer table for `nodes` in one linear O(N) pass.
     pub(in super::super) fn build(
         nodes: &[FlatYamlNode],
-        block_scalars: &[BlockScalarInfo],
+        node_flags: &[YamlNodeFlagEntry],
+        block_scalars: &[YamlBlockScalarInfo],
         source: SourceText<'_>,
     ) -> Result<Self, PointerInvariantError> {
         let mut builder = PointerBuilder::new();
         let mut by_node = Vec::with_capacity(nodes.len());
         for (raw_idx, &flat) in nodes.iter().enumerate() {
-            let idx = schemas::usize_to_u32(raw_idx);
+            let Ok(idx) = u32::try_from(raw_idx) else {
+                return Err(PointerInvariantError);
+            };
             builder.pop_finished(idx);
-            let entry = builder.resolve_node_entry(idx, flat, nodes, block_scalars, source)?;
-            by_node.push(entry);
-            if flat.subtree_end > idx.saturating_add(1_u32) {
+            let entry =
+                builder.resolve_node_entry(idx, flat, nodes, node_flags, block_scalars, source)?;
+            by_node.push(CompactPointerEntry::encode(entry));
+            let subtree_end = u32::from(flat.subtree_end());
+            if subtree_end > idx.saturating_add(1_u32) {
                 builder.stack.push(AncestorFrame {
-                    subtree_end: flat.subtree_end,
-                    kind: flat.kind,
+                    subtree_end,
+                    kind: flat.kind(),
                     entry,
                     seq_index: 0_usize,
                 });
@@ -414,31 +496,31 @@ impl PointerTable {
         segments.clear();
         output.clear();
 
-        let mut remaining = leaf.depth;
+        let mut remaining = self.nodes.len();
         let mut cursor = ParentPointer::Node(leaf_idx);
         while let ParentPointer::Node(node_idx) = cursor {
             let Some(next_remaining) = remaining.checked_sub(1_usize) else {
                 return Err(PointerInvariantError);
             };
             remaining = next_remaining;
-            let Some(pointer_node) = self.nodes.get(node_idx.0) else {
+            let Some(pointer_node) = self.nodes.get(schemas::u32_to_usize(node_idx.0)) else {
                 return Err(PointerInvariantError);
             };
             segments.push(pointer_node.segment);
-            cursor = pointer_node.parent;
-        }
-        if remaining != 0_usize {
-            return Err(PointerInvariantError);
+            cursor = pointer_node.parent.decode();
         }
 
-        output.reserve(leaf.total_len);
+        let expected_len = schemas::u32_to_usize(leaf.total_len);
+        output.reserve(expected_len);
         for seg in segments.iter().rev() {
-            let Some(text) = self.segment_buf.get(seg.start..seg.end) else {
+            let start = schemas::u32_to_usize(seg.start);
+            let end = schemas::u32_to_usize(seg.end);
+            let Some(text) = self.segment_buf.get(start..end) else {
                 return Err(PointerInvariantError);
             };
             output.push_str(text);
         }
-        if output.len() != leaf.total_len {
+        if output.len() != expected_len {
             return Err(PointerInvariantError);
         }
         Ok(())
@@ -467,16 +549,16 @@ impl PointerTable {
         node: YamlNode,
         inspect: impl FnOnce(&str) -> R,
     ) -> Result<PointerLookup<R>, PointerInvariantError> {
-        let Some(&entry) = self.by_node.get(schemas::u32_to_usize(node.0)) else {
+        let Some(&compact) = self.by_node.get(schemas::u32_to_usize(node.0)) else {
             return Ok(PointerLookup::Absent);
         };
-        let leaf_idx = match entry {
+        let leaf_idx = match compact.decode() {
             PointerEntry::Excluded => return Ok(PointerLookup::Absent),
             PointerEntry::Root => return Ok(PointerLookup::Found(inspect(""))),
             PointerEntry::Unrepresentable => return Ok(PointerLookup::Unrepresentable),
             PointerEntry::Valid(idx) => idx,
         };
-        let Some(&leaf) = self.nodes.get(leaf_idx.0) else {
+        let Some(&leaf) = self.nodes.get(schemas::u32_to_usize(leaf_idx.0)) else {
             return Err(PointerInvariantError);
         };
         let mut local = {

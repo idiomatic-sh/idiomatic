@@ -46,51 +46,6 @@ groups = ["crate/table", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/kernel/table/interface/**"
 run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-table"]
 [[tools]]
-id = "table/replay"
-groups = ["crate/table", "crate-replay", "check", "pr"]
-target = "crates/kernel/table/interface/**"
-run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-table"]
-[[tools]]
-id = "symbols/clippy"
-groups = ["crate/symbols", "crate-clippy", "pr", "pr-clippy"]
-target = "crates/kernel/symbols/**"
-run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-symbols"]
-[[tools]]
-id = "symbols/test"
-groups = ["crate/symbols", "crate-test", "check", "pr", "pr-test"]
-target = "crates/kernel/symbols/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-symbols"]
-[[tools]]
-id = "symbols/doc"
-groups = ["crate/symbols", "crate-doc", "check", "pr", "pr-test"]
-target = "crates/kernel/symbols/**"
-run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-symbols"]
-[[tools]]
-id = "symbols/replay"
-groups = ["crate/symbols", "crate-replay", "check", "pr"]
-target = "crates/kernel/symbols/**"
-run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-symbols"]
-[[tools]]
-id = "tree/clippy"
-groups = ["crate/tree", "crate-clippy", "pr", "pr-clippy"]
-target = "crates/kernel/tree/**"
-run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-tree"]
-[[tools]]
-id = "tree/test"
-groups = ["crate/tree", "crate-test", "check", "pr", "pr-test"]
-target = "crates/kernel/tree/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-tree"]
-[[tools]]
-id = "tree/doc"
-groups = ["crate/tree", "crate-doc", "check", "pr", "pr-test"]
-target = "crates/kernel/tree/**"
-run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-tree"]
-[[tools]]
-id = "tree/replay"
-groups = ["crate/tree", "crate-replay", "check", "pr"]
-target = "crates/kernel/tree/**"
-run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-tree"]
-[[tools]]
 id = "relations/clippy"
 groups = ["crate/relations", "crate-clippy", "pr", "pr-clippy"]
 target = "crates/kernel/relations/**"
@@ -105,11 +60,6 @@ id = "relations/doc"
 groups = ["crate/relations", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/kernel/relations/**"
 run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-relations"]
-[[tools]]
-id = "relations/replay"
-groups = ["crate/relations", "crate-replay", "check", "pr"]
-target = "crates/kernel/relations/**"
-run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-relations"]
 [[tools]]
 id = "operators/clippy"
 groups = ["crate/operators", "crate-clippy", "pr", "pr-clippy"]
@@ -544,21 +494,6 @@ groups = ["crate/yaml", "crate-replay", "check", "pr"]
 target = "crates/languages/adapters/yaml/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-yaml"]
 [[tools]]
-id = "provider-fixtures/clippy"
-groups = ["crate/provider-fixtures", "crate-clippy", "pr", "pr-clippy"]
-target = "tools/provider-fixtures/**"
-run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-provider-fixtures"]
-[[tools]]
-id = "provider-fixtures/test"
-groups = ["crate/provider-fixtures", "crate-test", "check", "pr", "pr-test"]
-target = "tools/provider-fixtures/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-provider-fixtures"]
-[[tools]]
-id = "provider-fixtures/doc"
-groups = ["crate/provider-fixtures", "crate-doc", "check", "pr", "pr-test"]
-target = "tools/provider-fixtures/**"
-run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-provider-fixtures"]
-[[tools]]
 id = "profiler/clippy"
 groups = ["crate/profiler", "crate-clippy", "pr", "pr-clippy"]
 target = "../../tools/perf/runners/profiler/**"
@@ -712,7 +647,7 @@ timeout-seconds = 1800
 [[tools]]
 id = "check-32bit"
 groups = ["32bit"]
-run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-table -p idiomatic-sh-ryo-symbols -p idiomatic-sh-ryo-tree -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan"]
+run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-table -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan"]
 timeout-seconds = 1800
 [[tools]]
 id = "cpu-instructions"
@@ -734,7 +669,7 @@ timeout-seconds = 10800
 [[tools]]
 id = "mutants/kernel-data"
 groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-symbols", "--package", "idiomatic-sh-ryo-tree", "--package", "idiomatic-sh-ryo-relations", "--output", "target/checks/mutants/kernel-data"]
+run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-relations", "--output", "target/checks/mutants/kernel-data"]
 timeout-seconds = 10800
 [[tools]]
 id = "mutants/operators-1"

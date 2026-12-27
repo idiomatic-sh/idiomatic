@@ -2,10 +2,8 @@
 
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
 use crate::direct_match::concepts::vm_ir::search::MultiNeedleMatch;
-use crate::direct_match::schema::internal::{
-    CiLiteralChunk, LiteralChunk, RegexScreenEntry, ScreenId,
-};
-use crate::direct_match::schema::{BitWord, ByteVal, SourceBytes};
+use crate::direct_match::schema::internal::{CiLiteralChunk, RegexScreenEntry, ScreenId};
+use crate::direct_match::schema::{BitWord, SourceBytes};
 use ryo_language::Flag;
 use std::cmp::Ordering;
 use std::str;
@@ -47,36 +45,6 @@ pub(super) fn has_non_ascii_bytes(src: SourceBytes<'_>) -> Flag {
     } else {
         Flag::Lowered
     }
-}
-
-/// Scan one case-sensitive literal chunk using mandatory SIMD Teddy `find_first` + bounded O(N) overlapping tail scan.
-#[inline]
-pub(super) fn scan_literal_chunk(
-    chunk: &LiteralChunk,
-    src: SourceBytes<'_>,
-    present_bits: &mut [BitWord],
-) {
-    let MultiNeedleMatch::Found { pattern, resume_at } = chunk.ac.find_first(src.0) else {
-        return;
-    };
-    let mut seen = 0_u64;
-    let all = chunk.local_all;
-    if pattern < 64 {
-        seen |= 1_u64 << pattern;
-    }
-    if seen != all
-        && let Some(tail) = src.0.get(resume_at..)
-    {
-        for pat in chunk.ac.overlapping_patterns(tail) {
-            if pat < 64 {
-                seen |= 1_u64 << pat;
-                if seen == all {
-                    break;
-                }
-            }
-        }
-    }
-    record_seen_bits(seen, &chunk.ids, present_bits);
 }
 
 /// Scan one ASCII case-insensitive chunk using `find_first` + bounded O(N) overlapping tail scan.
@@ -127,30 +95,69 @@ pub(super) fn record_seen_bits(mut seen: u64, ids: &[ScreenId], present_bits: &m
     }
 }
 
-/// Test whether any byte lane in an 8-byte SWAR `word` equals `byte`.
+/// Carry-free 8-byte SWAR zero-byte lane detector returning `0x80` in every zero lane and `0x00` elsewhere.
 #[inline]
-const fn swar_has_byte(word: BitWord, byte: ByteVal) -> Flag {
-    let diff = word.0 ^ u64::from_le_bytes([byte.0; 8]);
-    if (diff.wrapping_sub(0x0101_0101_0101_0101) & !diff & 0x8080_8080_8080_8080) != 0 {
+const fn swar_zero_lanes(word: u64) -> u64 {
+    let low7 = word & 0x7F7F_7F7F_7F7F_7F7F;
+    !((low7 + 0x7F7F_7F7F_7F7F_7F7F) | word | 0x7F7F_7F7F_7F7F_7F7F)
+}
+
+/// Compute the 32-bit rare control-byte bitmask for all lanes flagged in `rare_lanes` within `chunk`.
+#[inline]
+fn rare_ctrl_mask_for_chunk(chunk: [u8; 8], mut rare_lanes: u64) -> u32 {
+    let mut mask = 0_u32;
+    while rare_lanes != 0 {
+        let Ok(bit) = usize::try_from(rare_lanes.trailing_zeros()) else {
+            break;
+        };
+        let lane = bit >> 3_u32;
+        rare_lanes &= !(0x80_u64 << (lane << 3_u32));
+        if let Some(&byte) = chunk.get(lane)
+            && byte < 32
+        {
+            mask |= 1_u32 << byte;
+        }
+    }
+    mask
+}
+
+/// Single-pass 8-byte SWAR scan returning `(rare_ctrl_mask, has_non_ascii)` for `src`.
+///
+/// `rare_ctrl_mask` has bit `b` set iff byte `b` (`0x00..0x20`, excluding `\t`, `\n`, `\r`)
+/// occurs anywhere in `src`. `has_non_ascii` is `Flag::Raised` iff any byte `>= 0x80` occurs.
+pub(super) fn scan_rare_ctrl_and_non_ascii(src: SourceBytes<'_>) -> (u32, Flag) {
+    let mut ctrl_mask = 0_u32;
+    let mut saw_non_ascii = 0_u64;
+    let (chunks, rem) = src.0.as_chunks::<8>();
+    for &chunk in chunks {
+        let word = u64::from_le_bytes(chunk);
+        saw_non_ascii |= word & 0x8080_8080_8080_8080;
+        let lt20 = swar_zero_lanes(word & 0xE0E0_E0E0_E0E0_E0E0);
+        if lt20 != 0 {
+            let is_common = swar_zero_lanes(word ^ 0x0A0A_0A0A_0A0A_0A0A)
+                | swar_zero_lanes(word ^ 0x0909_0909_0909_0909)
+                | swar_zero_lanes(word ^ 0x0D0D_0D0D_0D0D_0D0D);
+            let rare_lanes = lt20 & !is_common;
+            if rare_lanes != 0 {
+                ctrl_mask |= rare_ctrl_mask_for_chunk(chunk, rare_lanes);
+            }
+        }
+    }
+    for &byte in rem {
+        if byte >= 0x80 {
+            saw_non_ascii = 1;
+        } else if byte < 32 && !matches!(byte, b'\t' | b'\n' | b'\r') {
+            ctrl_mask |= 1_u32 << byte;
+        } else {
+            // Printable ASCII or common whitespace byte.
+        }
+    }
+    let non_ascii = if saw_non_ascii != 0 {
         Flag::Raised
     } else {
         Flag::Lowered
-    }
-}
-
-/// Test whether any byte in `control_bytes` appears in `src`.
-#[inline]
-fn any_control_byte(control_bytes: &[u8], src: SourceBytes<'_>) -> Flag {
-    let hit = match control_bytes {
-        [] => false,
-        [b0] => memchr::memchr(*b0, src.0).is_some(),
-        [b0, b1] => memchr::memchr2(*b0, *b1, src.0).is_some(),
-        [b0, b1, b2] => memchr::memchr3(*b0, *b1, *b2, src.0).is_some(),
-        bytes => bytes
-            .iter()
-            .any(|&byte| memchr::memchr(byte, src.0).is_some()),
     };
-    if hit { Flag::Raised } else { Flag::Lowered }
+    (ctrl_mask, non_ascii)
 }
 
 /// Inspect only the non-ASCII lanes of an 8-byte SWAR chunk for sorted Unicode range matches.
@@ -220,45 +227,31 @@ fn chunk_has_unicode_lead(
     Flag::Lowered
 }
 
-/// Evaluate a `RegexScreenEntry::CharClass` against `src` using SWAR for 8-byte blocks.
+/// Evaluate a `RegexScreenEntry::CharClass` against `src` using cached control-byte mask + SWAR Unicode scan.
 fn char_class_matches(
     entry: &RegexScreenEntry,
     src: SourceBytes<'_>,
+    rare_ctrl_mask: u32,
     ascii_class: SourceAsciiClass,
 ) -> Flag {
     let RegexScreenEntry::CharClass {
-        control_bytes,
+        control_mask,
         unicode_ranges,
         ..
     } = entry
     else {
         return Flag::Lowered;
     };
-    let check_uni = !unicode_ranges.is_empty() && ascii_class == SourceAsciiClass::HasNonAscii;
-    if !check_uni {
-        return any_control_byte(control_bytes, src);
+    if (rare_ctrl_mask & *control_mask) != 0 {
+        return Flag::Raised;
     }
-    let (c0, c1, use_swar_ctrl) = match control_bytes.as_ref() {
-        [] => (0_u8, 0_u8, false),
-        [b0] => (*b0, *b0, true),
-        [b0, b1] => (*b0, *b1, true),
-        _ => {
-            if any_control_byte(control_bytes, src) == Flag::Raised {
-                return Flag::Raised;
-            }
-            (0_u8, 0_u8, false)
-        }
-    };
+    if unicode_ranges.is_empty() || ascii_class != SourceAsciiClass::HasNonAscii {
+        return Flag::Lowered;
+    }
     let (chunks, rem) = src.0.as_chunks::<8>();
     for (chunk_idx, &chunk) in chunks.iter().enumerate() {
-        let word = BitWord(u64::from_le_bytes(chunk));
-        if use_swar_ctrl
-            && (swar_has_byte(word, ByteVal(c0)) == Flag::Raised
-                || (c1 != c0 && swar_has_byte(word, ByteVal(c1)) == Flag::Raised))
-        {
-            return Flag::Raised;
-        }
-        let high_bits = word.0 & 0x8080_8080_8080_8080;
+        let word = u64::from_le_bytes(chunk);
+        let high_bits = word & 0x8080_8080_8080_8080;
         if high_bits != 0
             && chunk_has_unicode_lead(src, chunk_idx * 8, high_bits, entry) == Flag::Raised
         {
@@ -268,9 +261,6 @@ fn char_class_matches(
     let rem_base = chunks.len() * 8;
     let mut rem_high_bits = 0_u64;
     for (rem_idx, &byte) in rem.iter().enumerate() {
-        if use_swar_ctrl && (byte == c0 || byte == c1) {
-            return Flag::Raised;
-        }
         if byte >= 0x80 {
             rem_high_bits |= 0x80_u64 << (rem_idx << 3_u32);
         }
@@ -283,33 +273,34 @@ fn char_class_matches(
     Flag::Lowered
 }
 
-/// Test whether `src` contains any line whose byte length is at least `min_len`.
-fn has_line_at_least(src: SourceBytes<'_>, min_len: usize) -> Flag {
+/// Compute the maximum byte length of any newline-delimited line in `src` in a single `memchr` pass.
+pub(super) fn max_line_len(src: SourceBytes<'_>) -> usize {
+    let mut max_len = 0_usize;
     let mut start = 0_usize;
     for pos in memchr::memchr_iter(b'\n', src.0) {
-        if pos - start >= min_len {
-            return Flag::Raised;
+        let len = pos - start;
+        if len > max_len {
+            max_len = len;
         }
         start = pos + 1;
     }
-    if src.0.len() - start >= min_len {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
+    let tail = src.0.len() - start;
+    max_len.max(tail)
 }
 
 /// Evaluate a non-CI regex screen entry against `src`.
 pub(super) fn regex_screen_matches(
     entry: &RegexScreenEntry,
     src: SourceBytes<'_>,
+    rare_ctrl_mask: u32,
     ascii_class: SourceAsciiClass,
 ) -> Flag {
     let matched = match entry {
         RegexScreenEntry::General(regex) => regex.is_match(src.0) == Flag::Raised,
         RegexScreenEntry::Unused
         | RegexScreenEntry::CiAscii(_)
-        | RegexScreenEntry::CiAsciiEscape(_) => false,
+        | RegexScreenEntry::CiAsciiEscape(_)
+        | RegexScreenEntry::MinLineLen(_) => false,
         RegexScreenEntry::AnyByte { bytes, len } => match *len {
             1 => bytes
                 .first()
@@ -325,20 +316,18 @@ pub(super) fn regex_screen_matches(
                 .is_some_and(|((&b0, &b1), &b2)| memchr::memchr3(b0, b1, b2, src.0).is_some()),
             _ => false,
         },
-        RegexScreenEntry::MinLineLen(min_len) => {
-            return has_line_at_least(src, min_len.0);
-        }
         RegexScreenEntry::CharClass { .. } => {
-            return char_class_matches(entry, src, ascii_class);
+            return char_class_matches(entry, src, rare_ctrl_mask, ascii_class);
         }
         RegexScreenEntry::NonPrintable {
-            control_bytes,
+            control_mask,
             needs_non_ascii,
             regex,
+            ..
         } => {
             let may_hit = (*needs_non_ascii == Flag::Raised
                 && ascii_class == SourceAsciiClass::HasNonAscii)
-                || any_control_byte(control_bytes, src) == Flag::Raised;
+                || (rare_ctrl_mask & *control_mask) != 0;
             may_hit && regex.is_match(src.0) == Flag::Raised
         }
     };

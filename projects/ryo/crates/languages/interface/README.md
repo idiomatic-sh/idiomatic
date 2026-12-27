@@ -1,49 +1,31 @@
 # idiomatic-sh-ryo-language
 
-Use this crate to register a language's parser and project reader with Ryo. The caller selects project inputs and a worker constructor at registration. Call `project()` before transferring the worker policy with `into_worker()`. The `link!` example in `tests/ui/pass_linked_with_a_walk.rs` shows the complete registration. The numbered visit shares validated source bytes with the parser and requests tokens only when a rule needs them. Set `VisitRequest.request.fills` to `FillDemand::Wanted` if any selected relation requires analysis according to `WalkEngineServicePort::fill_demand`.
+Direct-tree language provider contract, grammar vocabulary helpers, lexical scope service, and policy traits for Ryo.
 
 ## Usage example
 
 ```rust
 use instrumentation::Off;
-use ryo_language::author::concepts::{decoded, files, project_context};
+use ryo_language::author::concepts::decoded;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as _;
 use ryo_language::author::concepts::decoded::types::{FloatBits, FloatBuffer};
-use ryo_language::author::concepts::files::interface::FilesServicePort as _;
-use ryo_language::author::types::{
-    ManifestName, PrimaryFileRole, ProjectDependencies, SourcePath,
-};
-use ryo_language::project::interface::ProjectServicePort as _;
-use ryo_language::connection::types::{FieldRequest, FillDemand, WalkRequest};
 use ryo_language::author::types::ByteSlice;
-use ryo_language::FileId;
-
-let syntax = WalkRequest {
-    path: SourcePath::from("src/example.ts"),
-    source: ByteSlice::from(b"let x = 1;".as_slice()),
-    file: FileId::from(0_u32),
-    fields: FieldRequest::Wanted,
-    fills: FillDemand::Unwanted,
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
 };
-assert_eq!(syntax.fills, FillDemand::Unwanted);
 
-let registration = ryo_language::factory::new(
-    Off,
-    || ProjectDependencies {
-        files: files::factory::new(Off),
-        context: project_context::factory::new(Off),
-    },
-    decoded::factory::new,
-);
-let inputs = registration.project();
-let names = [ManifestName::from("manifest.cfg")];
-let role = inputs.files.primary_role_from_manifests(
-    SourcePath::from("pkg/manifest.cfg"), names.into_iter(),
-);
-assert_eq!(role, PrimaryFileRole::Configuration);
+let capabilities = ProviderCapabilities {
+    supported_properties: SyntaxPropertyMask::EMPTY,
+    token_properties: SyntaxPropertyMask::EMPTY,
+    static_name_raw_bytes: RawNameNormalization::Normalized,
+    string_decoded_source: StringDecodedSource::LocalSpan,
+    multi_valued_fields: MultiValuedFields::EMPTY,
+};
+assert_eq!(capabilities.static_name_raw_bytes, RawNameNormalization::Normalized);
+assert_eq!(<&[u8]>::from(ByteSlice::from(b"let x = 1;".as_slice())), b"let x = 1;");
 
-let selected = registration.into_worker();
-let decoder = (selected.worker)(selected.instruments);
+let decoder = decoded::factory::new(Off);
 let mut buffer = FloatBuffer::empty();
 let text = decoder.binary64_text(FloatBits::from(1.5_f64.to_bits()), &mut buffer);
 assert_eq!(<&str>::from(text), "1.5");

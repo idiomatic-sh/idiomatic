@@ -1,18 +1,21 @@
-//! Plain data types for the pure-Rust flat preorder Go syntax-tree adapter.
+//! Plain data types for the zero-copy flat preorder Go syntax-tree adapter over `ryo_parser_go`.
 
 use super::constants::{
     BINDING_KIND_CONST, BINDING_KIND_FUNCTION, BINDING_KIND_IMPORT, BINDING_KIND_PARAMETER,
     BINDING_KIND_RECEIVER, BINDING_KIND_RESULT, BINDING_KIND_TYPE, BINDING_KIND_VAR,
 };
-use crate::domain::nodes::types::Node;
-use crate::domain::tokens::types::Token;
 use core::cell::RefCell;
 use core::num::NonZeroU32;
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, RawComment};
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SiblingEdges};
-use ryo_language::{ByteSpan, Flag, Offset, PointName};
+use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::{ByteSpan, Flag, PointName};
+use ryo_parser::{FlatNode, NodeIndex};
+use ryo_parser_go::{GoField, GoLexToken, GoNodeKind, GoOperator, GoParserStorage};
 use std::borrow::Cow;
+
+/// Compact 16-byte flat Go AST node alias borrowed directly from `ryo_parser_go`.
+pub(super) type GoFlatNode = FlatNode<GoNodeKind, GoField>;
 
 /// Disjoint measurement points owned by the pure-Rust Go adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,248 +52,21 @@ impl From<TsGoPoint> for PointName {
     }
 }
 
-/// Lexical token kind emitted by the pure-Rust Go 1.24 lexer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub(crate) enum LexKind {
-    /// End of file sentinel.
-    Eof,
-    /// Synthetic semicolon produced by Go's automatic semicolon insertion (ASI).
-    AsiSemi,
-    /// Identifier (`foo`, `_`, `nil`, `true`, `false`, `iota`, etc.).
-    Ident,
-    /// Integer literal (`42`, `0xFF`, `0b1010`, `0o755`, `0755`).
-    IntLit,
-    /// Floating-point literal (`3.14`, `.5`, `1e-5`, `0x1p-2`).
-    FloatLit,
-    /// Imaginary literal (`1i`, `3.14i`, `0x1p2i`).
-    ImagLit,
-    /// Rune literal (`'a'`, `'\n'`, `'\u1234'`).
-    RuneLit,
-    /// Interpreted double-quoted string literal (`"..."`).
-    StringLit,
-    /// Raw backtick string literal (`` `...` ``).
-    RawStringLit,
-    /// `+`.
-    Add,
-    /// `-`.
-    Sub,
-    /// `*`.
-    Mul,
-    /// `/`.
-    Quo,
-    /// `%`.
-    Rem,
-    /// `&`.
-    And,
-    /// `|`.
-    Or,
-    /// `^`.
-    Xor,
-    /// `<<`.
-    Shl,
-    /// `>>`.
-    Shr,
-    /// `&^`.
-    AndNot,
-    /// `+=`.
-    AddAssign,
-    /// `-=`.
-    SubAssign,
-    /// `*=`.
-    MulAssign,
-    /// `/=`.
-    QuoAssign,
-    /// `%=`.
-    RemAssign,
-    /// `&=`.
-    AndAssign,
-    /// `|=`.
-    OrAssign,
-    /// `^=`.
-    XorAssign,
-    /// `<<=`.
-    ShlAssign,
-    /// `>>=`.
-    ShrAssign,
-    /// `&^=`.
-    AndNotAssign,
-    /// `&&`.
-    Land,
-    /// `||`.
-    Lor,
-    /// `<-`.
-    Arrow,
-    /// `++`.
-    Inc,
-    /// `--`.
-    Dec,
-    /// `==`.
-    Eql,
-    /// `<`.
-    Lss,
-    /// `>`.
-    Gtr,
-    /// `=`.
-    Assign,
-    /// `!`.
-    Not,
-    /// `!=`.
-    Neq,
-    /// `<=`.
-    Leq,
-    /// `>=`.
-    Geq,
-    /// `:=`.
-    Define,
-    /// `...`.
-    Ellipsis,
-    /// `(`.
-    Lparen,
-    /// `[`.
-    Lbrack,
-    /// `{`.
-    Lbrace,
-    /// `,`.
-    Comma,
-    /// `.`.
-    Period,
-    /// `)`.
-    Rparen,
-    /// `]`.
-    Rbrack,
-    /// `}`.
-    Rbrace,
-    /// Explicit `;`.
-    Semi,
-    /// `:`.
-    Colon,
-    /// `~`.
-    Tilde,
-    /// `break`.
-    KwBreak,
-    /// `case`.
-    KwCase,
-    /// `chan`.
-    KwChan,
-    /// `const`.
-    KwConst,
-    /// `continue`.
-    KwContinue,
-    /// `default`.
-    KwDefault,
-    /// `defer`.
-    KwDefer,
-    /// `else`.
-    KwElse,
-    /// `fallthrough`.
-    KwFallthrough,
-    /// `for`.
-    KwFor,
-    /// `func`.
-    KwFunc,
-    /// `go`.
-    KwGo,
-    /// `goto`.
-    KwGoto,
-    /// `if`.
-    KwIf,
-    /// `import`.
-    KwImport,
-    /// `interface`.
-    KwInterface,
-    /// `map`.
-    KwMap,
-    /// `package`.
-    KwPackage,
-    /// `range`.
-    KwRange,
-    /// `return`.
-    KwReturn,
-    /// `select`.
-    KwSelect,
-    /// `struct`.
-    KwStruct,
-    /// `switch`.
-    KwSwitch,
-    /// `type`.
-    KwType,
-    /// `var`.
-    KwVar,
-}
-
-/// Compact 12-byte Go lexical token stored in the reusable worker token buffer.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct LexToken {
-    /// Post-BOM inclusive start byte offset.
-    pub(super) start: u32,
-    /// Post-BOM exclusive end byte offset.
-    pub(super) end: u32,
-    /// Lexical token kind.
-    pub(super) kind: LexKind,
-    /// Compact metadata bits (bit 0: interpreted string contains backslash escape).
-    pub(super) flags: u8,
-}
-
-/// Compact 20-byte draft AST node linked in O(1) during parsing before flattening to preorder.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct DraftNode {
-    /// Post-BOM inclusive start byte offset.
-    pub(super) start: u32,
-    /// Post-BOM exclusive end byte offset.
-    pub(super) end: u32,
-    /// Index of first child in `draft`, or `NONE_NODE`.
-    pub(super) first_child: u32,
-    /// Index of next sibling in `draft`, or `NONE_NODE`.
-    pub(super) next_sibling: u32,
-    /// Encoded `Node` discriminant (`0..Node::COUNT`).
-    pub(super) kind_raw: u8,
-    /// Encoded `Role` discriminant (`0..Role::COUNT`).
-    pub(super) field_raw: u8,
-    /// Encoded operator token (`0` = absent, `1 + token_repr` = `Token`).
-    pub(super) op_raw: u8,
-}
-
-/// Compact 20-byte flat preorder Go AST node stored contiguously in worker storage.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct FlatGoNode {
-    /// Post-BOM inclusive start byte offset in source text.
-    pub(super) start: u32,
-    /// Post-BOM exclusive end byte offset in source text.
-    pub(super) end: u32,
-    /// Exclusive preorder node index marking the end of this node's subtree.
-    pub(super) subtree_end: u32,
-    /// Preorder index of the parent node (`0` for root).
-    pub(super) parent: u32,
-    /// Encoded `Node` discriminant (`0..Node::COUNT`).
-    pub(super) kind_raw: u8,
-    /// Encoded `Role` discriminant (`0..Role::COUNT`).
-    pub(super) field_raw: u8,
-    /// Precomputed O(1) sibling boundary edges within the parent container.
-    pub(super) edges: SiblingEdges,
-    /// Encoded operator token (`0` = absent, `1 + token_repr` = `Token`).
-    pub(super) op_raw: u8,
-}
-
-/// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into `&[FlatGoNode]`.
+/// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into `&[GoFlatNode]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct GoNode(pub(crate) u32);
 
-/// Reusable worker-local flat AST, token, draft, binding, and comment scratch retained across files.
+/// Reusable worker-local Go parser storage, binding tables, and raw comment scratch retained across files.
 pub(crate) struct TsGoStorage {
-    /// Reusable flat preorder AST node arena shrunk to a bounded cap between files.
-    pub(crate) nodes: Vec<FlatGoNode>,
-    /// Reusable pre-lexed Go token buffer shrunk to a bounded cap between files.
-    pub(crate) tokens: Vec<LexToken>,
-    /// Reusable draft AST arena cleared and capped immediately after preorder flattening.
-    pub(crate) draft: Vec<DraftNode>,
+    /// Reusable standalone `ryo_parser_go` scratch storage (16-byte flat nodes, parents, operators, tokens).
+    pub(crate) parser: GoParserStorage,
     /// Reusable bounded Go lexical binding tables populated lazily on demand.
     pub(crate) bindings: GoBindingsBuf,
     /// Reusable bounded raw comments buffer populated lazily on demand.
     pub(crate) comments: Vec<RawComment>,
 }
 
-/// Borrowed UTF-8 Go source text aligned with post-BOM byte offsets.
+/// Borrowed full UTF-8 Go source text aligned with flat node byte offsets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SourceText<'a>(pub &'a str);
 
@@ -330,7 +106,7 @@ pub(super) struct GoIntMagnitude(pub u128);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NumericBase(pub i64);
 
-/// Outcome of looking up one direct child node inside `&[FlatGoNode]`.
+/// Outcome of looking up one direct child node inside `&[GoFlatNode]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NodeSlot {
     /// Matching child node found at preorder index.
@@ -339,16 +115,7 @@ pub(super) enum NodeSlot {
     Absent,
 }
 
-/// Outcome of decoding a packed operator token byte on [`FlatGoNode`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum OpLookup {
-    /// Node carries the decoded operator token.
-    Present(Token),
-    /// Node carries no operator token.
-    Absent,
-}
-
-/// Precomputed dispatch action for one Go `Node` kind during the binding walk.
+/// Precomputed dispatch action for one Go `GoNodeKind` during the binding walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BindingNodeAction {
     /// Node carries no lexical bindings or references and can be skipped completely.
@@ -393,16 +160,20 @@ pub(super) enum BindingNodeAction {
 
 /// Per-file parse outputs passed to `SyntaxTreeViewServicePort::view`.
 pub(super) struct TsGoViewSpec<'ast> {
-    /// Borrowed flat preorder AST nodes for this file.
-    pub nodes: &'ast [FlatGoNode],
+    /// Borrowed 16-byte flat preorder AST nodes for this file (guaranteed non-empty and validated).
+    pub nodes: &'ast [GoFlatNode],
+    /// Validated root `SourceFile` node at index `0`.
+    pub root_node: GoFlatNode,
+    /// Borrowed 1-to-1 preorder parent indices aligned with `nodes`.
+    pub parents: &'ast [NodeIndex],
+    /// Borrowed 1-to-1 preorder operator tags aligned with `nodes`.
+    pub operators: &'ast [GoOperator],
     /// Borrowed pre-lexed Go tokens for this file.
-    pub tokens: &'ast [LexToken],
+    pub tokens: &'ast [GoLexToken],
     /// Exact lexical token-kind bitset accumulated during lexing.
     pub token_kinds: KindMask,
-    /// Borrowed UTF-8 Go source text after optional BOM.
+    /// Borrowed full UTF-8 Go source text.
     pub source: SourceText<'ast>,
-    /// Optional leading BOM byte shift.
-    pub bom: Offset,
     /// Borrowed worker-local bindings scratch populated lazily on demand.
     pub bindings: &'ast mut GoBindingsBuf,
     /// Borrowed worker-local comments buffer populated lazily on demand.
@@ -411,16 +182,20 @@ pub(super) struct TsGoViewSpec<'ast> {
 
 /// Inputs bundled to construct a borrowed `TsGoTreeService`.
 pub(super) struct TsGoTreeInput<'ast, I> {
-    /// Borrowed flat preorder AST nodes for this file.
-    pub nodes: &'ast [FlatGoNode],
+    /// Borrowed 16-byte flat preorder AST nodes for this file (guaranteed non-empty and validated).
+    pub nodes: &'ast [GoFlatNode],
+    /// Validated root `SourceFile` node at index `0`.
+    pub root_node: GoFlatNode,
+    /// Borrowed 1-to-1 preorder parent indices aligned with `nodes`.
+    pub parents: &'ast [NodeIndex],
+    /// Borrowed 1-to-1 preorder operator tags aligned with `nodes`.
+    pub operators: &'ast [GoOperator],
     /// Borrowed pre-lexed Go tokens for this file.
-    pub tokens: &'ast [LexToken],
+    pub tokens: &'ast [GoLexToken],
     /// Exact lexical token-kind bitset accumulated during lexing.
     pub token_kinds: KindMask,
-    /// Borrowed UTF-8 Go source text after optional BOM.
+    /// Borrowed full UTF-8 Go source text.
     pub source: SourceText<'ast>,
-    /// Optional leading BOM byte shift.
-    pub bom: Offset,
     /// Exclusive worker instrumentation kit.
     pub instruments: &'ast I,
     /// Borrowed worker-local bindings scratch populated lazily on demand.
@@ -447,7 +222,11 @@ pub(super) enum QualifiedParts<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct QualifiedQuery<'a> {
     /// Flat preorder AST nodes for the file.
-    pub nodes: &'a [FlatGoNode],
+    pub nodes: &'a [GoFlatNode],
+    /// 1-to-1 preorder parent indices aligned with `nodes`.
+    pub parents: &'a [NodeIndex],
+    /// 1-to-1 preorder operator tags aligned with `nodes`.
+    pub operators: &'a [GoOperator],
     /// Queried `selector_expression` or `qualified_type` node handle.
     pub node: GoNode,
     /// Local package identifier slice.
@@ -509,7 +288,7 @@ pub(crate) enum GoOccurrence {
 pub(crate) struct GoSymbol {
     /// Exact preorder index of the enclosing declaration anchor node.
     pub anchor: GoNode,
-    /// Primary declaration identifier span (BOM-shifted).
+    /// Primary declaration identifier span.
     pub primary: ByteSpan,
     /// Total read and type references resolved to this symbol.
     pub reads: u32,
@@ -557,15 +336,6 @@ pub(super) enum CommentScratch<'ast> {
     Taken,
 }
 
-/// Frozen read-only view over the per-file Go lexical binding table.
-#[derive(Clone, Copy)]
-pub(super) enum GoBindingsView<'ast> {
-    /// Populated lexical binding tables borrowed from worker storage.
-    Ready(&'ast GoBindingsBuf),
-    /// Empty view when scratch was already consumed.
-    Empty,
-}
-
 /// Declaration category of a Go lexical binding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GoBindingKind {
@@ -609,15 +379,6 @@ pub(super) enum FactMiss {
     Inapplicable,
     /// Integer value exceeded 64-bit signed representation.
     Overflow,
-}
-
-/// Outcome of resolving a `Node` kind from a flat node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DecodedNodeKind {
-    /// Valid concrete Go AST production.
-    Known(Node),
-    /// Out-of-bounds or invalid raw tag.
-    Unknown,
 }
 
 /// Outcome of scanning a single-child field lookup.

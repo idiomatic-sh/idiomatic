@@ -36,10 +36,6 @@ pub(super) struct EvalFloatKey<'a>(pub(super) &'a str);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RenderedItem(pub(super) CompactString);
 
-/// Typed owned byte buffer for encoded tuple comparisons.
-#[repr(transparent)]
-pub(super) struct TupleBuf(pub(super) Vec<u8>);
-
 /// Typed borrowed byte slice key for distinct regex match sets.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -88,13 +84,35 @@ pub(super) struct WinKey {
     pub(super) span: EvalSpanKey,
 }
 
-/// One published finding together with its matched structural anchor.
+/// Compact structural anchor stored inside `PublishedHit` (omits redundant `SyntaxToken` already in `DirectHit::id`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HitAnchor<N> {
+    /// Bound directly to an AST node handle.
+    Node(N),
+    /// Bound to a lexical token owned by AST node `N` (span & kind live in `DirectHit::id`).
+    Token(N),
+    /// Bound to a synthetic leaf span (regex capture, file, or line).
+    Leaf,
+}
+
+impl<N> From<DirectBoundNode<N>> for HitAnchor<N> {
+    #[inline]
+    fn from(bound: DirectBoundNode<N>) -> Self {
+        match bound {
+            DirectBoundNode::Node(node) => Self::Node(node),
+            DirectBoundNode::Token { owner, .. } => Self::Token(owner),
+            DirectBoundNode::Leaf => Self::Leaf,
+        }
+    }
+}
+
+/// One published finding together with its compact matched structural anchor.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PublishedHit<N> {
     /// Diagnostic hit payload.
     pub(super) hit: DirectHit,
     /// Matched structural anchor for duplicate filtering.
-    pub(super) anchor: DirectBoundNode<N>,
+    pub(super) anchor: HitAnchor<N>,
 }
 
 /// One comment-governed hit awaiting directive filtering.
@@ -293,6 +311,25 @@ pub(super) enum Scalar<'a> {
     Float(EvalFloatKey<'a>, &'a FloatPrecision),
 }
 
+/// Zero-`Rc` materialized semantic fact stored inline on `RowWorkBufs` for simple clauses.
+pub(super) struct DirectFactEntry {
+    /// Capture slot index.
+    pub(super) slot: Count,
+    /// Materialized syntax property.
+    pub(super) prop: SyntaxProperty,
+    /// Owned property value stored inline without heap `Rc` wrapping.
+    pub(super) val: SyntaxValue,
+}
+
+/// Borrowed view over either zero-`Rc` inline simple-clause facts or `Rc`-shared expanded-row facts.
+#[derive(Clone, Copy)]
+pub(super) enum FactView<'a> {
+    /// Inline per-hit facts owned by `RowWorkBufs::direct_facts` (zero heap allocation per fact).
+    Direct(&'a [DirectFactEntry]),
+    /// Shared facts owned by expanded `FactRow::facts`.
+    Shared(&'a [FactEntry]),
+}
+
 /// Materialized semantic fact for one `(slot, property)` pair.
 pub(super) struct FactEntry {
     /// Capture slot index.
@@ -345,7 +382,7 @@ pub(super) struct EvalCtx<'a, N> {
     /// Byte offsets of physical line starts when needed.
     pub(super) line_starts: &'a [Count],
     /// Materialized lazy facts for the candidate row.
-    pub(super) facts: &'a [FactEntry],
+    pub(super) facts: FactView<'a>,
     /// Materialized operator token spans for the candidate row.
     pub(super) ops: &'a [OpEntry],
     /// Precomputed `ancestor_count` results per slot.

@@ -10,7 +10,9 @@ use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::ast::{Expr, Literal, LiteralKind, Pat, RangeItem as _, RangeOp, UnaryOp};
 use ra_ap_syntax::{AstNode as _, Edition, NodeOrToken, SyntaxKind, SyntaxNode};
 use ryo_language::author::concepts::decoded::types::FloatBits;
-use ryo_language::walk::concepts::syntax_stream::schema::{FloatPrecision, SyntaxValue};
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    FloatPrecision, SyntaxValue, encode_float_order, encode_int_order,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, SyntaxToken};
 use ryo_language::{Flag, NameText, SyntaxProperty};
 use std::borrow::Cow;
@@ -539,33 +541,6 @@ fn number_parts(
     })
 }
 
-/// Format one 128-bit signed integer magnitude ordering key.
-fn format_int_order_key(sign: Signedness, magnitude: IntegerValue) -> OrderKey {
-    let (tag, bits) = if sign == Signedness::Negative && magnitude.0 > 0 {
-        ('0', !magnitude.0)
-    } else {
-        ('1', magnitude.0)
-    };
-    let mut out = String::with_capacity(34_usize);
-    out.push('i');
-    out.push(tag);
-    for byte in bits.to_be_bytes() {
-        let hi = byte >> 4_u8;
-        let lo = byte & 0x0f;
-        out.push(if hi < 10 {
-            char::from(b'0' + hi)
-        } else {
-            char::from(b'a' + (hi - 10))
-        });
-        out.push(if lo < 10 {
-            char::from(b'0' + lo)
-        } else {
-            char::from(b'a' + (lo - 10))
-        });
-    }
-    OrderKey(out)
-}
-
 /// Format one float ordering key for an explicit or inferred precision suffix.
 fn format_float_order(
     text: LexemeText<'_>,
@@ -583,30 +558,22 @@ fn format_float_order(
     let Ok(value) = parsed else {
         return Err(FactMiss::Inapplicable);
     };
-    let bits_val = u128::from(value.to_bits());
-    let (tag, bits) = if sign == Signedness::Negative && bits_val > 0 {
-        ('0', !bits_val)
+    let signed = if sign == Signedness::Negative {
+        -value
     } else {
-        ('1', bits_val)
+        value
     };
-    let mut out = String::with_capacity(34_usize);
-    out.push('f');
-    out.push(tag);
-    for byte in bits.to_be_bytes() {
-        let hi = byte >> 4_u8;
-        let lo = byte & 0x0f;
-        out.push(if hi < 10 {
-            char::from(b'0' + hi)
-        } else {
-            char::from(b'a' + (hi - 10))
-        });
-        out.push(if lo < 10 {
-            char::from(b'0' + lo)
-        } else {
-            char::from(b'a' + (lo - 10))
-        });
+    match encode_float_order(signed) {
+        SyntaxValue::Text(key) => Ok(OrderKey(key.into())),
+        SyntaxValue::Absent
+        | SyntaxValue::Number(_)
+        | SyntaxValue::PatternStatus(_)
+        | SyntaxValue::BindingState(_)
+        | SyntaxValue::BindingAccess(_)
+        | SyntaxValue::Expression(_)
+        | SyntaxValue::FloatOrder { .. }
+        | SyntaxValue::Items(_) => Err(FactMiss::Inapplicable),
     }
-    Ok(OrderKey(out))
 }
 
 /// Compute lexical ordering key for signed integer or float expressions.
@@ -685,8 +652,12 @@ fn numeric_order(mut expr: Expr) -> Result<SyntaxValue, FactMiss> {
             let Ok(value) = n.value() else {
                 return Err(FactMiss::Inapplicable);
             };
-            let key = format_int_order_key(sign, IntegerValue(value));
-            Ok(SyntaxValue::Text(key.0.into()))
+            let negative = if sign == Signedness::Negative {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
+            Ok(encode_int_order(negative, value))
         }
         LiteralKind::Bool(_)
         | LiteralKind::Byte(_)

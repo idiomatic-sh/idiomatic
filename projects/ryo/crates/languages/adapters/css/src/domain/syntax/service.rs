@@ -7,9 +7,8 @@ use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
-use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::{GrammarClosure, Instruments, PointName};
-use strum::IntoEnumIterator as _;
+use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
+use ryo_language::{GrammarClosure, Instruments, KindBits, PointName};
 
 ryo_language::kinds!(@names pub(super), types);
 
@@ -54,23 +53,20 @@ where
     }
 }
 
-/// Build one `GrammarClosure` row carrying all CSS tokens and extras alongside `children`/`descendants`.
-fn closure_row(root: Node, children: &[Node], descendants: &[Node]) -> GrammarClosure {
-    let kinds = |nodes: &[Node]| {
-        nodes
-            .iter()
-            .copied()
-            .map(Kind::Node)
-            .chain(Token::iter().map(Kind::Token))
-            .chain(Extra::iter().map(Kind::Extra))
-            .map(|kind| u16::from(types::kind_bits(kind)))
-            .collect::<Vec<_>>()
-    };
-    GrammarClosure {
-        root: u16::from(types::kind_bits(Kind::Node(root))),
-        children: kinds(children),
-        descendants: kinds(descendants),
-    }
+/// Contiguous kind-code range covering every CSS lexical token and extra kind.
+const LEXICAL_KINDS: KindRange = KindRange {
+    start: KindBits(ryo_language::kinds!(@count Node)),
+    end: KindBits(
+        ryo_language::kinds!(@count Node)
+            + ryo_language::kinds!(@count Token)
+            + ryo_language::kinds!(@count Extra),
+    ),
+};
+
+/// Map one CSS `Node` to its dense vocabulary `KindBits`.
+#[inline]
+const fn node_bits(node: Node) -> KindBits {
+    types::kind_bits(Kind::Node(node))
 }
 
 /// Exact static production closures derived from CSS Syntax Level 3 (§5.2).
@@ -93,19 +89,28 @@ fn grammar() -> Vec<GrammarClosure> {
         Node::SimpleBlock,
     ];
     let rule_children = [Node::Prelude, Node::Block];
+    let row = |root, children: &[Node], descendants: &[Node]| {
+        WalkVocabulary::build_closure_row(
+            node_bits(root),
+            children,
+            descendants,
+            node_bits,
+            LEXICAL_KINDS,
+        )
+    };
 
     vec![
-        closure_row(
+        row(
             Node::Stylesheet,
             &[Node::QualifiedRule, Node::AtRule],
             &all_rule_descendants,
         ),
-        closure_row(Node::QualifiedRule, &rule_children, &all_rule_descendants),
-        closure_row(Node::AtRule, &rule_children, &all_rule_descendants),
-        closure_row(Node::Block, &block_children, &all_rule_descendants),
-        closure_row(Node::Prelude, &component_children, &component_children),
-        closure_row(Node::Declaration, &component_children, &component_children),
-        closure_row(Node::Function, &component_children, &component_children),
-        closure_row(Node::SimpleBlock, &component_children, &component_children),
+        row(Node::QualifiedRule, &rule_children, &all_rule_descendants),
+        row(Node::AtRule, &rule_children, &all_rule_descendants),
+        row(Node::Block, &block_children, &all_rule_descendants),
+        row(Node::Prelude, &component_children, &component_children),
+        row(Node::Declaration, &component_children, &component_children),
+        row(Node::Function, &component_children, &component_children),
+        row(Node::SimpleBlock, &component_children, &component_children),
     ]
 }

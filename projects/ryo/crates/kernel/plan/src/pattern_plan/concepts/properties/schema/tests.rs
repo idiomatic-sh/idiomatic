@@ -9,13 +9,13 @@ use crate::pattern_plan::types::{
     CaptureMode, Comparison, MatchElement, MatchProperty, MatchValue, PatternFault,
     StructuralFactValue, StructuralMatch, StructuralTest,
 };
+use ryo_relations::description::types::KindBits;
 use ryo_relations::description::types::SyntaxProperty;
 use ryo_ryoql::pattern::types::{
     ConstDefinition, ConstValue, InlineFactValue, NodeProperty, TupleWordSet, WordSet,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
-use ryo_tree::tree_read::types::KindBits;
 
 /// Resolved non-empty string set lowered from either an inline list or a `const` alias.
 pub(in crate::pattern_plan) struct ResolvedWordSet(pub(in crate::pattern_plan) Vec<WordText>);

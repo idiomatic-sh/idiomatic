@@ -1,0 +1,3 @@
+name = "idiomatic.ryo.parser"
+description = "Tastemaker architectural laws for standalone, zero-Ryo-kernel-dep flat preorder parser crates."
+dependencies = [{ package = "idiomatic.arch", path = "../../../../../../../tastemaker" }]

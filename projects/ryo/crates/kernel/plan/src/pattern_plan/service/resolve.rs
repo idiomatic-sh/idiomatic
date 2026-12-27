@@ -11,13 +11,13 @@ use crate::pattern_plan::types::{
 };
 use rustc_hash::FxHashSet;
 use ryo_relations::cells::types::Integer;
+use ryo_relations::description::types::{FieldCode, KindBits};
 use ryo_ryoql::pattern::types::{
     CaptureName, ElementClass, NodeProperty, WrittenExtent, WrittenSpatialFilter,
     WrittenWrapperField,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
-use ryo_tree::tree_read::types::{FieldCode, KindBits};
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 

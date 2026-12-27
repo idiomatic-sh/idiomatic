@@ -1,16 +1,123 @@
 //! Contract for evaluating post-structural conditions, extents, and policies on surviving hits.
 
 use crate::compare::schema::{CompiledExtractSpec, ExtractedRow};
+use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::{
     CompiledCondition, CompiledOrGroup, DirectHit, DirectProgram, FileContext, SourceBytes,
-    StructuralHit,
 };
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 
+/// Incremental per-file streaming evaluator consuming bounded `HitSlab` chunks directly during walk passes.
+pub trait EvalStreamServicePort<Node> {
+    /// Evaluate one bounded chunk of Phase-1 structural hits before the caller clears `hits`.
+    ///
+    /// # Errors
+    /// Propagates tree fact, flow-graph, or span errors.
+    fn push_chunk(&mut self, hits: &mut HitSlab<Node>) -> Result<(), WalkError>;
+
+    /// Report whether any `AuditComments` clause hit was observed in pushed chunks or `final_hits`.
+    fn has_audit_hits(&self, final_hits: &HitSlab<Node>) -> Flag;
+
+    /// Build deduplicated per-rule probe hits for Phase-2 exclusion screening when audit clauses matched.
+    fn audit_probe_rules(&self) -> Vec<DirectHit>;
+
+    /// Evaluate one bounded chunk of Phase-2 exclusion hits into this stream's exclusion table.
+    ///
+    /// # Errors
+    /// Propagates tree fact, flow-graph, or span errors.
+    fn push_exclude_chunk(&mut self, hits: &HitSlab<Node>) -> Result<(), WalkError>;
+
+    /// Report whether zero structural hits were observed across all pushed chunks and `final_hits`.
+    fn is_empty_with(&self, final_hits: &HitSlab<Node>) -> Flag;
+
+    /// Evaluate any remaining hits in `final_hits`, drain deferred windows/streams, and emit deduplicated hits.
+    ///
+    /// # Errors
+    /// Propagates tree fact, flow-graph, or span errors.
+    fn finish(self, final_hits: &mut HitSlab<Node>) -> Result<Vec<DirectHit>, WalkError>;
+}
+
+/// Incremental per-file streaming exclusion evaluator filtering `published` against bounded Phase-2 chunks.
+pub trait ExcludeStreamServicePort<Node> {
+    /// Evaluate one bounded chunk of Phase-2 exclusion hits into this stream's exclusion table.
+    ///
+    /// # Errors
+    /// Propagates tree fact, flow-graph, or span errors.
+    fn push_chunk(&mut self, hits: &HitSlab<Node>) -> Result<(), WalkError>;
+
+    /// Evaluate any remaining hits in `final_hits` and remove all excluded entries from `published`.
+    ///
+    /// # Errors
+    /// Propagates tree fact, flow-graph, or span errors.
+    fn finish(
+        self,
+        final_hits: &HitSlab<Node>,
+        published: &mut Vec<DirectHit>,
+    ) -> Result<(), WalkError>;
+}
+
+/// Incremental per-file streaming Stage-1 extraction evaluator consuming bounded `HitSlab` chunks.
+pub trait ExtractStreamServicePort<Node> {
+    /// Evaluate one bounded chunk of Stage-1 structural hits before the caller clears `hits`.
+    ///
+    /// # Errors
+    /// Propagates tree fact, flow-graph, or span errors.
+    fn push_chunk(&mut self, hits: &mut HitSlab<Node>) -> Result<(), WalkError>;
+
+    /// Report whether zero structural hits were observed across all pushed chunks and `final_hits`.
+    fn is_empty_with(&self, final_hits: &HitSlab<Node>) -> Flag;
+
+    /// Evaluate any remaining hits in `final_hits`, drain deferred windows/streams, and project rows.
+    ///
+    /// # Errors
+    /// Propagates tree fact, flow-graph, or span errors.
+    fn finish(self, final_hits: &mut HitSlab<Node>) -> Result<Vec<ExtractedRow>, WalkError>;
+}
+
 /// Per-file bound evaluator session borrowing live `tree` and injected policy.
 pub trait EvaluatorSessionServicePort<Node> {
+    /// Incremental streaming evaluator for Phase-1 match hits and optional audit-mode exclusions.
+    type EvalStream<'s>: EvalStreamServicePort<Node>
+    where
+        Self: 's;
+
+    /// Incremental streaming evaluator for Phase-2 exclusion hits.
+    type ExcludeStream<'s>: ExcludeStreamServicePort<Node>
+    where
+        Self: 's;
+
+    /// Incremental streaming evaluator for Stage-1 extraction hits.
+    type ExtractStream<'s>: ExtractStreamServicePort<Node>
+    where
+        Self: 's;
+
+    /// Begin a streaming Phase-1 evaluation session over `program`, `file`, and `source`.
+    fn begin_evaluate<'s>(
+        &'s self,
+        program: &'s DirectProgram,
+        file: FileContext<'s>,
+        source: SourceBytes<'s>,
+    ) -> Self::EvalStream<'s>;
+
+    /// Begin a streaming Phase-2 exclusion session over `program`, `file`, and `source`.
+    fn begin_exclusions<'s>(
+        &'s self,
+        program: &'s DirectProgram,
+        file: FileContext<'s>,
+        source: SourceBytes<'s>,
+    ) -> Self::ExcludeStream<'s>;
+
+    /// Begin a streaming Stage-1 extraction session over `program`, `specs`, `file`, and `source`.
+    fn begin_extract<'s>(
+        &'s self,
+        program: &'s DirectProgram,
+        specs: &'s [CompiledExtractSpec],
+        file: FileContext<'s>,
+        source: SourceBytes<'s>,
+    ) -> Self::ExtractStream<'s>;
+
     /// Materialize lazy facts, evaluate conditions/windows, project extents, apply suppression, and emit deduplicated hits.
     ///
     /// # Errors
@@ -20,7 +127,7 @@ pub trait EvaluatorSessionServicePort<Node> {
         program: &DirectProgram,
         file: FileContext<'_>,
         source: SourceBytes<'_>,
-        hits: Vec<StructuralHit<Node>>,
+        hits: &mut HitSlab<Node>,
     ) -> Result<Vec<DirectHit>, WalkError>;
 
     /// Evaluate Phase-2 exclusion hits and remove matching entries from `published`.
@@ -32,7 +139,7 @@ pub trait EvaluatorSessionServicePort<Node> {
         program: &DirectProgram,
         file: FileContext<'_>,
         source: SourceBytes<'_>,
-        hits: Vec<StructuralHit<Node>>,
+        hits: &HitSlab<Node>,
         published: &mut Vec<DirectHit>,
     ) -> Result<(), WalkError>;
 
@@ -46,9 +153,8 @@ pub trait EvaluatorSessionServicePort<Node> {
         specs: &[CompiledExtractSpec],
         file: FileContext<'_>,
         source: SourceBytes<'_>,
-        hits: Vec<StructuralHit<Node>>,
-        out: &mut Vec<ExtractedRow>,
-    ) -> Result<(), WalkError>;
+        hits: &mut HitSlab<Node>,
+    ) -> Result<Vec<ExtractedRow>, WalkError>;
 }
 
 /// Evaluate pre-parse file gates and construct per-file post-structural evaluation sessions.

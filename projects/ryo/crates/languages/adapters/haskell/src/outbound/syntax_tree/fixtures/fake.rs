@@ -271,7 +271,7 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for FakeSession<'_
             return Err(WalkError::Library);
         }
         if str::from_utf8(source.into()).is_err() {
-            return Ok(SyntaxAcceptance::Rejected);
+            return Err(WalkError::Rejected);
         }
         let span = ByteSpan {
             start: 0_u32.into(),

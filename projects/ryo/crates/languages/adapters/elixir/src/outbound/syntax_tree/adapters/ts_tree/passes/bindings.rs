@@ -1,12 +1,9 @@
-//! Lazy per-file Elixir lexical scope and binding pass backed by `LexicalScopeServicePort`.
+//! Lazy per-file Elixir lexical scope and binding pass over `&[FlatNode<ElixirNodeKind, ElixirField>]`.
 
 use super::super::constants::KERNEL_EXPORTS;
 use super::super::schemas;
-use super::super::types::{
-    ExBindings, ExGrammarTables, ExNode, ExRootNodeId, ExScopeBuilderService, ExSourceText,
-};
+use super::super::types::{ExBindings, ExNode, ExScopeFactory, ExSourceText, NodeSlot};
 use super::bindings_forms::{self, ClauseFormKind};
-use crate::domain::labels::types::Field;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{
@@ -14,9 +11,9 @@ use ryo_language::walk::concepts::lexical_scope::schema::{
     SymbolResolution,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
-use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
-use ryo_language::{ByteSpan, FieldCode, Flag, NameText, Offset};
-use tree_sitter::{Node as TsNode, Tree, TreeCursor};
+use ryo_language::{ByteSpan, Flag, NameText, Offset};
+use ryo_parser::FlatNode;
+use ryo_parser_elixir::{ElixirField, ElixirNodeKind, ElixirOperator};
 
 /// Lexical value/variable namespace for Elixir bindings.
 const EX_VAR_NS: NamespaceId = NamespaceId(0);
@@ -34,7 +31,7 @@ pub(in super::super) trait ScopeBuilderServicePort<I>:
     fn create(&self, instruments: I, root_span: ByteSpan) -> Self::Scope;
 }
 
-impl<I, F, S> ScopeBuilderServicePort<I> for ExScopeBuilderService<F, S>
+impl<I, F, S> ScopeBuilderServicePort<I> for ExScopeFactory<F, S>
 where
     F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
     S: LexicalScopeServicePort + 'static,
@@ -75,76 +72,71 @@ impl From<ExBindingCategory> for NameText<'static> {
 
 /// Anchor selection for pattern-bound variables.
 #[derive(Clone, Copy)]
-pub(super) enum ExPatternAnchor<'ast> {
+pub(super) enum ExPatternAnchor {
     /// Use each bound identifier node itself as its declaration anchor.
     SelfNode,
-    /// Use the enclosing declaration node (`binary_operator` match or generator) as the anchor.
-    Enclosing(TsNode<'ast>),
+    /// Use the enclosing declaration node (`BinaryOperator` match or generator) as the anchor.
+    Enclosing(ExNode),
 }
 
 /// One pending work item for iterative Elixir lexical-scope traversal.
-pub(super) enum ExWorkStep<'ast> {
+pub(super) enum ExWorkStep {
     /// Visit an AST node in Elixir lexical scope order.
-    Visit(TsNode<'ast>),
+    Visit(ExNode),
     /// Declare variable identifiers bound inside an Elixir pattern node.
     Pattern {
         /// Pattern AST node.
-        node: TsNode<'ast>,
+        node: ExNode,
         /// Anchor selection mode for bound identifiers.
-        anchor_mode: ExPatternAnchor<'ast>,
+        anchor_mode: ExPatternAnchor,
         /// Binding category for bound identifiers.
         category: ExBindingCategory,
     },
     /// Push a lexical scope frame for `node`.
-    EnterScope(TsNode<'ast>),
+    EnterScope(ExNode),
     /// Pop the innermost lexical scope frame.
     ExitScope,
 }
 
 /// Mutable Elixir walker feeding the shared `LexicalScopeServicePort`.
-pub(super) struct ExScopeBuilder<'ast, 'a, S> {
-    /// O(1) root node id for span clamping without `TsNode::parent()`.
-    pub(super) root_id: ExRootNodeId,
+pub(super) struct ExScopeBuilder<'ast, S> {
+    /// Flat preorder Elixir AST nodes.
+    pub(super) nodes: &'ast [FlatNode<ElixirNodeKind, ElixirField>],
+    /// Parallel 1-to-1 operator tags.
+    pub(super) operators: &'ast [ElixirOperator],
     /// Source text.
     pub(super) source: ExSourceText<'ast>,
-    /// Source byte length for span clamping.
-    pub(super) source_len: Offset,
-    /// Precomputed grammar tables.
-    pub(super) tables: &'a ExGrammarTables,
     /// Shared arena-indexed lexical scope service.
     scope: S,
-    /// O(1) declaration anchor span -> canonical `TsNode` table.
-    anchors: FxHashMap<ByteSpan, TsNode<'ast>>,
+    /// O(1) declaration anchor span -> canonical `ExNode` table.
+    anchors: FxHashMap<ByteSpan, ExNode>,
     /// Spans already bound to a scope frame.
     scope_spans: FxHashSet<ByteSpan>,
     /// Counter for unique synthetic scope spans when two scope nodes share one byte span.
     synth_scope: u32,
     /// Explicit heap-allocated worklist stack for iterative AST traversal.
-    work: Vec<ExWorkStep<'ast>>,
+    work: Vec<ExWorkStep>,
     /// Parent scope ids paired with open `EnterScope` frames for debug validation.
     saved_scopes: Vec<LexicalScopeId>,
 }
 
-/// Build the Elixir lexical scope table and O(1) declaration anchors for `tree`.
-pub(in super::super) fn collect_bindings<'ast, S>(
+/// Build the Elixir lexical scope table and O(1) declaration anchors for `nodes`.
+pub(in super::super) fn collect_bindings<S>(
     scope: S,
-    tree: &'ast Tree,
-    source: ExSourceText<'ast>,
-    source_len: Offset,
-    tables: &ExGrammarTables,
-) -> ExBindings<'ast, S>
+    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    operators: &[ElixirOperator],
+    source: ExSourceText<'_>,
+) -> ExBindings<S>
 where
     S: LexicalScopeServicePort,
 {
-    let root = tree.root_node();
-    let root_id = ExRootNodeId(root.id());
+    let root = ExNode(0_u32);
     let mut scope_spans = FxHashSet::with_hasher(FxBuildHasher);
-    scope_spans.extend([schemas::node_span(root, root_id, source_len)]);
+    scope_spans.extend([schemas::node_span(nodes, root)]);
     let mut builder = ExScopeBuilder {
-        root_id,
+        nodes,
+        operators,
         source,
-        source_len,
-        tables,
         scope,
         anchors: FxHashMap::with_hasher(FxBuildHasher),
         scope_spans,
@@ -160,137 +152,48 @@ where
     }
 }
 
-/// Step result while descending a `TreeCursor` from `root` to `target`.
-enum DescendStep {
-    /// Moved to an ancestor child containing `target`.
-    Descended,
-    /// Reached `target` itself; stop before pushing `target`.
-    ReachedTarget,
-    /// Could not descend further.
-    Done,
-}
-
-/// Cursor-backed top-down descent from a tree root to a target node.
-struct TargetDescent<'ast> {
-    /// Active tree-sitter cursor positioned on the current ancestor.
-    cursor: TreeCursor<'ast>,
-    /// Target node identity.
-    target_id: usize,
-    /// Target node inclusive start byte offset.
-    target_start: usize,
-    /// Target node exclusive end byte offset.
-    target_end: usize,
-}
-
-impl<'ast> TargetDescent<'ast> {
-    /// Start a top-down descent from `root` toward `target`.
-    fn new(root: TsNode<'ast>, target: TsNode<'_>) -> Self {
-        Self {
-            cursor: root.walk(),
-            target_id: target.id(),
-            target_start: target.start_byte(),
-            target_end: target.end_byte(),
-        }
-    }
-
-    /// Descend one level toward `target` using byte-indexed child lookup.
-    fn step(&mut self) -> DescendStep {
-        let child_count = self.cursor.node().child_count();
-        let Some(start_idx) = self.cursor.goto_first_child_for_byte(self.target_start) else {
-            return DescendStep::Done;
-        };
-        for idx in start_idx..child_count {
-            if idx > start_idx && !self.cursor.goto_next_sibling() {
-                break;
-            }
-            let child = self.cursor.node();
-            if child.id() == self.target_id {
-                return DescendStep::ReachedTarget;
-            }
-            let contains = if self.target_start < self.target_end {
-                child.start_byte() <= self.target_start && child.end_byte() >= self.target_end
-            } else {
-                (child.start_byte() < self.target_start && child.end_byte() > self.target_start)
-                    || (child.start_byte() == self.target_start
-                        && child.end_byte() >= self.target_start)
-            };
-            if contains {
-                return DescendStep::Descended;
-            }
-            if child.start_byte() > self.target_start {
-                return DescendStep::Done;
-            }
-        }
-        DescendStep::Done
-    }
-}
-
 /// Append canonical AST ancestors of `target` in root-to-parent order into `ancestors`.
-pub(in super::super) fn push_ancestors<'ast>(
-    root: TsNode<'ast>,
-    target: TsNode<'ast>,
-    tables: &ExGrammarTables,
-    ancestors: &mut Vec<ExNode<'ast>>,
+///
+/// Uses O(depth + sibling-skips) top-down `subtree_end` descent over `&[FlatNode]`.
+pub(in super::super) fn push_ancestors(
+    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    target: ExNode,
+    ancestors: &mut Vec<ExNode>,
 ) {
-    if root.id() == target.id() {
+    if target.0 == 0_u32 {
         return;
     }
-    let root_id = root.id();
-    let mut descent = TargetDescent::new(root, target);
-    loop {
-        let current = descent.cursor.node();
-        if tables.is_ast(current.kind_id()) == Flag::Raised {
-            let field_code = descent
-                .cursor
-                .field_id()
-                .map_or(FieldCode::NO_FIELD, |raw_id| {
-                    tables.field_code(raw_id.get())
-                });
-            let edges = if current.id() == root_id {
-                SiblingEdges::Neither
-            } else {
-                SiblingEdges::Both
+    let mut cur = 0_u32;
+    while cur < target.0 {
+        let Some(&flat) = nodes.get(schemas::u32_to_usize(cur)) else {
+            break;
+        };
+        let end = u32::from(flat.subtree_end());
+        if target.0 >= end {
+            break;
+        }
+        ancestors.push(ExNode(cur));
+        let mut child = cur.saturating_add(1_u32);
+        let mut next = cur;
+        while child < end {
+            let Some(&cflat) = nodes.get(schemas::u32_to_usize(child)) else {
+                break;
             };
-            ancestors.push(ExNode {
-                raw: current,
-                field_code,
-                edges,
-            });
-        }
-        match descent.step() {
-            DescendStep::Descended => {}
-            DescendStep::ReachedTarget | DescendStep::Done => break,
-        }
-    }
-}
-
-/// Resolve the incoming grammar `FieldCode` of `target` by top-down cursor descent from `root`.
-pub(in super::super) fn resolve_field_code(
-    root: TsNode<'_>,
-    target: TsNode<'_>,
-    tables: &ExGrammarTables,
-) -> FieldCode {
-    if root.id() == target.id() {
-        return FieldCode::NO_FIELD;
-    }
-    let mut descent = TargetDescent::new(root, target);
-    loop {
-        match descent.step() {
-            DescendStep::Descended => {}
-            DescendStep::ReachedTarget => {
-                return descent
-                    .cursor
-                    .field_id()
-                    .map_or(FieldCode::NO_FIELD, |raw_id| {
-                        tables.field_code(raw_id.get())
-                    });
+            let cend = u32::from(cflat.subtree_end());
+            if child <= target.0 && target.0 < cend {
+                next = child;
+                break;
             }
-            DescendStep::Done => return FieldCode::NO_FIELD,
+            child = cend;
         }
+        if next == cur {
+            break;
+        }
+        cur = next;
     }
 }
 
-impl<'ast, S> ExScopeBuilder<'ast, '_, S>
+impl<S> ExScopeBuilder<'_, S>
 where
     S: LexicalScopeServicePort,
 {
@@ -316,7 +219,7 @@ where
     }
 
     /// Push one pending work item onto the worklist stack.
-    pub(super) fn push_step(&mut self, step: ExWorkStep<'ast>) {
+    pub(super) fn push_step(&mut self, step: ExWorkStep) {
         self.work.push(step);
     }
 
@@ -328,9 +231,9 @@ where
     }
 
     /// Push a lexical scope frame for `node` and record its parent scope for restoration checks.
-    pub(super) fn enter_scope(&mut self, node: TsNode<'ast>) {
+    pub(super) fn enter_scope(&mut self, node: ExNode) {
         let saved = self.scope.current_scope();
-        let raw_span = schemas::node_span(node, self.root_id, self.source_len);
+        let raw_span = schemas::node_span(self.nodes, node);
         let scope_span = if self.scope_spans.insert(raw_span) {
             raw_span
         } else {
@@ -359,10 +262,10 @@ where
         namespace: NamespaceId,
         name: &str,
         decl_span: ByteSpan,
-        anchor: TsNode<'ast>,
+        anchor: ExNode,
         category: ExBindingCategory,
     ) {
-        let node_span = schemas::node_span(anchor, self.root_id, self.source_len);
+        let node_span = schemas::node_span(self.nodes, anchor);
         match self.scope.declare(DeclSpec {
             namespace,
             name: NameText::from(name),
@@ -379,9 +282,9 @@ where
     }
 
     /// Record a variable read occurrence at `node`.
-    fn record_read(&mut self, node: TsNode<'ast>) {
-        let span = schemas::node_span(node, self.root_id, self.source_len);
-        let name = schemas::node_text(node, self.source);
+    fn record_read(&mut self, node: ExNode) {
+        let span = schemas::node_span(self.nodes, node);
+        let name = schemas::node_text(self.nodes, node, self.source);
         if name == "_" {
             return;
         }
@@ -405,21 +308,18 @@ where
     /// Process one pattern node and enqueue its sub-patterns or pinned expressions onto `self.work`.
     fn step_pattern(
         &mut self,
-        node: TsNode<'ast>,
-        anchor_mode: ExPatternAnchor<'ast>,
+        node: ExNode,
+        anchor_mode: ExPatternAnchor,
         category: ExBindingCategory,
     ) {
-        let op_id = self.tables.ts_field_id_for(Field::Operator);
-        let operand_id = self.tables.ts_field_id_for(Field::Operand);
-        let left_id = self.tables.ts_field_id_for(Field::Left);
-        let right_id = self.tables.ts_field_id_for(Field::Right);
-        let val_id = self.tables.ts_field_id_for(Field::Value);
-
-        match node.kind() {
-            "identifier" => {
-                let name = schemas::node_text(node, self.source);
+        let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
+            return;
+        };
+        match flat.kind() {
+            ElixirNodeKind::Identifier => {
+                let name = schemas::flat_text(flat, self.source);
                 if !name.is_empty() && name != "_" {
-                    let span = schemas::node_span(node, self.root_id, self.source_len);
+                    let span = schemas::flat_span(flat);
                     let anchor = match anchor_mode {
                         ExPatternAnchor::SelfNode => node,
                         ExPatternAnchor::Enclosing(enclosing) => enclosing,
@@ -427,68 +327,16 @@ where
                     self.declare(EX_VAR_NS, name, span, anchor, category);
                 }
             }
-            "unary_operator" => {
-                let op = node
-                    .child_by_field_id(op_id)
-                    .map(|tok| schemas::node_text(tok, self.source));
-                if op == Some("^") {
-                    if let Some(operand) = node.child_by_field_id(operand_id) {
-                        self.work.push(ExWorkStep::Visit(operand));
-                    }
-                } else if op == Some("@") {
-                    // Module attribute constant inside pattern is a compile-time literal.
-                } else if let Some(operand) = node.child_by_field_id(operand_id) {
-                    self.work.push(ExWorkStep::Pattern {
-                        node: operand,
-                        anchor_mode,
-                        category,
-                    });
-                } else {
-                    // Other unary forms without operand.
-                }
+            ElixirNodeKind::UnaryOperator => {
+                self.step_unary_pattern(node, anchor_mode, category);
             }
-            "binary_operator" => {
-                let op = node
-                    .child_by_field_id(op_id)
-                    .map(|tok| schemas::node_text(tok, self.source));
-                if op == Some("\\\\") {
-                    if let Some(left) = node.child_by_field_id(left_id) {
-                        self.work.push(ExWorkStep::Pattern {
-                            node: left,
-                            anchor_mode,
-                            category,
-                        });
-                    }
-                    if let Some(right) = node.child_by_field_id(right_id) {
-                        self.work.push(ExWorkStep::Visit(right));
-                    }
-                } else if matches!(op, Some("::" | "in")) {
-                    if let Some(left) = node.child_by_field_id(left_id) {
-                        self.work.push(ExWorkStep::Pattern {
-                            node: left,
-                            anchor_mode,
-                            category,
-                        });
-                    }
-                } else {
-                    if let Some(right) = node.child_by_field_id(right_id) {
-                        self.work.push(ExWorkStep::Pattern {
-                            node: right,
-                            anchor_mode,
-                            category,
-                        });
-                    }
-                    if let Some(left) = node.child_by_field_id(left_id) {
-                        self.work.push(ExWorkStep::Pattern {
-                            node: left,
-                            anchor_mode,
-                            category,
-                        });
-                    }
-                }
+            ElixirNodeKind::BinaryOperator => {
+                self.step_binary_pattern(node, anchor_mode, category);
             }
-            "pair" => {
-                if let Some(val) = node.child_by_field_id(val_id) {
+            ElixirNodeKind::Pair => {
+                if let NodeSlot::Present(val) =
+                    schemas::child_by_field(self.nodes, node, ElixirField::Value)
+                {
                     self.work.push(ExWorkStep::Pattern {
                         node: val,
                         anchor_mode,
@@ -496,60 +344,187 @@ where
                     });
                 }
             }
-            "struct" | "alias" | "atom" | "integer" | "float" | "char" | "boolean" | "nil"
-            | "string" | "charlist" | "sigil" | "dot" | "call" => {}
-            _ => {
+            ElixirNodeKind::Struct
+            | ElixirNodeKind::Alias
+            | ElixirNodeKind::Atom
+            | ElixirNodeKind::Integer
+            | ElixirNodeKind::Float
+            | ElixirNodeKind::Char
+            | ElixirNodeKind::Boolean
+            | ElixirNodeKind::Nil
+            | ElixirNodeKind::String
+            | ElixirNodeKind::Charlist
+            | ElixirNodeKind::Sigil
+            | ElixirNodeKind::Dot
+            | ElixirNodeKind::Call => {}
+            ElixirNodeKind::Source
+            | ElixirNodeKind::AccessCall
+            | ElixirNodeKind::AfterBlock
+            | ElixirNodeKind::AnonymousFunction
+            | ElixirNodeKind::Arguments
+            | ElixirNodeKind::Bitstring
+            | ElixirNodeKind::Block
+            | ElixirNodeKind::Body
+            | ElixirNodeKind::CatchBlock
+            | ElixirNodeKind::DoBlock
+            | ElixirNodeKind::ElseBlock
+            | ElixirNodeKind::EscapeSequence
+            | ElixirNodeKind::Interpolation
+            | ElixirNodeKind::Keyword
+            | ElixirNodeKind::Keywords
+            | ElixirNodeKind::List
+            | ElixirNodeKind::Map
+            | ElixirNodeKind::MapContent
+            | ElixirNodeKind::OperatorIdentifier
+            | ElixirNodeKind::QuotedAtom
+            | ElixirNodeKind::QuotedContent
+            | ElixirNodeKind::QuotedKeyword
+            | ElixirNodeKind::RescueBlock
+            | ElixirNodeKind::SigilModifiers
+            | ElixirNodeKind::SigilName
+            | ElixirNodeKind::StabClause
+            | ElixirNodeKind::Tuple => {
                 self.push_pattern_children(node, anchor_mode, category);
             }
         }
     }
 
-    /// Push named AST children of `node` as `ExWorkStep::Pattern` items in reverse grammar order.
-    fn push_pattern_children(
+    /// Handle a unary operator (`^`, `@`, or sign) inside a pattern.
+    fn step_unary_pattern(
         &mut self,
-        node: TsNode<'ast>,
-        anchor_mode: ExPatternAnchor<'ast>,
+        node: ExNode,
+        anchor_mode: ExPatternAnchor,
         category: ExBindingCategory,
     ) {
-        let base = self.work.len();
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            if self.tables.is_ast(child.kind_id()) == Flag::Raised {
+        let op = schemas::node_op(self.operators, node);
+        if op == ElixirOperator::Caret {
+            if let NodeSlot::Present(operand) =
+                schemas::child_by_field(self.nodes, node, ElixirField::Operand)
+            {
+                self.work.push(ExWorkStep::Visit(operand));
+            }
+            return;
+        }
+        if op == ElixirOperator::At {
+            return;
+        }
+        if let NodeSlot::Present(operand) =
+            schemas::child_by_field(self.nodes, node, ElixirField::Operand)
+        {
+            self.work.push(ExWorkStep::Pattern {
+                node: operand,
+                anchor_mode,
+                category,
+            });
+        }
+    }
+
+    /// Handle a binary operator (`\\`, `::`, `in`, or match/cons/concat) inside a pattern.
+    fn step_binary_pattern(
+        &mut self,
+        node: ExNode,
+        anchor_mode: ExPatternAnchor,
+        category: ExBindingCategory,
+    ) {
+        let op = schemas::node_op(self.operators, node);
+        if op == ElixirOperator::Default {
+            if let NodeSlot::Present(left) =
+                schemas::child_by_field(self.nodes, node, ElixirField::Left)
+            {
                 self.work.push(ExWorkStep::Pattern {
-                    node: child,
+                    node: left,
                     anchor_mode,
                     category,
                 });
             }
+            if let NodeSlot::Present(right) =
+                schemas::child_by_field(self.nodes, node, ElixirField::Right)
+            {
+                self.work.push(ExWorkStep::Visit(right));
+            }
+            return;
+        }
+        if matches!(op, ElixirOperator::DoubleColon | ElixirOperator::In) {
+            if let NodeSlot::Present(left) =
+                schemas::child_by_field(self.nodes, node, ElixirField::Left)
+            {
+                self.work.push(ExWorkStep::Pattern {
+                    node: left,
+                    anchor_mode,
+                    category,
+                });
+            }
+            return;
+        }
+        if let NodeSlot::Present(right) =
+            schemas::child_by_field(self.nodes, node, ElixirField::Right)
+        {
+            self.work.push(ExWorkStep::Pattern {
+                node: right,
+                anchor_mode,
+                category,
+            });
+        }
+        if let NodeSlot::Present(left) =
+            schemas::child_by_field(self.nodes, node, ElixirField::Left)
+        {
+            self.work.push(ExWorkStep::Pattern {
+                node: left,
+                anchor_mode,
+                category,
+            });
+        }
+    }
+
+    /// Push direct AST children of `node` as `ExWorkStep::Pattern` items in reverse grammar order.
+    fn push_pattern_children(
+        &mut self,
+        node: ExNode,
+        anchor_mode: ExPatternAnchor,
+        category: ExBindingCategory,
+    ) {
+        let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
+            return;
+        };
+        let end = u32::from(flat.subtree_end());
+        let base = self.work.len();
+        let mut child = node.0.saturating_add(1_u32);
+        while child < end {
+            let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(child)) else {
+                break;
+            };
+            self.work.push(ExWorkStep::Pattern {
+                node: ExNode(child),
+                anchor_mode,
+                category,
+            });
+            child = u32::from(cflat.subtree_end());
         }
         self.reverse_work_from(base);
     }
 
     /// Process one AST node in Elixir lexical scope order and enqueue child work onto `self.work`.
-    fn step_visit(&mut self, node: TsNode<'ast>) {
-        match node.kind() {
-            "call" => {
+    fn step_visit(&mut self, node: ExNode) {
+        let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
+            return;
+        };
+        match flat.kind() {
+            ElixirNodeKind::Call => {
                 self.step_call(node);
-                return;
             }
-            "anonymous_function" => {
+            ElixirNodeKind::AnonymousFunction => {
                 self.step_anonymous_function(node);
-                return;
             }
-            "binary_operator" if self.step_binary_operator(node) == Flag::Raised => {
-                return;
-            }
-            "dot" => {
+            ElixirNodeKind::BinaryOperator if self.step_binary_operator(node) == Flag::Raised => {}
+            ElixirNodeKind::Dot => {
                 self.push_dot_children(node);
-                return;
             }
-            "identifier" => {
+            ElixirNodeKind::Identifier => {
                 self.record_read(node);
-                return;
             }
-            "alias" => {
-                let span = schemas::node_span(node, self.root_id, self.source_len);
-                let name = schemas::node_text(node, self.source);
+            ElixirNodeKind::Alias => {
+                let span = schemas::flat_span(flat);
+                let name = schemas::flat_text(flat, self.source);
                 let first = name.split('.').next().unwrap_or(name).trim();
                 match self.scope.record_ref(RefSpec {
                     namespace: EX_MOD_NS,
@@ -562,123 +537,168 @@ where
                     | SymbolResolution::Builtin
                     | SymbolResolution::Unbound => {}
                 }
-                return;
             }
-            "integer"
-            | "float"
-            | "char"
-            | "boolean"
-            | "nil"
-            | "atom"
-            | "keyword"
-            | "quoted_content"
-            | "escape_sequence"
-            | "sigil_name"
-            | "sigil_modifiers"
-            | "operator_identifier" => return,
-            _ => {}
+            ElixirNodeKind::Integer
+            | ElixirNodeKind::Float
+            | ElixirNodeKind::Char
+            | ElixirNodeKind::Boolean
+            | ElixirNodeKind::Nil
+            | ElixirNodeKind::Atom
+            | ElixirNodeKind::Keyword
+            | ElixirNodeKind::QuotedContent
+            | ElixirNodeKind::EscapeSequence
+            | ElixirNodeKind::SigilName
+            | ElixirNodeKind::SigilModifiers
+            | ElixirNodeKind::OperatorIdentifier => {}
+            ElixirNodeKind::Source
+            | ElixirNodeKind::AccessCall
+            | ElixirNodeKind::AfterBlock
+            | ElixirNodeKind::Arguments
+            | ElixirNodeKind::BinaryOperator
+            | ElixirNodeKind::Bitstring
+            | ElixirNodeKind::Block
+            | ElixirNodeKind::Body
+            | ElixirNodeKind::CatchBlock
+            | ElixirNodeKind::Charlist
+            | ElixirNodeKind::DoBlock
+            | ElixirNodeKind::ElseBlock
+            | ElixirNodeKind::Interpolation
+            | ElixirNodeKind::Keywords
+            | ElixirNodeKind::List
+            | ElixirNodeKind::Map
+            | ElixirNodeKind::MapContent
+            | ElixirNodeKind::Pair
+            | ElixirNodeKind::QuotedAtom
+            | ElixirNodeKind::QuotedKeyword
+            | ElixirNodeKind::RescueBlock
+            | ElixirNodeKind::Sigil
+            | ElixirNodeKind::StabClause
+            | ElixirNodeKind::String
+            | ElixirNodeKind::Struct
+            | ElixirNodeKind::Tuple
+            | ElixirNodeKind::UnaryOperator => {
+                self.push_ast_children(node);
+            }
         }
-        self.push_ast_children(node);
     }
 
-    /// Push concrete AST children of a `dot` node in reverse order, skipping member-name `right`.
-    fn push_dot_children(&mut self, node: TsNode<'ast>) {
-        let right_id = self.tables.ts_field_id_for(Field::Right);
-        let dot_right = node.child_by_field_id(right_id);
+    /// Push direct AST children of a `Dot` node in reverse order, skipping member-name `right`.
+    fn push_dot_children(&mut self, node: ExNode) {
+        let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
+            return;
+        };
+        let end = u32::from(flat.subtree_end());
         let base = self.work.len();
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            if self.tables.is_ast(child.kind_id()) == Flag::Raised
-                && !(child.kind() == "identifier"
-                    && dot_right.is_some_and(|right| right.id() == child.id()))
+        let mut child = node.0.saturating_add(1_u32);
+        while child < end {
+            let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(child)) else {
+                break;
+            };
+            if !(cflat.kind() == ElixirNodeKind::Identifier && cflat.field() == ElixirField::Right)
             {
-                self.work.push(ExWorkStep::Visit(child));
+                self.work.push(ExWorkStep::Visit(ExNode(child)));
             }
+            child = u32::from(cflat.subtree_end());
         }
         self.reverse_work_from(base);
     }
 
-    /// Push all concrete AST children of `node` onto `self.work` in reverse grammar order.
-    pub(super) fn push_ast_children(&mut self, node: TsNode<'ast>) {
+    /// Push all direct AST children of `node` onto `self.work` in reverse grammar order.
+    pub(super) fn push_ast_children(&mut self, node: ExNode) {
         let base = self.work.len();
         self.enqueue_ast_children_forward(node);
         self.reverse_work_from(base);
     }
 
-    /// Append concrete AST children of `node` onto `self.work` in forward grammar order.
-    pub(super) fn enqueue_ast_children_forward(&mut self, node: TsNode<'ast>) {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            if self.tables.is_ast(child.kind_id()) == Flag::Raised {
-                self.work.push(ExWorkStep::Visit(child));
-            }
+    /// Append direct AST children of `node` onto `self.work` in forward grammar order.
+    pub(super) fn enqueue_ast_children_forward(&mut self, node: ExNode) {
+        let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
+            return;
+        };
+        let end = u32::from(flat.subtree_end());
+        let mut child = node.0.saturating_add(1_u32);
+        while child < end {
+            let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(child)) else {
+                break;
+            };
+            self.work.push(ExWorkStep::Visit(ExNode(child)));
+            child = u32::from(cflat.subtree_end());
         }
     }
 
     /// Handle `=` match expressions: evaluate RHS first, then declare LHS pattern bindings.
-    fn step_binary_operator(&mut self, node: TsNode<'ast>) -> Flag {
-        let op_id = self.tables.ts_field_id_for(Field::Operator);
-        let left_id = self.tables.ts_field_id_for(Field::Left);
-        let right_id = self.tables.ts_field_id_for(Field::Right);
-        let Some(op_node) = node.child_by_field_id(op_id) else {
-            return Flag::Lowered;
-        };
-        if schemas::node_text(op_node, self.source) != "=" {
+    fn step_binary_operator(&mut self, node: ExNode) -> Flag {
+        if schemas::node_op(self.operators, node) != ElixirOperator::Match {
             return Flag::Lowered;
         }
-        if let Some(left) = node.child_by_field_id(left_id) {
+        if let NodeSlot::Present(left) =
+            schemas::child_by_field(self.nodes, node, ElixirField::Left)
+        {
             self.work.push(ExWorkStep::Pattern {
                 node: left,
                 anchor_mode: ExPatternAnchor::Enclosing(node),
                 category: ExBindingCategory::Variable,
             });
         }
-        if let Some(right) = node.child_by_field_id(right_id) {
+        if let NodeSlot::Present(right) =
+            schemas::child_by_field(self.nodes, node, ElixirField::Right)
+        {
             self.work.push(ExWorkStep::Visit(right));
         }
         Flag::Raised
     }
 
-    /// Enqueue an `anonymous_function` (`fn ... end`), giving each `stab_clause` its own scope.
-    fn step_anonymous_function(&mut self, node: TsNode<'ast>) {
+    /// Enqueue an `AnonymousFunction` (`fn ... end`), giving each `StabClause` its own scope.
+    fn step_anonymous_function(&mut self, node: ExNode) {
+        let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
+            return;
+        };
+        let end = u32::from(flat.subtree_end());
         let base = self.work.len();
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            if child.kind() == "stab_clause" {
-                self.enqueue_pattern_stab_clause_forward(child, ExBindingCategory::Parameter);
-            } else if self.tables.is_ast(child.kind_id()) == Flag::Raised {
-                self.work.push(ExWorkStep::Visit(child));
+        let mut child = node.0.saturating_add(1_u32);
+        while child < end {
+            let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(child)) else {
+                break;
+            };
+            if cflat.kind() == ElixirNodeKind::StabClause {
+                self.enqueue_pattern_stab_clause_forward(
+                    ExNode(child),
+                    ExBindingCategory::Parameter,
+                );
             } else {
-                // Non-AST token child.
+                self.work.push(ExWorkStep::Visit(ExNode(child)));
             }
+            child = u32::from(cflat.subtree_end());
         }
         self.reverse_work_from(base);
     }
 
-    /// Append a pattern-binding `stab_clause` (`pat [when guard] -> body`) in forward execution order.
+    /// Append a pattern-binding `StabClause` (`pat [when guard] -> body`) in forward execution order.
     pub(super) fn enqueue_pattern_stab_clause_forward(
         &mut self,
-        clause: TsNode<'ast>,
+        clause: ExNode,
         category: ExBindingCategory,
     ) {
-        let left_id = self.tables.ts_field_id_for(Field::Left);
-        let right_id = self.tables.ts_field_id_for(Field::Right);
-        let op_id = self.tables.ts_field_id_for(Field::Operator);
         self.work.push(ExWorkStep::EnterScope(clause));
-        if let Some(left) = clause.child_by_field_id(left_id) {
-            if left.kind() == "binary_operator"
-                && left
-                    .child_by_field_id(op_id)
-                    .is_some_and(|op| schemas::node_text(op, self.source) == "when")
+        if let NodeSlot::Present(left) =
+            schemas::child_by_field(self.nodes, clause, ElixirField::Left)
+            && let Some(&lflat) = self.nodes.get(schemas::u32_to_usize(left.0))
+        {
+            if lflat.kind() == ElixirNodeKind::BinaryOperator
+                && schemas::node_op(self.operators, left) == ElixirOperator::When
             {
-                if let Some(pat) = left.child_by_field_id(left_id) {
+                if let NodeSlot::Present(pat) =
+                    schemas::child_by_field(self.nodes, left, ElixirField::Left)
+                {
                     self.work.push(ExWorkStep::Pattern {
                         node: pat,
                         anchor_mode: ExPatternAnchor::SelfNode,
                         category,
                     });
                 }
-                if let Some(guard) = left.child_by_field_id(right_id) {
+                if let NodeSlot::Present(guard) =
+                    schemas::child_by_field(self.nodes, left, ElixirField::Right)
+                {
                     self.work.push(ExWorkStep::Visit(guard));
                 }
             } else {
@@ -689,38 +709,47 @@ where
                 });
             }
         }
-        if let Some(right) = clause.child_by_field_id(right_id) {
+        if let NodeSlot::Present(right) =
+            schemas::child_by_field(self.nodes, clause, ElixirField::Right)
+        {
             self.work.push(ExWorkStep::Visit(right));
         }
         self.work.push(ExWorkStep::ExitScope);
     }
 
-    /// Append a `cond` `stab_clause` (where `left` is an expression) in forward execution order.
-    pub(super) fn enqueue_cond_stab_clause_forward(&mut self, clause: TsNode<'ast>) {
-        let left_id = self.tables.ts_field_id_for(Field::Left);
-        let right_id = self.tables.ts_field_id_for(Field::Right);
+    /// Append a `cond` `StabClause` (where `left` is an expression) in forward execution order.
+    pub(super) fn enqueue_cond_stab_clause_forward(&mut self, clause: ExNode) {
         self.work.push(ExWorkStep::EnterScope(clause));
-        if let Some(left) = clause.child_by_field_id(left_id) {
+        if let NodeSlot::Present(left) =
+            schemas::child_by_field(self.nodes, clause, ElixirField::Left)
+        {
             self.work.push(ExWorkStep::Visit(left));
         }
-        if let Some(right) = clause.child_by_field_id(right_id) {
+        if let NodeSlot::Present(right) =
+            schemas::child_by_field(self.nodes, clause, ElixirField::Right)
+        {
             self.work.push(ExWorkStep::Visit(right));
         }
         self.work.push(ExWorkStep::ExitScope);
     }
 
-    /// Enqueue an Elixir `call` expression, delegating special forms to `bindings_forms`.
-    fn step_call(&mut self, node: TsNode<'ast>) {
-        let target_id = self.tables.ts_field_id_for(Field::Target);
-        let Some(target) = node.child_by_field_id(target_id) else {
+    /// Enqueue an Elixir `Call` expression, delegating special forms to `bindings_forms`.
+    fn step_call(&mut self, node: ExNode) {
+        let NodeSlot::Present(target) =
+            schemas::child_by_field(self.nodes, node, ElixirField::Target)
+        else {
             self.push_ast_children(node);
             return;
         };
-        if target.kind() != "identifier" {
+        let Some(&tflat) = self.nodes.get(schemas::u32_to_usize(target.0)) else {
+            self.push_ast_children(node);
+            return;
+        };
+        if tflat.kind() != ElixirNodeKind::Identifier {
             self.push_ast_children(node);
             return;
         }
-        let callee = schemas::node_text(target, self.source);
+        let callee = schemas::flat_text(tflat, self.source);
         match callee {
             "defmodule" | "defprotocol" | "defimpl" => bindings_forms::visit_module_def(self, node),
             "def" | "defp" | "defmacro" | "defmacrop" | "defguard" | "defguardp" => {
@@ -735,9 +764,7 @@ where
             "cond" => bindings_forms::visit_clause_form(self, node, ClauseFormKind::Cond),
             "if" | "unless" => bindings_forms::visit_branch_form(self, node),
             "with" | "for" => bindings_forms::visit_generator_form(self, node),
-            _ => {
-                self.push_ast_children(node);
-            }
+            _ => self.push_ast_children(node),
         }
     }
 }

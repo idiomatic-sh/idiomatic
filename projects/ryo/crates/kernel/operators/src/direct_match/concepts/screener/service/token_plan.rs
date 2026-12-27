@@ -21,6 +21,8 @@ use ryo_language::{Flag, KindBits, Offset};
 
 /// Retained capacity cap for `ScreenWorkerScratch::active_token_roots` across files.
 const ACTIVE_TOKEN_ROOTS_RETAIN_CAP: usize = 512;
+/// Retained capacity cap for `tok_precheck` and `active_tok_spans` across files on a worker.
+const TOK_PRECHECK_RETAIN_CAP: usize = 131_072;
 
 /// Optional previous token kind tracked across `file_tokens(TokenSelection::All)` for adjacency filtering.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -327,6 +329,18 @@ impl TokenPlanBuilder<'_> {
     /// Evaluate one prechecked token against kind-indexed and wildcard buckets in O(1) + O(matches).
     fn precheck_one_token(&mut self, observed: ObservedToken, source: SourceBytes<'_>) -> Flag {
         let tok = observed.tok;
+        let tk = usize::from(u16::from(tok.kind));
+        let has_kind_bucket = self
+            .program
+            .body
+            .node_token_dispatch
+            .get(tk)
+            .is_some_and(|bucket| bucket.is_empty() == Flag::Lowered);
+        let has_wild_bucket = self.state.any_wildcard_precheck == Flag::Raised
+            && self.program.body.node_any_token_dispatch.is_empty() == Flag::Lowered;
+        if !has_kind_bucket && !has_wild_bucket {
+            return Flag::Lowered;
+        }
         let slice = usize::try_from(tok.span.start.0)
             .ok()
             .zip(usize::try_from(tok.span.end.0).ok())
@@ -341,16 +355,13 @@ impl TokenPlanBuilder<'_> {
             program: self.program,
         };
         let mut tok_matched = TokenHitState::Unmatched;
-        let tk = usize::from(u16::from(tok.kind));
-        if let Some(bucket) = self.program.body.node_token_dispatch.get(tk)
-            && bucket.is_empty() == Flag::Lowered
+        if has_kind_bucket
+            && let Some(bucket) = self.program.body.node_token_dispatch.get(tk)
             && precheck_kind_bucket(tk, bucket, &tok_ctx, self.scratch) == TokenHitState::Matched
         {
             tok_matched = TokenHitState::Matched;
         }
-        if self.state.any_wildcard_precheck == Flag::Raised
-            && self.program.body.node_any_token_dispatch.is_empty() == Flag::Lowered
-        {
+        if has_wild_bucket {
             if self.any_owner.initialized == Flag::Raised
                 && observe_owner_token(source, observed, &mut self.any_owner) == Flag::Raised
             {
@@ -590,6 +601,13 @@ where
     scratch.active_token_roots.clear();
     scratch.active_flat_token_roots.clear();
     scratch.active_tok_spans.clear();
+    if scratch.active_tok_spans.capacity() > TOK_PRECHECK_RETAIN_CAP {
+        scratch.active_tok_spans.shrink_to(TOK_PRECHECK_RETAIN_CAP);
+    }
+    scratch.tok_precheck.clear();
+    if scratch.tok_precheck.capacity() > TOK_PRECHECK_RETAIN_CAP {
+        scratch.tok_precheck.shrink_to(TOK_PRECHECK_RETAIN_CAP);
+    }
     let mut builder = TokenPlanBuilder {
         scratch,
         program,

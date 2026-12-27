@@ -1,10 +1,3 @@
-//! Per-file symbol interning, derived names, and cross-file place resolution.
+//! Borrowed UTF-8 symbol text view used by language providers.
 
-pub mod factory;
-pub mod interface;
-mod service;
-#[cfg(test)]
-pub(crate) mod service_test;
 pub mod types;
-#[cfg(test)]
-mod types_test;

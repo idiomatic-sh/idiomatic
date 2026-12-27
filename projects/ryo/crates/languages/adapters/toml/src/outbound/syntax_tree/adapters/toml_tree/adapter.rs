@@ -23,9 +23,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeLookup, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
     TokenSelection, WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree::service::{
-    collect_file_tokens, collect_span_tokens,
-};
+use ryo_language::walk::concepts::syntax_tree::service::slice_tokens_in_span;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask, SyntaxTreeSessionServicePort,
@@ -608,15 +606,26 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeReader<'_, I> {
     fn span_tokens(
         &self,
         node: Self::Node,
-        _: ByteSpan,
+        span: ByteSpan,
         selection: TokenSelection,
         out: &mut Vec<SyntaxToken>,
     ) {
-        collect_span_tokens(self, node, selection, out);
+        let lazy = self.ensure_tokens();
+        let target = if span.start < span.end {
+            span
+        } else {
+            self.node(node).span
+        };
+        slice_tokens_in_span(&lazy.tokens, target, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        collect_file_tokens(self, selection, out);
+        let lazy = self.ensure_tokens();
+        for &tok in &lazy.tokens {
+            if selection.accepts(tok.kind, tok.significance) == Flag::Raised {
+                out.push(tok);
+            }
+        }
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {

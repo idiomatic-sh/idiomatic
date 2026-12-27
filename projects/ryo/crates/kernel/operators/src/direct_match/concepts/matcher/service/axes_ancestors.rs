@@ -214,20 +214,30 @@ where
         };
         let restore_res = self.svc.state.restore_anc_counts(saved_counts_pos);
         axis.run.step.base_ancestors = saved_base;
-        if tail_len > 0 {
-            if let Some(restored) = self
-                .svc
-                .state
-                .anc_save
-                .get(tail_start..tail_start + tail_len)
-            {
-                axis.run.step.extra_ancestors.extend_from_slice(restored);
-            }
+        let tail_restore = if tail_len > 0 {
+            let tail_end = tail_start.checked_add(tail_len).ok_or(WalkError::Library);
+            let copy_res = match tail_end.and_then(|end| {
+                self.svc
+                    .state
+                    .anc_save
+                    .get(tail_start..end)
+                    .ok_or(WalkError::Library)
+            }) {
+                Ok(restored) => {
+                    axis.run.step.extra_ancestors.extend_from_slice(restored);
+                    Ok(())
+                }
+                Err(err) => Err(err),
+            };
             self.svc.state.truncate_anc_save(tail_start);
-        }
+            copy_res
+        } else {
+            Ok(())
+        };
         axis.sess.anc_delta = AncDelta::Unchanged;
         let step = step_out?;
         restore_res?;
+        tail_restore?;
         Ok(step)
     }
 
@@ -254,7 +264,9 @@ where
             .anc_probe_memo
             .get(&memo_key)
             .copied()
-            .filter(|&(node, _)| node == frame.node);
+            .filter(|&(node_slot, _)| {
+                self.svc.state.memo_node_matches(node_slot, frame.node) == Flag::Raised
+            });
         if let Some((_, matched)) = cached {
             if matched == Flag::Raised {
                 axis.sess.cand_count.0 += 1;
@@ -272,12 +284,14 @@ where
         } else {
             Flag::Lowered
         };
+        self.svc.state.maybe_evict_memos();
+        let node_slot = self.svc.state.intern_memo_node(frame.node)?;
         *self
             .svc
             .state
             .anc_probe_memo
             .entry(memo_key)
-            .or_insert((frame.node, matched)) = (frame.node, matched);
+            .or_insert((node_slot, matched)) = (node_slot, matched);
         Ok(res)
     }
 
@@ -308,12 +322,14 @@ where
                     kind: frame.kind,
                 };
                 let memo_key = (query.memo_id, id);
-                if let Some(&(_, matched)) = self
-                    .svc
-                    .state
-                    .anc_chain_memo
-                    .get(&memo_key)
-                    .filter(|&&(node, _)| node == frame.node)
+                if let Some(&(_, matched)) =
+                    self.svc
+                        .state
+                        .anc_chain_memo
+                        .get(&memo_key)
+                        .filter(|&&(node_slot, _)| {
+                            self.svc.state.memo_node_matches(node_slot, frame.node) == Flag::Raised
+                        })
                 {
                     let step_res = if matched == Flag::Raised {
                         axis.sess.cand_count.0 += 1;
@@ -349,13 +365,15 @@ where
                 let scratch_end = self.svc.state.anc_chain_scratch.len();
                 for idx in (scratch_base..scratch_end).rev() {
                     if let Some(&(id, node)) = self.svc.state.anc_chain_scratch.get(idx) {
+                        self.svc.state.maybe_evict_memos();
                         let memo_key = (query.memo_id, id);
+                        let node_slot = self.svc.state.intern_memo_node(node)?;
                         *self
                             .svc
                             .state
                             .anc_chain_memo
                             .entry(memo_key)
-                            .or_insert((node, chain_matched)) = (node, chain_matched);
+                            .or_insert((node_slot, chain_matched)) = (node_slot, chain_matched);
                     }
                 }
                 self.svc.state.truncate_anc_chain_scratch(scratch_base);

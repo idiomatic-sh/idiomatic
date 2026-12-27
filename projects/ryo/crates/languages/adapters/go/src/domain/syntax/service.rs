@@ -7,9 +7,8 @@ use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
-use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::{GrammarClosure, Instruments, PointName};
-use strum::IntoEnumIterator as _;
+use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
+use ryo_language::{GrammarClosure, Instruments, KindBits, PointName};
 
 ryo_language::kinds!(@names pub(super), types);
 
@@ -43,25 +42,6 @@ impl<I: Instruments, F: FieldsServicePort> SyntaxServicePort for SyntaxService<I
                 fields: self.fields.names(),
                 fixed: FixedNames(Vec::new()),
             })
-    }
-}
-
-/// Build one `GrammarClosure` row carrying all Go tokens and extras alongside `children`/`descendants`.
-fn closure_row(root: Node, children: &[Node], descendants: &[Node]) -> GrammarClosure {
-    let kinds = |nodes: &[Node]| {
-        nodes
-            .iter()
-            .copied()
-            .map(Kind::Node)
-            .chain(Token::iter().map(Kind::Token))
-            .chain(Extra::iter().map(Kind::Extra))
-            .map(|kind| u16::from(types::kind_bits(kind)))
-            .collect::<Vec<_>>()
-    };
-    GrammarClosure {
-        root: u16::from(types::kind_bits(Kind::Node(root))),
-        children: kinds(children),
-        descendants: kinds(descendants),
     }
 }
 
@@ -113,68 +93,99 @@ const IMPORT_DECL_DESC: [Node; 10] = [
     Node::RawStringLiteralContent,
 ];
 
+/// Pure leaf Go AST productions with zero child AST nodes.
+const LEAF_NODES: [Node; 20] = [
+    Node::BlankIdentifier,
+    Node::Dot,
+    Node::EmptyStatement,
+    Node::EscapeSequence,
+    Node::FallthroughStatement,
+    Node::False,
+    Node::FieldIdentifier,
+    Node::FloatLiteral,
+    Node::Identifier,
+    Node::ImaginaryLiteral,
+    Node::IntLiteral,
+    Node::InterpretedStringLiteralContent,
+    Node::Iota,
+    Node::LabelName,
+    Node::Nil,
+    Node::PackageIdentifier,
+    Node::RawStringLiteralContent,
+    Node::RuneLiteral,
+    Node::True,
+    Node::TypeIdentifier,
+];
+
+/// Contiguous lexical token and extra kind range for Go.
+const LEXICAL_RANGE: KindRange = KindRange {
+    start: KindBits(ryo_language::kinds!(@count Node)),
+    end: KindBits(
+        ryo_language::kinds!(@count Node)
+            .saturating_add(ryo_language::kinds!(@count Token))
+            .saturating_add(ryo_language::kinds!(@count Extra)),
+    ),
+};
+
 /// Static production closures derived directly from `tree-sitter-go 0.25.0`.
 fn grammar() -> Vec<GrammarClosure> {
+    let node_bits = |node| types::kind_bits(Kind::Node(node));
     let mut rows = Vec::with_capacity(32_usize);
-    for leaf in [
-        Node::BlankIdentifier,
-        Node::Dot,
-        Node::EmptyStatement,
-        Node::EscapeSequence,
-        Node::FallthroughStatement,
-        Node::False,
-        Node::FieldIdentifier,
-        Node::FloatLiteral,
-        Node::Identifier,
-        Node::ImaginaryLiteral,
-        Node::IntLiteral,
-        Node::InterpretedStringLiteralContent,
-        Node::Iota,
-        Node::LabelName,
-        Node::Nil,
-        Node::PackageIdentifier,
-        Node::RawStringLiteralContent,
-        Node::RuneLiteral,
-        Node::True,
-        Node::TypeIdentifier,
-    ] {
-        rows.push(closure_row(leaf, &[], &[]));
+    for leaf in LEAF_NODES {
+        rows.push(WalkVocabulary::build_leaf_closure_row(
+            node_bits(leaf),
+            LEXICAL_RANGE,
+        ));
     }
 
-    rows.push(closure_row(
-        Node::PackageClause,
+    rows.push(WalkVocabulary::build_closure_row(
+        node_bits(Node::PackageClause),
         &[Node::PackageIdentifier],
         &[Node::PackageIdentifier],
+        node_bits,
+        LEXICAL_RANGE,
     ));
-    rows.push(closure_row(
-        Node::QualifiedType,
+    rows.push(WalkVocabulary::build_closure_row(
+        node_bits(Node::QualifiedType),
         &[Node::PackageIdentifier, Node::TypeIdentifier],
         &[Node::PackageIdentifier, Node::TypeIdentifier],
+        node_bits,
+        LEXICAL_RANGE,
     ));
-    rows.push(closure_row(
-        Node::InterpretedStringLiteral,
+    rows.push(WalkVocabulary::build_closure_row(
+        node_bits(Node::InterpretedStringLiteral),
         &[Node::EscapeSequence, Node::InterpretedStringLiteralContent],
         &[Node::EscapeSequence, Node::InterpretedStringLiteralContent],
+        node_bits,
+        LEXICAL_RANGE,
     ));
-    rows.push(closure_row(
-        Node::RawStringLiteral,
+    rows.push(WalkVocabulary::build_closure_row(
+        node_bits(Node::RawStringLiteral),
         &[Node::RawStringLiteralContent],
         &[Node::RawStringLiteralContent],
+        node_bits,
+        LEXICAL_RANGE,
     ));
-    rows.push(closure_row(
-        Node::ImportSpec,
+    rows.push(WalkVocabulary::build_closure_row(
+        node_bits(Node::ImportSpec),
         &IMPORT_SPEC_CHILDREN,
         &IMPORT_SPEC_DESC,
+        node_bits,
+        LEXICAL_RANGE,
     ));
-    rows.push(closure_row(
-        Node::ImportSpecList,
+    rows.push(WalkVocabulary::build_closure_row(
+        node_bits(Node::ImportSpecList),
         &[Node::ImportSpec],
         &IMPORT_LIST_DESC,
+        node_bits,
+        LEXICAL_RANGE,
     ));
-    rows.push(closure_row(
-        Node::ImportDeclaration,
+    rows.push(WalkVocabulary::build_closure_row(
+        node_bits(Node::ImportDeclaration),
         &[Node::ImportSpec, Node::ImportSpecList],
         &IMPORT_DECL_DESC,
+        node_bits,
+        LEXICAL_RANGE,
     ));
 
     for branch in [
@@ -182,7 +193,13 @@ fn grammar() -> Vec<GrammarClosure> {
         Node::ContinueStatement,
         Node::GotoStatement,
     ] {
-        rows.push(closure_row(branch, &[Node::LabelName], &[Node::LabelName]));
+        rows.push(WalkVocabulary::build_closure_row(
+            node_bits(branch),
+            &[Node::LabelName],
+            &[Node::LabelName],
+            node_bits,
+            LEXICAL_RANGE,
+        ));
     }
     rows
 }

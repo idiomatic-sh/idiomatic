@@ -401,7 +401,7 @@ pub(super) fn collect_anc_count_queries(
     }));
 }
 
-/// Returns [`Flag::Raised`] if `shape` or any nested edge navigates upward or along siblings.
+/// Returns [`Flag::Raised`] if `shape` or any nested edge navigates upward, along siblings, or via keyed descendants.
 pub(super) fn shape_needs_ancestors(shape: &CompiledShape) -> Flag {
     let mut stack: Vec<&CompiledEdge> = shape.edges.iter().collect();
     while let Some(edge) = stack.pop() {
@@ -416,7 +416,8 @@ pub(super) fn shape_needs_ancestors(shape: &CompiledShape) -> Flag {
                 | Navigation::Prior
                 | Navigation::Next
                 | Navigation::Leading
-        ) {
+        ) || (edge.navigation == Navigation::Descendant && edge.key != EdgeKey::Unkeyed)
+        {
             return Flag::Raised;
         }
         stack.extend(edge.target.edges.iter());

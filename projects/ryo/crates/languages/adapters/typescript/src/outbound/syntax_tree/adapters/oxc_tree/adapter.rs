@@ -2,22 +2,26 @@
 
 mod query_facts;
 
+use super::constants::{
+    ACCESS_COUNTS_RETAIN_CAP, FLOW_REGIONS_RETAIN_CAP, PURE_CACHE_RETAIN_CAP,
+    REGEX_CACHE_RETAIN_CAP, TEXT_SCRATCH_RETAIN_BYTES, TOKEN_SCRATCH_RETAIN_CAP,
+};
 use super::passes::{
-    children, early_syntax, facts, flow, flow_reach_scan, semantics_locate, single_child,
-    walk::OxcPreorderWalkService,
+    children, early_syntax, expressions, facts, flow, flow_reach_scan, semantics_locate,
+    single_child, walk::OxcPreorderWalkService,
 };
 use super::schemas;
 use super::types::{
     AccessCounts, CachedPattern, ImportTable, LazyScoping, LazySemantic, NativeLookup, NodeIdx,
-    NodeKey, OxcExpressionEffect, OxcNode, OxcTreeInput, OxcTreePoint, OxcTreeStorage, OxcViewSpec,
-    ScopingRef, SemanticEdgeQuery, SourceText, TokenScratch,
+    NodeKey, OxcExpressionEffect, OxcNode, OxcTreeInput, OxcTreePoint, OxcTreeScratch,
+    OxcTreeStorage, OxcViewSpec, ScopingRef, SemanticEdgeQuery, SourceText, TokenScratch,
 };
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::cell::OnceCell;
 use oxc_allocator::{Address, Allocator};
 use oxc_parser::{Parser, ParserReturn};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -44,17 +48,76 @@ use ryo_language::{
 };
 use std::cell::RefCell;
 
-/// Internal view-binding contract mapping `OxcTreeSessionService` to its borrowed tree view.
-trait SyntaxTreeViewServicePort<'a> {
+impl OxcTreeScratch {
+    /// Construct empty worker-local scratch with zero eager heap allocations.
+    fn new() -> Self {
+        Self {
+            text_scratch: String::new(),
+            access_counts: AccessCounts {
+                reads: Vec::new(),
+                writes: Vec::new(),
+            },
+            child_spans: Vec::new(),
+            contexts: Vec::new(),
+            trivia: Vec::new(),
+            pure_cache: FxHashMap::with_hasher(FxBuildHasher),
+            regex_cache: FxHashMap::with_hasher(FxBuildHasher),
+            flow_regions: FxHashMap::with_hasher(FxBuildHasher),
+        }
+    }
+
+    /// Clear all per-file scratch buffers and shrink oversized capacities back to soft caps.
+    fn reset_for_file(&mut self) {
+        self.text_scratch.clear();
+        if self.text_scratch.capacity() > TEXT_SCRATCH_RETAIN_BYTES {
+            self.text_scratch.shrink_to(TEXT_SCRATCH_RETAIN_BYTES);
+        }
+        self.access_counts.reads.clear();
+        if self.access_counts.reads.capacity() > ACCESS_COUNTS_RETAIN_CAP {
+            self.access_counts.reads.shrink_to(ACCESS_COUNTS_RETAIN_CAP);
+        }
+        self.access_counts.writes.clear();
+        if self.access_counts.writes.capacity() > ACCESS_COUNTS_RETAIN_CAP {
+            self.access_counts
+                .writes
+                .shrink_to(ACCESS_COUNTS_RETAIN_CAP);
+        }
+        self.child_spans.clear();
+        if self.child_spans.capacity() > TOKEN_SCRATCH_RETAIN_CAP {
+            self.child_spans.shrink_to(TOKEN_SCRATCH_RETAIN_CAP);
+        }
+        self.contexts.clear();
+        if self.contexts.capacity() > TOKEN_SCRATCH_RETAIN_CAP {
+            self.contexts.shrink_to(TOKEN_SCRATCH_RETAIN_CAP);
+        }
+        self.trivia.clear();
+        if self.trivia.capacity() > TOKEN_SCRATCH_RETAIN_CAP {
+            self.trivia.shrink_to(TOKEN_SCRATCH_RETAIN_CAP);
+        }
+        self.pure_cache.clear();
+        if self.pure_cache.capacity() > PURE_CACHE_RETAIN_CAP {
+            self.pure_cache.shrink_to(PURE_CACHE_RETAIN_CAP);
+        }
+        self.regex_cache.clear();
+        if self.regex_cache.capacity() > REGEX_CACHE_RETAIN_CAP {
+            self.regex_cache.shrink_to(REGEX_CACHE_RETAIN_CAP);
+        }
+        self.flow_regions.clear();
+        if self.flow_regions.capacity() > FLOW_REGIONS_RETAIN_CAP {
+            self.flow_regions.shrink_to(FLOW_REGIONS_RETAIN_CAP);
+        }
+    }
+}
+
+/// Internal view-binding contract mapping `SyntaxTreeOxcTreeAdapter` to its borrowed tree view.
+trait SyntaxTreeViewServicePort {
     /// Borrowed read-only syntax tree implementation for one parsed file.
     type View<'ast>: SyntaxTreeServicePort
     where
-        'a: 'ast;
+        Self: 'ast;
 
-    /// Bind one parsed Oxc program into the session's associated `SyntaxTreeServicePort`.
-    fn view<'ast>(&self, spec: OxcViewSpec<'ast>) -> Self::View<'ast>
-    where
-        'a: 'ast;
+    /// Bind one parsed Oxc program into the adapter's associated `SyntaxTreeServicePort`.
+    fn view<'ast>(&'ast self, spec: OxcViewSpec<'ast>) -> Self::View<'ast>;
 }
 
 /// Zero-shadow-tree Oxc syntax-tree outbound adapter.
@@ -87,6 +150,7 @@ where
         self.instruments
             .measure(OxcTreePoint::Storage.into(), || OxcTreeStorage {
                 allocator: Allocator::default(),
+                scratch: OxcTreeScratch::new(),
             })
     }
 
@@ -141,7 +205,7 @@ impl<'a, I, D, C>
     }
 }
 
-impl<'a, I, D, C> SyntaxTreeViewServicePort<'a> for OxcTreeSessionService<'a, I, D, C>
+impl<I, D> SyntaxTreeViewServicePort for SyntaxTreeOxcTreeAdapter<I, D>
 where
     I: Instruments,
     D: DecodedServicePort,
@@ -149,19 +213,17 @@ where
     type View<'ast>
         = OxcTreeReader<'ast, I, D>
     where
-        'a: 'ast;
+        Self: 'ast;
 
-    fn view<'ast>(&self, spec: OxcViewSpec<'ast>) -> Self::View<'ast>
-    where
-        'a: 'ast,
-    {
+    fn view<'ast>(&'ast self, spec: OxcViewSpec<'ast>) -> Self::View<'ast> {
         Self::View::from(OxcTreeInput {
             parsed: spec.parsed,
             arena: spec.arena,
             source: spec.source,
             source_len: spec.source_len,
-            instruments: &self.adapter.instruments,
-            decoder: &self.adapter.decoder,
+            instruments: &self.instruments,
+            decoder: &self.decoder,
+            scratch: spec.scratch,
         })
     }
 }
@@ -208,16 +270,19 @@ where
                 }
                 return Err(WalkError::Rejected);
             }
-            let tree = self.view(OxcViewSpec {
+            self.storage.scratch.reset_for_file();
+            let tree = self.adapter.view(OxcViewSpec {
                 parsed: &parsed,
                 arena: &self.storage.allocator,
                 source: SourceText(text),
                 source_len,
+                scratch: &mut self.storage.scratch,
             });
             C::Walk::from((&mut *self.consumer, &tree)).run()?;
             Ok(SyntaxAcceptance::Accepted)
         })();
         facts::reset_arena(&mut self.storage.allocator);
+        self.storage.scratch.reset_for_file();
         result
     }
 }
@@ -228,8 +293,8 @@ pub(super) struct OxcTreeReader<'ast, I, D> {
     parsed: &'ast ParserReturn<'ast>,
     /// Lazily constructed `Scoping`-only semantic model, dropped before any full build.
     scoping: RefCell<LazyScoping<'ast>>,
-    /// Memoized per-symbol read/write totals for the active `Scoping`.
-    access_counts: RefCell<AccessCounts>,
+    /// Memoized per-symbol read/write totals for the active `Scoping` (worker-local).
+    access_counts: RefCell<&'ast mut AccessCounts>,
     /// Live Oxc arena (used for regex ASTs when queried).
     arena: &'ast Allocator,
     /// Validated UTF-8 source text.
@@ -250,18 +315,22 @@ pub(super) struct OxcTreeReader<'ast, I, D> {
     imports: OnceCell<ImportTable<'ast>>,
     /// Reusable member-segment scratch buffer for `QualifiedName` extraction.
     qname_parts: RefCell<Vec<&'ast str>>,
-    /// Bounded reusable UTF-8 scratch buffer for `QualifiedName` materialization.
-    qname_scratch: RefCell<String>,
-    /// Per-region lazy projected `FlowRegion` cache keyed by entry `NodeIdx`.
-    flow_regions: RefCell<FxHashMap<NodeIdx, FlowRegion>>,
+    /// Bounded reusable worker-local UTF-8 scratch buffer (`QualifiedName`, `StaticName`, `BindingTarget`).
+    text_scratch: RefCell<&'ast mut String>,
+    /// Per-region lazy projected `FlowRegion` cache keyed by entry `NodeIdx` (worker-local).
+    flow_regions: RefCell<&'ast mut FxHashMap<NodeIdx, FlowRegion>>,
     /// Lazily computed pure-AST reachability map for `SyntaxProperty::FlowReachable`.
     flow_reach: OnceCell<flow_reach_scan::ReachabilityMap>,
-    /// Per-node parsed regular-expression cache keyed by `(AstType, Address)`.
-    regex_cache: RefCell<FxHashMap<NodeKey, CachedPattern>>,
-    /// Memoized `ExpressionPure` verdicts keyed by arena address.
-    pure_cache: RefCell<FxHashMap<Address, OxcExpressionEffect>>,
+    /// Per-node parsed regular-expression cache keyed by `(AstType, Address)` (worker-local).
+    regex_cache: RefCell<&'ast mut FxHashMap<NodeKey, CachedPattern>>,
+    /// Memoized `ExpressionPure` verdicts keyed by arena address (worker-local).
+    pure_cache: RefCell<&'ast mut FxHashMap<Address, OxcExpressionEffect>>,
     /// Reusable scratch buffer for `expression_key` / `expression_effect` walks.
     expr_scratch: RefCell<Vec<OxcNode<'ast>>>,
+    /// Reusable explicit worklist stack for `expression_effect` walks.
+    effect_stack: RefCell<Vec<expressions::EffectTask<'ast>>>,
+    /// Reusable explicit worklist stack for `expression_key` walks.
+    expr_key_stack: RefCell<Vec<expressions::HashTask<'ast>>>,
     /// Reusable scratch buffers for `push_node_tokens`.
     token_scratch: RefCell<TokenScratch<'ast>>,
     /// Per-file memoized target cache for `semantic_edge` span descent.
@@ -273,10 +342,7 @@ impl<'ast, I, D> From<OxcTreeInput<'ast, I, D>> for OxcTreeReader<'ast, I, D> {
         Self {
             parsed: input.parsed,
             scoping: RefCell::new(LazyScoping::Unbuilt),
-            access_counts: RefCell::new(AccessCounts {
-                reads: Vec::new(),
-                writes: Vec::new(),
-            }),
+            access_counts: RefCell::new(&mut input.scratch.access_counts),
             arena: input.arena,
             source: input.source,
             source_len: input.source_len,
@@ -287,17 +353,19 @@ impl<'ast, I, D> From<OxcTreeInput<'ast, I, D>> for OxcTreeReader<'ast, I, D> {
             semantic: OnceCell::new(),
             imports: OnceCell::new(),
             qname_parts: RefCell::new(Vec::new()),
-            qname_scratch: RefCell::new(String::new()),
-            flow_regions: RefCell::new(FxHashMap::default()),
+            text_scratch: RefCell::new(&mut input.scratch.text_scratch),
+            flow_regions: RefCell::new(&mut input.scratch.flow_regions),
             flow_reach: OnceCell::new(),
-            regex_cache: RefCell::new(FxHashMap::default()),
-            pure_cache: RefCell::new(FxHashMap::default()),
+            regex_cache: RefCell::new(&mut input.scratch.regex_cache),
+            pure_cache: RefCell::new(&mut input.scratch.pure_cache),
             expr_scratch: RefCell::new(Vec::new()),
+            effect_stack: RefCell::new(Vec::new()),
+            expr_key_stack: RefCell::new(Vec::new()),
             token_scratch: RefCell::new(TokenScratch {
                 child_nodes: Vec::new(),
-                child_spans: Vec::new(),
-                contexts: Vec::new(),
-                trivia: Vec::new(),
+                child_spans: &mut input.scratch.child_spans,
+                contexts: &mut input.scratch.contexts,
+                trivia: &mut input.scratch.trivia,
             }),
             locate_cache: RefCell::new(semantics_locate::LocateCache::empty()),
         }
@@ -348,14 +416,25 @@ where
     {
         use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
         if property == SyntaxProperty::StaticName {
-            return Ok(facts::with_static_name_fact_bytes(
-                self.source,
-                node,
-                inspect,
-            ));
+            return Ok(self.with_static_name_bytes(node, inspect));
         }
         if property == SyntaxProperty::QualifiedName {
             return Ok(self.with_qualified_name_bytes(node, inspect));
+        }
+        if property == SyntaxProperty::StringDecoded {
+            return Ok(self.with_string_decoded_bytes(node, inspect));
+        }
+        if property == SyntaxProperty::ExpressionKey {
+            return Ok(self.with_expression_key_bytes(node, inspect));
+        }
+        if property == SyntaxProperty::BindingKind {
+            return Ok(self.with_binding_kind_bytes(node, inspect));
+        }
+        if property == SyntaxProperty::BindingTarget {
+            return Ok(self.with_binding_target_bytes(node, inspect));
+        }
+        if property == SyntaxProperty::PatternFlags {
+            return Ok(self.with_pattern_flags_bytes(node, inspect));
         }
         match self.query_fact(node, property)? {
             SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),

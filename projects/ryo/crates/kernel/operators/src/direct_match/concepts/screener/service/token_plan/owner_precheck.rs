@@ -98,7 +98,7 @@ impl PrecheckDispatchState<'_> {
 /// Retained capacity cap for reusable flat precheck chunk-index scratch buffers.
 const PRECHECK_CHUNKS_RETAIN_CAP: usize = 256;
 /// Retained capacity cap for reusable precheck line-start buffers.
-const PRECHECK_LINES_RETAIN_CAP: usize = 512;
+const PRECHECK_LINES_RETAIN_CAP: usize = 8_192;
 
 /// Test whether a candidate precheck token satisfies a token-root clause's fast gate, adjacency, and regexes.
 #[inline]

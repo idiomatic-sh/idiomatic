@@ -1,8 +1,8 @@
-//! Unit and regression tests for `QueryUseCaseImpl`, `ParallelQueryUseCaseImpl`, and `MultiFileQueryUseCaseImpl`.
+//! Unit and regression tests for `QueryUseCaseImpl` and `MultiFileQueryUseCaseImpl`.
 
 use super::errors::QueryError;
 use super::fixtures::contract::{self, CASES};
-use super::fixtures::{self, FailingEngine, MockSyntaxProvider};
+use super::fixtures::{self, MockSyntaxProvider};
 use super::interface::QueryUseCase as _;
 use super::multi_file::{
     ComparisonCompleteness, MultiFileError, MultiFileQueryUseCase, MultiFileRequest,
@@ -39,13 +39,13 @@ fn walk_library_error() -> QueryError {
 
 /// Run one batch query request through the composed workflow and shared contract checker.
 fn subject(request: QueryRequest) -> Result<QueryReport, QueryError> {
-    let mut operation = crate::factory::new(fixtures::stub_engine(), Off);
+    let mut operation = crate::factory::new(fixtures::stub_sealed_query(), Off);
     contract::check(&mut operation, request)
 }
 
-/// Run one batch query request against a failing execution engine.
+/// Run one batch query request against a failing language provider.
 fn failing_subject(request: QueryRequest) -> Result<QueryReport, QueryError> {
-    let mut operation = super::factory::new(FailingEngine, Off);
+    let mut operation = super::factory::new(fixtures::failing_sealed_query(), Off);
     contract::check(&mut operation, request)
 }
 
@@ -119,6 +119,37 @@ fn run_counted(
     (report, opens.load(Ordering::Relaxed))
 }
 
+fn assert_warm_replay_matches(baseline: &QueryReport, warm: &QueryReport) {
+    assert_eq!(baseline.files, warm.files, "warm findings must match 1w");
+    assert_eq!(
+        baseline.rejected_files, warm.rejected_files,
+        "warm rejected files and diagnostics must match 1w identically"
+    );
+    assert_eq!(
+        baseline.diagnostics, warm.diagnostics,
+        "warm diagnostics must match 1w identically"
+    );
+    assert_eq!(warm.rejected_files.len(), 2_usize);
+    assert_eq!(warm.rejected_files[0].file_index, FileIndex(7_usize));
+    assert_eq!(
+        warm.rejected_files[0].diagnostics,
+        vec![ByteSpan {
+            start: Offset::from(0_u32),
+            end: Offset::from(0_u32),
+        }],
+        "rejected file diagnostic span must survive cache replay"
+    );
+    assert_eq!(
+        (
+            warm.stats.files_from_cache,
+            warm.stats.files_executed,
+            warm.stats.files_rejected,
+        ),
+        (20_usize, 0_usize, 2_usize),
+        "warm pass must replay all 20 files and preserve rejected count"
+    );
+}
+
 #[test]
 fn parallel_lpt_warm_cache_and_rejections_are_identical_and_incremental() {
     let temp = tempfile::tempdir().expect("temp cache dir");
@@ -137,54 +168,30 @@ fn parallel_lpt_warm_cache_and_rejections_are_identical_and_incremental() {
         run_counted(four, cache_dir.clone(), "match f: fn_def; emit f;", None);
     assert_eq!(calls_4w_cold, 20_usize, "4w cold must open all 20 files");
     assert_eq!(
-        report_1w, report_4w_cold,
-        "4w cold must match 1w findings, rejections, diagnostics, and stats"
+        (
+            &report_1w.files,
+            &report_1w.rejected_files,
+            &report_1w.diagnostics,
+            &report_1w.live_file_indices,
+            report_1w.stats,
+            report_1w.cache_load,
+            report_4w_cold.cache_load,
+        ),
+        (
+            &report_4w_cold.files,
+            &report_4w_cold.rejected_files,
+            &report_4w_cold.diagnostics,
+            &report_4w_cold.live_file_indices,
+            report_4w_cold.stats,
+            super::types::CacheLoadOutcome::Disabled,
+            super::types::CacheLoadOutcome::Created,
+        )
     );
 
     let (report_4w_warm, calls_4w_warm) =
         run_counted(four, cache_dir.clone(), "match f: fn_def; emit f;", None);
     assert_eq!(calls_4w_warm, 0_usize, "4w warm must make 0 live opens");
-    assert_eq!(
-        report_1w.files, report_4w_warm.files,
-        "warm findings must match 1w"
-    );
-    assert_eq!(
-        report_1w.rejected_files, report_4w_warm.rejected_files,
-        "warm rejected files and diagnostics must match 1w identically"
-    );
-    assert_eq!(
-        report_1w.diagnostics, report_4w_warm.diagnostics,
-        "warm diagnostics must match 1w identically"
-    );
-    assert_eq!(
-        report_4w_warm.rejected_files.len(),
-        2_usize,
-        "empty files 7 and 14 must be explicitly reported as rejected"
-    );
-    assert_eq!(
-        report_4w_warm.rejected_files[0].file_index,
-        FileIndex(7_usize)
-    );
-    assert_eq!(
-        report_4w_warm.rejected_files[0].diagnostics,
-        vec![ByteSpan {
-            start: Offset::from(0_u32),
-            end: Offset::from(0_u32),
-        }],
-        "rejected file diagnostic span must survive cache replay"
-    );
-    assert_eq!(
-        report_4w_warm.stats.files_from_cache, 20_usize,
-        "all 20 files must be counted as cache replays"
-    );
-    assert_eq!(
-        report_4w_warm.stats.files_executed, 0_usize,
-        "zero files executed live on warm pass"
-    );
-    assert_eq!(
-        report_4w_warm.stats.files_rejected, 2_usize,
-        "warm pass must preserve rejected count"
-    );
+    assert_warm_replay_matches(&report_1w, &report_4w_warm);
 
     let (report_inc, calls_inc) = run_counted(
         four,
@@ -299,6 +306,7 @@ fn worker_error_precedence_selects_lowest_index_across_1w_4w_and_multi_file() {
     let multi_err = multi_4w
         .query_multi(MultiFileRequest {
             files,
+            additional_files: Vec::new(),
             hosted_tables: Vec::new(),
             recording: ProfileRecording::Off,
             rejected_policy: RejectedFilePolicy::ExcludeFromComparison,
@@ -354,20 +362,12 @@ fn worker_panic_conversion_matches_across_1w_and_4w() {
 
 #[test]
 fn multi_file_count_lines_matches_stage_one_file_lines() {
-    assert_eq!(count_lines(b""), 0_u64, "empty file has 0 logical lines");
-    assert_eq!(count_lines(b"x"), 1_u64, "single line without newline");
-    assert_eq!(count_lines(b"x\n"), 1_u64, "trailing LF terminates line 1");
-    assert_eq!(
-        count_lines(b"x\ry"),
-        2_u64,
-        "standalone CR splits two lines"
-    );
-    assert_eq!(count_lines(b"x\r\ny"), 2_u64, "CRLF counts as one break");
-    assert_eq!(
-        count_lines(b"a\r\nb\nc\rd"),
-        4_u64,
-        "mixed CRLF, LF, and CR line breaks"
-    );
+    assert_eq!(count_lines(b""), 0_u64);
+    assert_eq!(count_lines(b"x"), 1_u64);
+    assert_eq!(count_lines(b"x\n"), 1_u64);
+    assert_eq!(count_lines(b"x\ry"), 2_u64);
+    assert_eq!(count_lines(b"x\r\ny"), 2_u64);
+    assert_eq!(count_lines(b"a\r\nb\nc\rd"), 4_u64);
 }
 
 #[test]
@@ -403,6 +403,7 @@ fn mixed_match_and_extract_opens_provider_once_per_file_and_measures_profile() {
                     source: BatchBytes(b"fn beta { 2 }".to_vec()),
                 },
             ],
+            additional_files: Vec::new(),
             hosted_tables: Vec::new(),
             recording: ProfileRecording::On,
             rejected_policy: RejectedFilePolicy::ExcludeFromComparison,
@@ -478,6 +479,7 @@ fn rejected_files_excluded_from_negative_stage_two_comparison_with_preserved_dia
     let report = runner
         .query_multi(MultiFileRequest {
             files: batch.clone(),
+            additional_files: Vec::new(),
             hosted_tables: Vec::new(),
             recording: ProfileRecording::Off,
             rejected_policy: RejectedFilePolicy::ExcludeFromComparison,
@@ -516,6 +518,7 @@ fn rejected_files_excluded_from_negative_stage_two_comparison_with_preserved_dia
     // Strict FailComparison refuses Stage-2 comparison when Stage 1 rejected any file.
     let refused = runner.query_multi(MultiFileRequest {
         files: batch,
+        additional_files: Vec::new(),
         hosted_tables: Vec::new(),
         recording: ProfileRecording::Off,
         rejected_policy: RejectedFilePolicy::FailComparison,
@@ -591,6 +594,7 @@ fn hosted_relation_validation_rejects_reordered_same_type_columns_and_bad_types(
 
     let swapped = runner.query_multi(MultiFileRequest {
         files: valid_files.clone(),
+        additional_files: Vec::new(),
         hosted_tables: vec![RelationTable {
             name: Box::from("host.entries"),
             columns: Box::new([Box::from("path"), Box::from("name"), Box::from("loc")]),
@@ -613,6 +617,7 @@ fn hosted_relation_validation_rejects_reordered_same_type_columns_and_bad_types(
 
     let wrong_type = runner.query_multi(MultiFileRequest {
         files: valid_files,
+        additional_files: Vec::new(),
         hosted_tables: vec![RelationTable {
             name: Box::from("host.entries"),
             columns: Box::new([Box::from("name"), Box::from("path"), Box::from("loc")]),
@@ -644,6 +649,7 @@ fn hosted_relation_validation_rejects_disallowed_nulls_and_bad_spans_and_accepts
 
     let bad_null = runner.query_multi(MultiFileRequest {
         files: valid_files.clone(),
+        additional_files: Vec::new(),
         hosted_tables: vec![RelationTable {
             name: Box::from("host.entries"),
             columns: Box::new([Box::from("name"), Box::from("path"), Box::from("loc")]),
@@ -666,6 +672,7 @@ fn hosted_relation_validation_rejects_disallowed_nulls_and_bad_spans_and_accepts
 
     let bad_span = runner.query_multi(MultiFileRequest {
         files: valid_files.clone(),
+        additional_files: Vec::new(),
         hosted_tables: vec![RelationTable {
             name: Box::from("host.entries"),
             columns: Box::new([Box::from("name"), Box::from("path"), Box::from("loc")]),
@@ -693,6 +700,7 @@ fn hosted_relation_validation_rejects_disallowed_nulls_and_bad_spans_and_accepts
     let ok = runner
         .query_multi(MultiFileRequest {
             files: valid_files,
+            additional_files: Vec::new(),
             hosted_tables: vec![RelationTable {
                 name: Box::from("host.entries"),
                 columns: Box::new([Box::from("name"), Box::from("path"), Box::from("loc")]),
@@ -730,6 +738,7 @@ fn compare_only_mode_records_files_seen_alongside_files_parsed() {
                     source: BatchBytes(b"SYNTAX_ERROR!!!".to_vec()),
                 },
             ],
+            additional_files: Vec::new(),
             hosted_tables: vec![RelationTable {
                 name: Box::from("host.entries"),
                 columns: Box::new([Box::from("name"), Box::from("path"), Box::from("loc")]),

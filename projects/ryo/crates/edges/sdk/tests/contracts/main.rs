@@ -1,10 +1,9 @@
 //! External contract suite proving caller-selected provider registration and sealed SDK query execution.
 
-use core::convert::Infallible;
 use ryo::query::{
     BatchBytes, BatchPath, BoundProvider, CompiledQuery, ProfileRecording, ProviderDescriptor,
     ProviderName, ProviderRegistry, QueryPackSpec, RuleSource, RunConfig, RunEntryServicePort as _,
-    RunRequest, SourceFile,
+    RunError, RunRequest, SourceFile,
 };
 use ryo_language::author::types::{ByteSlice, FixedNames};
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -202,6 +201,7 @@ impl SyntaxTreeServicePort for ContractTree {
 }
 
 /// Minimal native language provider for external SDK contract tests.
+#[derive(Clone)]
 struct ContractProvider;
 
 impl PolicyServicePort for ContractProvider {
@@ -298,9 +298,39 @@ fn registers_individual_and_grouped_provider_connections() {
     )
     .expect("compile sealed query");
 
-    let registry = ProviderRegistry::empty()
+    let empty_rejection =
+        ProviderRegistry::empty().build_runner(compiled.clone(), RunConfig::single_worker());
+    assert!(
+        matches!(empty_rejection, Err(RunError::InvalidSpec(_))),
+        "unregistered provider must be refused by build_runner"
+    );
+
+    let single = ProviderRegistry::empty()
         .with_provider(compiled.provider_descriptor())
-        .with_connections(|| -> Result<Vec<ProviderDescriptor>, Infallible> {
+        .expect("register single provider");
+    let dup_single = single.clone().with_provider(compiled.provider_descriptor());
+    assert!(
+        matches!(dup_single, Err(RunError::InvalidSpec(_))),
+        "duplicate provider descriptor must be rejected by with_provider"
+    );
+
+    let dup_batch = single.clone().with_connections(|| {
+        Ok(vec![
+            ProviderDescriptor {
+                name: ProviderName(String::from("second")),
+            },
+            ProviderDescriptor {
+                name: ProviderName(String::from("second")),
+            },
+        ])
+    });
+    assert!(
+        matches!(dup_batch, Err(RunError::InvalidSpec(_))),
+        "duplicate provider descriptor inside batch must be rejected by with_connections"
+    );
+
+    let registered = single
+        .with_connections(|| {
             Ok(vec![
                 ProviderDescriptor {
                     name: ProviderName(String::from("second")),
@@ -309,18 +339,17 @@ fn registers_individual_and_grouped_provider_connections() {
                     name: ProviderName(String::from("third")),
                 },
             ])
-        });
-    let registered = match registry {
-        Ok(registered) => registered,
-        Err(never) => match never {},
-    };
+        })
+        .expect("register grouped providers");
     assert_eq!(
         registered.providers.len(),
         3_usize,
         "three providers registered"
     );
 
-    let mut runner = registered.build_runner(compiled, RunConfig::single_worker());
+    let mut runner = registered
+        .build_runner(compiled, RunConfig::single_worker())
+        .expect("build runner for registered provider");
     let execution = runner.run(RunRequest {
         files: vec![SourceFile {
             path: BatchPath(String::from("sample.txt")),

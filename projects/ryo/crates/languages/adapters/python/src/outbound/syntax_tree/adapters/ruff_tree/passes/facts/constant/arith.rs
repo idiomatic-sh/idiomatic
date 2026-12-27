@@ -1,8 +1,7 @@
 //! Leaf literal evaluation and exact `CPython` unary/binary arithmetic for [`ConstVal`].
 
-use super::super::super::super::types::FactMiss;
-use super::super::bigint::{BigInt, BitOp, IntPowValue};
-use super::ConstVal;
+use super::super::bigint::{BigInt, BigIntError, BitOp, IntPowValue};
+use super::{ConstVal, EvalFailure};
 use ruff_python_ast::{
     ExprFString, ExprRef, FStringPartRef, InterpolatedStringElement, Number, Operator, UnaryOp,
 };
@@ -13,6 +12,16 @@ use std::borrow::Cow;
 /// Maximum byte length allowed for compile-time string/bytes `+` concatenation results.
 const MAX_CONCAT_BYTES: usize = 4_096_usize;
 
+/// Map a [`BigIntError`] into a structured [`EvalFailure`].
+#[inline]
+const fn map_bigint_err(err: BigIntError) -> EvalFailure {
+    match err {
+        BigIntError::InvalidLiteral => EvalFailure::NotConstant,
+        BigIntError::DomainError | BigIntError::FloatOverflow => EvalFailure::RuntimeError,
+        BigIntError::LimitExceeded => EvalFailure::LimitExceeded,
+    }
+}
+
 /// Accumulator for pure constant f-string literal concatenation.
 struct FStringBuf {
     /// Decoded literal characters accumulated across f-string parts.
@@ -21,12 +30,12 @@ struct FStringBuf {
 
 impl FStringBuf {
     /// Append literal elements of one f-string part, rejecting any interpolation.
-    fn push_elements(&mut self, elements: &[InterpolatedStringElement]) -> Result<(), FactMiss> {
+    fn push_elements(&mut self, elements: &[InterpolatedStringElement]) -> Result<(), EvalFailure> {
         for elt in elements {
             match elt {
                 InterpolatedStringElement::Literal(lit) => self.out.push_str(lit.value.as_ref()),
                 InterpolatedStringElement::Interpolation(_) => {
-                    return Err(FactMiss::Inapplicable);
+                    return Err(EvalFailure::NotConstant);
                 }
             }
         }
@@ -35,7 +44,7 @@ impl FStringBuf {
 }
 
 /// Evaluate a pure `ExprFString` if and only if it contains zero interpolations.
-fn eval_const_fstring(expr: &ExprFString) -> Result<ConstVal<'_>, FactMiss> {
+fn eval_const_fstring(expr: &ExprFString) -> Result<ConstVal<'_>, EvalFailure> {
     let mut buf = FStringBuf {
         out: String::with_capacity(usize::from(expr.range().len())),
     };
@@ -49,7 +58,7 @@ fn eval_const_fstring(expr: &ExprFString) -> Result<ConstVal<'_>, FactMiss> {
 }
 
 /// Evaluate a single leaf literal expression into a [`ConstVal`].
-pub(super) fn eval_leaf_expr(expr: ExprRef<'_>) -> Result<ConstVal<'_>, FactMiss> {
+pub(super) fn eval_leaf_expr(expr: ExprRef<'_>) -> Result<ConstVal<'_>, EvalFailure> {
     match expr {
         ExprRef::NoneLiteral(_) => Ok(ConstVal::None),
         ExprRef::EllipsisLiteral(_) => Ok(ConstVal::Ellipsis),
@@ -57,19 +66,11 @@ pub(super) fn eval_leaf_expr(expr: ExprRef<'_>) -> Result<ConstVal<'_>, FactMiss
             lit.value,
         ))))),
         ExprRef::NumberLiteral(lit) => match &lit.value {
-            Number::Int(val) => Ok(ConstVal::Int(BigInt::from_ruff_int(val)?)),
-            Number::Float(val) => {
-                if val.is_nan() {
-                    return Err(FactMiss::Inapplicable);
-                }
-                Ok(ConstVal::Float(*val))
-            }
-            Number::Complex { real, imag } => {
-                if real.is_nan() || imag.is_nan() {
-                    return Err(FactMiss::Inapplicable);
-                }
-                Ok(ConstVal::Complex(*real, *imag))
-            }
+            Number::Int(val) => Ok(ConstVal::Int(
+                BigInt::from_ruff_int(val).map_err(map_bigint_err)?,
+            )),
+            Number::Float(val) => Ok(ConstVal::Float(*val)),
+            Number::Complex { real, imag } => Ok(ConstVal::Complex(*real, *imag)),
         },
         ExprRef::StringLiteral(lit) => Ok(ConstVal::Str(Cow::Borrowed(lit.value.to_str()))),
         ExprRef::BytesLiteral(lit) => Ok(ConstVal::Bytes(Cow::Owned(lit.value.bytes().collect()))),
@@ -99,11 +100,11 @@ pub(super) fn eval_leaf_expr(expr: ExprRef<'_>) -> Result<ConstVal<'_>, FactMiss
         | ExprRef::Name(_)
         | ExprRef::List(_)
         | ExprRef::Slice(_)
-        | ExprRef::IpyEscapeCommand(_) => Err(FactMiss::Inapplicable),
+        | ExprRef::IpyEscapeCommand(_) => Err(EvalFailure::NotConstant),
     }
 }
 
-/// Truthiness of a pure Python constant value for unary `not`.
+/// Truthiness of a pure Python constant value for unary `not` (`bool(NaN)` is `True` in Python).
 fn const_truthy(val: &ConstVal<'_>) -> Flag {
     let truthy = match val {
         ConstVal::None => false,
@@ -119,7 +120,7 @@ fn const_truthy(val: &ConstVal<'_>) -> Flag {
 }
 
 /// Apply a Python unary operator to one evaluated [`ConstVal`].
-pub(super) fn apply_unary(op: UnaryOp, mut val: ConstVal<'_>) -> Result<ConstVal<'_>, FactMiss> {
+pub(super) fn apply_unary(op: UnaryOp, mut val: ConstVal<'_>) -> Result<ConstVal<'_>, EvalFailure> {
     match op {
         UnaryOp::UAdd => match &val {
             ConstVal::Int(_) | ConstVal::Float(_) | ConstVal::Complex(_, _) => Ok(val),
@@ -127,7 +128,7 @@ pub(super) fn apply_unary(op: UnaryOp, mut val: ConstVal<'_>) -> Result<ConstVal
             | ConstVal::Ellipsis
             | ConstVal::Str(_)
             | ConstVal::Bytes(_)
-            | ConstVal::Tuple(_) => Err(FactMiss::Inapplicable),
+            | ConstVal::Tuple(_) => Err(EvalFailure::RuntimeError),
         },
         UnaryOp::USub => match &mut val {
             ConstVal::Int(int_val) => {
@@ -140,17 +141,17 @@ pub(super) fn apply_unary(op: UnaryOp, mut val: ConstVal<'_>) -> Result<ConstVal
             | ConstVal::Ellipsis
             | ConstVal::Str(_)
             | ConstVal::Bytes(_)
-            | ConstVal::Tuple(_) => Err(FactMiss::Inapplicable),
+            | ConstVal::Tuple(_) => Err(EvalFailure::RuntimeError),
         },
         UnaryOp::Invert => match &val {
-            ConstVal::Int(int_val) => Ok(ConstVal::Int(int_val.bitnot()?)),
+            ConstVal::Int(int_val) => Ok(ConstVal::Int(int_val.bitnot().map_err(map_bigint_err)?)),
             ConstVal::Float(_)
             | ConstVal::Complex(_, _)
             | ConstVal::None
             | ConstVal::Ellipsis
             | ConstVal::Str(_)
             | ConstVal::Bytes(_)
-            | ConstVal::Tuple(_) => Err(FactMiss::Inapplicable),
+            | ConstVal::Tuple(_) => Err(EvalFailure::RuntimeError),
         },
         UnaryOp::Not => {
             let result = u64::from(const_truthy(&val) != Flag::Raised);
@@ -160,37 +161,43 @@ pub(super) fn apply_unary(op: UnaryOp, mut val: ConstVal<'_>) -> Result<ConstVal
 }
 
 /// Apply a binary operator on two `BigInt` operands under exact `CPython` rules.
-fn apply_int_bin(op: Operator, lhs: &BigInt, rhs: &BigInt) -> Result<ConstVal<'static>, FactMiss> {
+fn apply_int_bin(
+    op: Operator,
+    lhs: &BigInt,
+    rhs: &BigInt,
+) -> Result<ConstVal<'static>, EvalFailure> {
     match op {
-        Operator::Add => Ok(ConstVal::Int(lhs.add(rhs)?)),
-        Operator::Sub => Ok(ConstVal::Int(lhs.sub(rhs)?)),
-        Operator::Mult => Ok(ConstVal::Int(lhs.mul(rhs)?)),
-        Operator::Div => {
-            let res = lhs.true_div_f64(rhs)?;
-            if res.is_nan() {
-                return Err(FactMiss::Inapplicable);
-            }
-            Ok(ConstVal::Float(res))
-        }
-        Operator::FloorDiv => Ok(ConstVal::Int(lhs.floor_div(rhs)?)),
-        Operator::Mod => Ok(ConstVal::Int(lhs.floor_mod(rhs)?)),
-        Operator::Pow => match lhs.pow(rhs)? {
+        Operator::Add => Ok(ConstVal::Int(lhs.add(rhs).map_err(map_bigint_err)?)),
+        Operator::Sub => Ok(ConstVal::Int(lhs.sub(rhs).map_err(map_bigint_err)?)),
+        Operator::Mult => Ok(ConstVal::Int(lhs.mul(rhs).map_err(map_bigint_err)?)),
+        Operator::Div => Ok(ConstVal::Float(
+            lhs.true_div_f64(rhs).map_err(map_bigint_err)?,
+        )),
+        Operator::FloorDiv => Ok(ConstVal::Int(lhs.floor_div(rhs).map_err(map_bigint_err)?)),
+        Operator::Mod => Ok(ConstVal::Int(lhs.floor_mod(rhs).map_err(map_bigint_err)?)),
+        Operator::Pow => match lhs.pow(rhs).map_err(map_bigint_err)? {
             IntPowValue::Int(int_val) => Ok(ConstVal::Int(int_val)),
             IntPowValue::Float(flt) => Ok(ConstVal::Float(flt)),
         },
-        Operator::LShift => Ok(ConstVal::Int(lhs.shl(rhs)?)),
-        Operator::RShift => Ok(ConstVal::Int(lhs.shr(rhs)?)),
-        Operator::BitAnd => Ok(ConstVal::Int(lhs.bitop(rhs, BitOp::And)?)),
-        Operator::BitOr => Ok(ConstVal::Int(lhs.bitop(rhs, BitOp::Or)?)),
-        Operator::BitXor => Ok(ConstVal::Int(lhs.bitop(rhs, BitOp::Xor)?)),
-        Operator::MatMult => Err(FactMiss::Inapplicable),
+        Operator::LShift => Ok(ConstVal::Int(lhs.shl(rhs).map_err(map_bigint_err)?)),
+        Operator::RShift => Ok(ConstVal::Int(lhs.shr(rhs).map_err(map_bigint_err)?)),
+        Operator::BitAnd => Ok(ConstVal::Int(
+            lhs.bitop(rhs, BitOp::And).map_err(map_bigint_err)?,
+        )),
+        Operator::BitOr => Ok(ConstVal::Int(
+            lhs.bitop(rhs, BitOp::Or).map_err(map_bigint_err)?,
+        )),
+        Operator::BitXor => Ok(ConstVal::Int(
+            lhs.bitop(rhs, BitOp::Xor).map_err(map_bigint_err)?,
+        )),
+        Operator::MatMult => Err(EvalFailure::Unsupported),
     }
 }
 
-/// Apply `CPython` float floor division (`a // b`) and modulo (`a % b`).
-fn float_divmod(lhs: f64, rhs: f64) -> Result<(f64, f64), FactMiss> {
+/// Apply `CPython` float floor division (`a // b`) and modulo (`a % b`), preserving `NaN`.
+fn float_divmod(lhs: f64, rhs: f64) -> Result<(f64, f64), EvalFailure> {
     if rhs == 0.0_f64 {
-        return Err(FactMiss::Inapplicable);
+        return Err(EvalFailure::RuntimeError);
     }
     let mut rem = lhs % rhs;
     let mut div = (lhs - rem) / rhs;
@@ -200,7 +207,7 @@ fn float_divmod(lhs: f64, rhs: f64) -> Result<(f64, f64), FactMiss> {
         rem += rhs;
         div -= 1.0_f64;
     } else {
-        // Remainder already shares the divisor's sign.
+        // Remainder already shares the divisor's sign or is NaN.
     }
     let floordiv = if div == 0.0_f64 {
         0.0_f64.copysign(lhs * rhs)
@@ -283,10 +290,10 @@ fn complex_powu(base: (f64, f64), exp: u32) -> (f64, f64) {
     acc
 }
 
-/// Apply `CPython` complex division using Smith's scaling formula to prevent spurious overflow.
-fn complex_div(a_re: f64, a_im: f64, b_re: f64, b_im: f64) -> Result<(f64, f64), FactMiss> {
+/// Apply `CPython` complex division using Smith's scaling formula, preserving intermediate `NaN`.
+fn complex_div(a_re: f64, a_im: f64, b_re: f64, b_im: f64) -> Result<(f64, f64), EvalFailure> {
     if b_re == 0.0_f64 && b_im == 0.0_f64 {
-        return Err(FactMiss::Inapplicable);
+        return Err(EvalFailure::RuntimeError);
     }
     let (re, im) = if b_re.abs() >= b_im.abs() {
         let ratio = b_im / b_re;
@@ -294,17 +301,15 @@ fn complex_div(a_re: f64, a_im: f64, b_re: f64, b_im: f64) -> Result<(f64, f64),
         ((a_re + a_im * ratio) / denom, (a_im - a_re * ratio) / denom)
     } else {
         let ratio = b_re / b_im;
-        let denom = b_im + b_re * ratio;
+        let denom = b_re * ratio + b_im;
         ((a_re * ratio + a_im) / denom, (a_im * ratio - a_re) / denom)
     };
-    if re.is_nan() || im.is_nan() {
-        return Err(FactMiss::Inapplicable);
-    }
     Ok((re, im))
 }
 
-/// Apply `CPython` complex exponentiation (`Objects/complexobject.c:_Py_c_pow`).
-fn complex_pow(lhs: (f64, f64), rhs: (f64, f64)) -> Result<(f64, f64), FactMiss> {
+/// Apply `CPython` 3.13 complex exponentiation (`Objects/complexobject.c:_Py_c_pow`),
+/// matching exact operation ordering (`len *= (-at * b_im).exp()`) and preserving intermediate `NaN`.
+fn complex_pow(lhs: (f64, f64), rhs: (f64, f64)) -> Result<(f64, f64), EvalFailure> {
     let (a_re, a_im) = lhs;
     let (b_re, b_im) = rhs;
     if b_re == 0.0_f64 && b_im == 0.0_f64 {
@@ -312,7 +317,7 @@ fn complex_pow(lhs: (f64, f64), rhs: (f64, f64)) -> Result<(f64, f64), FactMiss>
     }
     if a_re == 0.0_f64 && a_im == 0.0_f64 {
         if b_im != 0.0_f64 || b_re < 0.0_f64 {
-            return Err(FactMiss::Inapplicable);
+            return Err(EvalFailure::RuntimeError);
         }
         return Ok((0.0_f64, 0.0_f64));
     }
@@ -333,31 +338,29 @@ fn complex_pow(lhs: (f64, f64), rhs: (f64, f64)) -> Result<(f64, f64), FactMiss>
         let at = a_im.atan2(a_re);
         let mut phase = at * b_re;
         if b_im != 0.0_f64 {
-            len /= (at * b_im).exp();
+            len *= (-at * b_im).exp();
             phase += b_im * vabs.ln();
         }
         (len * phase.cos(), len * phase.sin())
     };
-    if re.is_nan() || im.is_nan() {
-        return Err(FactMiss::Inapplicable);
-    }
     if (re.is_infinite() || im.is_infinite()) && finite_inputs {
-        return Err(FactMiss::Overflow);
+        return Err(EvalFailure::RuntimeError);
     }
     Ok((re, im))
 }
 
 /// Apply `CPython` IEEE-754 float exponentiation (`Objects/floatobject.c:float_pow`),
-/// promoting finite negative bases with non-integer finite exponents to `ConstVal::Complex`.
-fn float_pow(lhs: f64, rhs: f64) -> Result<ConstVal<'static>, FactMiss> {
+/// preserving intermediate `NaN` (`NaN**0 == 1.0`, `1.0**NaN == 1.0`) and promoting
+/// finite negative bases with non-integer finite exponents to `ConstVal::Complex`.
+fn float_pow(lhs: f64, rhs: f64) -> Result<ConstVal<'static>, EvalFailure> {
     if rhs == 0.0_f64 {
         return Ok(ConstVal::Float(1.0_f64));
     }
-    if lhs.is_nan() || rhs.is_nan() {
-        return Err(FactMiss::Inapplicable);
-    }
     if lhs.to_bits() == 1.0_f64.to_bits() {
         return Ok(ConstVal::Float(1.0_f64));
+    }
+    if lhs.is_nan() || rhs.is_nan() {
+        return Ok(ConstVal::Float(f64::NAN));
     }
     if rhs.is_infinite() {
         let abs_lhs = lhs.abs();
@@ -394,7 +397,7 @@ fn float_pow(lhs: f64, rhs: f64) -> Result<ConstVal<'static>, FactMiss> {
     }
     if lhs == 0.0_f64 {
         if rhs < 0.0_f64 {
-            return Err(FactMiss::Inapplicable);
+            return Err(EvalFailure::RuntimeError);
         }
         let val = if lhs.is_sign_negative() && is_odd_f64_int(rhs) == Flag::Raised {
             -0.0_f64
@@ -409,63 +412,54 @@ fn float_pow(lhs: f64, rhs: f64) -> Result<ConstVal<'static>, FactMiss> {
         let phase = 0.0_f64.atan2(lhs) * rhs;
         let re = len * phase.cos();
         let im = len * phase.sin();
-        if re.is_nan() || im.is_nan() {
-            return Err(FactMiss::Inapplicable);
-        }
         if re.is_infinite() || im.is_infinite() {
-            return Err(FactMiss::Overflow);
+            return Err(EvalFailure::RuntimeError);
         }
         return Ok(ConstVal::Complex(re, im));
     }
     let res = lhs.powf(rhs);
-    if res.is_nan() {
-        return Err(FactMiss::Inapplicable);
-    }
     if res.is_infinite() {
-        return Err(FactMiss::Overflow);
+        return Err(EvalFailure::RuntimeError);
     }
     Ok(ConstVal::Float(res))
 }
 
-/// Apply a non-`Pow` binary operator on two IEEE-754 `f64` operands under `CPython` rules.
-fn apply_float_non_pow(op: Operator, lhs: f64, rhs: f64) -> Result<ConstVal<'static>, FactMiss> {
+/// Apply a non-`Pow` binary operator on two IEEE-754 `f64` operands, preserving intermediate `NaN`.
+fn apply_float_non_pow(op: Operator, lhs: f64, rhs: f64) -> Result<ConstVal<'static>, EvalFailure> {
     let val = match op {
         Operator::Add => lhs + rhs,
         Operator::Sub => lhs - rhs,
         Operator::Mult => lhs * rhs,
         Operator::Div => {
             if rhs == 0.0_f64 {
-                return Err(FactMiss::Inapplicable);
+                return Err(EvalFailure::RuntimeError);
             }
             lhs / rhs
         }
         Operator::FloorDiv => float_divmod(lhs, rhs)?.0,
         Operator::Mod => float_divmod(lhs, rhs)?.1,
+        Operator::MatMult => return Err(EvalFailure::Unsupported),
         Operator::Pow
-        | Operator::MatMult
         | Operator::LShift
         | Operator::RShift
         | Operator::BitOr
         | Operator::BitXor
-        | Operator::BitAnd => return Err(FactMiss::Inapplicable),
+        | Operator::BitAnd => return Err(EvalFailure::RuntimeError),
     };
-    if val.is_nan() {
-        return Err(FactMiss::Inapplicable);
-    }
     Ok(ConstVal::Float(val))
 }
 
 /// Convert a numeric [`ConstVal`] (`Int`, `Float`, or `Complex`) into `(re, im)` for complex arithmetic.
-fn to_complex_pair(val: &ConstVal<'_>) -> Result<(f64, f64), FactMiss> {
+fn to_complex_pair(val: &ConstVal<'_>) -> Result<(f64, f64), EvalFailure> {
     match val {
-        ConstVal::Int(int_val) => Ok((int_val.to_f64()?, 0.0_f64)),
+        ConstVal::Int(int_val) => Ok((int_val.to_f64().map_err(map_bigint_err)?, 0.0_f64)),
         ConstVal::Float(flt) => Ok((*flt, 0.0_f64)),
         ConstVal::Complex(re, im) => Ok((*re, *im)),
         ConstVal::None
         | ConstVal::Ellipsis
         | ConstVal::Str(_)
         | ConstVal::Bytes(_)
-        | ConstVal::Tuple(_) => Err(FactMiss::Inapplicable),
+        | ConstVal::Tuple(_) => Err(EvalFailure::RuntimeError),
     }
 }
 
@@ -474,7 +468,7 @@ pub(super) fn apply_bin<'a>(
     op: Operator,
     mut lhs: ConstVal<'a>,
     rhs: &ConstVal<'a>,
-) -> Result<ConstVal<'a>, FactMiss> {
+) -> Result<ConstVal<'a>, EvalFailure> {
     match (&mut lhs, rhs) {
         (ConstVal::Int(lv), ConstVal::Int(rv)) => apply_int_bin(op, lv, rv),
         (ConstVal::Float(lv), ConstVal::Float(rv)) => {
@@ -485,7 +479,7 @@ pub(super) fn apply_bin<'a>(
             }
         }
         (ConstVal::Int(lv), ConstVal::Float(rv)) => {
-            let lv_f = lv.to_f64()?;
+            let lv_f = lv.to_f64().map_err(map_bigint_err)?;
             if op == Operator::Pow {
                 float_pow(lv_f, *rv)
             } else {
@@ -493,7 +487,7 @@ pub(super) fn apply_bin<'a>(
             }
         }
         (ConstVal::Float(lv), ConstVal::Int(rv)) => {
-            let rv_f = rv.to_f64()?;
+            let rv_f = rv.to_f64().map_err(map_bigint_err)?;
             if op == Operator::Pow {
                 float_pow(*lv, rv_f)
             } else {
@@ -510,24 +504,21 @@ pub(super) fn apply_bin<'a>(
                 Operator::Mult => (a_re * b_re - a_im * b_im, a_re * b_im + a_im * b_re),
                 Operator::Div => complex_div(a_re, a_im, b_re, b_im)?,
                 Operator::Pow => complex_pow((a_re, a_im), (b_re, b_im))?,
+                Operator::MatMult => return Err(EvalFailure::Unsupported),
                 Operator::Mod
                 | Operator::LShift
                 | Operator::RShift
                 | Operator::BitOr
                 | Operator::BitXor
                 | Operator::BitAnd
-                | Operator::FloorDiv
-                | Operator::MatMult => return Err(FactMiss::Inapplicable),
+                | Operator::FloorDiv => return Err(EvalFailure::RuntimeError),
             };
-            if re.is_nan() || im.is_nan() {
-                return Err(FactMiss::Inapplicable);
-            }
             Ok(ConstVal::Complex(re, im))
         }
         (ConstVal::Str(lv), ConstVal::Str(rv)) if op == Operator::Add => {
             let total = lv.len().saturating_add(rv.len());
             if total > MAX_CONCAT_BYTES {
-                return Err(FactMiss::Overflow);
+                return Err(EvalFailure::LimitExceeded);
             }
             let mut combined = core::mem::replace(lv, Cow::Borrowed("")).into_owned();
             combined.reserve(rv.len());
@@ -537,13 +528,17 @@ pub(super) fn apply_bin<'a>(
         (ConstVal::Bytes(lv), ConstVal::Bytes(rv)) if op == Operator::Add => {
             let total = lv.len().saturating_add(rv.len());
             if total > MAX_CONCAT_BYTES {
-                return Err(FactMiss::Overflow);
+                return Err(EvalFailure::LimitExceeded);
             }
             let mut combined = core::mem::replace(lv, Cow::Borrowed(&[])).into_owned();
             combined.reserve(rv.len());
             combined.extend_from_slice(rv);
             Ok(ConstVal::Bytes(Cow::Owned(combined)))
         }
-        _ => Err(FactMiss::Inapplicable),
+        _ => Err(if op == Operator::MatMult {
+            EvalFailure::Unsupported
+        } else {
+            EvalFailure::RuntimeError
+        }),
     }
 }

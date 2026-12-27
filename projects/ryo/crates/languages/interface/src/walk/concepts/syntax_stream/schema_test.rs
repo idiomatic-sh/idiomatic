@@ -2,11 +2,11 @@
 use super::schema::{
     BindingAccess, BindingState, CharacterEscape, CommentDemand, Compatibility, Disposition,
     ExpressionKey, FloatPrecision, FlowEdge, FlowEnd, FlowKind, FlowOperator, LiteralKey,
-    PatternClass, PatternReference, PatternSequence, PatternStatus, SyntaxItemKey, SyntaxValue,
-    UnknownFlowOperator,
+    ParsedEnum, PatternClass, PatternReference, PatternSequence, PatternStatus, SyntaxItemKey,
+    SyntaxValue, UnknownFlowOperator, encode_float_order, encode_i128_order, encode_int_order,
 };
 use super::schema::{StreamCount, StreamTotals};
-use crate::{KindBits, MeasurementCount};
+use crate::{Flag, KindBits, MeasurementCount, NameText};
 
 #[test]
 fn inferred_precision_rounds_independently_for_each_peer() {
@@ -210,4 +210,149 @@ fn stream_counts_keep_distinct_names_and_zero_values() {
         assert_eq!(<&str>::from(count.name), name);
         assert_eq!(u64::from(count.value), value);
     }
+}
+
+#[test]
+fn binding_state_round_trips_and_dense_indices_are_contiguous() {
+    let all = [
+        (BindingState::Builtin, "builtin", 0_usize),
+        (BindingState::Unbound, "unbound", 1_usize),
+        (
+            BindingState::UniqueDeclaration,
+            "unique-declaration",
+            2_usize,
+        ),
+        (
+            BindingState::AlternativeDeclarations,
+            "alternative-declarations",
+            3_usize,
+        ),
+    ];
+    assert_eq!(BindingState::COUNT, all.len());
+    for (variant, spelling, idx) in all {
+        assert_eq!(variant.as_str(), spelling);
+        assert_eq!(<&str>::from(NameText::from(variant)), spelling);
+        assert_eq!(variant.dense_index(), idx);
+        assert_eq!(
+            BindingState::from_bytes(spelling.as_bytes()),
+            ParsedEnum::Matched(variant)
+        );
+    }
+    for unknown in [b"".as_slice(), b"Builtin", b"unknown", b"read"] {
+        assert_eq!(BindingState::from_bytes(unknown), ParsedEnum::Unknown);
+    }
+}
+
+#[test]
+fn binding_access_round_trips_and_dense_indices_are_contiguous() {
+    let all = [
+        (BindingAccess::Read, "read", 0_usize),
+        (BindingAccess::Write, "write", 1_usize),
+        (BindingAccess::ReadWrite, "read-write", 2_usize),
+        (BindingAccess::Type, "type", 3_usize),
+        (BindingAccess::Declaration, "declaration", 4_usize),
+    ];
+    assert_eq!(BindingAccess::COUNT, all.len());
+    for (variant, spelling, idx) in all {
+        assert_eq!(variant.as_str(), spelling);
+        assert_eq!(<&str>::from(NameText::from(variant)), spelling);
+        assert_eq!(variant.dense_index(), idx);
+        assert_eq!(
+            BindingAccess::from_bytes(spelling.as_bytes()),
+            ParsedEnum::Matched(variant)
+        );
+    }
+    for unknown in [b"".as_slice(), b"Read", b"unknown", b"builtin"] {
+        assert_eq!(BindingAccess::from_bytes(unknown), ParsedEnum::Unknown);
+    }
+}
+
+fn expect_order_text(value: SyntaxValue) -> String {
+    let SyntaxValue::Text(text) = value else {
+        panic!("expected SyntaxValue::Text, got {value:?}");
+    };
+    text.into_string()
+}
+
+#[test]
+fn encode_int_and_i128_order_preserve_total_order_and_normalize_zero() {
+    assert_eq!(
+        encode_int_order(Flag::Raised, 0_u128),
+        encode_int_order(Flag::Lowered, 0_u128)
+    );
+    assert_eq!(
+        encode_int_order(Flag::Lowered, 0_u128),
+        encode_i128_order(0)
+    );
+    assert_eq!(
+        expect_order_text(encode_i128_order(i128::MIN)),
+        "i07fffffffffffffffffffffffffffffff"
+    );
+    assert_eq!(
+        expect_order_text(encode_i128_order(-1)),
+        "i0fffffffffffffffffffffffffffffffe"
+    );
+    assert_eq!(
+        expect_order_text(encode_i128_order(0)),
+        "i100000000000000000000000000000000"
+    );
+    assert_eq!(
+        expect_order_text(encode_i128_order(1)),
+        "i100000000000000000000000000000001"
+    );
+    assert_eq!(
+        expect_order_text(encode_i128_order(i128::MAX)),
+        "i17fffffffffffffffffffffffffffffff"
+    );
+
+    let ordered = [
+        expect_order_text(encode_int_order(Flag::Raised, u128::MAX)),
+        expect_order_text(encode_i128_order(i128::MIN)),
+        expect_order_text(encode_i128_order(-1_000)),
+        expect_order_text(encode_i128_order(-2)),
+        expect_order_text(encode_i128_order(-1)),
+        expect_order_text(encode_i128_order(0)),
+        expect_order_text(encode_i128_order(1)),
+        expect_order_text(encode_i128_order(2)),
+        expect_order_text(encode_i128_order(1_000)),
+        expect_order_text(encode_i128_order(i128::MAX)),
+        expect_order_text(encode_int_order(Flag::Lowered, u128::MAX)),
+    ];
+    for [left, right] in ordered.array_windows::<2>() {
+        assert!(left < right, "expected {left} < {right}");
+        assert_eq!(left.len(), 34);
+    }
+    assert_eq!(ordered[ordered.len() - 1].len(), 34);
+}
+
+#[test]
+fn encode_float_order_normalizes_neg_zero_handles_nan_and_preserves_order() {
+    assert_eq!(encode_float_order(f64::NAN), SyntaxValue::Absent);
+    assert_eq!(encode_float_order(-f64::NAN), SyntaxValue::Absent);
+    assert_eq!(
+        encode_float_order(-0.0_f64),
+        encode_float_order(0.0_f64),
+        "-0.0 must normalize to +0.0"
+    );
+    assert_eq!(
+        expect_order_text(encode_float_order(0.0_f64)),
+        "f8000000000000000"
+    );
+
+    let ordered = [
+        expect_order_text(encode_float_order(f64::NEG_INFINITY)),
+        expect_order_text(encode_float_order(-f64::MAX)),
+        expect_order_text(encode_float_order(-1.0_f64)),
+        expect_order_text(encode_float_order(-f64::MIN_POSITIVE)),
+        expect_order_text(encode_float_order(-0.0_f64)),
+        expect_order_text(encode_float_order(f64::MIN_POSITIVE)),
+        expect_order_text(encode_float_order(1.0_f64)),
+        expect_order_text(encode_float_order(f64::MAX)),
+        expect_order_text(encode_float_order(f64::INFINITY)),
+    ];
+    for [left, right] in ordered.array_windows::<2>() {
+        assert!(left < right, "expected {left} < {right}");
+        assert_eq!(left.len(), 17);
+    }
+    assert_eq!(ordered[ordered.len() - 1].len(), 17);
 }

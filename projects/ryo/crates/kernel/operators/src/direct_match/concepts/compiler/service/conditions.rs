@@ -10,7 +10,9 @@ use super::{classify, regex_opt};
 use crate::direct_match::concepts::vm_ir::schema::{CompiledRegex, FullRegexData};
 use crate::direct_match::concepts::vm_ir::search::CompiledByteRegex;
 use crate::direct_match::errors::DirectCompileError;
-use crate::direct_match::schema::internal::{CompiledTupleSet, ConditionRegex, FactRead};
+use crate::direct_match::schema::internal::{
+    CompiledTupleSet, ConditionMeta, ConditionRegex, FactRead,
+};
 use crate::direct_match::schema::{CompiledCondition, CompiledOrGroup};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Flag, SyntaxProperty};
@@ -235,32 +237,42 @@ impl GlobRegexBuf {
     }
 }
 
-/// Worklist item for iterative syntax-fact and inline-regex collection.
+/// Worklist item for iterative syntax-fact, metadata, and inline-regex collection.
 enum ReadWorkItem<'a> {
-    /// Inspect a `MatchValue` expression node.
-    Value(&'a MatchValue),
+    /// Inspect a `MatchValue` expression node (`in_series` tracks nesting inside `Maximum`/`DistinctCount`).
+    Value(&'a MatchValue, Flag),
     /// Inspect a window `Series` expression node.
     Series(&'a Series),
 }
 
-/// Stateful collector gathering syntax fact reads and inline regex patterns from expressions.
+/// Stateful collector gathering syntax fact reads, static condition metadata, and inline regex patterns.
 struct ValReadCollector<'a> {
     /// Deduplicated set of syntax fact reads.
     reads: BTreeSet<FactRead>,
+    /// Deduplicated set of capture slots reading `MatchProperty::Op`.
+    op_slots: BTreeSet<Count>,
     /// Inline regex patterns from `CountMatches`/`DistinctMatches`.
     expr_patterns: Vec<CompilerStr<'a>>,
+    /// Raised when any subexpression requires physical line-start offsets.
+    needs_lines: Flag,
+    /// Raised when any subexpression reads `ChildCount`.
+    has_child_counts: Flag,
+    /// Raised when any subexpression uses `Maximum` or `DistinctCount`.
+    has_group_win: Flag,
+    /// Raised when any non-series subexpression uses a file-stream operator.
+    has_file_stream: Flag,
     /// Reusable traversal worklist stack.
     stack: Vec<ReadWorkItem<'a>>,
 }
 
 impl<'a> ValReadCollector<'a> {
-    /// Collects syntax fact reads and inline regex patterns referenced by `value`.
+    /// Collects syntax fact reads, static metadata flags, and inline regex patterns referenced by `value`.
     fn collect(&mut self, value: &'a MatchValue) {
         self.stack.clear();
         if self.stack.capacity() > 64 {
             self.stack.shrink_to(64);
         }
-        self.stack.push(ReadWorkItem::Value(value));
+        self.stack.push(ReadWorkItem::Value(value, Flag::Lowered));
         while let Some(item) = self.stack.pop() {
             match item {
                 ReadWorkItem::Series(series) => match series {
@@ -272,44 +284,65 @@ impl<'a> ValReadCollector<'a> {
                         self.stack.push(ReadWorkItem::Series(rhs));
                         self.stack.push(ReadWorkItem::Series(lhs));
                     }
-                    Series::Value(expr) => self.stack.push(ReadWorkItem::Value(expr)),
+                    Series::Value(expr) => self.stack.push(ReadWorkItem::Value(expr, Flag::Raised)),
                     Series::Start(_) => {}
                 },
-                ReadWorkItem::Value(cur) => match cur {
+                ReadWorkItem::Value(cur, in_series) => match cur {
                     MatchValue::Read(slot, MatchProperty::Fact(property)) => {
                         self.reads.extend([FactRead {
                             slot: *slot,
                             property: *property,
                         }]);
                     }
+                    MatchValue::Read(slot, MatchProperty::Op) => {
+                        self.op_slots.extend([*slot]);
+                    }
+                    MatchValue::Read(
+                        _,
+                        MatchProperty::Line
+                        | MatchProperty::EndLine
+                        | MatchProperty::Column
+                        | MatchProperty::FileLines,
+                    ) => self.needs_lines = Flag::Raised,
+                    MatchValue::ChildCount(..) => self.has_child_counts = Flag::Raised,
                     MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
+                        self.has_group_win = Flag::Raised;
                         self.stack.push(ReadWorkItem::Series(series));
+                    }
+                    MatchValue::FirstInFile(inner)
+                    | MatchValue::PrevInFile(inner)
+                    | MatchValue::PriorCountInFile(inner)
+                    | MatchValue::CountInFile(inner) => {
+                        if in_series == Flag::Lowered {
+                            self.has_file_stream = Flag::Raised;
+                        }
+                        self.stack.push(ReadWorkItem::Value(inner, in_series));
                     }
                     MatchValue::CountMatches(inner, pat)
                     | MatchValue::DistinctMatches(inner, pat) => {
                         self.expr_patterns.push(CompilerStr(pat.as_ref()));
-                        self.stack.push(ReadWorkItem::Value(inner));
+                        self.stack.push(ReadWorkItem::Value(inner, in_series));
                     }
                     MatchValue::Tuple(items) => {
-                        self.stack
-                            .extend(items.iter().rev().map(ReadWorkItem::Value));
+                        self.stack.extend(
+                            items
+                                .iter()
+                                .rev()
+                                .map(|it| ReadWorkItem::Value(it, in_series)),
+                        );
                     }
                     MatchValue::StripPrefix(inner, _)
                     | MatchValue::StripSuffix(inner, _)
                     | MatchValue::Lower(inner)
                     | MatchValue::NaturalKey(inner)
-                    | MatchValue::CharLen(inner)
-                    | MatchValue::FirstInFile(inner)
-                    | MatchValue::PrevInFile(inner)
-                    | MatchValue::PriorCountInFile(inner)
-                    | MatchValue::CountInFile(inner) => {
-                        self.stack.push(ReadWorkItem::Value(inner));
+                    | MatchValue::CharLen(inner) => {
+                        self.stack.push(ReadWorkItem::Value(inner, in_series));
                     }
                     MatchValue::Concat(lhs, rhs)
                     | MatchValue::Add(lhs, rhs)
                     | MatchValue::Subtract(lhs, rhs) => {
-                        self.stack.push(ReadWorkItem::Value(rhs));
-                        self.stack.push(ReadWorkItem::Value(lhs));
+                        self.stack.push(ReadWorkItem::Value(rhs, in_series));
+                        self.stack.push(ReadWorkItem::Value(lhs, in_series));
                     }
                     MatchValue::Path(_)
                     | MatchValue::Bytes(_)
@@ -320,8 +353,7 @@ impl<'a> ValReadCollector<'a> {
                     | MatchValue::Between(..)
                     | MatchValue::LeadingGap(_)
                     | MatchValue::TrailingGap(_)
-                    | MatchValue::AncestorCount(..)
-                    | MatchValue::ChildCount(..) => {}
+                    | MatchValue::AncestorCount(..) => {}
                 },
             }
         }
@@ -427,11 +459,22 @@ pub(super) fn compile_cond(cond: &MatchCondition) -> Result<CompiledCondition, D
     let regex = compile_cond_regex(cond)?;
     let mut collector = ValReadCollector {
         reads: BTreeSet::new(),
+        op_slots: BTreeSet::new(),
         expr_patterns: Vec::new(),
+        needs_lines: Flag::Lowered,
+        has_child_counts: Flag::Lowered,
+        has_group_win: Flag::Lowered,
+        has_file_stream: Flag::Lowered,
         stack: Vec::with_capacity(8),
     };
     collector.collect(&cond.left);
     collector.collect(&cond.right);
+    let has_window =
+        if collector.has_group_win == Flag::Raised || collector.has_file_stream == Flag::Raised {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
     let expr_regexes = collector
         .expr_patterns
         .iter()
@@ -467,6 +510,14 @@ pub(super) fn compile_cond(cond: &MatchCondition) -> Result<CompiledCondition, D
         tuple_set,
         expr_regexes,
         reads: collector.reads.into_iter().collect(),
+        meta: ConditionMeta {
+            op_slots: collector.op_slots.into_iter().collect(),
+            needs_lines: collector.needs_lines,
+            has_child_counts: collector.has_child_counts,
+            has_window,
+            has_group_win: collector.has_group_win,
+            has_file_stream: collector.has_file_stream,
+        },
     })
 }
 

@@ -1,36 +1,42 @@
-//! Bind caller-selected sealed executables, engines, and recorder ports into query workflows.
+//! Bind caller-selected sealed executables and recorder ports into query workflows.
 
-use super::interface::QueryUseCase;
+use super::interface::StreamingQueryUseCase;
 use super::multi_file::{MultiFileQueryUseCase, MultiFileQueryUseCaseImpl};
-use super::parallel::ParallelQueryUseCaseImpl;
 use super::sealed::{SealedMultiFileQuery, SealedQuery};
 use super::types::{BatchCache, ExecutionWorkers};
 use super::use_case::QueryUseCaseImpl;
 use instrumentation::Instruments;
-use ryo_engine::execute::interface::ExecuteServicePort;
 use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_operators::compare::interface::CompareServicePort;
 
-/// Construct the sequential batch query use-case service.
-pub(crate) fn new(
-    engine: impl ExecuteServicePort,
+/// Construct a single-worker, uncached batch query use case from a [`SealedQuery`].
+pub(crate) fn new<P>(
+    sealed: SealedQuery<P>,
     instruments: impl Instruments,
-) -> impl QueryUseCase {
-    QueryUseCaseImpl::new(engine, instruments)
+) -> impl StreamingQueryUseCase
+where
+    P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
+{
+    QueryUseCaseImpl::new(
+        sealed,
+        ExecutionWorkers::Single,
+        BatchCache::Off,
+        instruments,
+    )
 }
 
-/// Construct a multi-worker, warm-cached batch query use-case service from a [`SealedQuery`].
+/// Construct a multi-worker, warm-cached, streaming batch query use case from a [`SealedQuery`].
 pub(crate) fn new_parallel<P>(
     sealed: SealedQuery<P>,
     workers: ExecutionWorkers,
     cache: BatchCache,
     instruments: impl Instruments,
-) -> impl QueryUseCase
+) -> impl StreamingQueryUseCase
 where
     P: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync,
 {
-    ParallelQueryUseCaseImpl::new(sealed, workers, cache, instruments)
+    QueryUseCaseImpl::new(sealed, workers, cache, instruments)
 }
 
 /// Construct a 2-stage multi-file query use case from a [`SealedMultiFileQuery`].

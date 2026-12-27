@@ -1,0 +1,79 @@
+description = "Architectural spec for standalone, zero-Ryo-kernel-dep flat preorder parser crates (`idiomatic-sh-ryo-parser-<lang>`)."
+why = "Every standalone parser crate must obey Ryo's zero-recursion, zero-allocation-in-loops, module-simplicity, zero-kernel-dependency, and 128 KiB stack-probe contract laws automatically."
+closed = false
+
+specs = [
+  { spec = "idiomatic.arch/rust-perf@0.1.0", include = ["."], description = "Forbid quadratic loops, self-recursion, dynamic dispatch, unbounded clears, and lossy try_from fallbacks in parser production code." },
+  { spec = "idiomatic.arch/module-simplicity@0.1.0", include = ["."], description = "Enforce flat cohesive parser modules with zero trampoline chains and clean ownership." },
+]
+
+rules = [
+  { rule = "idiomatic.ryo.parser/zero-ryo-kernel-deps@0.1.0", include = ["Cargo.toml"], description = "Standalone parser crates depend only on idiomatic-sh-ryo-parser, never Ryo kernel/engine/language crates." },
+  { rule = "idiomatic.ryo.parser/parser-contract-tested@0.1.0", include = ["**"], description = "Every parser adapter runs check_parser_invariants in its test suite." },
+]
+
+[given]
+at = "."
+files."Cargo.toml" = '''
+[package]
+name = "idiomatic-sh-ryo-parser-demo"
+version = "0.4.0"
+edition = "2024"
+
+[dependencies]
+idiomatic-sh-ryo-parser = { path = "../../interface" }
+'''
+files."src/lib.rs" = '''
+#[cfg(test)]
+mod lib_test;
+
+pub struct DemoParser;
+'''
+files."src/lib_test.rs" = '''
+use ryo_parser::check_parser_invariants;
+
+#[test]
+fn contract_succeeds() {
+    let _ = check_parser_invariants(&crate::DemoParser, &SAMPLES);
+}
+'''
+
+[[scenarios]]
+id = "clean-parser-adapter-passes"
+scenario = "A standalone iterative parser crate calling check_parser_invariants passes."
+
+[[scenarios]]
+id = "recursive-parser-fails"
+scenario = "Direct self-recursion in a standalone parser crate is rejected by rust-perf."
+given.files."src/lib.rs" = '''
+#[cfg(test)]
+mod lib_test;
+
+pub struct DemoParser;
+
+pub fn parse_expr(depth: usize) -> usize {
+    if depth == 0 { 0 } else { parse_expr(depth - 1) }
+}
+'''
+then.only = ["idiomatic.arch/no-self-recursion"]
+then.findings = [
+  { rule = "idiomatic.arch/no-self-recursion", path = "src/lib.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "kernel-dep-fails"
+scenario = "Depending on idiomatic-sh-ryo-language is rejected."
+given.files."Cargo.toml" = '''
+[package]
+name = "idiomatic-sh-ryo-parser-demo"
+version = "0.4.0"
+edition = "2024"
+
+[dependencies]
+idiomatic-sh-ryo-parser = { path = "../../interface" }
+idiomatic-sh-ryo-language = { path = "../../../interface" }
+'''
+then.only = ["idiomatic.ryo.parser/zero-ryo-kernel-deps"]
+then.findings = [
+  { rule = "idiomatic.ryo.parser/zero-ryo-kernel-deps", path = "Cargo.toml" },
+]

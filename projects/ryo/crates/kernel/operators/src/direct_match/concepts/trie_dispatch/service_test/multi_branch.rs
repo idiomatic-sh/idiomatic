@@ -411,3 +411,197 @@ impl SyntaxTreeServicePort for MultiTree {
         Flag::Lowered
     }
 }
+
+struct TargetTree {
+    fact_calls: std::cell::Cell<usize>,
+    with_bytes_calls: std::cell::Cell<usize>,
+}
+
+struct NoopTargetWalk;
+
+impl<'a, V: PreorderVisitorServicePort<usize>> From<(&'a TargetTree, &'a mut V)>
+    for NoopTargetWalk
+{
+    fn from(_: (&'a TargetTree, &'a mut V)) -> Self {
+        Self
+    }
+}
+
+impl PreorderWalkServicePort for NoopTargetWalk {
+    fn run(self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+impl SyntaxTreeServicePort for TargetTree {
+    type Node = usize;
+    type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
+        = NoopTargetWalk
+    where
+        Self: 'a;
+    fn root(&self) -> Self::Node {
+        0
+    }
+    fn node(&self, _: Self::Node) -> NodeFacts {
+        NodeFacts {
+            kind: KindBits(1),
+            field: FieldCode(0),
+            span: ByteSpan {
+                start: Offset(0),
+                end: Offset(4),
+            },
+            tag: OperatorTag::Absent,
+        }
+    }
+    fn node_kind(&self, _: Self::Node) -> KindBits {
+        KindBits(1)
+    }
+    fn is_leaf(&self, _: Self::Node) -> Flag {
+        Flag::Raised
+    }
+    fn sibling_edges(&self, _: Self::Node) -> SiblingEdges {
+        SiblingEdges::Neither
+    }
+    fn operator(&self, _: Self::Node) -> NodeOperator {
+        NodeOperator::Absent
+    }
+    fn children(&self, _: Self::Node, _: &mut Vec<Self::Node>) {}
+    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut Vec<Self::Node>) {}
+    fn field_child(&self, _: Self::Node, _: FieldCode) -> FieldChild<Self::Node> {
+        FieldChild::Absent
+    }
+    fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
+    fn fact(&self, _: Self::Node, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+        self.fact_calls.set(self.fact_calls.get() + 1);
+        Ok(SyntaxValue::Text("eval".into()))
+    }
+    fn with_fact_bytes<R>(
+        &self,
+        _: Self::Node,
+        property: SyntaxProperty,
+        mut inspect: impl FnMut(&[u8]) -> R,
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        if property == SyntaxProperty::BindingTarget {
+            self.with_bytes_calls.set(self.with_bytes_calls.get() + 1);
+            return Ok(FactBytesMatch::Found(inspect(b"eval")));
+        }
+        Ok(FactBytesMatch::Absent)
+    }
+    fn token_fact(
+        &self,
+        _: Self::Node,
+        _: SyntaxToken,
+        _: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        Ok(SyntaxValue::Absent)
+    }
+    fn semantic_diagnostics(&self, _: &mut Vec<ByteSpan>) {}
+    fn has_token_kind(&self, _: KindBits) -> Flag {
+        Flag::Lowered
+    }
+    fn comments(&self) -> &[RawComment] {
+        &[]
+    }
+    fn logical_line_end(&self, offset: Offset) -> Offset {
+        offset
+    }
+    fn annotation_kind(&self) -> AnnotationKind {
+        AnnotationKind::Absent
+    }
+    fn flow_region(&self, _: Self::Node) -> Result<FlowRegion, WalkError> {
+        Err(WalkError::Library)
+    }
+    fn span_tokens(&self, _: Self::Node, _: ByteSpan, _: TokenSelection, _: &mut Vec<SyntaxToken>) {
+    }
+    fn file_tokens(&self, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
+    }
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
+    }
+    fn semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> NodeLookup<Self::Node> {
+        NodeLookup::Absent
+    }
+    fn semantic_edge_with_ancestors(
+        &self,
+        _: Self::Node,
+        _: SemanticEdge,
+        _: &mut Vec<Self::Node>,
+    ) -> NodeLookup<Self::Node> {
+        NodeLookup::Absent
+    }
+    fn has_semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> Flag {
+        Flag::Lowered
+    }
+}
+
+#[test]
+fn binding_target_text_split_uses_with_fact_bytes_and_skips_fact_alloc() {
+    use crate::direct_match::concepts::vm_ir::schema::ClauseFastGate;
+    use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, SplitKey, TextTrie, TrieNode};
+    use std::cell::Cell;
+
+    let comp = compiler::factory::new(Off);
+    let caps = ryo_relations::description::types::ProviderCapabilities {
+        supported_properties: ryo_relations::description::types::SyntaxPropertyMask::ALL,
+        token_properties: ryo_relations::description::types::SyntaxPropertyMask::ALL,
+        static_name_raw_bytes: ryo_relations::description::types::RawNameNormalization::Normalized,
+        string_decoded_source: ryo_relations::description::types::StringDecodedSource::LocalSpan,
+        multi_valued_fields: ryo_relations::description::types::MultiValuedFields::EMPTY,
+    };
+    let mut program = comp
+        .compile_with_capabilities(&[], caps, &[])
+        .expect("empty program compiles");
+    let text_trie = TextTrie::from_entries(
+        vec![(Box::<[u8]>::from(&b"eval"[..]), TrieId(0))],
+        ClauseSet::from(vec![0_u16]),
+    );
+    program.body.trie_arena = Box::new([
+        TrieNode::SingleLeaf {
+            cid: 0,
+            word: 0,
+            bit: 1_u64,
+            gate: ClauseFastGate::empty(),
+        },
+        TrieNode::Split {
+            key: SplitKey::BindingTargetText(text_trie),
+            wildcard: TRIE_EMPTY,
+        },
+    ]);
+    let target_tree = TargetTree {
+        fact_calls: Cell::new(0),
+        with_bytes_calls: Cell::new(0),
+    };
+    let mut svc = super::super::service::TrieDispatchService::new(Off);
+    svc.reset_file(Count(1));
+    let mut session =
+        <super::super::service::TrieDispatchService<Off> as TrieDispatchServicePort>::Session::from(
+            (&mut svc, &target_tree),
+        );
+    let mut out = Vec::new();
+    let admitted = [BitWord(1_u64)];
+    let live = [BitWord(0b11_u64)];
+    session
+        .dispatch(
+            active_view(&admitted, &live),
+            TrieDispatchInput {
+                program: &program,
+                source: SourceBytes(b"eval"),
+                ancestors: &[],
+                root: 0,
+                root_facts: target_tree.node(0),
+                nbytes: SourceBytes(b"eval"),
+                trie_id: TrieId(1),
+            },
+            &mut out,
+        )
+        .expect("dispatch succeeds");
+    assert_eq!(out, vec![ClauseId(0)]);
+    assert_eq!(target_tree.with_bytes_calls.get(), 1);
+    assert_eq!(
+        target_tree.fact_calls.get(),
+        0,
+        "SplitKey::BindingTargetText must use zero-alloc with_fact_bytes instead of tree.fact"
+    );
+}

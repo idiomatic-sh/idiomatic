@@ -421,7 +421,6 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
-ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 dhat.workspace = true
 divan.workspace = true
 
@@ -10287,7 +10286,6 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
-ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 dhat.workspace = true
 divan.workspace = true
 
@@ -11075,7 +11073,6 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../outbound/i
 
 [dev-dependencies]
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
-ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../outbound/idiomatic-sh-ryo-language", features = ["testing"] }
 dhat.workspace = true
 divan.workspace = true
@@ -24085,7 +24082,6 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
-ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 dhat.workspace = true
 divan.workspace = true
 

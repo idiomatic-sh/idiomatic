@@ -18,6 +18,8 @@ name = "ryo_go"
 [dependencies]
 rustc-hash.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0" }
+ryo_parser = { package = "idiomatic-sh-ryo-parser", path = "../../parsers/interface", version = "0.4.0" }
+ryo_parser_go = { package = "idiomatic-sh-ryo-parser-go", path = "../../parsers/adapters/go", version = "0.4.0" }
 strum.workspace = true
 
 [dev-dependencies]

@@ -1,4 +1,4 @@
-//! Constants for the `tree-sitter-elixir` syntax-tree adapter.
+//! Constants for the pure-Rust flat-preorder Elixir syntax-tree adapter.
 
 /// Prefix for hexadecimal integer literals (`0x`).
 pub(super) const HEX_LOWER: &str = "0x";
@@ -13,14 +13,8 @@ pub(super) const BIN_LOWER: &str = "0b";
 /// Prefix for uppercase binary integer literals (`0B`).
 pub(super) const BIN_UPPER: &str = "0B";
 
-/// Source byte threshold above which the C-side `tree_sitter::Parser` is released on reset.
-pub(super) const PARSER_RETAIN_BYTES: usize = 256_usize * 1024_usize;
-
 /// Retained raw comments buffer capacity cap in worker-local `ExTreeStorage`.
 pub(super) const COMMENTS_RETAIN_CAP: usize = 256_usize;
-
-/// Retained syntax-error diagnostic buffer capacity cap in worker-local `ExTreeStorage`.
-pub(super) const DIAGNOSTICS_RETAIN_CAP: usize = 64_usize;
 
 /// Standard Elixir `Kernel` module name.
 pub(super) const KERNEL_MODULE: &str = "Kernel";

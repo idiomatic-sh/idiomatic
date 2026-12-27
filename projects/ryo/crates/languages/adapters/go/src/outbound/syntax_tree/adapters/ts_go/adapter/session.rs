@@ -1,9 +1,7 @@
-//! Per-file pure-Rust flat Go parser session and bounded worker storage reuse.
+//! Per-file standalone `ryo_parser_go` session wiring and bounded worker storage reuse.
 
-use super::super::constants::{
-    BOM, COMMENTS_RETAIN_CAP, DRAFT_RETAIN_CAP, NODES_RETAIN_CAP, TOKENS_RETAIN_CAP,
-};
-use super::super::passes::{bindings_scope, parser};
+use super::super::constants::COMMENTS_RETAIN_CAP;
+use super::super::passes::bindings_scope;
 use super::super::schemas;
 use super::super::types::{SourceText, TsGoPoint, TsGoStorage, TsGoTreeInput, TsGoViewSpec};
 use super::{SyntaxTreeTsGoAdapter, TsGoTreeService};
@@ -15,7 +13,11 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSes
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
-use ryo_language::{Instruments, NameText, Offset, SyntaxAcceptance};
+use ryo_language::{ByteSpan, Instruments, NameText, Offset, SyntaxAcceptance};
+use ryo_parser::{
+    ParseError, ParserSessionServicePort as _, ParserSource, ParserStorageServicePort as _,
+};
+use ryo_parser_go::{GoParser, GoParserSession};
 
 /// Internal view-binding contract mapping `SyntaxTreeTsGoAdapter` to its borrowed tree view.
 trait SyntaxTreeViewServicePort {
@@ -34,7 +36,7 @@ pub(in super::super) struct TsGoSessionService<'a, I, C> {
     adapter: &'a SyntaxTreeTsGoAdapter<I>,
     /// Downstream engine consumer walking the borrowed live tree.
     consumer: &'a mut C,
-    /// Reusable worker-local flat AST, token, draft, and bounded analysis scratch.
+    /// Reusable worker-local parser, binding, and comment scratch.
     storage: &'a mut TsGoStorage,
 }
 
@@ -65,10 +67,12 @@ impl<I: Instruments> SyntaxTreeViewServicePort for SyntaxTreeTsGoAdapter<I> {
     fn view<'ast>(&'ast self, spec: TsGoViewSpec<'ast>) -> Self::View<'ast> {
         Self::View::from(TsGoTreeInput {
             nodes: spec.nodes,
+            root_node: spec.root_node,
+            parents: spec.parents,
+            operators: spec.operators,
             tokens: spec.tokens,
             token_kinds: spec.token_kinds,
             source: spec.source,
-            bom: spec.bom,
             instruments: &self.instruments,
             bindings: spec.bindings,
             comments: spec.comments,
@@ -79,18 +83,7 @@ impl<I: Instruments> SyntaxTreeViewServicePort for SyntaxTreeTsGoAdapter<I> {
 impl TsGoStorage {
     /// Clear and cap every worker-local buffer between files so RSS stays tightly bounded.
     fn reset(&mut self) {
-        self.nodes.clear();
-        if self.nodes.capacity() > NODES_RETAIN_CAP {
-            self.nodes.shrink_to(NODES_RETAIN_CAP);
-        }
-        self.tokens.clear();
-        if self.tokens.capacity() > TOKENS_RETAIN_CAP {
-            self.tokens.shrink_to(TOKENS_RETAIN_CAP);
-        }
-        self.draft.clear();
-        if self.draft.capacity() > DRAFT_RETAIN_CAP {
-            self.draft.shrink_to(DRAFT_RETAIN_CAP);
-        }
+        self.parser.reset_storage();
         bindings_scope::reset_bindings_buf(&mut self.bindings);
         self.comments.clear();
         if self.comments.capacity() > COMMENTS_RETAIN_CAP {
@@ -113,46 +106,65 @@ where
             return Err(WalkError::Unsupported);
         }
         let raw_bytes: &[u8] = source.into();
-        let Offset(_) = schemas::validate_source_len(raw_bytes.len())?;
+        if u32::try_from(raw_bytes.len()).is_err() {
+            return Err(WalkError::Library);
+        }
         let Ok(full_text) = str::from_utf8(raw_bytes) else {
             return Err(WalkError::Rejected);
         };
-        let body_text = full_text.strip_prefix(BOM).unwrap_or(full_text);
-        let Ok(bom_len) = u32::try_from(full_text.len().saturating_sub(body_text.len())) else {
-            return Err(WalkError::Library);
-        };
-        let bom = Offset::from(bom_len);
 
         self.storage.reset();
         let parse_res = self
             .adapter
             .instruments
             .measure(TsGoPoint::Parse.into(), || {
-                parser::parse_into_flat(SourceText(body_text), bom, self.storage)
+                let mut session = GoParserSession::from((&GoParser, &mut self.storage.parser));
+                session
+                    .parse(ParserSource::from(full_text))
+                    .map(|parsed| parsed.extra)
             });
 
-        // Release oversized draft capacity immediately before walking to minimize peak RSS.
-        self.storage.draft.clear();
-        if self.storage.draft.capacity() > DRAFT_RETAIN_CAP {
-            self.storage.draft.shrink_to(DRAFT_RETAIN_CAP);
-        }
-
-        let token_kinds = match parse_res {
-            Ok(mask) => mask,
-            Err(err_span) => {
-                self.consumer.syntax_diagnostic(err_span);
+        let summary = match parse_res {
+            Ok(summary) => summary,
+            Err(ParseError::Syntax { start, end, .. }) => {
+                self.consumer.syntax_diagnostic(ByteSpan {
+                    start: Offset::from(start),
+                    end: Offset::from(end),
+                });
                 self.storage.reset();
                 return Err(WalkError::Rejected);
             }
+            Err(
+                ParseError::SourceTooLarge { .. }
+                | ParseError::NodeIndexOverflow { .. }
+                | ParseError::UnbalancedBuilderFrame { .. }
+                | ParseError::UnclosedBuilderFrames { .. }
+                | ParseError::EmptyTree
+                | ParseError::InvalidTree(_),
+            ) => {
+                self.storage.reset();
+                return Err(WalkError::Library);
+            }
         };
 
+        let token_kinds = schemas::build_token_mask(summary);
         let walk_result = {
+            let Ok(tree) = self.storage.parser.tree() else {
+                self.storage.reset();
+                return Err(WalkError::Library);
+            };
+            let Ok(&root_node) = tree.root() else {
+                self.storage.reset();
+                return Err(WalkError::Library);
+            };
             let view = self.adapter.view(TsGoViewSpec {
-                nodes: self.storage.nodes.as_slice(),
-                tokens: self.storage.tokens.as_slice(),
+                nodes: tree.as_slice(),
+                root_node,
+                parents: self.storage.parser.parents(),
+                operators: self.storage.parser.operators(),
+                tokens: self.storage.parser.tokens(),
                 token_kinds,
-                source: SourceText(body_text),
-                bom,
+                source: SourceText(full_text),
                 bindings: &mut self.storage.bindings,
                 comments: &mut self.storage.comments,
             });

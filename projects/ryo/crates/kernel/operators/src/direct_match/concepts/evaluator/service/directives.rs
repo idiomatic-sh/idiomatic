@@ -2,15 +2,13 @@
 
 use super::super::types::{
     AuditedDirective, DirectiveMarks, DirectiveScope, DirectiveTarget, EvalSpanKey, ExcludedKey,
-    GovernedHit, HitKey, MarkedRange, OutState, PublishedHit, RangeSpanScope,
+    GovernedHit, HitAnchor, HitKey, MarkedRange, OutState, PublishedHit, RangeSpanScope,
 };
 use super::directives_index::{
     AuditDirectiveIndex, CodeSlotLookup, EarliestDir, INLINE_CODE_SCAN_MAX,
 };
 use super::{directives_parse, extent};
-use crate::direct_match::schema::internal::{
-    CommentDirectiveGrammar, CompiledPolicy, DirectBoundNode,
-};
+use crate::direct_match::schema::internal::{CommentDirectiveGrammar, CompiledPolicy};
 use crate::direct_match::schema::{ClauseId, DirectHit, DirectProgram, NodeIdentity, SourceBytes};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::errors::WalkError;
@@ -29,33 +27,42 @@ pub(super) struct AuditedDirectiveOutcome {
 
 /// Test whether `anchor` already occurred in `prior` hits sharing the exact same `DirectHit` key.
 #[inline]
-fn anchor_seen_in<N>(prior: &[PublishedHit<N>], anchor: DirectBoundNode<N>) -> Flag
+fn anchor_seen_in<N>(prior: &[PublishedHit<N>], anchor: HitAnchor<N>) -> Flag
 where
     N: Copy + Eq,
 {
     for prev in prior {
-        let equal = match (prev.anchor, anchor) {
-            (DirectBoundNode::Node(left_node), DirectBoundNode::Node(right_node)) => {
-                left_node == right_node
+        let same = match (prev.anchor, anchor) {
+            (HitAnchor::Node(lhs), HitAnchor::Node(rhs)) => lhs == rhs,
+            (HitAnchor::Token(lhs), HitAnchor::Token(rhs)) => {
+                prev.hit.id.start != prev.hit.id.end || lhs == rhs
             }
-            (
-                DirectBoundNode::Token {
-                    owner: left_owner,
-                    token: left_tok,
-                },
-                DirectBoundNode::Token {
-                    owner: right_owner,
-                    token: right_tok,
-                },
-            ) => {
-                left_tok.span == right_tok.span
-                    && left_tok.kind == right_tok.kind
-                    && (left_tok.span.start != left_tok.span.end || left_owner == right_owner)
-            }
-            (DirectBoundNode::Leaf, DirectBoundNode::Leaf) => true,
+            (HitAnchor::Leaf, HitAnchor::Leaf) => true,
             _ => false,
         };
-        if equal {
+        if same {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Test whether `anchor` already occurred in `prior` governed hits sharing the exact same `DirectHit` key.
+#[inline]
+fn anchor_seen_in_governed<N>(prior: &[GovernedHit<N>], anchor: HitAnchor<N>) -> Flag
+where
+    N: Copy + Eq,
+{
+    for prev in prior {
+        let same = match (prev.published.anchor, anchor) {
+            (HitAnchor::Node(lhs), HitAnchor::Node(rhs)) => lhs == rhs,
+            (HitAnchor::Token(lhs), HitAnchor::Token(rhs)) => {
+                prev.published.hit.id.start != prev.published.hit.id.end || lhs == rhs
+            }
+            (HitAnchor::Leaf, HitAnchor::Leaf) => true,
+            _ => false,
+        };
+        if same {
             return Flag::Raised;
         }
     }
@@ -64,7 +71,7 @@ where
 
 /// Map a byte offset `pos` to its zero-based physical line index.
 #[inline]
-fn line_of_offset(starts: &[Count], pos: Offset) -> Count {
+pub(super) fn line_of_offset(starts: &[Count], pos: Offset) -> Count {
     let target = usize::try_from(pos.0).unwrap_or(usize::MAX);
     Count(
         starts
@@ -73,8 +80,12 @@ fn line_of_offset(starts: &[Count], pos: Offset) -> Count {
     )
 }
 
-/// Compute the logical end line for each comment-governed hit using `tree.logical_line_end`.
-fn build_logical_lines<T, N>(tree: &T, starts: &[Count], governed: &[GovernedHit<N>]) -> Vec<Count>
+/// Build the per-line logical-end-line map up to `max_hit_line` (O(lines), NOT O(hits)).
+fn build_logical_line_map<T, N>(
+    tree: &T,
+    starts: &[Count],
+    governed: &[GovernedHit<N>],
+) -> Vec<Count>
 where
     T: SyntaxTreeServicePort,
 {
@@ -98,19 +109,30 @@ where
         }
         line = end_line + 1;
     }
-    governed
-        .iter()
-        .map(|gov| {
-            let hit_start = gov.published.hit.start;
-            let hit_line = line_of_offset(starts, hit_start);
-            let direct = line_of_offset(starts, tree.logical_line_end(hit_start));
-            let mapped = match line_map.get(hit_line.0) {
-                Some(&line_end) => line_end,
-                None => hit_line,
-            };
-            Count(hit_line.0.max(direct.0).max(mapped.0))
-        })
-        .collect()
+    line_map
+}
+
+/// Resolve the logical end line of `hit_start` using a precomputed `line_map` in O(1) without a per-hit `Vec`.
+#[inline]
+pub(super) fn logical_line_of<T>(
+    tree: &T,
+    starts: &[Count],
+    line_map: &[Count],
+    hit_start: Offset,
+    hit_line: Count,
+) -> Count
+where
+    T: SyntaxTreeServicePort,
+{
+    if line_map.is_empty() {
+        return hit_line;
+    }
+    let direct = line_of_offset(starts, tree.logical_line_end(hit_start));
+    let mapped = match line_map.get(hit_line.0) {
+        Some(&line_end) => line_end,
+        None => hit_line,
+    };
+    Count(hit_line.0.max(direct.0).max(mapped.0))
 }
 
 /// Test whether `line_set` or `ranges` suppresses `hit` at `hit_line` or `hit_logical`.
@@ -145,7 +167,7 @@ fn mark_covers_hit(
 
 /// Test whether any blanket or rule-specific entry in `marks` suppresses `hit`.
 #[inline]
-fn marks_suppress_hit(
+pub(super) fn marks_suppress_hit(
     marks: &FxHashMap<DirectiveTarget<'_>, DirectiveMarks>,
     rules: &[Box<str>],
     hit: DirectHit,
@@ -200,18 +222,15 @@ where
         return Ok(keep);
     }
     let has_line_marks = marks.values().any(|mark| !mark.lines.is_empty());
-    let logical_lines = if has_line_marks {
-        build_logical_lines(tree, starts, governed)
+    let line_map = if has_line_marks {
+        build_logical_line_map(tree, starts, governed)
     } else {
         Vec::new()
     };
     for (idx, gov) in governed.iter().enumerate() {
         let hit = gov.published.hit;
         let hit_line = line_of_offset(starts, hit.start);
-        let hit_logical = match logical_lines.get(idx) {
-            Some(&logical) => logical,
-            None => hit_line,
-        };
+        let hit_logical = logical_line_of(tree, starts, &line_map, hit.start, hit_line);
         let CompiledPolicy::Comments(rules) = &program
             .body
             .clauses
@@ -408,18 +427,15 @@ where
             .parsed
             .iter()
             .any(|dir| matches!(dir.scope, DirectiveScope::Lines { .. }));
-        let logical_lines = if has_line_dirs {
-            build_logical_lines(tree, starts, governed)
+        let line_map = if has_line_dirs {
+            build_logical_line_map(tree, starts, governed)
         } else {
             Vec::new()
         };
         for (idx, gov) in governed.iter().enumerate() {
             let hit = gov.published.hit;
             let hit_line = line_of_offset(starts, hit.start);
-            let hit_logical = match logical_lines.get(idx) {
-                Some(&logical) => logical,
-                None => hit_line,
-            };
+            let hit_logical = logical_line_of(tree, starts, &line_map, hit.start, hit_line);
             let CompiledPolicy::Comments(rules) = &program
                 .body
                 .clauses
@@ -482,28 +498,155 @@ fn hit_survives_filters(
     if allowed { Flag::Raised } else { Flag::Lowered }
 }
 
-/// Deduplicate a sorted slice of `PublishedHit`s by structural anchor identity within equal-key runs.
-fn dedup_sorted_published<N>(published: &[PublishedHit<N>]) -> Vec<DirectHit>
+/// Scoped directive filter retaining non-suppressed governed hits in place without a per-hit mask `Vec`.
+pub(super) struct GovernedDirectiveFilter<'a, T> {
+    /// Syntax tree providing logical line ends.
+    tree: &'a T,
+    /// Compiled program holding clause policies and comment grammar.
+    program: &'a DirectProgram,
+    /// Raw file source bytes.
+    src: SourceBytes<'a>,
+    /// Precomputed physical line-start byte offsets.
+    starts: &'a [Count],
+}
+
+impl<T> GovernedDirectiveFilter<'_, T>
+where
+    T: SyntaxTreeServicePort,
+{
+    /// Filter `governed` in place against `comments` using the compiled comment directive grammar.
+    pub(super) fn retain_surviving<N>(
+        &self,
+        comments: &[RawComment],
+        governed: &mut Vec<GovernedHit<N>>,
+    ) -> Result<(), WalkError> {
+        let CommentDirectiveGrammar::Active(grammar) = &self.program.body.comment_grammar else {
+            return Ok(());
+        };
+        let marks = directives_parse::index_directives(
+            &grammar.directive,
+            &grammar.entry,
+            grammar.groups,
+            self.src,
+            self.starts,
+            comments,
+        )?;
+        if marks.is_empty() {
+            return Ok(());
+        }
+        let has_line_marks = marks.values().any(|mark| !mark.lines.is_empty());
+        let line_map = if has_line_marks {
+            build_logical_line_map(self.tree, self.starts, governed)
+        } else {
+            Vec::new()
+        };
+        let mut err_seen = Flag::Lowered;
+        governed.retain(|gov| {
+            if err_seen == Flag::Raised {
+                return false;
+            }
+            let Some(clause) = self.program.body.clauses.get(gov.clause.0) else {
+                err_seen = Flag::Raised;
+                return false;
+            };
+            let CompiledPolicy::Comments(rules) = &clause.policy else {
+                return true;
+            };
+            let hit = gov.published.hit;
+            let hit_line = line_of_offset(self.starts, hit.start);
+            let hit_logical =
+                logical_line_of(self.tree, self.starts, &line_map, hit.start, hit_line);
+            marks_suppress_hit(&marks, rules, hit, hit_line, hit_logical) == Flag::Lowered
+        });
+        if err_seen == Flag::Raised {
+            return Err(WalkError::Library);
+        }
+        Ok(())
+    }
+}
+
+/// Sort and deduplicate `governed` in place by `(rule, id, start, end)` and structural anchor identity.
+fn dedup_governed_in_place<N>(governed: &mut Vec<GovernedHit<N>>)
 where
     N: Copy + Eq,
 {
-    let mut deduped = Vec::with_capacity(published.len());
+    if governed.len() <= 1 {
+        return;
+    }
+    governed.sort_unstable_by_key(|gov| {
+        (
+            gov.published.hit.rule,
+            gov.published.hit.id,
+            gov.published.hit.start,
+            gov.published.hit.end,
+        )
+    });
+    let mut write = 0_usize;
     let mut run_start = 0_usize;
-    for (idx, current) in published.iter().enumerate() {
-        if published
-            .get(run_start)
-            .is_some_and(|first| first.hit != current.hit)
+    for read in 0..governed.len() {
+        let Some(&current) = governed.get(read) else {
+            break;
+        };
+        if write > run_start
+            && governed
+                .get(run_start)
+                .is_some_and(|first| first.published.hit != current.published.hit)
         {
-            run_start = idx;
+            run_start = write;
         }
-        let duplicate = published
-            .get(run_start..idx)
-            .is_some_and(|prior| anchor_seen_in(prior, current.anchor) == Flag::Raised);
+        let duplicate = governed.get(run_start..write).is_some_and(|prior| {
+            anchor_seen_in_governed(prior, current.published.anchor) == Flag::Raised
+        });
         if !duplicate {
-            deduped.push(current.hit);
+            if let Some(dst) = governed.get_mut(write) {
+                *dst = current;
+            }
+            write += 1;
         }
     }
-    deduped
+    governed.truncate(write);
+}
+
+/// Sort and deduplicate `published` in place by `(rule, id, start, end)` and structural anchor identity.
+pub(super) fn dedup_published_in_place<N>(published: &mut Vec<PublishedHit<N>>)
+where
+    N: Copy + Eq,
+{
+    if published.len() <= 1 {
+        return;
+    }
+    published.sort_unstable_by_key(|pub_hit| {
+        (
+            pub_hit.hit.rule,
+            pub_hit.hit.id,
+            pub_hit.hit.start,
+            pub_hit.hit.end,
+        )
+    });
+    let mut write = 0_usize;
+    let mut run_start = 0_usize;
+    for read in 0..published.len() {
+        let Some(&current) = published.get(read) else {
+            break;
+        };
+        if write > run_start
+            && published
+                .get(run_start)
+                .is_some_and(|first| first.hit != current.hit)
+        {
+            run_start = write;
+        }
+        let duplicate = published
+            .get(run_start..write)
+            .is_some_and(|prior| anchor_seen_in(prior, current.anchor) == Flag::Raised);
+        if !duplicate {
+            if let Some(dst) = published.get_mut(write) {
+                *dst = current;
+            }
+            write += 1;
+        }
+    }
+    published.truncate(write);
 }
 
 /// Apply exclusions, earliest-span filtering, comment directives, audits, and anchor deduplication.
@@ -518,7 +661,8 @@ pub(super) fn finalize_hits<T, F>(
 where
     T: SyntaxTreeServicePort,
 {
-    if !out.excluded.is_empty() || !out.earliest.is_empty() {
+    let has_filters = !out.excluded.is_empty() || !out.earliest.is_empty();
+    if has_filters && !out.governed.is_empty() {
         out.governed.retain(|gov| {
             hit_survives_filters(gov.published.hit, &out.excluded, &out.earliest) == Flag::Raised
         });
@@ -534,11 +678,14 @@ where
             &out.governed,
             &audit_clauses,
         )?;
+        out.published
+            .reserve(out.governed.len().saturating_add(outcome.audit_spans.len()));
         for (gov, keep) in out.governed.iter().zip(outcome.keep_governed) {
             if keep == Flag::Raised {
                 out.published.push(gov.published);
             }
         }
+        drop(out.governed);
         for (audit_idx, span) in outcome.audit_spans {
             let Some(req) = out.audits.get(audit_idx.0) else {
                 continue;
@@ -554,30 +701,49 @@ where
                     start: span.start,
                     end: span.end,
                 },
-                anchor: DirectBoundNode::Leaf,
+                anchor: HitAnchor::Leaf,
             });
         }
     } else if !out.governed.is_empty() {
-        let mask =
-            governed_surviving_mask(tree, program, src, comments, line_starts, &out.governed)?;
-        for (gov, keep) in out.governed.iter().zip(mask) {
-            if keep == Flag::Raised {
-                out.published.push(gov.published);
+        if !comments.is_empty()
+            && matches!(
+                program.body.comment_grammar,
+                CommentDirectiveGrammar::Active(_)
+            )
+        {
+            let starts = extent::ensure_lines(src, line_starts);
+            GovernedDirectiveFilter {
+                tree,
+                program,
+                src,
+                starts,
             }
+            .retain_surviving(comments, &mut out.governed)?;
         }
+        if out.published.is_empty() {
+            dedup_governed_in_place(&mut out.governed);
+            return Ok(out
+                .governed
+                .into_iter()
+                .map(|gov| gov.published.hit)
+                .collect());
+        }
+        out.published.reserve(out.governed.len());
+        out.published
+            .extend(out.governed.drain(..).map(|gov| gov.published));
+        drop(out.governed);
     } else {
         // Neither audits nor comment-governed findings need directive scanning.
     }
-    out.published.retain(|pub_hit| {
-        hit_survives_filters(pub_hit.hit, &out.excluded, &out.earliest) == Flag::Raised
-    });
-    out.published.sort_unstable_by_key(|pub_hit| {
-        (
-            pub_hit.hit.rule,
-            pub_hit.hit.id,
-            pub_hit.hit.start,
-            pub_hit.hit.end,
-        )
-    });
-    Ok(dedup_sorted_published(&out.published))
+    if has_filters {
+        out.published.retain(|pub_hit| {
+            hit_survives_filters(pub_hit.hit, &out.excluded, &out.earliest) == Flag::Raised
+        });
+    }
+    dedup_published_in_place(&mut out.published);
+    Ok(out
+        .published
+        .into_iter()
+        .map(|pub_hit| pub_hit.hit)
+        .collect())
 }

@@ -1,18 +1,39 @@
 //! Unit tests for `DecodedService`: decoded tokens, binary64 spellings, and exactness checks.
 use super::interface::DecodedServicePort;
 use super::types::{DecodedText, FloatBits, FloatBuffer};
-use crate::author::concepts::builders::interface::BuildersServicePort as _;
-use crate::author::types_test::author_fixture;
-
-use crate::author::concepts::element_reads::types::Elements;
-use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::service_test::completion::fixtures::LeafLog;
-use crate::author::types::ByteSlice;
-use instrumentation::Off;
-use instrumentation::PointName;
+use crate::author::concepts::element_reads::types::{DecodedProperty, Elements};
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_relations::cells::types::Flag;
+use ryo_relations::description::types::PropertyId;
 use ryo_table::table::types::{NameText, Offset, Position};
-use ryo_tree::tree_read::types::{KindBits, PropertyId};
+use std::sync::{Arc, PoisonError, RwLock};
+
+#[derive(Clone, Default)]
+struct LeafLog(Arc<RwLock<Vec<PointName>>>);
+
+impl Instruments for LeafLog {
+    type Start = PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        point
+    }
+    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
+    fn measure_leaf<T>(&self, point: Self::Start, operation: impl FnOnce() -> T) -> T {
+        self.0
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(point);
+        operation()
+    }
+    fn outcome(&self, _point: Self::Start, _outcome: OutcomeName) {}
+    fn measure_with_counts<T>(
+        &self,
+        _point: Self::Start,
+        _counts: &[MeasurementCount],
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        operation()
+    }
+}
 
 /// Formats a decimal string parsed as binary64 through `DecodedService::binary64_text`.
 fn spelled(written: &str) -> String {
@@ -79,33 +100,14 @@ fn check(service: &impl DecodedServicePort) {
         service.exact_digits(NameText::from("15"), decoded("1.5")),
         Flag::Raised
     );
-    let (mut elements, mut symbols) = (Elements::empty(), Symbols::empty());
-    let mut builder = author_fixture::writer(Off).table_builder(
-        crate::author::concepts::element_reads::types::TableStorage {
-            elements: &mut elements,
-            symbols: &mut symbols,
-        },
-        ByteSlice::from(b"\"\\u{41}\"fn".as_slice()),
-    );
-    author_fixture::writer(Off).enter_node(
-        &mut builder,
-        KindBits::from(1_u16),
-        Offset::from(0_u32),
-    );
-    author_fixture::writer(Off).decoded_token(
-        &mut builder,
-        KindBits::from(2_u16),
-        Offset::from(0_u32),
-        Offset::from(8_u32),
-        NameText::from("A"),
-    );
-    author_fixture::writer(Off).token(
-        &mut builder,
-        KindBits::from(3_u16),
-        Offset::from(8_u32),
-        Offset::from(10_u32),
-    );
-    author_fixture::writer(Off).leave_node(&mut builder, Offset::from(10_u32));
+    let mut elements = Elements::empty();
+    elements.decoded_text.extend_from_slice(b"A");
+    elements.decoded.push(DecodedProperty {
+        element: Position::from(1_u32),
+        property: PropertyId::from(0_u16),
+        from: Offset::from(0_u32),
+        to: Offset::from(1_u32),
+    });
 
     assert_eq!(
         service.property_at(&elements, Position::from(1_u32), PropertyId::from(0_u16)),
@@ -126,7 +128,7 @@ fn check(service: &impl DecodedServicePort) {
         DecodedText::Unrecorded,
         "node without property has no decoded text"
     );
-    if let Some(byte) = elements.0.engine.decoded_text.as_mut().first_mut() {
+    if let Some(byte) = elements.decoded_text.first_mut() {
         *byte = 0xff_u8;
     }
     assert_eq!(
@@ -367,9 +369,7 @@ fn binary64_writer_preserves_negative_zero_and_reuses_the_worker_and_buffer() {
         "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text",
     );
     assert_eq!(
-        *kit.0
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        *kit.0.read().unwrap_or_else(PoisonError::into_inner),
         [point; 3],
         "one leaf per formatted value"
     );

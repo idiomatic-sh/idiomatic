@@ -23,7 +23,7 @@ use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FactBytesMatch, KindMask, NodeFacts, SiblingEdges, TokenSelection,
+    FactBytesMatch, KindMask, NodeFacts, SiblingEdges,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
@@ -508,21 +508,6 @@ pub(in super::super) const fn is_binding_property(property: SyntaxProperty) -> F
         Flag::Raised
     } else {
         Flag::Lowered
-    }
-}
-
-/// Whether `selection` keeps a direct token with raw kind `raw_tok` and vocabulary `bits`.
-#[inline]
-pub(in super::super) fn token_selection_keeps(
-    selection: TokenSelection,
-    raw_tok: SyntaxKind,
-    bits: KindBits,
-) -> Flag {
-    match selection {
-        TokenSelection::All => Flag::Raised,
-        TokenSelection::SignificantOnly if !raw_tok.is_trivia() => Flag::Raised,
-        TokenSelection::Only(mask) => mask[bits],
-        TokenSelection::SignificantOnly => Flag::Lowered,
     }
 }
 

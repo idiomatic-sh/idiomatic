@@ -113,6 +113,23 @@ pub(crate) enum CompiledTupleSet {
     Indexed(Box<FxHashSet<Box<[u8]>>>),
 }
 
+/// Static compile-time evaluation flags and `Op` slot reads precomputed for one `CompiledCondition`.
+#[derive(Clone, Debug)]
+pub(crate) struct ConditionMeta {
+    /// Deduplicated capture slots whose `MatchProperty::Op` token span is read by this condition.
+    pub(crate) op_slots: Box<[Count]>,
+    /// Raised when either side reads `Line`, `EndLine`, `Column`, or `FileLines`.
+    pub(crate) needs_lines: Flag,
+    /// Raised when either side contains any `ChildCount` subexpression.
+    pub(crate) has_child_counts: Flag,
+    /// Raised when either side contains any group-window or file-stream operator.
+    pub(crate) has_window: Flag,
+    /// Raised when either side contains a group-window aggregate (`Maximum` or `DistinctCount`).
+    pub(crate) has_group_win: Flag,
+    /// Raised when either side contains a file-preorder stream operator outside a group series.
+    pub(crate) has_file_stream: Flag,
+}
+
 /// One provider syntax fact read required by a condition or extraction expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct FactRead {
@@ -399,6 +416,8 @@ pub(crate) struct CompactTokenScreen {
 /// Precomputed baseline admission state for unscreened clauses plus delta tables for screened clauses.
 #[derive(Clone, Debug)]
 pub(crate) struct BaseAdmitState {
+    /// Monotonic non-zero program identity used for per-worker prepared-table cache validation.
+    pub(crate) program_id: u64,
     /// Baseline admitted-clause bitmask words (unscreened clauses pre-set).
     pub(crate) admitted_bits: Box<[BitWord]>,
     /// Per-rule baseline flag indicating whether an unscreened emit clause is active.
@@ -467,14 +486,14 @@ pub(crate) struct BaseAdmitState {
     pub(crate) exclude_deltas: Box<[ScreenedClauseDelta]>,
 }
 
-/// One `<= 64`-pattern SIMD Teddy + Aho-Corasick case-sensitive literal screening chunk.
+/// One `<= 64`-pattern 2-level SIMD Teddy + per-needle `Finder` case-sensitive literal screening chunk.
 #[derive(Clone, Debug)]
 pub(crate) struct LiteralChunk {
-    /// Kernel-owned case-sensitive automaton pairing mandatory SIMD Teddy with O(N) overlapping scans.
+    /// Kernel-owned 2-level SIMD Teddy + per-needle `memmem` index (zero AC DFA tail scans).
     pub(crate) ac: CompiledMultiNeedle,
-    /// Bitmask with all local pattern bits set.
-    pub(crate) local_all: u64,
-    /// Global `ScreenId` corresponding to each local pattern bit.
+    /// Starting index of this chunk's 8-needle sub-chunk states inside `ScreenWorkerScratch::lit_sub_state`.
+    pub(crate) sub_state_base: u32,
+    /// Global `ScreenId` corresponding to each local pattern ordinal.
     pub(crate) ids: Box<[ScreenId]>,
 }
 
@@ -494,8 +513,13 @@ pub(crate) struct CiLiteralChunk {
 /// Execution lane assigned to one interned literal `ScreenId` for lazy on-demand screening.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LiteralLane {
-    /// Multi-needle SIMD chunk at `chunks[chunk_idx]`.
-    Chunk(u16),
+    /// Multi-needle 2-level SIMD chunk at `chunks[chunk]` and local pattern ordinal `local`.
+    Chunk {
+        /// Zero-based index into `LiteralScreen::Automaton::chunks`.
+        chunk: u16,
+        /// Zero-based local pattern ordinal within `chunks[chunk]`.
+        local: u8,
+    },
     /// Single byte checked lazily via `memchr` and cached at `single_byte_cache[slot]`.
     SingleByte {
         /// Target byte value.
@@ -537,13 +561,15 @@ pub(crate) enum LiteralScreen {
         non_ascii: NonAsciiScreen,
         /// Total number of distinct literal screen bits.
         pattern_count: Count,
+        /// Total number of 8-needle sub-chunk slots across all `chunks`.
+        sub_chunk_count: Count,
     },
 }
 
 /// One specialized or general pre-parse regex screen pattern.
 #[derive(Clone, Debug)]
 pub(crate) enum RegexScreenEntry {
-    /// General compiled byte regex evaluated lazily with its own SIMD literal prefilter.
+    /// General byte regex evaluated lazily via zero-alloc short-circuiting `CompiledByteRegex::is_match`.
     General(CompiledByteRegex),
     /// Pruned/unreferenced entry that no live clause queries.
     Unused,
@@ -562,8 +588,8 @@ pub(crate) enum RegexScreenEntry {
     MinLineLen(Count),
     /// Specialized control-byte + Unicode scalar range character-class matcher.
     CharClass {
-        /// ASCII control bytes that satisfy the class.
-        control_bytes: Box<[u8]>,
+        /// Packed 32-bit mask of ASCII control bytes (`0x00..0x20`) that satisfy the class.
+        control_mask: u32,
         /// 128-bit mask over UTF-8 leading bytes (`0x80..=0xFF`).
         unicode_lead_mask: [u64; 2],
         /// Inclusive Unicode scalar ranges satisfying the class.
@@ -571,8 +597,8 @@ pub(crate) enum RegexScreenEntry {
     },
     /// Fast control/non-ASCII pre-check guarding a general byte regex.
     NonPrintable {
-        /// ASCII control bytes that may trigger a match.
-        control_bytes: Box<[u8]>,
+        /// Packed 32-bit mask of ASCII control bytes (`0x00..0x20`) that may trigger a match.
+        control_mask: u32,
         /// Raised when non-ASCII bytes can also trigger a match.
         needs_non_ascii: Flag,
         /// Full byte regex verified only when the pre-check triggers.
@@ -585,7 +611,7 @@ pub(crate) enum RegexScreenEntry {
 pub(crate) enum RegexScreen {
     /// Pack has no regex screens.
     Disabled,
-    /// Active regex screen table with lazy case-insensitive word chunks.
+    /// Active regex screen table with lazy case-insensitive word chunks and individual short-circuiting general regexes.
     Patterns {
         /// Per-`ScreenId` regex screen entries.
         entries: Box<[RegexScreenEntry]>,

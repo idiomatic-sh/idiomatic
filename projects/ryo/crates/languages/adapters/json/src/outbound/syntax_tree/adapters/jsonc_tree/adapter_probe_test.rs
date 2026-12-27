@@ -1,7 +1,6 @@
 //! Deterministic laziness and bounded-storage telemetry probe test for `jsonc_tree`.
 
-use super::constants::{RETAIN_ERROR_CAP, RETAIN_NODE_CAP};
-use super::types::{FlatJsonNode, JsonTreeStorage};
+use super::types::JsonTreeStorage;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
@@ -16,8 +15,10 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::{
 };
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::{
-    ByteSpan, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
+    Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
 };
+use ryo_parser::{FlatNode, ParserStorageServicePort as _};
+use ryo_parser_json::{JsonField, JsonNodeKind, RETAIN_NODE_CAP};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -102,16 +103,8 @@ struct JsonStorageProbe {
 
 impl ProviderTelemetryProbe<JsonTreeStorage> for JsonStorageProbe {
     fn sample(&self, storage: &JsonTreeStorage) -> StorageTelemetry {
-        let retained_bytes = storage
-            .nodes
-            .capacity()
-            .saturating_mul(size_of::<FlatJsonNode>())
-            .saturating_add(
-                storage
-                    .errors
-                    .capacity()
-                    .saturating_mul(size_of::<ByteSpan>()),
-            );
+        let retained_bytes = usize::from(storage.parser.retained_capacity())
+            .saturating_mul(size_of::<FlatNode<JsonNodeKind, JsonField>>());
         StorageTelemetry {
             retained_bytes,
             lazy_pass_calls: self.lazy_calls.load(Ordering::Relaxed),
@@ -129,9 +122,7 @@ fn json_adapter_satisfies_probed_laziness_and_bounded_storage() {
     let adapter =
         super::adapter::SyntaxTreeJsoncTreeAdapter::new(LazyCountingKit(Arc::clone(&lazy_calls)));
     let provider = JsonAdapterProvider(adapter);
-    let cap_bytes = RETAIN_NODE_CAP
-        .saturating_mul(size_of::<FlatJsonNode>())
-        .saturating_add(RETAIN_ERROR_CAP.saturating_mul(size_of::<ByteSpan>()));
+    let cap_bytes = RETAIN_NODE_CAP.saturating_mul(size_of::<FlatNode<JsonNodeKind, JsonField>>());
     let probe = JsonStorageProbe {
         lazy_calls,
         cap_bytes,

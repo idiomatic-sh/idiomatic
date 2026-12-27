@@ -2,10 +2,9 @@
 
 use super::constants::{
     BINDING_EXTRA_DECLS_RETAIN_CAP, BINDING_OCCURRENCES_RETAIN_CAP, BINDING_SCOPES_RETAIN_CAP,
-    BINDING_STACK_RETAIN_CAP, BINDING_SYMBOLS_RETAIN_CAP, COMMENTS_RETAIN_CAP, DRAFT_RETAIN_CAP,
-    NODES_RETAIN_CAP, TOKENS_RETAIN_CAP,
+    BINDING_STACK_RETAIN_CAP, BINDING_SYMBOLS_RETAIN_CAP, COMMENTS_RETAIN_CAP,
 };
-use super::types::{DraftNode, FlatGoNode, GoOccurrence, GoSymbol, LexToken, TsGoStorage};
+use super::types::{GoOccurrence, GoSymbol, TsGoStorage};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
@@ -23,6 +22,7 @@ use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServiceP
 use ryo_language::{
     ByteSpan, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
 };
+use ryo_parser_go::GoParserStorage;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -109,21 +109,8 @@ impl ProviderTelemetryProbe<TsGoStorage> for GoStorageProbe {
         let bindings = &storage.bindings;
         let retained_bytes =
             storage
-                .nodes
-                .capacity()
-                .saturating_mul(size_of::<FlatGoNode>())
-                .saturating_add(
-                    storage
-                        .tokens
-                        .capacity()
-                        .saturating_mul(size_of::<LexToken>()),
-                )
-                .saturating_add(
-                    storage
-                        .draft
-                        .capacity()
-                        .saturating_mul(size_of::<DraftNode>()),
-                )
+                .parser
+                .retained_bytes()
                 .saturating_add(
                     bindings
                         .symbols
@@ -180,10 +167,7 @@ fn go_adapter_satisfies_probed_laziness_and_bounded_storage() {
     let adapter =
         super::adapter::SyntaxTreeTsGoAdapter::new(LazyCountingKit(Arc::clone(&lazy_calls)));
     let provider = GoAdapterProvider(adapter);
-    let cap_bytes = NODES_RETAIN_CAP
-        .saturating_mul(size_of::<FlatGoNode>())
-        .saturating_add(TOKENS_RETAIN_CAP.saturating_mul(size_of::<LexToken>()))
-        .saturating_add(DRAFT_RETAIN_CAP.saturating_mul(size_of::<DraftNode>()))
+    let cap_bytes = GoParserStorage::max_retained_bytes()
         .saturating_add(BINDING_SYMBOLS_RETAIN_CAP.saturating_mul(size_of::<GoSymbol>()))
         .saturating_add(
             BINDING_OCCURRENCES_RETAIN_CAP

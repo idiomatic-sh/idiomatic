@@ -1,9 +1,12 @@
 //! Compiler-local intermediate data types used by clause, shape, edge, and pushdown passes.
 
 use crate::direct_match::concepts::vm_ir::schema::{CompiledFactConst, JoinAffix};
-use crate::direct_match::schema::CompiledOrGroup;
 use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape};
-use ryo_language::{Count, SyntaxProperty};
+use crate::direct_match::schema::{
+    CompiledOrGroup, FirstStepSignature, SharedPrefixGroup, TargetKindSummary,
+};
+use rustc_hash::FxHashSet;
+use ryo_language::{Count, FieldCode, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{Comparison, MatchProperty};
 
 use super::{CostBucket, RarityScore};
@@ -210,4 +213,93 @@ pub(in super::super) struct NeedleScore {
     pub(in super::super) min_rarity: RarityScore,
     /// Inverted alternative count favoring smaller disjunctions.
     pub(in super::super) inv_count: Count,
+}
+
+/// Exact screen-pruning counters recorded by `UnscreenedPackPruner`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) struct PruneStats {
+    /// Clauses whose literal screens were completely dropped.
+    pub(in super::super) pruned_literal_clauses: Count,
+    /// Clauses whose literal screens were narrowed to lazy high-selectivity groups.
+    pub(in super::super) lazy_recovered_clauses: Count,
+    /// Clauses that had one or more regex screens dropped.
+    pub(in super::super) pruned_regex_clauses: Count,
+    /// Total literal screen groups dropped across all clauses.
+    pub(in super::super) pruned_literal_groups: Count,
+    /// Total regex screen references dropped across all clauses.
+    pub(in super::super) pruned_regex_refs: Count,
+}
+
+/// Output of `prune_screens_for_unscreened_pack`: lazy-recovered clauses plus exact pruning counts.
+pub(in super::super) struct PruneOutcome {
+    /// Clause indices where lazy literal recovery was applied.
+    pub(in super::super) lazy_recovered: FxHashSet<usize>,
+    /// Exact screen-pruning counters recorded during pruning.
+    pub(in super::super) stats: PruneStats,
+}
+
+/// Total-order projection of [`FirstStepSignature`] for deterministic shared-prefix sorting.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in super::super) enum FirstStepOrder {
+    /// First structural edge sorted by axis, field code, seal, element, and target kind.
+    Edge {
+        /// Navigation axis discriminant.
+        axis: Count,
+        /// Field code for `Navigation::Field`, or `FieldCode::NO_FIELD`.
+        field: FieldCode,
+        /// Seal discriminant.
+        seal_tag: Count,
+        /// Seal count parameter (`Count(0)` for non-count seals).
+        seal_count: Count,
+        /// Target element discriminant.
+        element: Count,
+        /// Target kind summary.
+        target_kind: TargetKindSummary,
+    },
+    /// Root-level syntax fact read sorted by `SyntaxProperty`.
+    RootFact(SyntaxProperty),
+    /// Root-level operator tag test.
+    RootTag,
+    /// Root-level exact source text or operator spelling test.
+    RootTextOrOp,
+    /// Root-level regex predicate.
+    RootRegex,
+    /// Root kind match only.
+    RootOnly,
+}
+
+/// Named deterministic map key for grouping clauses by `(root_kind, first_step)`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in super::super) struct SharedPrefixKey {
+    /// Root syntax kind code.
+    pub(in super::super) root_kind: KindBits,
+    /// Total-order projection of the first-step signature.
+    pub(in super::super) order: FirstStepOrder,
+}
+
+/// Accumulated first-step signature and clause count for one [`SharedPrefixKey`].
+#[derive(Clone, Copy)]
+pub(in super::super) struct SharedPrefixBucket {
+    /// Canonical first-step signature for this group.
+    pub(in super::super) first_step: FirstStepSignature,
+    /// Number of clauses sharing this prefix.
+    pub(in super::super) clauses: Count,
+}
+
+/// First-step classification paired with its deterministic total-order key.
+#[derive(Clone, Copy)]
+pub(in super::super) struct ClassifiedFirstStep {
+    /// Canonical first-step signature for profile output.
+    pub(in super::super) signature: FirstStepSignature,
+    /// Total-order key for map grouping and tie-breaking.
+    pub(in super::super) order: FirstStepOrder,
+}
+
+/// Shared-prefix group paired with its deterministic tie-break key during sorting.
+#[derive(Clone, Copy)]
+pub(in super::super) struct RankedPrefixGroup {
+    /// Deterministic tie-break key.
+    pub(in super::super) key: SharedPrefixKey,
+    /// Emitted shared-prefix group entry.
+    pub(in super::super) group: SharedPrefixGroup,
 }

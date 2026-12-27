@@ -1,37 +1,35 @@
 //! Read-only `SyntaxTreeServicePort` and preorder walk view over `ruff_python_parser::Parsed<Mod>`.
 
-use super::super::constants::TARGET_RENDER_BUF_SOFT_CAP;
+mod helpers;
+
+use self::helpers::RuffPreorderWalkService;
 use super::super::passes::annotations;
-use super::super::passes::binding_target::{self, BindingTargetTable};
+use super::super::passes::binding_target::{BindingTargetScratch, BindingTargetTable};
 use super::super::passes::semantic::PySemantic;
-use super::super::passes::semantic_types::{SemanticAnchor, SemanticScratch, SemanticTarget};
-use super::super::passes::{
-    children, facts, field_child, locate, symtable_check, token_masks, tokens, walk,
-};
+use super::super::passes::semantic_types::{SemanticAnchor, SemanticScratch};
+use super::super::passes::{children, facts, field_child, locate, symtable_check, tokens};
 use super::super::schemas;
 use super::super::types::{
-    AnnotationLookup, AnnotationOrigin, AnnotationSource, FactBytesLookup, ManifestDiagnostic,
-    PackedOrigin, ParentNode, PyInterestTable, PyNode, RuffTreeInput, ScopedSpan, SourceText,
-    SpanKey, StringAnnotations, StringContext, TokenKindMasks, TokenScratch,
+    AnnotationLookup, AnnotationOrigin, ManifestDiagnostic, ParentNode, PyNode, RuffTreeInput,
+    SourceText, SpanKey, StringAnnotations, StringContext, TokenKindMasks, TokenScratch,
 };
 use super::TreePoint;
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::syntax::types::{self as syntax_types, Kind};
-use crate::domain::tokens::types::Token;
+use crate::domain::syntax::types as syntax_types;
 use core::cell::{Cell, OnceCell, RefCell};
-use ruff_python_ast::token::Token as RuffToken;
 use ruff_python_ast::{AnyNodeRef, Mod, PythonVersion};
 use ruff_python_parser::Parsed;
 use ruff_text_size::Ranged as _;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
+    PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, AnnotationKind, FieldChild, NodeFacts, NodeLookup, NodeOperator, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenKindMasks as TreeTokenKindMasks, TokenSelection,
+    AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, NodeFacts, NodeLookup,
+    NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks as TreeTokenKindMasks,
+    TokenSelection,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, Instruments, KindBits, Offset, SyntaxProperty};
 
@@ -67,12 +65,18 @@ pub(super) struct RuffTreeReader<'ast, I> {
     semantic_scratch: RefCell<&'ast mut SemanticScratch>,
     /// Borrowed worker-local token CSR scratch buffers (reused across files).
     pub(super) token_scratch: RefCell<&'ast mut TokenScratch>,
-    /// Per-file memoized target cache for `semantic_edge` span descent.
+    /// Per-file memoized target cache for `semantic_edge` span descent borrowing worker scratch.
     locate_cache: RefCell<locate::LocateCache<'ast>>,
-    /// Lazily materialized `SyntaxProperty::BindingTarget` table (only built when queried).
-    binding_targets: OnceCell<BindingTargetTable>,
+    /// Raised once `binding_targets` has been populated for this file.
+    binding_targets_built: Cell<Flag>,
+    /// Borrowed worker-local finalized `BindingTarget` table (reused across files).
+    binding_targets: RefCell<&'ast mut BindingTargetTable>,
+    /// Borrowed worker-local transient `BindingTarget` build scratch (reused across files).
+    binding_target_scratch: RefCell<&'ast mut BindingTargetScratch>,
     /// Borrowed worker-local scratch for rendering `BindingTarget` bytes on demand without K*L allocs.
     target_render_buf: RefCell<&'ast mut Vec<u8>>,
+    /// Borrowed worker-local UTF-8 scratch for `ExpressionKey`, `ConstantKey`, and `StringDecoded`.
+    text_scratch: RefCell<&'ast mut String>,
 }
 
 impl<'ast, I, G: NodeServicePort> From<RuffTreeInput<'ast, I, G>> for RuffTreeReader<'ast, I> {
@@ -94,189 +98,13 @@ impl<'ast, I, G: NodeServicePort> From<RuffTreeInput<'ast, I, G>> for RuffTreeRe
             semantic: RefCell::new(&mut input.storage.semantic),
             semantic_scratch: RefCell::new(&mut input.storage.semantic_scratch),
             token_scratch: RefCell::new(&mut input.storage.token_scratch),
-            locate_cache: RefCell::new(locate::LocateCache::empty()),
-            binding_targets: OnceCell::new(),
+            locate_cache: RefCell::new(locate::LocateCache::new(&mut input.storage.locate_scratch)),
+            binding_targets_built: Cell::new(Flag::Lowered),
+            binding_targets: RefCell::new(&mut input.storage.binding_targets),
+            binding_target_scratch: RefCell::new(&mut input.storage.binding_target_scratch),
             target_render_buf: RefCell::new(&mut input.storage.target_render_buf),
+            text_scratch: RefCell::new(&mut input.storage.text_scratch),
         }
-    }
-}
-
-impl<'ast, I> RuffTreeReader<'ast, I> {
-    /// Byte span of `node` (full source for root `ModModule`, outer span for decoded sub-ASTs).
-    fn node_span(&self, node: PyNode<'ast>) -> ByteSpan {
-        if let AnnotationOrigin::SubAst(idx) = node.origin
-            && let Some(entry) = self.annotations.entries.get(idx.0)
-            && let AnnotationSource::Decoded { outer_span, .. } = &entry.source
-        {
-            return *outer_span;
-        }
-        match node.parent {
-            ParentNode::Root => ByteSpan {
-                start: Offset::from(0),
-                end: self.source_len,
-            },
-            ParentNode::Node(_) => {
-                let range = node.ast.range();
-                ByteSpan {
-                    start: Offset::from(range.start().to_u32()),
-                    end: Offset::from(range.end().to_u32()),
-                }
-            }
-        }
-    }
-
-    /// Raw byte span within `node`'s owning source buffer (main file or decoded annotation text).
-    #[inline]
-    fn raw_node_span(&self, node: PyNode<'ast>) -> ByteSpan {
-        match node.parent {
-            ParentNode::Root => ByteSpan {
-                start: Offset::from(0),
-                end: self.source_len,
-            },
-            ParentNode::Node(_) => {
-                let range = node.ast.range();
-                ByteSpan {
-                    start: Offset::from(range.start().to_u32()),
-                    end: Offset::from(range.end().to_u32()),
-                }
-            }
-        }
-    }
-
-    /// Collision-free source-side semantic key pairing origin, raw span, and native Ruff `NodeKind`.
-    #[inline]
-    fn node_target(&self, node: PyNode<'ast>) -> SemanticTarget {
-        SemanticTarget {
-            span: ScopedSpan {
-                origin: PackedOrigin::from_origin(node.origin),
-                span: SpanKey::from(self.raw_node_span(node)),
-            },
-            kind: node.ast.kind(),
-        }
-    }
-
-    /// Token slice owning `node` (main file or parsed stringized annotation).
-    fn node_tokens(&self, node: PyNode<'ast>) -> &[RuffToken] {
-        match node.origin {
-            AnnotationOrigin::Main => self.parsed.tokens(),
-            AnnotationOrigin::SubAst(idx) => self
-                .annotations
-                .entries
-                .get(idx.0)
-                .map_or(&[], |entry| entry.parsed.tokens()),
-        }
-    }
-
-    /// Source text buffer owning `node` (main file or decoded stringized annotation).
-    fn node_source(&self, node: PyNode<'ast>) -> SourceText<'_> {
-        match node.origin {
-            AnnotationOrigin::Main => self.source,
-            AnnotationOrigin::SubAst(idx) => {
-                self.annotations
-                    .entries
-                    .get(idx.0)
-                    .map_or(self.source, |entry| match &entry.source {
-                        AnnotationSource::Direct => self.source,
-                        AnnotationSource::Decoded { text, .. } => SourceText(text.0.as_ref()),
-                    })
-            }
-        }
-    }
-
-    /// Append a parsed PEP 484 stringized annotation root child if `node` is a recorded literal.
-    fn push_annotation_child(&self, node: PyNode<'ast>, out: &mut Vec<PyNode<'ast>>) {
-        if let AnyNodeRef::ExprStringLiteral(lit) = node.ast
-            && let AnnotationLookup::Found(idx) =
-                annotations::lookup(self.annotations, node.origin, SpanKey::from(lit.range()))
-            && let Some(entry) = self.annotations.entries.get(idx.0)
-        {
-            out.push(PyNode {
-                ast: AnyNodeRef::from(entry.parsed.expr()),
-                parent: ParentNode::Node(node.ast),
-                field: Field::Value,
-                field_code: FieldCode::from(Field::Value),
-                strings: node.strings,
-                origin: AnnotationOrigin::SubAst(idx),
-            });
-        }
-    }
-
-    /// Ensure the reusable `PySemantic` tables are populated for this file.
-    #[inline]
-    fn ensure_semantic(&self) -> Result<(), WalkError>
-    where
-        I: Instruments,
-    {
-        if self.semantic_built.get() == Flag::Lowered {
-            self.build_semantic_cold()?;
-        }
-        Ok(())
-    }
-
-    /// Cold path building `PySemantic` in place inside the worker-local `RuffTreeStorage`.
-    #[cold]
-    fn build_semantic_cold(&self) -> Result<(), WalkError>
-    where
-        I: Instruments,
-    {
-        let built = self.instruments.measure(TreePoint::Semantic.into(), || {
-            let mut sem = self.semantic.borrow_mut();
-            let mut scratch = self.semantic_scratch.borrow_mut();
-            sem.build_into(
-                self.parsed.syntax(),
-                self.source_type,
-                self.target_version,
-                self.annotations,
-                &mut scratch,
-            )
-        });
-        built?;
-        self.semantic_built.set(Flag::Raised);
-        Ok(())
-    }
-
-    /// Ensure semantic tables are built on infallible edge queries, failing loudly on internal invariant violation.
-    #[inline]
-    fn ensure_semantic_infallible(&self)
-    where
-        I: Instruments,
-    {
-        if self.semantic_built.get() == Flag::Lowered {
-            let built = self.build_semantic_cold();
-            let valid = matches!(built, Ok(()));
-            assert!(valid, "semantic arena handle invariant violated");
-        }
-    }
-}
-
-/// Bound preorder traversal session pairing a `RuffTreeReader` with one engine visitor.
-pub(crate) struct RuffPreorderWalkService<'a, T, V> {
-    /// Borrowed Ruff syntax tree view.
-    tree: &'a T,
-    /// Engine-owned preorder callback.
-    visitor: &'a mut V,
-}
-
-impl<'a, T, V> From<(&'a T, &'a mut V)> for RuffPreorderWalkService<'a, T, V> {
-    fn from((tree, visitor): (&'a T, &'a mut V)) -> Self {
-        Self { tree, visitor }
-    }
-}
-
-impl<'ast, I, V> PreorderWalkServicePort for RuffPreorderWalkService<'_, RuffTreeReader<'ast, I>, V>
-where
-    I: Instruments,
-    V: PreorderVisitorServicePort<PyNode<'ast>>,
-{
-    fn run(self) -> Result<(), WalkError> {
-        let table = PyInterestTable::from_fn(|kind_bits| self.visitor.interest(kind_bits));
-        walk::walk_preorder(
-            self.tree.root(),
-            self.tree.source_len,
-            self.tree.annotations,
-            &table,
-            self.visitor,
-        )
     }
 }
 
@@ -327,14 +155,29 @@ where
         node: Self::Node,
         property: SyntaxProperty,
         mut inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch<R>, WalkError>
-    {
-        use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
-        if property == SyntaxProperty::StaticName {
-            return Ok(match facts::with_static_name_bytes(node.ast, inspect) {
-                FactBytesLookup::Found(value) => FactBytesMatch::Found(value),
-                FactBytesLookup::Absent => FactBytesMatch::Absent,
-            });
+    ) -> Result<FactBytesMatch<R>, WalkError> {
+        if matches!(
+            property,
+            SyntaxProperty::StaticName
+                | SyntaxProperty::StringDecoded
+                | SyntaxProperty::NumericDigits
+                | SyntaxProperty::ExpressionKey
+                | SyntaxProperty::ConstantKey
+        ) {
+            return Ok(
+                match facts::with_local_fact_bytes(
+                    node.ast,
+                    self.node_source(node),
+                    property,
+                    &mut inspect,
+                ) {
+                    facts::LocalFactBytes::Found(value) => FactBytesMatch::Found(value),
+                    facts::LocalFactBytes::Absent => FactBytesMatch::Absent,
+                    facts::LocalFactBytes::NeedsScratch => {
+                        self.with_scratch_fact_bytes(node, property, inspect)
+                    }
+                },
+            );
         }
         if property == SyntaxProperty::QualifiedName {
             if !matches!(
@@ -344,54 +187,22 @@ where
                 return Ok(FactBytesMatch::Absent);
             }
             self.ensure_semantic()?;
-            return Ok(
-                match self.semantic.borrow().with_qualified_name_bytes(
-                    node.ast,
-                    node.origin,
-                    inspect,
-                ) {
-                    FactBytesLookup::Found(value) => FactBytesMatch::Found(value),
-                    FactBytesLookup::Absent => FactBytesMatch::Absent,
-                },
-            );
+            return Ok(Self::map_bytes_lookup(
+                self.semantic
+                    .borrow()
+                    .with_qualified_name_bytes(node.ast, node.origin, inspect),
+            ));
         }
         if property == SyntaxProperty::BindingKind {
             self.ensure_semantic()?;
-            return Ok(
-                match self
-                    .semantic
+            return Ok(Self::map_bytes_lookup(
+                self.semantic
                     .borrow()
-                    .with_binding_kind_bytes(self.node_target(node), inspect)
-                {
-                    FactBytesLookup::Found(value) => FactBytesMatch::Found(value),
-                    FactBytesLookup::Absent => FactBytesMatch::Absent,
-                },
-            );
+                    .with_binding_kind_bytes(self.node_target(node), inspect),
+            ));
         }
         if property == SyntaxProperty::BindingTarget {
-            self.ensure_semantic()?;
-            let targets = self.binding_targets.get_or_init(|| {
-                let sem = self.semantic.borrow();
-                binding_target::build_lazy_targets(self.parsed.syntax(), self.annotations, &sem)
-            });
-            let mut buf = core::mem::take(*self.target_render_buf.borrow_mut());
-            buf.clear();
-            let rendered = self.semantic.borrow().render_binding_target_into(
-                self.node_target(node),
-                targets,
-                &mut buf,
-            );
-            let outcome = match rendered {
-                Ok(Flag::Raised) => Ok(FactBytesMatch::Found(inspect(&buf))),
-                Ok(Flag::Lowered) => Ok(FactBytesMatch::Absent),
-                Err(err) => Err(err),
-            };
-            buf.clear();
-            if buf.capacity() > TARGET_RENDER_BUF_SOFT_CAP {
-                buf.shrink_to(TARGET_RENDER_BUF_SOFT_CAP);
-            }
-            **self.target_render_buf.borrow_mut() = buf;
-            return outcome;
+            return self.with_binding_target_bytes(node, inspect);
         }
         match self.fact(node, property)? {
             SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
@@ -473,23 +284,7 @@ where
             out,
         }
         .push_node_tokens(node, tok_slice, raw_span, selection);
-        if let AnnotationOrigin::SubAst(idx) = node.origin {
-            let comment_kind = syntax_types::kind_bits(Kind::Token(Token::Comment));
-            let mut kept_idx = 0_usize;
-            out.retain(|tok| {
-                let keep = kept_idx < out_start || tok.kind != comment_kind;
-                kept_idx += 1;
-                keep
-            });
-            if let Some(entry) = self.annotations.entries.get(idx.0)
-                && let AnnotationSource::Decoded { outer_span, .. } = &entry.source
-                && let Some(added) = out.get_mut(out_start..)
-            {
-                for tok in added {
-                    tok.span = *outer_span;
-                }
-            }
-        }
+        self.finalize_sub_ast_tokens(node.origin, out_start, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
@@ -531,23 +326,7 @@ where
             out,
         }
         .push_span_tokens(node, tok_slice, raw_span, self.annotations, selection);
-        if let AnnotationOrigin::SubAst(idx) = node.origin {
-            let comment_kind = syntax_types::kind_bits(Kind::Token(Token::Comment));
-            let mut kept_idx = 0_usize;
-            out.retain(|tok| {
-                let keep = kept_idx < out_start || tok.kind != comment_kind;
-                kept_idx += 1;
-                keep
-            });
-            if let Some(entry) = self.annotations.entries.get(idx.0)
-                && let AnnotationSource::Decoded { outer_span, .. } = &entry.source
-                && let Some(added) = out.get_mut(out_start..)
-            {
-                for tok in added {
-                    tok.span = *outer_span;
-                }
-            }
-        }
+        self.finalize_sub_ast_tokens(node.origin, out_start, out);
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -563,14 +342,10 @@ where
         }
         if property == SyntaxProperty::BindingTarget {
             self.ensure_semantic()?;
-            let targets = self.binding_targets.get_or_init(|| {
-                let sem = self.semantic.borrow();
-                binding_target::build_lazy_targets(self.parsed.syntax(), self.annotations, &sem)
-            });
-            return self
-                .semantic
-                .borrow()
-                .query_binding_target(self.node_target(node), targets);
+            self.ensure_binding_targets();
+            let sem = self.semantic.borrow();
+            let targets = self.binding_targets.borrow();
+            return sem.query_binding_target(self.node_target(node), &targets);
         }
         if matches!(
             property,
@@ -590,6 +365,20 @@ where
                 .semantic
                 .borrow()
                 .query(self.node_target(node), property));
+        }
+        if matches!(
+            property,
+            SyntaxProperty::ExpressionKey | SyntaxProperty::ConstantKey
+        ) {
+            return Ok(
+                match self.with_scratch_fact_bytes(node, property, |bytes| {
+                    core::str::from_utf8(bytes)
+                        .map_or(SyntaxValue::Absent, |text| SyntaxValue::Text(text.into()))
+                }) {
+                    FactBytesMatch::Found(val) => val,
+                    FactBytesMatch::Absent => SyntaxValue::Absent,
+                },
+            );
         }
         facts::node_fact(node.ast, self.node_source(node), property)
     }
@@ -617,43 +406,17 @@ where
 
     #[inline]
     fn absent_node_mask(&self) -> AbsentNodeMask {
-        AbsentNodeMask::Supported(
-            self.token_kinds
-                .get_or_init(|| {
-                    token_masks::build_token_kind_masks(
-                        self.manifest_error,
-                        self.source,
-                        self.parsed.tokens(),
-                        self.annotations,
-                    )
-                })
-                .absent_nodes,
-        )
+        AbsentNodeMask::Supported(self.masks().absent_nodes)
     }
 
     #[inline]
     fn token_kind_masks(&self) -> TreeTokenKindMasks {
-        let masks = self.token_kinds.get_or_init(|| {
-            token_masks::build_token_kind_masks(
-                self.manifest_error,
-                self.source,
-                self.parsed.tokens(),
-                self.annotations,
-            )
-        });
+        let masks = self.masks();
         TreeTokenKindMasks::supported(masks.present, masks.adjacent)
     }
 
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        let masks = self.token_kinds.get_or_init(|| {
-            token_masks::build_token_kind_masks(
-                self.manifest_error,
-                self.source,
-                self.parsed.tokens(),
-                self.annotations,
-            )
-        });
-        masks.present[kind]
+        self.masks().present[kind]
     }
 
     fn comments(&self) -> &[RawComment] {
@@ -679,16 +442,15 @@ where
     }
 
     fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
-        self.ensure_semantic_infallible();
-        let SemanticAnchor::Found(target) = self
-            .semantic
-            .borrow()
-            .semantic_anchor(self.node_target(node), edge)
-        else {
+        let SemanticAnchor::Found(target) = self.resolve_anchor(node, edge) else {
             return NodeLookup::Absent;
         };
-        let mut cache = self.locate_cache.borrow_mut();
-        cache.locate_node(self.root(), self.source_len, self.annotations, target)
+        self.locate_cache.borrow_mut().locate_node(
+            self.root(),
+            self.source_len,
+            self.annotations,
+            target,
+        )
     }
 
     fn semantic_edge_with_ancestors(
@@ -697,16 +459,10 @@ where
         edge: SemanticEdge,
         ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
-        self.ensure_semantic_infallible();
-        let SemanticAnchor::Found(target) = self
-            .semantic
-            .borrow()
-            .semantic_anchor(self.node_target(node), edge)
-        else {
+        let SemanticAnchor::Found(target) = self.resolve_anchor(node, edge) else {
             return NodeLookup::Absent;
         };
-        let mut cache = self.locate_cache.borrow_mut();
-        cache.locate_node_with_ancestors(
+        self.locate_cache.borrow_mut().locate_node_with_ancestors(
             self.root(),
             self.source_len,
             self.annotations,
@@ -717,12 +473,7 @@ where
 
     #[inline]
     fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
-        self.ensure_semantic_infallible();
-        match self
-            .semantic
-            .borrow()
-            .semantic_anchor(self.node_target(node), edge)
-        {
+        match self.resolve_anchor(node, edge) {
             SemanticAnchor::Found(_) => Flag::Raised,
             SemanticAnchor::Absent => Flag::Lowered,
         }

@@ -1,6 +1,6 @@
 # The go language's own placement (paths are directory-relative).
-# Go uses an internal pure-Rust flat preorder parser with zero external C-FFI parser dependencies.
-variables = { domain-libraries = [], libraries = ["rustc_hash::*"] }
+# Go uses the standalone pure-Rust flat preorder `ryo_parser_go` parser with zero C-FFI dependencies.
+variables = { domain-libraries = [], libraries = ["rustc_hash::*", "ryo_parser::*", "ryo_parser_go::*"] }
 imports-allow = [{ variable = "libraries" }, { variable = "domain-libraries" }]
 rules = [
   { rule = "idiomatic.ryo.language/source-import-allowlist", include = ["tastemaker.toml", "src/tastemaker.toml"] },

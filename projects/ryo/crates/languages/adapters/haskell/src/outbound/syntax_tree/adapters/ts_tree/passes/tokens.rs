@@ -1,28 +1,22 @@
-//! Direct lexical token and whitespace-trivia projection for `tree-sitter-haskell` nodes.
+//! Direct lexical token, comment trivia, and whitespace projection for flat Haskell nodes.
 
 use super::super::schemas;
-use super::super::types::{GrammarTables, LeafToken};
+use super::super::types::{HsFlatNode, HsNode, LeafToken, NodeSlot, OperatorLookup, SourceText};
 use crate::domain::extras::types::Extra;
+use crate::domain::labels::types::Field;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
+use crate::domain::tokens::types::Token;
+use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, SyntaxToken, TokenSelection, TokenSignificance,
+    NodeOperator, OperatorTag, SyntaxToken, TokenSelection, TokenSignificance,
 };
-use ryo_language::{ByteSpan, FieldCode, Flag, KindBits};
-use tree_sitter::{Node as TsNode, Tree};
+use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
+use ryo_parser_haskell::{
+    HaskellCommentKind, HaskellCommentSpan, HaskellField, HaskellLexKind, HaskellLexToken,
+    HaskellNodeKind,
+};
 
-/// Test whether `selection` accepts a token with `kind` and `significance`.
-fn accepts(selection: TokenSelection, kind: KindBits, significance: TokenSignificance) -> Flag {
-    match selection {
-        TokenSelection::All => Flag::Raised,
-        TokenSelection::SignificantOnly => match significance {
-            TokenSignificance::Significant => Flag::Raised,
-            TokenSignificance::Trivia => Flag::Lowered,
-        },
-        TokenSelection::Only(mask) => mask[kind],
-    }
-}
-
-/// Cohesive token emitter appending selected tokens and whitespace trivia into a caller buffer.
+/// Cohesive token emitter appending selected tokens, comments, and whitespace gaps into `out`.
 struct TokenEmitter<'a> {
     /// Vocabulary kind for Haskell whitespace trivia.
     ws_kind: KindBits,
@@ -34,42 +28,163 @@ struct TokenEmitter<'a> {
 
 impl TokenEmitter<'_> {
     /// Emit a whitespace trivia gap `start..end` when non-empty and selected.
-    fn push_whitespace_gap(&mut self, start: usize, end: usize) {
+    fn push_whitespace_gap(&mut self, start: u32, end: u32) {
         if start < end
-            && accepts(self.selection, self.ws_kind, TokenSignificance::Trivia) == Flag::Raised
+            && self
+                .selection
+                .accepts(self.ws_kind, TokenSignificance::Trivia)
+                == Flag::Raised
         {
             self.out.push(SyntaxToken {
                 kind: self.ws_kind,
                 field: FieldCode::NO_FIELD,
                 span: ByteSpan {
-                    start: schemas::to_offset(start),
-                    end: schemas::to_offset(end),
+                    start: Offset(start),
+                    end: Offset(end),
                 },
                 significance: TokenSignificance::Trivia,
             });
         }
     }
+
+    /// Emit one lexical or comment token if accepted by `self.selection`.
+    fn push_token(
+        &mut self,
+        start: u32,
+        end: u32,
+        kind: KindBits,
+        significance: TokenSignificance,
+    ) {
+        if self.selection.accepts(kind, significance) == Flag::Raised {
+            self.out.push(SyntaxToken {
+                kind,
+                field: FieldCode::NO_FIELD,
+                span: ByteSpan {
+                    start: Offset(start),
+                    end: Offset(end),
+                },
+                significance,
+            });
+        }
+    }
+
+    /// Emit all tokens, comments, and whitespace gaps strictly inside the gap `gap_start..gap_end`
+    /// (between direct AST children of a compound node).
+    fn emit_gap(
+        &mut self,
+        tokens: &[HaskellLexToken],
+        comments: &[HaskellCommentSpan],
+        gap_start: u32,
+        gap_end: u32,
+    ) {
+        if gap_start >= gap_end {
+            return;
+        }
+        let mut ti = tokens.partition_point(|tok| tok.start_u32() < gap_start);
+        let mut ci = comments.partition_point(|com| u32::from(com.start) < gap_start);
+        let mut prev_end = gap_start;
+
+        loop {
+            let next_tok = tokens.get(ti).filter(|tok| {
+                tok.kind != HaskellLexKind::Eof
+                    && tok.start_u32() < gap_end
+                    && tok.end_u32() <= gap_end
+            });
+            let next_com = comments.get(ci).filter(|com| {
+                com.kind != HaskellCommentKind::Pragma
+                    && u32::from(com.start) < gap_end
+                    && u32::from(com.end) <= gap_end
+            });
+
+            match (next_tok, next_com) {
+                (None, None) => break,
+                (Some(tok), None) => {
+                    let t_start = tok.start_u32();
+                    let t_end = tok.end_u32();
+                    self.push_whitespace_gap(prev_end, t_start);
+                    let kind = syntax_types::kind_bits(Kind::Token(
+                        schemas::haskell_token_to_token(tok.kind.to_token_kind()),
+                    ));
+                    self.push_token(t_start, t_end, kind, TokenSignificance::Significant);
+                    if t_end > prev_end {
+                        prev_end = t_end;
+                    }
+                    ti = ti.saturating_add(1_usize);
+                }
+                (None, Some(com)) => {
+                    let c_start = u32::from(com.start);
+                    let c_end = u32::from(com.end);
+                    self.push_whitespace_gap(prev_end, c_start);
+                    let kind = comment_kind_bits(com.kind);
+                    self.push_token(c_start, c_end, kind, TokenSignificance::Trivia);
+                    if c_end > prev_end {
+                        prev_end = c_end;
+                    }
+                    ci = ci.saturating_add(1_usize);
+                }
+                (Some(tok), Some(com)) => {
+                    let t_start = tok.start_u32();
+                    let t_end = tok.end_u32();
+                    let c_start = u32::from(com.start);
+                    let c_end = u32::from(com.end);
+                    if t_start <= c_start {
+                        self.push_whitespace_gap(prev_end, t_start);
+                        let kind = syntax_types::kind_bits(Kind::Token(
+                            schemas::haskell_token_to_token(tok.kind.to_token_kind()),
+                        ));
+                        self.push_token(t_start, t_end, kind, TokenSignificance::Significant);
+                        if t_end > prev_end {
+                            prev_end = t_end;
+                        }
+                        ti = ti.saturating_add(1_usize);
+                    } else {
+                        self.push_whitespace_gap(prev_end, c_start);
+                        let kind = comment_kind_bits(com.kind);
+                        self.push_token(c_start, c_end, kind, TokenSignificance::Trivia);
+                        if c_end > prev_end {
+                            prev_end = c_end;
+                        }
+                        ci = ci.saturating_add(1_usize);
+                    }
+                }
+            }
+        }
+        self.push_whitespace_gap(prev_end, gap_end);
+    }
 }
 
-/// Append direct lexical tokens and trivia owned by `raw` matching `selection`.
+/// Map `HaskellCommentKind` to its vocabulary `KindBits`.
+#[inline]
+fn comment_kind_bits(kind: HaskellCommentKind) -> KindBits {
+    let tok = match kind {
+        HaskellCommentKind::Comment => Token::Comment,
+        HaskellCommentKind::Haddock => Token::Haddock,
+        HaskellCommentKind::Cpp => Token::Cpp,
+        HaskellCommentKind::Pragma => Token::PragmaLex,
+    };
+    syntax_types::kind_bits(Kind::Token(tok))
+}
+
+/// Append direct lexical tokens and trivia owned by `node` matching `selection`.
 pub(in super::super) fn push_node_tokens(
-    raw: TsNode<'_>,
-    tables: &GrammarTables,
+    nodes: &[HsFlatNode],
+    tokens: &[HaskellLexToken],
+    comments: &[HaskellCommentSpan],
+    node: HsNode,
     selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
 ) {
+    let flat = schemas::require_node(nodes, node);
     let ws_kind = syntax_types::kind_bits(Kind::Extra(Extra::Whitespace));
-    if schemas::is_leaf(tables, raw.kind_id()) == Flag::Raised {
-        if let LeafToken::Present(tok_kind) = schemas::leaf_token(tables, raw.kind_id())
-            && accepts(selection, tok_kind, TokenSignificance::Significant) == Flag::Raised
+
+    if schemas::flat_is_leaf(flat.kind()) == Flag::Raised {
+        if let LeafToken::Present(tok_kind) = schemas::leaf_token(flat.kind())
+            && selection.accepts(tok_kind, TokenSignificance::Significant) == Flag::Raised
         {
             out.push(SyntaxToken {
                 kind: tok_kind,
                 field: FieldCode::NO_FIELD,
-                span: ByteSpan {
-                    start: schemas::to_offset(raw.start_byte()),
-                    end: schemas::to_offset(raw.end_byte()),
-                },
+                span: schemas::flat_span(flat),
                 significance: TokenSignificance::Significant,
             });
         }
@@ -81,116 +196,145 @@ pub(in super::super) fn push_node_tokens(
         selection,
         out,
     };
-    let mut cursor = raw.walk();
-    let mut prev_end = raw.start_byte();
-    if cursor.goto_first_child() {
-        loop {
-            let child = cursor.node();
-            let child_start = child.start_byte();
-            let child_end = child.end_byte();
-            emitter.push_whitespace_gap(prev_end, child_start);
-            let kind_id = child.kind_id();
-            if schemas::is_ast(tables, kind_id) == Flag::Lowered {
-                let tok_kind = schemas::kind_bits(tables, kind_id);
-                let significance = if schemas::is_trivia(tables, kind_id) == Flag::Raised {
-                    TokenSignificance::Trivia
-                } else {
-                    TokenSignificance::Significant
-                };
-                if accepts(selection, tok_kind, significance) == Flag::Raised {
-                    let field = cursor.field_id().map_or(FieldCode::NO_FIELD, |raw_id| {
-                        schemas::field_code(tables, raw_id.get())
-                    });
-                    emitter.out.push(SyntaxToken {
-                        kind: tok_kind,
-                        field,
-                        span: ByteSpan {
-                            start: schemas::to_offset(child_start),
-                            end: schemas::to_offset(child_end),
-                        },
-                        significance,
-                    });
-                }
-            }
-            if child_end > prev_end {
-                prev_end = child_end;
-            }
-            if !cursor.goto_next_sibling() {
-                break;
-            }
+    let mut prev_end = u32::from(flat.start());
+    let flat_end = u32::from(flat.end());
+    let subtree_end = u32::from(flat.subtree_end());
+    let mut idx = node.0.saturating_add(1_u32);
+    while idx < subtree_end {
+        let Some(&cflat) = nodes.get(schemas::u32_to_usize(idx)) else {
+            break;
+        };
+        let c_start = u32::from(cflat.start());
+        let c_end = u32::from(cflat.end());
+        if c_start > prev_end {
+            emitter.emit_gap(tokens, comments, prev_end, c_start);
         }
+        if c_end > prev_end {
+            prev_end = c_end;
+        }
+        idx = u32::from(cflat.subtree_end());
     }
-    emitter.push_whitespace_gap(prev_end, raw.end_byte());
-}
-
-/// Explicit-stack collector accumulating the exact `KindMask` of lexical tokens in a tree.
-struct TokenKindCollector<'ast, 't> {
-    /// Precomputed grammar tables.
-    tables: &'t GrammarTables,
-    /// Vocabulary kind for Haskell whitespace trivia.
-    ws_kind: KindBits,
-    /// Accumulated lexical token kind mask.
-    mask: KindMask,
-    /// Explicit worklist of AST nodes to inspect.
-    stack: Vec<TsNode<'ast>>,
-}
-
-impl<'ast> TokenKindCollector<'ast, '_> {
-    /// Scan direct children of `node`, recording tokens/whitespace and pushing AST children.
-    fn scan_children(&mut self, node: TsNode<'ast>) {
-        let mut cursor = node.walk();
-        let mut prev_end = node.start_byte();
-        if cursor.goto_first_child() {
-            for _ in 0_usize..node.child_count() {
-                let child = cursor.node();
-                let child_start = child.start_byte();
-                let child_end = child.end_byte();
-                if prev_end < child_start {
-                    self.mask.extend([self.ws_kind]);
-                }
-                if schemas::is_ast(self.tables, child.kind_id()) == Flag::Lowered {
-                    self.mask
-                        .extend([schemas::kind_bits(self.tables, child.kind_id())]);
-                } else {
-                    self.stack.push(child);
-                }
-                if child_end > prev_end {
-                    prev_end = child_end;
-                }
-                if !cursor.goto_next_sibling() {
-                    break;
-                }
-            }
-        }
-        if prev_end < node.end_byte() {
-            self.mask.extend([self.ws_kind]);
-        }
+    if flat_end > prev_end {
+        emitter.emit_gap(tokens, comments, prev_end, flat_end);
     }
 }
 
-/// Compute the exact set of lexical token kinds present anywhere in `tree`.
-pub(in super::super) fn collect_token_kinds(tree: &Tree, tables: &GrammarTables) -> KindMask {
-    let ws_kind = syntax_types::kind_bits(Kind::Extra(Extra::Whitespace));
-    let mut collector = TokenKindCollector {
-        tables,
-        ws_kind,
-        mask: KindMask::EMPTY,
-        stack: Vec::with_capacity(64_usize),
-    };
-    collector.stack.push(tree.root_node());
-    while let Some(node) = collector.stack.pop() {
-        let kind_id = node.kind_id();
-        if schemas::is_ast(tables, kind_id) == Flag::Lowered {
-            collector.mask.extend([schemas::kind_bits(tables, kind_id)]);
+/// Resolve the direct operator node or keyword token of `Infix`, `LeftSection`, `RightSection`, `Negation`, or `Fixity`.
+fn operator_child(nodes: &[HsFlatNode], node: HsNode, source: SourceText<'_>) -> OperatorLookup {
+    let flat = schemas::require_node(nodes, node);
+    if matches!(
+        flat.kind(),
+        HaskellNodeKind::Infix | HaskellNodeKind::LeftSection | HaskellNodeKind::RightSection
+    ) {
+        if let NodeSlot::Present(op_node) =
+            schemas::child_by_field(nodes, node, HaskellField::Operator)
+        {
+            let op_flat = schemas::require_node(nodes, op_node);
+            return OperatorLookup::Found {
+                kind: schemas::flat_kind_bits(op_flat.kind()),
+                field: FieldCode::from(Field::Operator),
+                span: schemas::flat_span(op_flat),
+            };
+        }
+        return OperatorLookup::Absent;
+    }
+    let start_u32 = u32::from(flat.start());
+    let end_u32 = u32::from(flat.end());
+    if flat.kind() == HaskellNodeKind::Negation {
+        let end = start_u32.saturating_add(1_u32).min(end_u32);
+        return OperatorLookup::Found {
+            kind: syntax_types::kind_bits(Kind::Token(Token::Minus)),
+            field: FieldCode::from(Field::Minus),
+            span: ByteSpan {
+                start: Offset(start_u32),
+                end: Offset(end),
+            },
+        };
+    }
+    if flat.kind() == HaskellNodeKind::Fixity {
+        let text = schemas::flat_text(flat, source);
+        let (tok, len) = if text.starts_with("infixl") {
+            (Token::KwInfixl, 6_u32)
+        } else if text.starts_with("infixr") {
+            (Token::KwInfixr, 6_u32)
+        } else if text.starts_with("infix") {
+            (Token::KwInfix, 5_u32)
+        } else {
+            return OperatorLookup::Absent;
+        };
+        return OperatorLookup::Found {
+            kind: syntax_types::kind_bits(Kind::Token(tok)),
+            field: FieldCode::from(Field::Associativity),
+            span: ByteSpan {
+                start: Offset(start_u32),
+                end: Offset(start_u32.saturating_add(len).min(end_u32)),
+            },
+        };
+    }
+    OperatorLookup::Absent
+}
+
+/// Optional operator vocabulary tag for `NodeFacts::tag`.
+#[inline]
+pub(in super::super) fn operator_tag(
+    nodes: &[HsFlatNode],
+    node: HsNode,
+    source: SourceText<'_>,
+) -> OperatorTag {
+    match operator_child(nodes, node, source) {
+        OperatorLookup::Absent => OperatorTag::Absent,
+        OperatorLookup::Found { kind, .. } => OperatorTag::Kind(kind),
+    }
+}
+
+/// Direct operator token descriptor for `SyntaxTreeServicePort::operator`.
+#[inline]
+pub(in super::super) fn node_operator(
+    nodes: &[HsFlatNode],
+    node: HsNode,
+    source: SourceText<'_>,
+) -> NodeOperator {
+    match operator_child(nodes, node, source) {
+        OperatorLookup::Absent => NodeOperator::Absent,
+        OperatorLookup::Found { kind, field, span } => NodeOperator::Present { kind, field, span },
+    }
+}
+
+/// Materialize all comments, haddock comments, and pragmas in byte order with stripped outer delimiters.
+pub(in super::super) fn collect_comments_into(
+    comment_spans: &[HaskellCommentSpan],
+    source: SourceText<'_>,
+    out: &mut Vec<RawComment>,
+) {
+    out.clear();
+    for &item in comment_spans {
+        if item.kind == HaskellCommentKind::Cpp {
             continue;
         }
-        if schemas::is_leaf(tables, kind_id) == Flag::Raised {
-            if let LeafToken::Present(tok_kind) = schemas::leaf_token(tables, kind_id) {
-                collector.mask.extend([tok_kind]);
-            }
-            continue;
-        }
-        collector.scan_children(node);
+        let item_start = u32::from(item.start);
+        let item_end = u32::from(item.end);
+        let start = schemas::u32_to_usize(item_start);
+        let end = schemas::u32_to_usize(item_end);
+        let text = source.0.get(start..end).unwrap_or("");
+        let (body_start, body_end) = if text.starts_with("--") {
+            (item_start.saturating_add(2_u32), item_end)
+        } else if text.starts_with("{-") && text.ends_with("-}") && text.len() >= 4_usize {
+            (
+                item_start.saturating_add(2_u32),
+                item_end.saturating_sub(2_u32),
+            )
+        } else {
+            (item_start, item_end)
+        };
+        out.push(RawComment {
+            span: ByteSpan {
+                start: Offset(item_start),
+                end: Offset(item_end),
+            },
+            body: ByteSpan {
+                start: Offset(body_start),
+                end: Offset(body_end),
+            },
+        });
     }
-    collector.mask
 }

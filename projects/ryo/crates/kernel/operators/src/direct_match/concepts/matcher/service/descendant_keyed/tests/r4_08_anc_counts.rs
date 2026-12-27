@@ -181,11 +181,11 @@ fn r4_08_n_by_n_failing_combinations_keep_anc_pool_o_1_bounded() {
         .expect("compile N*N failing-combo plan");
 
     let tree = build_failing_combo_tree(K_MODULE, K_ALIAS, K_BLOCK, K_NAME, PAIR_COUNT);
-    let matcher = MatcherService::new(Off);
-    let mut session = super::super::super::MatcherSessionService::from((&matcher, &tree));
+    let mut matcher = MatcherService::new(Off);
+    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, &tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
-    let mut hits = Vec::new();
+    let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
     let src = vec![b'x'; 2_000];
     let mut step = NodeStep {
         source: SourceBytes(&src),
@@ -212,7 +212,7 @@ fn r4_08_n_by_n_failing_combinations_keep_anc_pool_o_1_bounded() {
         .expect("match_root succeeds");
 
     assert!(
-        hits.is_empty(),
+        hits.is_empty() == ryo_language::Flag::Raised,
         "missing K_REJECT must reject all 10,000 alias*name combinations"
     );
     assert!(
@@ -242,11 +242,11 @@ fn r4_08_depth_2000_ancestor_work_is_linear_and_missing_evidence_fails_loudly() 
         .expect("compile depth-2000 plan");
 
     let tree = build_depth_chain_tree(K_MODULE, K_ALIAS, K_BLOCK, K_DELETE, K_NAME, DEPTH);
-    let matcher = MatcherService::new(Off);
-    let mut session = super::super::super::MatcherSessionService::from((&matcher, &tree));
+    let mut matcher = MatcherService::new(Off);
+    let mut session = super::super::super::MatcherSessionService::from((&mut matcher, &tree));
     let mut line_starts = Vec::new();
     let mut extra_ancestors = Vec::new();
-    let mut hits = Vec::new();
+    let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
     let src = vec![b'x'; 4_000];
     let mut step = NodeStep {
         source: SourceBytes(&src),
@@ -288,8 +288,12 @@ fn r4_08_depth_2000_ancestor_work_is_linear_and_missing_evidence_fails_loudly() 
 
     // R4.08: Stripping `anc_counts` from a hit must fail LOUDLY with `Err(WalkError::Library)`
     // in evaluator instead of silently substituting `0`!
-    let mut corrupted = hits.into_iter().take(1).collect::<Vec<_>>();
-    corrupted[0].anc_counts.clear();
+    let first_hdr = hits.headers()[0];
+    let first_bindings = hits.bindings_of(first_hdr).expect("first bindings");
+    let mut corrupted = crate::direct_match::schema::hit_slab::HitSlab::new();
+    corrupted
+        .push_raw(first_hdr.clause, first_bindings, &[])
+        .expect("push corrupted hit");
     let policy = AllowAllPolicy;
     let eval_svc = evaluator::factory::new(
         &policy,
@@ -302,7 +306,7 @@ fn r4_08_depth_2000_ancestor_work_is_linear_and_missing_evidence_fails_loudly() 
             &prog,
             FileContext::from("corrupted.py"),
             SourceBytes(&src),
-            corrupted,
+            &mut corrupted,
         )
         .expect_err("missing AncCountQuery evidence must fail loudly");
     assert_eq!(

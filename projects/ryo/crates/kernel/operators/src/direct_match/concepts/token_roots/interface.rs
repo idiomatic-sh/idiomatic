@@ -29,22 +29,20 @@ pub struct TokenRootInput<'a, Node> {
     pub nbytes: SourceBytes<'a>,
 }
 
-/// One admitted token-root candidate emitted for matcher evaluation.
+/// One admitted lifetime-free token-root candidate emitted for matcher evaluation.
 #[derive(Clone, Copy, Debug)]
-pub struct TokenRootHit<Node> {
+pub struct TokenRootHit {
     /// Admitted token-root clause identifier.
     pub cid: ClauseId,
-    /// Owning AST ancestor frame.
-    pub owner: AncestorFrame<Node>,
     /// Matching lexical token.
     pub token: SyntaxToken,
-    /// Zero-based unfiltered token ordinal on `owner`.
+    /// Zero-based unfiltered token ordinal on the owning AST node (or `0` for flat tokens).
     pub field_index: Count,
 }
 
 /// Borrowed inputs for evaluating context-free flat token-root clauses across a file.
 #[derive(Debug)]
-pub struct FlatTokenInput<'a, Node> {
+pub struct FlatTokenInput<'a> {
     /// Compiled pack program.
     pub program: &'a DirectProgram,
     /// Full UTF-8 source bytes for the file.
@@ -53,8 +51,6 @@ pub struct FlatTokenInput<'a, Node> {
     pub line_starts: &'a mut Vec<Count>,
     /// Token selection mask for the flat file token stream.
     pub selection: TokenSelection,
-    /// Root AST owner frame attached to flat token hits.
-    pub root_owner: AncestorFrame<Node>,
 }
 
 /// Per-file token-root session borrowing one service and one live syntax tree.
@@ -67,7 +63,7 @@ pub trait TokenRootsSessionServicePort<Node> {
         &mut self,
         active: ActiveScreenView<'_>,
         input: TokenRootInput<'_, Node>,
-        out: &mut Vec<TokenRootHit<Node>>,
+        out: &mut Vec<TokenRootHit>,
     ) -> Result<(), WalkError>;
 
     /// Scan all file-wide lexical tokens for context-free flat token-root clauses in one flat pass.
@@ -77,8 +73,8 @@ pub trait TokenRootsSessionServicePort<Node> {
     fn eval_flat(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: FlatTokenInput<'_, Node>,
-        out: &mut Vec<TokenRootHit<Node>>,
+        input: FlatTokenInput<'_>,
+        out: &mut Vec<TokenRootHit>,
     ) -> Result<(), WalkError>;
 }
 

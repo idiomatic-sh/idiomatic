@@ -1,18 +1,17 @@
-//! Zero-copy flat-preorder `SyntaxTreeServicePort` for Go backed by a pure-Rust Go 1.24 parser.
+//! Zero-copy flat-preorder `SyntaxTreeServicePort` for Go backed by `ryo_parser_go`.
 
 mod session;
 
 pub(super) use self::session::TsGoSessionService;
 use super::passes::{
-    bindings, bindings_scope, literals, qualified, scanner, tokens, walk::TsGoPreorderWalkService,
+    bindings, bindings_scope, literals, qualified, tokens, walk::TsGoPreorderWalkService,
 };
 use super::schemas;
 use super::types::{
-    BindingsScratch, CommentScratch, FlatGoNode, GoBindingsView, GoNode, LexToken, QualifiedParts,
+    BindingsScratch, CommentScratch, GoBindingsBuf, GoFlatNode, GoNode, QualifiedParts,
     QualifiedQuery, QualifiedState, SourceText, TsGoPoint, TsGoStorage, TsGoTreeInput,
 };
 use crate::domain::extras::types::Extra;
-use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
@@ -24,8 +23,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
-    TokenSelection,
+    NodeOperator, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
+    TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree::service::{
     collect_file_tokens, collect_span_tokens,
@@ -33,6 +32,8 @@ use ryo_language::walk::concepts::syntax_tree::service::{
 use ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapabilities;
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::{ByteSpan, FieldCode, Flag, Instruments, KindBits, Offset, SyntaxProperty};
+use ryo_parser::{NodeIndex, ParserServicePort as _, ParserSource};
+use ryo_parser_go::{GoLexToken, GoOperator, GoParser, scan_comments};
 
 /// Zero-copy pure-Rust flat-preorder Go syntax-tree outbound adapter.
 #[derive(Clone, Debug)]
@@ -54,9 +55,7 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeTsGoAdapter<I> {
     fn storage(&self) -> Self::Storage {
         self.instruments
             .measure(TsGoPoint::Storage.into(), || TsGoStorage {
-                nodes: Vec::new(),
-                tokens: Vec::new(),
-                draft: Vec::new(),
+                parser: GoParser.storage(),
                 bindings: bindings_scope::new_bindings_buf(),
                 comments: Vec::new(),
             })
@@ -76,18 +75,22 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeTsGoAdapter<I> {
         Self: 'a;
 }
 
-/// Read-only zero-copy `SyntaxTreeServicePort` view over one flat preorder Go AST slice.
+/// Read-only zero-copy `SyntaxTreeServicePort` view over one 16-byte flat preorder Go AST slice.
 pub(super) struct TsGoTreeService<'ast, I> {
-    /// Borrowed flat preorder Go AST nodes for this file.
-    nodes: &'ast [FlatGoNode],
+    /// Borrowed 16-byte flat preorder Go AST nodes for this file (guaranteed non-empty and validated).
+    nodes: &'ast [GoFlatNode],
+    /// Validated root `SourceFile` node at index `0`.
+    root_node: GoFlatNode,
+    /// Borrowed 1-to-1 preorder parent index table aligned with `nodes`.
+    parents: &'ast [NodeIndex],
+    /// Borrowed 1-to-1 preorder operator tag table aligned with `nodes`.
+    operators: &'ast [GoOperator],
     /// Borrowed pre-lexed Go tokens for this file.
-    tokens: &'ast [LexToken],
+    tokens: &'ast [GoLexToken],
     /// Exact lexical token-kind bitset accumulated during lexing.
     token_kinds: KindMask,
-    /// Borrowed UTF-8 Go source text (after optional BOM).
+    /// Borrowed full UTF-8 Go source text.
     source: SourceText<'ast>,
-    /// Optional leading BOM byte shift.
-    bom: Offset,
     /// Exclusive worker instrumentation kit.
     instruments: &'ast I,
     /// Borrowed worker-local mutable comments buffer consumed at most once on demand.
@@ -99,17 +102,19 @@ pub(super) struct TsGoTreeService<'ast, I> {
     /// Borrowed worker-local mutable bindings buffer consumed at most once on demand.
     bindings_scratch: RefCell<BindingsScratch<'ast>>,
     /// Lazily resolved lexical scopes, symbol read/write counts, and anchor indices.
-    bindings: OnceCell<GoBindingsView<'ast>>,
+    bindings: OnceCell<&'ast GoBindingsBuf>,
 }
 
 impl<'ast, I> From<TsGoTreeInput<'ast, I>> for TsGoTreeService<'ast, I> {
     fn from(input: TsGoTreeInput<'ast, I>) -> Self {
         Self {
             nodes: input.nodes,
+            root_node: input.root_node,
+            parents: input.parents,
+            operators: input.operators,
             tokens: input.tokens,
             token_kinds: input.token_kinds,
             source: input.source,
-            bom: input.bom,
             instruments: input.instruments,
             comments_scratch: RefCell::new(CommentScratch::Available(input.comments)),
             comments: OnceCell::new(),
@@ -121,20 +126,44 @@ impl<'ast, I> From<TsGoTreeInput<'ast, I>> for TsGoTreeService<'ast, I> {
 }
 
 impl<'ast, I: Instruments> TsGoTreeService<'ast, I> {
-    /// Borrow the flat preorder Go AST node slice.
+    /// Borrow the 16-byte flat preorder Go AST node slice.
     #[inline]
-    pub(super) fn nodes(&self) -> &'ast [FlatGoNode] {
+    pub(super) fn nodes(&self) -> &'ast [GoFlatNode] {
         self.nodes
     }
 
-    /// Build `NodeFacts` for an already-fetched [`FlatGoNode`].
+    /// Resolve a `GoNode` handle to its validated [`GoFlatNode`], failing loudly on out-of-bounds indices.
     #[inline]
-    pub(super) fn facts_of(&self, flat: FlatGoNode) -> NodeFacts {
+    fn flat_node(&self, node: GoNode) -> GoFlatNode {
+        let idx = schemas::u32_to_usize(node.0);
+        assert!(
+            idx < self.nodes.len(),
+            "invalid GoNode index {idx} out of {} flat nodes",
+            self.nodes.len()
+        );
+        match self.nodes.get(idx) {
+            Some(&flat) => flat,
+            None => self.root_node,
+        }
+    }
+
+    /// Look up the 1-byte [`GoOperator`] aligned with preorder index `idx`.
+    #[inline]
+    fn operator_at(&self, idx: usize) -> GoOperator {
+        match self.operators.get(idx) {
+            Some(&op) => op,
+            None => GoOperator::None,
+        }
+    }
+
+    /// Build `NodeFacts` for an already-fetched [`GoFlatNode`] at preorder `idx`.
+    #[inline]
+    pub(super) fn facts_of(&self, idx: usize, flat: GoFlatNode) -> NodeFacts {
         NodeFacts {
-            kind: schemas::flat_kind_bits(flat.kind_raw),
-            field: schemas::flat_field_code(flat.field_raw),
-            tag: schemas::flat_operator_tag(flat),
-            span: schemas::flat_span(flat, self.bom),
+            kind: schemas::flat_kind_bits(flat.kind()),
+            field: schemas::flat_field_code(flat.field()),
+            tag: schemas::flat_operator_tag(flat.kind(), self.operator_at(idx)),
+            span: schemas::flat_span(flat),
         }
     }
 
@@ -148,43 +177,46 @@ impl<'ast, I: Instruments> TsGoTreeService<'ast, I> {
         })
     }
 
-    /// Lazily populate and freeze the reusable worker-local Go lexical binding tables.
+    /// Lazily populate and freeze the reusable worker-local Go lexical binding tables without silent fallback.
     #[inline]
-    fn ensure_bindings(&self) -> GoBindingsView<'ast> {
-        *self.bindings.get_or_init(|| {
-            let mut slot = self.bindings_scratch.borrow_mut();
-            match core::mem::replace(&mut *slot, BindingsScratch::Taken) {
-                BindingsScratch::Available(buf) => {
-                    self.instruments.measure(TsGoPoint::Bindings.into(), || {
-                        bindings::collect_bindings(self.nodes, self.source, self.bom, buf);
-                    });
-                    GoBindingsView::Ready(buf)
-                }
-                BindingsScratch::Taken => GoBindingsView::Empty,
-            }
-        })
+    fn ensure_bindings(&self) -> Result<&'ast GoBindingsBuf, WalkError> {
+        if let Some(&table) = self.bindings.get() {
+            return Ok(table);
+        }
+        let mut slot = self.bindings_scratch.borrow_mut();
+        let BindingsScratch::Available(buf) =
+            core::mem::replace(&mut *slot, BindingsScratch::Taken)
+        else {
+            return Err(WalkError::Library);
+        };
+        self.instruments.measure(TsGoPoint::Bindings.into(), || {
+            bindings::collect_bindings(self.nodes, self.operators, self.source, buf);
+        });
+        let frozen: &'ast GoBindingsBuf = buf;
+        if self.bindings.set(frozen).is_err() {
+            return Err(WalkError::Library);
+        }
+        Ok(frozen)
     }
 
-    /// Resolve `SyntaxProperty::ScopeId` lazily in O(depth) by walking `FlatGoNode::parent`.
+    /// Resolve `SyntaxProperty::ScopeId` lazily in O(depth) by walking `self.parents`.
     #[inline]
-    fn resolve_scope_id(&self, node: GoNode) -> SyntaxValue {
-        let GoBindingsView::Ready(table) = self.ensure_bindings() else {
-            return SyntaxValue::Number(0_i64.into());
-        };
+    fn resolve_scope_id(&self, node: GoNode) -> Result<SyntaxValue, WalkError> {
+        let table = self.ensure_bindings()?;
         let mut curr = node;
         loop {
             if let Some(&scope_id) = table.scope_by_node.get(&curr.0) {
-                return SyntaxValue::Number(i64::from(scope_id).into());
+                return Ok(SyntaxValue::Number(i64::from(scope_id).into()));
             }
             if curr.0 == 0_u32 {
                 break;
             }
-            let Some(&flat) = self.nodes.get(schemas::u32_to_usize(curr.0)) else {
+            let Some(&parent) = self.parents.get(schemas::u32_to_usize(curr.0)) else {
                 break;
             };
-            curr = GoNode(flat.parent);
+            curr = GoNode(u32::from(parent));
         }
-        SyntaxValue::Number(0_i64.into())
+        Ok(SyntaxValue::Number(0_i64.into()))
     }
 }
 
@@ -202,26 +234,13 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
 
     #[inline]
     fn node(&self, node: Self::Node) -> NodeFacts {
-        self.nodes.get(schemas::u32_to_usize(node.0)).map_or(
-            NodeFacts {
-                kind: syntax_types::kind_bits(Kind::Node(Node::SourceFile)),
-                field: FieldCode::NO_FIELD,
-                tag: OperatorTag::Absent,
-                span: ByteSpan {
-                    start: Offset::from(0_u32),
-                    end: Offset::from(0_u32),
-                },
-            },
-            |&flat| self.facts_of(flat),
-        )
+        let flat = self.flat_node(node);
+        self.facts_of(schemas::u32_to_usize(node.0), flat)
     }
 
     #[inline]
     fn node_kind(&self, node: Self::Node) -> KindBits {
-        self.nodes.get(schemas::u32_to_usize(node.0)).map_or_else(
-            || syntax_types::kind_bits(Kind::Extra(Extra::Error)),
-            |flat| schemas::flat_kind_bits(flat.kind_raw),
-        )
+        schemas::flat_kind_bits(self.flat_node(node).kind())
     }
 
     #[inline]
@@ -253,6 +272,8 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
                 state,
                 QualifiedQuery {
                     nodes: self.nodes,
+                    parents: self.parents,
+                    operators: self.operators,
                     node,
                     pkg,
                     member,
@@ -292,21 +313,17 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
 
     #[inline]
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        self.nodes
-            .get(schemas::u32_to_usize(node.0))
-            .map_or(Flag::Raised, |flat| schemas::flat_is_leaf(flat.kind_raw))
+        schemas::flat_is_leaf(self.flat_node(node).kind())
     }
 
     #[inline]
     fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
-        self.nodes
-            .get(schemas::u32_to_usize(node.0))
-            .map_or(SiblingEdges::Neither, |flat| flat.edges)
+        schemas::sibling_edges_of(self.flat_node(node).sibling_position())
     }
 
     #[inline]
     fn operator(&self, node: Self::Node) -> NodeOperator {
-        tokens::operator_of(self.nodes, self.tokens, node, self.bom)
+        tokens::operator_of(self.nodes, self.operators, self.tokens, node)
     }
 
     #[inline]
@@ -314,33 +331,32 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
         let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
             return;
         };
+        let end = u32::from(flat.subtree_end());
         let mut child = node.0.saturating_add(1_u32);
-        while child < flat.subtree_end {
+        while child < end {
             out.push(GoNode(child));
             let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(child)) else {
                 break;
             };
-            child = cflat.subtree_end;
+            child = u32::from(cflat.subtree_end());
         }
     }
 
     #[inline]
     fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        let Ok(target) = u8::try_from(field.0) else {
-            return;
-        };
         let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
             return;
         };
+        let end = u32::from(flat.subtree_end());
         let mut child = node.0.saturating_add(1_u32);
-        while child < flat.subtree_end {
+        while child < end {
             let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(child)) else {
                 break;
             };
-            if cflat.field_raw == target {
+            if schemas::flat_field_code(cflat.field()) == field {
                 out.push(GoNode(child));
             }
-            child = cflat.subtree_end;
+            child = u32::from(cflat.subtree_end());
         }
     }
 
@@ -353,16 +369,13 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
         let comment_bits = syntax_types::kind_bits(Kind::Token(Token::Comment));
         let ws_bits = syntax_types::kind_bits(Kind::Extra(Extra::Whitespace));
-        let need_comments = match selection {
-            TokenSelection::All => Flag::Raised,
-            TokenSelection::SignificantOnly => Flag::Lowered,
-            TokenSelection::Only(mask) => {
-                if mask[comment_bits] == Flag::Raised || mask[ws_bits] == Flag::Raised {
-                    Flag::Raised
-                } else {
-                    Flag::Lowered
-                }
-            }
+        let need_comments = if selection.accepts(comment_bits, TokenSignificance::Trivia)
+            == Flag::Raised
+            || selection.accepts(ws_bits, TokenSignificance::Trivia) == Flag::Raised
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
         };
         let comments = if need_comments == Flag::Raised {
             self.comments()
@@ -372,11 +385,11 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
         tokens::direct_tokens(
             tokens::DirectTokensQuery {
                 nodes: self.nodes,
+                operators: self.operators,
                 tokens: self.tokens,
                 comments,
                 node,
                 source: self.source,
-                bom: self.bom,
                 selection,
             },
             out,
@@ -396,12 +409,15 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
             | SyntaxProperty::NumericFloat
             | SyntaxProperty::NumericOrder
             | SyntaxProperty::ExpressionKey
-            | SyntaxProperty::ExpressionPure => {
-                Ok(
-                    literals::node_local_fact(self.nodes, self.tokens, node, self.source, property)
-                        .unwrap_or(SyntaxValue::Absent),
-                )
-            }
+            | SyntaxProperty::ExpressionPure => Ok(literals::node_local_fact(
+                self.nodes,
+                self.operators,
+                self.tokens,
+                node,
+                self.source,
+                property,
+            )
+            .unwrap_or(SyntaxValue::Absent)),
             SyntaxProperty::QualifiedName => {
                 let QualifiedParts::Parts { pkg, member } =
                     qualified::extract_parts(self.nodes, node, self.source)
@@ -416,6 +432,8 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
                     state,
                     QualifiedQuery {
                         nodes: self.nodes,
+                        parents: self.parents,
+                        operators: self.operators,
                         node,
                         pkg,
                         member,
@@ -430,7 +448,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
                     FactBytesMatch::Absent => Ok(SyntaxValue::Absent),
                 }
             }
-            SyntaxProperty::ScopeId => Ok(self.resolve_scope_id(node)),
+            SyntaxProperty::ScopeId => self.resolve_scope_id(node),
             SyntaxProperty::BindingId
             | SyntaxProperty::BindingKind
             | SyntaxProperty::BindingState
@@ -439,14 +457,14 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
             | SyntaxProperty::BindingValueReads
             | SyntaxProperty::BindingWrites
             | SyntaxProperty::BindingDepth
-            | SyntaxProperty::BindingDeclaration => match self.ensure_bindings() {
-                GoBindingsView::Ready(table) => Ok(bindings_scope::query_binding(
+            | SyntaxProperty::BindingDeclaration => {
+                let table = self.ensure_bindings()?;
+                Ok(bindings_scope::query_binding(
                     table,
-                    schemas::node_span(self.nodes, node, self.bom),
+                    schemas::node_span(self.nodes, node),
                     property,
-                )),
-                GoBindingsView::Empty => Ok(SyntaxValue::Absent),
-            },
+                ))
+            }
             SyntaxProperty::NumericSuffix
             | SyntaxProperty::NumericExact
             | SyntaxProperty::RangeStart
@@ -475,19 +493,17 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
         token: SyntaxToken,
         property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
-        let owner_span = schemas::node_span(self.nodes, owner, self.bom);
+        let owner_span = schemas::node_span(self.nodes, owner);
         if token.span.start < owner_span.start || token.span.end > owner_span.end {
             return Ok(SyntaxValue::Absent);
         }
         if property == SyntaxProperty::StaticName {
-            let shift = schemas::u32_to_usize(u32::from(self.bom));
-            let start = schemas::u32_to_usize(u32::from(token.span.start)).saturating_sub(shift);
-            let end = schemas::u32_to_usize(u32::from(token.span.end)).saturating_sub(shift);
-            Ok(self
-                .source
-                .0
-                .get(start..end)
-                .map_or(SyntaxValue::Absent, |text| SyntaxValue::Text(text.into())))
+            let start = schemas::u32_to_usize(u32::from(token.span.start));
+            let end = schemas::u32_to_usize(u32::from(token.span.end));
+            match self.source.0.get(start..end) {
+                Some(text) => Ok(SyntaxValue::Text(text.into())),
+                None => Ok(SyntaxValue::Absent),
+            }
         } else {
             Err(WalkError::Unsupported)
         }
@@ -535,7 +551,18 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
             match core::mem::replace(&mut *slot, CommentScratch::Taken) {
                 CommentScratch::Available(buf) => {
                     self.instruments.measure(TsGoPoint::Comments.into(), || {
-                        scanner::collect_comments_into(self.source, self.bom, buf);
+                        scan_comments(ParserSource::from(self.source.0), |comment| {
+                            buf.push(RawComment {
+                                span: ByteSpan {
+                                    start: Offset::from(u32::from(comment.span.start)),
+                                    end: Offset::from(u32::from(comment.span.end)),
+                                },
+                                body: ByteSpan {
+                                    start: Offset::from(u32::from(comment.body.start)),
+                                    end: Offset::from(u32::from(comment.body.end)),
+                                },
+                            });
+                        });
                     });
                     buf.as_slice()
                 }
@@ -560,10 +587,20 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
 
     #[inline]
     fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
-        let GoBindingsView::Ready(table) = self.ensure_bindings() else {
+        let bindings = self.ensure_bindings();
+        let ready = match bindings {
+            Ok(_) => Flag::Raised,
+            Err(_) => Flag::Lowered,
+        };
+        assert_eq!(
+            ready,
+            Flag::Raised,
+            "Go bindings scratch must be available for semantic_edge lookup"
+        );
+        let Ok(table) = bindings else {
             return NodeLookup::Absent;
         };
-        bindings_scope::semantic_target(table, schemas::node_span(self.nodes, node, self.bom), edge)
+        bindings_scope::semantic_target(table, schemas::node_span(self.nodes, node), edge)
     }
 
     #[inline]
@@ -573,16 +610,23 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
         edge: SemanticEdge,
         ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
-        let GoBindingsView::Ready(table) = self.ensure_bindings() else {
+        let bindings = self.ensure_bindings();
+        let ready = match bindings {
+            Ok(_) => Flag::Raised,
+            Err(_) => Flag::Lowered,
+        };
+        assert_eq!(
+            ready,
+            Flag::Raised,
+            "Go bindings scratch must be available for semantic_edge_with_ancestors lookup"
+        );
+        let Ok(table) = bindings else {
             return NodeLookup::Absent;
         };
-        let found = bindings_scope::semantic_target(
-            table,
-            schemas::node_span(self.nodes, node, self.bom),
-            edge,
-        );
+        let found =
+            bindings_scope::semantic_target(table, schemas::node_span(self.nodes, node), edge);
         if let NodeLookup::Found(target) = found {
-            bindings_scope::push_ancestors(self.nodes, target, ancestors);
+            bindings_scope::push_ancestors(self.parents, target, ancestors);
         }
         found
     }

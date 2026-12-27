@@ -185,26 +185,18 @@ where
     {
         let mut cursor = cursor::DescCursorStage { svc: self.svc }.init_desc_cursor(probe, plan)?;
         if cursor.is_empty() == Flag::Raised {
-            cursor::DescCursorStage { svc: self.svc }.release_cursor_scratch(&cursor);
             return super::super::session::SessionStage { svc: self.svc }
                 .finish_axis(axis, AxisStep::More);
         }
-        let wanted = match keyed_extract::eval_key(
+        let MatchKeyProbe::Present(wanted) = keyed_extract::eval_key(
             self.svc,
             axis.run.step.source,
             plan.owner_bound,
             plan.property,
-        ) {
-            Ok(MatchKeyProbe::Present(val)) => val,
-            Ok(MatchKeyProbe::Absent) => {
-                cursor::DescCursorStage { svc: self.svc }.release_cursor_scratch(&cursor);
-                return super::super::session::SessionStage { svc: self.svc }
-                    .finish_axis(axis, AxisStep::More);
-            }
-            Err(err) => {
-                cursor::DescCursorStage { svc: self.svc }.release_cursor_scratch(&cursor);
-                return Err(err);
-            }
+        )?
+        else {
+            return super::super::session::SessionStage { svc: self.svc }
+                .finish_axis(axis, AxisStep::More);
         };
         self.svc.state.key_stack.push(ActiveKeyFilter {
             depth: self.svc.state.cont_depth,
@@ -219,58 +211,61 @@ where
                 saved_extra_len: Count(saved_extra_len),
             };
         }
-        let loop_res = (|| -> Result<AxisStep, WalkError> {
-            let mut step_res = AxisStep::More;
-            while cursor.is_empty() == Flag::Lowered {
-                let slot_stale = self
-                    .svc
-                    .state
-                    .desc_index
-                    .slots
-                    .get(probe.dslot)
-                    .is_none_or(|slot| slot.build_gen != probe.expected_gen);
-                if slot_stale {
-                    return Err(WalkError::Library);
-                }
-                let PeekDescIdx::Some(cand_idx) =
-                    cursor.pop_next::<O, _, _>(self.svc, probe.dslot, probe.owner_region)?
-                else {
-                    break;
-                };
-                let cand_meta = self
-                    .svc
-                    .state
-                    .desc_index
-                    .slots
-                    .get(probe.dslot)
-                    .ok_or(WalkError::Library)?
-                    .cands
-                    .get(cand_idx.0)
-                    .copied()
-                    .ok_or(WalkError::Library)?;
-                self.svc.state.desc_index.probe_visits =
-                    self.svc.state.desc_index.probe_visits.saturating_add(1);
-                if cand_meta.start < plan.min_end_req || cand_meta.start > plan.max_start_allowed {
-                    continue;
-                }
-                step_res = self.eval_one_desc_keyed_cand(
-                    axis,
-                    probe,
-                    spec,
-                    cand_idx,
-                    cand_meta,
-                    saved_extra_len,
-                )?;
-                if step_res != AxisStep::More
-                    || (plan.reverse_last == Flag::Raised && axis.sess.has_hit() == Flag::Raised)
-                {
-                    break;
-                }
+        let mut step_res = AxisStep::More;
+        while cursor.is_empty() == Flag::Lowered {
+            let slot_stale = self
+                .svc
+                .state
+                .desc_index
+                .slots
+                .get(probe.dslot)
+                .is_none_or(|slot| slot.build_gen != probe.expected_gen);
+            if slot_stale {
+                return Err(WalkError::Library);
             }
-            Ok(step_res)
-        })();
-        cursor::DescCursorStage { svc: self.svc }.release_cursor_scratch(&cursor);
-        let step_res = loop_res?;
+            let (popped, work_steps) =
+                cursor.pop_next::<O, _, _>(self.svc, probe.dslot, probe.owner_region)?;
+            self.svc.state.desc_index.probe_work_steps = self
+                .svc
+                .state
+                .desc_index
+                .probe_work_steps
+                .saturating_add(work_steps);
+            let PeekDescIdx::Some(cand_idx) = popped else {
+                break;
+            };
+            let cand_meta = self
+                .svc
+                .state
+                .desc_index
+                .slots
+                .get(probe.dslot)
+                .ok_or(WalkError::Library)?
+                .cands
+                .get(cand_idx.0)
+                .copied()
+                .ok_or(WalkError::Library)?;
+            self.svc.state.desc_index.probe_visits =
+                self.svc.state.desc_index.probe_visits.saturating_add(1);
+            self.svc.state.desc_index.probe_work_steps =
+                self.svc.state.desc_index.probe_work_steps.saturating_add(1);
+            if cand_meta.start < plan.min_end_req || cand_meta.start > plan.max_start_allowed {
+                continue;
+            }
+            step_res = self.eval_one_desc_keyed_cand(
+                axis,
+                probe,
+                spec,
+                cand_idx,
+                cand_meta,
+                saved_extra_len,
+            )?;
+            if step_res != AxisStep::More
+                || (plan.reverse_last == Flag::Raised && axis.sess.has_hit() == Flag::Raised)
+            {
+                break;
+            }
+        }
         super::super::session::SessionStage { svc: self.svc }.finish_axis(axis, step_res)
     }
 }

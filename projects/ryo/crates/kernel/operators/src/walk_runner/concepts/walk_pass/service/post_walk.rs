@@ -1,9 +1,11 @@
 //! Post-preorder flat token-root, file-root, and line-root execution stages for `WalkPassReader`.
 
+use super::super::types::SpatialMask;
 use super::lines::{SpatialSetCache, line_passes_fast_gate};
 use super::profile::{
     clock_timing, merge_breakdown, record_dispatch, record_hits, record_match_done,
 };
+use super::stream::maybe_flush_slab;
 use super::{PassClock, PassStamp, WalkPassReader, WalkPassService, lines, slice_span};
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
 use crate::direct_match::concepts::matcher::types::{
@@ -19,6 +21,7 @@ use crate::direct_match::concepts::vm_ir::fused::{
     LineNumberQuery, LiveChunkList, OwnerKindQuery, dispatch_fused_bucket,
 };
 use crate::direct_match::concepts::vm_ir::trie::FusedBucket;
+use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::internal::ClauseSpatialRef;
 use crate::direct_match::schema::{BitWord, ClauseId, MatcherTiming, Nanos, SourceBytes};
 use crate::direct_walk::schema::AncestorFrame;
@@ -26,15 +29,66 @@ use crate::walk_runner::types::WalkProfile;
 use instrumentation::Instruments;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, SyntaxToken};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeFacts, SyntaxToken};
 use ryo_language::{Count, Flag};
+use std::mem;
 
-/// Evaluate context-free flat token-root clauses across the file token stream.
-pub(super) fn run_flat_token_roots<Sc, Tr, I, T, MS, TDS>(
+/// Populate active line clauses and spatial collection mask for the current pass.
+pub(super) fn prepare_active_lines<Sc, Tr, I, T, MS, TDS>(
     reader: &mut WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
-    root: T::Node,
-    root_facts: NodeFacts,
+) -> Flag
+where
+    Sc: ScreenerServicePort,
+    Tr: TokenRootsServicePort,
+    I: Instruments,
+    T: SyntaxTreeServicePort,
+    MS: MatcherSessionServicePort<T::Node>,
+    TDS: TrieDispatchSessionServicePort<T::Node>,
+{
+    let program = reader.input.program;
+    if program.body.line_dispatch.is_empty() == Flag::Lowered
+        || program.body.line_prev_dispatch.is_empty() == Flag::Lowered
+        || program.body.line_next_dispatch.is_empty() == Flag::Lowered
+    {
+        for cid in program
+            .body
+            .line_dispatch
+            .clauses()
+            .chain(program.body.line_prev_dispatch.clauses())
+            .chain(program.body.line_next_dispatch.clauses())
+        {
+            if reader.owner.clause_bit_set(cid) == Flag::Raised {
+                reader.owner.active_lines.push(cid);
+            }
+        }
+    }
+    let has_active_lines = if reader.owner.active_lines.is_empty() {
+        Flag::Lowered
+    } else {
+        Flag::Raised
+    };
+    let SpatialMask {
+        mask: sp_mask,
+        active: has_sp,
+    } = if has_active_lines == Flag::Raised {
+        lines::build_spatial_mask(program, &reader.owner.active_lines)
+    } else {
+        SpatialMask {
+            mask: KindMask::EMPTY,
+            active: Flag::Lowered,
+        }
+    };
+    reader.active_spatial_mask = sp_mask;
+    reader.has_spatial = has_sp;
+    has_active_lines
+}
+
+/// Run all active post-preorder root stages (flat tokens, file clauses, line clauses).
+pub(super) fn run_post_walk<Sc, Tr, I, T, MS, TDS, F>(
+    reader: &mut WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
     token_plan: &TokenRootPlan,
+    has_active_lines: Flag,
+    on_chunk: &mut F,
 ) -> Result<(), WalkError>
 where
     Sc: ScreenerServicePort,
@@ -43,6 +97,45 @@ where
     T: SyntaxTreeServicePort,
     MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
+    F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
+{
+    let program = reader.input.program;
+    if token_plan.has_flat_tokens == Flag::Lowered
+        && program.body.file_clauses.is_empty()
+        && has_active_lines == Flag::Lowered
+    {
+        return Ok(());
+    }
+    let root = reader.tree.root();
+    let root_facts = reader.tree.node(root);
+    if token_plan.has_flat_tokens == Flag::Raised {
+        run_flat_token_roots(reader, root, root_facts, token_plan, on_chunk)?;
+    }
+    if !program.body.file_clauses.is_empty() {
+        run_file_clauses(reader, root, root_facts, on_chunk)?;
+    }
+    if has_active_lines == Flag::Raised {
+        run_line_clauses(reader, root, root_facts, on_chunk)?;
+    }
+    Ok(())
+}
+
+/// Evaluate context-free flat token-root clauses across the file token stream.
+pub(super) fn run_flat_token_roots<Sc, Tr, I, T, MS, TDS, F>(
+    reader: &mut WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
+    root: T::Node,
+    root_facts: NodeFacts,
+    token_plan: &TokenRootPlan,
+    on_chunk: &mut F,
+) -> Result<(), WalkError>
+where
+    Sc: ScreenerServicePort,
+    Tr: TokenRootsServicePort,
+    I: Instruments,
+    T: SyntaxTreeServicePort,
+    MS: MatcherSessionServicePort<T::Node>,
+    TDS: TrieDispatchSessionServicePort<T::Node>,
+    F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
     let program = reader.input.program;
     let source = reader.input.source;
@@ -62,15 +155,14 @@ where
                 source,
                 line_starts: &mut reader.owner.line_starts,
                 selection: token_plan.flat_selection,
-                root_owner,
             },
-            &mut reader.token_hits,
+            &mut reader.owner.token_hits,
         )?;
     }
     reader.extra_anc.clear();
-    let total = reader.token_hits.len();
+    let total = reader.owner.token_hits.len();
     for idx in 0..total {
-        let Some(&hit) = reader.token_hits.get(idx) else {
+        let Some(&hit) = reader.owner.token_hits.get(idx) else {
             continue;
         };
         let Some(clause) = program.body.clauses.get(hit.cid.0) else {
@@ -99,7 +191,7 @@ where
             &mut target,
             hit.cid,
             TokenRootAnchor {
-                owner: hit.owner,
+                owner: root_owner,
                 token: hit.token,
                 field_index: hit.field_index,
             },
@@ -115,6 +207,7 @@ where
         if let WalkProfile::Profiled(prof) = reader.input.profile {
             record_hits(prof, clause.rule, hit.cid, added);
         }
+        maybe_flush_slab(&mut reader.hits, on_chunk)?;
     }
     if let (PassStamp::Recorded(start), WalkProfile::Profiled(prof)) =
         (t_tok, &mut *reader.input.profile)
@@ -130,10 +223,11 @@ where
 }
 
 /// Evaluate file-root clauses anchored at the syntax tree root.
-pub(super) fn run_file_clauses<Sc, Tr, I, T, MS, TDS>(
+pub(super) fn run_file_clauses<Sc, Tr, I, T, MS, TDS, F>(
     reader: &mut WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
     root: T::Node,
     root_facts: NodeFacts,
+    on_chunk: &mut F,
 ) -> Result<(), WalkError>
 where
     Sc: ScreenerServicePort,
@@ -142,6 +236,7 @@ where
     T: SyntaxTreeServicePort,
     MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
+    F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
     let program = reader.input.program;
     let source = reader.input.source;
@@ -166,6 +261,7 @@ where
             reader
                 .matcher
                 .match_root(&mut target, cid, root, root_facts, clause)?;
+            maybe_flush_slab(&mut reader.hits, on_chunk)?;
         }
     }
     Ok(())
@@ -190,18 +286,14 @@ impl AdmittedBitset<'_> {
         }
         Flag::Lowered
     }
-}
-
-/// Collect live regex chunk indices for `bucket` under `admitted_bits`.
-fn collect_live_chunks(admitted_bits: &[BitWord], bucket: &FusedBucket) -> Vec<usize> {
-    let bits = AdmittedBitset(admitted_bits);
-    let mut live = Vec::with_capacity(bucket.regex_chunks.len());
-    for (ci, chunk) in bucket.regex_chunks.iter().enumerate() {
-        if bits.any_live(&chunk.clauses) == Flag::Raised {
-            live.push(ci);
+    /// Append live regex chunk indices for `bucket` under `self` into `out`.
+    fn collect_live_chunks(self, bucket: &FusedBucket, out: &mut Vec<usize>) {
+        for (ci, chunk) in bucket.regex_chunks.iter().enumerate() {
+            if self.any_live(&chunk.clauses) == Flag::Raised {
+                out.push(ci);
+            }
         }
     }
-    live
 }
 
 /// Borrowed context for dispatching one line fused bucket (`current`, `prev`, or `next`).
@@ -223,14 +315,16 @@ struct LineBucketDispatch<'a, Node> {
 }
 
 /// Co-mutated line-clause runner owning the per-file spatial cache and borrowing `WalkPassReader`.
-struct LineClauseRunner<'a, 'p, 'r, Sc, Tr, I, T: SyntaxTreeServicePort, MS, TDS> {
+struct LineClauseRunner<'a, 'p, 'r, 'f, Sc, Tr, I, T: SyntaxTreeServicePort, MS, TDS, F> {
     /// Mutable borrow of the active walk-pass reader.
     reader: &'r mut WalkPassReader<'a, 'p, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
     /// Per-file spatial containment cache for `Outside` / `Inside` line predicates.
     spatial_cache: SpatialSetCache,
+    /// Streaming chunk callback invoked whenever `reader.hits` reaches `HIT_SLAB_FLUSH_THRESHOLD`.
+    on_chunk: &'f mut F,
 }
 
-impl<Sc, Tr, I, T, MS, TDS> LineClauseRunner<'_, '_, '_, Sc, Tr, I, T, MS, TDS>
+impl<Sc, Tr, I, T, MS, TDS, F> LineClauseRunner<'_, '_, '_, '_, Sc, Tr, I, T, MS, TDS, F>
 where
     Sc: ScreenerServicePort,
     Tr: TokenRootsServicePort,
@@ -238,6 +332,7 @@ where
     T: SyntaxTreeServicePort,
     MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
+    F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
     /// Dispatch one line fused bucket (`current`, `prev`, or `next`) against `req.probe_bytes`
     /// and run every matching admitted line clause against `req.target_idx`.
@@ -250,6 +345,7 @@ where
         let target_bytes = slice_span(source, target_tok.span)?;
         let reader = &mut *self.reader;
         let spatial_cache = &mut self.spatial_cache;
+        let on_chunk = &mut *self.on_chunk;
         dispatch_fused_bucket(
             req.bucket,
             LiveChunkList::Precomputed(req.live_chunks),
@@ -317,17 +413,19 @@ where
                         field_index: Count(req.target_idx),
                     },
                     clause,
-                )
+                )?;
+                maybe_flush_slab(&mut reader.hits, on_chunk)
             },
         )
     }
 }
 
 /// Evaluate all active line-root clauses across the file's source lines.
-pub(super) fn run_line_clauses<Sc, Tr, I, T, MS, TDS>(
+pub(super) fn run_line_clauses<Sc, Tr, I, T, MS, TDS, F>(
     reader: &mut WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS>,
     root: T::Node,
     root_facts: NodeFacts,
+    on_chunk: &mut F,
 ) -> Result<(), WalkError>
 where
     Sc: ScreenerServicePort,
@@ -336,6 +434,7 @@ where
     T: SyntaxTreeServicePort,
     MS: MatcherSessionServicePort<T::Node>,
     TDS: TrieDispatchSessionServicePort<T::Node>,
+    F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
 {
     let program = reader.input.program;
     let source = reader.input.source;
@@ -343,27 +442,38 @@ where
         node: root,
         kind: root_facts.kind,
     };
-    let line_tokens = lines::collect_line_tokens(source);
-    let spatial_cache =
-        SpatialSetCache::new(&reader.spatial_spans, program.body.spatial_sets.len());
-    let (live_cur, live_prev, live_next) = {
-        let admitted_bits = reader.owner.screener.active_view().admitted_bits;
-        (
-            collect_live_chunks(admitted_bits, &program.body.line_dispatch),
-            collect_live_chunks(admitted_bits, &program.body.line_prev_dispatch),
-            collect_live_chunks(admitted_bits, &program.body.line_next_dispatch),
-        )
-    };
+    let mut line_tokens = mem::take(&mut reader.owner.line_tokens);
+    lines::collect_line_tokens_into(source, &mut line_tokens);
+    let mut spatial_cache = mem::replace(&mut reader.owner.spatial_cache, SpatialSetCache::empty());
+    spatial_cache
+        .reset_from_collected(&reader.owner.spatial_spans, program.body.spatial_sets.len());
+    let mut live_cur = mem::take(&mut reader.owner.line_live_cur);
+    let mut live_prev = mem::take(&mut reader.owner.line_live_prev);
+    let mut live_next = mem::take(&mut reader.owner.line_live_next);
+    {
+        let bits = AdmittedBitset(reader.owner.screener.active_view().admitted_bits);
+        bits.collect_live_chunks(&program.body.line_dispatch, &mut live_cur);
+        bits.collect_live_chunks(&program.body.line_prev_dispatch, &mut live_prev);
+        bits.collect_live_chunks(&program.body.line_next_dispatch, &mut live_next);
+    }
     let has_prev = program.body.line_prev_dispatch.is_empty() == Flag::Lowered;
     let has_next = program.body.line_next_dispatch.is_empty() == Flag::Lowered;
     let mut runner = LineClauseRunner {
         reader,
         spatial_cache,
+        on_chunk,
     };
+    let mut outcome: Result<(), WalkError> = Ok(());
     for (line_idx, &tok) in line_tokens.iter().enumerate() {
-        let line_bytes = slice_span(source, tok.span)?;
+        let line_bytes = match slice_span(source, tok.span) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                outcome = Err(err);
+                break;
+            }
+        };
         let one_based = LineNumberQuery::OneBased(line_idx + 1);
-        runner.dispatch_bucket(&LineBucketDispatch {
+        if let Err(err) = runner.dispatch_bucket(&LineBucketDispatch {
             bucket: &program.body.line_dispatch,
             live_chunks: &live_cur,
             probe_bytes: line_bytes,
@@ -371,9 +481,12 @@ where
             target_idx: line_idx,
             owner,
             line_tokens: &line_tokens,
-        })?;
-        if has_prev {
-            runner.dispatch_bucket(&LineBucketDispatch {
+        }) {
+            outcome = Err(err);
+            break;
+        }
+        if has_prev
+            && let Err(err) = runner.dispatch_bucket(&LineBucketDispatch {
                 bucket: &program.body.line_prev_dispatch,
                 live_chunks: &live_prev,
                 probe_bytes: line_bytes,
@@ -381,10 +494,14 @@ where
                 target_idx: line_idx + 1,
                 owner,
                 line_tokens: &line_tokens,
-            })?;
+            })
+        {
+            outcome = Err(err);
+            break;
         }
-        if has_next && let Some(prev_idx) = line_idx.checked_sub(1) {
-            runner.dispatch_bucket(&LineBucketDispatch {
+        if has_next
+            && let Some(prev_idx) = line_idx.checked_sub(1)
+            && let Err(err) = runner.dispatch_bucket(&LineBucketDispatch {
                 bucket: &program.body.line_next_dispatch,
                 live_chunks: &live_next,
                 probe_bytes: line_bytes,
@@ -392,8 +509,21 @@ where
                 target_idx: prev_idx,
                 owner,
                 line_tokens: &line_tokens,
-            })?;
+            })
+        {
+            outcome = Err(err);
+            break;
         }
     }
-    Ok(())
+    let LineClauseRunner {
+        reader: done_reader,
+        spatial_cache: done_cache,
+        ..
+    } = runner;
+    done_reader.owner.spatial_cache = done_cache;
+    done_reader.owner.line_tokens = line_tokens;
+    done_reader.owner.line_live_cur = live_cur;
+    done_reader.owner.line_live_prev = live_prev;
+    done_reader.owner.line_live_next = live_next;
+    outcome
 }

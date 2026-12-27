@@ -117,8 +117,18 @@ where
         }
     }
     for test in &branch.fact_tests {
-        let val = session_svc.tree.fact(node, test.property)?;
-        if local::check_fact_test(&val, test) == Flag::Lowered {
+        let passed = if local::is_borrowed_text_fact(test.property) == Flag::Raised {
+            session_svc
+                .tree
+                .with_fact_bytes(node, test.property, |bytes| {
+                    local::check_fact_test_bytes(bytes, test)
+                })?
+                .unwrap_or(Flag::Lowered)
+        } else {
+            let val = session_svc.tree.fact(node, test.property)?;
+            local::check_fact_test(&val, test)
+        };
+        if passed == Flag::Lowered {
             return Ok(Flag::Lowered);
         }
     }

@@ -696,8 +696,26 @@ fn r2_23_compiled_multi_needle_requires_teddy_and_fails_loudly_without_fallback(
         panic!("expected leftmost match");
     };
     assert_eq!((pattern, resume_at), (0, 3));
-    let overlaps: Vec<usize> = multi.overlapping_patterns(&hay[resume_at..]).collect();
-    assert_eq!(overlaps, vec![0, 1]);
+    assert_eq!(
+        multi.pattern_matches(1, &hay[resume_at..]),
+        ryo_language::Flag::Raised
+    );
+
+    // 10-pattern chunk builds 2-level 8-needle sub-chunk Teddies and finds patterns across sub-chunks.
+    let ten_owned: Vec<String> = (0_usize..10_usize)
+        .map(|idx| format!("needle_item_{idx:02}"))
+        .collect();
+    let ten_refs: Vec<&[u8]> = ten_owned.iter().map(String::as_bytes).collect();
+    let ten = CompiledMultiNeedle::build_standard_case_sensitive(&ten_refs)
+        .expect("10-pattern chunk builds 2-level Teddy searcher");
+    assert_eq!(ten.sub_chunk_count(), 2);
+    assert_eq!(
+        ten.find_sub_first(1, b"zz needle_item_09 zz"),
+        MultiNeedleMatch::Found {
+            pattern: 9,
+            resume_at: 3,
+        }
+    );
 
     // Invalid empty or >64 pattern sets fail loudly (zero fallback to automaton).
     assert_eq!(

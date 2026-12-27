@@ -87,6 +87,7 @@ impl<'ast> SemanticDriver<'ast, '_> {
 /// Iteratively visit a `del` target expression.
 pub(super) fn visit_delete_target<'ast>(
     driver: &mut SemanticDriver<'ast, '_>,
+    expr_queue: &mut semantic_expr::ExprQueue<'ast>,
     root: &'ast Expr,
 ) -> Result<(), ArenaHandleError> {
     if let Expr::Name(name) = root {
@@ -96,10 +97,10 @@ pub(super) fn visit_delete_target<'ast>(
     while let Some(target) = stack.pop() {
         match target {
             Expr::Name(name) => driver.visit_delete_name(name)?,
-            Expr::Attribute(attr) => semantic_expr::visit_expr(driver, &attr.value)?,
+            Expr::Attribute(attr) => semantic_expr::visit_expr(driver, expr_queue, &attr.value)?,
             Expr::Subscript(sub) => {
-                semantic_expr::visit_expr(driver, &sub.value)?;
-                semantic_expr::visit_expr(driver, &sub.slice)?;
+                semantic_expr::visit_expr(driver, expr_queue, &sub.value)?;
+                semantic_expr::visit_expr(driver, expr_queue, &sub.slice)?;
             }
             Expr::Tuple(tup) => stack.extend(tup.elts.iter().rev()),
             Expr::List(list) => stack.extend(list.elts.iter().rev()),
@@ -130,7 +131,7 @@ pub(super) fn visit_delete_target<'ast>(
             | Expr::NoneLiteral(_)
             | Expr::EllipsisLiteral(_)
             | Expr::Slice(_)
-            | Expr::IpyEscapeCommand(_) => semantic_expr::visit_expr(driver, target)?,
+            | Expr::IpyEscapeCommand(_) => semantic_expr::visit_expr(driver, expr_queue, target)?,
         }
     }
     Ok(())
@@ -149,13 +150,14 @@ enum PatternWork<'ast> {
 /// Iteratively visit a structural `match` pattern.
 pub(super) fn visit_pattern<'ast>(
     driver: &mut SemanticDriver<'ast, '_>,
+    expr_queue: &mut semantic_expr::ExprQueue<'ast>,
     root: &'ast Pattern,
 ) -> Result<(), ArenaHandleError> {
     let scope = driver.arena.scope_id;
     let mut stack = vec![PatternWork::Pat(root)];
     while let Some(work) = stack.pop() {
         match work {
-            PatternWork::Expr(expr) => semantic_expr::visit_expr(driver, expr)?,
+            PatternWork::Expr(expr) => semantic_expr::visit_expr(driver, expr_queue, expr)?,
             PatternWork::Bind(name) => {
                 driver.bind_in_scope(
                     scope,
@@ -170,7 +172,9 @@ pub(super) fn visit_pattern<'ast>(
                 )?;
             }
             PatternWork::Pat(pat) => match pat {
-                Pattern::MatchValue(node) => semantic_expr::visit_expr(driver, &node.value)?,
+                Pattern::MatchValue(node) => {
+                    semantic_expr::visit_expr(driver, expr_queue, &node.value)?;
+                }
                 Pattern::MatchSingleton(_) => {}
                 Pattern::MatchSequence(node) => {
                     stack.extend(node.patterns.iter().rev().map(PatternWork::Pat));

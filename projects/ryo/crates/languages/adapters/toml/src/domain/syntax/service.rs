@@ -8,9 +8,8 @@ use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
-use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::{GrammarClosure, Instruments, NameText, PointName};
-use strum::IntoEnumIterator as _;
+use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
+use ryo_language::{GrammarClosure, Instruments, KindBits, NameText, PointName};
 
 ryo_language::kinds!(@names pub, types);
 
@@ -57,89 +56,132 @@ where
     }
 }
 
-/// Build a `GrammarClosure` with `children` and `descendants` plus `lexical`.
-fn closure(root: u16, children: &[u16], descendants: &[u16], lexical: &[u16]) -> GrammarClosure {
-    GrammarClosure {
-        root,
-        children: children
-            .iter()
-            .copied()
-            .chain(lexical.iter().copied())
-            .collect(),
-        descendants: descendants
-            .iter()
-            .copied()
-            .chain(lexical.iter().copied())
-            .collect(),
-    }
-}
+/// Contiguous lexical token and extra kind range for TOML.
+const LEXICAL_RANGE: KindRange = KindRange {
+    start: KindBits(ryo_language::kinds!(@count Node)),
+    end: KindBits(
+        ryo_language::kinds!(@count Node)
+            .saturating_add(ryo_language::kinds!(@count Token))
+            .saturating_add(ryo_language::kinds!(@count Extra)),
+    ),
+};
+
+/// Pure leaf TOML AST productions with zero child AST nodes.
+const LEAF_NODES: [Node; 6] = [
+    Node::KeySegment,
+    Node::String,
+    Node::Integer,
+    Node::Float,
+    Node::Boolean,
+    Node::Datetime,
+];
+
+/// Direct value node kinds in TOML arrays and key-value pairs.
+const VALUES: [Node; 7] = [
+    Node::Array,
+    Node::InlineTable,
+    Node::String,
+    Node::Integer,
+    Node::Float,
+    Node::Boolean,
+    Node::Datetime,
+];
+
+/// Direct child node kinds of a TOML key-value `Pair`.
+const PAIR_CHILDREN: [Node; 8] = [
+    Node::Key,
+    Node::Array,
+    Node::InlineTable,
+    Node::String,
+    Node::Integer,
+    Node::Float,
+    Node::Boolean,
+    Node::Datetime,
+];
+
+/// Descendant node kinds inside TOML tables, arrays, inline tables, and pairs.
+const INNER_DESCENDANTS: [Node; 10] = [
+    Node::Pair,
+    Node::Key,
+    Node::KeySegment,
+    Node::Array,
+    Node::InlineTable,
+    Node::String,
+    Node::Integer,
+    Node::Float,
+    Node::Boolean,
+    Node::Datetime,
+];
+
+/// Descendant node kinds inside a TOML `Document`.
+const DOC_DESCENDANTS: [Node; 12] = [
+    Node::Table,
+    Node::ArrayTable,
+    Node::Pair,
+    Node::Key,
+    Node::KeySegment,
+    Node::Array,
+    Node::InlineTable,
+    Node::String,
+    Node::Integer,
+    Node::Float,
+    Node::Boolean,
+    Node::Datetime,
+];
 
 /// Exact static child-kind and descendant-kind closures for every TOML AST production.
 fn grammar() -> Vec<GrammarClosure> {
-    let code = |node| u16::from(types::kind_bits(Kind::Node(node)));
-    let lexical: Vec<u16> = Token::iter()
-        .map(Kind::Token)
-        .chain(Extra::iter().map(Kind::Extra))
-        .map(|kind| u16::from(types::kind_bits(kind)))
-        .collect();
-    let values: Vec<u16> = [
-        Node::Array,
-        Node::InlineTable,
-        Node::String,
-        Node::Integer,
-        Node::Float,
-        Node::Boolean,
-        Node::Datetime,
-    ]
-    .into_iter()
-    .map(code)
-    .collect();
-    let inner_desc: Vec<u16> = [Node::Pair, Node::Key, Node::KeySegment]
-        .into_iter()
-        .map(code)
-        .chain(values.iter().copied())
-        .collect();
-    let doc_desc: Vec<u16> = [Node::Table, Node::ArrayTable]
-        .into_iter()
-        .map(code)
-        .chain(inner_desc.iter().copied())
-        .collect();
-
+    let node_bits = |node| types::kind_bits(Kind::Node(node));
     let mut rows = Vec::with_capacity(13_usize);
-    for leaf in [
-        Node::KeySegment,
-        Node::String,
-        Node::Integer,
-        Node::Float,
-        Node::Boolean,
-        Node::Datetime,
-    ] {
-        rows.push(closure(code(leaf), &[], &[], &lexical));
+    for leaf in LEAF_NODES {
+        rows.push(WalkVocabulary::build_leaf_closure_row(
+            node_bits(leaf),
+            LEXICAL_RANGE,
+        ));
     }
-    let key_kids = [code(Node::KeySegment)];
-    rows.push(closure(code(Node::Key), &key_kids, &key_kids, &lexical));
-    rows.push(closure(code(Node::Array), &values, &inner_desc, &lexical));
-    let pair_only = [code(Node::Pair)];
-    rows.push(closure(
-        code(Node::InlineTable),
-        &pair_only,
-        &inner_desc,
-        &lexical,
+    rows.push(WalkVocabulary::build_closure_row(
+        node_bits(Node::Key),
+        &[Node::KeySegment],
+        &[Node::KeySegment],
+        node_bits,
+        LEXICAL_RANGE,
     ));
-    let pair_kids: Vec<u16> = core::iter::once(code(Node::Key))
-        .chain(values.iter().copied())
-        .collect();
-    rows.push(closure(code(Node::Pair), &pair_kids, &inner_desc, &lexical));
-    let table_kids = [code(Node::Key), code(Node::Pair)];
+    rows.push(WalkVocabulary::build_closure_row(
+        node_bits(Node::Array),
+        &VALUES,
+        &INNER_DESCENDANTS,
+        node_bits,
+        LEXICAL_RANGE,
+    ));
+    rows.push(WalkVocabulary::build_closure_row(
+        node_bits(Node::InlineTable),
+        &[Node::Pair],
+        &INNER_DESCENDANTS,
+        node_bits,
+        LEXICAL_RANGE,
+    ));
+    rows.push(WalkVocabulary::build_closure_row(
+        node_bits(Node::Pair),
+        &PAIR_CHILDREN,
+        &INNER_DESCENDANTS,
+        node_bits,
+        LEXICAL_RANGE,
+    ));
     for section in [Node::Table, Node::ArrayTable] {
-        rows.push(closure(code(section), &table_kids, &inner_desc, &lexical));
+        rows.push(WalkVocabulary::build_closure_row(
+            node_bits(section),
+            &[Node::Key, Node::Pair],
+            &INNER_DESCENDANTS,
+            node_bits,
+            LEXICAL_RANGE,
+        ));
     }
-    let doc_kids = [code(Node::Table), code(Node::ArrayTable), code(Node::Pair)];
-    rows.push(closure(
-        code(Node::Document),
-        &doc_kids,
-        &doc_desc,
-        &lexical,
+    rows.push(WalkVocabulary::build_closure_row(
+        node_bits(Node::Document),
+        &[Node::Table, Node::ArrayTable, Node::Pair],
+        &DOC_DESCENDANTS,
+        node_bits,
+        LEXICAL_RANGE,
     ));
     rows
 }

@@ -4,16 +4,18 @@ mod worker;
 
 use self::worker::{
     CompareOnlyStage, ExtractOnlyStage, MatchAndExtractStage, MatchOnlyStage, MergedStageOneOutput,
-    MultiWorkerFailure, StageOneRunner,
+    StageOneWorkload,
 };
 use super::errors::QueryError;
 use super::hosted_validate::{
     build_accepted_files_table, filter_hosted_for_rejected, validate_relations,
 };
+use super::scheduler::{WorkerFailure, run_scheduled_pool};
 use super::sealed::{CompiledStageOneMatch, SealedMultiFileQuery};
 use super::types::{
-    ActiveProfileRecorder, ExecutionWorkers, FileDiagnostic, FileFindings, ProfileRecorder,
-    ProfileRecording, QueryPoint, QuietProfileRecorder, RecordedProfile, RejectedFile, SourceFile,
+    ActiveProfileRecorder, BatchPath, ExecutionWorkers, FileDiagnostic, FileFindings,
+    ProfileRecorder, ProfileRecording, QueryPoint, QuietProfileRecorder, RecordedProfile,
+    RejectedFile, SourceFile,
 };
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_language::Flag;
@@ -79,11 +81,25 @@ impl MultiFileExecutionStats {
     }
 }
 
+/// Lightweight metadata for an additional corpus file exposed in the built-in `files` table
+/// without being parsed by this provider's Stage-1 syntax tree parser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CorpusFileMeta {
+    /// Repository-relative UTF-8 path of the file.
+    pub path: BatchPath,
+    /// Logical line count using the canonical Stage-1 `FileLines` line-start definition.
+    pub lines: u64,
+    /// Exact source byte length.
+    pub bytes: usize,
+}
+
 /// Multi-file 2-stage query request carrying source files, hosted tables, and rejection policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MultiFileRequest {
     /// Ordered repository source files to evaluate in Stage 1.
     pub files: Vec<SourceFile>,
+    /// Additional corpus files (e.g., other languages) exposed in the built-in `files` table.
+    pub additional_files: Vec<CorpusFileMeta>,
     /// Caller-supplied hosted relation tables visible to Stage-2 `compare` clauses.
     pub hosted_tables: Vec<RelationTable>,
     /// Whether to record granular Stage-1 execution counters.
@@ -155,9 +171,15 @@ pub trait MultiFileQueryUseCase {
 }
 
 /// Count logical lines using the canonical Stage-1 `FileLines` line-start definition.
+#[must_use]
+pub fn count_logical_lines(bytes: &[u8]) -> u64 {
+    super::hosted_validate::count_lines(bytes)
+}
+
+/// Count logical lines using the canonical Stage-1 `FileLines` line-start definition.
 #[cfg(test)]
 pub(super) fn count_lines(bytes: &[u8]) -> u64 {
-    super::hosted_validate::count_lines(bytes)
+    count_logical_lines(bytes)
 }
 
 /// 2-stage parallel multi-file query orchestrator bound strictly to a [`SealedMultiFileQuery`].
@@ -211,32 +233,44 @@ where
                 profile: R::finish(std::iter::empty()),
             });
         }
-        let worker_count = match self.workers {
-            ExecutionWorkers::Single => 1_usize,
-            ExecutionWorkers::Parallel(count) => count.get().min(files.len()).max(1_usize),
-        };
-        let mut order: Vec<usize> = (0_usize..files.len()).collect();
-        if worker_count > 1_usize {
-            order.sort_unstable_by(|&lhs, &rhs| {
-                let lhs_len = files.get(lhs).map_or(0_usize, |file| file.source.0.len());
-                let rhs_len = files.get(rhs).map_or(0_usize, |file| file.source.0.len());
-                rhs_len.cmp(&lhs_len).then_with(|| lhs.cmp(&rhs))
-            });
-        }
-        let runner =
-            StageOneRunner::new(&self.sealed, &self.instruments, files, &order, worker_count);
         let outputs = match (
             self.sealed.stage_one_match(),
             self.sealed.extract().is_empty(),
         ) {
-            (CompiledStageOneMatch::Absent, Flag::Raised) => runner.run::<CompareOnlyStage, R>(),
-            (CompiledStageOneMatch::Absent, Flag::Lowered) => runner.run::<ExtractOnlyStage, R>(),
-            (CompiledStageOneMatch::Present(_), Flag::Raised) => runner.run::<MatchOnlyStage, R>(),
+            (CompiledStageOneMatch::Absent, Flag::Raised) => {
+                let workload = StageOneWorkload::<P, I, CompareOnlyStage, R>::new(
+                    &self.sealed,
+                    &self.instruments,
+                    files,
+                );
+                run_scheduled_pool(&workload, files.len(), self.workers)
+            }
+            (CompiledStageOneMatch::Absent, Flag::Lowered) => {
+                let workload = StageOneWorkload::<P, I, ExtractOnlyStage, R>::new(
+                    &self.sealed,
+                    &self.instruments,
+                    files,
+                );
+                run_scheduled_pool(&workload, files.len(), self.workers)
+            }
+            (CompiledStageOneMatch::Present(_), Flag::Raised) => {
+                let workload = StageOneWorkload::<P, I, MatchOnlyStage, R>::new(
+                    &self.sealed,
+                    &self.instruments,
+                    files,
+                );
+                run_scheduled_pool(&workload, files.len(), self.workers)
+            }
             (CompiledStageOneMatch::Present(_), Flag::Lowered) => {
-                runner.run::<MatchAndExtractStage, R>()
+                let workload = StageOneWorkload::<P, I, MatchAndExtractStage, R>::new(
+                    &self.sealed,
+                    &self.instruments,
+                    files,
+                );
+                run_scheduled_pool(&workload, files.len(), self.workers)
             }
         };
-        let mut merged_failure = MultiWorkerFailure::None;
+        let mut merged_failure = WorkerFailure::None;
         let mut findings = Vec::new();
         let mut rejected_files = Vec::new();
         let mut diagnostics = Vec::new();
@@ -264,8 +298,8 @@ where
             worker_profiles.push(out.profile);
         }
         match merged_failure {
-            MultiWorkerFailure::None => {}
-            MultiWorkerFailure::Indexed { error, .. } | MultiWorkerFailure::Unindexed(error) => {
+            WorkerFailure::None => {}
+            WorkerFailure::Indexed { error, .. } | WorkerFailure::Unindexed(error) => {
                 return Err(MultiFileError::Query(error));
             }
         }
@@ -290,6 +324,7 @@ where
             self.sealed.expected_hosted_schemas(),
             &request.hosted_tables,
             &request.files,
+            &request.additional_files,
         )?;
         let mut stage_one = match request.recording {
             ProfileRecording::Off => {
@@ -299,6 +334,9 @@ where
                 self.collect_stage_one_with::<ActiveProfileRecorder>(&request.files)?
             }
         };
+        for file_findings in &mut stage_one.findings {
+            self.remap_file_findings(file_findings);
+        }
         let completeness = if stage_one.rejected_files.is_empty() {
             ComparisonCompleteness::Complete
         } else {
@@ -334,14 +372,20 @@ where
                 .collect();
             tables.push(build_accepted_files_table(
                 &request.files,
+                &request.additional_files,
                 &rejected_indices,
-            ));
+            )?);
             tables.extend(filter_hosted_for_rejected(
                 request.hosted_tables,
                 &rejected_paths,
             ));
-            self.compare_service
-                .execute(self.sealed.compare(), &tables)?
+            let mut hits = self
+                .compare_service
+                .execute(self.sealed.compare(), &tables)?;
+            for hit in &mut hits {
+                hit.rule.0 = self.sealed.map_compare_rule(hit.rule.0);
+            }
+            hits
         };
         Ok(MultiFileReport {
             files: stage_one.findings,
@@ -352,6 +396,13 @@ where
             stats: stage_one.stats,
             profile: stage_one.profile,
         })
+    }
+
+    /// Remap Stage-1 compact rule ordinals back to their original multi-rule pack ordinals.
+    fn remap_file_findings(&self, file_findings: &mut FileFindings) {
+        for hit in &mut file_findings.hits {
+            hit.rule.0 = self.sealed.map_match_rule(hit.rule.0);
+        }
     }
 }
 
@@ -366,13 +417,12 @@ where
         request: MultiFileRequest,
     ) -> Result<MultiFileReport, MultiFileError> {
         let start = self.instruments.enter(PointName::from(QueryPoint::Run));
-        let rows_in = u64::try_from(request.files.len()).unwrap_or(u64::MAX);
+        let rows_in = super::constants::usize_to_u64(request.files.len());
         let verdict = self.execute_multi(request);
         let rows_out = match &verdict {
-            Ok(report) => {
-                u64::try_from(report.files.len().saturating_add(report.compare_hits.len()))
-                    .unwrap_or(u64::MAX)
-            }
+            Ok(report) => super::constants::usize_to_u64(
+                report.files.len().saturating_add(report.compare_hits.len()),
+            ),
             Err(_) => 0_u64,
         };
         let counts = [

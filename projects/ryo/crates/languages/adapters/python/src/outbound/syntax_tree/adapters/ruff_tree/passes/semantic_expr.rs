@@ -3,7 +3,6 @@
 mod params;
 mod queue;
 
-use self::queue::ExprQueue;
 use super::super::types::IdentSlice;
 use super::semantic_driver::SemanticDriver;
 use super::semantic_types::{
@@ -19,6 +18,7 @@ use ruff_text_size::{Ranged as _, TextRange};
 use ryo_language::Flag;
 
 pub(super) use self::params::{bind_parameters, bind_type_params};
+pub(super) use self::queue::ExprQueue;
 
 /// Element expression(s) evaluated inside a comprehension or generator scope.
 #[derive(Clone, Copy)]
@@ -103,14 +103,14 @@ enum ExprWork<'ast> {
 }
 
 /// Cohesive iterative expression traversal pairing the active `SemanticDriver` with its worklist queue.
-struct ExprWalker<'ast, 'd, 's> {
+struct ExprWalker<'ast, 'd, 'q, 's> {
     /// Active semantic driver receiving bindings, references, and scope regions.
     driver: &'d mut SemanticDriver<'ast, 's>,
-    /// Owned LIFO worklist queue.
-    queue: ExprQueue<'ast>,
+    /// Borrowed reusable LIFO worklist queue.
+    queue: &'q mut ExprQueue<'ast>,
 }
 
-impl<'ast> ExprWalker<'ast, '_, '_> {
+impl<'ast> ExprWalker<'ast, '_, '_, '_> {
     /// Handle one popped `ExprWork::Expr` item.
     fn step_expr(&mut self, expr: &'ast Expr) -> Result<(), ArenaHandleError> {
         match expr {
@@ -271,9 +271,19 @@ impl<'ast> ExprWalker<'ast, '_, '_> {
         Ok(())
     }
 
-    /// Drain the iterative [`ExprWork`] queue without any native-stack recursion.
-    fn run(&mut self) -> Result<(), ArenaHandleError> {
-        while let Some(work) = self.queue.stack.pop() {
+    /// Drain the iterative [`ExprWork`] queue back down to `base`, truncating on early error.
+    fn run_to(&mut self, base: usize) -> Result<(), ArenaHandleError> {
+        let result = self.drain_to(base);
+        self.queue.stack.truncate(base);
+        result
+    }
+
+    /// Pop and execute [`ExprWork`] items down to `base` without any native-stack recursion.
+    fn drain_to(&mut self, base: usize) -> Result<(), ArenaHandleError> {
+        while self.queue.stack.len() > base {
+            let Some(work) = self.queue.stack.pop() else {
+                break;
+            };
             match work {
                 ExprWork::Expr(expr) => self.step_expr(expr)?,
                 ExprWork::Target(target, kind) => self.step_target(target, kind)?,
@@ -335,6 +345,7 @@ impl<'ast> ExprWalker<'ast, '_, '_> {
 /// Iteratively visit an assignment/loop/with target expression.
 pub(super) fn visit_target<'ast>(
     driver: &mut SemanticDriver<'ast, '_>,
+    queue: &mut ExprQueue<'ast>,
     root: &'ast Expr,
     kind: TargetBindingKind,
 ) -> Result<(), ArenaHandleError> {
@@ -352,29 +363,22 @@ pub(super) fn visit_target<'ast>(
             },
         );
     }
-    let mut walker = ExprWalker {
-        driver,
-        queue: ExprQueue::from_work(ExprWork::Target(root, kind)),
-    };
-    walker.run()
+    let base = queue.stack.len();
+    queue.stack.push(ExprWork::Target(root, kind));
+    let mut walker = ExprWalker { driver, queue };
+    walker.run_to(base)
 }
 
 /// Visit parameter defaults (eager) and annotations (eager or deferred under PEP 563 / `.pyi`).
 pub(super) fn visit_param_defaults_and_annotations<'ast>(
     driver: &mut SemanticDriver<'ast, '_>,
+    queue: &mut ExprQueue<'ast>,
     params: &'ast Parameters,
     policy: DeferredScopePolicy,
     enclosing_scope: ScopeId,
 ) -> Result<(), ArenaHandleError> {
     let header_scope = driver.arena.scope_id;
-    let mut queue = ExprQueue::with_capacity(
-        params
-            .posonlyargs
-            .len()
-            .saturating_add(params.args.len())
-            .saturating_add(params.kwonlyargs.len())
-            .saturating_add(2),
-    );
+    let base = queue.stack.len();
     params::push_param_defaults_and_annotations(
         params,
         policy,
@@ -382,40 +386,45 @@ pub(super) fn visit_param_defaults_and_annotations<'ast>(
         enclosing_scope,
         &mut queue.stack,
     );
+    if queue.stack.len() == base {
+        return Ok(());
+    }
     let mut walker = ExprWalker { driver, queue };
-    walker.run()
+    walker.run_to(base)
 }
 
 /// Iteratively visit a type annotation expression eagerly or defer under PEP 563 / `.pyi`.
 pub(super) fn visit_annotation<'ast>(
     driver: &mut SemanticDriver<'ast, '_>,
+    queue: &mut ExprQueue<'ast>,
     expr: &'ast Expr,
     policy: DeferredScopePolicy,
 ) -> Result<(), ArenaHandleError> {
-    let mut walker = ExprWalker {
-        driver,
-        queue: ExprQueue::from_work(ExprWork::Annotation(expr, policy)),
-    };
-    walker.run()
+    let base = queue.stack.len();
+    queue.stack.push(ExprWork::Annotation(expr, policy));
+    let mut walker = ExprWalker { driver, queue };
+    walker.run_to(base)
 }
 
 /// Iteratively visit call or class arguments.
 pub(super) fn visit_arguments<'ast>(
     driver: &mut SemanticDriver<'ast, '_>,
+    queue: &mut ExprQueue<'ast>,
     args: &'ast Arguments,
 ) -> Result<(), ArenaHandleError> {
     if args.args.is_empty() && args.keywords.is_empty() {
         return Ok(());
     }
-    let mut queue = ExprQueue::with_capacity(args.args.len() + args.keywords.len());
+    let base = queue.stack.len();
     queue.push_arguments(args);
     let mut walker = ExprWalker { driver, queue };
-    walker.run()
+    walker.run_to(base)
 }
 
 /// Iteratively visit one Python expression with zero native-stack recursion.
 pub(super) fn visit_expr<'ast>(
     driver: &mut SemanticDriver<'ast, '_>,
+    queue: &mut ExprQueue<'ast>,
     expr: &'ast Expr,
 ) -> Result<(), ArenaHandleError> {
     match expr {
@@ -458,11 +467,10 @@ pub(super) fn visit_expr<'ast>(
         | Expr::Tuple(_)
         | Expr::Slice(_)
         | Expr::Named(_) => {
-            let mut walker = ExprWalker {
-                driver,
-                queue: ExprQueue::from_work(ExprWork::Expr(expr)),
-            };
-            walker.run()
+            let base = queue.stack.len();
+            queue.stack.push(ExprWork::Expr(expr));
+            let mut walker = ExprWalker { driver, queue };
+            walker.run_to(base)
         }
     }
 }

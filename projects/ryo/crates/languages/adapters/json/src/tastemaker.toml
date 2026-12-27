@@ -1,1 +1,1 @@
-imports-allow = ["jsonc_parser::*"]
+imports-allow = ["jsonc_parser::*", "ryo_parser::*", "ryo_parser_json::*"]

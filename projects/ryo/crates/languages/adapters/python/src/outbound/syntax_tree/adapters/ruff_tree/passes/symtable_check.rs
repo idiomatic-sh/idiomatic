@@ -12,8 +12,8 @@ use super::super::constants::FUTURE_MODULE;
 use super::super::schemas;
 use super::symtable_decls::{self, BlockKind, ScopeDecls};
 use ruff_python_ast::{
-    ExceptHandler, Expr, MatchCase, Mod, Pattern, Stmt, StmtClassDef, StmtFunctionDef, TypeParam,
-    TypeParams,
+    ExceptHandler, Expr, MatchCase, Mod, Parameters, Pattern, Stmt, StmtClassDef, StmtFunctionDef,
+    TypeParam, TypeParams,
 };
 use ruff_text_size::{Ranged as _, TextRange};
 use rustc_hash::{FxBuildHasher, FxHashSet};
@@ -101,6 +101,15 @@ impl PatternBindings {
     }
 }
 
+/// Function parameter list attached to a lexical scope for `global`/`nonlocal` checks.
+#[derive(Clone, Copy)]
+enum ScopeParams<'a> {
+    /// Module or class scope without function parameters.
+    None,
+    /// Function scope carrying its AST parameter list.
+    Function(&'a Parameters),
+}
+
 /// Explicit heap worklist item driving iterative statement, lexical-scope, and pattern validation.
 enum SymStmtWork<'a> {
     /// Validate one Python statement in the active scope.
@@ -111,8 +120,8 @@ enum SymStmtWork<'a> {
         body: &'a [Stmt],
         /// Lexical block classification.
         block: BlockKind,
-        /// Function parameter names (empty for `Module`/`Class`).
-        param_names: FxHashSet<Cow<'a, str>>,
+        /// Function parameter list (empty for `Module`/`Class`).
+        params: ScopeParams<'a>,
     },
     /// Restore enclosing comprehension targets and walrus rule after leaving a nested scope.
     RestoreScope {
@@ -164,15 +173,11 @@ impl<'a> StmtWorklist<'a> {
 pub(in super::super) fn collect(module: &Mod, out: &mut Vec<ByteSpan>) {
     match module {
         Mod::Module(mod_body) => {
-            let mut checker = SymtableChecker {
-                future_annotations: symtable_decls::module_has_future_annotations(&mod_body.body),
-                comp_targets: Vec::new(),
-                walrus: WalrusRule::Allowed,
-                pat_bindings: PatternBindings::new(),
+            let mut checker = SymtableChecker::new(
+                symtable_decls::module_has_future_annotations(&mod_body.body),
                 out,
-            };
-            let empty_params = FxHashSet::with_hasher(FxBuildHasher);
-            checker.check_scope_decls(&mod_body.body, BlockKind::Module, &empty_params);
+            );
+            checker.check_scope_decls(&mod_body.body, BlockKind::Module, ScopeParams::None);
             let mut work = StmtWorklist(Vec::with_capacity(mod_body.body.len()));
             work.push_stmts(&mod_body.body);
             while let Some(item) = work.0.pop() {
@@ -207,12 +212,12 @@ pub(in super::super) fn collect(module: &Mod, out: &mut Vec<ByteSpan>) {
                     SymStmtWork::EnterScope {
                         body,
                         block,
-                        param_names,
+                        params,
                     } => {
                         let saved_comps = std::mem::take(&mut checker.comp_targets);
                         let saved_walrus = checker.walrus;
                         checker.walrus = WalrusRule::Allowed;
-                        checker.check_scope_decls(body, block, &param_names);
+                        checker.check_scope_decls(body, block, params);
                         work.0.push(SymStmtWork::RestoreScope {
                             comp_targets: saved_comps,
                             walrus: saved_walrus,
@@ -248,20 +253,57 @@ pub(in super::super) fn collect(module: &Mod, out: &mut Vec<ByteSpan>) {
             }
         }
         Mod::Expression(expr_mod) => {
-            let mut checker = SymtableChecker {
-                future_annotations: Flag::Lowered,
-                comp_targets: Vec::new(),
-                walrus: WalrusRule::Allowed,
-                pat_bindings: PatternBindings::new(),
-                out,
-            };
+            let mut checker = SymtableChecker::new(Flag::Lowered, out);
             expr::check_expr(&mut checker, &expr_mod.body);
         }
     }
 }
 
+/// Check `global` and `nonlocal` declarations against function parameters without per-function sets.
+fn check_param_decl_conflicts<'ast>(
+    decls: &ScopeDecls<'ast>,
+    params: &'ast Parameters,
+    globals: &FxHashSet<&str>,
+    ident_seen: &mut FxHashSet<Cow<'ast, str>>,
+    out: &mut Vec<ByteSpan>,
+) {
+    let param_count = expr::parameter_count(params);
+    if param_count == 0 {
+        return;
+    }
+    if param_count <= expr::SMALL_IDENT_SCAN_LIMIT {
+        for (name, range) in &decls.global_occurrences {
+            if expr::params_contain_nfkc(params, name.as_ref()) == Flag::Raised {
+                out.push(symtable_decls::span_of(*range));
+            }
+        }
+        for (name, range) in &decls.nonlocal_occurrences {
+            if expr::params_contain_nfkc(params, name.as_ref()) == Flag::Raised
+                && symtable_decls::has_name(globals, name.as_ref()) == Flag::Lowered
+            {
+                out.push(symtable_decls::span_of(*range));
+            }
+        }
+    } else {
+        ident_seen.clear();
+        expr::collect_param_nfkc_names(params, ident_seen);
+        for (name, range) in &decls.global_occurrences {
+            if symtable_decls::has_name(ident_seen, name.as_ref()) == Flag::Raised {
+                out.push(symtable_decls::span_of(*range));
+            }
+        }
+        for (name, range) in &decls.nonlocal_occurrences {
+            if symtable_decls::has_name(ident_seen, name.as_ref()) == Flag::Raised
+                && symtable_decls::has_name(globals, name.as_ref()) == Flag::Lowered
+            {
+                out.push(symtable_decls::span_of(*range));
+            }
+        }
+    }
+}
+
 /// Stateful iterative AST walker verifying `CPython` symtable and compile-time constraints.
-struct SymtableChecker<'out> {
+struct SymtableChecker<'ast, 'out> {
     /// Whether module-prologue `from __future__ import annotations` is active.
     future_annotations: Flag,
     /// Active comprehension iteration variable name sets from enclosing comprehensions.
@@ -270,38 +312,69 @@ struct SymtableChecker<'out> {
     walrus: WalrusRule,
     /// Reusable binding stacks for iterative `match` pattern validation.
     pat_bindings: PatternBindings,
+    /// Reusable LIFO expression worklist stack shared across the entire file.
+    expr_stack: Vec<expr::ExprCheckWork<'ast>>,
+    /// Reusable NFKC identifier set for large (`> 8`) keyword and parameter checks.
+    ident_seen: FxHashSet<Cow<'ast, str>>,
+    /// Reusable same-scope declaration collector cleared before each scope check.
+    scope_decls: ScopeDecls<'ast>,
+    /// Reusable statement traversal stack for `ScopeDecls::collect`.
+    decls_stack: Vec<&'ast Stmt>,
     /// Destination buffer for emitted diagnostic spans.
     out: &'out mut Vec<ByteSpan>,
 }
 
-impl SymtableChecker<'_> {
+impl<'ast, 'out> SymtableChecker<'ast, 'out> {
+    /// Construct a fresh per-file symtable checker with empty reusable scratch buffers.
+    fn new(future_annotations: Flag, out: &'out mut Vec<ByteSpan>) -> Self {
+        Self {
+            future_annotations,
+            comp_targets: Vec::new(),
+            walrus: WalrusRule::Allowed,
+            pat_bindings: PatternBindings::new(),
+            expr_stack: Vec::new(),
+            ident_seen: FxHashSet::with_hasher(FxBuildHasher),
+            scope_decls: ScopeDecls::empty(),
+            decls_stack: Vec::new(),
+            out,
+        }
+    }
+
     /// Validate all `global`/`nonlocal`/annotated declaration conflicts inside one scope body.
     fn check_scope_decls(
         &mut self,
-        body: &[Stmt],
+        body: &'ast [Stmt],
         block: BlockKind,
-        param_names: &FxHashSet<Cow<'_, str>>,
+        params: ScopeParams<'ast>,
     ) {
-        let mut decls = ScopeDecls::empty();
-        decls.collect(body, block, self.out);
-        let globals: FxHashSet<&str> = decls
+        self.scope_decls.clear();
+        self.scope_decls
+            .collect(body, block, &mut self.decls_stack, self.out);
+        if self.scope_decls.global_occurrences.is_empty()
+            && self.scope_decls.nonlocal_occurrences.is_empty()
+        {
+            return;
+        }
+        let globals: FxHashSet<&str> = self
+            .scope_decls
             .global_occurrences
             .iter()
             .map(|(name, _)| name.as_ref())
             .collect();
-        let nonlocals: FxHashSet<&str> = decls
+        let nonlocals: FxHashSet<&str> = self
+            .scope_decls
             .nonlocal_occurrences
             .iter()
             .map(|(name, _)| name.as_ref())
             .collect();
 
         if block != BlockKind::Module {
-            for (name, range) in &decls.nonlocal_occurrences {
+            for (name, range) in &self.scope_decls.nonlocal_occurrences {
                 if symtable_decls::has_name(&globals, name.as_ref()) == Flag::Raised {
                     self.out.push(symtable_decls::span_of(*range));
                 }
             }
-            for (name, range) in &decls.annotated_targets {
+            for (name, range) in &self.scope_decls.annotated_targets {
                 if symtable_decls::has_name(&globals, name.as_ref()) == Flag::Raised
                     || symtable_decls::has_name(&nonlocals, name.as_ref()) == Flag::Raised
                 {
@@ -310,24 +383,19 @@ impl SymtableChecker<'_> {
             }
         }
 
-        if block == BlockKind::Function && !param_names.is_empty() {
-            for (name, range) in &decls.global_occurrences {
-                if symtable_decls::has_name(param_names, name.as_ref()) == Flag::Raised {
-                    self.out.push(symtable_decls::span_of(*range));
-                }
-            }
-            for (name, range) in &decls.nonlocal_occurrences {
-                if symtable_decls::has_name(param_names, name.as_ref()) == Flag::Raised
-                    && symtable_decls::has_name(&globals, name.as_ref()) == Flag::Lowered
-                {
-                    self.out.push(symtable_decls::span_of(*range));
-                }
-            }
+        if let ScopeParams::Function(fn_params) = params {
+            check_param_decl_conflicts(
+                &self.scope_decls,
+                fn_params,
+                &globals,
+                &mut self.ident_seen,
+                self.out,
+            );
         }
     }
 
     /// Validate one non-control, non-scope-defining statement.
-    fn step_simple_stmt(&mut self, stmt: &Stmt) {
+    fn step_simple_stmt(&mut self, stmt: &'ast Stmt) {
         match stmt {
             Stmt::ImportFrom(imp) => {
                 if imp.is_lazy && imp.level == 0 && imp.module.as_deref() == Some(FUTURE_MODULE) {
@@ -402,7 +470,7 @@ impl SymtableChecker<'_> {
     }
 
     /// Queue branching/loop/with/match/try statement bodies and expressions onto `work`.
-    fn queue_control_stmt<'a>(&mut self, stmt: &'a Stmt, work: &mut StmtWorklist<'a>) {
+    fn queue_control_stmt(&mut self, stmt: &'ast Stmt, work: &mut StmtWorklist<'ast>) {
         if let Stmt::For(stmt_for) = stmt {
             self.check_bare_starred(&stmt_for.target);
             expr::check_expr(self, &stmt_for.target);
@@ -454,26 +522,26 @@ impl SymtableChecker<'_> {
     }
 
     /// Validate a function header and queue its body scope onto `work`.
-    fn queue_function_def<'a>(&mut self, func: &'a StmtFunctionDef, work: &mut StmtWorklist<'a>) {
+    fn queue_function_def(&mut self, func: &'ast StmtFunctionDef, work: &mut StmtWorklist<'ast>) {
         for dec in &func.decorator_list {
             expr::check_expr(self, &dec.expression);
         }
         if let Some(tp) = &func.type_params {
             self.check_type_params(tp);
         }
-        let param_names = expr::check_parameters(self, &func.parameters);
+        expr::check_parameters(self, &func.parameters);
         if let Some(ret) = &func.returns {
             expr::check_annotation(self, ret);
         }
         work.0.push(SymStmtWork::EnterScope {
             body: &func.body,
             block: BlockKind::Function,
-            param_names,
+            params: ScopeParams::Function(&func.parameters),
         });
     }
 
     /// Validate a class header and queue its body scope onto `work`.
-    fn queue_class_def<'a>(&mut self, cls: &'a StmtClassDef, work: &mut StmtWorklist<'a>) {
+    fn queue_class_def(&mut self, cls: &'ast StmtClassDef, work: &mut StmtWorklist<'ast>) {
         for dec in &cls.decorator_list {
             expr::check_expr(self, &dec.expression);
         }
@@ -486,12 +554,12 @@ impl SymtableChecker<'_> {
         work.0.push(SymStmtWork::EnterScope {
             body: &cls.body,
             block: BlockKind::Class,
-            param_names: FxHashSet::with_hasher(FxBuildHasher),
+            params: ScopeParams::None,
         });
     }
 
     /// Visit PEP 695 type parameters, forbidding walrus expressions in bounds and defaults.
-    fn check_type_params(&mut self, tp: &TypeParams) {
+    fn check_type_params(&mut self, tp: &'ast TypeParams) {
         for param in &tp.type_params {
             match param {
                 TypeParam::TypeVar(tv) => {
@@ -524,7 +592,7 @@ impl SymtableChecker<'_> {
     }
 
     /// Validate one `match` pattern node and queue its sub-patterns onto `work`.
-    fn step_pattern<'a>(&mut self, pat: &'a Pattern, work: &mut StmtWorklist<'a>) {
+    fn step_pattern(&mut self, pat: &'ast Pattern, work: &mut StmtWorklist<'ast>) {
         match pat {
             Pattern::MatchValue(node) => expr::check_expr(self, &node.value),
             Pattern::MatchSingleton(_) => {}

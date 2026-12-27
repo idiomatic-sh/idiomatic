@@ -3,8 +3,8 @@
 use super::constants::UNRESOLVED_FI;
 use super::interface::{MatcherServicePort, MatcherSessionServicePort};
 use super::types::{
-    Cand, MatchTarget, MatcherState, NodeStep, RootNode, RootTokenCache, RootTokenState, TimeStamp,
-    TokenRootAnchor, VmRun,
+    Cand, MatchTarget, MatcherState, MatcherWorkerScratch, NodeStep, RootNode, RootTokenCache,
+    RootTokenState, TimeStamp, TokenRootAnchor, VmRun,
 };
 use crate::direct_match::schema::{ClauseId, CompiledClause, MatcherTiming, Nanos};
 use instrumentation::{Instruments, PointName};
@@ -31,19 +31,24 @@ mod session_end_sub;
 mod sibling;
 mod sibling_items;
 
-/// Concrete `MatcherServicePort` retaining the instrumentation kit for per-file sessions.
+/// Concrete `MatcherServicePort` retaining instrumentation and reusable worker-local scratch buffers.
 pub(super) struct MatcherService<I> {
-    /// Instrumentation kit cloned or borrowed into per-file matcher sessions.
+    /// Instrumentation kit borrowed into per-file matcher sessions.
     instruments: I,
+    /// Lifetime-free reusable scratch buffers persisted across files on this worker.
+    scratch: MatcherWorkerScratch,
 }
 
 impl<I> MatcherService<I>
 where
     I: Instruments,
 {
-    /// Construct a `MatcherService` retaining `instruments`.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    /// Construct a `MatcherService` retaining `instruments` and empty reusable scratch buffers.
+    pub(super) fn new(instruments: I) -> Self {
+        Self {
+            instruments,
+            scratch: MatcherWorkerScratch::new(),
+        }
     }
 }
 
@@ -65,7 +70,7 @@ where
     }
 }
 
-/// Per-file bound matcher session borrowing the instrumentation kit, one live syntax tree, and reusable VM state.
+/// Per-file bound matcher session borrowing the instrumentation kit, worker scratch home, and one live syntax tree.
 pub(super) struct MatcherSessionService<'a, Owner, T>
 where
     Owner: MatcherServicePort,
@@ -73,6 +78,8 @@ where
 {
     /// Instrumentation kit for timing and leaf measurement.
     pub(super) instruments: &'a Owner::Kit,
+    /// Worker-local scratch storage reclaimed on drop so lifetime-free buffers persist across files.
+    scratch_home: &'a mut MatcherWorkerScratch,
     /// Borrowed syntax tree for structural navigation and fact queries.
     pub(super) tree: &'a T,
     /// Reusable per-file VM scratch buffers and caches.
@@ -84,12 +91,18 @@ where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    /// Construct a per-file matcher session borrowing `instruments` and `tree`.
-    pub(super) fn new(instruments: &'a Owner::Kit, tree: &'a T) -> Self {
+    /// Construct a per-file matcher session borrowing `instruments`, `scratch_home`, and `tree`.
+    pub(super) fn new(
+        instruments: &'a Owner::Kit,
+        scratch_home: &'a mut MatcherWorkerScratch,
+        tree: &'a T,
+    ) -> Self {
+        let state = cache::take_state(scratch_home);
         Self {
             instruments,
+            scratch_home,
             tree,
-            state: cache::new_state(),
+            state,
         }
     }
 
@@ -103,13 +116,24 @@ where
     }
 }
 
-impl<'a, Owner, T> From<(&'a Owner, &'a T)> for MatcherSessionService<'a, Owner, T>
+impl<Owner, T> Drop for MatcherSessionService<'_, Owner, T>
 where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    fn from((owner, tree): (&'a Owner, &'a T)) -> Self {
-        Self::new(owner.kit(), tree)
+    fn drop(&mut self) {
+        self.scratch_home.reclaim_from(&mut self.state);
+    }
+}
+
+impl<'a, I, T> From<(&'a mut MatcherService<I>, &'a T)>
+    for MatcherSessionService<'a, MatcherService<I>, T>
+where
+    I: Instruments,
+    T: SyntaxTreeServicePort,
+{
+    fn from((owner, tree): (&'a mut MatcherService<I>, &'a T)) -> Self {
+        Self::new(&owner.instruments, &mut owner.scratch, tree)
     }
 }
 
@@ -118,6 +142,11 @@ where
     Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
+    #[inline]
+    fn reset_for_program(&mut self) {
+        self.state.reset_for_program();
+    }
+
     #[inline]
     fn begin_node(&mut self, node: T::Node, cache_root_tokens: RootTokenCache) {
         self.state.root_node = RootNode::Bound(node);

@@ -21,7 +21,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, AnnotationKind, FactBytesMatch, FieldChild, KindMask, NodeFacts, NodeInterest,
     NodeLookup, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges, SyntaxToken, TokenKindMasks,
-    TokenSelection, TokenSignificance, WalkDecision,
+    TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
@@ -535,44 +535,12 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         let Some(slice) = lazy.tokens.get(start..end) else {
             return;
         };
-        match selection {
-            TokenSelection::All => out.extend_from_slice(slice),
-            TokenSelection::SignificantOnly => {
-                for &tok in slice {
-                    if tok.significance == TokenSignificance::Significant {
-                        out.push(tok);
-                    }
-                }
-            }
-            TokenSelection::Only(mask) => {
-                for &tok in slice {
-                    if mask[tok.kind] == Flag::Raised {
-                        out.push(tok);
-                    }
-                }
-            }
-        }
+        push_selected_tokens(slice, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
         let lazy = self.lazy_tokens();
-        match selection {
-            TokenSelection::All => out.extend_from_slice(&lazy.tokens),
-            TokenSelection::SignificantOnly => {
-                for &tok in &lazy.tokens {
-                    if tok.significance == TokenSignificance::Significant {
-                        out.push(tok);
-                    }
-                }
-            }
-            TokenSelection::Only(mask) => {
-                for &tok in &lazy.tokens {
-                    if mask[tok.kind] == Flag::Raised {
-                        out.push(tok);
-                    }
-                }
-            }
-        }
+        push_selected_tokens(&lazy.tokens, selection, out);
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -703,6 +671,23 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         let MdNode(_) = node;
         match edge {
             SemanticEdge::Declaration | SemanticEdge::Shadowed => Flag::Lowered,
+        }
+    }
+}
+
+/// Append all tokens from `slice` accepted by `selection` into `out`.
+fn push_selected_tokens(
+    slice: &[SyntaxToken],
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    if selection == TokenSelection::All {
+        out.extend_from_slice(slice);
+        return;
+    }
+    for &tok in slice {
+        if selection.accepts(tok.kind, tok.significance) == Flag::Raised {
+            out.push(tok);
         }
     }
 }

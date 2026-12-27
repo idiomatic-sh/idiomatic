@@ -1,370 +1,484 @@
-//! Pure-Rust Go vocabulary encoding, flat-node helpers, and checked coordinate conversions.
+//! Exhaustive `ryo_parser_go` -> `ryo_go` vocabulary projections and flat-node query helpers.
 
-use super::types::{
-    BindingNodeAction, DecodedNodeKind, FlatGoNode, GoNode, LexKind, NodeSlot, OpLookup, SourceText,
-};
+use super::types::{BindingNodeAction, GoFlatNode, GoNode, NodeSlot, SingleMatch, SourceText};
 use crate::domain::extras::types::Extra;
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::schema::{FieldChild, OperatorTag};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    FieldChild, KindMask, OperatorTag, SiblingEdges,
+};
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
+use ryo_parser::{NO_NODE, SiblingPosition};
+use ryo_parser_go::{
+    GoField, GoFlag, GoNodeKind, GoOperator, GoParseSummary, GoTokenKind, GoWhitespacePresence,
+};
 
-/// Checked coordinate conversion failure when a byte offset plus BOM exceeds `u32::MAX`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct OffsetOverflow;
-
-/// Convert a `u32` preorder index or byte offset into `usize` without `as`.
+/// Convert a `u32` preorder index or byte offset into `usize` without `as` or lossy fallbacks.
 #[inline]
 pub(super) fn u32_to_usize(value: u32) -> usize {
-    usize::try_from(value).unwrap_or(usize::MAX)
-}
-
-/// Convert a `usize` index or length into `u32` saturating at `u32::MAX` without `as`.
-#[inline]
-pub(super) fn usize_to_u32(value: usize) -> u32 {
-    u32::try_from(value).unwrap_or(u32::MAX)
-}
-
-/// Encode a Go AST [`Node`] into a compact 1-byte raw discriminant (`0..Node::COUNT`).
-#[inline]
-pub(super) fn encode_node(node: Node) -> u8 {
-    let bits = u16::from(syntax_types::kind_bits(Kind::Node(node)));
-    u8::try_from(bits).unwrap_or(u8::MAX)
-}
-
-/// Decode a compact 1-byte raw discriminant back to its Go AST [`Node`].
-#[inline]
-pub(super) fn decode_node(raw: u8) -> DecodedNodeKind {
-    match Node::from_repr(u16::from(raw)) {
-        Some(node) => DecodedNodeKind::Known(node),
-        None => DecodedNodeKind::Unknown,
+    match usize::try_from(value) {
+        Ok(wide) => wide,
+        Err(_) => usize::MAX,
     }
 }
 
-/// Convert a packed 1-byte `Node` tag directly to its Ryo [`KindBits`].
+/// Convert a `usize` arena node index into a valid non-sentinel `u32` (`< NO_NODE`), failing loudly on overflow.
 #[inline]
-pub(super) fn flat_kind_bits(raw: u8) -> KindBits {
-    match decode_node(raw) {
-        DecodedNodeKind::Known(node) => syntax_types::kind_bits(Kind::Node(node)),
-        DecodedNodeKind::Unknown => syntax_types::kind_bits(Kind::Extra(Extra::Error)),
-    }
-}
-
-/// Encode a Go structural [`Role`] into a compact 1-byte raw discriminant (`0..Role::COUNT`).
-#[inline]
-pub(super) fn encode_role(role: Role) -> u8 {
-    let code = FieldCode::from(role).0;
-    u8::try_from(code).unwrap_or(0_u8)
-}
-
-/// Decode a compact 1-byte raw role discriminant directly to [`FieldCode`].
-#[inline]
-pub(super) fn flat_field_code(raw: u8) -> FieldCode {
-    FieldCode(u16::from(raw))
-}
-
-/// Encode an optional operator [`Token`] into a compact 1-byte raw tag (`0` = absent).
-#[inline]
-pub(super) fn encode_op(tok: Token) -> u8 {
-    let base = u16::from(syntax_types::kind_bits(Kind::Token(Token::Comment)));
-    let code = u16::from(syntax_types::kind_bits(Kind::Token(tok)));
-    let offset = code.saturating_sub(base).saturating_add(1_u16);
-    u8::try_from(offset).unwrap_or(0_u8)
-}
-
-/// Decode a compact 1-byte operator raw tag back to [`OpLookup`].
-#[inline]
-pub(super) fn decode_op(raw: u8) -> OpLookup {
-    if raw == 0_u8 {
-        return OpLookup::Absent;
-    }
-    let idx = u16::from(raw.saturating_sub(1_u8));
-    match Token::from_repr(idx) {
-        Some(tok) => OpLookup::Present(tok),
-        None => OpLookup::Absent,
-    }
-}
-
-/// Resolve the Ryo [`OperatorTag`] carried by a [`FlatGoNode`] in O(1).
-#[inline]
-pub(super) fn flat_operator_tag(flat: FlatGoNode) -> OperatorTag {
-    if flat.op_raw == 0_u8 {
-        return OperatorTag::Absent;
-    }
-    let DecodedNodeKind::Known(node) = decode_node(flat.kind_raw) else {
-        return OperatorTag::Absent;
+pub(super) fn try_node_index(value: usize) -> Result<u32, WalkError> {
+    let Ok(idx) = u32::try_from(value) else {
+        return Err(WalkError::Library);
     };
-    if node == Node::ReceiveStatement {
+    if idx == NO_NODE {
+        return Err(WalkError::Library);
+    }
+    Ok(idx)
+}
+
+/// Exhaustive compile-time projection from all 106 [`GoNodeKind`] variants to [`Node`].
+macro_rules! map_go_node_kind {
+    ($kind:expr) => {
+        match $kind {
+            GoNodeKind::ArgumentList => Node::ArgumentList,
+            GoNodeKind::ArrayType => Node::ArrayType,
+            GoNodeKind::AssignmentStatement => Node::AssignmentStatement,
+            GoNodeKind::BinaryExpression => Node::BinaryExpression,
+            GoNodeKind::BlankIdentifier => Node::BlankIdentifier,
+            GoNodeKind::Block => Node::Block,
+            GoNodeKind::BreakStatement => Node::BreakStatement,
+            GoNodeKind::CallExpression => Node::CallExpression,
+            GoNodeKind::ChannelType => Node::ChannelType,
+            GoNodeKind::CommunicationCase => Node::CommunicationCase,
+            GoNodeKind::CompositeLiteral => Node::CompositeLiteral,
+            GoNodeKind::ConstDeclaration => Node::ConstDeclaration,
+            GoNodeKind::ConstSpec => Node::ConstSpec,
+            GoNodeKind::ContinueStatement => Node::ContinueStatement,
+            GoNodeKind::DecStatement => Node::DecStatement,
+            GoNodeKind::DefaultCase => Node::DefaultCase,
+            GoNodeKind::DeferStatement => Node::DeferStatement,
+            GoNodeKind::Dot => Node::Dot,
+            GoNodeKind::EmptyStatement => Node::EmptyStatement,
+            GoNodeKind::EscapeSequence => Node::EscapeSequence,
+            GoNodeKind::ExpressionCase => Node::ExpressionCase,
+            GoNodeKind::ExpressionList => Node::ExpressionList,
+            GoNodeKind::ExpressionStatement => Node::ExpressionStatement,
+            GoNodeKind::ExpressionSwitchStatement => Node::ExpressionSwitchStatement,
+            GoNodeKind::FallthroughStatement => Node::FallthroughStatement,
+            GoNodeKind::False => Node::False,
+            GoNodeKind::FieldDeclaration => Node::FieldDeclaration,
+            GoNodeKind::FieldDeclarationList => Node::FieldDeclarationList,
+            GoNodeKind::FieldIdentifier => Node::FieldIdentifier,
+            GoNodeKind::FloatLiteral => Node::FloatLiteral,
+            GoNodeKind::ForClause => Node::ForClause,
+            GoNodeKind::ForStatement => Node::ForStatement,
+            GoNodeKind::FuncLiteral => Node::FuncLiteral,
+            GoNodeKind::FunctionDeclaration => Node::FunctionDeclaration,
+            GoNodeKind::FunctionType => Node::FunctionType,
+            GoNodeKind::GenericType => Node::GenericType,
+            GoNodeKind::GoStatement => Node::GoStatement,
+            GoNodeKind::GotoStatement => Node::GotoStatement,
+            GoNodeKind::Identifier => Node::Identifier,
+            GoNodeKind::IfStatement => Node::IfStatement,
+            GoNodeKind::ImaginaryLiteral => Node::ImaginaryLiteral,
+            GoNodeKind::ImplicitLengthArrayType => Node::ImplicitLengthArrayType,
+            GoNodeKind::ImportDeclaration => Node::ImportDeclaration,
+            GoNodeKind::ImportSpec => Node::ImportSpec,
+            GoNodeKind::ImportSpecList => Node::ImportSpecList,
+            GoNodeKind::IncStatement => Node::IncStatement,
+            GoNodeKind::IndexExpression => Node::IndexExpression,
+            GoNodeKind::IntLiteral => Node::IntLiteral,
+            GoNodeKind::InterfaceType => Node::InterfaceType,
+            GoNodeKind::InterpretedStringLiteral => Node::InterpretedStringLiteral,
+            GoNodeKind::InterpretedStringLiteralContent => Node::InterpretedStringLiteralContent,
+            GoNodeKind::Iota => Node::Iota,
+            GoNodeKind::KeyedElement => Node::KeyedElement,
+            GoNodeKind::LabelName => Node::LabelName,
+            GoNodeKind::LabeledStatement => Node::LabeledStatement,
+            GoNodeKind::LiteralElement => Node::LiteralElement,
+            GoNodeKind::LiteralValue => Node::LiteralValue,
+            GoNodeKind::MapType => Node::MapType,
+            GoNodeKind::MethodDeclaration => Node::MethodDeclaration,
+            GoNodeKind::MethodElem => Node::MethodElem,
+            GoNodeKind::NegatedType => Node::NegatedType,
+            GoNodeKind::Nil => Node::Nil,
+            GoNodeKind::PackageClause => Node::PackageClause,
+            GoNodeKind::PackageIdentifier => Node::PackageIdentifier,
+            GoNodeKind::ParameterDeclaration => Node::ParameterDeclaration,
+            GoNodeKind::ParameterList => Node::ParameterList,
+            GoNodeKind::ParenthesizedExpression => Node::ParenthesizedExpression,
+            GoNodeKind::ParenthesizedType => Node::ParenthesizedType,
+            GoNodeKind::PointerType => Node::PointerType,
+            GoNodeKind::QualifiedType => Node::QualifiedType,
+            GoNodeKind::RangeClause => Node::RangeClause,
+            GoNodeKind::RawStringLiteral => Node::RawStringLiteral,
+            GoNodeKind::RawStringLiteralContent => Node::RawStringLiteralContent,
+            GoNodeKind::ReceiveStatement => Node::ReceiveStatement,
+            GoNodeKind::ReturnStatement => Node::ReturnStatement,
+            GoNodeKind::RuneLiteral => Node::RuneLiteral,
+            GoNodeKind::SelectStatement => Node::SelectStatement,
+            GoNodeKind::SelectorExpression => Node::SelectorExpression,
+            GoNodeKind::SendStatement => Node::SendStatement,
+            GoNodeKind::ShortVarDeclaration => Node::ShortVarDeclaration,
+            GoNodeKind::SliceExpression => Node::SliceExpression,
+            GoNodeKind::SliceType => Node::SliceType,
+            GoNodeKind::SourceFile => Node::SourceFile,
+            GoNodeKind::StatementList => Node::StatementList,
+            GoNodeKind::StructType => Node::StructType,
+            GoNodeKind::True => Node::True,
+            GoNodeKind::TypeAlias => Node::TypeAlias,
+            GoNodeKind::TypeArguments => Node::TypeArguments,
+            GoNodeKind::TypeAssertionExpression => Node::TypeAssertionExpression,
+            GoNodeKind::TypeCase => Node::TypeCase,
+            GoNodeKind::TypeConstraint => Node::TypeConstraint,
+            GoNodeKind::TypeConversionExpression => Node::TypeConversionExpression,
+            GoNodeKind::TypeDeclaration => Node::TypeDeclaration,
+            GoNodeKind::TypeElem => Node::TypeElem,
+            GoNodeKind::TypeIdentifier => Node::TypeIdentifier,
+            GoNodeKind::TypeInstantiationExpression => Node::TypeInstantiationExpression,
+            GoNodeKind::TypeParameterDeclaration => Node::TypeParameterDeclaration,
+            GoNodeKind::TypeParameterList => Node::TypeParameterList,
+            GoNodeKind::TypeSpec => Node::TypeSpec,
+            GoNodeKind::TypeSwitchStatement => Node::TypeSwitchStatement,
+            GoNodeKind::UnaryExpression => Node::UnaryExpression,
+            GoNodeKind::VarDeclaration => Node::VarDeclaration,
+            GoNodeKind::VarSpec => Node::VarSpec,
+            GoNodeKind::VarSpecList => Node::VarSpecList,
+            GoNodeKind::VariadicArgument => Node::VariadicArgument,
+            GoNodeKind::VariadicParameterDeclaration => Node::VariadicParameterDeclaration,
+        }
+    };
+}
+
+/// Map a standalone [`GoNodeKind`] exhaustively onto this provider's [`Node`] vocabulary.
+#[inline]
+pub(super) const fn go_node_to_node(kind: GoNodeKind) -> Node {
+    map_go_node_kind!(kind)
+}
+
+/// Map a standalone [`GoField`] exhaustively onto this provider's [`Role`] vocabulary.
+#[inline]
+pub(super) const fn go_field_to_role(field: GoField) -> Role {
+    match field {
+        GoField::None => Role::None,
+        GoField::Alias => Role::Alias,
+        GoField::Alternative => Role::Alternative,
+        GoField::Arguments => Role::Arguments,
+        GoField::Body => Role::Body,
+        GoField::Capacity => Role::Capacity,
+        GoField::Channel => Role::Channel,
+        GoField::Communication => Role::Communication,
+        GoField::Condition => Role::Condition,
+        GoField::Consequence => Role::Consequence,
+        GoField::Element => Role::Element,
+        GoField::End => Role::End,
+        GoField::Field => Role::Field,
+        GoField::Function => Role::Function,
+        GoField::Index => Role::Index,
+        GoField::Initializer => Role::Initializer,
+        GoField::Key => Role::Key,
+        GoField::Label => Role::Label,
+        GoField::Left => Role::Left,
+        GoField::Length => Role::Length,
+        GoField::Name => Role::Name,
+        GoField::Operand => Role::Operand,
+        GoField::Operator => Role::Operator,
+        GoField::Package => Role::Package,
+        GoField::Parameters => Role::Parameters,
+        GoField::Path => Role::Path,
+        GoField::Receiver => Role::Receiver,
+        GoField::Result => Role::Result,
+        GoField::Right => Role::Right,
+        GoField::Start => Role::Start,
+        GoField::Tag => Role::Tag,
+        GoField::Type => Role::Type,
+        GoField::TypeArguments => Role::TypeArguments,
+        GoField::TypeParameters => Role::TypeParameters,
+        GoField::Update => Role::Update,
+        GoField::Value => Role::Value,
+    }
+}
+
+/// Map a standalone [`GoTokenKind`] exhaustively onto this provider's [`Token`] vocabulary.
+#[inline]
+pub(super) const fn go_token_to_token(tok: GoTokenKind) -> Token {
+    match tok {
+        GoTokenKind::Comment => Token::Comment,
+        GoTokenKind::Add => Token::Add,
+        GoTokenKind::Sub => Token::Sub,
+        GoTokenKind::Mul => Token::Mul,
+        GoTokenKind::Quo => Token::Quo,
+        GoTokenKind::Rem => Token::Rem,
+        GoTokenKind::And => Token::And,
+        GoTokenKind::Or => Token::Or,
+        GoTokenKind::Xor => Token::Xor,
+        GoTokenKind::Shl => Token::Shl,
+        GoTokenKind::Shr => Token::Shr,
+        GoTokenKind::AndNot => Token::AndNot,
+        GoTokenKind::AddAssign => Token::AddAssign,
+        GoTokenKind::SubAssign => Token::SubAssign,
+        GoTokenKind::MulAssign => Token::MulAssign,
+        GoTokenKind::QuoAssign => Token::QuoAssign,
+        GoTokenKind::RemAssign => Token::RemAssign,
+        GoTokenKind::AndAssign => Token::AndAssign,
+        GoTokenKind::OrAssign => Token::OrAssign,
+        GoTokenKind::XorAssign => Token::XorAssign,
+        GoTokenKind::ShlAssign => Token::ShlAssign,
+        GoTokenKind::ShrAssign => Token::ShrAssign,
+        GoTokenKind::AndNotAssign => Token::AndNotAssign,
+        GoTokenKind::Land => Token::Land,
+        GoTokenKind::Lor => Token::Lor,
+        GoTokenKind::Arrow => Token::Arrow,
+        GoTokenKind::Inc => Token::Inc,
+        GoTokenKind::Dec => Token::Dec,
+        GoTokenKind::Eql => Token::Eql,
+        GoTokenKind::Lss => Token::Lss,
+        GoTokenKind::Gtr => Token::Gtr,
+        GoTokenKind::Assign => Token::Assign,
+        GoTokenKind::Not => Token::Not,
+        GoTokenKind::Neq => Token::Neq,
+        GoTokenKind::Leq => Token::Leq,
+        GoTokenKind::Geq => Token::Geq,
+        GoTokenKind::Define => Token::Define,
+        GoTokenKind::Ellipsis => Token::Ellipsis,
+        GoTokenKind::Lparen => Token::Lparen,
+        GoTokenKind::Lbrack => Token::Lbrack,
+        GoTokenKind::Lbrace => Token::Lbrace,
+        GoTokenKind::Comma => Token::Comma,
+        GoTokenKind::Period => Token::Period,
+        GoTokenKind::Rparen => Token::Rparen,
+        GoTokenKind::Rbrack => Token::Rbrack,
+        GoTokenKind::Rbrace => Token::Rbrace,
+        GoTokenKind::Semicolon => Token::Semicolon,
+        GoTokenKind::Colon => Token::Colon,
+        GoTokenKind::Tilde => Token::Tilde,
+        GoTokenKind::DoubleQuote => Token::DoubleQuote,
+        GoTokenKind::Backtick => Token::Backtick,
+        GoTokenKind::Break => Token::Break,
+        GoTokenKind::Case => Token::Case,
+        GoTokenKind::Chan => Token::Chan,
+        GoTokenKind::Const => Token::Const,
+        GoTokenKind::Continue => Token::Continue,
+        GoTokenKind::Default => Token::Default,
+        GoTokenKind::Defer => Token::Defer,
+        GoTokenKind::Else => Token::Else,
+        GoTokenKind::Fallthrough => Token::Fallthrough,
+        GoTokenKind::For => Token::For,
+        GoTokenKind::Func => Token::Func,
+        GoTokenKind::Go => Token::Go,
+        GoTokenKind::Goto => Token::Goto,
+        GoTokenKind::If => Token::If,
+        GoTokenKind::Import => Token::Import,
+        GoTokenKind::Interface => Token::Interface,
+        GoTokenKind::Map => Token::Map,
+        GoTokenKind::Package => Token::Package,
+        GoTokenKind::Range => Token::Range,
+        GoTokenKind::Return => Token::Return,
+        GoTokenKind::Select => Token::Select,
+        GoTokenKind::Struct => Token::Struct,
+        GoTokenKind::Switch => Token::Switch,
+        GoTokenKind::Type => Token::Type,
+        GoTokenKind::Var => Token::Var,
+    }
+}
+
+/// Convert a [`GoNodeKind`] directly to its Ryo [`KindBits`].
+#[inline]
+pub(super) fn flat_kind_bits(kind: GoNodeKind) -> KindBits {
+    syntax_types::kind_bits(Kind::Node(go_node_to_node(kind)))
+}
+
+/// Convert a [`GoField`] directly to its Ryo [`FieldCode`].
+#[inline]
+pub(super) fn flat_field_code(field: GoField) -> FieldCode {
+    FieldCode::from(go_field_to_role(field))
+}
+
+/// Map a [`SiblingPosition`] directly to [`SiblingEdges`].
+#[inline]
+pub(super) const fn sibling_edges_of(pos: SiblingPosition) -> SiblingEdges {
+    match pos {
+        SiblingPosition::Only => SiblingEdges::Neither,
+        SiblingPosition::First => SiblingEdges::NoPrev,
+        SiblingPosition::Middle => SiblingEdges::Both,
+        SiblingPosition::Last => SiblingEdges::NoNext,
+    }
+}
+
+/// Resolve the Ryo [`OperatorTag`] carried by a flat Go node in O(1).
+#[inline]
+pub(super) fn flat_operator_tag(kind: GoNodeKind, op: GoOperator) -> OperatorTag {
+    if kind == GoNodeKind::ReceiveStatement {
         return OperatorTag::Absent;
     }
-    match decode_op(flat.op_raw) {
-        OpLookup::Present(tok) => OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(tok))),
-        OpLookup::Absent => OperatorTag::Absent,
+    match op {
+        GoOperator::Token(tok) => {
+            OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(go_token_to_token(tok))))
+        }
+        GoOperator::None => OperatorTag::Absent,
     }
 }
 
-/// Map a lexical token kind to its vocabulary [`Token`], if it is a direct anonymous token.
+/// Materialize the Ryo [`KindMask`] from a [`GoParseSummary`]'s 128-bit token mask.
+pub(super) fn build_token_mask(summary: GoParseSummary) -> KindMask {
+    let mut mask = KindMask::EMPTY;
+    if summary.whitespace == GoWhitespacePresence::Present {
+        mask.extend([syntax_types::kind_bits(Kind::Extra(Extra::Whitespace))]);
+    }
+    let mut remaining = summary.tokens.bits();
+    while remaining != 0_u128 {
+        let shift = remaining.trailing_zeros();
+        if let Ok(idx) = usize::try_from(shift)
+            && let Some(&go_tok) = GoTokenKind::ALL.get(idx)
+        {
+            mask.extend([syntax_types::kind_bits(Kind::Token(go_token_to_token(
+                go_tok,
+            )))]);
+        }
+        remaining &= remaining - 1_u128;
+    }
+    mask
+}
+
+/// Whether `kind` is guaranteed to have zero direct named child productions.
 #[inline]
-pub(super) const fn lex_to_token(kind: LexKind) -> OpLookup {
-    match kind {
-        LexKind::Add => OpLookup::Present(Token::Add),
-        LexKind::Sub => OpLookup::Present(Token::Sub),
-        LexKind::Mul => OpLookup::Present(Token::Mul),
-        LexKind::Quo => OpLookup::Present(Token::Quo),
-        LexKind::Rem => OpLookup::Present(Token::Rem),
-        LexKind::And => OpLookup::Present(Token::And),
-        LexKind::Or => OpLookup::Present(Token::Or),
-        LexKind::Xor => OpLookup::Present(Token::Xor),
-        LexKind::Shl => OpLookup::Present(Token::Shl),
-        LexKind::Shr => OpLookup::Present(Token::Shr),
-        LexKind::AndNot => OpLookup::Present(Token::AndNot),
-        LexKind::AddAssign => OpLookup::Present(Token::AddAssign),
-        LexKind::SubAssign => OpLookup::Present(Token::SubAssign),
-        LexKind::MulAssign => OpLookup::Present(Token::MulAssign),
-        LexKind::QuoAssign => OpLookup::Present(Token::QuoAssign),
-        LexKind::RemAssign => OpLookup::Present(Token::RemAssign),
-        LexKind::AndAssign => OpLookup::Present(Token::AndAssign),
-        LexKind::OrAssign => OpLookup::Present(Token::OrAssign),
-        LexKind::XorAssign => OpLookup::Present(Token::XorAssign),
-        LexKind::ShlAssign => OpLookup::Present(Token::ShlAssign),
-        LexKind::ShrAssign => OpLookup::Present(Token::ShrAssign),
-        LexKind::AndNotAssign => OpLookup::Present(Token::AndNotAssign),
-        LexKind::Land => OpLookup::Present(Token::Land),
-        LexKind::Lor => OpLookup::Present(Token::Lor),
-        LexKind::Arrow => OpLookup::Present(Token::Arrow),
-        LexKind::Inc => OpLookup::Present(Token::Inc),
-        LexKind::Dec => OpLookup::Present(Token::Dec),
-        LexKind::Eql => OpLookup::Present(Token::Eql),
-        LexKind::Lss => OpLookup::Present(Token::Lss),
-        LexKind::Gtr => OpLookup::Present(Token::Gtr),
-        LexKind::Assign => OpLookup::Present(Token::Assign),
-        LexKind::Not => OpLookup::Present(Token::Not),
-        LexKind::Neq => OpLookup::Present(Token::Neq),
-        LexKind::Leq => OpLookup::Present(Token::Leq),
-        LexKind::Geq => OpLookup::Present(Token::Geq),
-        LexKind::Define => OpLookup::Present(Token::Define),
-        LexKind::Ellipsis => OpLookup::Present(Token::Ellipsis),
-        LexKind::Lparen => OpLookup::Present(Token::Lparen),
-        LexKind::Lbrack => OpLookup::Present(Token::Lbrack),
-        LexKind::Lbrace => OpLookup::Present(Token::Lbrace),
-        LexKind::Comma => OpLookup::Present(Token::Comma),
-        LexKind::Period => OpLookup::Present(Token::Period),
-        LexKind::Rparen => OpLookup::Present(Token::Rparen),
-        LexKind::Rbrack => OpLookup::Present(Token::Rbrack),
-        LexKind::Rbrace => OpLookup::Present(Token::Rbrace),
-        LexKind::Semi => OpLookup::Present(Token::Semicolon),
-        LexKind::Colon => OpLookup::Present(Token::Colon),
-        LexKind::Tilde => OpLookup::Present(Token::Tilde),
-        LexKind::KwBreak => OpLookup::Present(Token::Break),
-        LexKind::KwCase => OpLookup::Present(Token::Case),
-        LexKind::KwChan => OpLookup::Present(Token::Chan),
-        LexKind::KwConst => OpLookup::Present(Token::Const),
-        LexKind::KwContinue => OpLookup::Present(Token::Continue),
-        LexKind::KwDefault => OpLookup::Present(Token::Default),
-        LexKind::KwDefer => OpLookup::Present(Token::Defer),
-        LexKind::KwElse => OpLookup::Present(Token::Else),
-        LexKind::KwFallthrough => OpLookup::Present(Token::Fallthrough),
-        LexKind::KwFor => OpLookup::Present(Token::For),
-        LexKind::KwFunc => OpLookup::Present(Token::Func),
-        LexKind::KwGo => OpLookup::Present(Token::Go),
-        LexKind::KwGoto => OpLookup::Present(Token::Goto),
-        LexKind::KwIf => OpLookup::Present(Token::If),
-        LexKind::KwImport => OpLookup::Present(Token::Import),
-        LexKind::KwInterface => OpLookup::Present(Token::Interface),
-        LexKind::KwMap => OpLookup::Present(Token::Map),
-        LexKind::KwPackage => OpLookup::Present(Token::Package),
-        LexKind::KwRange => OpLookup::Present(Token::Range),
-        LexKind::KwReturn => OpLookup::Present(Token::Return),
-        LexKind::KwSelect => OpLookup::Present(Token::Select),
-        LexKind::KwStruct => OpLookup::Present(Token::Struct),
-        LexKind::KwSwitch => OpLookup::Present(Token::Switch),
-        LexKind::KwType => OpLookup::Present(Token::Type),
-        LexKind::KwVar => OpLookup::Present(Token::Var),
-        LexKind::Eof
-        | LexKind::AsiSemi
-        | LexKind::Ident
-        | LexKind::IntLit
-        | LexKind::FloatLit
-        | LexKind::ImagLit
-        | LexKind::RuneLit
-        | LexKind::StringLit
-        | LexKind::RawStringLit => OpLookup::Absent,
-    }
-}
-
-/// Whether `node` is guaranteed to have zero direct named child productions.
-pub(super) const fn is_leaf_node(node: Node) -> Flag {
-    if matches!(
-        node,
-        Node::BlankIdentifier
-            | Node::Dot
-            | Node::EmptyStatement
-            | Node::EscapeSequence
-            | Node::FallthroughStatement
-            | Node::False
-            | Node::FieldIdentifier
-            | Node::FloatLiteral
-            | Node::Identifier
-            | Node::ImaginaryLiteral
-            | Node::IntLiteral
-            | Node::InterpretedStringLiteralContent
-            | Node::Iota
-            | Node::LabelName
-            | Node::Nil
-            | Node::PackageIdentifier
-            | Node::RawStringLiteralContent
-            | Node::RuneLiteral
-            | Node::True
-            | Node::TypeIdentifier
-    ) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Whether the packed `FlatGoNode` kind is guaranteed leaf.
-#[inline]
-pub(super) fn flat_is_leaf(raw: u8) -> Flag {
-    match decode_node(raw) {
-        DecodedNodeKind::Known(node) => is_leaf_node(node),
-        DecodedNodeKind::Unknown => Flag::Raised,
+pub(super) const fn flat_is_leaf(kind: GoNodeKind) -> Flag {
+    match kind.is_leaf() {
+        GoFlag::Yes => Flag::Raised,
+        GoFlag::No => Flag::Lowered,
     }
 }
 
 /// Precompute the binding-walk action for Go declaration and expression productions.
-const fn binding_decl_or_expr_action(node: Node) -> BindingNodeAction {
-    if matches!(node, Node::SelectorExpression) {
+const fn binding_decl_or_expr_action(kind: GoNodeKind) -> BindingNodeAction {
+    if matches!(kind, GoNodeKind::SelectorExpression) {
         return BindingNodeAction::Selector;
     }
-    if matches!(node, Node::ParenthesizedExpression) {
+    if matches!(kind, GoNodeKind::ParenthesizedExpression) {
         return BindingNodeAction::Paren;
     }
-    if matches!(node, Node::QualifiedType) {
+    if matches!(kind, GoNodeKind::QualifiedType) {
         return BindingNodeAction::QualifiedType;
     }
-    if matches!(node, Node::ShortVarDeclaration) {
+    if matches!(kind, GoNodeKind::ShortVarDeclaration) {
         return BindingNodeAction::ShortVar;
     }
-    if matches!(node, Node::RangeClause | Node::ReceiveStatement) {
+    if matches!(kind, GoNodeKind::RangeClause | GoNodeKind::ReceiveStatement) {
         return BindingNodeAction::RangeOrReceive;
     }
-    if matches!(node, Node::AssignmentStatement) {
+    if matches!(kind, GoNodeKind::AssignmentStatement) {
         return BindingNodeAction::Assign;
     }
-    if matches!(node, Node::IncStatement | Node::DecStatement) {
+    if matches!(kind, GoNodeKind::IncStatement | GoNodeKind::DecStatement) {
         return BindingNodeAction::IncDec;
     }
-    if matches!(node, Node::VarSpec) {
+    if matches!(kind, GoNodeKind::VarSpec) {
         return BindingNodeAction::VarSpec;
     }
-    if matches!(node, Node::ConstSpec) {
+    if matches!(kind, GoNodeKind::ConstSpec) {
         return BindingNodeAction::ConstSpec;
     }
-    if matches!(node, Node::TypeSpec | Node::TypeAlias) {
+    if matches!(kind, GoNodeKind::TypeSpec | GoNodeKind::TypeAlias) {
         return BindingNodeAction::TypeSpec;
     }
-    if matches!(node, Node::CompositeLiteral) {
+    if matches!(kind, GoNodeKind::CompositeLiteral) {
         return BindingNodeAction::CompositeLiteral;
     }
-    if matches!(node, Node::FieldDeclaration) {
+    if matches!(kind, GoNodeKind::FieldDeclaration) {
         return BindingNodeAction::FieldDecl;
     }
     BindingNodeAction::Children
 }
 
-/// Precompute the O(1) binding-walk dispatch action for a concrete Go [`Node`].
+/// Precompute the O(1) binding-walk dispatch action for a concrete [`GoNodeKind`].
 #[inline]
-pub(super) const fn binding_action_of(node: Node) -> BindingNodeAction {
-    if matches!(node, Node::Identifier) {
+pub(super) const fn binding_action_of(kind: GoNodeKind) -> BindingNodeAction {
+    if matches!(kind, GoNodeKind::Identifier) {
         return BindingNodeAction::Ident;
     }
-    if matches!(node, Node::TypeIdentifier) {
+    if matches!(kind, GoNodeKind::TypeIdentifier) {
         return BindingNodeAction::TypeIdent;
     }
-    if matches!(is_leaf_node(node), Flag::Raised)
+    if matches!(kind.is_leaf(), GoFlag::Yes)
         || matches!(
-            node,
-            Node::InterpretedStringLiteral
-                | Node::RawStringLiteral
-                | Node::ImportDeclaration
-                | Node::PackageClause
-                | Node::BreakStatement
-                | Node::ContinueStatement
-                | Node::GotoStatement
+            kind,
+            GoNodeKind::InterpretedStringLiteral
+                | GoNodeKind::RawStringLiteral
+                | GoNodeKind::ImportDeclaration
+                | GoNodeKind::PackageClause
+                | GoNodeKind::BreakStatement
+                | GoNodeKind::ContinueStatement
+                | GoNodeKind::GotoStatement
         )
     {
         return BindingNodeAction::Skip;
     }
     if matches!(
-        node,
-        Node::FunctionDeclaration | Node::MethodDeclaration | Node::FuncLiteral
+        kind,
+        GoNodeKind::FunctionDeclaration | GoNodeKind::MethodDeclaration | GoNodeKind::FuncLiteral
     ) {
         return BindingNodeAction::Callable;
     }
     if matches!(
-        node,
-        Node::Block
-            | Node::IfStatement
-            | Node::ForStatement
-            | Node::ExpressionSwitchStatement
-            | Node::SelectStatement
-            | Node::ExpressionCase
-            | Node::TypeCase
-            | Node::DefaultCase
-            | Node::CommunicationCase
+        kind,
+        GoNodeKind::Block
+            | GoNodeKind::IfStatement
+            | GoNodeKind::ForStatement
+            | GoNodeKind::ExpressionSwitchStatement
+            | GoNodeKind::SelectStatement
+            | GoNodeKind::ExpressionCase
+            | GoNodeKind::TypeCase
+            | GoNodeKind::DefaultCase
+            | GoNodeKind::CommunicationCase
     ) {
         return BindingNodeAction::BlockScope;
     }
-    if matches!(node, Node::TypeSwitchStatement) {
+    if matches!(kind, GoNodeKind::TypeSwitchStatement) {
         return BindingNodeAction::TypeSwitch;
     }
-    binding_decl_or_expr_action(node)
+    binding_decl_or_expr_action(kind)
 }
 
 /// Borrow source text slice covered by `flat`.
 #[inline]
-pub(super) fn flat_text(flat: FlatGoNode, source: SourceText<'_>) -> &str {
-    let Some(text) = source
-        .0
-        .get(u32_to_usize(flat.start)..u32_to_usize(flat.end))
-    else {
+pub(super) fn flat_text(flat: GoFlatNode, source: SourceText<'_>) -> &str {
+    let start = u32_to_usize(u32::from(flat.start()));
+    let end = u32_to_usize(u32::from(flat.end()));
+    let Some(text) = source.0.get(start..end) else {
         return "";
     };
     text
 }
 
-/// Look up the first direct child of `parent` whose field matches `role`.
+/// Look up the first direct child of `parent` whose field matches `field`.
 #[inline]
-pub(super) fn child_by_role(nodes: &[FlatGoNode], parent: GoNode, role: Role) -> NodeSlot {
+pub(super) fn child_by_field(nodes: &[GoFlatNode], parent: GoNode, field: GoField) -> NodeSlot {
     let Some(&pflat) = nodes.get(u32_to_usize(parent.0)) else {
         return NodeSlot::Absent;
     };
-    let target = encode_role(role);
+    let end = u32::from(pflat.subtree_end());
     let mut idx = parent.0.saturating_add(1_u32);
-    while idx < pflat.subtree_end {
+    while idx < end {
         let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
             break;
         };
-        if cflat.field_raw == target {
+        if cflat.field() == field {
             return NodeSlot::Present(GoNode(idx));
         }
-        idx = cflat.subtree_end;
+        idx = u32::from(cflat.subtree_end());
     }
     NodeSlot::Absent
 }
 
 /// Look up the first direct child of `parent` regardless of field role.
 #[inline]
-pub(super) fn first_child(nodes: &[FlatGoNode], parent: GoNode) -> NodeSlot {
+pub(super) fn first_child(nodes: &[GoFlatNode], parent: GoNode) -> NodeSlot {
     let Some(&pflat) = nodes.get(u32_to_usize(parent.0)) else {
         return NodeSlot::Absent;
     };
     let child_idx = parent.0.saturating_add(1_u32);
-    if child_idx < pflat.subtree_end {
+    if child_idx < u32::from(pflat.subtree_end()) {
         NodeSlot::Present(GoNode(child_idx))
     } else {
         NodeSlot::Absent
@@ -374,95 +488,55 @@ pub(super) fn first_child(nodes: &[FlatGoNode], parent: GoNode) -> NodeSlot {
 /// Find the unique direct child of `parent` with matching `field` code.
 #[inline]
 pub(super) fn find_field_child(
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
     parent: GoNode,
     field: FieldCode,
 ) -> FieldChild<GoNode> {
-    let Ok(target) = u8::try_from(field.0) else {
-        return FieldChild::Absent;
-    };
     let Some(&pflat) = nodes.get(u32_to_usize(parent.0)) else {
         return FieldChild::Absent;
     };
-    let mut found = super::types::SingleMatch::Absent;
+    let end = u32::from(pflat.subtree_end());
+    let mut found = SingleMatch::Absent;
     let mut idx = parent.0.saturating_add(1_u32);
-    while idx < pflat.subtree_end {
+    while idx < end {
         let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
             break;
         };
-        if cflat.field_raw == target {
+        if flat_field_code(cflat.field()) == field {
             match found {
-                super::types::SingleMatch::Absent => {
-                    found = super::types::SingleMatch::Single(GoNode(idx));
+                SingleMatch::Absent => {
+                    found = SingleMatch::Single(GoNode(idx));
                 }
-                super::types::SingleMatch::Single(_) => return FieldChild::Multiple,
+                SingleMatch::Single(_) => return FieldChild::Multiple,
             }
         }
-        idx = cflat.subtree_end;
+        idx = u32::from(cflat.subtree_end());
     }
     match found {
-        super::types::SingleMatch::Absent => FieldChild::Absent,
-        super::types::SingleMatch::Single(node) => FieldChild::Single(node),
+        SingleMatch::Absent => FieldChild::Absent,
+        SingleMatch::Single(node) => FieldChild::Single(node),
     }
 }
 
-/// Validate that the complete original source length (including BOM) fits within `Offset`.
+/// Convert a [`GoFlatNode`] byte range into a Ryo [`ByteSpan`].
 #[inline]
-pub(super) fn validate_source_len(total_bytes: usize) -> Result<Offset, WalkError> {
-    match u32::try_from(total_bytes) {
-        Ok(len) => Ok(Offset::from(len)),
-        Err(_) => Err(WalkError::Library),
-    }
-}
-
-/// Convert a post-BOM `usize` byte offset into a checked BOM-shifted `Offset`.
-#[inline]
-pub(super) fn checked_offset(byte_pos: usize, bom: Offset) -> Result<Offset, OffsetOverflow> {
-    let Ok(local) = u32::try_from(byte_pos) else {
-        return Err(OffsetOverflow);
-    };
-    match u32::from(bom).checked_add(local) {
-        Some(total) => Ok(Offset::from(total)),
-        None => Err(OffsetOverflow),
-    }
-}
-
-/// Convert a post-BOM `usize` byte offset into a BOM-shifted `Offset` after `validate_source_len`.
-#[inline]
-pub(super) fn to_offset(byte_pos: usize, bom: Offset) -> Offset {
-    if let Ok(offset) = checked_offset(byte_pos, bom) {
-        offset
-    } else {
-        let max_local = usize::try_from(u32::MAX - u32::from(bom)).unwrap_or(0_usize);
-        assert!(
-            byte_pos <= max_local,
-            "Go offset {byte_pos} plus BOM {} exceeded u32::MAX despite open_tree length check",
-            u32::from(bom)
-        );
-        Offset::from(0_u32)
-    }
-}
-
-/// Convert a `FlatGoNode` byte range into a BOM-shifted `ByteSpan`.
-#[inline]
-pub(super) fn flat_span(flat: FlatGoNode, bom: Offset) -> ByteSpan {
-    let shift = u32::from(bom);
+pub(super) fn flat_span(flat: GoFlatNode) -> ByteSpan {
     ByteSpan {
-        start: Offset::from(flat.start.saturating_add(shift)),
-        end: Offset::from(flat.end.saturating_add(shift)),
+        start: Offset::from(u32::from(flat.start())),
+        end: Offset::from(u32::from(flat.end())),
     }
 }
 
-/// Convert a `GoNode` inside `nodes` into its BOM-shifted `ByteSpan`.
+/// Convert a `GoNode` inside `nodes` into its Ryo [`ByteSpan`].
 #[inline]
-pub(super) fn node_span(nodes: &[FlatGoNode], node: GoNode, bom: Offset) -> ByteSpan {
-    nodes.get(u32_to_usize(node.0)).map_or(
-        ByteSpan {
+pub(super) fn node_span(nodes: &[GoFlatNode], node: GoNode) -> ByteSpan {
+    match nodes.get(u32_to_usize(node.0)) {
+        Some(&flat) => flat_span(flat),
+        None => ByteSpan {
             start: Offset::from(0_u32),
             end: Offset::from(0_u32),
         },
-        |&flat| flat_span(flat, bom),
-    )
+    }
 }
 
 #[cfg(test)]

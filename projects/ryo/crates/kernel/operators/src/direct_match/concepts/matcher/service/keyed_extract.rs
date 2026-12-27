@@ -5,8 +5,7 @@ use super::super::constants::{
 };
 use super::super::interface::MatcherServicePort;
 use super::super::types::{
-    EdgeKeyOwned, FloatKeyText, HashedKey, KeyHash, KeyNum, MatchKeyProbe, SiblingBucket,
-    SiblingKeyIndex,
+    EdgeKeyOwned, FloatKeyText, HashedKey, KeyHash, KeyNum, MatchKeyProbe, SiblingKeyCache,
 };
 use super::{MatcherSessionService, checks, local};
 use crate::direct_match::schema::internal::DirectBoundNode;
@@ -73,32 +72,21 @@ fn hash_float_key(norm: &str) -> KeyHash {
     KeyHash(hasher.finish())
 }
 
-impl<Node> SiblingKeyIndex<Node> {
-    /// Insert one concrete hash into this sibling index.
-    fn insert_one_hash(&mut self, hash_val: KeyHash, cand_idx: Count) {
-        if let Some(entry) = self.buckets.get_mut(&hash_val) {
-            entry.push_dedup(cand_idx);
-            self.has_any_duplicate = Flag::Raised;
-        } else {
-            self.buckets
-                .extend([(hash_val, SiblingBucket::One(cand_idx))]);
-        }
-    }
-}
-
-/// Insert a hashed sibling key for item index `cand_idx` into `index`.
+/// Insert a hashed sibling key for item index `cand_idx` into `cache.slots[kslot]`.
 pub(super) fn record_key_hash<Node>(
-    index: &mut SiblingKeyIndex<Node>,
+    cache: &mut SiblingKeyCache<Node>,
+    kslot: usize,
     key_hash: HashedKey,
     cand_idx: Count,
-) {
+) -> Result<(), WalkError> {
     match key_hash {
-        HashedKey::One(hash_val) => index.insert_one_hash(hash_val, cand_idx),
+        HashedKey::One(hash_val) => cache.insert_one_hash(kslot, hash_val, cand_idx),
         HashedKey::Two(first_hash, second_hash) => {
-            index.insert_one_hash(first_hash, cand_idx);
+            cache.insert_one_hash(kslot, first_hash, cand_idx)?;
             if second_hash != first_hash {
-                index.insert_one_hash(second_hash, cand_idx);
+                cache.insert_one_hash(kslot, second_hash, cand_idx)?;
             }
+            Ok(())
         }
     }
 }
@@ -408,6 +396,21 @@ where
             ))))
         }
         MatchProperty::Fact(fact_prop) => {
+            if local::is_borrowed_text_fact(fact_prop) == Flag::Raised
+                && let DirectBoundNode::Node(node) = slot.node
+            {
+                return match session.tree.with_fact_bytes(node, fact_prop, |bytes| {
+                    std::str::from_utf8(bytes)
+                        .ok()
+                        .map(compact_str::CompactString::from)
+                })? {
+                    FactBytesMatch::Found(Some(text)) => {
+                        Ok(MatchKeyProbe::Present(EdgeKeyOwned::Text(text)))
+                    }
+                    FactBytesMatch::Found(None) => Err(WalkError::Library),
+                    FactBytesMatch::Absent => Ok(MatchKeyProbe::Absent),
+                };
+            }
             match checks::read_bound_fact(session, slot.node, fact_prop)? {
                 SyntaxValue::Number(num) => Ok(MatchKeyProbe::Present(EdgeKeyOwned::Number(
                     KeyNum(i64::from(num)),

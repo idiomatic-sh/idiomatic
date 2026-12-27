@@ -1179,7 +1179,7 @@ fn verify_audit_sample(
     Ok(())
 }
 
-/// Extract standalone operator identifiers from a parsed `case.toml`.
+/// Extract operator identifiers from a parsed `case.toml`.
 ///
 /// # Errors
 ///
@@ -1198,9 +1198,14 @@ pub fn operator_identities(capture: &toml::Table) -> Result<BTreeSet<String>, Re
     Ok(out)
 }
 
-/// Check `[a-z][a-z0-9_]*` standalone operator identifier syntax.
+/// Check `[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*` operator identifier syntax.
 fn is_operator_ident(name: &str) -> bool {
-    let mut bytes = name.bytes();
+    !name.is_empty() && name.split('.').all(is_ident_segment)
+}
+
+/// Check `[a-z][a-z0-9_]*` syntax for a single dot-separated identifier segment.
+fn is_ident_segment(segment: &str) -> bool {
+    let mut bytes = segment.bytes();
     let Some(first) = bytes.next() else {
         return false;
     };

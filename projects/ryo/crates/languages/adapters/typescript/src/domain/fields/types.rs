@@ -1,6 +1,6 @@
 //! The types of the `fields` concept: plain data, public fields and derives, with no constructor and no inherent impl. A field is the role
 //! of an element under its parent, in the words of TypeScript-ESTree: the name of the property of the parent node that holds the child
-//! (`@typescript-eslint/visitor-keys`), in kebab case. One closed list, each name once, `None` first: the number `0` is the role of an
+//! (`TSESTree` visitor keys), in kebab case. One closed list, each name once, `None` first: the number `0` is the role of an
 //! edge that has none.
 
 use ryo_language::FieldCode;

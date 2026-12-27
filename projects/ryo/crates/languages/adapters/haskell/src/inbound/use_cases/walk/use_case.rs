@@ -15,12 +15,12 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::{
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::{NameText, SuppressionKind, SyntaxAcceptance};
 
-/// Haskell language provider lending live `tree-sitter-haskell` syntax trees.
+/// Haskell language provider lending live flat-preorder Haskell syntax trees.
 #[derive(Clone, Debug)]
 pub(super) struct WalkUseCaseImpl<Y, Tr> {
     /// Static Haskell grammar vocabulary service.
     syntax: Y,
-    /// Zero-shadow-tree `tree-sitter-haskell` parser adapter.
+    /// Pure-Rust flat-preorder Haskell parser adapter.
     tree: Tr,
 }
 

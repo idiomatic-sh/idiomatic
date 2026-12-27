@@ -21,7 +21,6 @@ members = [
   "crates/languages/interface",
   "crates/languages/adapters/*",
   "crates/languages/adapters/*/src",
-  "tools/provider-fixtures",
 ]
 dependencies = [
   { package = "idiomatic.arch", path = "../../tastemaker" },
@@ -77,7 +76,3 @@ include = ["crates/edges/sdk"]
 [[specs]]
 spec = "idiomatic.arch/sdk-crate"
 include = ["crates/edges/sdk"]
-
-[[specs]]
-spec = "idiomatic.ryo.language/provider-fixtures"
-include = ["tools/provider-fixtures"]

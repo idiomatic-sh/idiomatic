@@ -55,17 +55,12 @@ let for-push-fresh = project(from=for-push-fresh-raw, columns=["for_id", "fn_id"
 
 let iter-adapters = select id from all-method-calls where glob_any(method, "{enumerate,copied,cloned,rev,skip,take,filter,map,filter_map,inspect,peekable}");
 let adapter-recv = select a.id as id, r.child as next from iter-adapters as a join receiver-edges as r on a.id = r.parent;
+let adapter-chain = closure(edges=adapter-recv, source="id", destination="next");
 
-let peel0 = select for_id, iter_expr as cur, file, span from for-iter-spans;
-let peel1-p = select s.for_id as for_id, a.next as cur, s.file as file, s.span as span from peel0 as s join adapter-recv as a on s.cur = a.id;
-let peel1-s = antijoin(left=peel0, right=adapter-recv, left-on=["cur"], right-on=["id"]);
-let peel1 = union(left=peel1-p, right=peel1-s);
-let peel2-p = select s.for_id as for_id, a.next as cur, s.file as file, s.span as span from peel1 as s join adapter-recv as a on s.cur = a.id;
-let peel2-s = antijoin(left=peel1, right=adapter-recv, left-on=["cur"], right-on=["id"]);
-let peel2 = union(left=peel2-p, right=peel2-s);
-let peel3-p = select s.for_id as for_id, a.next as cur, s.file as file, s.span as span from peel2 as s join adapter-recv as a on s.cur = a.id;
-let peel3-s = antijoin(left=peel2, right=adapter-recv, left-on=["cur"], right-on=["id"]);
-let iter-roots = union(left=peel3-p, right=peel3-s);
+let iter-direct = select for_id, iter_expr as cur, file, span from for-iter-spans;
+let iter-peeled = select s.for_id as for_id, c.next as cur, s.file as file, s.span as span from iter-direct as s join adapter-chain as c on s.cur = c.id;
+let iter-roots-raw = union(left=iter-direct, right=iter-peeled);
+let iter-roots = project(from=iter-roots-raw, columns=["for_id", "cur", "file", "span"]);
 
 let drain-calls = select id from all-method-calls where method = "drain";
 let drain-fors = select r.for_id as for_id, r.file as file, r.span as span from iter-roots as r join drain-calls as d on r.cur = d.id;
@@ -117,7 +112,21 @@ let src-vecs = union(left=src-vecs-a, right=local-vec-sources);
 let for-with-src = select p.for_id as for_id, p.fn_id as fn_id, p.out_name as out_name, r.file as file, r.span as span, r.src_name as src_name from for-push-fresh as p join root-src-names as r on p.for_id = r.for_id where p.out_name != r.src_name;
 let case-vec-raw = select f.for_id as id, f.file as file, f.span as span, f.out_name as out_name from for-with-src as f join src-vecs as s on f.fn_id = s.fn_id and f.src_name = s.src_name;
 
-let candidates-raw = union(left=case-drain-raw, right=case-vec-raw);
+let field-exprs = select id from tree where kind = "field-expr";
+let field-names = select n.owner as id, n.method as fname from named as n join field-exprs as f on n.owner = f.id;
+let root-src-fields = select r.for_id as for_id, r.file as file, r.span as span, f.fname as fname from root-src-nodes as r join field-names as f on r.src_node = f.id;
+let record-fields = select id, file from tree where kind = "record-field";
+let rf-name-nodes = select f.id as id, f.file as file, e.child as name_node from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
+let rf-name-toks = select n.id as id, n.file as file, e.child as tok from rf-name-nodes as n join "syntax-child" as e on n.name_node = e.parent;
+let rf-named = select n.id as id, n.file as file, t.text as fname from rf-name-toks as n join idents as t on n.tok = t.id;
+let rf-tys = select f.id as field, e.child as ty from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "ty";
+let vec-field-ids = select r.field as field from rf-tys as r join vec-ptys as v on r.ty = v.id;
+let same-file-vec-fields = select n.file as file, n.fname as fname from rf-named as n join vec-field-ids as v on n.id = v.field;
+let for-with-field-src = select p.for_id as for_id, p.out_name as out_name, r.file as file, r.span as span, r.fname as fname from for-push-fresh as p join root-src-fields as r on p.for_id = r.for_id;
+let case-field-vec-raw = select f.for_id as id, f.file as file, f.span as span, f.out_name as out_name from for-with-field-src as f join same-file-vec-fields as v on f.file = v.file and f.fname = v.fname;
+
+let candidates-0 = union(left=case-drain-raw, right=case-vec-raw);
+let candidates-raw = union(left=candidates-0, right=case-field-vec-raw);
 let candidates = project(from=candidates-raw, columns=["id", "file", "span", "out_name"]);
 
 let cfg-metas = select id from tree where kind = "cfg-meta";
@@ -186,10 +195,25 @@ pub fn owned_rebuild(items: Vec<u32>) -> Vec<u32> {
     }
     out
 }
+
+pub struct Buffer {
+    entries: Vec<u32>,
+}
+
+impl Buffer {
+    pub fn field_rebuild(&self) -> Vec<u32> {
+        let mut out = Vec::with_capacity(self.entries.len());
+        for &x in self.entries.iter() {
+            out.push(x + 1);
+        }
+        out
+    }
+}
 '''
 then.findings = [
   { path = "src/lib.rs", line = 3 },
   { path = "src/lib.rs", line = 13 },
+  { path = "src/lib.rs", line = 26 },
 ]
 
 [[scenarios]]

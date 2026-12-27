@@ -167,7 +167,7 @@ fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkE
         assert_eq!(
             grammar.fields.0.len(),
             85_usize,
-            "field vocabulary must match tree-sitter-haskell"
+            "field vocabulary must cover all 85 Haskell grammar field roles"
         );
         assert_ne!(
             grammar.fixed.0.len(),
@@ -219,7 +219,7 @@ fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkE
     Ok(())
 }
 
-fn syntax_error_is_rejected() -> Result<(), WalkError> {
+fn syntax_error_is_rejected() {
     let provider = crate::factory::new(QuietKit, Settings::latest());
     let mut consumer = InspectConsumer {
         root_kind: None,
@@ -228,13 +228,12 @@ fn syntax_error_is_rejected() -> Result<(), WalkError> {
         qualified_hits: Vec::new(),
         fail: false,
     };
-    let accepted = open_with(&provider, b"module Bad where\nfoo = (\n", &mut consumer)?;
+    let result = open_with(&provider, b"module Bad where\nfoo = (\n", &mut consumer);
     assert_eq!(
-        accepted,
-        SyntaxAcceptance::Rejected,
+        result,
+        Err(WalkError::Rejected),
         "malformed Haskell must be rejected"
     );
-    Ok(())
 }
 
 fn policy_publishes_all_attribute_requests() {
@@ -300,7 +299,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: Input) -> Result<Value, Failure> {
     match input {
         Input::Factory => factory_constructs_cloneable_provider_and_parses_module(),
-        Input::SyntaxError => syntax_error_is_rejected(),
+        Input::SyntaxError => {
+            syntax_error_is_rejected();
+            Ok(())
+        }
         Input::Policy => {
             policy_publishes_all_attribute_requests();
             Ok(())

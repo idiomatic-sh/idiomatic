@@ -18,7 +18,7 @@ where
     let nodes = crate::domain::node::factory::new(instruments.clone());
     let labels = crate::domain::labels::factory::new(instruments.clone());
     let syntax = crate::domain::syntax::factory::new(instruments.clone(), labels);
-    let tree = crate::outbound::syntax_tree::adapters::ts_tree::factory::new(
+    let tree = crate::outbound::syntax_tree::adapters::flat_tree::factory::new(
         settings,
         instruments,
         nodes,

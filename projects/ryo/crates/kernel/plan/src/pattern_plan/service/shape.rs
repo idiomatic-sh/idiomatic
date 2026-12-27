@@ -13,6 +13,7 @@ use crate::pattern_plan::concepts::conditions::schema::{
 use crate::pattern_plan::concepts::expand::schema::{
     ExpandedAxis, ExpandedEdge, ExpandedPattern, SelfAliasMap,
 };
+use crate::pattern_plan::concepts::invert::schema::InvertedRoot;
 use crate::pattern_plan::concepts::properties::schema::{AppliedProperties, PropertyEnv};
 use crate::pattern_plan::constants as words;
 use crate::pattern_plan::schema::{
@@ -24,6 +25,7 @@ use crate::pattern_plan::types::{
     PatternFault, PolicyScope, Seal, StructuralEdge, StructuralMatch, StructuralTest,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_relations::description::types::{FieldCode, KindBits};
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields};
 use ryo_ryoql::pattern::types::{
     CaptureName, EdgeKeySpec, ElementClass, PatternPath, Quantifier, WrittenClause,
@@ -31,7 +33,6 @@ use ryo_ryoql::pattern::types::{
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
-use ryo_tree::tree_read::types::{FieldCode, KindBits};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::ops::ControlFlow;
@@ -553,6 +554,13 @@ pub(super) fn bind_expanded_clause(
     if let ControlFlow::Break(name) = scope.first_missing_binding(initial_name_count) {
         return Err(PatternFault::Binding(name.clone()));
     }
+    let InvertedRoot = InvertedRoot::from((
+        &mut root,
+        conditions.as_slice(),
+        vocabulary,
+        node_count,
+        multi_valued_fields,
+    ));
     let mut key_target = keys::KeyInferTarget {
         shape: &mut root,
         names: &mut scope.names,

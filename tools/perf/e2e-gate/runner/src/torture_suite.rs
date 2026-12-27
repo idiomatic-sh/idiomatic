@@ -26,6 +26,8 @@ const REAL_MIN_MBPS: f64 = 2.0;
 const SYNTH_MIN_MB: f64 = 0.25;
 const SYNTH_MIN_MBPS: f64 = 0.25;
 const SYNTH_WARN_MBPS: f64 = 1.0;
+const SYNTH_ALLOC_MIN_BYTES: u64 = 256 * 1024;
+const SYNTH_MAX_ALLOC_BYTES_PER_SOURCE_BYTE: f64 = 5_000.0;
 const SMALL_FILE_MAX_MB: f64 = 1.0;
 const SMALL_FILE_MAX_RSS_MB: f64 = 200.0;
 const LARGE_FILE_MIN_MB: f64 = 5.0;
@@ -807,7 +809,7 @@ struct SynthCaseSpec {
     rel_file: &'static str,
 }
 
-const REAL_CASES: [RealCaseSpec; 12] = [
+const REAL_CASES: [RealCaseSpec; 16] = [
     RealCaseSpec {
         label: "real/json-giant-96mb",
         mode: "json-vacuum",
@@ -879,6 +881,30 @@ const REAL_CASES: [RealCaseSpec; 12] = [
         mode: "vale",
         repo_sub: "mdn-content",
         rel_file: "files/en-us/web/api/ui_events/keyboard_event_key_values/index.md",
+    },
+    RealCaseSpec {
+        label: "real/toml-triagebot-70kb",
+        mode: "toml",
+        repo_sub: "rust",
+        rel_file: "triagebot.toml",
+    },
+    RealCaseSpec {
+        label: "real/bash-git-154kb",
+        mode: "bash",
+        repo_sub: "git",
+        rel_file: "t/t6423-merge-rename-directories.sh",
+    },
+    RealCaseSpec {
+        label: "real/elixir-blockscout-138kb",
+        mode: "elixir",
+        repo_sub: "blockscout",
+        rel_file: "apps/explorer/lib/explorer/chain/transaction.ex",
+    },
+    RealCaseSpec {
+        label: "real/haskell-ghc-580kb",
+        mode: "haskell",
+        repo_sub: "ghc",
+        rel_file: "testsuite/tests/perf/compiler/parsing001.hs",
     },
 ];
 
@@ -1165,6 +1191,28 @@ fn run_single_file_case(
     }
 }
 
+/// Fail-closed ceiling on `alloc_bytes / source_bytes` for synthetic torture shapes (`>= 256 KiB`).
+///
+/// Catches allocator thrash regressions (e.g. inner-loop `shrink_to` churn producing 29,000x-42,000x
+/// allocation ratios) while allowing normal full-pack runs (~1,500x on 300-500 KB files).
+fn check_synth_alloc_thrash(
+    label: &str,
+    mode: &str,
+    source_bytes: u64,
+    total_alloc_bytes: u64,
+) -> Option<String> {
+    if !label.starts_with("synth/") || source_bytes < SYNTH_ALLOC_MIN_BYTES {
+        return None;
+    }
+    let ratio = (total_alloc_bytes as f64) / (source_bytes as f64);
+    if ratio > SYNTH_MAX_ALLOC_BYTES_PER_SOURCE_BYTE {
+        return Some(format!(
+            "ALLOC_THRASH: {label} ({mode}) {ratio:.1}x alloc_bytes/source_bytes > ceiling {SYNTH_MAX_ALLOC_BYTES_PER_SOURCE_BYTE:.1}x (alloc_bytes={total_alloc_bytes}, source_bytes={source_bytes})"
+        ));
+    }
+    None
+}
+
 /// Entry point for `e2e-shootout torture`.
 pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
     let cli = parse_torture_cli(args)?;
@@ -1303,6 +1351,11 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
                         "HIGH_RSS: {label} ({mode}) {:.1}x > {LARGE_FILE_MAX_RSS_RATIO:.1}x (rss={rss:.1} MB, size={sz_mb:.2} MB)",
                         rss / sz_mb
                     ));
+                }
+                if let Some(flag) =
+                    check_synth_alloc_thrash(label, mode, meta.len(), m.total_alloc_bytes)
+                {
+                    gate_flags.push(flag);
                 }
             }
         }
@@ -1951,5 +2004,49 @@ mod tests {
         for f in &warm_files {
             assert!(warm_dir.join(f).is_file());
         }
+    }
+
+    #[test]
+    fn alloc_thrash_ceiling_rejects_excessive_alloc_ratio_and_allows_normal_runs() {
+        let source_bytes = 300 * 1024_u64; // 300 KiB >= 256 KiB threshold
+        // Normal 1,500x allocation ratio passes cleanly.
+        assert_eq!(
+            check_synth_alloc_thrash(
+                "synth/py_deep",
+                "python",
+                source_bytes,
+                source_bytes * 1_500
+            ),
+            None
+        );
+        // Exact boundary 5,000x passes cleanly.
+        assert_eq!(
+            check_synth_alloc_thrash(
+                "synth/py_deep",
+                "python",
+                source_bytes,
+                source_bytes * 5_000
+            ),
+            None
+        );
+        // Caught 29,000x thrash fails closed with ALLOC_THRASH.
+        let thrash = check_synth_alloc_thrash(
+            "synth/py_deep",
+            "python",
+            source_bytes,
+            source_bytes * 29_000,
+        )
+        .expect("29,000x ratio must trigger ALLOC_THRASH");
+        assert!(thrash.contains("ALLOC_THRASH"), "{thrash}");
+        // Files below 256 KiB threshold are exempt from the ratio ceiling.
+        assert_eq!(
+            check_synth_alloc_thrash("synth/tiny", "python", 4 * 1024, 4 * 1024 * 50_000),
+            None
+        );
+        // Real corpora are checked separately by throughput/RSS budgets, not synth ratio ceiling.
+        assert_eq!(
+            check_synth_alloc_thrash("real/django", "python", source_bytes, source_bytes * 10_000),
+            None
+        );
     }
 }

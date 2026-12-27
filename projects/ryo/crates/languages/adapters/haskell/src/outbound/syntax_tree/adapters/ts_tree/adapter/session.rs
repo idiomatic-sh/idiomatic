@@ -1,4 +1,4 @@
-//! Session entry point (`open_tree`) for the Haskell syntax-tree adapter.
+//! Session entry point (`open_tree`) for the standalone `ryo_parser_haskell` syntax-tree adapter.
 
 use super::{
     SourceText, SyntaxTreeViewServicePort as _, TreePoint, TsParseView, TsTreeSessionService,
@@ -13,8 +13,9 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSes
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
-use ryo_language::{ByteSpan, Flag, Instruments, NameText, Offset, SyntaxAcceptance};
-use std::borrow::Cow;
+use ryo_language::{ByteSpan, Instruments, NameText, Offset, SyntaxAcceptance};
+use ryo_parser::{ParseError, ParserSessionServicePort as _, ParserSource};
+use ryo_parser_haskell::{HaskellParser, HaskellParserSession};
 
 impl<I, G, F, S, C> SyntaxTreeSessionServicePort for TsTreeSessionService<'_, I, G, F, S, C>
 where
@@ -39,53 +40,68 @@ where
             | HaskellEdition::Ghc2024 => {}
         }
         let bytes = <&[u8]>::from(source);
-        let source_len = match u32::try_from(bytes.len()) {
-            Ok(len) => Offset::from(len),
-            Err(err) => {
-                debug_assert!(
-                    !err.to_string().is_empty(),
-                    "integer conversion error must carry a diagnostic"
-                );
+        let source_len = Offset::from(schemas::try_usize_to_u32(bytes.len())?);
+        let Ok(text) = core::str::from_utf8(bytes) else {
+            schemas::reset_storage(self.storage);
+            return Err(WalkError::Rejected);
+        };
+
+        schemas::reset_storage(self.storage);
+        let parse_res = self
+            .adapter
+            .instruments
+            .measure(TreePoint::Parse.into(), || {
+                let mut session =
+                    HaskellParserSession::from((&HaskellParser, &mut self.storage.parser));
+                session
+                    .parse(ParserSource::from(text))
+                    .map(|parsed| parsed.extra)
+            });
+
+        let summary = match parse_res {
+            Ok(summary) => summary,
+            Err(ParseError::Syntax { start, end, .. }) => {
+                self.storage.diagnostics.push(ByteSpan {
+                    start: Offset::from(start),
+                    end: Offset::from(end),
+                });
+                for span in &self.storage.diagnostics {
+                    self.consumer.syntax_diagnostic(*span);
+                }
+                schemas::reset_storage(self.storage);
+                return Err(WalkError::Rejected);
+            }
+            Err(
+                ParseError::SourceTooLarge { .. }
+                | ParseError::NodeIndexOverflow { .. }
+                | ParseError::UnbalancedBuilderFrame { .. }
+                | ParseError::UnclosedBuilderFrames { .. }
+                | ParseError::EmptyTree
+                | ParseError::InvalidTree(_),
+            ) => {
+                schemas::reset_storage(self.storage);
                 return Err(WalkError::Library);
             }
         };
-        let text = schemas::readable(source);
-        let utf8_valid = if matches!(text, Cow::Borrowed(_)) {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
-        let kit = &self.adapter.instruments;
-        let parsed = {
-            let parser = schemas::ensure_parser(self.storage, &self.adapter.language)?;
-            kit.measure(TreePoint::Parse.into(), || {
-                parser.parse(text.as_ref(), None)
-            })
-        };
-        let Some(tree) = parsed else {
-            schemas::reset_storage(self.storage, bytes.len());
-            return Err(WalkError::Library);
-        };
-        schemas::collect_syntax_errors(&tree, &mut self.storage.diagnostics);
-        for span in &self.storage.diagnostics {
-            self.consumer.syntax_diagnostic(*span);
-        }
-        if utf8_valid == Flag::Lowered || !self.storage.diagnostics.is_empty() {
-            drop(tree);
-            schemas::reset_storage(self.storage, bytes.len());
-            return Ok(SyntaxAcceptance::Rejected);
-        }
+
+        let token_kinds = schemas::build_token_mask(summary);
         let walk_result = {
+            let Ok(tree) = self.storage.parser.tree() else {
+                schemas::reset_storage(self.storage);
+                return Err(WalkError::Library);
+            };
             let view = self.adapter.view(TsParseView {
-                tree: &tree,
-                source: SourceText(text.as_ref()),
+                nodes: tree.as_slice(),
+                tokens: self.storage.parser.tokens(),
+                comment_spans: self.storage.parser.comment_spans(),
+                token_kinds,
+                source: SourceText(text),
                 source_len,
                 comments: &mut self.storage.comments,
             });
             C::Walk::from((&mut *self.consumer, &view)).run()
         };
-        drop(tree);
-        schemas::reset_storage(self.storage, bytes.len());
+        schemas::reset_storage(self.storage);
         walk_result?;
         Ok(SyntaxAcceptance::Accepted)
     }

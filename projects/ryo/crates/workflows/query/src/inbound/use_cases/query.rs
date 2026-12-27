@@ -8,11 +8,15 @@ pub(crate) mod factory;
 mod hosted_validate;
 pub mod interface;
 pub mod multi_file;
-mod parallel;
+mod scheduler;
 pub mod sealed;
+mod staging;
 pub mod types;
 mod use_case;
+mod worker;
 
+#[cfg(test)]
+mod cache_lazy_test;
 #[cfg(test)]
 mod cache_test;
 #[cfg(test)]

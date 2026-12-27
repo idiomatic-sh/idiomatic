@@ -1,4 +1,4 @@
-//! Haskell grammar field roles matching `tree-sitter-haskell` field IDs `1..=84` in exact order.
+//! Haskell grammar field roles with stable field IDs `1..=84` in canonical order.
 
 use ryo_language::{FieldCode, NameText};
 

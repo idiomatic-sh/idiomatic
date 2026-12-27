@@ -189,11 +189,197 @@ fn r5_11_deep_nested_array_data_type_lowers_formats_and_drops_on_small_stack() {
                 expected.push_str("[]");
             }
             assert_eq!(decoded_str(&storage, dt_rec.name), expected);
+            let cast_rec = storage
+                .nodes
+                .iter()
+                .find(|rec| rec.kind == Node::CastExpr)
+                .expect("CAST must produce a CastExpr node");
+            let expected_cast_start = sql.find("CAST").expect("CAST offset");
+            let expected_cast_end = sql.rfind(')').expect("closing paren offset") + 1_usize;
+            let expected_type_start = sql.find("INT").expect("INT offset");
+            let expected_type_end = expected_cast_end - 1_usize;
+            assert_eq!(
+                cast_rec.span,
+                ByteSpan {
+                    start: Offset::from(u32::try_from(expected_cast_start).unwrap_or(0_u32)),
+                    end: Offset::from(u32::try_from(expected_cast_end).unwrap_or(0_u32)),
+                },
+                "deeply nested array CAST must span from CAST through its structurally matched closing `)`"
+            );
+            assert_eq!(
+                dt_rec.span,
+                ByteSpan {
+                    start: Offset::from(u32::try_from(expected_type_start).unwrap_or(0_u32)),
+                    end: Offset::from(u32::try_from(expected_type_end).unwrap_or(0_u32)),
+                },
+                "deeply nested array DataType must carry exact target-type source bounds"
+            );
         })
         .expect("spawn 512 KiB stack thread");
     handle
         .join()
         .expect("512 KiB deep nested array DataType thread panicked");
+}
+
+#[test]
+fn r6_23_alter_view_named_window_and_window_frame_bounds_lower_and_dismantle() {
+    let subq_bits = syntax_types::kind_bits(Kind::Node(Node::SubqueryExpr));
+    let win_bits = syntax_types::kind_bits(Kind::Node(Node::WindowSpec));
+
+    // R6.23.1: ALTER VIEW v AS SELECT (SELECT 1) lowers query + nested subquery and clears absent mask.
+    let alter_sql = "ALTER VIEW v AS SELECT (SELECT 1);";
+    let (alter_storage, alter_masks) = parse_ok(alter_sql);
+    let alter_stmt = alter_storage
+        .nodes
+        .iter()
+        .find(|rec| rec.kind == Node::OtherStmt)
+        .expect("ALTER VIEW must produce OtherStmt");
+    assert_eq!(
+        alter_stmt.span,
+        ByteSpan {
+            start: Offset::from(0_u32),
+            end: Offset::from(33_u32),
+        },
+        "ALTER VIEW must span from ALTER through the full query"
+    );
+    assert_eq!(
+        alter_storage
+            .nodes
+            .iter()
+            .filter(|rec| rec.kind == Node::Query)
+            .count(),
+        2_usize,
+        "ALTER VIEW AS SELECT (SELECT 1) must lower both outer and inner Query nodes"
+    );
+    assert_eq!(
+        alter_storage
+            .nodes
+            .iter()
+            .filter(|rec| rec.kind == Node::SubqueryExpr)
+            .count(),
+        1_usize,
+        "ALTER VIEW AS SELECT (SELECT 1) must lower nested SubqueryExpr"
+    );
+    assert_eq!(alter_masks.absent_nodes[subq_bits], Flag::Lowered);
+
+    // R6.23.2: SELECT 1 FROM t WINDOW w AS (ORDER BY (SELECT 1)) lowers named window & subquery.
+    let named_win_sql = "SELECT 1 FROM t WINDOW w AS (ORDER BY (SELECT 1));";
+    let (named_storage, named_masks) = parse_ok(named_win_sql);
+    let win_rec = named_storage
+        .nodes
+        .iter()
+        .find(|rec| rec.kind == Node::WindowSpec)
+        .expect("WINDOW w AS (...) must produce WindowSpec");
+    assert_eq!(decoded_str(&named_storage, win_rec.name), "w");
+    assert_eq!(
+        named_win_sql.get(
+            usize::try_from(win_rec.span.start.0).unwrap_or(0)
+                ..usize::try_from(win_rec.span.end.0).unwrap_or(0)
+        ),
+        Some("w AS (ORDER BY (SELECT 1))")
+    );
+    assert_eq!(
+        named_storage
+            .nodes
+            .iter()
+            .filter(|rec| rec.kind == Node::SubqueryExpr)
+            .count(),
+        1_usize
+    );
+    assert_eq!(named_masks.absent_nodes[win_bits], Flag::Lowered);
+    assert_eq!(named_masks.absent_nodes[subq_bits], Flag::Lowered);
+
+    // R6.23.3: WindowFrame boundary expressions (both OVER and named WINDOW) lower start & end bounds.
+    for (sql, expected_subqueries) in [
+        (
+            "SELECT sum(x) OVER (ORDER BY a ROWS BETWEEN (SELECT 1) PRECEDING AND (SELECT 2) FOLLOWING) FROM t;",
+            2_usize,
+        ),
+        (
+            "SELECT sum(x) OVER (ORDER BY a RANGE (SELECT 1) PRECEDING) FROM t;",
+            1_usize,
+        ),
+        (
+            "SELECT 1 FROM t WINDOW w AS (PARTITION BY (SELECT 1) ORDER BY a ROWS BETWEEN (SELECT 2) PRECEDING AND (SELECT 3) FOLLOWING);",
+            3_usize,
+        ),
+    ] {
+        let (storage, masks) = parse_ok(sql);
+        assert_eq!(
+            storage
+                .nodes
+                .iter()
+                .filter(|rec| rec.kind == Node::SubqueryExpr)
+                .count(),
+            expected_subqueries,
+            "expected {expected_subqueries} SubqueryExpr nodes in `{sql}`"
+        );
+        assert_eq!(masks.absent_nodes[subq_bits], Flag::Lowered);
+        assert_eq!(masks.absent_nodes[win_bits], Flag::Lowered);
+    }
+}
+
+#[test]
+fn r6_24_cast_nodes_carry_exact_target_type_and_cast_spans() {
+    for (sql, expected_cast, expected_type) in [
+        ("SELECT CAST(1 AS INT);", "CAST(1 AS INT)", "INT"),
+        (
+            "SELECT CAST(x AS VARCHAR(255));",
+            "CAST(x AS VARCHAR(255))",
+            "VARCHAR(255)",
+        ),
+        (
+            "SELECT CAST(1 AS INT[][][]);",
+            "CAST(1 AS INT[][][])",
+            "INT[][][]",
+        ),
+        (
+            "SELECT TRY_CAST(a AS ARRAY<ARRAY<INT>>);",
+            "TRY_CAST(a AS ARRAY<ARRAY<INT>>)",
+            "ARRAY<ARRAY<INT>>",
+        ),
+        ("SELECT 1::INT;", "1::INT", "INT"),
+        ("SELECT x::INT[][];", "x::INT[][]", "INT[][]"),
+        (
+            "SELECT x::VARCHAR(64) + 1;",
+            "x::VARCHAR(64)",
+            "VARCHAR(64)",
+        ),
+    ] {
+        let (storage, _masks) = parse_ok(sql);
+        let cast_rec = storage
+            .nodes
+            .iter()
+            .find(|rec| rec.kind == Node::CastExpr)
+            .unwrap_or_else(|| panic!("expected CastExpr in `{sql}`"));
+        let dt_rec = storage
+            .nodes
+            .iter()
+            .find(|rec| rec.kind == Node::DataType)
+            .unwrap_or_else(|| panic!("expected DataType in `{sql}`"));
+        let cast_slice = sql.get(
+            usize::try_from(cast_rec.span.start.0).unwrap_or(0)
+                ..usize::try_from(cast_rec.span.end.0).unwrap_or(0),
+        );
+        let dt_slice = sql.get(
+            usize::try_from(dt_rec.span.start.0).unwrap_or(0)
+                ..usize::try_from(dt_rec.span.end.0).unwrap_or(0),
+        );
+        assert_eq!(
+            cast_slice,
+            Some(expected_cast),
+            "CastExpr span mismatch in `{sql}`"
+        );
+        assert_eq!(
+            dt_slice,
+            Some(expected_type),
+            "DataType span mismatch in `{sql}`"
+        );
+        assert!(
+            dt_rec.span.end > dt_rec.span.start,
+            "DataType span must never be zero-width in `{sql}`"
+        );
+    }
 }
 
 #[test]

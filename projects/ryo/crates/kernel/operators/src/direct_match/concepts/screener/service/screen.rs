@@ -3,17 +3,17 @@
 use super::bytes::{self, SourceAsciiClass};
 use crate::direct_match::concepts::evaluator::interface::EvaluatorServicePort;
 use crate::direct_match::concepts::screener::types::{
-    ChunkScanState, ScreenWorkerScratch, Verdict,
+    ChunkScanState, CtrlMaskCache, LitChunkState, MaxLineLenCache, ScreenWorkerScratch, Verdict,
 };
-use crate::direct_match::concepts::vm_ir::search::CompiledByteFinder;
+use crate::direct_match::concepts::vm_ir::search::{
+    CompiledByteFinder, MULTI_NEEDLE_SUB_WIDTH, MultiNeedleMatch,
+};
 use crate::direct_match::schema::internal::{
     ChunkSlot, CiLiteralChunk, LiteralChunk, LiteralLane, LiteralScreen, NonAsciiScreen,
     RegexScreen, RegexScreenEntry, SC_DESCEND_UNKNOWN, SC_HAS_TOKEN_ROOT, SC_NEEDS_ANCESTORS,
     SC_NEEDS_CFG, SC_NEEDS_TOKENS, ScreenId,
 };
-use crate::direct_match::schema::{
-    BitWord, ClauseId, DescendBits, DirectProgram, FileContext, SourceBytes,
-};
+use crate::direct_match::schema::{BitWord, DescendBits, DirectProgram, FileContext, SourceBytes};
 use ryo_language::Flag;
 
 /// Borrowed slices of `LiteralScreen::Automaton` for lazy per-group evaluation.
@@ -38,29 +38,24 @@ struct RegexTables<'a> {
     ci_word_chunk: &'a [ChunkSlot],
 }
 
-/// Mutable borrow wrapper scoping screening methods without a duplicate inherent `impl` on `ScreenWorkerScratch`.
-pub(super) struct ScreenScratchMut<'a>(&'a mut ScreenWorkerScratch);
+/// Cohesive per-file screening runner pairing worker scratch with the borrowed source slice.
+struct ScreenRunner<'a> {
+    /// Reusable per-worker screening buffers.
+    scratch: &'a mut ScreenWorkerScratch,
+    /// Borrowed source bytes for the file currently being screened.
+    src: SourceBytes<'a>,
+}
 
-impl ScreenScratchMut<'_> {
-    /// Lower admission flags for every member clause of one rejected file-guard group.
+impl ScreenRunner<'_> {
+    /// Resolve and cache whether `self.src` contains non-ASCII bytes.
     #[inline]
-    fn reject_guard_members(&mut self, members: &[ClauseId]) {
-        for &cid in members {
-            if let Some(slot) = self.0.admitted.get_mut(cid.0) {
-                *slot = Flag::Lowered;
-            }
-        }
-    }
-
-    /// Resolve and cache whether `src` contains non-ASCII bytes on `self.0`.
-    #[inline]
-    pub(super) fn cached_has_non_ascii(&mut self, src: SourceBytes<'_>) -> Flag {
-        match self.0.non_ascii_verdict {
+    fn cached_has_non_ascii(&mut self) -> Flag {
+        match self.scratch.non_ascii_verdict {
             Verdict::Matched => Flag::Raised,
             Verdict::Missed => Flag::Lowered,
             Verdict::Pending => {
-                let flag = bytes::has_non_ascii_bytes(src);
-                self.0.non_ascii_verdict = if flag == Flag::Raised {
+                let flag = bytes::has_non_ascii_bytes(self.src);
+                self.scratch.non_ascii_verdict = if flag == Flag::Raised {
                     Verdict::Matched
                 } else {
                     Verdict::Missed
@@ -70,18 +65,55 @@ impl ScreenScratchMut<'_> {
         }
     }
 
-    /// Resolve and cache whether `src` contains a backslash byte on `self.0`.
+    /// Resolve and cache both rare control-byte mask (`0x00..0x20` minus `\t`/`\n`/`\r`) and non-ASCII class.
     #[inline]
-    pub(super) fn cached_has_backslash(&mut self, src: SourceBytes<'_>) -> Flag {
-        match self.0.backslash_verdict {
+    fn cached_rare_ctrl_and_ascii(&mut self) -> (u32, SourceAsciiClass) {
+        let mask = match self.scratch.rare_ctrl_mask {
+            CtrlMaskCache::Ready(mask) => mask,
+            CtrlMaskCache::Pending => {
+                let (scanned_mask, non_ascii) = bytes::scan_rare_ctrl_and_non_ascii(self.src);
+                self.scratch.rare_ctrl_mask = CtrlMaskCache::Ready(scanned_mask);
+                self.scratch.non_ascii_verdict = if non_ascii == Flag::Raised {
+                    Verdict::Matched
+                } else {
+                    Verdict::Missed
+                };
+                scanned_mask
+            }
+        };
+        let ascii_class = if self.cached_has_non_ascii() == Flag::Raised {
+            SourceAsciiClass::HasNonAscii
+        } else {
+            SourceAsciiClass::AsciiOnly
+        };
+        (mask, ascii_class)
+    }
+
+    /// Resolve and cache the maximum single-line byte length in `self.src`.
+    #[inline]
+    fn cached_max_line_len(&mut self) -> usize {
+        match self.scratch.max_line_len {
+            MaxLineLenCache::Ready(len) => len,
+            MaxLineLenCache::Pending => {
+                let len = bytes::max_line_len(self.src);
+                self.scratch.max_line_len = MaxLineLenCache::Ready(len);
+                len
+            }
+        }
+    }
+
+    /// Resolve and cache whether `self.src` contains a backslash byte.
+    #[inline]
+    fn cached_has_backslash(&mut self) -> Flag {
+        match self.scratch.backslash_verdict {
             Verdict::Matched => Flag::Raised,
             Verdict::Missed => Flag::Lowered,
             Verdict::Pending => {
-                if memchr::memchr(b'\\', src.0).is_some() {
-                    self.0.backslash_verdict = Verdict::Matched;
+                if memchr::memchr(b'\\', self.src.0).is_some() {
+                    self.scratch.backslash_verdict = Verdict::Matched;
                     Flag::Raised
                 } else {
-                    self.0.backslash_verdict = Verdict::Missed;
+                    self.scratch.backslash_verdict = Verdict::Missed;
                     Flag::Lowered
                 }
             }
@@ -90,16 +122,11 @@ impl ScreenScratchMut<'_> {
 
     /// Evaluate cached `present_bits` and fast single-byte/non-ASCII lanes for one literal disjunction group.
     #[inline]
-    fn lit_group_fast_lanes(
-        &mut self,
-        group_ids: &[u32],
-        tables: &LiteralTables<'_>,
-        src: SourceBytes<'_>,
-    ) -> Flag {
+    fn lit_group_fast_lanes(&mut self, group_ids: &[u32], tables: &LiteralTables<'_>) -> Flag {
         for &raw_id in group_ids {
             if let Ok(id) = usize::try_from(raw_id)
                 && self
-                    .0
+                    .scratch
                     .present_bits
                     .get(id >> 6_u32)
                     .is_some_and(|word| (word.0 & (1_u64 << (id & 63))) != 0)
@@ -114,7 +141,7 @@ impl ScreenScratchMut<'_> {
             match tables.lanes.get(id).copied() {
                 Some(LiteralLane::SingleByte { byte, slot }) => {
                     let sidx = usize::from(slot);
-                    let Some(&verdict) = self.0.single_byte_cache.get(sidx) else {
+                    let Some(&verdict) = self.scratch.single_byte_cache.get(sidx) else {
                         continue;
                     };
                     match verdict {
@@ -122,11 +149,11 @@ impl ScreenScratchMut<'_> {
                         Verdict::Missed => {}
                         Verdict::Pending => {
                             let hit = if byte == b'\\' {
-                                self.cached_has_backslash(src) == Flag::Raised
+                                self.cached_has_backslash() == Flag::Raised
                             } else {
-                                memchr::memchr(byte, src.0).is_some()
+                                memchr::memchr(byte, self.src.0).is_some()
                             };
-                            if let Some(cell) = self.0.single_byte_cache.get_mut(sidx) {
+                            if let Some(cell) = self.scratch.single_byte_cache.get_mut(sidx) {
                                 *cell = if hit {
                                     Verdict::Matched
                                 } else {
@@ -134,7 +161,7 @@ impl ScreenScratchMut<'_> {
                                 };
                             }
                             if hit {
-                                if let Some(word) = self.0.present_bits.get_mut(id >> 6_u32) {
+                                if let Some(word) = self.scratch.present_bits.get_mut(id >> 6_u32) {
                                     word.0 |= 1_u64 << (id & 63);
                                 }
                                 return Flag::Raised;
@@ -144,48 +171,140 @@ impl ScreenScratchMut<'_> {
                 }
                 Some(LiteralLane::NonAscii) => {
                     if let NonAsciiScreen::At(na_id) = tables.non_ascii
-                        && self.cached_has_non_ascii(src) == Flag::Raised
+                        && self.cached_has_non_ascii() == Flag::Raised
                     {
-                        if let Some(word) = self.0.present_bits.get_mut(na_id.0 >> 6_u32) {
+                        if let Some(word) = self.scratch.present_bits.get_mut(na_id.0 >> 6_u32) {
                             word.0 |= 1_u64 << (na_id.0 & 63);
                         }
                         return Flag::Raised;
                     }
                 }
-                Some(LiteralLane::Chunk(_) | LiteralLane::Finder(_)) | None => {}
+                Some(LiteralLane::Chunk { .. } | LiteralLane::Finder(_)) | None => {}
             }
         }
         Flag::Lowered
     }
 
-    /// Evaluate lazy multi-needle chunks and single-needle finders for one literal disjunction group.
+    /// Record a resolved literal pattern `id` as checked and (when `matched`) present.
     #[inline]
-    fn lit_group_slow_lanes(
+    fn mark_literal_resolved(&mut self, id: usize, matched: Flag) {
+        let word_idx = id >> 6_u32;
+        let bit = 1_u64 << (id & 63);
+        if let Some(word) = self.scratch.checked_bits.get_mut(word_idx) {
+            word.0 |= bit;
+        }
+        if matched == Flag::Raised
+            && let Some(word) = self.scratch.present_bits.get_mut(word_idx)
+        {
+            word.0 |= bit;
+        }
+    }
+
+    /// Lazily evaluate one literal pattern `id` inside a 2-level SIMD Teddy + per-needle `Finder` chunk.
+    #[inline]
+    fn check_chunk_literal(
         &mut self,
-        group_ids: &[u32],
+        id: usize,
+        cidx: usize,
+        local_idx: usize,
         tables: &LiteralTables<'_>,
-        src: SourceBytes<'_>,
     ) -> Flag {
+        if self
+            .scratch
+            .checked_bits
+            .get(id >> 6_u32)
+            .is_some_and(|word| (word.0 & (1_u64 << (id & 63))) != 0)
+        {
+            return Flag::Lowered;
+        }
+        let Some(chunk) = tables.chunks.get(cidx) else {
+            return Flag::Lowered;
+        };
+        let chunk_start = match self.scratch.lit_chunk_state.get(cidx).copied() {
+            Some(LitChunkState::AllAbsent) | None => return Flag::Lowered,
+            Some(LitChunkState::HitAt(start)) => start,
+            Some(LitChunkState::Unscanned) => match chunk.ac.find_first(self.src.0) {
+                MultiNeedleMatch::Absent => {
+                    if let Some(slot) = self.scratch.lit_chunk_state.get_mut(cidx) {
+                        *slot = LitChunkState::AllAbsent;
+                    }
+                    return Flag::Lowered;
+                }
+                MultiNeedleMatch::Found { pattern, resume_at } => {
+                    if let Some(slot) = self.scratch.lit_chunk_state.get_mut(cidx) {
+                        *slot = LitChunkState::HitAt(resume_at);
+                    }
+                    if let Some(&hit_id) = chunk.ids.get(pattern) {
+                        self.mark_literal_resolved(hit_id.0, Flag::Raised);
+                    }
+                    if pattern == local_idx {
+                        return Flag::Raised;
+                    }
+                    resume_at
+                }
+            },
+        };
+        let search_start = if chunk.ac.sub_chunk_count() > 0 {
+            let sub_local = local_idx / MULTI_NEEDLE_SUB_WIDTH;
+            let Ok(sub_base) = usize::try_from(chunk.sub_state_base) else {
+                return Flag::Lowered;
+            };
+            let sub_slot = sub_base + sub_local;
+            match self.scratch.lit_sub_state.get(sub_slot).copied() {
+                Some(LitChunkState::AllAbsent) | None => return Flag::Lowered,
+                Some(LitChunkState::HitAt(start)) => start,
+                Some(LitChunkState::Unscanned) => {
+                    let Some(tail) = self.src.0.get(chunk_start..) else {
+                        return Flag::Lowered;
+                    };
+                    match chunk.ac.find_sub_first(sub_local, tail) {
+                        MultiNeedleMatch::Absent => {
+                            if let Some(slot) = self.scratch.lit_sub_state.get_mut(sub_slot) {
+                                *slot = LitChunkState::AllAbsent;
+                            }
+                            return Flag::Lowered;
+                        }
+                        MultiNeedleMatch::Found { pattern, resume_at } => {
+                            let abs_start = chunk_start + resume_at;
+                            if let Some(slot) = self.scratch.lit_sub_state.get_mut(sub_slot) {
+                                *slot = LitChunkState::HitAt(abs_start);
+                            }
+                            if let Some(&hit_id) = chunk.ids.get(pattern) {
+                                self.mark_literal_resolved(hit_id.0, Flag::Raised);
+                            }
+                            if pattern == local_idx {
+                                return Flag::Raised;
+                            }
+                            abs_start
+                        }
+                    }
+                }
+            }
+        } else {
+            chunk_start
+        };
+        let hit = self
+            .src
+            .0
+            .get(search_start..)
+            .map_or(Flag::Lowered, |tail| {
+                chunk.ac.pattern_matches(local_idx, tail)
+            });
+        self.mark_literal_resolved(id, hit);
+        hit
+    }
+
+    /// Evaluate lazy 2-level SIMD chunks and single-needle finders for one literal disjunction group.
+    #[inline]
+    fn lit_group_slow_lanes(&mut self, group_ids: &[u32], tables: &LiteralTables<'_>) -> Flag {
         for &raw_id in group_ids {
             let Ok(id) = usize::try_from(raw_id) else {
                 continue;
             };
             match tables.lanes.get(id).copied() {
-                Some(LiteralLane::Chunk(cidx_u16)) => {
-                    let cidx = usize::from(cidx_u16);
-                    if self.0.lit_chunk_scanned.get(cidx) == Some(&ChunkScanState::Unscanned) {
-                        if let Some(state) = self.0.lit_chunk_scanned.get_mut(cidx) {
-                            *state = ChunkScanState::Scanned;
-                        }
-                        if let Some(chunk) = tables.chunks.get(cidx) {
-                            bytes::scan_literal_chunk(chunk, src, &mut self.0.present_bits);
-                        }
-                    }
-                    if self
-                        .0
-                        .present_bits
-                        .get(id >> 6_u32)
-                        .is_some_and(|word| (word.0 & (1_u64 << (id & 63))) != 0)
+                Some(LiteralLane::Chunk { chunk, local }) => {
+                    if self.check_chunk_literal(id, usize::from(chunk), usize::from(local), tables)
+                        == Flag::Raised
                     {
                         return Flag::Raised;
                     }
@@ -194,18 +313,17 @@ impl ScreenScratchMut<'_> {
                     let Ok(finder_idx) = usize::try_from(slot) else {
                         continue;
                     };
-                    let Some(&verdict) = self.0.finder_cache.get(finder_idx) else {
+                    let Some(&verdict) = self.scratch.finder_cache.get(finder_idx) else {
                         continue;
                     };
                     match verdict {
                         Verdict::Matched => return Flag::Raised,
                         Verdict::Missed => {}
                         Verdict::Pending => {
-                            let hit = tables
-                                .finders
-                                .get(finder_idx)
-                                .is_some_and(|(finder, _)| finder.is_match(src.0) == Flag::Raised);
-                            if let Some(cell) = self.0.finder_cache.get_mut(finder_idx) {
+                            let hit = tables.finders.get(finder_idx).is_some_and(|(finder, _)| {
+                                finder.is_match(self.src.0) == Flag::Raised
+                            });
+                            if let Some(cell) = self.scratch.finder_cache.get_mut(finder_idx) {
                                 *cell = if hit {
                                     Verdict::Matched
                                 } else {
@@ -213,7 +331,7 @@ impl ScreenScratchMut<'_> {
                                 };
                             }
                             if hit {
-                                if let Some(word) = self.0.present_bits.get_mut(id >> 6_u32) {
+                                if let Some(word) = self.scratch.present_bits.get_mut(id >> 6_u32) {
                                     word.0 |= 1_u64 << (id & 63);
                                 }
                                 return Flag::Raised;
@@ -234,7 +352,6 @@ impl ScreenScratchMut<'_> {
         groups: &[(u32, u16)],
         flat_lit_ids: &[u32],
         tables: &LiteralTables<'_>,
-        src: SourceBytes<'_>,
     ) -> Flag {
         for &(id_start, id_len) in groups {
             let Ok(start_idx) = usize::try_from(id_start) else {
@@ -244,8 +361,8 @@ impl ScreenScratchMut<'_> {
             let Some(group_ids) = flat_lit_ids.get(start_idx..end_idx) else {
                 return Flag::Lowered;
             };
-            if self.lit_group_fast_lanes(group_ids, tables, src) == Flag::Lowered
-                && self.lit_group_slow_lanes(group_ids, tables, src) == Flag::Lowered
+            if self.lit_group_fast_lanes(group_ids, tables) == Flag::Lowered
+                && self.lit_group_slow_lanes(group_ids, tables) == Flag::Lowered
             {
                 return Flag::Lowered;
             }
@@ -253,17 +370,16 @@ impl ScreenScratchMut<'_> {
         Flag::Raised
     }
 
-    /// Lazily scan case-insensitive screen chunks to test whether any ID in `ids` appears in `src`.
+    /// Lazily scan case-insensitive screen chunks to test whether any ID in `ids` appears in `self.src`.
     fn ci_ids_match(
         &mut self,
         ids: &[ScreenId],
         ci_chunks: &[CiLiteralChunk],
         ci_word_chunk: &[ChunkSlot],
-        src: SourceBytes<'_>,
     ) -> Flag {
         for &wid in ids {
             if self
-                .0
+                .scratch
                 .ci_present_bits
                 .get(wid.0 >> 6_u32)
                 .is_some_and(|word| (word.0 & (1_u64 << (wid.0 & 63))) != 0)
@@ -272,15 +388,15 @@ impl ScreenScratchMut<'_> {
             }
             if let Some(&ChunkSlot::At(cidx_u16)) = ci_word_chunk.get(wid.0) {
                 let cidx = usize::from(cidx_u16);
-                if self.0.ci_chunk_scanned.get(cidx) == Some(&ChunkScanState::Unscanned) {
-                    if let Some(state) = self.0.ci_chunk_scanned.get_mut(cidx) {
+                if self.scratch.ci_chunk_scanned.get(cidx) == Some(&ChunkScanState::Unscanned) {
+                    if let Some(state) = self.scratch.ci_chunk_scanned.get_mut(cidx) {
                         *state = ChunkScanState::Scanned;
                     }
                     if let Some(chunk) = ci_chunks.get(cidx) {
-                        bytes::scan_ci_chunk(chunk, src, &mut self.0.ci_present_bits);
+                        bytes::scan_ci_chunk(chunk, self.src, &mut self.scratch.ci_present_bits);
                     }
                     if self
-                        .0
+                        .scratch
                         .ci_present_bits
                         .get(wid.0 >> 6_u32)
                         .is_some_and(|word| (word.0 & (1_u64 << (wid.0 & 63))) != 0)
@@ -293,18 +409,13 @@ impl ScreenScratchMut<'_> {
         Flag::Lowered
     }
 
-    /// Check whether every regex pre-screen entry referenced by `ids` matches `src`.
-    fn regex_ids_all_match(
-        &mut self,
-        ids: &[u32],
-        tables: &RegexTables<'_>,
-        src: SourceBytes<'_>,
-    ) -> Flag {
+    /// Check whether every regex pre-screen entry referenced by `ids` matches `self.src`.
+    fn regex_ids_all_match(&mut self, ids: &[u32], tables: &RegexTables<'_>) -> Flag {
         for &raw_id in ids {
             let Ok(id) = usize::try_from(raw_id) else {
                 return Flag::Lowered;
             };
-            let Some(&cur) = self.0.regex_cache.get(id) else {
+            let Some(&cur) = self.scratch.regex_cache.get(id) else {
                 return Flag::Lowered;
             };
             if cur != Verdict::Pending {
@@ -315,46 +426,33 @@ impl ScreenScratchMut<'_> {
             }
             let matched = match tables.entries.get(id) {
                 Some(RegexScreenEntry::CiAscii(ci_ids)) => {
-                    self.ci_ids_match(ci_ids, tables.ci_chunks, tables.ci_word_chunk, src)
+                    self.ci_ids_match(ci_ids, tables.ci_chunks, tables.ci_word_chunk)
                         == Flag::Raised
                 }
                 Some(RegexScreenEntry::CiAsciiEscape(ci_ids)) => {
-                    self.cached_has_backslash(src) == Flag::Raised
-                        || self.cached_has_non_ascii(src) == Flag::Raised
-                        || self.ci_ids_match(ci_ids, tables.ci_chunks, tables.ci_word_chunk, src)
+                    self.cached_has_backslash() == Flag::Raised
+                        || self.cached_has_non_ascii() == Flag::Raised
+                        || self.ci_ids_match(ci_ids, tables.ci_chunks, tables.ci_word_chunk)
                             == Flag::Raised
                 }
-                Some(re_entry @ RegexScreenEntry::CharClass { unicode_ranges, .. }) => {
-                    let ascii_class = if unicode_ranges.is_empty() {
-                        SourceAsciiClass::AsciiOnly
-                    } else if self.cached_has_non_ascii(src) == Flag::Raised {
-                        SourceAsciiClass::HasNonAscii
-                    } else {
-                        SourceAsciiClass::AsciiOnly
-                    };
-                    bytes::regex_screen_matches(re_entry, src, ascii_class) == Flag::Raised
+                Some(RegexScreenEntry::MinLineLen(min_len)) => {
+                    self.cached_max_line_len() >= min_len.0
                 }
                 Some(
-                    re_entry @ RegexScreenEntry::NonPrintable {
-                        needs_non_ascii, ..
-                    },
+                    re_entry @ (RegexScreenEntry::CharClass { .. }
+                    | RegexScreenEntry::NonPrintable { .. }),
                 ) => {
-                    let ascii_class = if *needs_non_ascii == Flag::Raised
-                        && self.cached_has_non_ascii(src) == Flag::Raised
-                    {
-                        SourceAsciiClass::HasNonAscii
-                    } else {
-                        SourceAsciiClass::AsciiOnly
-                    };
-                    bytes::regex_screen_matches(re_entry, src, ascii_class) == Flag::Raised
+                    let (rare_ctrl_mask, ascii_class) = self.cached_rare_ctrl_and_ascii();
+                    bytes::regex_screen_matches(re_entry, self.src, rare_ctrl_mask, ascii_class)
+                        == Flag::Raised
                 }
                 Some(re_entry) => {
-                    bytes::regex_screen_matches(re_entry, src, SourceAsciiClass::AsciiOnly)
+                    bytes::regex_screen_matches(re_entry, self.src, 0, SourceAsciiClass::AsciiOnly)
                         == Flag::Raised
                 }
                 None => false,
             };
-            if let Some(cell) = self.0.regex_cache.get_mut(id) {
+            if let Some(cell) = self.scratch.regex_cache.get_mut(id) {
                 *cell = if matched {
                     Verdict::Matched
                 } else {
@@ -396,7 +494,11 @@ where
             continue;
         };
         if eval.file_guards_hold(&rep.file_guards, &rep.file_or_groups, file) == Flag::Lowered {
-            ScreenScratchMut(scratch).reject_guard_members(&group.members);
+            for &cid in &group.members {
+                if let Some(slot) = scratch.admitted.get_mut(cid.0) {
+                    *slot = Flag::Lowered;
+                }
+            }
         }
     }
     if program.body.base_admit.any_unscreened == Flag::Raised
@@ -415,6 +517,8 @@ pub(super) fn run_literal_screen(
     src: SourceBytes<'_>,
 ) -> Flag {
     scratch.non_ascii_verdict = Verdict::Pending;
+    scratch.rare_ctrl_mask = CtrlMaskCache::Pending;
+    scratch.max_line_len = MaxLineLenCache::Pending;
     scratch.backslash_verdict = Verdict::Pending;
     let mut tables = LiteralTables {
         chunks: &[],
@@ -429,16 +533,22 @@ pub(super) fn run_literal_screen(
         lanes,
         non_ascii,
         pattern_count,
+        sub_chunk_count,
     } = &program.body.literal_screen
     {
+        let bit_words = pattern_count.0.div_ceil(64);
         scratch.present_bits.clear();
+        scratch.present_bits.resize(bit_words, BitWord(0));
+        scratch.checked_bits.clear();
+        scratch.checked_bits.resize(bit_words, BitWord(0));
+        scratch.lit_chunk_state.clear();
         scratch
-            .present_bits
-            .resize(pattern_count.0.div_ceil(64), BitWord(0));
-        scratch.lit_chunk_scanned.clear();
+            .lit_chunk_state
+            .resize(chunks.len(), LitChunkState::Unscanned);
+        scratch.lit_sub_state.clear();
         scratch
-            .lit_chunk_scanned
-            .resize(chunks.len(), ChunkScanState::Unscanned);
+            .lit_sub_state
+            .resize(sub_chunk_count.0, LitChunkState::Unscanned);
         scratch.single_byte_cache.clear();
         scratch
             .single_byte_cache
@@ -453,9 +563,10 @@ pub(super) fn run_literal_screen(
         };
     }
     let base = &program.body.base_admit;
+    let mut runner = ScreenRunner { scratch, src };
     for entry in &base.flat_lit_clauses {
         let cidx = usize::from(entry.cid);
-        if scratch.admitted.get(cidx) != Some(&Flag::Raised) {
+        if runner.scratch.admitted.get(cidx) != Some(&Flag::Raised) {
             continue;
         }
         let Ok(gstart) = usize::try_from(entry.group_start) else {
@@ -465,14 +576,9 @@ pub(super) fn run_literal_screen(
         let Some(groups) = base.flat_lit_groups.get(gstart..gend) else {
             continue;
         };
-        let lit_ok = ScreenScratchMut(scratch).lit_groups_all_match(
-            groups,
-            &base.flat_lit_ids,
-            &tables,
-            src,
-        );
+        let lit_ok = runner.lit_groups_all_match(groups, &base.flat_lit_ids, &tables);
         if lit_ok == Flag::Lowered
-            && let Some(slot) = scratch.admitted.get_mut(cidx)
+            && let Some(slot) = runner.scratch.admitted.get_mut(cidx)
         {
             *slot = Flag::Lowered;
         }
@@ -515,9 +621,10 @@ pub(super) fn run_regex_screen(
         ci_word_chunk,
     };
     let base = &program.body.base_admit;
+    let mut runner = ScreenRunner { scratch, src };
     for entry in &base.flat_regex_clauses {
         let cidx = usize::from(entry.cid);
-        if scratch.admitted.get(cidx) != Some(&Flag::Raised) {
+        if runner.scratch.admitted.get(cidx) != Some(&Flag::Raised) {
             continue;
         }
         let Ok(rstart) = usize::try_from(entry.id_start) else {
@@ -527,8 +634,8 @@ pub(super) fn run_regex_screen(
         let Some(ids) = base.flat_regex_ids.get(rstart..rend) else {
             continue;
         };
-        if ScreenScratchMut(scratch).regex_ids_all_match(ids, &tables, src) == Flag::Lowered
-            && let Some(slot) = scratch.admitted.get_mut(cidx)
+        if runner.regex_ids_all_match(ids, &tables) == Flag::Lowered
+            && let Some(slot) = runner.scratch.admitted.get_mut(cidx)
         {
             *slot = Flag::Lowered;
         }

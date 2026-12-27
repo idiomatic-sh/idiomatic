@@ -4,10 +4,12 @@
 //! children onto `LowerDriver` with bottom-up span unioning so nested subqueries and expressions
 //! are never swallowed and recursive `Spanned::span()` is never called.
 
-use super::super::types::{DecodedRange, LowerError, ObjectNames, SpanLookup, SqlLabel, SqlNode};
+use super::super::types::{
+    DecodedRange, LowerError, ObjectNames, SpanLookup, SqlLabel, SqlNode, SqlSlice,
+};
 use super::builder::LowerCtx;
 use super::lower_driver::{LowerStep, Lowerer};
-use super::lower_expr::{CaseSpec, ExprStep, OptionalExpr, OrderByPresence};
+use super::lower_expr::{CaseSpec, ExprStep, OptionalExpr, OrderByPresence, WindowOrigin};
 use super::lower_expr_nodes::ExprNodeLower;
 use super::lower_query::QueryStep;
 use super::lower_query_clauses::ClauseStep;
@@ -19,8 +21,8 @@ use ryo_language::ByteSpan;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
 use sqlparser::ast::{
     AccessExpr, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArgumentClause,
-    FunctionArguments, HavingBound, InTarget, JsonPath, JsonPathElem, ListAggOnOverflow, Subscript,
-    WindowType,
+    FunctionArguments, HavingBound, InTarget, JsonPath, JsonPathElem, ListAggOnOverflow,
+    NamedWindowDefinition, NamedWindowExpr, Subscript, WindowFrameBound, WindowSpec, WindowType,
 };
 
 /// Closed optional expression slice avoiding bare `Option` in production signatures.
@@ -553,39 +555,108 @@ impl<'a> ExprOtherLower<'_, 'a, '_, '_> {
         }
     }
 
-    /// Push a `WindowSpec`'s partition/order expressions onto `self.0.driver` or lower a named window directly.
+    /// Extract optional expression carried by one `WindowFrameBound`.
+    const fn frame_bound_expr(bound: &'a WindowFrameBound) -> OptionalExpr<'a> {
+        match bound {
+            WindowFrameBound::Preceding(Some(expr)) | WindowFrameBound::Following(Some(expr)) => {
+                OptionalExpr::Present(expr)
+            }
+            WindowFrameBound::CurrentRow
+            | WindowFrameBound::Preceding(None)
+            | WindowFrameBound::Following(None) => OptionalExpr::Absent,
+        }
+    }
+
+    /// Push a `WindowSpec`'s partition, order, and frame-boundary expressions onto `self.0.driver`.
+    fn enter_window_spec(
+        &mut self,
+        parent_node: SqlNode,
+        origin: WindowOrigin,
+        spec: &'a WindowSpec,
+    ) {
+        let order_by = if spec.order_by.is_empty() {
+            OrderByPresence::Absent
+        } else {
+            OrderByPresence::Present
+        };
+        let (start_expr, end_expr) = match spec.window_frame.as_ref() {
+            Some(frame) => {
+                let start = Self::frame_bound_expr(&frame.start_bound);
+                let end = frame
+                    .end_bound
+                    .as_ref()
+                    .map_or(OptionalExpr::Absent, Self::frame_bound_expr);
+                (start, end)
+            }
+            None => (OptionalExpr::Absent, OptionalExpr::Absent),
+        };
+        let frame_count = usize::from(matches!(start_expr, OptionalExpr::Present(_)))
+            .saturating_add(usize::from(matches!(end_expr, OptionalExpr::Present(_))));
+        self.0
+            .driver
+            .push_step(LowerStep::Expr(ExprStep::FinishWindowSpec {
+                parent_node,
+                origin,
+                part_count: spec.partition_by.len(),
+                order_by,
+                frame_count,
+            }));
+        if let OptionalExpr::Present(expr) = end_expr {
+            self.0
+                .driver
+                .push_step(LowerStep::Expr(ExprStep::EnterExpr(expr, Role::None)));
+        }
+        if let OptionalExpr::Present(expr) = start_expr {
+            self.0
+                .driver
+                .push_step(LowerStep::Expr(ExprStep::EnterExpr(expr, Role::None)));
+        }
+        if !spec.order_by.is_empty() {
+            self.0
+                .driver
+                .push_step(LowerStep::Clause(ClauseStep::EnterOrderByList(
+                    &spec.order_by,
+                )));
+        }
+        for part in spec.partition_by.iter().rev() {
+            self.0
+                .driver
+                .push_step(LowerStep::Expr(ExprStep::EnterExpr(part, Role::None)));
+        }
+    }
+
+    /// Push a `WindowSpec`'s partition/order/frame expressions onto `self.0.driver` or lower a named window directly.
     pub(super) fn enter_window(&mut self, func_node: SqlNode, window: &'a WindowType) {
         match window {
             WindowType::WindowSpec(spec) => {
                 let after = self.0.ctx.node_span(func_node).end;
-                let order_by = if spec.order_by.is_empty() {
-                    OrderByPresence::Absent
-                } else {
-                    OrderByPresence::Present
-                };
-                self.0
-                    .driver
-                    .push_step(LowerStep::Expr(ExprStep::FinishWindowSpec {
-                        func_node,
-                        after,
-                        part_count: spec.partition_by.len(),
-                        order_by,
-                    }));
-                if !spec.order_by.is_empty() {
-                    self.0
-                        .driver
-                        .push_step(LowerStep::Clause(ClauseStep::EnterOrderByList(
-                            &spec.order_by,
-                        )));
-                }
-                for part in spec.partition_by.iter().rev() {
-                    self.0
-                        .driver
-                        .push_step(LowerStep::Expr(ExprStep::EnterExpr(part, Role::None)));
-                }
+                self.enter_window_spec(func_node, WindowOrigin::Over { after }, spec);
             }
             WindowType::NamedWindow(ident) => {
                 ExprNodeLower(self.0).lower_named_window(func_node, ident);
+            }
+        }
+    }
+
+    /// Lower a `SELECT ... WINDOW w AS (...)` named window definition onto `select_node`.
+    pub(super) fn enter_named_window(
+        &mut self,
+        select_node: SqlNode,
+        def: &'a NamedWindowDefinition,
+    ) {
+        let name_span = self.0.ctx.raw_span(def.0.span);
+        let name = self.0.ctx.intern_text(SqlSlice(def.0.value.as_str()));
+        match &def.1 {
+            NamedWindowExpr::WindowSpec(spec) => {
+                self.enter_window_spec(select_node, WindowOrigin::Named { name_span, name }, spec);
+            }
+            NamedWindowExpr::NamedWindow(ref_ident) => {
+                ExprNodeLower(self.0).lower_named_window_alias(
+                    select_node,
+                    name_span,
+                    name,
+                    ref_ident,
+                );
             }
         }
     }

@@ -56,51 +56,64 @@ let join-calls = select j.id as id, j.file as file, j.span as span from join-cal
 
 let join-recvs = select j.id as id, j.file as file, j.span as span, e.child as recv from join-calls as j join "syntax-child" as e on j.id = e.parent where e.field = "receiver";
 
-let path-params = select p.owner as fn, p.name as name from "parameter" as p join "annotates" as a on p.id = a.owner where glob_any(a.annotation, "{*Path*,*PathBuf*}");
-let let-path-typed = select l.id as stmt from let-stmts as l join "annotates" as a on l.id = a.owner where glob_any(a.annotation, "{*Path*,*PathBuf*}");
+let path-params = select p.owner as fn, p.name as name from "parameter" as p join "annotates" as a on p.id = a.owner where matches(a.annotation, "^(&('[A-Za-z0-9_]+ )?(mut )?)?([A-Za-z0-9_]+::)*(Path|PathBuf)$");
+let let-path-typed = select l.id as stmt from let-stmts as l join "annotates" as a on l.id = a.owner where matches(a.annotation, "^(&('[A-Za-z0-9_]+ )?(mut )?)?([A-Za-z0-9_]+::)*(Path|PathBuf)$");
 let path-typed-lets = select f.related as fn, f.name as name from let-fns as f join let-path-typed as t on f.id = t.stmt;
-let let-inits = select l.id as stmt, e.child as id from let-stmts as l join "syntax-child" as e on l.id = e.parent where e.field = "initializer";
-let path-refs = select occurrence as id from "reference" where glob_any(target, "{Path::*,*::Path::*,PathBuf::*,*::PathBuf::*}");
-let init-path-refs = axis(from=let-inits, relation="syntax-child", direction=descendant, domain=path-refs);
-let path-init-lets = select f.related as fn, f.name as name from let-fns as f join init-path-refs as r on f.id = r.stmt;
+let let-inits = select l.id as stmt, e.child as init from let-stmts as l join "syntax-child" as e on l.id = e.parent where e.field = "initializer";
+
+let path-ctor-refs = select occurrence as id from "reference" where matches(target, "^([A-Za-z0-9_]+::)*(Path|PathBuf)::(new|from)$");
+let path-ctor-exprs = select e.parent as id from path-ctor-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let path-ctor-calls-raw = select e.parent as id from path-ctor-exprs as p join "syntax-child" as e on p.id = e.child where e.field = "expr";
+let path-ctor-calls = select c.id as id from path-ctor-calls-raw as c join tree as t on c.id = t.id where t.kind = "call-expr";
+let path-conv-methods = select id from all-method-calls where glob_any(method, "{as_path,to_path_buf,with_file_name,with_extension}");
+
+let path-base-exprs-0 = union(left=path-ctor-calls, right=path-conv-methods);
+
+let path-init-lets-raw = select f.related as fn, f.name as name from let-fns as f join let-inits as i on f.id = i.stmt;
+let path-init-lets-direct = select i.stmt as stmt from let-inits as i join path-base-exprs-0 as p on i.init = p.id;
+let path-init-lets = select f.related as fn, f.name as name from let-fns as f join path-init-lets-direct as d on f.id = d.stmt;
 let path-locals-a = union(left=path-params, right=path-typed-lets);
 let path-bindings = union(left=path-locals-a, right=path-init-lets);
 
 let field-exprs = select id from tree where kind = "field-expr";
 let field-names = select n.owner as id, n.method as name from named as n join field-exprs as f on n.owner = f.id;
-let recv-ident-joins = select r.id as call, p.target as name from join-recvs as r join paths as p on r.recv = p.id;
-let recv-field-joins = select r.id as call, f.name as name from join-recvs as r join field-names as f on r.recv = f.id;
-let recv-named-joins = union(left=recv-ident-joins, right=recv-field-joins);
-
-let join-with-fn = axis(from=join-calls, relation="syntax-child", direction=nearest-ancestor, domain=functions);
-let join-call-names = select j.id as id, j.related as fn, n.name as name from join-with-fn as j join recv-named-joins as n on j.id = n.call;
-let path-local-joins = select j.id as id from join-call-names as j join path-bindings as b on j.fn = b.fn and j.name = b.name;
+let path-ident-exprs-fn = axis(from=paths, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let path-local-exprs = select p.id as id from path-ident-exprs-fn as p join path-bindings as b on p.related = b.fn and p.target = b.name;
 
 let record-fields = select id, file from tree where kind = "record-field";
 let rf-name-nodes = select f.id as id, f.file as file, e.child as name-node from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
 let rf-name-tokens = select n.id as id, n.file as file, e.child as tok from rf-name-nodes as n join "syntax-child" as e on n.name-node = e.parent;
 let rf-named = select n.id as id, n.file as file, t.text as name from rf-name-tokens as n join idents as t on n.tok = t.id;
-let rf-tys = select f.id as field, e.child as id from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "ty";
-let path-ty-refs = select occurrence as id from "reference" where glob_any(target, "{Path,*::Path,PathBuf,*::PathBuf}");
-let rf-path-refs = axis(from=rf-tys, relation="syntax-child", direction=descendant, domain=path-ty-refs);
-let path-field-ids = project(from=rf-path-refs, columns=["field"]);
+let rf-tys = select f.id as field, e.child as ty from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "ty";
+let path-types = select id from tree where kind = "path-type";
+let ref-types = select id from tree where kind = "ref-type";
+let rf-direct-ptys = select r.field as field, p.id as pty from rf-tys as r join path-types as p on r.ty = p.id;
+let rf-ref-tys = select r.field as field, rt.id as rt_id from rf-tys as r join ref-types as rt on r.ty = rt.id;
+let rf-ref-inner = select r.field as field, e.child as inner from rf-ref-tys as r join "syntax-child" as e on r.rt_id = e.parent where e.field = "ty";
+let rf-ref-ptys = select r.field as field, p.id as pty from rf-ref-inner as r join path-types as p on r.inner = p.id;
+let rf-outer-ptys = union(left=rf-direct-ptys, right=rf-ref-ptys);
+let rf-pty-occ = select r.field as field, e.child as occ from rf-outer-ptys as r join "syntax-child" as e on r.pty = e.parent where e.field = "path";
+let path-field-ids-raw = select o.field as field from rf-pty-occ as o join "reference" as r on o.occ = r.occurrence where glob_any(r.target, "{Path,*::Path,PathBuf,*::PathBuf}");
+let path-field-ids = project(from=path-field-ids-raw, columns=["field"]);
 let non-path-fields = antijoin(left=rf-named, right=path-field-ids, left-on=["id"], right-on=["field"]);
 let same-file-path-fields = select n.file as file, n.name as name from rf-named as n join path-field-ids as r on n.id = r.field;
 let unambiguous-path-fields = antijoin(left=same-file-path-fields, right=non-path-fields, left-on=["name"], right-on=["name"]);
-let join-field-calls = select j.id as id, j.file as file, n.name as name from join-calls as j join recv-field-joins as n on j.id = n.call;
-let path-same-file-joins = select j.id as id from join-field-calls as j join same-file-path-fields as f on j.file = f.file and j.name = f.name;
-let path-cross-file-joins = select j.id as id from join-field-calls as j join unambiguous-path-fields as f on j.name = f.name;
-let path-field-joins = union(left=path-same-file-joins, right=path-cross-file-joins);
 
-let path-producing-methods = select id from all-method-calls where glob_any(method, "{parent,with_file_name,with_extension,as_path,to_path_buf,path,join}");
-let path-chain-joins = select r.id as id from join-recvs as r join path-producing-methods as p on r.recv = p.id;
-let path-ctor-exprs = select e.parent as id from path-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
-let path-ctor-calls = select e.parent as id from path-ctor-exprs as p join "syntax-child" as e on p.id = e.child where e.field = "expr";
-let path-ctor-joins = select r.id as id from join-recvs as r join path-ctor-calls as p on r.recv = p.id;
+let field-expr-files = select f.id as id, t.file as file, f.name as name from field-names as f join tree as t on f.id = t.id;
+let path-same-file-exprs = select f.id as id from field-expr-files as f join same-file-path-fields as p on f.file = p.file and f.name = p.name;
+let path-cross-file-exprs = select f.id as id from field-expr-files as f join unambiguous-path-fields as p on f.name = p.name;
+let path-field-exprs = union(left=path-same-file-exprs, right=path-cross-file-exprs);
 
-let path-ex-a = union(left=path-local-joins, right=path-field-joins);
-let path-ex-b = union(left=path-ex-a, right=path-chain-joins);
-let path-joins = union(left=path-ex-b, right=path-ctor-joins);
+let path-exprs-a = union(left=path-base-exprs-0, right=path-local-exprs);
+let path-roots = union(left=path-exprs-a, right=path-field-exprs);
+
+let path-step-methods = select id from all-method-calls where glob_any(method, "{join,parent,with_file_name,with_extension,as_path,to_path_buf}");
+let path-step-edges = select e.child as src, m.id as dst from path-step-methods as m join "syntax-child" as e on m.id = e.parent where e.field = "receiver";
+let path-step-reach = closure(edges=path-step-edges, source="src", destination="dst");
+let chained-path-exprs = select r.dst as id from path-roots as p join path-step-reach as r on p.id = r.src;
+let all-path-exprs = union(left=path-roots, right=chained-path-exprs);
+
+let path-joins = select r.id as id from join-recvs as r join all-path-exprs as p on r.recv = p.id;
 
 let string-joins = antijoin(left=join-calls, right=path-joins, left-on=["id"], right-on=["id"]);
 let enclosing = axis(from=string-joins, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
@@ -153,14 +166,32 @@ include = ["**/*.rs"]
 
 [[scenarios]]
 id = "string-join-in-loop-and-closure-rejected"
-scenario = "Calling `.join(...)` on string slices inside a `for` loop or `.map`/`.for_each`/`.filter_map` closure is flagged."
+scenario = "Calling `.join(...)` on string slices, non-Path types with `Path` in their name, or `.path()`-returned slices inside a `for` loop or iterator closure is flagged."
 given.files.'src/lib.rs' = '''
-pub fn build_paths(segments: &[&str]) -> Vec<String> {
+pub type PathParts<'a> = [&'a str; 2];
+
+pub struct Item<'a> {
+    segs: &'a [&'a str],
+}
+
+impl<'a> Item<'a> {
+    pub fn path(&self) -> &'a [&'a str] {
+        self.segs
+    }
+}
+
+pub fn build_paths(segments: &[&str], parts: &[PathParts<'_>], items: &[Item<'_>]) -> Vec<String> {
     let mut stack: Vec<&str> = Vec::new();
     let mut out = Vec::new();
     for &seg in segments {
         stack.push(seg);
         out.push(stack.join("::"));
+    }
+    for p in parts {
+        out.push(p.join("/"));
+    }
+    for item in items {
+        out.push(item.path().join("/"));
     }
     out
 }
@@ -170,8 +201,10 @@ pub fn format_rows(rows: &[&[&str]]) -> Vec<String> {
 }
 '''
 then.findings = [
-  { path = "src/lib.rs", line = 6 },
-  { path = "src/lib.rs", line = 12 },
+  { path = "src/lib.rs", line = 18 },
+  { path = "src/lib.rs", line = 21 },
+  { path = "src/lib.rs", line = 24 },
+  { path = "src/lib.rs", line = 30 },
 ]
 
 [[scenarios]]

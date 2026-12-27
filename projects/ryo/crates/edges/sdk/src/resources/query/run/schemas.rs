@@ -2,8 +2,12 @@
 
 use super::errors::RunError;
 use super::multi_types::{
-    CompareFinding, CompareHitSpan, ComparisonCompleteness, HostedCell, HostedTable,
-    MultiFileRunReport, MultiFileRunRequest, MultiFileStats, RejectedFilePolicy,
+    CompareFinding, CompareHitSpan, ComparisonCompleteness, CorpusFileMeta, HostedCell,
+    HostedTable, MultiFileRunReport, MultiFileRunRequest, MultiFileStats, RejectedFilePolicy,
+};
+use super::stream_types::{
+    CacheDisposition, CacheLoadOutcome, DetailedRecordedProfile, FileDelivery, LoadedSourceFile,
+    StreamRunReport, StreamRunRequest,
 };
 use super::types::{
     BatchCache, BatchPath, BatchStats, ByteOffset, DiagnosticSpan, DiagnosticStage,
@@ -13,18 +17,24 @@ use super::types::{
 };
 use ryo_language::Offset;
 use ryo_operators::compare::schema::{CompareCell, CompareHit, CompareRow, HitSpan, RelationTable};
+use ryo_operators::direct_match::schema::DirectHit;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::multi_file::{
-    ComparisonCompleteness as CoreComparisonCompleteness, MultiFileError, MultiFileReport,
-    MultiFileRequest, RejectedFilePolicy as CoreRejectedFilePolicy,
+    ComparisonCompleteness as CoreComparisonCompleteness, CorpusFileMeta as CoreCorpusFileMeta,
+    MultiFileError, MultiFileReport, MultiFileRequest,
+    RejectedFilePolicy as CoreRejectedFilePolicy,
 };
 use ryo_query::inbound::use_cases::query::types::{
     BatchBytes as CoreBatchBytes, BatchCache as CoreBatchCache, BatchPath as CoreBatchPath,
+    CacheDisposition as CoreCacheDisposition, CacheLoadOutcome as CoreCacheLoadOutcome,
     DiagnosticStage as CoreDiagnosticStage, ExecutionWorkers as CoreExecutionWorkers,
+    FileContextMeta as CoreFileContextMeta, FileDelivery as CoreFileDelivery,
     FileDiagnostic as CoreFileDiagnostic, FileFindings as CoreFileFindings,
+    FileIndex as CoreFileIndex, LoadedSourceFile as CoreLoadedSourceFile,
     ProfileRecording as CoreProfileRecording, QueryReport, QueryRequest,
     RecordedProfile as CoreRecordedProfile, RejectedFile as CoreRejectedFile,
-    SourceFile as CoreSourceFile,
+    SourceFile as CoreSourceFile, StreamFileEntry as CoreStreamFileEntry, StreamQueryReport,
+    StreamQueryRequest,
 };
 use std::collections::BTreeSet;
 
@@ -254,12 +264,115 @@ fn convert_hosted_table(table: HostedTable) -> Result<RelationTable, RunError> {
     })
 }
 
-/// Validate and convert an SDK `MultiFileRunRequest` into a core `MultiFileRequest`.
-pub(super) fn read_multi_file(request: MultiFileRunRequest) -> Result<MultiFileRequest, RunError> {
-    if request.files.is_empty() && request.hosted_tables.is_empty() {
+/// Validate and convert an SDK `StreamRunRequest` into a core `StreamQueryRequest`.
+pub(super) fn read_stream(request: StreamRunRequest) -> Result<StreamQueryRequest, RunError> {
+    if request.files.is_empty() {
+        return Err(RunError::EmptyFiles);
+    }
+    if request
+        .files
+        .iter()
+        .any(|file| file.path.0.trim().is_empty())
+    {
+        return Err(RunError::BlankPath);
+    }
+    let files = request
+        .files
+        .into_iter()
+        .map(|entry| CoreStreamFileEntry {
+            path: CoreBatchPath(entry.path.0),
+            estimated_bytes: entry.estimated_bytes,
+        })
+        .collect();
+    Ok(StreamQueryRequest {
+        files,
+        recording: to_core_recording(request.recording),
+    })
+}
+
+/// Convert an SDK `LoadedSourceFile` into its core workflow equivalent.
+pub(super) fn to_core_loaded(loaded: LoadedSourceFile) -> CoreLoadedSourceFile {
+    CoreLoadedSourceFile {
+        source: CoreBatchBytes(loaded.source.0),
+        meta: CoreFileContextMeta {
+            executable: loaded.meta.executable,
+            readable: loaded.meta.readable,
+            module: loaded.meta.module,
+        },
+    }
+}
+
+/// Convert a core `DirectHit` into an SDK-owned `MatchHit`.
+const fn from_core_hit(hit: DirectHit) -> MatchHit {
+    MatchHit {
+        rule: RuleIndex(hit.rule.0),
+        id: HitIdentity {
+            start: ByteOffset(hit.id.start.0),
+            end: ByteOffset(hit.id.end.0),
+            kind: NodeKindCode(hit.id.kind.0),
+        },
+        start: ByteOffset(hit.start.0),
+        end: ByteOffset(hit.end.0),
+    }
+}
+
+/// Convert a core `FileDelivery` into an SDK-owned `FileDelivery`.
+pub(super) fn from_core_delivery(delivery: CoreFileDelivery) -> FileDelivery {
+    FileDelivery {
+        file_index: FileIndex(delivery.file_index.0),
+        path: BatchPath(delivery.path.0),
+        acceptance: delivery.acceptance,
+        hits: delivery.hits.into_iter().map(from_core_hit).collect(),
+        diagnostics: from_core_spans(delivery.diagnostics),
+        cache_disposition: match delivery.cache_disposition {
+            CoreCacheDisposition::Live => CacheDisposition::Live,
+            CoreCacheDisposition::Replayed => CacheDisposition::Replayed,
+        },
+        source_bytes: delivery.source_bytes,
+        wall_ns: delivery.wall_ns,
+        nodes_visited: delivery.nodes_visited,
+        anchor_dispatches: delivery.anchor_dispatches,
+        structural_hits: delivery.structural_hits,
+    }
+}
+
+/// Convert core `CacheLoadOutcome` into SDK `CacheLoadOutcome`.
+const fn from_core_cache_load(load: CoreCacheLoadOutcome) -> CacheLoadOutcome {
+    match load {
+        CoreCacheLoadOutcome::Disabled => CacheLoadOutcome::Disabled,
+        CoreCacheLoadOutcome::Created => CacheLoadOutcome::Created,
+        CoreCacheLoadOutcome::Loaded => CacheLoadOutcome::Loaded,
+    }
+}
+
+/// Convert core `FileIndex` list into SDK `FileIndex` list.
+fn from_core_indices(indices: Vec<CoreFileIndex>) -> Vec<FileIndex> {
+    indices.into_iter().map(|idx| FileIndex(idx.0)).collect()
+}
+
+/// Validate and convert an SDK `MultiFileRunRequest` + additional corpus files into `MultiFileRequest`.
+pub(super) fn read_multi_file(
+    request: MultiFileRunRequest,
+    additional_files: Vec<CorpusFileMeta>,
+) -> Result<MultiFileRequest, RunError> {
+    if request.files.is_empty() && request.hosted_tables.is_empty() && additional_files.is_empty() {
         return Err(RunError::EmptyFiles);
     }
     let files = convert_source_files(request.files)?;
+    if additional_files
+        .iter()
+        .any(|extra| extra.path.0.trim().is_empty())
+    {
+        return Err(RunError::BlankPath);
+    }
+    let core_additional = additional_files
+        .into_iter()
+        .map(|extra| CoreCorpusFileMeta {
+            path: CoreBatchPath(extra.path.0),
+            lines: extra.lines,
+            bytes: extra.bytes,
+        })
+        .collect();
     HostedTableValidator::new().validate_all(&request.hosted_tables)?;
     let hosted_tables: Vec<RelationTable> = request
         .hosted_tables
@@ -268,6 +381,7 @@ pub(super) fn read_multi_file(request: MultiFileRunRequest) -> Result<MultiFileR
         .collect::<Result<Vec<_>, _>>()?;
     Ok(MultiFileRequest {
         files,
+        additional_files: core_additional,
         hosted_tables,
         recording: to_core_recording(request.recording),
         rejected_policy: to_core_rejected_policy(request.rejected_policy),
@@ -393,12 +507,35 @@ pub(super) fn write_report(report: QueryReport) -> RunReport {
         files: from_core_findings(report.files),
         rejected_files: from_core_rejected(report.rejected_files),
         diagnostics: from_core_diagnostics(report.diagnostics),
+        live_file_indices: from_core_indices(report.live_file_indices),
+        replayed_file_indices: from_core_indices(report.replayed_file_indices),
         stats: BatchStats {
             files_executed: report.stats.files_executed,
             files_from_cache: report.stats.files_from_cache,
             files_rejected: report.stats.files_rejected,
+            files_rejected_live: report.stats.files_rejected_live,
         },
+        cache_load: from_core_cache_load(report.cache_load),
         profile: from_core_profile(report.profile),
+    }
+}
+
+/// Translate a workflow `StreamQueryReport` into an SDK-owned `StreamRunReport`.
+pub(super) fn write_stream_report(report: StreamQueryReport) -> StreamRunReport {
+    StreamRunReport {
+        live_file_indices: from_core_indices(report.live_file_indices),
+        replayed_file_indices: from_core_indices(report.replayed_file_indices),
+        stats: BatchStats {
+            files_executed: report.stats.files_executed,
+            files_from_cache: report.stats.files_from_cache,
+            files_rejected: report.stats.files_rejected,
+            files_rejected_live: report.stats.files_rejected_live,
+        },
+        cache_load: from_core_cache_load(report.cache_load),
+        profile: match report.profile {
+            CoreRecordedProfile::Off => DetailedRecordedProfile::Off,
+            CoreRecordedProfile::Recorded(prof) => DetailedRecordedProfile::Recorded(prof),
+        },
     }
 }
 
@@ -432,6 +569,8 @@ pub(super) fn map_query_error(err: QueryError) -> RunError {
         QueryError::Walk(walk_err) => RunError::Walk(walk_err.to_string()),
         QueryError::Cache(cache_err) => RunError::Cache(cache_err.to_string()),
         QueryError::WorkerPanicked => RunError::WorkerPanicked,
+        QueryError::LoaderFailed => RunError::LoaderFailed,
+        QueryError::SinkFailed => RunError::SinkFailed,
     }
 }
 

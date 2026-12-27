@@ -634,15 +634,13 @@ impl<'ast, 's> SemanticDriver<'ast, 's> {
     pub(super) fn is_decoded_origin(&self) -> Flag {
         match self.origin {
             AnnotationOrigin::Main => Flag::Lowered,
-            AnnotationOrigin::SubAst(idx) => {
-                self.annotations
-                    .entries
-                    .get(idx.0)
-                    .map_or(Flag::Lowered, |entry| match entry.source {
-                        AnnotationSource::Direct => Flag::Lowered,
-                        AnnotationSource::Decoded { .. } => Flag::Raised,
-                    })
-            }
+            AnnotationOrigin::SubAst(idx) => match self.annotations.entries.get(idx.0) {
+                Some(entry) => match entry.source {
+                    AnnotationSource::Direct => Flag::Lowered,
+                    AnnotationSource::Decoded { .. } => Flag::Raised,
+                },
+                None => Flag::Lowered,
+            },
         }
     }
 

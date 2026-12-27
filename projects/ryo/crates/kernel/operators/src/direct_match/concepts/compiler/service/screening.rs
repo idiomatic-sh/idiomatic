@@ -247,15 +247,18 @@ fn prepare_chunk<'a>(items: &[ChunkItem<'a>]) -> PreparedChunk<'a> {
     }
 }
 
-/// Builds a case-sensitive standard Aho-Corasick + mandatory SIMD Teddy multi-needle chunk.
-fn build_chunk_exact(items: &[ChunkItem<'_>]) -> Result<LiteralChunk, DirectCompileError> {
+/// Builds a case-sensitive 2-level SIMD Teddy + per-needle `Finder` multi-needle chunk.
+fn build_chunk_exact(
+    items: &[ChunkItem<'_>],
+    sub_state_base: u32,
+) -> Result<LiteralChunk, DirectCompileError> {
     let prep = prepare_chunk(items);
     let ac = CompiledMultiNeedle::build_standard_case_sensitive(&prep.pats)
         .ok()
         .ok_or(DirectCompileError::LiteralAutomaton)?;
     Ok(LiteralChunk {
         ac,
-        local_all: prep.local_all,
+        sub_state_base,
         ids: prep.ids,
     })
 }
@@ -531,7 +534,21 @@ where
     }
 }
 
-/// Partitions retained needles into sentinel flags, single-byte checks, memmem finders, and AC chunks.
+/// Ordering comparator for multi-needle items (longest and rarest first for optimal SIMD Teddy).
+fn cmp_chunk_item(lhs: &ChunkItem<'_>, rhs: &ChunkItem<'_>) -> std::cmp::Ordering {
+    let lhs_long = lhs.bytes.0.len() >= 6;
+    let rhs_long = rhs.bytes.0.len() >= 6;
+    let lhs_rar = facts::max_byte_rarity(lhs.bytes.0);
+    let rhs_rar = facts::max_byte_rarity(rhs.bytes.0);
+    rhs_long
+        .cmp(&lhs_long)
+        .then_with(|| rhs.bytes.0.len().cmp(&lhs.bytes.0.len()))
+        .then_with(|| rhs_rar.cmp(&lhs_rar))
+        .then_with(|| lhs.bytes.0.cmp(rhs.bytes.0))
+        .then_with(|| lhs.id.0.cmp(&rhs.id.0))
+}
+
+/// Partitions retained needles into sentinel flags, single-byte checks, lazy `memmem` finders, and 2-level SIMD Teddy chunks.
 fn build_literal_screen_automaton<P>(
     kept_needles: &[Box<[u8]>],
     kept_lazy: &FxHashSet<usize>,
@@ -544,7 +561,7 @@ where
     let mut finders = Vec::with_capacity(cap);
     let mut lanes = vec![LiteralLane::NonAscii; cap];
     let mut non_ascii = NonAsciiScreen::Absent;
-    let mut teddy = Vec::with_capacity(cap);
+    let mut primary = Vec::with_capacity(cap);
     for (idx, pat) in kept_needles.iter().enumerate() {
         if pat.is_empty() {
             non_ascii = NonAsciiScreen::At(ScreenId(idx));
@@ -574,43 +591,45 @@ where
             }
             finders.push((CompiledByteFinder::new(pat), ScreenId(idx)));
         } else {
-            teddy.push(ChunkItem {
+            primary.push(ChunkItem {
                 bytes: ByteSliceRef(pat.as_ref()),
                 id: ScreenId(idx),
             });
         }
     }
-    teddy.sort_unstable_by(|lhs, rhs| {
-        let lhs_long = lhs.bytes.0.len() >= 6;
-        let rhs_long = rhs.bytes.0.len() >= 6;
-        let lhs_rar = facts::max_byte_rarity(lhs.bytes.0);
-        let rhs_rar = facts::max_byte_rarity(rhs.bytes.0);
-        rhs_long
-            .cmp(&lhs_long)
-            .then_with(|| rhs.bytes.0.len().cmp(&lhs.bytes.0.len()))
-            .then_with(|| rhs_rar.cmp(&lhs_rar))
-            .then_with(|| lhs.bytes.0.cmp(rhs.bytes.0))
-            .then_with(|| lhs.id.0.cmp(&rhs.id.0))
-    });
-    for (item_idx, it) in teddy.iter().enumerate() {
-        let cidx_u16 = u16::try_from(item_idx / CHUNK_SIZE)
+    primary.sort_unstable_by(cmp_chunk_item);
+    let mut chunks = Vec::with_capacity(primary.len().div_ceil(CHUNK_SIZE));
+    let mut sub_chunk_total = 0_usize;
+    for slice in primary.chunks(CHUNK_SIZE) {
+        let cidx_u16 = u16::try_from(chunks.len())
             .ok()
             .ok_or(DirectCompileError::LiteralAutomaton)?;
-        if let Some(lane) = lanes.get_mut(it.id.0) {
-            *lane = LiteralLane::Chunk(cidx_u16);
+        let sub_base = u32::try_from(sub_chunk_total)
+            .ok()
+            .ok_or(DirectCompileError::LiteralAutomaton)?;
+        let chunk = build_chunk_exact(slice, sub_base)?;
+        for (local_idx, &id) in chunk.ids.iter().enumerate() {
+            let local_u8 = u8::try_from(local_idx)
+                .ok()
+                .ok_or(DirectCompileError::LiteralAutomaton)?;
+            if let Some(lane) = lanes.get_mut(id.0) {
+                *lane = LiteralLane::Chunk {
+                    chunk: cidx_u16,
+                    local: local_u8,
+                };
+            }
         }
+        sub_chunk_total += chunk.ac.sub_chunk_count();
+        chunks.push(chunk);
     }
-    let chunks: Box<[LiteralChunk]> = teddy
-        .chunks(CHUNK_SIZE)
-        .map(build_chunk_exact)
-        .collect::<Result<Box<[_]>, _>>()?;
     Ok(LiteralScreen::Automaton {
-        chunks,
+        chunks: chunks.into_boxed_slice(),
         single_bytes: single_bytes.into_boxed_slice(),
         finders: finders.into_boxed_slice(),
         lanes: lanes.into_boxed_slice(),
         non_ascii,
         pattern_count: Count(kept_needles.len()),
+        sub_chunk_count: Count(sub_chunk_total),
     })
 }
 

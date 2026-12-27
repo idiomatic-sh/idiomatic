@@ -84,6 +84,15 @@ enum PendingPost {
     },
 }
 
+/// Nearest enclosing stack index (inclusive) entered via a non-`Exists` quantifier seal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoundedFrameIdx {
+    /// No frame in `0..=self_idx` was entered via a non-`Exists` seal.
+    None,
+    /// Highest frame index in `0..=self_idx` with `entry_seal != Seal::Exists`.
+    At(usize),
+}
+
 /// Explicit stack frame for iterative acyclic `EdgeKey` inference.
 struct KeyFrame<'a> {
     /// Preorder summary identifier of this shape.
@@ -92,10 +101,14 @@ struct KeyFrame<'a> {
     edge_cursor: usize,
     /// Enclosing seal context for this shape.
     enclosing: EnclosingSeal,
-    /// Seal of the edge that entered this shape (`Seal::Exists` for root).
-    entry_seal: Seal,
     /// Enclosing `KeyedNested` scope if this frame is the target of a `KeyedNested` edge.
     keyed_nested: KeyedNestedScope,
+    /// Maximum `outer_watermark` of any active `KeyedNested` frame in `0..=self_idx`.
+    top_keyed_watermark: usize,
+    /// Maximum `outer_watermark` of any active `KeyedNested` frame strictly below a non-`Exists` frame.
+    strict_bounded_keyed_watermark: usize,
+    /// Highest stack index in `0..=self_idx` entered via a non-`Exists` seal.
+    nearest_bounded_idx: BoundedFrameIdx,
     /// Undo log watermark to unwind `owner_set` when this frame exits.
     watermark: usize,
     /// Current pass phase over `edges`.
@@ -130,6 +143,8 @@ struct KeyInferState<'a> {
     summary: PatternTreeSummary,
     /// Currently visible owner slots.
     owner_set: FxHashSet<Count>,
+    /// Position of each visible owner slot in `undo_slots` for O(1) outer-slot checks.
+    owner_slot_pos: FxHashMap<Count, usize>,
     /// Reusable scratch set for restricted inner-only owner views inside `KeyedNested` scopes.
     restricted_owners: FxHashSet<Count>,
     /// Reusable scratch set materializing one `Navigation`'s prior positive sibling slots.
@@ -138,6 +153,8 @@ struct KeyInferState<'a> {
     undo_slots: Vec<Count>,
     /// Total shape visits performed across `infer_edge_keys` and cacheability analysis.
     shape_visits: usize,
+    /// Total enclosing-frame inspections performed across watermark/restriction/post-update steps.
+    frame_inspections: usize,
 }
 
 impl KeyInferState<'_> {
@@ -159,15 +176,27 @@ pub(crate) struct KeyInferTarget<'a> {
     pub(crate) names: &'a mut Vec<WordText>,
 }
 
-/// Infer `EdgeKey::Equal` strictly acyclically, returning total shape visits performed.
-pub(crate) fn infer_edge_keys_with_visits(
+/// Operation counts returned by `infer_edge_keys_with_metrics` for O(D) scaling proofs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct KeyInferMetrics {
+    /// Total shape visits performed across `infer_edge_keys` and cacheability analysis.
+    pub(crate) shape_visits: usize,
+    /// Total frame inspections performed across `min_allowed_owner_watermark`, restriction, and post-updates.
+    pub(crate) frame_inspections: usize,
+}
+
+/// Infer `EdgeKey::Equal` strictly acyclically, returning total shape visits and frame inspections.
+pub(crate) fn infer_edge_keys_with_metrics(
     target: &mut KeyInferTarget<'_>,
     conditions: &[MatchCondition],
     enclosing: EnclosingSeal,
     multi_valued_fields: MultiValuedFields,
-) -> usize {
+) -> KeyInferMetrics {
     if target.shape.edges.is_empty() {
-        return 1_usize;
+        return KeyInferMetrics {
+            shape_visits: 1_usize,
+            frame_inspections: 0_usize,
+        };
     }
     let summary = PatternTreeSummary::build(target.shape);
     let mut engine = KeyInferEngine {
@@ -177,12 +206,15 @@ pub(crate) fn infer_edge_keys_with_visits(
             names: target.names,
             summary,
             owner_set: FxHashSet::default(),
+            owner_slot_pos: FxHashMap::default(),
             restricted_owners: FxHashSet::default(),
             sibling_scratch: FxHashSet::default(),
             undo_slots: Vec::with_capacity(8_usize),
             shape_visits: 0,
+            frame_inspections: 0,
         },
         stack: Vec::with_capacity(8_usize),
+        active_keyed_frames: Vec::new(),
     };
     engine.push_shape_frame(
         0,
@@ -201,7 +233,10 @@ pub(crate) fn infer_edge_keys_with_visits(
             FramePhase::Sibling => engine.step_sibling_phase(),
         }
     }
-    engine.state.shape_visits
+    KeyInferMetrics {
+        shape_visits: engine.state.shape_visits,
+        frame_inspections: engine.state.frame_inspections,
+    }
 }
 
 /// Infer `EdgeKey::Equal` strictly acyclically on existential `After`/`Before`, multi-valued field, and `Descendant` edges.
@@ -211,8 +246,11 @@ pub(super) fn infer_edge_keys(
     enclosing: EnclosingSeal,
     multi_valued_fields: MultiValuedFields,
 ) {
-    let visits = infer_edge_keys_with_visits(target, conditions, enclosing, multi_valued_fields);
-    debug_assert!(visits >= 1_usize, "edge key inference visits at least root");
+    let metrics = infer_edge_keys_with_metrics(target, conditions, enclosing, multi_valued_fields);
+    debug_assert!(
+        metrics.shape_visits >= 1_usize,
+        "edge key inference visits at least root"
+    );
 }
 
 #[cfg(test)]

@@ -32,8 +32,19 @@ let pty-anc = axis(from=all-pty-nodes, relation="syntax-child", direction=neares
 let borrowed-ptys = select p.id as pty_id from pty-anc as p join ref-types as r on p.related = r.id;
 let owning-field-ptys = antijoin(left=all-field-ptys, right=borrowed-ptys, left-on=["pty_id"], right-on=["pty_id"]);
 
-let self-refs = select t.id as id, t.file as file, t.name as name, t.span as span from td-named as t join owning-field-ptys as p on t.id = p.type_id where p.ty_name = t.name or p.ty_name = "Self" or p.ty_name = concat("self::", t.name);
-let recursive-types = project(from=self-refs, columns=["id", "file", "name", "span"]);
+let mod-scopes = select id from tree where kind = "source-file" or kind = "module";
+let td-in-mod = axis(from=td-named, relation="syntax-child", direction=nearest-ancestor, domain=mod-scopes);
+let td-scoped = select id, file, name, span, related as mod_id from td-in-mod;
+
+let field-edges-src = select t.id as src, t.mod_id as mod_id, p.ty_name as ty_name from td-scoped as t join owning-field-ptys as p on t.id = p.type_id;
+let self-type-edges = select src, src as dst from field-edges-src where ty_name = "Self";
+let named-type-edges = select f.src as src, u.id as dst from field-edges-src as f join td-scoped as u on f.mod_id = u.mod_id where f.ty_name = u.name or f.ty_name = concat("self::", u.name);
+let type-edges-raw = union(left=self-type-edges, right=named-type-edges);
+let type-edges = project(from=type-edges-raw, columns=["src", "dst"]);
+let type-reach = closure(edges=type-edges, source="src", destination="dst");
+let cyclic-type-ids-raw = select src as id from type-reach where src = dst;
+let cyclic-type-ids = project(from=cyclic-type-ids-raw, columns=["id"]);
+let recursive-types = select t.id as id, t.file as file, t.name as name, t.span as span from td-scoped as t join cyclic-type-ids as c on t.id = c.id;
 
 let derive-paths = select id from "attribute-path" where glob_any(name, "{derive,*::derive}");
 let derive-metas = select e.parent as id from derive-paths as p join "syntax-child" as e on p.id = e.child;
@@ -49,7 +60,23 @@ let impls = select id, file from tree where kind = "impl";
 let impl-traits = select i.id as impl_id, i.file as file, e.child as tr from impls as i join "syntax-child" as e on i.id = e.parent where e.field = "trait";
 let impl-trait-paths = select t.impl_id as impl_id, t.file as file, e.child as occ from impl-traits as t join "syntax-child" as e on t.tr = e.parent where e.field = "path";
 let drop-impls = select p.impl_id as impl_id, p.file as file from impl-trait-paths as p join refs as r on p.occ = r.occurrence where glob_any(r.path, "{Drop,ops::Drop,core::ops::Drop,std::ops::Drop,::core::ops::Drop,::std::ops::Drop}");
-let drop-self-tys = select d.impl_id as impl_id, d.file as file, e.child as ty from drop-impls as d join "syntax-child" as e on d.impl_id = e.parent where e.field = "self-ty";
+let drop-impl-children = select d.impl_id as impl_id, d.file as file, e.child as child from drop-impls as d join "syntax-child" as e on d.impl_id = e.parent;
+let assoc-lists = select id from tree where kind = "assoc-item-list";
+let drop-lists = select c.impl_id as impl_id, c.file as file, a.id as list from drop-impl-children as c join assoc-lists as a on c.child = a.id;
+let drop-list-children = select l.impl_id as impl_id, l.file as file, e.child as child from drop-lists as l join "syntax-child" as e on l.list = e.parent;
+let fn-nodes = select id from tree where kind = "fn";
+let drop-fns = select c.impl_id as impl_id, c.file as file, f.id as fn_id from drop-list-children as c join fn-nodes as f on c.child = f.id;
+let drop-fn-name-nodes = select f.impl_id as impl_id, f.file as file, f.fn_id as fn_id, e.child as name_node from drop-fns as f join "syntax-child" as e on f.fn_id = e.parent where e.field = "name";
+let drop-fn-name-toks = select n.impl_id as impl_id, n.file as file, n.fn_id as fn_id, e.child as tok from drop-fn-name-nodes as n join "syntax-child" as e on n.name_node = e.parent;
+let drop-named-fns = select n.impl_id as impl_id, n.file as file, n.fn_id as fn_id from drop-fn-name-toks as n join idents as i on n.tok = i.id where i.text = "drop";
+let block-exprs = select id from tree where kind = "block-expr";
+let drop-fn-children = select f.impl_id as impl_id, f.file as file, e.child as child from drop-named-fns as f join "syntax-child" as e on f.fn_id = e.parent;
+let drop-fn-bodies = select c.impl_id as impl_id, c.file as file, b.id as id from drop-fn-children as c join block-exprs as b on c.child = b.id;
+let drop-exec-nodes = select id from tree where glob_any(kind, "{let-stmt,call-expr,method-call-expr,while-expr,loop-expr,for-expr,if-expr,match-expr,macro-call,bin-expr,return-expr}");
+let nonempty-drop-bodies = axis(from=drop-fn-bodies, relation="syntax-child", direction=descendant, domain=drop-exec-nodes);
+let nonempty-drop-impls-raw = select impl_id, file from nonempty-drop-bodies;
+let nonempty-drop-impls = project(from=nonempty-drop-impls-raw, columns=["impl_id", "file"]);
+let drop-self-tys = select d.impl_id as impl_id, d.file as file, e.child as ty from nonempty-drop-impls as d join "syntax-child" as e on d.impl_id = e.parent where e.field = "self-ty";
 let drop-self-ptys = select s.file as file, p.id as pty from drop-self-tys as s join path-types as p on s.ty = p.id;
 let drop-self-paths = select s.file as file, e.child as path from drop-self-ptys as s join "syntax-child" as e on s.pty = e.parent where e.field = "path";
 let drop-self-segs = select s.file as file, e.child as seg from drop-self-paths as s join "syntax-child" as e on s.path = e.parent where e.field = "segment";
@@ -112,7 +139,7 @@ include = ["**/*.rs"]
 
 [[scenarios]]
 id = "recursive-enum-and-struct-derive-clone-or-no-drop-rejected"
-scenario = "Recursive enums/structs deriving `Clone` or missing an explicit `impl Drop` are flagged."
+scenario = "Recursive enums/structs deriving `Clone` or missing an explicit non-empty `impl Drop` are flagged."
 given.files.'src/lib.rs' = '''
 #[derive(Debug, Clone)]
 pub enum Expr {
@@ -130,6 +157,34 @@ then.findings = [
   { path = "src/lib.rs", line = 1 },
   { path = "src/lib.rs", line = 2 },
   { path = "src/lib.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "empty-drop-and-mutual-recursion-rejected"
+scenario = "An empty `fn drop(&mut self) {}` does not prevent recursive field drop, and mutually recursive types (`A -> B -> A`) without non-empty `impl Drop` or deriving `Clone` are flagged."
+given.files.'src/lib.rs' = '''
+pub struct EmptyDrop {
+    pub next: Option<Box<EmptyDrop>>,
+}
+
+impl Drop for EmptyDrop {
+    fn drop(&mut self) {}
+}
+
+#[derive(Clone)]
+pub struct NodeA {
+    pub b: Option<Box<NodeB>>,
+}
+
+pub struct NodeB {
+    pub a: Option<Box<NodeA>>,
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 1 },
+  { path = "src/lib.rs", line = 9 },
+  { path = "src/lib.rs", line = 10 },
+  { path = "src/lib.rs", line = 14 },
 ]
 
 [[scenarios]]

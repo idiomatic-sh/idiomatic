@@ -5,11 +5,11 @@ mod lifecycle;
 use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::{FlowOperator, SuppressionKind, SyntaxProperty};
 
+use ryo_relations::description::types::{FieldCode, KindBits};
 use ryo_ryoql::pattern::types::PatternError;
 use ryo_ryoql::pattern::types::{OccurrenceTest, WitnessSelection};
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
-use ryo_tree::tree_read::types::{FieldCode, KindBits};
 use std::collections::BTreeMap;
 
 /// Structural compilation rejects unresolved names before any source opens.

@@ -1,4 +1,4 @@
-//! Concrete named AST production kinds for Haskell (`tree-sitter-haskell`).
+//! Concrete named AST production kinds for Haskell.
 
 /// Every concrete named AST production in the Haskell grammar.
 #[derive(

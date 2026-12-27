@@ -1,32 +1,34 @@
-//! Lazy O(depth) Go import qualification (`pkg.Sym` -> `"import/path.Sym"`) over `&[FlatGoNode]`.
+//! Lazy O(depth) Go import qualification (`pkg.Sym` -> `"import/path.Sym"`) over `&[GoFlatNode]`.
 
 use super::super::constants::BLANK_IDENT;
 use super::super::schemas;
 use super::super::types::{
-    DecodedNodeKind, FlatGoNode, GoNode, ImportPath, NodeSlot, QualifiedParts, QualifiedQuery,
-    QualifiedState, ScopeShadows, SourceText,
+    GoFlatNode, GoNode, ImportPath, NodeSlot, QualifiedParts, QualifiedQuery, QualifiedState,
+    ScopeShadows, SourceText,
 };
-use super::go_scope::{self, ResolvedImport};
-use crate::domain::fields::types::Role;
-use crate::domain::nodes::types::Node;
+use super::go_scope::{self, NodeKindLookup, ResolvedImport};
 use core::cell::RefCell;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
+use ryo_parser_go::{GoField, GoNodeKind, GoOperator};
 use std::borrow::Cow;
 
 /// Extract `(pkg, member)` slices from a Go `selector_expression` or `qualified_type` node.
 #[inline]
 pub(in super::super) fn extract_parts<'a>(
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
     node: GoNode,
     source: SourceText<'a>,
 ) -> QualifiedParts<'a> {
     match go_scope::kind_of(nodes, node) {
-        DecodedNodeKind::Known(Node::SelectorExpression) => {
-            if let NodeSlot::Present(operand) = schemas::child_by_role(nodes, node, Role::Operand)
-                && go_scope::kind_of(nodes, operand) == DecodedNodeKind::Known(Node::Identifier)
-                && let NodeSlot::Present(field) = schemas::child_by_role(nodes, node, Role::Field)
+        NodeKindLookup::Known(GoNodeKind::SelectorExpression) => {
+            if let NodeSlot::Present(operand) =
+                schemas::child_by_field(nodes, node, GoField::Operand)
+                && go_scope::kind_of(nodes, operand)
+                    == NodeKindLookup::Known(GoNodeKind::Identifier)
+                && let NodeSlot::Present(field) =
+                    schemas::child_by_field(nodes, node, GoField::Field)
             {
                 QualifiedParts::Parts {
                     pkg: go_scope::text_of(nodes, operand, source),
@@ -36,9 +38,9 @@ pub(in super::super) fn extract_parts<'a>(
                 QualifiedParts::Inapplicable
             }
         }
-        DecodedNodeKind::Known(Node::QualifiedType) => {
-            if let NodeSlot::Present(pkg) = schemas::child_by_role(nodes, node, Role::Package)
-                && let NodeSlot::Present(name) = schemas::child_by_role(nodes, node, Role::Name)
+        NodeKindLookup::Known(GoNodeKind::QualifiedType) => {
+            if let NodeSlot::Present(pkg) = schemas::child_by_field(nodes, node, GoField::Package)
+                && let NodeSlot::Present(name) = schemas::child_by_field(nodes, node, GoField::Name)
             {
                 QualifiedParts::Parts {
                     pkg: go_scope::text_of(nodes, pkg, source),
@@ -48,51 +50,53 @@ pub(in super::super) fn extract_parts<'a>(
                 QualifiedParts::Inapplicable
             }
         }
-        DecodedNodeKind::Known(_) | DecodedNodeKind::Unknown => QualifiedParts::Inapplicable,
+        NodeKindLookup::Known(_) | NodeKindLookup::Absent => QualifiedParts::Inapplicable,
     }
 }
 
 /// Collect top-level file imports (minus package-level shadowing decls) without walking function bodies.
 pub(in super::super) fn collect_file_imports<'a>(
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
     source: SourceText<'a>,
 ) -> QualifiedState<'a> {
     let mut imports = FxHashMap::with_hasher(FxBuildHasher);
     let mut file_decls = Vec::new();
     go_scope::for_each_child(nodes, GoNode(0_u32), |child, cflat| {
-        if let DecodedNodeKind::Known(kind) = schemas::decode_node(cflat.kind_raw) {
-            if kind == Node::ImportDeclaration {
-                go_scope::for_each_import_spec(nodes, child, |spec| {
-                    if let ResolvedImport::Bound {
-                        local_name,
-                        import_path,
-                        ..
-                    } = go_scope::resolve_import_spec(nodes, spec, source)
-                    {
-                        drop(imports.insert(local_name, import_path));
-                    }
-                });
-            } else if kind == Node::FunctionDeclaration {
-                if let NodeSlot::Present(name) = schemas::child_by_role(nodes, child, Role::Name) {
-                    file_decls.push(go_scope::text_of(nodes, name, source));
+        let kind = cflat.kind();
+        if kind == GoNodeKind::ImportDeclaration {
+            go_scope::for_each_import_spec(nodes, child, |spec| {
+                if let ResolvedImport::Bound {
+                    local_name,
+                    import_path,
+                    ..
+                } = go_scope::resolve_import_spec(nodes, spec, source)
+                {
+                    drop(imports.insert(local_name, import_path));
                 }
-            } else if matches!(kind, Node::VarDeclaration | Node::ConstDeclaration) {
-                go_scope::for_each_decl_value_spec_name(nodes, child, |name_node, _| {
-                    let name = go_scope::text_of(nodes, name_node, source);
-                    if name.0 != BLANK_IDENT {
-                        file_decls.push(name);
-                    }
-                });
-            } else if kind == Node::TypeDeclaration {
-                go_scope::for_each_type_spec(nodes, child, |name_node, _| {
-                    let ident = go_scope::text_of(nodes, name_node, source);
-                    if ident.0 != BLANK_IDENT {
-                        file_decls.push(ident);
-                    }
-                });
-            } else {
-                // Other top-level items do not introduce package-level bindings.
+            });
+        } else if kind == GoNodeKind::FunctionDeclaration {
+            if let NodeSlot::Present(name) = schemas::child_by_field(nodes, child, GoField::Name) {
+                file_decls.push(go_scope::text_of(nodes, name, source));
             }
+        } else if matches!(
+            kind,
+            GoNodeKind::VarDeclaration | GoNodeKind::ConstDeclaration
+        ) {
+            go_scope::for_each_decl_value_spec_name(nodes, child, |name_node, _| {
+                let name = go_scope::text_of(nodes, name_node, source);
+                if name.0 != BLANK_IDENT {
+                    file_decls.push(name);
+                }
+            });
+        } else if kind == GoNodeKind::TypeDeclaration {
+            go_scope::for_each_type_spec(nodes, child, |name_node, _| {
+                let ident = go_scope::text_of(nodes, name_node, source);
+                if ident.0 != BLANK_IDENT {
+                    file_decls.push(ident);
+                }
+            });
+        } else {
+            // Other top-level items do not introduce package-level bindings.
         }
     });
     if !imports.is_empty() {
@@ -155,61 +159,68 @@ pub(in super::super) fn with_qualified_bytes<'a, R>(
         return FactBytesMatch::Absent;
     };
     let nodes = query.nodes;
+    let parents = query.parents;
+    let operators = query.operators;
     let pkg = query.pkg.0;
     let Some(&qflat) = nodes.get(schemas::u32_to_usize(query.node.0)) else {
         return emit_qualified_bytes(import_path, query.member.0, inspect);
     };
-    let query_byte = qflat.start;
+    let query_byte = u32::from(qflat.start());
     let source = query.source;
 
     let mut child = query.node;
     while child.0 != 0_u32 {
-        let Some(&cflat) = nodes.get(schemas::u32_to_usize(child.0)) else {
+        let Some(&parent_idx) = parents.get(schemas::u32_to_usize(child.0)) else {
             break;
         };
-        let parent = GoNode(cflat.parent);
+        let parent = GoNode(u32::from(parent_idx));
         if parent.0 == 0_u32 {
             break;
         }
-        let DecodedNodeKind::Known(kind) = go_scope::kind_of(nodes, parent) else {
+        let NodeKindLookup::Known(kind) = go_scope::kind_of(nodes, parent) else {
             child = parent;
             continue;
         };
-        let shadowed = if kind == Node::StatementList {
+        let shadowed = if kind == GoNodeKind::StatementList {
             statement_list_shadows(state, nodes, parent, query_byte, pkg, source)
         } else if matches!(
             kind,
-            Node::FunctionDeclaration | Node::MethodDeclaration | Node::FuncLiteral
+            GoNodeKind::FunctionDeclaration
+                | GoNodeKind::MethodDeclaration
+                | GoNodeKind::FuncLiteral
         ) {
             callable_shadows(state, nodes, parent, query_byte, pkg, source)
-        } else if matches!(kind, Node::VarSpecList | Node::ConstDeclaration) {
+        } else if matches!(kind, GoNodeKind::VarSpecList | GoNodeKind::ConstDeclaration) {
             spec_list_shadows(state, nodes, parent, query_byte, pkg, source)
-        } else if kind == Node::TypeDeclaration {
+        } else if kind == GoNodeKind::TypeDeclaration {
             type_decl_shadows(state, nodes, parent, query_byte, pkg, source)
         } else if matches!(
             kind,
-            Node::IfStatement | Node::ExpressionSwitchStatement | Node::TypeSwitchStatement
+            GoNodeKind::IfStatement
+                | GoNodeKind::ExpressionSwitchStatement
+                | GoNodeKind::TypeSwitchStatement
         ) {
             if_or_switch_shadows(nodes, parent, child, kind, pkg, source)
-        } else if kind == Node::ForStatement {
-            for_statement_shadows(nodes, parent, child, pkg, source)
-        } else if kind == Node::ForClause {
+        } else if kind == GoNodeKind::ForStatement {
+            for_statement_shadows(nodes, operators, parent, child, pkg, source)
+        } else if kind == GoNodeKind::ForClause {
             if let NodeSlot::Present(init) =
-                schemas::child_by_role(nodes, parent, Role::Initializer)
+                schemas::child_by_field(nodes, parent, GoField::Initializer)
                 && child != init
                 && go_scope::kind_of(nodes, init)
-                    == DecodedNodeKind::Known(Node::ShortVarDeclaration)
+                    == NodeKindLookup::Known(GoNodeKind::ShortVarDeclaration)
             {
                 lhs_declares(nodes, init, pkg, source)
             } else {
                 Flag::Lowered
             }
-        } else if kind == Node::CommunicationCase {
+        } else if kind == GoNodeKind::CommunicationCase {
             if let NodeSlot::Present(comm) =
-                schemas::child_by_role(nodes, parent, Role::Communication)
+                schemas::child_by_field(nodes, parent, GoField::Communication)
                 && child != comm
-                && go_scope::kind_of(nodes, comm) == DecodedNodeKind::Known(Node::ReceiveStatement)
-                && go_scope::has_define_token(nodes, comm) == Flag::Raised
+                && go_scope::kind_of(nodes, comm)
+                    == NodeKindLookup::Known(GoNodeKind::ReceiveStatement)
+                && go_scope::has_define_token(operators, comm) == Flag::Raised
             {
                 lhs_declares(nodes, comm, pkg, source)
             } else {
@@ -234,6 +245,15 @@ fn count_scanned_item(state: &QualifiedState<'_>) {
         .scanned_items
         .set(state.scanned_items.get().saturating_add(1_usize));
     let QualifiedState { .. } = state;
+}
+
+/// Start byte offset of `node`, or `0` if out of bounds.
+#[inline]
+fn node_start_or_zero(nodes: &[GoFlatNode], node: GoNode) -> u32 {
+    match nodes.get(schemas::u32_to_usize(node.0)) {
+        Some(&flat) => u32::from(flat.start()),
+        None => 0_u32,
+    }
 }
 
 /// Per-scope earliest-declaration collector mapping imported names to earliest visibility byte.
@@ -299,26 +319,26 @@ fn finish_scope_cache<'a>(
 
 /// Check whether an `if`, `expression_switch`, or `type_switch` header shadows `pkg`.
 fn if_or_switch_shadows(
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
     parent: GoNode,
     child: GoNode,
-    kind: Node,
+    kind: GoNodeKind,
     pkg: &str,
     source: SourceText<'_>,
 ) -> Flag {
-    if let NodeSlot::Present(init) = schemas::child_by_role(nodes, parent, Role::Initializer)
+    if let NodeSlot::Present(init) = schemas::child_by_field(nodes, parent, GoField::Initializer)
         && child != init
-        && go_scope::kind_of(nodes, init) == DecodedNodeKind::Known(Node::ShortVarDeclaration)
+        && go_scope::kind_of(nodes, init) == NodeKindLookup::Known(GoNodeKind::ShortVarDeclaration)
         && lhs_declares(nodes, init, pkg, source) == Flag::Raised
     {
         return Flag::Raised;
     }
-    if kind == Node::TypeSwitchStatement
+    if kind == GoNodeKind::TypeSwitchStatement
         && matches!(
             go_scope::kind_of(nodes, child),
-            DecodedNodeKind::Known(Node::TypeCase | Node::DefaultCase)
+            NodeKindLookup::Known(GoNodeKind::TypeCase | GoNodeKind::DefaultCase)
         )
-        && let NodeSlot::Present(alias) = schemas::child_by_role(nodes, parent, Role::Alias)
+        && let NodeSlot::Present(alias) = schemas::child_by_field(nodes, parent, GoField::Alias)
         && go_scope::text_of(nodes, alias, source).0 == pkg
     {
         return Flag::Raised;
@@ -329,7 +349,7 @@ fn if_or_switch_shadows(
 /// Check cached O(1) direct import-shadowing declarations in `stmt_list` visible at `query_byte`.
 fn statement_list_shadows<'a>(
     state: &QualifiedState<'a>,
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
     stmt_list: GoNode,
     query_byte: u32,
     pkg: &str,
@@ -344,25 +364,24 @@ fn statement_list_shadows<'a>(
     };
     go_scope::for_each_child(nodes, stmt_list, |stmt, sflat| {
         count_scanned_item(state);
-        let DecodedNodeKind::Known(kind) = schemas::decode_node(sflat.kind_raw) else {
-            return;
-        };
-        let end_byte = sflat.end;
-        if kind == Node::ShortVarDeclaration {
-            if let NodeSlot::Present(lhs) = schemas::child_by_role(nodes, stmt, Role::Left) {
+        let kind = sflat.kind();
+        let end_byte = u32::from(sflat.end());
+        if kind == GoNodeKind::ShortVarDeclaration {
+            if let NodeSlot::Present(lhs) = schemas::child_by_field(nodes, stmt, GoField::Left) {
                 go_scope::for_each_short_var_ident(nodes, lhs, |item| {
                     shadows.record(go_scope::text_of(nodes, item, source).0, end_byte);
                 });
             }
-        } else if matches!(kind, Node::VarDeclaration | Node::ConstDeclaration) {
+        } else if matches!(
+            kind,
+            GoNodeKind::VarDeclaration | GoNodeKind::ConstDeclaration
+        ) {
             go_scope::for_each_decl_value_spec_name(nodes, stmt, |name_node, _| {
                 shadows.record(go_scope::text_of(nodes, name_node, source).0, end_byte);
             });
-        } else if kind == Node::TypeDeclaration {
+        } else if kind == GoNodeKind::TypeDeclaration {
             go_scope::for_each_type_spec(nodes, stmt, |name_node, spec_node| {
-                let start = nodes
-                    .get(schemas::u32_to_usize(spec_node.0))
-                    .map_or(0_u32, |node| node.start);
+                let start = node_start_or_zero(nodes, spec_node);
                 shadows.record(go_scope::text_of(nodes, name_node, source).0, start);
             });
         } else {
@@ -375,7 +394,7 @@ fn statement_list_shadows<'a>(
 /// Check cached O(1) declaration visibility for grouped `var (...)` / `const (...)` spec lists.
 fn spec_list_shadows<'a>(
     state: &QualifiedState<'a>,
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
     list: GoNode,
     query_byte: u32,
     pkg: &str,
@@ -389,12 +408,9 @@ fn spec_list_shadows<'a>(
         decls: FxHashMap::with_hasher(FxBuildHasher),
     };
     go_scope::for_each_child(nodes, list, |spec, sflat| {
-        if matches!(
-            schemas::decode_node(sflat.kind_raw),
-            DecodedNodeKind::Known(Node::VarSpec | Node::ConstSpec)
-        ) {
+        if matches!(sflat.kind(), GoNodeKind::VarSpec | GoNodeKind::ConstSpec) {
             count_scanned_item(state);
-            let visible_at = sflat.end;
+            let visible_at = u32::from(sflat.end());
             go_scope::for_each_value_spec_name(nodes, spec, |name_node| {
                 shadows.record(go_scope::text_of(nodes, name_node, source).0, visible_at);
             });
@@ -406,7 +422,7 @@ fn spec_list_shadows<'a>(
 /// Check cached O(1) declaration visibility for grouped local `type (...)` declarations.
 fn type_decl_shadows<'a>(
     state: &QualifiedState<'a>,
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
     decl: GoNode,
     query_byte: u32,
     pkg: &str,
@@ -421,9 +437,7 @@ fn type_decl_shadows<'a>(
     };
     go_scope::for_each_type_spec(nodes, decl, |name_node, spec_node| {
         count_scanned_item(state);
-        let start = nodes
-            .get(schemas::u32_to_usize(spec_node.0))
-            .map_or(0_u32, |node| node.start);
+        let start = node_start_or_zero(nodes, spec_node);
         shadows.record(go_scope::text_of(nodes, name_node, source).0, start);
     });
     finish_scope_cache(state, decl.0, shadows.decls, pkg, query_byte)
@@ -432,7 +446,7 @@ fn type_decl_shadows<'a>(
 /// Check cached O(1) import-shadowing type params and body-scoped receiver/param/result bindings.
 fn callable_shadows<'a>(
     state: &QualifiedState<'a>,
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
     callable: GoNode,
     query_byte: u32,
     pkg: &str,
@@ -448,9 +462,7 @@ fn callable_shadows<'a>(
     };
 
     if let NodeSlot::Present(tparams) = parts.type_parameters {
-        let visible_at = nodes
-            .get(schemas::u32_to_usize(tparams.0))
-            .map_or(0_u32, |node| node.start);
+        let visible_at = node_start_or_zero(nodes, tparams);
         go_scope::for_each_type_param_name(nodes, tparams, |name_node, _| {
             count_scanned_item(state);
             shadows.record(go_scope::text_of(nodes, name_node, source).0, visible_at);
@@ -458,9 +470,7 @@ fn callable_shadows<'a>(
     }
 
     if let NodeSlot::Present(body) = parts.body {
-        let body_start = nodes
-            .get(schemas::u32_to_usize(body.0))
-            .map_or(0_u32, |node| node.start);
+        let body_start = node_start_or_zero(nodes, body);
         if let NodeSlot::Present(recv) = parts.receiver {
             go_scope::for_each_param_decl_name(nodes, recv, |name_node, _| {
                 count_scanned_item(state);
@@ -474,7 +484,7 @@ fn callable_shadows<'a>(
             });
         }
         if let NodeSlot::Present(result) = parts.result
-            && go_scope::kind_of(nodes, result) == DecodedNodeKind::Known(Node::ParameterList)
+            && go_scope::kind_of(nodes, result) == NodeKindLookup::Known(GoNodeKind::ParameterList)
         {
             go_scope::for_each_param_decl_name(nodes, result, |name_node, _| {
                 count_scanned_item(state);
@@ -488,7 +498,8 @@ fn callable_shadows<'a>(
 
 /// Check whether a `for_statement` header (`for_clause` or `range_clause`) shadows `pkg` inside its body.
 fn for_statement_shadows(
-    nodes: &[FlatGoNode],
+    nodes: &[GoFlatNode],
+    operators: &[GoOperator],
     for_stmt: GoNode,
     child: GoNode,
     pkg: &str,
@@ -498,8 +509,8 @@ fn for_statement_shadows(
     go_scope::for_each_child(nodes, for_stmt, |header, hflat| {
         if header != child
             && matches!(
-                schemas::decode_node(hflat.kind_raw),
-                DecodedNodeKind::Known(Node::ForClause | Node::RangeClause)
+                hflat.kind(),
+                GoNodeKind::ForClause | GoNodeKind::RangeClause
             )
         {
             header_node = NodeSlot::Present(header);
@@ -508,18 +519,20 @@ fn for_statement_shadows(
     let NodeSlot::Present(header) = header_node else {
         return Flag::Lowered;
     };
-    let DecodedNodeKind::Known(kind) = go_scope::kind_of(nodes, header) else {
+    let NodeKindLookup::Known(kind) = go_scope::kind_of(nodes, header) else {
         return Flag::Lowered;
     };
-    if kind == Node::ForClause {
-        if let NodeSlot::Present(init) = schemas::child_by_role(nodes, header, Role::Initializer)
-            && go_scope::kind_of(nodes, init) == DecodedNodeKind::Known(Node::ShortVarDeclaration)
+    if kind == GoNodeKind::ForClause {
+        if let NodeSlot::Present(init) =
+            schemas::child_by_field(nodes, header, GoField::Initializer)
+            && go_scope::kind_of(nodes, init)
+                == NodeKindLookup::Known(GoNodeKind::ShortVarDeclaration)
             && lhs_declares(nodes, init, pkg, source) == Flag::Raised
         {
             return Flag::Raised;
         }
-    } else if kind == Node::RangeClause
-        && go_scope::has_define_token(nodes, header) == Flag::Raised
+    } else if kind == GoNodeKind::RangeClause
+        && go_scope::has_define_token(operators, header) == Flag::Raised
         && lhs_declares(nodes, header, pkg, source) == Flag::Raised
     {
         return Flag::Raised;
@@ -530,8 +543,8 @@ fn for_statement_shadows(
 }
 
 /// Check whether `node`'s `left` expression list contains an `identifier` equal to `pkg`.
-fn lhs_declares(nodes: &[FlatGoNode], node: GoNode, pkg: &str, source: SourceText<'_>) -> Flag {
-    let NodeSlot::Present(lhs) = schemas::child_by_role(nodes, node, Role::Left) else {
+fn lhs_declares(nodes: &[GoFlatNode], node: GoNode, pkg: &str, source: SourceText<'_>) -> Flag {
+    let NodeSlot::Present(lhs) = schemas::child_by_field(nodes, node, GoField::Left) else {
         return Flag::Lowered;
     };
     let mut found = Flag::Lowered;

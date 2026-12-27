@@ -6,9 +6,9 @@ use crate::pattern_plan::types::{
     StructuralMatch, StructuralTest, WrapperField,
 };
 use rustc_hash::FxHashSet;
+use ryo_relations::description::types::FieldCode;
 use ryo_relations::description::types::{FieldMultiplicity, KindVocabulary, MultiValuedFields};
 use ryo_table::table::types::Count;
-use ryo_tree::tree_read::types::FieldCode;
 
 /// Unified worklist item for collecting capture slots across `MatchValue` and `Series`.
 enum SlotWalkItem<'a> {

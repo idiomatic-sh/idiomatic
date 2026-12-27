@@ -1,0 +1,607 @@
+//! Bounded streaming `HitSlab` flush tests proving peak capacity stays `<= 32_768` across
+//! 50,000+ AST and flat token-root hits with bit-for-bit exact directives, exclusions, dedup,
+//! audits, and file-stream windows.
+
+use super::super::concepts::compiler;
+use super::super::concepts::compiler::interface::CompilerServicePort as _;
+use super::super::concepts::{
+    evaluator, flow_reachability, matcher, screener, token_roots, trie_dispatch,
+};
+use super::super::interface::DirectMatchServicePort as _;
+use super::super::schema::hit_slab::HitSlab;
+use super::super::schema::{
+    DirectHit, DirectProgram, FileContext, NodeIdentity, RuleOrdinal, SourceBytes,
+};
+use super::harness::{
+    DirectTestError, FixtureNode, FixtureProvider, FixtureTree, QuietKit, RecordingPolicy,
+    make_exec, span,
+};
+use crate::walk_runner::concepts::walk_pass;
+use crate::walk_runner::concepts::walk_pass::interface::{
+    WalkPassServicePort, WalkPassSessionServicePort as _,
+};
+use crate::walk_runner::concepts::walk_pass::types::WalkPassInput;
+use crate::walk_runner::types::{WalkPhase, WalkProfile};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    AnnotationKind, NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
+use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, SyntaxAcceptance};
+use ryo_plan::pattern_plan::types::{
+    CaptureMode, Comparison, EmissionPolicy, LineSpatialFilter, MatchClause, MatchCondition,
+    MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, StructuralMatch,
+    StructuralTest,
+};
+use ryo_ryoql::query_tokens::types::WordText;
+use ryo_table::table::types::Count;
+use std::cell::Cell;
+
+const DIRECTIVE_RX: &str = r"(?s)^\s*(?:(?P<same>disable-line)|(?P<next>disable-next-line)|(?P<disable>disable)|(?P<enable>enable))(?:\s+(?P<list>.*?))?$";
+const ENTRY_RX: &str = r"(?:^|,)\s*(?P<name>[^,\s]+)\s*";
+
+const KIND_ROOT: KindBits = KindBits(1);
+const KIND_CALL: KindBits = KindBits(2);
+const KIND_EXCL: KindBits = KindBits(3);
+const KIND_TOK: KindBits = KindBits(4);
+
+/// Peak `HitSlab` capacity and chunk flush counts recorded during a `WalkPass`.
+struct SlabTelemetry {
+    chunks_flushed: usize,
+    total_flushed_hits: usize,
+    peak_headers_cap: usize,
+    final_headers_cap: usize,
+    final_hits: usize,
+}
+
+fn measure_pass_slab<P, M, Td>(
+    pass_svc: &mut P,
+    matcher_svc: &mut M,
+    trie_svc: &mut Td,
+    program: &DirectProgram,
+    tree: &FixtureTree<'_>,
+    source: &[u8],
+) -> Result<SlabTelemetry, DirectTestError>
+where
+    P: WalkPassServicePort,
+    M: matcher::interface::MatcherServicePort,
+    Td: trie_dispatch::interface::TrieDispatchServicePort,
+{
+    assert_eq!(
+        pass_svc.screen_file(program, FileContext::from("mega.rs"), SourceBytes(source)),
+        Flag::Raised
+    );
+    trie_svc.reset_file(Count(program.body.clauses.len()));
+    let mut matcher_sess = M::Session::from((matcher_svc, tree));
+    let mut trie_sess = Td::Session::from((trie_svc, tree));
+    let mut profile = WalkProfile::Quiet;
+    let mut sess = P::Session::from((
+        pass_svc,
+        tree,
+        &mut matcher_sess,
+        &mut trie_sess,
+        WalkPassInput {
+            program,
+            source: SourceBytes(source),
+            profile: &mut profile,
+        },
+    ));
+    let tok_plan = sess.prepare_emit(program);
+    let mut slab = HitSlab::new();
+    let mut chunks_flushed = 0_usize;
+    let mut total_flushed_hits = 0_usize;
+    let mut peak_headers_cap = 0_usize;
+    sess.execute_pass(WalkPhase::Emit, tok_plan, &mut slab, |chunk| {
+        chunks_flushed += 1;
+        total_flushed_hits += chunk.len();
+        peak_headers_cap = peak_headers_cap.max(chunk.headers_capacity());
+        Ok(())
+    })?;
+    let final_headers_cap = slab.headers_capacity();
+    peak_headers_cap = peak_headers_cap.max(final_headers_cap);
+    Ok(SlabTelemetry {
+        chunks_flushed,
+        total_flushed_hits,
+        peak_headers_cap,
+        final_headers_cap,
+        final_hits: slab.len(),
+    })
+}
+
+fn comments_policy(rule_name: &str) -> EmissionPolicy {
+    EmissionPolicy::Comments {
+        rules: Box::new([WordText::from(rule_name.to_owned())]),
+        directive: WordText::from(DIRECTIVE_RX.to_owned()),
+        entry: WordText::from(ENTRY_RX.to_owned()),
+    }
+}
+
+fn audit_policy(rule_name: &str) -> EmissionPolicy {
+    EmissionPolicy::AuditComments {
+        rules: Box::new([WordText::from(rule_name.to_owned())]),
+        directive: WordText::from(DIRECTIVE_RX.to_owned()),
+        entry: WordText::from(ENTRY_RX.to_owned()),
+    }
+}
+
+fn build_50k_ast_fixture(total_items: usize) -> (Vec<u8>, FixtureProvider, Vec<ByteSpan>) {
+    let mut source = Vec::with_capacity(total_items * 12);
+    let mut nodes = Vec::with_capacity(total_items + 1);
+    let mut comments = Vec::new();
+    let mut root_children = Vec::with_capacity(total_items);
+    let mut call_spans = Vec::with_capacity(total_items);
+    nodes.push(FixtureNode {
+        facts: NodeFacts {
+            kind: KIND_ROOT,
+            field: FieldCode(0),
+            tag: OperatorTag::Absent,
+            span: span(0, 0),
+        },
+        children: Vec::new(),
+        fact_name: None,
+        fact_number: None,
+    });
+    for idx in 0..total_items {
+        if idx % 1_000 == 0 {
+            let c_start = u32::try_from(source.len()).unwrap_or(u32::MAX);
+            source.extend_from_slice(b"// disable-next-line r0\n");
+            let c_end = u32::try_from(source.len() - 1).unwrap_or(u32::MAX);
+            comments.push(RawComment {
+                span: span(c_start, c_end),
+                body: span(c_start + 2, c_end),
+            });
+        }
+        let start_off = u32::try_from(source.len()).unwrap_or(u32::MAX);
+        if idx % 500 == 0 {
+            source.extend_from_slice(b"skip()\n");
+        } else {
+            source.extend_from_slice(b"call()\n");
+        }
+        let end_off = u32::try_from(source.len() - 1).unwrap_or(u32::MAX);
+        let item_span = span(start_off, end_off);
+        call_spans.push(item_span);
+        root_children.push(nodes.len());
+        nodes.push(FixtureNode {
+            facts: NodeFacts {
+                kind: KIND_CALL,
+                field: FieldCode(0),
+                tag: OperatorTag::Absent,
+                span: item_span,
+            },
+            children: Vec::new(),
+            fact_name: None,
+            fact_number: Some(i64::try_from(idx).unwrap_or(0)),
+        });
+    }
+    let total_len = u32::try_from(source.len()).unwrap_or(u32::MAX);
+    nodes[0].facts.span = span(0, total_len);
+    nodes[0].children = root_children;
+    let provider = FixtureProvider {
+        nodes,
+        tokens: Vec::new(),
+        comments,
+        annotation_kind: AnnotationKind::Absent,
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+    };
+    (source, provider, call_spans)
+}
+
+fn build_50k_ast_plans() -> Vec<MatchPlan> {
+    let call_root = |tests: Vec<StructuralTest>| StructuralMatch {
+        element: MatchElement::Node,
+        kinds: vec![KIND_CALL],
+        line_spatial: LineSpatialFilter::Any,
+        capture: CaptureMode::Project,
+        tests,
+        edges: Vec::new(),
+    };
+    let rule0 = MatchPlan {
+        first: MatchClause {
+            root: call_root(Vec::new()),
+            extent: MatchExtent::Single,
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: comments_policy("r0"),
+        },
+        alternatives: vec![MatchClause {
+            root: call_root(vec![StructuralTest::Source(WordText::from(
+                "skip()".to_owned(),
+            ))]),
+            extent: MatchExtent::Exclude(Count(0)),
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: EmissionPolicy::Unconditional,
+        }],
+    };
+    let dup_clause = MatchClause {
+        root: call_root(Vec::new()),
+        extent: MatchExtent::Single,
+        conditions: Vec::new(),
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
+    };
+    let rule1 = MatchPlan {
+        first: dup_clause.clone(),
+        alternatives: vec![dup_clause],
+    };
+    let rule2 = MatchPlan {
+        first: MatchClause {
+            root: call_root(Vec::new()),
+            extent: MatchExtent::Single,
+            conditions: vec![MatchCondition {
+                left: MatchValue::PriorCountInFile(Box::new(MatchValue::Read(
+                    Count(0),
+                    MatchProperty::Text,
+                ))),
+                comparison: Comparison::Equal,
+                right: MatchValue::Number(0_i64.into()),
+            }],
+            or_groups: Vec::new(),
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: Vec::new(),
+    };
+    vec![rule0, rule1, rule2]
+}
+
+fn run_slab_probe(
+    provider: &FixtureProvider,
+    program: &DirectProgram,
+    source: &[u8],
+) -> Result<SlabTelemetry, DirectTestError> {
+    let policy = RecordingPolicy::default();
+    let sc_eval =
+        evaluator::factory::new(&policy, flow_reachability::factory::new(QuietKit), QuietKit);
+    let mut pass_svc = walk_pass::factory::new(
+        screener::factory::new(sc_eval, QuietKit),
+        token_roots::factory::new(QuietKit),
+        QuietKit,
+    );
+    let mut matcher_svc = matcher::factory::new(QuietKit);
+    let mut trie_svc = trie_dispatch::factory::new(QuietKit);
+    let tree = FixtureTree(provider);
+    measure_pass_slab(
+        &mut pass_svc,
+        &mut matcher_svc,
+        &mut trie_svc,
+        program,
+        &tree,
+        source,
+    )
+}
+
+#[test]
+fn streaming_50k_ast_hits_bounded_slab_with_directives_exclusions_dedup_and_windows()
+-> Result<(), DirectTestError> {
+    const TOTAL_ITEMS: usize = 50_000;
+    let (source, provider, call_spans) = build_50k_ast_fixture(TOTAL_ITEMS);
+    let plans = build_50k_ast_plans();
+    let program = compiler::factory::new(QuietKit).compile_with_capabilities(
+        &[],
+        provider.capabilities(),
+        &plans,
+    )?;
+    let telem = run_slab_probe(&provider, &program, &source)?;
+    assert!(
+        telem.chunks_flushed >= 12,
+        "200k raw hits must trigger >= 12 streaming flushes, saw {}",
+        telem.chunks_flushed
+    );
+    assert_eq!(telem.total_flushed_hits + telem.final_hits, TOTAL_ITEMS * 4);
+    assert!(
+        telem.peak_headers_cap <= 32_768 && telem.final_headers_cap <= 32_768,
+        "HitSlab headers capacity must stay <= 32_768, saw peak={} final={}",
+        telem.peak_headers_cap,
+        telem.final_headers_cap
+    );
+
+    let policy = RecordingPolicy::default();
+    let mut exec = make_exec(&provider, &policy);
+    let mut actual = exec.execute(
+        &program,
+        FileContext::from("mega.rs"),
+        ByteSlice::from(source.as_slice()),
+    )?;
+    actual.sort_unstable();
+
+    let mut expected = Vec::with_capacity(TOTAL_ITEMS * 2);
+    for (idx, &item_span) in call_spans.iter().enumerate() {
+        let id = NodeIdentity {
+            start: item_span.start,
+            end: item_span.end,
+            kind: KIND_CALL,
+        };
+        if idx % 500 != 0 {
+            expected.push(DirectHit {
+                rule: RuleOrdinal(0),
+                id,
+                start: item_span.start,
+                end: item_span.end,
+            });
+        }
+        expected.push(DirectHit {
+            rule: RuleOrdinal(1),
+            id,
+            start: item_span.start,
+            end: item_span.end,
+        });
+        if idx == 0 || idx == 1 {
+            expected.push(DirectHit {
+                rule: RuleOrdinal(2),
+                id,
+                start: item_span.start,
+                end: item_span.end,
+            });
+        }
+    }
+    expected.sort_unstable();
+    assert_eq!(
+        actual, expected,
+        "50k-hit streaming flush output must match reference bit-for-bit"
+    );
+    Ok(())
+}
+
+fn build_50k_token_fixture(total_tokens: usize) -> (Vec<u8>, FixtureProvider, Vec<DirectHit>) {
+    let mut source = Vec::with_capacity(total_tokens * 5);
+    let mut tokens = Vec::with_capacity(total_tokens);
+    let mut expected = Vec::with_capacity(total_tokens);
+    for idx in 0..total_tokens {
+        let start_off = u32::try_from(source.len()).unwrap_or(u32::MAX);
+        let tok_bytes: &[u8] = match idx % 3 {
+            0 => b"foo1",
+            1 => b"bar2",
+            _ => b"baz3",
+        };
+        source.extend_from_slice(tok_bytes);
+        let end_off = u32::try_from(source.len()).unwrap_or(u32::MAX);
+        source.push(b' ');
+        let tok_span = span(start_off, end_off);
+        tokens.push((
+            0_usize,
+            SyntaxToken {
+                kind: KIND_TOK,
+                field: FieldCode(0),
+                span: tok_span,
+                significance: TokenSignificance::Significant,
+            },
+        ));
+        expected.push(DirectHit {
+            rule: RuleOrdinal(idx % 3),
+            id: NodeIdentity {
+                start: tok_span.start,
+                end: tok_span.end,
+                kind: KIND_TOK,
+            },
+            start: tok_span.start,
+            end: tok_span.end,
+        });
+    }
+    let total_len = u32::try_from(source.len()).unwrap_or(u32::MAX);
+    let provider = FixtureProvider {
+        nodes: vec![FixtureNode {
+            facts: NodeFacts {
+                kind: KIND_ROOT,
+                field: FieldCode(0),
+                tag: OperatorTag::Absent,
+                span: span(0, total_len),
+            },
+            children: Vec::new(),
+            fact_name: None,
+            fact_number: None,
+        }],
+        tokens,
+        comments: Vec::new(),
+        annotation_kind: AnnotationKind::Absent,
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+    };
+    (source, provider, expected)
+}
+
+#[test]
+fn streaming_50k_flat_tokens_bounded_slab_and_exact_hits() -> Result<(), DirectTestError> {
+    let (source, provider, mut expected) = build_50k_token_fixture(50_000);
+    let make_tok_plan = |pat: &str| MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Token,
+                kinds: vec![KIND_TOK],
+                line_spatial: LineSpatialFilter::Any,
+                capture: CaptureMode::Project,
+                tests: vec![StructuralTest::Matches(WordText::from(pat.to_owned()))],
+                edges: Vec::new(),
+            },
+            extent: MatchExtent::Single,
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: Vec::new(),
+    };
+    let plans = vec![
+        make_tok_plan("^foo[0-9]+$"),
+        make_tok_plan("^bar[0-9]+$"),
+        make_tok_plan("^baz[0-9]+$"),
+    ];
+    let program = compiler::factory::new(QuietKit).compile_with_capabilities(
+        &[],
+        provider.capabilities(),
+        &plans,
+    )?;
+    let telem = run_slab_probe(&provider, &program, &source)?;
+    assert!(
+        telem.chunks_flushed >= 3,
+        "50k flat token hits must flush >= 3 chunks, saw {}",
+        telem.chunks_flushed
+    );
+    assert!(
+        telem.peak_headers_cap <= 32_768,
+        "flat-token HitSlab peak headers capacity must stay <= 32_768, saw {}",
+        telem.peak_headers_cap
+    );
+
+    let policy = RecordingPolicy::default();
+    let mut exec = make_exec(&provider, &policy);
+    let mut actual = exec.execute(
+        &program,
+        FileContext::from("tokens.rs"),
+        ByteSlice::from(source.as_slice()),
+    )?;
+    actual.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
+    Ok(())
+}
+
+fn build_20k_audit_fixture(total_items: usize) -> (Vec<u8>, FixtureProvider, ByteSpan) {
+    let mut source = Vec::with_capacity(total_items * 12);
+    let mut nodes = Vec::with_capacity(total_items + 1);
+    let mut comments = Vec::new();
+    let mut root_children = Vec::with_capacity(total_items);
+    let mut unused_dir_span = span(0, 0);
+    nodes.push(FixtureNode {
+        facts: NodeFacts {
+            kind: KIND_ROOT,
+            field: FieldCode(0),
+            tag: OperatorTag::Absent,
+            span: span(0, 0),
+        },
+        children: Vec::new(),
+        fact_name: None,
+        fact_number: None,
+    });
+    for idx in 0..total_items {
+        if idx == 18_000 {
+            let c_start = u32::try_from(source.len()).unwrap_or(u32::MAX);
+            source.extend_from_slice(b"// disable-next-line r0\n");
+            let c_end = u32::try_from(source.len() - 1).unwrap_or(u32::MAX);
+            unused_dir_span = span(c_start, c_end);
+            comments.push(RawComment {
+                span: unused_dir_span,
+                body: span(c_start + 2, c_end),
+            });
+        }
+        let start_off = u32::try_from(source.len()).unwrap_or(u32::MAX);
+        if idx == 18_000 {
+            source.extend_from_slice(b"excl()\n");
+        } else {
+            source.extend_from_slice(b"call()\n");
+        }
+        let end_off = u32::try_from(source.len() - 1).unwrap_or(u32::MAX);
+        root_children.push(nodes.len());
+        nodes.push(FixtureNode {
+            facts: NodeFacts {
+                kind: if idx == 18_000 { KIND_EXCL } else { KIND_CALL },
+                field: FieldCode(0),
+                tag: OperatorTag::Absent,
+                span: span(start_off, end_off),
+            },
+            children: Vec::new(),
+            fact_name: None,
+            fact_number: None,
+        });
+    }
+    let total_len = u32::try_from(source.len()).unwrap_or(u32::MAX);
+    nodes[0].facts.span = span(0, total_len);
+    nodes[0].children = root_children;
+    let provider = FixtureProvider {
+        nodes,
+        tokens: Vec::new(),
+        comments,
+        annotation_kind: AnnotationKind::Absent,
+        acceptance: SyntaxAcceptance::Accepted,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+    };
+    (source, provider, unused_dir_span)
+}
+
+#[test]
+fn streaming_20k_audit_comments_with_exclusions_exact_across_chunks() -> Result<(), DirectTestError>
+{
+    const TOTAL_ITEMS: usize = 20_000;
+    let (source, provider, unused_dir_span) = build_20k_audit_fixture(TOTAL_ITEMS);
+    let rule0 = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KIND_CALL, KIND_EXCL],
+                line_spatial: LineSpatialFilter::Any,
+                capture: CaptureMode::Project,
+                tests: Vec::new(),
+                edges: Vec::new(),
+            },
+            extent: MatchExtent::Single,
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: comments_policy("r0"),
+        },
+        alternatives: vec![MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KIND_EXCL],
+                line_spatial: LineSpatialFilter::Any,
+                capture: CaptureMode::Project,
+                tests: Vec::new(),
+                edges: Vec::new(),
+            },
+            extent: MatchExtent::Exclude(Count(0)),
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: EmissionPolicy::Unconditional,
+        }],
+    };
+    let audit_rule = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KIND_ROOT],
+                line_spatial: LineSpatialFilter::Any,
+                capture: CaptureMode::Project,
+                tests: Vec::new(),
+                edges: Vec::new(),
+            },
+            extent: MatchExtent::Single,
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: audit_policy("unused-disable"),
+        },
+        alternatives: Vec::new(),
+    };
+    let program = compiler::factory::new(QuietKit).compile_with_capabilities(
+        &[],
+        provider.capabilities(),
+        &[rule0, audit_rule],
+    )?;
+    let policy = RecordingPolicy::default();
+    let mut exec = make_exec(&provider, &policy);
+    let hits = exec.execute(
+        &program,
+        FileContext::from("audit.rs"),
+        ByteSlice::from(source.as_slice()),
+    )?;
+    let rule0_hits = hits.iter().filter(|hit| hit.rule == RuleOrdinal(0)).count();
+    let audit_hits: Vec<ByteSpan> = hits
+        .iter()
+        .filter(|hit| hit.rule == RuleOrdinal(1))
+        .map(|hit| ByteSpan {
+            start: hit.start,
+            end: hit.end,
+        })
+        .collect();
+    assert_eq!(rule0_hits, TOTAL_ITEMS - 1);
+    assert_eq!(
+        audit_hits,
+        vec![unused_dir_span],
+        "excluded governed hit in chunk 2 must NOT mark disable-next-line directive as used"
+    );
+    Ok(())
+}

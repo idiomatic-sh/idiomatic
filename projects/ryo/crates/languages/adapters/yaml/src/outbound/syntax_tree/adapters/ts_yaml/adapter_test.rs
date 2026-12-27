@@ -1,6 +1,5 @@
 //! Contract and unit proofs for `SyntaxTreeTsYamlAdapter`.
 
-use super::passes::lower;
 use super::passes::pointer::{PointerLookup, PointerTable};
 use super::schemas;
 use super::types::{FlatYamlNode, SourceText, YamlNode};
@@ -11,7 +10,6 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::fmt::Write as _;
-use oxc_yaml_parser::{Allocator, Parser};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
@@ -26,6 +24,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, Flag, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
+use ryo_parser::{ParserSessionServicePort as _, ParserSource};
+use ryo_parser_yaml::{YamlParser, YamlSession};
 
 #[derive(Default)]
 struct NoopConsumer {
@@ -84,11 +84,10 @@ where
 
 fn parse_flat_for_test(yaml: &str) -> super::types::TsYamlStorage {
     let mut storage = schemas::new_storage();
-    let allocator = Allocator::new();
-    let root = Parser::new(&allocator, yaml)
-        .parse()
+    let mut session = YamlSession::from((&YamlParser, &mut storage.parser));
+    let _parsed = session
+        .parse(ParserSource::from(yaml))
         .expect("parse yaml fixture");
-    lower::lower_root_into(yaml, &root, &mut storage.flat);
     storage
 }
 
@@ -99,7 +98,7 @@ fn find_node_for_span(nodes: &[FlatYamlNode], start: usize, end: usize) -> YamlN
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, flat)| flat.start == start_u32 && flat.end == end_u32)
+        .find(|(_, flat)| u32::from(flat.start()) == start_u32 && u32::from(flat.end()) == end_u32)
         .map(|(idx, _)| u32::try_from(idx).expect("idx u32"))
         .expect("node matching exact byte span");
     YamlNode(idx)
@@ -481,21 +480,27 @@ fn complex_yaml_keys_are_unrepresentable_and_never_alias_empty_string_key() {
 
     // Verify PointerTable explicitly marks the complex-key subtree as Unrepresentable.
     let flat_storage = parse_flat_for_test(yaml);
+    let parsed_view = flat_storage.parser.view();
     let table = PointerTable::build(
-        &flat_storage.flat.nodes,
-        &flat_storage.flat.block_scalars,
+        parsed_view.tree.as_slice(),
+        parsed_view.node_flags,
+        parsed_view.block_scalars,
         SourceText(yaml),
     )
     .expect("build pointer table");
     let bad_pos = yaml.find("bad_val").expect("bad_val offset");
-    let bad_node = find_node_for_span(&flat_storage.flat.nodes, bad_pos, bad_pos + "bad_val".len());
+    let bad_node = find_node_for_span(
+        parsed_view.tree.as_slice(),
+        bad_pos,
+        bad_pos + "bad_val".len(),
+    );
     assert_eq!(
         table.with_pointer(bad_node, str::to_owned),
         Ok(PointerLookup::Unrepresentable)
     );
     let empty_pos = yaml.find("empty_val").expect("empty_val offset");
     let empty_node = find_node_for_span(
-        &flat_storage.flat.nodes,
+        parsed_view.tree.as_slice(),
         empty_pos,
         empty_pos + "empty_val".len(),
     );
@@ -519,9 +524,11 @@ fn pointer_table_scales_linearly_for_deep_sequences_wide_maps_escapes_and_reuse(
     }
     deep_yaml.push('\n');
     let deep_storage = parse_flat_for_test(&deep_yaml);
+    let deep_view = deep_storage.parser.view();
     let deep_table = PointerTable::build(
-        &deep_storage.flat.nodes,
-        &deep_storage.flat.block_scalars,
+        deep_view.tree.as_slice(),
+        deep_view.node_flags,
+        deep_view.block_scalars,
         SourceText(&deep_yaml),
     )
     .expect("build deep pointer table");
@@ -532,7 +539,7 @@ fn pointer_table_scales_linearly_for_deep_sequences_wide_maps_escapes_and_reuse(
         "repeated /0 segments must be interned once"
     );
     let leaf_pos = deep_yaml.find("leaf").expect("leaf offset");
-    let leaf_node = find_node_for_span(&deep_storage.flat.nodes, leaf_pos, leaf_pos + 4_usize);
+    let leaf_node = find_node_for_span(deep_view.tree.as_slice(), leaf_pos, leaf_pos + 4_usize);
     let expected_deep_ptr = "/0".repeat(depth);
     assert_eq!(
         deep_table.with_pointer(leaf_node, str::to_owned),
@@ -547,9 +554,11 @@ fn pointer_table_scales_linearly_for_deep_sequences_wide_maps_escapes_and_reuse(
     }
     wide_yaml.push_str("\"~\": tilde\n\"/\": slash\n\"~0/1\": combo\n");
     let wide_storage = parse_flat_for_test(&wide_yaml);
+    let wide_view = wide_storage.parser.view();
     let wide_table = PointerTable::build(
-        &wide_storage.flat.nodes,
-        &wide_storage.flat.block_scalars,
+        wide_view.tree.as_slice(),
+        wide_view.node_flags,
+        wide_view.block_scalars,
         SourceText(&wide_yaml),
     )
     .expect("build wide pointer table");
@@ -564,7 +573,7 @@ fn pointer_table_scales_linearly_for_deep_sequences_wide_maps_escapes_and_reuse(
         ("combo", "/~00~11"),
     ] {
         let pos = wide_yaml.find(needle).expect("needle offset");
-        let node = find_node_for_span(&wide_storage.flat.nodes, pos, pos + needle.len());
+        let node = find_node_for_span(wide_view.tree.as_slice(), pos, pos + needle.len());
         assert_eq!(
             wide_table.with_pointer(node, str::to_owned),
             Ok(PointerLookup::Found(expected.to_owned()))

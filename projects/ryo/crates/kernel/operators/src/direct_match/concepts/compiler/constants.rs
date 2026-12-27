@@ -77,6 +77,8 @@ pub(super) const MAX_FIELD_DEPTH: u8 = 3;
 /// Minimum kind fanout above which a clause is treated as wildcard-kinded.
 pub(super) const WILDCARD_KIND_THRESHOLD: usize = 32;
 
+/// Kind-flag bit marking a kind as requiring subtree descent.
+pub(super) const KF_DESCEND: u8 = 1;
 /// Kind-flag bit marking a kind as active in the dispatch table.
 pub(super) const KF_ACTIVE: u8 = 2;
 /// Kind-flag bit marking a kind as requiring cached token lookups.
@@ -100,6 +102,8 @@ pub(super) const MAX_NEEDLES: usize = 3;
 pub(super) const MAX_LITERAL_GROUPS: usize = 2;
 /// Maximum number of high-fanout kinds reported in `ProgramProfile`.
 pub(super) const HIGH_FANOUT_LIMIT: usize = 12;
+/// Maximum number of shared-prefix fusion groups reported in `ProgramProfile`.
+pub(super) const SHARED_PREFIX_LIMIT: usize = 16;
 /// Initial capacity of the dispatch trie node arena.
 pub(super) const ARENA_INIT_CAP: usize = 256;
 /// Initial capacity of the VM instruction buffer.

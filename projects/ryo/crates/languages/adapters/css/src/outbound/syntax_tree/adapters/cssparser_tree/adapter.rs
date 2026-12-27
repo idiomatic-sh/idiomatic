@@ -2,14 +2,17 @@
 
 mod walk;
 
-use super::constants::{BOM, CUSTOM_PROPERTY_PREFIX};
+use super::constants::{
+    BOM, CUSTOM_PROPERTY_PREFIX, SOFT_CAP_EXPR_DELIMS, SOFT_CAP_EXPR_KEY_BYTES,
+    SOFT_CAP_EXPR_KEY_SLOTS,
+};
 use super::passes::parse::ParseArena;
-use super::passes::{children, comments, facts, parse, tokens};
+use super::passes::{children, comments, expr_key, facts, parse, tokens};
 use super::schemas;
 use super::types::{
     AtRuleBody, CssNode, CssNodeRecord, CssPoint, CssSlice, CssSource, CssStorage, CssTextBuffer,
-    CssTreeInput, CssViewSpec, DecodedRange, LazyCssTokens, NodeLink, OpenClosing, SourceLen,
-    SourcePos, StackDepth, ValueShape,
+    CssTreeInput, CssViewSpec, DecodedRange, ExprKeyScratch, LazyCssTokens, NodeLink, OpenClosing,
+    SourceLen, SourcePos, StackDepth, ValueShape,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::fields::types::Role;
@@ -17,7 +20,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, CssFileRecognition, Kind};
 use crate::domain::tokens::types::Token as Lexeme;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use core::cell::OnceCell;
+use core::cell::{OnceCell, RefCell};
 use cssparser::{
     AtRuleParser, BasicParseErrorKind, CowRcStr, DeclarationParser, ParseError, Parser,
     ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser,
@@ -47,17 +50,15 @@ use ryo_language::{
     SyntaxProperty,
 };
 
-/// Internal view-binding contract mapping `CssSessionService` to its borrowed tree view.
-trait SyntaxTreeViewServicePort<'a> {
+/// Internal view-binding contract mapping `SyntaxTreeCssparserTreeAdapter` to its borrowed tree view.
+trait SyntaxTreeViewServicePort {
     /// Borrowed read-only syntax tree implementation for one parsed CSS stylesheet.
     type View<'v>: SyntaxTreeServicePort
     where
-        'a: 'v;
+        Self: 'v;
 
-    /// Bind one parsed stylesheet into the session's associated `SyntaxTreeServicePort`.
-    fn view<'v>(&self, spec: CssViewSpec<'v>) -> Self::View<'v>
-    where
-        'a: 'v;
+    /// Bind one parsed stylesheet into the adapter's associated `SyntaxTreeServicePort`.
+    fn view<'v>(&'v self, spec: CssViewSpec<'v>) -> Self::View<'v>;
 }
 
 /// Reborrow the CSS session storage for the lifetime of one `cssparser` stylesheet visit.
@@ -281,6 +282,7 @@ where
                 decoded_text: CssTextBuffer(String::new()),
                 open_stack: Vec::new(),
                 diagnostics: Vec::new(),
+                expr_key_pool: Vec::new(),
             })
     }
 
@@ -343,26 +345,24 @@ impl<I, C> CssparserSessionServicePort for CssSessionService<'_, I, C> {
     }
 }
 
-impl<'a, I, C> SyntaxTreeViewServicePort<'a> for CssSessionService<'a, I, C>
+impl<I> SyntaxTreeViewServicePort for SyntaxTreeCssparserTreeAdapter<I>
 where
     I: Instruments,
 {
     type View<'v>
         = CssTreeService<'v, I>
     where
-        'a: 'v;
+        Self: 'v;
 
-    fn view<'v>(&self, spec: CssViewSpec<'v>) -> Self::View<'v>
-    where
-        'a: 'v,
-    {
+    fn view<'v>(&'v self, spec: CssViewSpec<'v>) -> Self::View<'v> {
         Self::View::from(CssTreeInput {
             nodes: spec.nodes,
             decoded_text: spec.decoded_text,
             diagnostics: spec.diagnostics,
+            expr_key_pool: spec.expr_key_pool,
             source: spec.source,
             bom: spec.bom,
-            instruments: &self.adapter.instruments,
+            instruments: &self.instruments,
         })
     }
 }
@@ -396,10 +396,11 @@ where
         self.adapter.instruments.leave(mark, &[]);
 
         let walk_result = {
-            let view = self.view(CssViewSpec {
+            let view = self.adapter.view(CssViewSpec {
                 nodes: &self.storage.nodes,
                 decoded_text: CssSlice(self.storage.decoded_text.0.as_str()),
                 diagnostics: &self.storage.diagnostics,
+                expr_key_pool: &mut self.storage.expr_key_pool,
                 source: CssSource(body_text),
                 bom,
             });
@@ -419,6 +420,8 @@ pub(super) struct CssTreeService<'a, I> {
     decoded_text: CssSlice<'a>,
     /// Borrowed syntax recovery diagnostic spans.
     diagnostics: &'a [ByteSpan],
+    /// Borrowed reusable pool of expression-key normalization scratch buffers.
+    expr_key_pool: RefCell<&'a mut Vec<ExprKeyScratch>>,
     /// Borrowed UTF-8 stylesheet text after optional BOM.
     source: CssSource<'a>,
     /// Optional leading BOM byte shift.
@@ -437,6 +440,7 @@ impl<'a, I> From<CssTreeInput<'a, I>> for CssTreeService<'a, I> {
             nodes: input.nodes,
             decoded_text: input.decoded_text,
             diagnostics: input.diagnostics,
+            expr_key_pool: RefCell::new(input.expr_key_pool),
             source: input.source,
             bom: input.bom,
             instruments: input.instruments,
@@ -482,6 +486,32 @@ where
         {
             Some(rec) => ArenaSlot::Found(rec),
             None => ArenaSlot::Missing,
+        }
+    }
+
+    /// Pop one reusable `ExprKeyScratch` without holding a `RefCell` borrow across user callbacks.
+    #[inline]
+    fn take_expr_key_scratch(&self) -> ExprKeyScratch {
+        self.expr_key_pool
+            .borrow_mut()
+            .pop()
+            .unwrap_or_else(ExprKeyScratch::new)
+    }
+
+    /// Return `scratch` to the worker-local pool with bounded retained capacity.
+    #[inline]
+    fn restore_expr_key_scratch(&self, mut scratch: ExprKeyScratch) {
+        scratch.buf.clear();
+        scratch.delims.clear();
+        if scratch.buf.capacity() > SOFT_CAP_EXPR_KEY_BYTES {
+            scratch.buf.shrink_to(SOFT_CAP_EXPR_KEY_BYTES);
+        }
+        if scratch.delims.capacity() > SOFT_CAP_EXPR_DELIMS {
+            scratch.delims.shrink_to(SOFT_CAP_EXPR_DELIMS);
+        }
+        let mut pool = self.expr_key_pool.borrow_mut();
+        if pool.len() < SOFT_CAP_EXPR_KEY_SLOTS {
+            pool.push(scratch);
         }
     }
 
@@ -585,9 +615,18 @@ where
         let ArenaSlot::Found(rec) = self.record(node) else {
             return Ok(SyntaxValue::Absent);
         };
+        if property == SyntaxProperty::ExpressionKey {
+            let mut scratch = self.take_expr_key_scratch();
+            let val = expr_key::node_expression_key(rec, self.source, self.bom, &mut scratch)
+                .unwrap_or(SyntaxValue::Absent);
+            self.restore_expr_key_scratch(scratch);
+            return Ok(val);
+        }
         Ok(
-            facts::node_fact(rec, self.decoded_text, self.source, self.bom, property)
-                .unwrap_or(SyntaxValue::Absent),
+            match facts::borrowed_node_text(rec, self.decoded_text, property) {
+                Ok(text) => SyntaxValue::Text(text.into()),
+                Err(_) => SyntaxValue::Absent,
+            },
         )
     }
 
@@ -595,7 +634,7 @@ where
         &self,
         node: Self::Node,
         property: SyntaxProperty,
-        inspect: impl FnOnce(&[u8]) -> R,
+        mut inspect: impl FnMut(&[u8]) -> R,
     ) -> Result<FactBytesMatch<R>, WalkError> {
         if facts::is_supported_property(property) == Flag::Lowered {
             return Err(WalkError::Unsupported);
@@ -603,6 +642,17 @@ where
         let ArenaSlot::Found(rec) = self.record(node) else {
             return Ok(FactBytesMatch::Absent);
         };
+        if property == SyntaxProperty::ExpressionKey {
+            let mut scratch = self.take_expr_key_scratch();
+            let outcome =
+                match expr_key::write_node_expression_key(rec, self.source, self.bom, &mut scratch)
+                {
+                    Ok(trimmed) => Ok(FactBytesMatch::Found(inspect(trimmed.as_bytes()))),
+                    Err(_) => Ok(FactBytesMatch::Absent),
+                };
+            self.restore_expr_key_scratch(scratch);
+            return outcome;
+        }
         match facts::borrowed_node_text(rec, self.decoded_text, property) {
             Ok(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
             Err(_) => Ok(FactBytesMatch::Absent),

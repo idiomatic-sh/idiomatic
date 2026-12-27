@@ -1,57 +1,87 @@
 //! Pure state, cache, and candidate helpers on `matcher::types` work data.
 
-use super::super::constants::SCRATCH_RETAIN_CAP;
+use super::super::constants::{
+    FIELD_COUNTS_RETAIN_CAP, MEMO_MAX_ENTRIES, MEMO_RETAIN_CAP, SCRATCH_RETAIN_CAP,
+    SIBLING_BUCKETS_RETAIN_CAP,
+};
 use super::super::types::{
-    CachedDirectItem, Cand, CandFound, CollectKeysBase, DescKeyCache, DirectItemsCache,
-    DirectItemsGranularity, DirectItemsSlot, EndFrame, MatcherState, PcPos, RegIdx, RegSlot,
-    RootNode, RootTokenCache, RootTokenState, SiblingBucket, SiblingIndexTag, SiblingKeyCache,
+    BoundSlotsBuf, CachedDirectItem, Cand, CandFound, CollectKeysBase, DirectItemsCache,
+    DirectItemsGranularity, DirectItemsSlot, EndFrame, MatcherState, MatcherWorkerScratch, PcPos,
+    RegIdx, RegSlot, RootNode, RootTokenCache, RootTokenState, SiblingIndexTag, SiblingKeyCache,
     SiblingKeyIndex, SlotLookup, SlotSelect, SnapEnd,
 };
 use crate::direct_match::concepts::vm_ir::schema::EdgeId;
 use crate::direct_match::schema::internal::{AncCountQuery, MAX_VM_REGS};
 use crate::direct_walk::schema::AncestorFrame;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSignificance};
 use ryo_language::{ByteSpan, Count, Flag, KindBits, Offset};
 use ryo_plan::pattern_plan::types::MatchElement;
 use std::array;
+use std::mem;
 
-/// Construct a fresh reusable `MatcherState` with zero eager per-file heap allocations.
-pub(super) fn new_state<Node>() -> MatcherState<Node> {
+/// Allocate a fresh `MatcherState` for standalone unit tests without a worker service.
+#[cfg(test)]
+pub(super) fn new_state<Node>() -> MatcherState<Node>
+where
+    Node: Copy,
+{
+    let mut scratch = MatcherWorkerScratch::new();
+    take_state(&mut scratch)
+}
+
+/// Construct a per-file `MatcherState` moving pre-allocated lifetime-free buffers out of `scratch`.
+#[inline]
+pub(super) fn take_state<Node>(scratch: &mut MatcherWorkerScratch) -> MatcherState<Node>
+where
+    Node: Copy,
+{
+    let sibling_slots = array::from_fn(|idx| {
+        let mut buckets = FxHashMap::with_hasher(FxBuildHasher);
+        if let Some(home) = scratch.sibling_buckets.get_mut(idx) {
+            mem::swap(&mut buckets, home);
+        }
+        let bucket_entries = scratch
+            .sibling_bucket_entries
+            .get_mut(idx)
+            .map_or_else(Vec::new, mem::take);
+        SiblingKeyIndex {
+            tag: empty_sibling_tag(),
+            buckets,
+            bucket_entries,
+            has_any_duplicate: Flag::Raised,
+            last_used: 0,
+            build_gen: 0,
+            build_depth: 0,
+        }
+    });
+    let mut field_counts = FxHashMap::with_hasher(FxBuildHasher);
+    mem::swap(&mut field_counts, &mut scratch.field_counts);
+    let mut anc_probe_memo = FxHashMap::with_hasher(FxBuildHasher);
+    mem::swap(&mut anc_probe_memo, &mut scratch.anc_probe_memo);
+    let mut anc_chain_memo = FxHashMap::with_hasher(FxBuildHasher);
+    mem::swap(&mut anc_chain_memo, &mut scratch.anc_chain_memo);
+    let mut sem_neg_memo = FxHashMap::with_hasher(FxBuildHasher);
+    mem::swap(&mut sem_neg_memo, &mut scratch.sem_neg_memo);
+    let desc_index = scratch.take_desc_index();
     MatcherState {
         root_node: RootNode::Unset,
-        root_tokens: Vec::new(),
+        root_tokens: mem::take(&mut scratch.root_tokens),
         root_tokens_state: RootTokenState::Empty,
         cache_root_tokens: RootTokenCache::Direct,
         sibling_index: SiblingKeyCache {
-            slots: array::from_fn(|_| empty_sibling_index()),
+            slots: sibling_slots,
+            build_links: mem::take(&mut scratch.sibling_build_links),
+            build_heads: mem::take(&mut scratch.sibling_build_heads),
             lru_tick: 0,
             next_gen: 0,
         },
-        desc_index: DescKeyCache {
-            slots: Vec::new(),
-            edge_lists: Vec::new(),
-            slot_lookup: FxHashMap::default(),
-            probe_scratch: Vec::new(),
-            build_dfs_stack: Vec::new(),
-            build_open_stack: Vec::new(),
-            build_abs_counts: Vec::new(),
-            build_frame_abs: Vec::new(),
-            build_links: Vec::new(),
-            build_multi_heads: Vec::new(),
-            build_by_start_scratch: Vec::new(),
-            pending_nested: Vec::new(),
-            next_gen: 0,
-            active_pinned: 0,
-            peak_pinned: 0,
-            probe_visits: 0,
-            anc_walk_steps: 0,
-        },
+        desc_index,
         nodes_buf: Vec::new(),
-        toks_buf: Vec::new(),
+        toks_buf: mem::take(&mut scratch.toks_buf),
         sib_scratch: Vec::new(),
-        field_counts: FxHashMap::default(),
+        field_counts,
         direct_items: DirectItemsCache {
             slots: array::from_fn(|_| DirectItemsSlot {
                 owner: RootNode::Unset,
@@ -63,27 +93,28 @@ pub(super) fn new_state<Node>() -> MatcherState<Node> {
             lru_tick: 0,
         },
         regs: array::from_fn(|_| RegSlot::Unset),
-        slots: Vec::new(),
+        slots: BoundSlotsBuf::new(),
         conts: [EndFrame::Emit; MAX_VM_REGS],
         cont_end_pc: [PcPos(u16::MAX); MAX_VM_REGS],
         cont_depth: Count(0),
         snap_slots: Vec::new(),
-        snap_ends: Vec::new(),
-        key_stack: Vec::new(),
+        snap_ends: mem::take(&mut scratch.snap_ends),
+        key_stack: mem::take(&mut scratch.key_stack),
         collect_keys_base: CollectKeysBase::Inactive,
         anc_save: Vec::new(),
-        anc_pool: Vec::new(),
+        anc_pool: mem::take(&mut scratch.anc_pool),
         anc_pool_peak: 0,
-        anc_query_counts: Vec::new(),
-        anc_query_save: Vec::new(),
+        anc_query_counts: mem::take(&mut scratch.anc_query_counts),
+        anc_query_save: mem::take(&mut scratch.anc_query_save),
         anc_init_steps: 0,
-        anc_probe_memo: FxHashMap::default(),
-        anc_chain_memo: FxHashMap::default(),
+        anc_probe_memo,
+        anc_chain_memo,
+        memo_nodes: Vec::new(),
         anc_chain_scratch: Vec::new(),
         desc_stack: Vec::new(),
         through_work: Vec::new(),
-        sem_neg_memo: FxHashMap::default(),
-        tuple_buf: Vec::new(),
+        sem_neg_memo,
+        tuple_buf: mem::take(&mut scratch.tuple_buf),
     }
 }
 
@@ -93,18 +124,6 @@ pub(super) fn empty_sibling_tag<Node>() -> SiblingIndexTag<Node> {
         owner: RootNode::Unset,
         edge: EdgeId(0),
         granularity: DirectItemsGranularity::NodesOnly,
-    }
-}
-
-/// Construct an empty `SiblingKeyIndex` LRU cache slot.
-fn empty_sibling_index<Node>() -> SiblingKeyIndex<Node> {
-    SiblingKeyIndex {
-        tag: empty_sibling_tag(),
-        buckets: FxHashMap::default(),
-        has_any_duplicate: Flag::Raised,
-        last_used: 0,
-        build_gen: 0,
-        build_depth: 0,
     }
 }
 
@@ -246,6 +265,55 @@ where
             .truncate(target.max(live_anc_pin(&self.snap_ends)));
     }
 
+    /// Clear all per-file probe memos and `memo_nodes` together if any reaches `MEMO_MAX_ENTRIES`.
+    #[inline]
+    pub(in super::super) fn maybe_evict_memos(&mut self) {
+        if self.anc_probe_memo.len() >= MEMO_MAX_ENTRIES
+            || self.anc_chain_memo.len() >= MEMO_MAX_ENTRIES
+            || self.sem_neg_memo.len() >= MEMO_MAX_ENTRIES
+            || self.memo_nodes.len() >= MEMO_MAX_ENTRIES
+        {
+            self.evict_memos_cold();
+        }
+    }
+
+    /// Cold eviction clearing all per-file probe memos and `memo_nodes` atomically to bound mega-file RSS.
+    #[cold]
+    #[inline(never)]
+    fn evict_memos_cold(&mut self) {
+        self.anc_probe_memo.clear();
+        self.anc_chain_memo.clear();
+        self.sem_neg_memo.clear();
+        self.memo_nodes.clear();
+    }
+
+    /// Intern `node` into `self.memo_nodes`, returning its dense `u32` handle for recycled memo maps.
+    #[inline]
+    pub(in super::super) fn intern_memo_node(&mut self, node: Node) -> Result<u32, WalkError> {
+        let idx = u32::try_from(self.memo_nodes.len())
+            .ok()
+            .ok_or(WalkError::Library)?;
+        self.memo_nodes.push(node);
+        Ok(idx)
+    }
+
+    /// Verify that recycled memo slot `slot` holds exact `Node` equality with `node`.
+    #[inline]
+    pub(super) fn memo_node_matches(&self, slot: u32, node: Node) -> Flag
+    where
+        Node: PartialEq,
+    {
+        if usize::try_from(slot)
+            .ok()
+            .and_then(|idx| self.memo_nodes.get(idx))
+            .is_some_and(|&stored| stored == node)
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
     /// Clear `tuple_buf` while capping peak retained capacity.
     #[inline]
     pub(super) fn clear_tuple_buf(&mut self) {
@@ -259,8 +327,8 @@ where
     #[inline]
     pub(super) fn clear_field_counts(&mut self) {
         self.field_counts.clear();
-        if self.field_counts.capacity() > SCRATCH_RETAIN_CAP {
-            self.field_counts.shrink_to(SCRATCH_RETAIN_CAP);
+        if self.field_counts.capacity() > FIELD_COUNTS_RETAIN_CAP {
+            self.field_counts.shrink_to(FIELD_COUNTS_RETAIN_CAP);
         }
     }
 
@@ -366,10 +434,7 @@ where
     #[cold]
     #[inline(never)]
     pub(super) fn clear_vm_scratch_on_err(&mut self) {
-        self.slots.clear();
-        if self.slots.capacity() > SCRATCH_RETAIN_CAP {
-            self.slots.shrink_to(SCRATCH_RETAIN_CAP);
-        }
+        self.slots.clear_bounded(SCRATCH_RETAIN_CAP);
         self.cont_depth = Count(0);
         self.snap_slots.clear();
         if self.snap_slots.capacity() > SCRATCH_RETAIN_CAP {
@@ -389,6 +454,49 @@ where
             self.anc_save.shrink_to(SCRATCH_RETAIN_CAP);
         }
         self.clear_anc_run_buffers();
+    }
+
+    /// Reset per-program caches and memos when switching `DirectProgram` on the same syntax tree,
+    /// retaining warm `Node`-typed capacities and tree-structural `direct_items`.
+    pub(super) fn reset_for_program(&mut self) {
+        self.root_node = RootNode::Unset;
+        self.root_tokens_state = RootTokenState::Empty;
+        self.clear_root_tokens();
+        for slot in &mut self.sibling_index.slots {
+            slot.tag = empty_sibling_tag();
+            slot.buckets.clear();
+            if slot.buckets.capacity() > SIBLING_BUCKETS_RETAIN_CAP {
+                slot.buckets.shrink_to(SIBLING_BUCKETS_RETAIN_CAP);
+            }
+            slot.bucket_entries.clear();
+            if slot.bucket_entries.capacity() > SCRATCH_RETAIN_CAP {
+                slot.bucket_entries.shrink_to(SCRATCH_RETAIN_CAP);
+            }
+            slot.has_any_duplicate = Flag::Raised;
+            slot.last_used = 0;
+            slot.build_gen = 0;
+            slot.build_depth = 0;
+        }
+        self.sibling_index.rewind_build_scratch(0, 0);
+        self.sibling_index.lru_tick = 0;
+        self.sibling_index.next_gen = 0;
+        self.desc_index.reset_for_program();
+        self.anc_probe_memo.clear();
+        if self.anc_probe_memo.capacity() > MEMO_RETAIN_CAP {
+            self.anc_probe_memo.shrink_to(MEMO_RETAIN_CAP);
+        }
+        self.anc_chain_memo.clear();
+        if self.anc_chain_memo.capacity() > MEMO_RETAIN_CAP {
+            self.anc_chain_memo.shrink_to(MEMO_RETAIN_CAP);
+        }
+        self.sem_neg_memo.clear();
+        if self.sem_neg_memo.capacity() > MEMO_RETAIN_CAP {
+            self.sem_neg_memo.shrink_to(MEMO_RETAIN_CAP);
+        }
+        self.memo_nodes.clear();
+        if self.memo_nodes.capacity() > MEMO_RETAIN_CAP {
+            self.memo_nodes.shrink_to(MEMO_RETAIN_CAP);
+        }
     }
 }
 
@@ -477,25 +585,6 @@ impl DirectItemsGranularity {
             ) | (Self::NodesOnly, Self::NodesOnly)
         );
         if ok { Flag::Raised } else { Flag::Lowered }
-    }
-}
-
-impl SiblingBucket {
-    /// Append candidate index `cand_idx` to this hash bucket without duplicating the last entry.
-    pub(super) fn push_dedup(&mut self, cand_idx: Count) {
-        match self {
-            Self::One(first) => {
-                if *first != cand_idx {
-                    let prev = *first;
-                    *self = Self::Many(vec![prev, cand_idx]);
-                }
-            }
-            Self::Many(list) => {
-                if list.last() != Some(&cand_idx) {
-                    list.push(cand_idx);
-                }
-            }
-        }
     }
 }
 

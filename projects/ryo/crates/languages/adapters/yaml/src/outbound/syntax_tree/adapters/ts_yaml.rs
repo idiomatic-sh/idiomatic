@@ -11,3 +11,5 @@ mod types;
 mod adapter_probe_test;
 #[cfg(test)]
 mod adapter_test;
+#[cfg(test)]
+mod round6_test;

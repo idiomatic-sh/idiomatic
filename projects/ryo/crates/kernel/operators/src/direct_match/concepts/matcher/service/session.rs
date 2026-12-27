@@ -229,13 +229,12 @@ where
         let base_anc = sess.saved_anc_pool.0.max(outer_pin);
         let anc_delta = cand_anc_pool.saturating_sub(base_anc);
         let new_anc_end = self.svc.state.anc_pool.len();
+        let new_anc_len = new_anc_end.saturating_sub(cand_anc_pool);
         if anc_delta > 0 && new_anc_end >= cand_anc_pool {
-            let new_anc_len = new_anc_end - cand_anc_pool;
             self.svc
                 .state
                 .anc_pool
                 .copy_within(cand_anc_pool..new_anc_end, base_anc);
-            self.svc.state.unwind_anc_pool(base_anc + new_anc_len);
             let anc_delta_u32 = u32::try_from(anc_delta).ok().ok_or(WalkError::Library)?;
             let cand_anc_u32 = u32::try_from(cand_anc_pool)
                 .ok()
@@ -302,6 +301,9 @@ where
             sess.snap_base_slots.0 + new_slot_len,
             sess.snap_base_ends.0 + count,
         );
+        if anc_delta > 0 && new_anc_end >= cand_anc_pool {
+            self.svc.state.unwind_anc_pool(base_anc + new_anc_len);
+        }
         Ok(())
     }
 

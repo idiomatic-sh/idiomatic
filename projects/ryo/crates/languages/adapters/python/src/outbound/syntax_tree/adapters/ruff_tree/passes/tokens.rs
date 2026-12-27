@@ -23,11 +23,7 @@ pub(in super::super) fn push_manifest_error_token(
     out: &mut Vec<SyntaxToken>,
 ) {
     let kind = syntax_types::kind_bits(Kind::Token(Token::Errortoken));
-    let wanted = match selection {
-        TokenSelection::All | TokenSelection::SignificantOnly => Flag::Raised,
-        TokenSelection::Only(mask) => mask[kind],
-    };
-    if wanted == Flag::Raised {
+    if selection.accepts(kind, TokenSignificance::Significant) == Flag::Raised {
         out.push(SyntaxToken {
             kind,
             field: FieldCode::NO_FIELD,
@@ -263,11 +259,7 @@ impl<'a> TokenEmitter<'a> {
     /// Construct a token emitter for `selection` writing into `out`.
     fn new(selection: TokenSelection, out: &'a mut Vec<SyntaxToken>) -> Self {
         let ws_bits = syntax_types::kind_bits(Kind::Extra(Extra::Whitespace));
-        let wants_ws = match selection {
-            TokenSelection::All => Flag::Raised,
-            TokenSelection::SignificantOnly => Flag::Lowered,
-            TokenSelection::Only(mask) => mask[ws_bits],
-        };
+        let wants_ws = selection.accepts(ws_bits, TokenSignificance::Trivia);
         Self {
             selection,
             wants_ws,
@@ -294,25 +286,14 @@ impl<'a> TokenEmitter<'a> {
     /// Emit one lexical token if accepted by `self.selection`.
     #[inline]
     fn emit_token_if_selected(&mut self, tok_kind: TokenKind, tok_start: Offset, tok_end: Offset) {
-        let is_trivia = matches!(tok_kind, TokenKind::Comment | TokenKind::NonLogicalNewline);
-        let bits = schemas::token_kind_bits(tok_kind);
-        let keep = match self.selection {
-            TokenSelection::All => Flag::Raised,
-            TokenSelection::SignificantOnly => {
-                if is_trivia {
-                    Flag::Lowered
-                } else {
-                    Flag::Raised
-                }
-            }
-            TokenSelection::Only(mask) => mask[bits],
+        let significance = if matches!(tok_kind, TokenKind::Comment | TokenKind::NonLogicalNewline)
+        {
+            TokenSignificance::Trivia
+        } else {
+            TokenSignificance::Significant
         };
-        if keep == Flag::Raised {
-            let significance = if is_trivia {
-                TokenSignificance::Trivia
-            } else {
-                TokenSignificance::Significant
-            };
+        let bits = schemas::token_kind_bits(tok_kind);
+        if self.selection.accepts(bits, significance) == Flag::Raised {
             self.out.push(SyntaxToken {
                 kind: bits,
                 field: FieldCode::NO_FIELD,
@@ -338,31 +319,22 @@ impl<'a> TokenEmitter<'a> {
 
     /// Iteratively emit `root` and all nested PEP 484 stringized annotation frames in canonical order.
     fn emit_frames(&mut self, root: AnnEmitFrame<'_>, annotations: &StringAnnotations) {
-        let mut stack = vec![root];
-        while let Some(frame) = stack.last_mut() {
+        let mut frame = root;
+        let mut parent_stack: Vec<AnnEmitFrame<'_>> = Vec::new();
+        loop {
             match frame.next_token() {
-                NextFrameToken::Skip => {
-                    frame.tok_pos += 1;
-                }
-                NextFrameToken::FinishTokens(end_pos) => {
-                    frame.tok_pos = end_pos;
-                }
+                NextFrameToken::Skip => frame.tok_pos += 1,
+                NextFrameToken::FinishTokens(end_pos) => frame.tok_pos = end_pos,
                 NextFrameToken::End => {
                     if let Some(&ann_idx) = frame.child_anns.get(frame.ann_pos) {
                         frame.ann_pos += 1;
-                        if let Some(entry) = annotations.entries.get(ann_idx.0) {
-                            let p_lo = u32::from(entry.parent_span.start);
-                            let p_hi = u32::from(entry.parent_span.end);
-                            if p_lo >= frame.expr_start
-                                && p_hi <= frame.expr_end
-                                && let EmitFrameBuild::Frame(child) = AnnEmitFrame::from_annotation(
-                                    ann_idx,
-                                    annotations,
-                                    self.out.len(),
-                                )
-                            {
-                                stack.push(child);
-                            }
+                        if let Some(entry) = annotations.entries.get(ann_idx.0)
+                            && u32::from(entry.parent_span.start) >= frame.expr_start
+                            && u32::from(entry.parent_span.end) <= frame.expr_end
+                            && let EmitFrameBuild::Frame(child) =
+                                AnnEmitFrame::from_annotation(ann_idx, annotations, self.out.len())
+                        {
+                            parent_stack.push(core::mem::replace(&mut frame, child));
                         }
                         continue;
                     }
@@ -370,11 +342,11 @@ impl<'a> TokenEmitter<'a> {
                         Offset::from(frame.cur),
                         Offset::from(frame.expr_end),
                     );
-                    let out_start = frame.out_start;
-                    let decoded_outer = frame.decoded_outer;
-                    let popped = stack.pop();
-                    debug_assert!(popped.is_some(), "active emit frame popped");
-                    self.finish_emit_frame(out_start, decoded_outer);
+                    self.finish_emit_frame(frame.out_start, frame.decoded_outer);
+                    match parent_stack.pop() {
+                        Some(parent) => frame = parent,
+                        None => break,
+                    }
                 }
                 NextFrameToken::Token(token) => {
                     let tok_start = match token {
@@ -389,10 +361,8 @@ impl<'a> TokenEmitter<'a> {
                             }
                             Some(entry) if u32::from(entry.parent_span.end) <= tok_start => {
                                 frame.ann_pos += 1;
-                                let p_lo = u32::from(entry.parent_span.start);
-                                let p_hi = u32::from(entry.parent_span.end);
-                                if p_lo >= frame.expr_start
-                                    && p_hi <= frame.expr_end
+                                if u32::from(entry.parent_span.start) >= frame.expr_start
+                                    && u32::from(entry.parent_span.end) <= frame.expr_end
                                     && let EmitFrameBuild::Frame(child) =
                                         AnnEmitFrame::from_annotation(
                                             ann_idx,
@@ -400,7 +370,7 @@ impl<'a> TokenEmitter<'a> {
                                             self.out.len(),
                                         )
                                 {
-                                    stack.push(child);
+                                    parent_stack.push(core::mem::replace(&mut frame, child));
                                 }
                                 continue;
                             }

@@ -2,8 +2,8 @@
 
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSignificance};
-use ryo_language::{ByteSpan, KindBits, Offset, PointName};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken};
+use ryo_language::{ByteSpan, Offset, PointName};
 
 /// Borrowed UTF-8 TOML source slice (after optional BOM).
 #[derive(Clone, Copy, Debug)]
@@ -131,21 +131,10 @@ pub(crate) struct AstNode {
     pub(crate) detail: NodeDetail,
 }
 
-/// Lexical token or trivia slice collected lazily on demand.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct StoredToken {
-    /// Vocabulary kind of this lexical token or extra.
-    pub(crate) kind: KindBits,
-    /// Half-open UTF-8 byte span in original file coordinates.
-    pub(crate) span: ByteSpan,
-    /// Whether this token is significant or trivia.
-    pub(crate) significance: TokenSignificance,
-}
-
 /// Lazily collected lexical tokens and exact `KindMask` for one TOML document.
 pub(super) struct LazyTomlTokens {
     /// Ordered lexical tokens and trivia in byte order.
-    pub(super) tokens: Box<[StoredToken]>,
+    pub(super) tokens: Box<[SyntaxToken]>,
     /// Exact bitset of lexical token kinds present in the file.
     pub(super) token_kinds: KindMask,
 }
@@ -227,8 +216,6 @@ impl From<TomlPoint> for PointName {
 pub(super) enum FactMiss {
     /// Property does not apply to this node kind.
     Inapplicable,
-    /// Numeric value overflowed or failed formatting.
-    Overflow,
 }
 
 /// Header vs body parsing state for table sections.

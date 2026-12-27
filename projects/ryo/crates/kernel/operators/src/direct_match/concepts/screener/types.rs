@@ -6,6 +6,17 @@ use crate::direct_match::schema::{
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, TokenSelection};
 use ryo_language::{ByteSpan, Count, Flag};
 
+/// Scan state for a lazy 2-level SIMD Teddy literal chunk or 8-needle sub-chunk.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LitChunkState {
+    /// Chunk has not yet been scanned against the current file.
+    Unscanned,
+    /// Chunk-level Teddy proved zero patterns in this chunk occur in the file.
+    AllAbsent,
+    /// Earliest leftmost match start offset observed in this chunk (`resume_at` for sub-chunk / finder checks).
+    HitAt(usize),
+}
+
 /// Scan state for a lazy case-insensitive literal chunk.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ChunkScanState {
@@ -33,6 +44,24 @@ pub(super) enum Verdict {
     Matched,
     /// Entry did not match the current file.
     Missed,
+}
+
+/// Cached per-file 32-bit rare ASCII control-byte presence mask (`0x00..0x20` excluding `\t`/`\n`/`\r`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CtrlMaskCache {
+    /// Rare control bytes have not been scanned for the current file.
+    Pending,
+    /// Exact bitmask of rare control bytes observed in the current file.
+    Ready(u32),
+}
+
+/// Cached per-file maximum single-line byte length for `RegexScreenEntry::MinLineLen`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MaxLineLenCache {
+    /// Line lengths have not been scanned for the current file.
+    Pending,
+    /// Exact maximum byte length of any line in the current file.
+    Ready(usize),
 }
 
 /// Token-root scan plan computed per file after parsing.
@@ -187,8 +216,12 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) admitted_bits: Vec<BitWord>,
     /// Bitset of literal screen patterns present in the current file.
     pub(super) present_bits: Vec<BitWord>,
-    /// Per-chunk scan completion state for lazy literal multi-needle screening.
-    pub(super) lit_chunk_scanned: Vec<ChunkScanState>,
+    /// Bitset of literal screen patterns already resolved (present or absent) in the current file.
+    pub(super) checked_bits: Vec<BitWord>,
+    /// Per-chunk 2-level SIMD Teddy state for lazy literal multi-needle screening.
+    pub(super) lit_chunk_state: Vec<LitChunkState>,
+    /// Per-8-needle sub-chunk SIMD Teddy state for hit literal chunks.
+    pub(super) lit_sub_state: Vec<LitChunkState>,
     /// Lazy evaluation cache for individual single-byte literal screens.
     pub(super) single_byte_cache: Vec<Verdict>,
     /// Bitset of case-insensitive screen words present in the current file.
@@ -201,6 +234,10 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) regex_cache: Vec<Verdict>,
     /// Shared per-file cached verdict of `has_non_ascii_bytes` across literal and regex screens.
     pub(super) non_ascii_verdict: Verdict,
+    /// Shared per-file cached rare ASCII control-byte bitmask (`0x00..0x20` minus `\t`/`\n`/`\r`).
+    pub(super) rare_ctrl_mask: CtrlMaskCache,
+    /// Shared per-file cached maximum single-line byte length across `MinLineLen` screens.
+    pub(super) max_line_len: MaxLineLenCache,
     /// Shared per-file cached verdict of `memchr(b'\\', src)` across literal and regex screens.
     pub(super) backslash_verdict: Verdict,
     /// Union of syntax kinds that require subtree descent in the current file.
@@ -259,6 +296,14 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) kind_tok_scratch: Vec<KindTokCount>,
     /// Packed per-`TrieNode` liveness bitset for the current file.
     pub(super) trie_live: Vec<BitWord>,
+    /// Non-zero `BaseAdmitState::program_id` currently cached in `trie_live`/`kind_flags` (`0` = invalid).
+    pub(super) cached_tables_program: u64,
+    /// Cached active masked delta words (`admitted_bits[w] & base.screened_delta_bits[w]`) for table reuse.
+    pub(super) cached_delta_words: Vec<u64>,
+    /// Cached extra descend bits beyond `base.descend_bits` for table reuse.
+    pub(super) cached_extra_descend: DescendBits,
+    /// Cached `descend_unknown` flag for table reuse.
+    pub(super) cached_descend_unknown: Flag,
     /// Per-rule flags marking whether at least one emit clause was admitted.
     pub(super) rule_has_emit: Vec<Flag>,
     /// Per-rule flags marking whether Phase-1 produced at least one hit.

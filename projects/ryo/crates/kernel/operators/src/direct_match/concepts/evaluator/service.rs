@@ -1,18 +1,21 @@
 //! Compact post-structural condition evaluator, extents, policies, and comment directives.
 
-use self::deferred::DeferredQueue;
 use self::row_eval::{BoundLookup, RowStep, RowWorkBufs};
+use self::stream::EvalStream;
+use self::stream_aux::{ExcludeStream, ExtractStream};
 use super::constants::POINT_EXCLUSIONS;
-use super::interface::{EvaluatorServicePort, EvaluatorSessionServicePort};
-use super::types::{
-    EvalCtx, EvalReject, EvalSpanKey, ExcludedKey, FactRow, HitKey, OutState, PolicyCache,
-    RecordAction,
+use super::interface::{
+    EvalStreamServicePort as _, EvaluatorServicePort, EvaluatorSessionServicePort,
+    ExcludeStreamServicePort as _, ExtractStreamServicePort as _,
 };
+use super::types::{EvalCtx, EvalReject, FactRow, FactView, OutState, PolicyCache, RecordAction};
 use crate::compare::schema::{CompiledExtractSpec, ExtractedRow};
 use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
+use crate::direct_match::schema::hit_slab::HitSlab;
+use crate::direct_match::schema::internal::SlotAncCount;
 use crate::direct_match::schema::{
     BoundSlot, ClauseId, CompiledClause, CompiledCondition, CompiledOrGroup, DirectHit,
-    DirectProgram, FileContext, SourceBytes, StructuralHit,
+    DirectProgram, FileContext, SourceBytes,
 };
 use instrumentation::{Instruments, PointName};
 use ryo_language::Flag;
@@ -26,7 +29,6 @@ use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_plan::pattern_plan::types::{PolicyRequest, PolicyScope};
 use ryo_table::table::types::Count;
 use std::mem;
-use std::rc::Rc;
 
 mod condition;
 mod condition_eval;
@@ -40,6 +42,8 @@ mod extract;
 mod prop_eval;
 mod row_eval;
 mod scalars;
+mod stream;
+mod stream_aux;
 mod window;
 mod window_eval;
 mod window_stream;
@@ -179,7 +183,7 @@ where
                     source: SourceBytes(&[]),
                     file,
                     line_starts: &[],
-                    facts: &[],
+                    facts: FactView::Direct(&[]),
                     ops: &[],
                     anc_counts: &[],
                     anc_count_queries: &[],
@@ -234,7 +238,7 @@ where
             extent::record_projected(clause, clause_id, bindings, source, line_starts, out)
         {
             if matches!(out.policy_facts, PolicyCache::Empty) {
-                let anns = row_eval::collect_annotations(self.tree);
+                let anns = prop_eval::collect_annotations(self.tree);
                 self.owner
                     .prepare_policy_cache(source, &anns, &mut out.policy_facts);
             }
@@ -282,14 +286,15 @@ where
         Ok(())
     }
 
-    /// Run all conditions and `or` groups of `clause` on `hit`, populating `bufs.rows` with survivors.
+    /// Run all conditions and `or` groups of `clause` on one hit's slices, populating `bufs.rows` with survivors.
     fn expand_clause_rows<'a>(
         &self,
         clause: &'a CompiledClause,
-        hit: StructuralHit<T::Node>,
+        bindings: &[BoundSlot<T::Node>],
+        anc_counts: &[SlotAncCount],
         bufs: &mut RowWorkBufs<'a, T::Node>,
     ) -> Result<(), WalkError> {
-        bufs.seed_hit(hit);
+        bufs.seed_hit(bindings, anc_counts);
         for cond in &clause.conditions {
             if bufs.rows.is_empty() {
                 break;
@@ -319,7 +324,7 @@ where
             extract::record_extract_candidate(clause, clause_id, row, source, line_starts, state)
         {
             if matches!(state.policy_facts, PolicyCache::Empty) {
-                let anns = row_eval::collect_annotations(self.tree);
+                let anns = prop_eval::collect_annotations(self.tree);
                 self.owner
                     .prepare_policy_cache(source, &anns, &mut state.policy_facts);
             }
@@ -346,94 +351,57 @@ where
     I: Instruments,
     T: SyntaxTreeServicePort,
 {
+    type EvalStream<'s>
+        = EvalStream<'s, 's, Pol, G, I, T>
+    where
+        Self: 's;
+
+    type ExcludeStream<'s>
+        = ExcludeStream<'s, 's, Pol, G, I, T>
+    where
+        Self: 's;
+
+    type ExtractStream<'s>
+        = ExtractStream<'s, 's, Pol, G, I, T>
+    where
+        Self: 's;
+
+    fn begin_evaluate<'s>(
+        &'s self,
+        program: &'s DirectProgram,
+        file: FileContext<'s>,
+        source: SourceBytes<'s>,
+    ) -> Self::EvalStream<'s> {
+        EvalStream::new(self, program, file, source)
+    }
+
+    fn begin_exclusions<'s>(
+        &'s self,
+        program: &'s DirectProgram,
+        file: FileContext<'s>,
+        source: SourceBytes<'s>,
+    ) -> Self::ExcludeStream<'s> {
+        ExcludeStream::new(self, program, file, source)
+    }
+
+    fn begin_extract<'s>(
+        &'s self,
+        program: &'s DirectProgram,
+        specs: &'s [CompiledExtractSpec],
+        file: FileContext<'s>,
+        source: SourceBytes<'s>,
+    ) -> Self::ExtractStream<'s> {
+        ExtractStream::new(self, program, specs, file, source)
+    }
+
     fn evaluate(
         &self,
         program: &DirectProgram,
         file: FileContext<'_>,
         source: SourceBytes<'_>,
-        mut hits: Vec<StructuralHit<T::Node>>,
+        hits: &mut HitSlab<T::Node>,
     ) -> Result<Vec<DirectHit>, WalkError> {
-        self.owner
-            .instruments
-            .measure(EvaluatorPoint::Evaluate.into(), || {
-                window::sort_cfg_hits_first(&program.body.clauses, &mut hits);
-                let mut out: OutState<T::Node, Pol::Facts> = extent::empty_out();
-                let mut deferred = DeferredQueue::new();
-                let mut bufs = RowWorkBufs::new(file, source);
-                for hit in hits {
-                    let clause_id = hit.clause;
-                    let clause = program
-                        .body
-                        .clauses
-                        .get(clause_id.0)
-                        .ok_or(WalkError::Library)?;
-                    if window::is_simple_clause(clause) == Flag::Raised {
-                        if bufs.eval_simple_clause(
-                            self.tree,
-                            clause,
-                            &hit.bindings,
-                            &hit.anc_counts,
-                        )? == Flag::Raised
-                        {
-                            let starts = bufs.ensure_lines_for_extent(clause.extent);
-                            self.record_with_policy(
-                                clause,
-                                clause_id,
-                                &hit.bindings,
-                                source,
-                                starts,
-                                &mut out,
-                            )?;
-                        }
-                        continue;
-                    }
-                    self.expand_clause_rows(clause, hit, &mut bufs)?;
-                    if window::clause_has_file_stream(clause) == Flag::Lowered
-                        && clause.has_window == Flag::Lowered
-                    {
-                        bufs.populate_lines_for_extent(clause.extent);
-                    }
-                    let line_starts = &bufs.line_starts;
-                    deferred.route_rows(clause, clause_id, &mut bufs.rows, |row| {
-                        self.record_with_policy(
-                            clause,
-                            clause_id,
-                            &row.bindings,
-                            source,
-                            line_starts,
-                            &mut out,
-                        )
-                    })?;
-                }
-                deferred.drain_with(
-                    self.tree,
-                    program,
-                    &mut bufs,
-                    |clause, cid, row, starts| {
-                        self.record_with_policy(
-                            clause,
-                            cid,
-                            &row.bindings,
-                            source,
-                            starts,
-                            &mut out,
-                        )
-                    },
-                )?;
-                let comments = if out.governed.is_empty() && out.audits.is_empty() {
-                    &[][..]
-                } else {
-                    self.tree.comments()
-                };
-                directives::finalize_hits(
-                    self.tree,
-                    program,
-                    source,
-                    comments,
-                    &mut bufs.line_starts,
-                    out,
-                )
-            })
+        self.begin_evaluate(program, file, source).finish(hits)
     }
 
     fn apply_exclusions(
@@ -441,58 +409,11 @@ where
         program: &DirectProgram,
         file: FileContext<'_>,
         source: SourceBytes<'_>,
-        hits: Vec<StructuralHit<T::Node>>,
+        hits: &HitSlab<T::Node>,
         published: &mut Vec<DirectHit>,
     ) -> Result<(), WalkError> {
-        self.owner
-            .instruments
-            .measure(EvaluatorPoint::EvaluateExclusions.into(), || {
-                let mut out: OutState<T::Node, Pol::Facts> = extent::empty_out();
-                let mut bufs = RowWorkBufs::new(file, source);
-                for hit in hits {
-                    let clause = program
-                        .body
-                        .clauses
-                        .get(hit.clause.0)
-                        .ok_or(WalkError::Library)?;
-                    if window::is_simple_clause(clause) == Flag::Raised {
-                        if bufs.eval_simple_clause(
-                            self.tree,
-                            clause,
-                            &hit.bindings,
-                            &hit.anc_counts,
-                        )? == Flag::Raised
-                        {
-                            let starts = bufs.ensure_lines_for_extent(clause.extent);
-                            extent::record_excluded(
-                                clause,
-                                &hit.bindings,
-                                source,
-                                starts,
-                                &mut out,
-                            );
-                        }
-                        continue;
-                    }
-                    self.expand_clause_rows(clause, hit, &mut bufs)?;
-                    bufs.record_excluded_rows(clause, &mut out);
-                }
-                if !out.excluded.is_empty() {
-                    published.retain(|hit| {
-                        !out.excluded.contains(&ExcludedKey {
-                            hit: HitKey {
-                                rule: hit.rule,
-                                id: hit.id,
-                            },
-                            span: EvalSpanKey {
-                                start: hit.start,
-                                end: hit.end,
-                            },
-                        })
-                    });
-                }
-                Ok(())
-            })
+        self.begin_exclusions(program, file, source)
+            .finish(hits, published)
     }
 
     fn extract(
@@ -501,84 +422,9 @@ where
         specs: &[CompiledExtractSpec],
         file: FileContext<'_>,
         source: SourceBytes<'_>,
-        mut hits: Vec<StructuralHit<T::Node>>,
-        out: &mut Vec<ExtractedRow>,
-    ) -> Result<(), WalkError> {
-        self.owner
-            .instruments
-            .measure(EvaluatorPoint::Evaluate.into(), || {
-                window::sort_cfg_hits_first(&program.body.clauses, &mut hits);
-                let mut state: extract::ExtractOutState<T::Node, Pol::Facts> =
-                    extract::ExtractOutState::new();
-                let mut deferred = DeferredQueue::new();
-                let mut bufs = RowWorkBufs::new(file, source);
-                for hit in hits {
-                    let clause_id = hit.clause;
-                    let clause = program
-                        .body
-                        .clauses
-                        .get(clause_id.0)
-                        .ok_or(WalkError::Library)?;
-                    if window::is_simple_clause(clause) == Flag::Raised {
-                        if bufs.eval_simple_clause(
-                            self.tree,
-                            clause,
-                            &hit.bindings,
-                            &hit.anc_counts,
-                        )? == Flag::Lowered
-                        {
-                            continue;
-                        }
-                        let row = FactRow {
-                            bindings: hit.bindings,
-                            facts: mem::take(&mut bufs.facts),
-                            anc_counts: Rc::from(hit.anc_counts),
-                        };
-                        let starts = bufs.ensure_lines_for_extent(clause.extent);
-                        self.record_extract_with_policy(
-                            clause, clause_id, row, source, starts, &mut state,
-                        )?;
-                        continue;
-                    }
-                    self.expand_clause_rows(clause, hit, &mut bufs)?;
-                    if window::clause_has_file_stream(clause) == Flag::Lowered
-                        && clause.has_window == Flag::Lowered
-                    {
-                        bufs.populate_lines_for_extent(clause.extent);
-                    }
-                    let line_starts = &bufs.line_starts;
-                    deferred.route_rows(clause, clause_id, &mut bufs.rows, |row| {
-                        self.record_extract_with_policy(
-                            clause,
-                            clause_id,
-                            row,
-                            source,
-                            line_starts,
-                            &mut state,
-                        )
-                    })?;
-                }
-                deferred.drain_with(
-                    self.tree,
-                    program,
-                    &mut bufs,
-                    |clause, cid, row, starts| {
-                        self.record_extract_with_policy(
-                            clause, cid, row, source, starts, &mut state,
-                        )
-                    },
-                )?;
-                state.finalize_and_project(
-                    self.tree,
-                    program,
-                    extract::ExtractFinalizeInput {
-                        specs,
-                        file,
-                        source,
-                    },
-                    bufs.line_starts,
-                    out,
-                )
-            })
+        hits: &mut HitSlab<T::Node>,
+    ) -> Result<Vec<ExtractedRow>, WalkError> {
+        self.begin_extract(program, specs, file, source)
+            .finish(hits)
     }
 }

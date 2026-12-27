@@ -6,12 +6,11 @@ use super::interface::RunEntryServicePort as _;
 use super::test_provider::DemoProvider;
 use super::types::{
     BatchBytes, BatchPath, BatchStats, BoundProvider, ByteOffset, FileFindings, FileIndex,
-    HitIdentity, MatchHit, NodeKindCode, ProfileRecording, ProviderDescriptor, ProviderName,
-    ProviderRegistry, QueryPackSpec, RecordedProfile, RuleIndex, RuleSource, RunConfig, RunReport,
-    RunRequest, SourceFile,
+    HitIdentity, MatchHit, NodeKindCode, ProfileRecording, ProviderName, ProviderRegistry,
+    QueryPackSpec, RecordedProfile, RuleIndex, RuleSource, RunConfig, RunReport, RunRequest,
+    SourceFile,
 };
 use crate::cases::{self, Case, CaseName, Expect, Word};
-use core::convert::Infallible;
 use instrumentation::recording::Recorder;
 use ryo_language::connection::errors::WalkError;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
@@ -130,11 +129,15 @@ fn expected_report() -> Value {
         }],
         rejected_files: Vec::new(),
         diagnostics: Vec::new(),
+        live_file_indices: vec![FileIndex(0_usize)],
+        replayed_file_indices: Vec::new(),
         stats: BatchStats {
             files_executed: 1_usize,
             files_from_cache: 0_usize,
             files_rejected: 0_usize,
+            files_rejected_live: 0_usize,
         },
+        cache_load: super::stream_types::CacheLoadOutcome::Disabled,
         profile: RecordedProfile::Off,
     }
 }
@@ -157,14 +160,10 @@ fn subject(request: Input) -> Result<Value, Failure> {
             settings: Vec::new(),
         };
         let compiled = CompiledQuery::compile(provider, &spec)?;
-        let registry = ProviderRegistry::empty()
-            .with_provider(compiled.provider_descriptor())
-            .with_connections(|| -> Result<Vec<ProviderDescriptor>, Infallible> { Ok(Vec::new()) });
-        let registered = match registry {
-            Ok(registered) => registered,
-            Err(never) => match never {},
-        };
-        let mut entry = registered.build_runner(compiled, RunConfig::single_worker());
+        let registered = ProviderRegistry::empty()
+            .with_provider(compiled.provider_descriptor())?
+            .with_connections(|| Ok(Vec::new()))?;
+        let mut entry = registered.build_runner(compiled, RunConfig::single_worker())?;
         entry.run(request)
     })
 }

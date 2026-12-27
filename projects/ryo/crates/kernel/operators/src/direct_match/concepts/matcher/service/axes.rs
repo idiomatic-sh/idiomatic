@@ -471,7 +471,9 @@ where
                 .state
                 .sem_neg_memo
                 .get(&memo_key)
-                .is_some_and(|&cached| cached == target)
+                .is_some_and(|&node_slot| {
+                    self.svc.state.memo_node_matches(node_slot, target) == Flag::Raised
+                })
         {
             self.svc.state.truncate_nodes_buf(node_base);
             return super::session::SessionStage { svc: self.svc }
@@ -502,7 +504,9 @@ where
             )?
         };
         if use_memo && axis.sess.has_hit() == Flag::Lowered {
-            self.svc.state.sem_neg_memo.extend([(memo_key, target)]);
+            self.svc.state.maybe_evict_memos();
+            let node_slot = self.svc.state.intern_memo_node(target)?;
+            self.svc.state.sem_neg_memo.extend([(memo_key, node_slot)]);
         }
         super::session::SessionStage { svc: self.svc }.finish_axis(axis, step_res)
     }

@@ -1,4 +1,4 @@
-//! Constants for the `tree-sitter-haskell` syntax-tree adapter.
+//! Constants for the pure-Rust flat-preorder Haskell syntax-tree adapter.
 
 /// Prefix for hexadecimal integer literals (`0x`).
 pub(super) const HEX_LOWER: &str = "0x";
@@ -12,9 +12,6 @@ pub(super) const OCT_UPPER: &str = "0O";
 pub(super) const BIN_LOWER: &str = "0b";
 /// Prefix for uppercase binary integer literals (`0B`).
 pub(super) const BIN_UPPER: &str = "0B";
-
-/// Source byte threshold above which the C-side `tree_sitter::Parser` is released on reset.
-pub(super) const PARSER_RETAIN_BYTES: usize = 256_usize * 1024_usize;
 
 /// Retained raw comments buffer capacity cap in worker-local `TsTreeStorage`.
 pub(super) const COMMENTS_RETAIN_CAP: usize = 256_usize;

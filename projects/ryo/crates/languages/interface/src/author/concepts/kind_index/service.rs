@@ -6,13 +6,9 @@
 //! `Into<&'static str>`. A kind's number is resolved in `const fn` by matching against the
 //! enum's contiguous `from_repr` constants without integer `as` casts.
 use super::interface::KindIndexServicePort;
-#[cfg(test)]
-use crate::author::concepts::element_reads::types::Elements;
 use crate::connection::concepts::vocabulary::types::WalkKinds;
 use instrumentation::{Instruments, PointName};
 use ryo_table::table::types::NameText;
-#[cfg(test)]
-use ryo_table::table::types::{Count, Position};
 
 /// Collect grammar names using the worker that requested the vocabulary.
 #[derive(Clone, Debug)]
@@ -379,47 +375,4 @@ macro_rules! kinds {
                 .chain((0_u16..TOKENS).filter_map($token::from_repr).map($kind::Token))
         }
     };
-}
-
-/// Groups element positions by kind into `kind_start`/`kind_order` for O(1) kind slicing.
-#[cfg(test)]
-pub(crate) fn index_kinds(elements: &mut Elements) {
-    let mut starts = std::mem::take(&mut elements.0.engine.kind_start);
-    let mut order = std::mem::take(&mut elements.0.engine.kind_order);
-    let kinds = &elements.0.kind.values;
-    let count = kinds
-        .iter()
-        .copied()
-        .max()
-        .map_or(0_usize, |highest| usize::from(u16::from(highest)) + 1_usize);
-    starts.clear();
-    starts.resize(count + 1_usize, Count::from(0_usize));
-    for each in kinds {
-        if let Some(slot) = starts.get_mut(usize::from(u16::from(*each)) + 1_usize) {
-            *slot = Count::from(usize::from(*slot) + 1_usize);
-        }
-    }
-    let mut running = 0_usize;
-    for slot in &mut starts {
-        running += usize::from(*slot);
-        *slot = Count::from(running);
-    }
-    order.clear();
-    order.resize(kinds.len(), Position::from(0_u32));
-    for (position, each) in kinds.iter().enumerate() {
-        if let Some(slot) = starts.get_mut(usize::from(u16::from(*each))) {
-            let cursor = usize::from(*slot);
-            if let Some(place) = order.get_mut(cursor) {
-                *place = Position::from(u32::try_from(position).unwrap_or(u32::MAX));
-            }
-            *slot = Count::from(cursor + 1_usize);
-        }
-    }
-    starts.rotate_right(1_usize);
-    if let Some(first) = starts.first_mut() {
-        *first = Count::from(0_usize);
-    }
-    let written = &mut elements.0.engine;
-    written.kind_start = starts;
-    written.kind_order = order;
 }

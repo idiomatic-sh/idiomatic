@@ -5,7 +5,7 @@ mod round2_scaling;
 use super::super::concepts::compiler;
 use super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::interface::DirectMatchServicePort as _;
-use super::super::schema::FileContext;
+use super::super::schema::{ExecutionProfile, ExtractPlan, FileContext, ProfileSink};
 use super::harness::{
     FixtureNode, FixtureProvider, QuietKit, RecordingPolicy, eval_call_plan, make_exec,
     make_leaf_node, make_node, sample_provider, span,
@@ -108,9 +108,7 @@ fn comment_directive_and_policy_suppression_and_rejected_files() {
     assert_eq!(rej_result, Err(WalkError::Rejected));
 }
 
-#[test]
-fn syntax_independent_file_and_line_rules_run_on_rejected_syntax() {
-    let compiler = compiler::factory::new(QuietKit);
+fn build_rejected_syntax_plans() -> [MatchPlan; 3] {
     let line_plan = MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
@@ -176,12 +174,15 @@ fn syntax_independent_file_and_line_rules_run_on_rejected_syntax() {
         },
         alternatives: Vec::new(),
     };
+    [line_plan, file_plan, ast_plan]
+}
+
+#[test]
+fn syntax_independent_file_and_line_rules_run_on_rejected_syntax() {
+    let compiler = compiler::factory::new(QuietKit);
+    let plans = build_rejected_syntax_plans();
     let prog = compiler
-        .compile_with_capabilities(
-            &[],
-            super::harness::test_caps(),
-            &[line_plan, file_plan, ast_plan],
-        )
+        .compile_with_capabilities(&[], super::harness::test_caps(), &plans)
         .expect("compile");
 
     let provider = FixtureProvider {
@@ -197,18 +198,37 @@ fn syntax_independent_file_and_line_rules_run_on_rejected_syntax() {
     let policy = RecordingPolicy::default();
     let mut exec = make_exec(&provider, &policy);
     let src = b"broken (\nBADLINE here\n";
-    let hits = exec
-        .execute(
+    let mut unused_rows = Vec::new();
+    let outcome = exec
+        .execute_and_extract(
+            &prog,
+            ExtractPlan::None,
+            FileContext::from("bad.txt"),
+            ByteSlice::from(&src[..]),
+            ProfileSink::Quiet,
+            &mut unused_rows,
+        )
+        .expect("execute_and_extract surfaces rejected acceptance with syntax-independent hits");
+    assert_eq!(outcome.acceptance, SyntaxAcceptance::Rejected);
+    let rules: Vec<usize> = outcome.hits.iter().map(|hit| hit.rule.0).collect();
+    assert_eq!(rules, vec![0, 1]);
+    assert_eq!(
+        exec.execute(
+            &prog,
+            FileContext::from("bad.txt"),
+            ByteSlice::from(&src[..])
+        ),
+        Err(WalkError::Rejected)
+    );
+    let mut profile = ExecutionProfile::empty();
+    assert_eq!(
+        exec.execute_profiled(
             &prog,
             FileContext::from("bad.txt"),
             ByteSlice::from(&src[..]),
-        )
-        .expect("syntax-independent file/line rules must still emit on rejected syntax");
-    let rules: Vec<usize> = hits.iter().map(|hit| hit.rule.0).collect();
-    assert_eq!(
-        rules,
-        vec![0, 1],
-        "R4.13: rejected syntax must retain syntax-independent line/file rules and drop AST rules"
+            &mut profile,
+        ),
+        Err(WalkError::Rejected)
     );
 }
 
@@ -261,23 +281,31 @@ fn comment_governed_line_rules_reject_invalid_syntax_and_honor_comments_on_accep
         comment_calls: Cell::new(0),
     };
     let mut exec_raw = make_exec(&raw_rejected_provider, &policy);
-    let rej_hits = exec_raw
-        .execute(
+    let mut unused_rows = Vec::new();
+    let rej_outcome = exec_raw
+        .execute_and_extract(
             &comment_prog,
+            ExtractPlan::None,
             FileContext::from("bad.py"),
             ByteSlice::from(&src_with_comment[..]),
+            ProfileSink::Quiet,
+            &mut unused_rows,
         )
-        .expect(
-            "comment-governed syntax-independent line rule emits on lexical-only rejected tree",
-        );
-    let rej_spans: Vec<(u32, u32)> = rej_hits
+        .expect("execute_and_extract preserves rejected acceptance with lexical hits");
+    assert_eq!(rej_outcome.acceptance, SyntaxAcceptance::Rejected);
+    let rej_spans: Vec<(u32, u32)> = rej_outcome
+        .hits
         .iter()
         .map(|hit| (hit.start.0, hit.end.0))
         .collect();
+    assert_eq!(rej_spans, vec![(34, 46)]);
     assert_eq!(
-        rej_spans,
-        vec![(34, 46)],
-        "R4.13: rejected tree with real lexed comments must suppress line 2 and emit line 3"
+        exec_raw.execute(
+            &comment_prog,
+            FileContext::from("bad.py"),
+            ByteSlice::from(&src_with_comment[..]),
+        ),
+        Err(WalkError::Rejected)
     );
 
     let accepted_provider = FixtureProvider {

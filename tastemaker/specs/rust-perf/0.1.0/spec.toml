@@ -53,6 +53,7 @@ rules = [
   { rule = "idiomatic.arch/bounded-buffer-truncate-or-retain@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Require a companion `.shrink_to(..)` or `.shrink_to_fit()` on the same `self.<field>` receiver whenever calling `.truncate(...)`, `.retain(...)`, or `.retain_mut(...)`." },
   { rule = "idiomatic.arch/no-unreserved-vec-grow-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `Vec::new()`/`String::new()` locals grown via `.push`/`.push_str` inside loops without `with_capacity` or `.reserve`." },
   { rule = "idiomatic.arch/no-double-buffered-transform@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `for` loops draining or iterating an owned/`&mut` `Vec` while `.push`-ing into a fresh local `Vec`." },
+  { rule = "idiomatic.arch/no-lossy-try-from-fallback@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid silent lossy `.unwrap_or*`/`.map_or*` fallbacks on `try_from`/`try_into` in production Rust." },
 ]
 
 [given]
@@ -271,7 +272,8 @@ pub fn run_all(items: &[&str], buf: &mut Vec<u32>, nums: &[u32]) -> (Vec<u32>, V
         i += 1;
     }
     let fallback = nums.get(0).copied().unwrap_or(0);
-    (doubled, joined, acc + fallback)
+    let sat = u32::try_from(nums.len()).unwrap_or(u32::MAX);
+    (doubled, joined, acc + fallback + sat)
 }
 
 fn walk_inner(nums: &[u32], mut k: usize) -> u32 {
@@ -300,4 +302,5 @@ then.findings = [
   { rule = "idiomatic.arch/no-worklist-calling-worklist", path = "src/deep.rs", line = 32 },
   { rule = "idiomatic.arch/no-loop-calling-heavy-helper", path = "src/deep.rs", line = 33 },
   { rule = "idiomatic.arch/no-unwrap-or-on-get", path = "src/deep.rs", line = 36 },
+  { rule = "idiomatic.arch/no-lossy-try-from-fallback", path = "src/deep.rs", line = 37 },
 ]

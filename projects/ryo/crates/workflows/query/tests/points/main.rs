@@ -21,7 +21,10 @@ impl<U: QueryUseCase> QueryUseCase for Measured<U> {
 #[test]
 fn query_entry_records_run_point_and_refuses_empty_batch() {
     let recorder = Recorder::default();
-    let mut workflow = Measured(runtime::workflow_with(recorder.clone()));
+    let mut workflow = Measured(match runtime::workflow_with(recorder.clone()) {
+        Ok(workflow) => workflow,
+        Err(err) => panic!("workflow setup failed: {err}"),
+    });
     let report = match workflow.query(runtime::profiled_request()) {
         Ok(report) => report,
         Err(err) => panic!("profiled batch failed: {err}"),

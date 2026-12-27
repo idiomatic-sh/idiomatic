@@ -1,4 +1,4 @@
-//! Zero-copy `tree-sitter-haskell` syntax-tree adapter.
+//! Pure-Rust strictly iterative flat-preorder Haskell syntax-tree adapter.
 
 mod adapter;
 #[cfg(test)]

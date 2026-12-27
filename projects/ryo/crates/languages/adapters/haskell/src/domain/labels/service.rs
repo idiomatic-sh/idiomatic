@@ -1,4 +1,4 @@
-//! Publish Haskell field names in their exact `tree-sitter-haskell` field-id order.
+//! Publish Haskell field names in their canonical field-id order.
 
 use super::interface::LabelsServicePort;
 use super::types::Field;

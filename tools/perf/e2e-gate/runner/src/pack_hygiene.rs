@@ -1415,9 +1415,72 @@ fn print_details(reports: &[PackReport], verbose: bool) {
     }
 }
 
+/// Pinned per-pack hygiene ratchet ceilings `(pack_id, max_up_then_fanout, max_unkeyed_sib)`.
+///
+/// Every canonical pack is pinned at its achieved zero-regression watermark so no future rule
+/// can accidentally introduce `Up-Then-Fan-Out` or `Unkeyed-Sib` regressions.
+const PACK_HYGIENE_CEILINGS: [(&str, usize, usize); 18] = [
+    ("bash/shellcheck", 0, 0),
+    ("css/stylelint", 0, 0),
+    ("elixir/credo", 0, 0),
+    ("go/revive", 0, 0),
+    ("haskell/hlint", 0, 0),
+    ("html/html-validate", 0, 0),
+    ("json/eslint-json", 0, 0),
+    ("json/vacuum", 0, 0),
+    ("markdown/markdownlint", 0, 0),
+    ("markdown/vale", 0, 0),
+    ("python/ruff", 0, 0),
+    ("rust/clippy", 0, 0),
+    ("rust/tastemaker", 0, 0),
+    ("sql/sqlfluff", 0, 0),
+    ("toml/taplo", 0, 0),
+    ("typescript/oxlint", 0, 0),
+    ("yaml/vacuum", 0, 0),
+    ("yaml/yamllint", 0, 0),
+];
+
+fn check_ratchet_ceilings(reports: &[PackReport]) -> Vec<String> {
+    let ceilings: BTreeMap<&str, (usize, usize)> = PACK_HYGIENE_CEILINGS
+        .iter()
+        .map(|&(id, max_utf, max_unkeyed)| (id, (max_utf, max_unkeyed)))
+        .collect();
+    let mut violations = Vec::new();
+    for rep in reports {
+        let Some(&(max_utf, max_unkeyed)) = ceilings.get(rep.pack_id.as_str()) else {
+            violations.push(format!(
+                "{}: pack missing from PACK_HYGIENE_CEILINGS ratchet table",
+                rep.pack_id
+            ));
+            continue;
+        };
+        let utf = rep.up_then_fanout.len();
+        if utf > max_utf {
+            violations.push(format!(
+                "{}: Up-Then-Fan-Out count {utf} exceeded pinned ceiling {max_utf}",
+                rep.pack_id
+            ));
+        }
+        let unkeyed = rep.unkeyed_sib_rules().len();
+        if unkeyed > max_unkeyed {
+            violations.push(format!(
+                "{}: Unkeyed-Sib count {unkeyed} exceeded pinned ceiling {max_unkeyed}",
+                rep.pack_id
+            ));
+        }
+        if let Some(ex) = &rep.explain
+            && let Some(err) = &ex.error
+        {
+            violations.push(format!("{}: EXPLAIN error ({err})", rep.pack_id));
+        }
+    }
+    violations
+}
+
 struct HygieneCli {
     summary: bool,
     strict: bool,
+    ratchet: bool,
     verbose: bool,
     static_only: bool,
     pack_dir: Option<PathBuf>,
@@ -1429,6 +1492,7 @@ fn parse_hygiene_cli(args: &[String]) -> Result<HygieneCli, String> {
     let mut cli = HygieneCli {
         summary: false,
         strict: false,
+        ratchet: false,
         verbose: false,
         static_only: false,
         pack_dir: None,
@@ -1447,6 +1511,7 @@ fn parse_hygiene_cli(args: &[String]) -> Result<HygieneCli, String> {
         match arg {
             "--summary" => cli.summary = true,
             "--strict" => cli.strict = true,
+            "--ratchet" => cli.ratchet = true,
             "--verbose" | "-v" => cli.verbose = true,
             "--static-only" => cli.static_only = true,
             "--pack-dir" => cli.pack_dir = Some(PathBuf::from(next(&mut i)?)),
@@ -1462,7 +1527,7 @@ fn parse_hygiene_cli(args: &[String]) -> Result<HygieneCli, String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: e2e-shootout pack-hygiene [--summary] [--strict] [--verbose|-v] [--static-only] [--pack-dir <dir>] [--mode <mode>] [--timeout <secs>]"
+                    "Usage: e2e-shootout pack-hygiene [--summary] [--strict] [--ratchet] [--verbose|-v] [--static-only] [--pack-dir <dir>] [--mode <mode>] [--timeout <secs>]"
                 );
                 std::process::exit(0);
             }
@@ -1550,6 +1615,20 @@ pub(crate) fn run_pack_hygiene(args: &[String]) -> Result<(), String> {
     }
     if !cli.summary || cli.verbose {
         print_details(&reports, cli.verbose);
+    }
+
+    if cli.ratchet {
+        let violations = check_ratchet_ceilings(&reports);
+        if !violations.is_empty() {
+            eprintln!("\nPACK HYGIENE RATCHET FAILED:");
+            for v in &violations {
+                eprintln!("  - {v}");
+            }
+            return Err(format!(
+                "pack hygiene ratchet failed ({} violation(s))",
+                violations.len()
+            ));
+        }
     }
 
     if cli.strict {
@@ -1818,6 +1897,50 @@ mod tests {
                     && e.contains("R002")),
             "rule name substitution with same count must fail closed: {:?}",
             metrics_swap.error
+        );
+    }
+
+    #[test]
+    fn canonical_packs_respect_pinned_hygiene_ratchet_ceilings() {
+        let repo_root = locate_repo_root().expect("locate repo root");
+        let adapters_dir = repo_root.join("projects/ryo/crates/languages/adapters");
+        let mut reports = Vec::with_capacity(CANONICAL_PACKS.len());
+        for pack in &CANONICAL_PACKS {
+            let pdir = adapters_dir
+                .join(pack.lang_dir)
+                .join("benchmarks/linters")
+                .join(pack.linter_dir);
+            let rep = audit_pack(
+                format!("{}/{}", pack.lang_dir, pack.linter_dir),
+                pack.mode.to_owned(),
+                &pdir,
+                pack.smoke_ext,
+                pack.smoke_content,
+                None,
+                Duration::from_secs(DEFAULT_TIMEOUT_SECS),
+            )
+            .expect("static pack audit");
+            reports.push(rep);
+        }
+        let violations = check_ratchet_ceilings(&reports);
+        assert!(
+            violations.is_empty(),
+            "pinned pack-hygiene ratchet violations:\n{}",
+            violations.join("\n")
+        );
+
+        // Verify ratchet catches a regression if a pack exceeds its pinned ceiling.
+        let mut regressed = reports.into_iter().next().expect("at least one pack");
+        regressed.up_then_fanout.insert(
+            "FAKE001".to_owned(),
+            vec!["leaf(name) -> parent".to_owned()],
+        );
+        let reg_violations = check_ratchet_ceilings(&[regressed]);
+        assert!(
+            reg_violations
+                .iter()
+                .any(|v| v.contains("Up-Then-Fan-Out") && v.contains("exceeded pinned ceiling")),
+            "expected ratchet violation, got {reg_violations:?}"
         );
     }
 }

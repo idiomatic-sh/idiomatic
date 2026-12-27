@@ -189,6 +189,22 @@ pub enum TokenSelection {
     Only(KindMask),
 }
 
+impl TokenSelection {
+    /// Report whether this selection accepts a token with `kind` and `significance`.
+    #[inline]
+    #[must_use = "discarding token selection acceptance drops the filter decision"]
+    pub fn accepts(self, kind: KindBits, significance: TokenSignificance) -> Flag {
+        match self {
+            Self::All => Flag::Raised,
+            Self::SignificantOnly => match significance {
+                TokenSignificance::Significant => Flag::Raised,
+                TokenSignificance::Trivia => Flag::Lowered,
+            },
+            Self::Only(mask) => mask[kind],
+        }
+    }
+}
+
 /// Direct operator token of a production resolved lazily in O(1) without scanning child tokens.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum NodeOperator {

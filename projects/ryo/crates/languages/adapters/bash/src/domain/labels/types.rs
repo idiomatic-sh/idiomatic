@@ -1,4 +1,4 @@
-//! Bash grammar field roles matching `tree-sitter-bash` field IDs `1..=19` in exact order.
+//! Bash grammar field roles `1..=19` in canonical vocabulary order.
 
 use ryo_language::{FieldCode, NameText};
 

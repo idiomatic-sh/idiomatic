@@ -1,18 +1,8 @@
-//! Subconcepts of the per-file walk layer.
+//! Direct-tree walk concepts owned by the language contract.
 
-pub mod bound_walk;
-pub mod numbered;
-pub mod parse_memory;
-pub mod policy;
-
-pub mod language;
 pub mod lexical_scope;
-pub mod registrar;
-pub mod syntax;
-pub mod syntax_read;
+pub mod policy;
 pub mod syntax_stream;
 pub mod syntax_tree;
 pub mod syntax_tree_provider;
 pub mod tree_consumer;
-pub mod walk_factory;
-pub mod walk_provider;

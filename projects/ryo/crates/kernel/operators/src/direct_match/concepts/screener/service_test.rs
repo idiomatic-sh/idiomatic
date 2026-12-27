@@ -657,3 +657,116 @@ fn adjacent_token_root_precheck_prunes_non_adjacent_tokens_from_active_spans() {
     assert_eq!(empty_view.has_exact_tok_spans, Flag::Lowered);
     assert_eq!(empty_view.active_tok_spans, []);
 }
+
+#[test]
+fn swar_ctrl_scan_handles_all_bytes_without_borrow() {
+    for byte in 0_u8..=u8::MAX {
+        for pad in 0_usize..8_usize {
+            let mut buf = vec![b'a'; pad];
+            buf.push(byte);
+            buf.extend_from_slice(b"\n\t\rxyz");
+            let (mask, non_ascii) = super::service::scan_rare_ctrl_for_test(SourceBytes(&buf));
+            let expected_non_ascii = if byte >= 0x80 {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
+            let expected_mask = if byte < 32 && !matches!(byte, b'\t' | b'\n' | b'\r') {
+                1_u32 << byte
+            } else {
+                0_u32
+            };
+            assert_eq!(non_ascii, expected_non_ascii, "byte={byte:#x} pad={pad}");
+            assert_eq!(mask, expected_mask, "byte={byte:#x} pad={pad}");
+        }
+    }
+    let (borrow_mask, borrow_na) =
+        super::service::scan_rare_ctrl_for_test(SourceBytes(b"\n\x0b\n\n\n\n\n\n"));
+    assert_eq!(borrow_mask, 1_u32 << 0x0b_u32);
+    assert_eq!(borrow_na, Flag::Lowered);
+}
+
+#[test]
+fn prepare_tables_caches_delta_state_across_files() {
+    let comp = compiler::factory::new(Off);
+    let plans = vec![
+        MatchPlan {
+            first: MatchClause {
+                root: StructuralMatch {
+                    line_spatial: LineSpatialFilter::Any,
+                    element: MatchElement::Node,
+                    kinds: vec![KindBits(1)],
+                    tests: Vec::new(),
+                    edges: Vec::new(),
+                    capture: CaptureMode::Project,
+                },
+                extent: MatchExtent::Single,
+                conditions: Vec::new(),
+                or_groups: Vec::new(),
+                suppression: EmissionPolicy::Unconditional,
+            },
+            alternatives: Vec::new(),
+        },
+        MatchPlan {
+            first: MatchClause {
+                root: StructuralMatch {
+                    line_spatial: LineSpatialFilter::Any,
+                    element: MatchElement::Node,
+                    kinds: vec![KindBits(2)],
+                    tests: vec![StructuralTest::Source(WordText::from("rare_delta_token"))],
+                    edges: Vec::new(),
+                    capture: CaptureMode::Project,
+                },
+                extent: MatchExtent::Single,
+                conditions: Vec::new(),
+                or_groups: Vec::new(),
+                suppression: EmissionPolicy::Unconditional,
+            },
+            alternatives: Vec::new(),
+        },
+    ];
+    let prog = comp
+        .compile_with_capabilities(&[], test_caps(), &plans)
+        .expect("compile delta cache test pack");
+    assert_ne!(prog.body.base_admit.program_id, 0);
+
+    let policy = PassPolicy;
+    let eval = evaluator::factory::new(&policy, flow_reachability::factory::new(Off), Off);
+    let mut screener = super::service::ScreenerService::new(eval, Off);
+    let tree = TokenStreamTree::from_source(b"plain", KindBits(10), KindBits(11));
+
+    assert_eq!(
+        screener.screen_file(&prog, "a.rs".into(), SourceBytes(b"plain")),
+        Flag::Raised
+    );
+    let _p1 = prepare_for_tree(&mut screener, &tree, &prog, SourceBytes(b"plain"));
+    assert_eq!(
+        screener.cached_tables_program_for_test(),
+        prog.body.base_admit.program_id
+    );
+    assert_eq!(
+        screener.active_view().kind_flags[2].0 & super::constants::KF_ACTIVE,
+        0
+    );
+
+    assert_eq!(
+        screener.screen_file(&prog, "b.rs".into(), SourceBytes(b"other")),
+        Flag::Raised
+    );
+    let _p2 = prepare_for_tree(&mut screener, &tree, &prog, SourceBytes(b"other"));
+    assert_eq!(
+        screener.active_view().kind_flags[2].0 & super::constants::KF_ACTIVE,
+        0
+    );
+
+    let hit_src = b"rare_delta_token";
+    assert_eq!(
+        screener.screen_file(&prog, "c.rs".into(), SourceBytes(hit_src)),
+        Flag::Raised
+    );
+    let _p3 = prepare_for_tree(&mut screener, &tree, &prog, SourceBytes(hit_src));
+    assert_ne!(
+        screener.active_view().kind_flags[2].0 & super::constants::KF_ACTIVE,
+        0
+    );
+}

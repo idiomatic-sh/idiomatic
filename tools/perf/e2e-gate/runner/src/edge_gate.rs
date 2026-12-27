@@ -11,17 +11,16 @@ use crate::torture_suite::{
     ChildOutcome, TortureChildMetrics, generate_synthetic_torture_fixtures, parse_child_metrics,
     run_child_with_timeout, scaled,
 };
-use crate::{AllocTrackingGuard, module_paths, structural};
+use crate::{AllocTrackingGuard, module_paths};
 use instrumentation::Off as InstrumentsOff;
-use ryo_language::walk::concepts::policy::interface::PolicyServicePort;
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
-use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-use ryo_operators::direct_match::interface::DirectMatchServicePort as _;
-use ryo_operators::direct_match::schema::{DirectProgram, ExecutionProfile, FileContext};
-use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
 use ryo_python::settings::{PythonTargetVersion, Settings as PythonSettings};
-use ryo_relations::description::types::LanguageName;
-use ryo_ryoql::pattern;
+use ryo_sdk::query::language::walk::concepts::policy::interface::PolicyServicePort;
+use ryo_sdk::query::language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
+use ryo_sdk::query::{
+    BatchBytes, BatchPath, BoundProvider, CompiledQuery, MatchHit, ProfileRecording, ProviderName,
+    QueryModule, QueryPackSpec, RecordedProfile, RuleSource, RunConfig, RunEntryServicePort,
+    RunRequest, SourceFile,
+};
 use sha2::{Digest as _, Sha256};
 use std::env;
 use std::fmt::Write as _;
@@ -607,47 +606,32 @@ pub(crate) fn run_edge_gate_on_dir(
     Ok(gate_flags)
 }
 
-fn compile_inline_rules<W: SyntaxTreeProviderServicePort + PolicyServicePort>(
-    worker: &W,
+fn compile_inline_rules<W: SyntaxTreeProviderServicePort + PolicyServicePort + Send + Sync>(
+    worker: W,
     language_name: &str,
     queries: &[String],
-    library: pattern::types::PatternLibrary,
-) -> Result<DirectProgram, String> {
-    let vocab = structural::vocabulary(worker, LanguageName::from(language_name.to_owned()));
-    let planner = ryo_plan::factory::new(
-        ryo_ryoql::factory::new(
-            ryo_ryoql::query_tokens::factory::new(InstrumentsOff),
-            library,
-            InstrumentsOff,
-        ),
-        InstrumentsOff,
-    );
-    let node_kinds = worker.grammar().node_kinds;
-    let capabilities = worker.capabilities();
-    let mut plans = Vec::with_capacity(queries.len());
-    for (idx, query) in queries.iter().enumerate() {
-        let plan = planner
-            .lower_with_capabilities(query.as_str().into(), &vocab, node_kinds, capabilities)
-            .map_err(|err| format!("{language_name}/rule_{idx}: lower error: {err:?}"))?;
-        plans.push(plan);
-    }
-    structural::direct_compiler(InstrumentsOff)
-        .compile_with_capabilities(&vocab.grammar, capabilities, &plans)
-        .map_err(|err| format!("{language_name}: compile error: {err:?}"))
+    modules: &[QueryModule],
+) -> Result<CompiledQuery<W>, String> {
+    let bound = BoundProvider::new(ProviderName(language_name.to_owned()), worker)
+        .map_err(|err| format!("{language_name}: bind provider error: {err}"))?;
+    let spec = QueryPackSpec {
+        rules: queries
+            .iter()
+            .enumerate()
+            .map(|(idx, source)| RuleSource {
+                name: format!("rule_{idx}"),
+                source: source.clone(),
+            })
+            .collect(),
+        settings: Vec::new(),
+    };
+    CompiledQuery::compile_with_modules(bound, &spec, modules, InstrumentsOff)
+        .map_err(|err| format!("{language_name}: compile error: {err}"))
 }
 
 fn median_f64(mut samples: Vec<f64>) -> f64 {
     samples.sort_by(f64::total_cmp);
     samples[samples.len() / 2]
-}
-
-fn file_ctx(path: &str) -> FileContext<'_> {
-    FileContext {
-        path: path.into(),
-        executable: ryo_language::Flag::Lowered,
-        module: "".into(),
-        readable: ryo_language::Flag::Raised,
-    }
 }
 
 struct PairMeasurement {
@@ -659,17 +643,15 @@ struct PairMeasurement {
     alloc_bytes_b: u64,
 }
 
-struct PairCase<'a> {
-    program: &'a DirectProgram,
+struct PairCase<'a, R> {
+    runner: &'a mut R,
     file: &'a str,
     bytes: &'a [u8],
 }
 
-/// Compute canonical `(raw_count, dedup_count, sha256_all, sha256_dedup)` over `DirectHit`s so
+/// Compute canonical `(raw_count, dedup_count, sha256_all, sha256_dedup)` over `MatchHit`s so
 /// swapping one finding for a duplicate of another (same vector length) fails immediately.
-fn canonical_hits_digest(
-    hits: &[ryo_operators::direct_match::schema::DirectHit],
-) -> (usize, usize, String, String) {
+fn canonical_hits_digest(hits: &[MatchHit]) -> (usize, usize, String, String) {
     let mut keys: Vec<(usize, u32, u32)> = hits
         .iter()
         .map(|h| (h.rule.0, h.start.0, h.end.0))
@@ -702,7 +684,7 @@ fn canonical_hits_digest(
 fn verify_hits_digest(
     file: &str,
     label: &str,
-    actual: &[ryo_operators::direct_match::schema::DirectHit],
+    actual: &[MatchHit],
     expected: &(usize, usize, String, String),
 ) -> Result<(), String> {
     let got = canonical_hits_digest(actual);
@@ -722,26 +704,37 @@ fn verify_hits_digest(
     Ok(())
 }
 
+fn run_single_file<R: RunEntryServicePort>(
+    runner: &mut R,
+    file: &str,
+    bytes: &[u8],
+) -> Result<Vec<MatchHit>, String> {
+    let report = runner
+        .run(RunRequest {
+            files: vec![SourceFile {
+                path: BatchPath(file.to_owned()),
+                source: BatchBytes(bytes.to_vec()),
+            }],
+            recording: ProfileRecording::Off,
+        })
+        .map_err(|err| format!("{file}: execute failed: {err}"))?;
+    Ok(report.files.into_iter().flat_map(|f| f.hits).collect())
+}
+
 /// Measure interleaved `(small, large)` execution batches in milliseconds using median-of-3
 /// batches to eliminate thermal/scheduling noise while enforcing empirical linearity,
 /// plus exclusive single-execution allocation count and bytes for the `4x` workload.
-fn measure_interleaved_pair<W: SyntaxTreeProviderServicePort + PolicyServicePort>(
-    worker: &W,
-    case_a: PairCase<'_>,
-    case_b: PairCase<'_>,
+fn measure_interleaved_pair<Ra: RunEntryServicePort, Rb: RunEntryServicePort>(
+    case_a: PairCase<'_, Ra>,
+    case_b: PairCase<'_, Rb>,
     iters_per_batch: usize,
 ) -> Result<PairMeasurement, String> {
-    let mut exec = structural::direct_executor(worker, worker, InstrumentsOff);
-    let warmup_hits_a = exec
-        .execute(case_a.program, file_ctx(case_a.file), case_a.bytes.into())
-        .map_err(|err| format!("{}: warmup failed: {err:?}", case_a.file))?;
+    let warmup_hits_a = run_single_file(case_a.runner, case_a.file, case_a.bytes)?;
     let digest_a = canonical_hits_digest(&warmup_hits_a);
     let hits_a = digest_a.0;
     drop(warmup_hits_a);
 
-    let warmup_hits_b = exec
-        .execute(case_b.program, file_ctx(case_b.file), case_b.bytes.into())
-        .map_err(|err| format!("{}: warmup failed: {err:?}", case_b.file))?;
+    let warmup_hits_b = run_single_file(case_b.runner, case_b.file, case_b.bytes)?;
     let digest_b = canonical_hits_digest(&warmup_hits_b);
     let hits_b = digest_b.0;
     drop(warmup_hits_b);
@@ -749,10 +742,8 @@ fn measure_interleaved_pair<W: SyntaxTreeProviderServicePort + PolicyServicePort
     let (alloc_count_b, alloc_bytes_b) = {
         let _guard = AllocTrackingGuard::enable();
         let (c0, b0) = exclusive::thread_alloc_totals();
-        let alloc_hits_b = std::hint::black_box(
-            exec.execute(case_b.program, file_ctx(case_b.file), case_b.bytes.into())
-                .map_err(|err| format!("{}: alloc probe failed: {err:?}", case_b.file))?,
-        );
+        let alloc_hits_b =
+            std::hint::black_box(run_single_file(case_b.runner, case_b.file, case_b.bytes)?);
         let (c1, b1) = exclusive::thread_alloc_totals();
         verify_hits_digest(case_b.file, "alloc probe", &alloc_hits_b, &digest_b)?;
         (c1.wrapping_sub(c0), b1.wrapping_sub(b0))
@@ -764,10 +755,8 @@ fn measure_interleaved_pair<W: SyntaxTreeProviderServicePort + PolicyServicePort
         let mut batch_hits_a = Vec::with_capacity(iters_per_batch);
         let t0 = Instant::now();
         for _ in 0..iters_per_batch {
-            let timed_hits_a = std::hint::black_box(
-                exec.execute(case_a.program, file_ctx(case_a.file), case_a.bytes.into())
-                    .map_err(|err| format!("{}: execute failed: {err:?}", case_a.file))?,
-            );
+            let timed_hits_a =
+                std::hint::black_box(run_single_file(case_a.runner, case_a.file, case_a.bytes)?);
             batch_hits_a.push(timed_hits_a);
         }
         samples_a.push(t0.elapsed().as_secs_f64() * 1_000.0);
@@ -784,10 +773,8 @@ fn measure_interleaved_pair<W: SyntaxTreeProviderServicePort + PolicyServicePort
         let mut batch_hits_b = Vec::with_capacity(iters_per_batch);
         let t1 = Instant::now();
         for _ in 0..iters_per_batch {
-            let timed_hits_b = std::hint::black_box(
-                exec.execute(case_b.program, file_ctx(case_b.file), case_b.bytes.into())
-                    .map_err(|err| format!("{}: execute failed: {err:?}", case_b.file))?,
-            );
+            let timed_hits_b =
+                std::hint::black_box(run_single_file(case_b.runner, case_b.file, case_b.bytes)?);
             batch_hits_b.push(timed_hits_b);
         }
         samples_b.push(t1.elapsed().as_secs_f64() * 1_000.0);
@@ -844,26 +831,27 @@ fn run_yaml_deep_ancestor_gate(scale: f64) -> Result<TargetedLinearityResult, St
     let src_small = make_yaml(d_small);
     let src_large = make_yaml(d_large);
 
-    let worker = ryo_yaml::factory::new(InstrumentsOff);
     let queries = vec![String::from(
         "match s: \"flow-sequence\" {\n    ancestor document\n};\nemit s;\n",
     )];
-    let program = compile_inline_rules(
-        &worker,
+    let prog_a = compile_inline_rules(
+        ryo_yaml::factory::new(InstrumentsOff),
         "yaml",
         &queries,
-        pattern::types::PatternLibrary::empty(),
+        &[],
     )?;
+    let prog_b = prog_a.clone();
+    let mut runner_a = ryo_sdk::factory::new(prog_a, RunConfig::single_worker());
+    let mut runner_b = ryo_sdk::factory::new(prog_b, RunConfig::single_worker());
 
     let m = measure_interleaved_pair(
-        &worker,
         PairCase {
-            program: &program,
+            runner: &mut runner_a,
             file: "deep_1x.yaml",
             bytes: src_small.as_bytes(),
         },
         PairCase {
-            program: &program,
+            runner: &mut runner_b,
             file: "deep_4x.yaml",
             bytes: src_large.as_bytes(),
         },
@@ -919,28 +907,25 @@ fn run_py_overlap_screen_gate(scale: f64) -> Result<TargetedLinearityResult, Str
         InstrumentsOff,
         PythonSettings::new(PythonTargetVersion::Py312),
     );
-    let program = compile_inline_rules(
-        &worker,
-        "python",
-        &queries,
-        pattern::types::PatternLibrary::empty(),
-    )?;
-    if program.profile.screened_clauses.0 < 2 {
+    let prog_a = compile_inline_rules(worker, "python", &queries, &[])?;
+    if prog_a.program_profile().screened_clauses.0 < 2 {
         return Err(format!(
             "py_overlap_screen expected >= 2 screened clauses, got {}",
-            program.profile.screened_clauses.0
+            prog_a.program_profile().screened_clauses.0
         ));
     }
+    let prog_b = prog_a.clone();
+    let mut runner_a = ryo_sdk::factory::new(prog_a, RunConfig::single_worker());
+    let mut runner_b = ryo_sdk::factory::new(prog_b, RunConfig::single_worker());
 
     let m = measure_interleaved_pair(
-        &worker,
         PairCase {
-            program: &program,
+            runner: &mut runner_a,
             file: "overlap_1x.py",
             bytes: src_small.as_bytes(),
         },
         PairCase {
-            program: &program,
+            runner: &mut runner_b,
             file: "overlap_4x.py",
             bytes: src_large.as_bytes(),
         },
@@ -986,13 +971,16 @@ fn run_py_ruf100_audit_gate(scale: f64) -> Result<TargetedLinearityResult, Strin
     let src_large = make_py(n_large);
 
     let pack = canonical_pack_dir("python", "ruff");
-    let mut library = pattern::types::PatternLibrary::empty();
+    let mut modules = Vec::new();
     for (key, rel) in module_paths(&pack, None, Some("python/ruff"))? {
         let file = pack.join(rel);
         if file.is_file() {
             let body = fs::read_to_string(&file)
                 .map_err(|err| format!("read {}: {err}", file.display()))?;
-            library.0.insert(key.into(), body.into());
+            modules.push(QueryModule {
+                name: key,
+                source: body,
+            });
         }
     }
     let f401 = fs::read_to_string(pack.join("rules/F401/query.ryoql"))
@@ -1004,17 +992,19 @@ fn run_py_ruf100_audit_gate(scale: f64) -> Result<TargetedLinearityResult, Strin
         InstrumentsOff,
         PythonSettings::new(PythonTargetVersion::Py312),
     );
-    let program = compile_inline_rules(&worker, "python", &[f401, ruf100], library)?;
+    let prog_a = compile_inline_rules(worker, "python", &[f401, ruf100], &modules)?;
+    let prog_b = prog_a.clone();
+    let mut runner_a = ryo_sdk::factory::new(prog_a, RunConfig::single_worker());
+    let mut runner_b = ryo_sdk::factory::new(prog_b, RunConfig::single_worker());
 
     let m = measure_interleaved_pair(
-        &worker,
         PairCase {
-            program: &program,
+            runner: &mut runner_a,
             file: "ruf100_1x.py",
             bytes: src_small.as_bytes(),
         },
         PairCase {
-            program: &program,
+            runner: &mut runner_b,
             file: "ruf100_4x.py",
             bytes: src_large.as_bytes(),
         },
@@ -1083,52 +1073,45 @@ fn run_rule_count_scaling_gate() -> Result<(TargetedLinearityResult, usize), Str
         InstrumentsOff,
         PythonSettings::new(PythonTargetVersion::Py312),
     );
-    let prog_small = compile_inline_rules(
-        &worker,
-        "python",
-        &make_rules(r_small),
-        pattern::types::PatternLibrary::empty(),
-    )?;
-    let prog_large = compile_inline_rules(
-        &worker,
-        "python",
-        &make_rules(r_large),
-        pattern::types::PatternLibrary::empty(),
-    )?;
-    if prog_small.profile.rules.0 != r_small || prog_large.profile.rules.0 != r_large {
+    let prog_small = compile_inline_rules(worker.clone(), "python", &make_rules(r_small), &[])?;
+    let prog_large = compile_inline_rules(worker, "python", &make_rules(r_large), &[])?;
+    if prog_small.rule_count() != r_small || prog_large.rule_count() != r_large {
         return Err(format!(
             "py_rule_count_scaling loaded ({}, {}) rules, expected ({r_small}, {r_large})",
-            prog_small.profile.rules.0, prog_large.profile.rules.0
+            prog_small.rule_count(),
+            prog_large.rule_count()
         ));
     }
 
-    // Confirm AST node count via ExecutionProfile.
-    let mut prof = ExecutionProfile::from(&prog_large);
-    {
-        let mut exec = structural::direct_executor(&worker, &worker, InstrumentsOff);
-        let _ = exec
-            .execute_profiled(
-                &prog_large,
-                file_ctx("rule_scale.py"),
-                src.as_bytes().into(),
-                &mut prof,
-            )
-            .map_err(|err| format!("rule_scale profile failed: {err:?}"))?;
-    }
-    let nodes_visited = prof.nodes_visited.0;
+    let mut runner_small = ryo_sdk::factory::new(prog_small, RunConfig::single_worker());
+    let mut runner_large = ryo_sdk::factory::new(prog_large, RunConfig::single_worker());
+
+    // Confirm AST node count via SDK RecordedProfile.
+    let prof_report = runner_large
+        .run(RunRequest {
+            files: vec![SourceFile {
+                path: BatchPath(String::from("rule_scale.py")),
+                source: BatchBytes(src.as_bytes().to_vec()),
+            }],
+            recording: ProfileRecording::On,
+        })
+        .map_err(|err| format!("rule_scale profile failed: {err}"))?;
+    let RecordedProfile::Recorded(prof) = prof_report.profile else {
+        return Err(String::from("py_rule_count_scaling missing profile"));
+    };
+    let nodes_visited = prof.nodes_visited;
     if nodes_visited == 0 {
         return Err(String::from("py_rule_count_scaling visited 0 AST nodes"));
     }
 
     let m = measure_interleaved_pair(
-        &worker,
         PairCase {
-            program: &prog_small,
+            runner: &mut runner_small,
             file: "rule_scale_5r.py",
             bytes: src.as_bytes(),
         },
         PairCase {
-            program: &prog_large,
+            runner: &mut runner_large,
             file: "rule_scale_20r.py",
             bytes: src.as_bytes(),
         },
@@ -1186,80 +1169,77 @@ fn run_indistinguishable_root_dispatch_gate() -> Result<(TargetedLinearityResult
         InstrumentsOff,
         PythonSettings::new(PythonTargetVersion::Py312),
     );
-    let prog_small = compile_inline_rules(
-        &worker,
-        "python",
-        &make_rules(r_small),
-        pattern::types::PatternLibrary::empty(),
-    )?;
-    let prog_large = compile_inline_rules(
-        &worker,
-        "python",
-        &make_rules(r_large),
-        pattern::types::PatternLibrary::empty(),
-    )?;
-    if prog_small.profile.rules.0 != r_small || prog_large.profile.rules.0 != r_large {
+    let prog_small = compile_inline_rules(worker.clone(), "python", &make_rules(r_small), &[])?;
+    let prog_large = compile_inline_rules(worker, "python", &make_rules(r_large), &[])?;
+    if prog_small.rule_count() != r_small || prog_large.rule_count() != r_large {
         return Err(format!(
             "py_shared_root_dispatch loaded ({}, {}) rules, expected ({r_small}, {r_large})",
-            prog_small.profile.rules.0, prog_large.profile.rules.0
+            prog_small.rule_count(),
+            prog_large.rule_count()
         ));
     }
 
-    let mut prof_small = ExecutionProfile::from(&prog_small);
-    let mut prof_large = ExecutionProfile::from(&prog_large);
-    {
-        let mut exec = structural::direct_executor(&worker, &worker, InstrumentsOff);
-        let hits_s = exec
-            .execute_profiled(
-                &prog_small,
-                file_ctx("shared_root_5r.py"),
-                src.as_bytes().into(),
-                &mut prof_small,
-            )
-            .map_err(|err| format!("shared_root_5r profile failed: {err:?}"))?;
-        let hits_l = exec
-            .execute_profiled(
-                &prog_large,
-                file_ctx("shared_root_20r.py"),
-                src.as_bytes().into(),
-                &mut prof_large,
-            )
-            .map_err(|err| format!("shared_root_20r profile failed: {err:?}"))?;
-        if hits_s.len() != total_calls * r_small || hits_l.len() != total_calls * r_large {
-            return Err(format!(
-                "py_shared_root_dispatch profile expected ({}, {}) hits, got ({}, {})",
-                total_calls * r_small,
-                total_calls * r_large,
-                hits_s.len(),
-                hits_l.len()
-            ));
-        }
-    }
-    let nodes_visited = prof_large.nodes_visited.0;
-    if nodes_visited == 0 || prof_small.nodes_visited.0 != nodes_visited {
+    let mut runner_small = ryo_sdk::factory::new(prog_small, RunConfig::single_worker());
+    let mut runner_large = ryo_sdk::factory::new(prog_large, RunConfig::single_worker());
+
+    let rep_s = runner_small
+        .run(RunRequest {
+            files: vec![SourceFile {
+                path: BatchPath(String::from("shared_root_5r.py")),
+                source: BatchBytes(src.as_bytes().to_vec()),
+            }],
+            recording: ProfileRecording::On,
+        })
+        .map_err(|err| format!("shared_root_5r profile failed: {err}"))?;
+    let rep_l = runner_large
+        .run(RunRequest {
+            files: vec![SourceFile {
+                path: BatchPath(String::from("shared_root_20r.py")),
+                source: BatchBytes(src.as_bytes().to_vec()),
+            }],
+            recording: ProfileRecording::On,
+        })
+        .map_err(|err| format!("shared_root_20r profile failed: {err}"))?;
+    let hits_s_len: usize = rep_s.files.iter().map(|f| f.hits.len()).sum();
+    let hits_l_len: usize = rep_l.files.iter().map(|f| f.hits.len()).sum();
+    if hits_s_len != total_calls * r_small || hits_l_len != total_calls * r_large {
         return Err(format!(
-            "py_shared_root_dispatch nodes_visited mismatch: 5r={} 20r={nodes_visited}",
-            prof_small.nodes_visited.0
+            "py_shared_root_dispatch profile expected ({}, {}) hits, got ({}, {})",
+            total_calls * r_small,
+            total_calls * r_large,
+            hits_s_len,
+            hits_l_len
         ));
     }
-    if prof_small.anchor_dispatches.0 == 0
-        || prof_large.anchor_dispatches.0 != prof_small.anchor_dispatches.0 * 4
+    let (RecordedProfile::Recorded(prof_small), RecordedProfile::Recorded(prof_large)) =
+        (rep_s.profile, rep_l.profile)
+    else {
+        return Err(String::from("py_shared_root_dispatch missing profile"));
+    };
+    let nodes_visited = prof_large.nodes_visited;
+    if nodes_visited == 0 || prof_small.nodes_visited != nodes_visited {
+        return Err(format!(
+            "py_shared_root_dispatch nodes_visited mismatch: 5r={} 20r={nodes_visited}",
+            prof_small.nodes_visited
+        ));
+    }
+    if prof_small.anchor_dispatches == 0
+        || prof_large.anchor_dispatches != prof_small.anchor_dispatches * 4
     {
         return Err(format!(
             "py_shared_root_dispatch anchor_dispatches expected exact 4x scaling: 5r={} 20r={}",
-            prof_small.anchor_dispatches.0, prof_large.anchor_dispatches.0
+            prof_small.anchor_dispatches, prof_large.anchor_dispatches
         ));
     }
 
     let m = measure_interleaved_pair(
-        &worker,
         PairCase {
-            program: &prog_small,
+            runner: &mut runner_small,
             file: "shared_root_5r.py",
             bytes: src.as_bytes(),
         },
         PairCase {
-            program: &prog_large,
+            runner: &mut runner_large,
             file: "shared_root_20r.py",
             bytes: src.as_bytes(),
         },
@@ -1285,7 +1265,7 @@ fn run_indistinguishable_root_dispatch_gate() -> Result<(TargetedLinearityResult
             mode: "python (shared-kind indistinguishable)",
             scale_desc: format!(
                 "R={r_small} -> {r_large} (nodes={nodes_visited}, dispatches={}->{})",
-                prof_small.anchor_dispatches.0, prof_large.anchor_dispatches.0
+                prof_small.anchor_dispatches, prof_large.anchor_dispatches
             ),
             t_small_ms: m.t_a_ms,
             t_large_ms: m.t_b_ms,
@@ -1453,18 +1433,17 @@ mod tests {
 
     #[test]
     fn edge_gate_digest_rejects_duplicate_substitution_preserving_hit_length() {
-        use ryo_language::{KindBits, Offset};
-        use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
+        use ryo_sdk::query::{ByteOffset, HitIdentity, NodeKindCode, RuleIndex};
 
-        let make_hit = |rule: usize, start: u32, end: u32| DirectHit {
-            rule: RuleOrdinal(rule),
-            id: NodeIdentity {
-                start: Offset::from(start),
-                end: Offset::from(end),
-                kind: KindBits::from(1_u16),
+        let make_hit = |rule: usize, start: u32, end: u32| MatchHit {
+            rule: RuleIndex(rule),
+            id: HitIdentity {
+                start: ByteOffset(start),
+                end: ByteOffset(end),
+                kind: NodeKindCode(1_u16),
             },
-            start: Offset::from(start),
-            end: Offset::from(end),
+            start: ByteOffset(start),
+            end: ByteOffset(end),
         };
         let warmup = vec![make_hit(0, 0, 5), make_hit(1, 10, 15)];
         let expected = canonical_hits_digest(&warmup);

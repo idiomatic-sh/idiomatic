@@ -1,137 +1,133 @@
-//! Lazy YAML lexical token materialization, binary-searched token queries, and `#` comment projection.
+//! Zero-cache on-demand YAML lexical token queries (`direct_tokens`, `span_tokens`, `file_tokens`).
 
 use super::super::schemas;
-use super::super::types::{
-    CommentSpan, FlatField, FlatKind, FlatYamlNode, LazyYamlTokens, NodeFlags, ScannedYamlToken,
-    SourceText, YamlNode,
+use super::super::types::{FlatYamlNode, YamlNode};
+use super::token_bits::{
+    TokenBits, TokenRange, find_byte_outside_comments, find_marker_outside_comments,
 };
-use crate::domain::extras::types::Extra;
+pub(in super::super) use super::token_bits::{TokenView, collect_comments_into, token_kind_mask};
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FieldChild, KindMask, SyntaxToken, TokenSelection, TokenSignificance,
+    FieldChild, SyntaxToken, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
+use ryo_parser_yaml::{YamlCommentSpan, YamlField, YamlNodeFlagEntry, YamlNodeFlags, YamlNodeKind};
 
-/// Cohesive lazy lexical token collector operating over flat AST nodes and comment spans.
-struct TokenCollector<'a> {
-    /// Post-BOM UTF-8 YAML source text.
-    source: &'a str,
-    /// Post-BOM source byte slice.
+/// Zero-allocation on-demand token emitter writing directly into caller `out`.
+struct DirectTokenSink<'a> {
+    /// Source byte slice.
     bytes: &'a [u8],
     /// Flat preorder AST nodes.
     nodes: &'a [FlatYamlNode],
+    /// Sparse sorted per-node scalar/document auxiliary flags.
+    node_flags: &'a [YamlNodeFlagEntry],
     /// Sorted `#` comment spans captured during parsing.
-    comments: &'a [CommentSpan],
-    /// Accumulated lexical tokens (sorted by start offset at completion).
-    tokens: Vec<ScannedYamlToken>,
-    /// Exact kind mask of all emitted tokens (and whitespace extra).
-    mask: KindMask,
+    comments: &'a [YamlCommentSpan],
+    /// Effective bitmask of requested tokens present in this file.
+    filter: TokenBits,
+    /// Half-open UTF-8 byte window tokens must lie within.
+    range: TokenRange,
+    /// Caller target token vector.
+    out: &'a mut Vec<SyntaxToken>,
 }
 
-/// Find the byte offset of the first `target` byte in `bytes[lo..hi]` outside `comments`.
-fn find_byte_outside_comments(
-    bytes: &[u8],
-    comments: &[CommentSpan],
-    lo: u32,
-    hi: u32,
-    target: u8,
-) -> FieldChild<u32> {
-    let start = schemas::u32_to_usize(lo);
-    let end = schemas::u32_to_usize(hi).min(bytes.len());
-    let mut c_idx = comments.partition_point(|comment| comment.end <= lo);
-    let mut skip_until = 0_usize;
-    for pos in start..end {
-        if pos < skip_until {
-            continue;
-        }
-        if let Some(&comment) = comments.get(c_idx) {
-            let c_start = schemas::u32_to_usize(comment.start);
-            let c_end = schemas::u32_to_usize(comment.end);
-            if pos >= c_start && pos < c_end {
-                skip_until = c_end;
-                c_idx = c_idx.saturating_add(1_usize);
-                continue;
-            }
-        }
-        if bytes.get(pos) == Some(&target) {
-            return FieldChild::Single(schemas::usize_to_u32(pos));
-        }
-    }
-    FieldChild::Absent
-}
-
-/// Find a 3-byte document marker (`---` or `...`) in `bytes[lo..hi]` outside `comments`.
-fn find_marker_outside_comments(
-    bytes: &[u8],
-    comments: &[CommentSpan],
-    lo: u32,
-    hi: u32,
-    marker: [u8; 3],
-) -> FieldChild<u32> {
-    let mut pos = schemas::u32_to_usize(lo);
-    let end = schemas::u32_to_usize(hi).min(bytes.len());
-    let mut c_idx = comments.partition_point(|comment| comment.end <= lo);
-    while pos.saturating_add(3_usize) <= end {
-        if let Some(&comment) = comments.get(c_idx) {
-            let c_start = schemas::u32_to_usize(comment.start);
-            let c_end = schemas::u32_to_usize(comment.end);
-            if pos >= c_start && pos < c_end {
-                pos = c_end;
-                c_idx = c_idx.saturating_add(1_usize);
-                continue;
-            }
-        }
-        if bytes.get(pos..pos.saturating_add(3_usize)) == Some(marker.as_slice()) {
-            return FieldChild::Single(schemas::usize_to_u32(pos));
-        }
-        pos = pos.saturating_add(1_usize);
-    }
-    FieldChild::Absent
-}
-
-impl TokenCollector<'_> {
-    /// Append one significant lexical token and mark its kind in `self.mask`.
+impl DirectTokenSink<'_> {
+    /// Append one token if accepted by `self.filter` and contained in `self.range`.
     #[inline]
     fn push_tok(&mut self, start: u32, end: u32, token: Token, significance: TokenSignificance) {
-        let kind = syntax_types::kind_bits(Kind::Token(token));
-        self.mask.extend([kind]);
-        self.tokens.push(ScannedYamlToken {
-            start,
-            end,
-            kind,
-            significance,
-        });
+        if self.filter.contains(token) == Flag::Raised
+            && self.range.contains(start, end) == Flag::Raised
+        {
+            self.out.push(SyntaxToken {
+                kind: syntax_types::kind_bits(Kind::Token(token)),
+                field: FieldCode::NO_FIELD,
+                span: ByteSpan {
+                    start: Offset::from(start),
+                    end: Offset::from(end),
+                },
+                significance,
+            });
+        }
     }
 
-    /// Emit `---` and `...` tokens directly owned by a `FlatKind::Document`.
+    /// Emit all `#` comments contained in `[lo, hi)` using O(log C + k) binary search.
+    fn emit_comments_in(&mut self, lo: u32, hi: u32) {
+        if self.filter.contains(Token::Comment) == Flag::Lowered || lo >= hi {
+            return;
+        }
+        let first = self
+            .comments
+            .partition_point(|comment| u32::from(comment.end) <= lo);
+        let Some(tail) = self.comments.get(first..) else {
+            return;
+        };
+        let comment_kind = syntax_types::kind_bits(Kind::Token(Token::Comment));
+        for &comment in tail {
+            let start = u32::from(comment.start);
+            let end = u32::from(comment.end);
+            if start >= hi {
+                break;
+            }
+            if start >= lo && end <= hi && self.range.contains(start, end) == Flag::Raised {
+                self.out.push(SyntaxToken {
+                    kind: comment_kind,
+                    field: FieldCode::NO_FIELD,
+                    span: ByteSpan {
+                        start: Offset::from(start),
+                        end: Offset::from(end),
+                    },
+                    significance: TokenSignificance::Trivia,
+                });
+            }
+        }
+    }
+
+    /// Emit `---` and `...` tokens directly owned by a `YamlNodeKind::Document`.
     fn collect_document_tokens(&mut self, doc_idx: u32, flat: FlatYamlNode) {
-        let has_start = matches!(flat.flags, NodeFlags::DocHasStart | NodeFlags::DocHasBoth);
-        let has_end = matches!(flat.flags, NodeFlags::DocHasEnd | NodeFlags::DocHasBoth);
+        let want_start = self.filter.contains(Token::DocStart) == Flag::Raised;
+        let want_end = self.filter.contains(Token::DocEnd) == Flag::Raised;
+        if !want_start && !want_end {
+            return;
+        }
+        let flags = schemas::node_flags_at(self.node_flags, doc_idx);
+        let has_start = want_start
+            && matches!(
+                flags,
+                YamlNodeFlags::DocHasStart | YamlNodeFlags::DocHasBoth
+            );
+        let has_end =
+            want_end && matches!(flags, YamlNodeFlags::DocHasEnd | YamlNodeFlags::DocHasBoth);
         if !has_start && !has_end {
             return;
         }
-        let mut search_start = flat.start;
-        let mut body_start = flat.end;
-        let mut last_child_end = flat.start;
+        let flat_start = u32::from(flat.start());
+        let flat_end = u32::from(flat.end());
+        let subtree_end = u32::from(flat.subtree_end());
+        let mut search_start = flat_start;
+        let mut body_start = flat_end;
+        let mut last_child_end = flat_start;
         let mut child = doc_idx.saturating_add(1_u32);
-        while child < flat.subtree_end {
+        while child < subtree_end {
             let Some(&child_flat) = self.nodes.get(schemas::u32_to_usize(child)) else {
                 break;
             };
+            let child_start = u32::from(child_flat.start());
+            let child_end = u32::from(child_flat.end());
             if matches!(
-                child_flat.kind,
-                FlatKind::YamlDirective | FlatKind::TagDirective | FlatKind::ReservedDirective
+                child_flat.kind(),
+                YamlNodeKind::YamlDirective
+                    | YamlNodeKind::TagDirective
+                    | YamlNodeKind::ReservedDirective
             ) {
-                search_start = child_flat.end;
-            } else if body_start == flat.end {
-                body_start = child_flat.start;
+                search_start = child_end;
+            } else if body_start == flat_end {
+                body_start = child_start;
             } else {
                 // Additional child after body.
             }
-            last_child_end = child_flat.end;
-            child = child_flat.subtree_end;
+            last_child_end = child_end;
+            child = u32::from(child_flat.subtree_end());
         }
         if has_start
             && let FieldChild::Single(pos) = find_marker_outside_comments(
@@ -153,8 +149,8 @@ impl TokenCollector<'_> {
             && let FieldChild::Single(pos) = find_marker_outside_comments(
                 self.bytes,
                 self.comments,
-                last_child_end.max(flat.end.saturating_sub(3_u32)),
-                flat.end,
+                last_child_end.max(flat_end.saturating_sub(3_u32)),
+                flat_end,
                 *b"...",
             )
         {
@@ -175,29 +171,42 @@ impl TokenCollector<'_> {
         open: Token,
         close: Token,
     ) {
-        if flat.end <= flat.start {
+        let want_open = self.filter.contains(open) == Flag::Raised;
+        let want_close = self.filter.contains(close) == Flag::Raised;
+        let want_comma = self.filter.contains(Token::Comma) == Flag::Raised;
+        if !want_open && !want_close && !want_comma {
             return;
         }
-        let open_end = flat.start.saturating_add(1_u32);
-        self.push_tok(flat.start, open_end, open, TokenSignificance::Significant);
-        let close_start = flat.end.saturating_sub(1_u32);
-        if close_start >= open_end {
-            self.push_tok(close_start, flat.end, close, TokenSignificance::Significant);
+        let flat_start = u32::from(flat.start());
+        let flat_end = u32::from(flat.end());
+        if flat_end <= flat_start {
+            return;
+        }
+        let open_end = flat_start.saturating_add(1_u32);
+        if want_open {
+            self.push_tok(flat_start, open_end, open, TokenSignificance::Significant);
+        }
+        let close_start = flat_end.saturating_sub(1_u32);
+        if want_close && close_start >= open_end {
+            self.push_tok(close_start, flat_end, close, TokenSignificance::Significant);
+        }
+        if !want_comma {
+            return;
         }
         let mut cursor = open_end;
         let mut child = node_idx.saturating_add(1_u32);
-        while child < flat.subtree_end {
+        let subtree_end = u32::from(flat.subtree_end());
+        while child < subtree_end {
             let Some(&child_flat) = self.nodes.get(schemas::u32_to_usize(child)) else {
                 break;
             };
-            if child_flat.start > cursor
-                && let FieldChild::Single(comma_pos) = find_byte_outside_comments(
-                    self.bytes,
-                    self.comments,
-                    cursor,
-                    child_flat.start,
-                    b',',
-                )
+            let child_start = u32::from(child_flat.start());
+            let child_end = u32::from(child_flat.end());
+            if child_start > cursor
+                && cursor < self.range.end
+                && child_start > self.range.start
+                && let FieldChild::Single(comma_pos) =
+                    find_byte_outside_comments(self.bytes, self.comments, cursor, child_start, b',')
             {
                 self.push_tok(
                     comma_pos,
@@ -206,10 +215,15 @@ impl TokenCollector<'_> {
                     TokenSignificance::Significant,
                 );
             }
-            cursor = cursor.max(child_flat.end);
-            child = child_flat.subtree_end;
+            cursor = cursor.max(child_end);
+            if cursor >= self.range.end {
+                return;
+            }
+            child = u32::from(child_flat.subtree_end());
         }
         if cursor < close_start
+            && cursor < self.range.end
+            && close_start > self.range.start
             && let FieldChild::Single(comma_pos) =
                 find_byte_outside_comments(self.bytes, self.comments, cursor, close_start, b',')
         {
@@ -224,8 +238,13 @@ impl TokenCollector<'_> {
 
     /// Emit `?` and `:` tokens directly owned by a `BlockMappingPair` or `FlowPair`.
     fn collect_pair_tokens(&mut self, pair_idx: u32, flat: FlatYamlNode) {
-        let key_child = schemas::pair_field_child(self.nodes, pair_idx, FlatField::Key);
-        let val_child = schemas::pair_field_child(self.nodes, pair_idx, FlatField::Value);
+        let want_q = self.filter.contains(Token::Question) == Flag::Raised;
+        let want_colon = self.filter.contains(Token::Colon) == Flag::Raised;
+        if !want_q && !want_colon {
+            return;
+        }
+        let key_child = schemas::pair_field_child(self.nodes, pair_idx, YamlField::Key);
+        let val_child = schemas::pair_field_child(self.nodes, pair_idx, YamlField::Value);
         let key_span = match key_child {
             FieldChild::Single(node) => self.nodes.get(schemas::u32_to_usize(node.0)).copied(),
             FieldChild::Absent | FieldChild::Multiple => None,
@@ -234,23 +253,32 @@ impl TokenCollector<'_> {
             FieldChild::Single(node) => self.nodes.get(schemas::u32_to_usize(node.0)).copied(),
             FieldChild::Absent | FieldChild::Multiple => None,
         };
-        let mut colon_lo = flat.start;
-        let start_byte = self.bytes.get(schemas::u32_to_usize(flat.start)).copied();
-        if start_byte == Some(b'?') && key_span.is_none_or(|key| key.start > flat.start) {
-            self.push_tok(
-                flat.start,
-                flat.start.saturating_add(1_u32),
-                Token::Question,
-                TokenSignificance::Significant,
-            );
-            colon_lo = flat.start.saturating_add(1_u32);
+        let flat_start = u32::from(flat.start());
+        let flat_end = u32::from(flat.end());
+        let mut colon_lo = flat_start;
+        let start_byte = self.bytes.get(schemas::u32_to_usize(flat_start)).copied();
+        if start_byte == Some(b'?')
+            && key_span.is_none_or(|key| u32::from(key.start()) > flat_start)
+        {
+            if want_q {
+                self.push_tok(
+                    flat_start,
+                    flat_start.saturating_add(1_u32),
+                    Token::Question,
+                    TokenSignificance::Significant,
+                );
+            }
+            colon_lo = flat_start.saturating_add(1_u32);
+        }
+        if !want_colon {
+            return;
         }
         if let Some(key) = key_span {
-            colon_lo = key.end;
+            colon_lo = u32::from(key.end());
         }
         let colon_hi = match val_span {
-            Some(val) => val.start,
-            None => flat.end,
+            Some(val) => u32::from(val.start()),
+            None => flat_end,
         };
         if colon_lo < colon_hi
             && let FieldChild::Single(colon_pos) =
@@ -267,357 +295,331 @@ impl TokenCollector<'_> {
 
     /// Emit single-byte prefix or quote-pair tokens for leaf-like YAML constructs.
     fn collect_indicator_tokens(&mut self, flat: FlatYamlNode) {
-        match flat.kind {
-            FlatKind::BlockSequenceItem if flat.end > flat.start => {
+        let flat_start = u32::from(flat.start());
+        let flat_end = u32::from(flat.end());
+        match flat.kind() {
+            YamlNodeKind::BlockSequenceItem if flat_end > flat_start => {
                 self.push_tok(
-                    flat.start,
-                    flat.start.saturating_add(1_u32),
+                    flat_start,
+                    flat_start.saturating_add(1_u32),
                     Token::Dash,
                     TokenSignificance::Significant,
                 );
             }
-            FlatKind::BlockScalar if flat.end > flat.start => {
-                let first = self.bytes.get(schemas::u32_to_usize(flat.start)).copied();
+            YamlNodeKind::BlockScalar if flat_end > flat_start => {
+                let first = self.bytes.get(schemas::u32_to_usize(flat_start)).copied();
                 let tok = if first == Some(b'>') {
                     Token::Greater
                 } else {
                     Token::Pipe
                 };
                 self.push_tok(
-                    flat.start,
-                    flat.start.saturating_add(1_u32),
+                    flat_start,
+                    flat_start.saturating_add(1_u32),
                     tok,
                     TokenSignificance::Significant,
                 );
             }
-            FlatKind::Anchor if flat.end > flat.start => {
+            YamlNodeKind::Anchor if flat_end > flat_start => {
                 self.push_tok(
-                    flat.start,
-                    flat.start.saturating_add(1_u32),
+                    flat_start,
+                    flat_start.saturating_add(1_u32),
                     Token::Ampersand,
                     TokenSignificance::Significant,
                 );
             }
-            FlatKind::Alias if flat.end > flat.start => {
+            YamlNodeKind::Alias if flat_end > flat_start => {
                 self.push_tok(
-                    flat.start,
-                    flat.start.saturating_add(1_u32),
+                    flat_start,
+                    flat_start.saturating_add(1_u32),
                     Token::Star,
                     TokenSignificance::Significant,
                 );
             }
-            FlatKind::SingleQuoteScalar | FlatKind::DoubleQuoteScalar
-                if flat.end >= flat.start.saturating_add(2_u32) =>
+            YamlNodeKind::SingleQuoteScalar | YamlNodeKind::DoubleQuoteScalar
+                if flat_end >= flat_start.saturating_add(2_u32) =>
             {
-                let quote = if flat.kind == FlatKind::SingleQuoteScalar {
+                let quote = if flat.kind() == YamlNodeKind::SingleQuoteScalar {
                     Token::SingleQuote
                 } else {
                     Token::DoubleQuote
                 };
                 self.push_tok(
-                    flat.start,
-                    flat.start.saturating_add(1_u32),
+                    flat_start,
+                    flat_start.saturating_add(1_u32),
                     quote,
                     TokenSignificance::Significant,
                 );
                 self.push_tok(
-                    flat.end.saturating_sub(1_u32),
-                    flat.end,
+                    flat_end.saturating_sub(1_u32),
+                    flat_end,
                     quote,
                     TokenSignificance::Significant,
                 );
             }
-            FlatKind::Stream
-            | FlatKind::Document
-            | FlatKind::BlockValue
-            | FlatKind::FlowValue
-            | FlatKind::BlockMapping
-            | FlatKind::BlockMappingPair
-            | FlatKind::BlockSequence
-            | FlatKind::BlockSequenceItem
-            | FlatKind::BlockScalar
-            | FlatKind::FlowMapping
-            | FlatKind::FlowPair
-            | FlatKind::FlowSequence
-            | FlatKind::PlainScalar
-            | FlatKind::SingleQuoteScalar
-            | FlatKind::DoubleQuoteScalar
-            | FlatKind::BooleanScalar
-            | FlatKind::FloatScalar
-            | FlatKind::IntegerScalar
-            | FlatKind::NullScalar
-            | FlatKind::StringScalar
-            | FlatKind::EscapeSequence
-            | FlatKind::Alias
-            | FlatKind::AliasName
-            | FlatKind::Anchor
-            | FlatKind::AnchorName
-            | FlatKind::Tag
-            | FlatKind::YamlDirective
-            | FlatKind::YamlVersion
-            | FlatKind::TagDirective
-            | FlatKind::TagHandle
-            | FlatKind::TagPrefix
-            | FlatKind::ReservedDirective
-            | FlatKind::DirectiveName
-            | FlatKind::DirectiveParameter => {}
+            YamlNodeKind::Stream
+            | YamlNodeKind::Document
+            | YamlNodeKind::BlockValue
+            | YamlNodeKind::FlowValue
+            | YamlNodeKind::BlockMapping
+            | YamlNodeKind::BlockMappingPair
+            | YamlNodeKind::BlockSequence
+            | YamlNodeKind::BlockSequenceItem
+            | YamlNodeKind::BlockScalar
+            | YamlNodeKind::FlowMapping
+            | YamlNodeKind::FlowPair
+            | YamlNodeKind::FlowSequence
+            | YamlNodeKind::PlainScalar
+            | YamlNodeKind::SingleQuoteScalar
+            | YamlNodeKind::DoubleQuoteScalar
+            | YamlNodeKind::BooleanScalar
+            | YamlNodeKind::FloatScalar
+            | YamlNodeKind::IntegerScalar
+            | YamlNodeKind::NullScalar
+            | YamlNodeKind::StringScalar
+            | YamlNodeKind::EscapeSequence
+            | YamlNodeKind::Alias
+            | YamlNodeKind::AliasName
+            | YamlNodeKind::Anchor
+            | YamlNodeKind::AnchorName
+            | YamlNodeKind::Tag
+            | YamlNodeKind::YamlDirective
+            | YamlNodeKind::YamlVersion
+            | YamlNodeKind::TagDirective
+            | YamlNodeKind::TagHandle
+            | YamlNodeKind::TagPrefix
+            | YamlNodeKind::ReservedDirective
+            | YamlNodeKind::DirectiveName
+            | YamlNodeKind::DirectiveParameter => {}
         }
     }
 
     /// Emit direct tokens contributed by flat node `idx`.
+    #[inline]
     fn collect_node_tokens(&mut self, idx: u32, flat: FlatYamlNode) {
-        match flat.kind {
-            FlatKind::Document => self.collect_document_tokens(idx, flat),
-            FlatKind::FlowMapping => {
+        match flat.kind() {
+            YamlNodeKind::Document => self.collect_document_tokens(idx, flat),
+            YamlNodeKind::FlowMapping => {
                 self.collect_flow_collection_tokens(idx, flat, Token::LBrace, Token::RBrace);
             }
-            FlatKind::FlowSequence => {
+            YamlNodeKind::FlowSequence => {
                 self.collect_flow_collection_tokens(idx, flat, Token::LBracket, Token::RBracket);
             }
-            FlatKind::BlockMappingPair | FlatKind::FlowPair => {
+            YamlNodeKind::BlockMappingPair | YamlNodeKind::FlowPair => {
                 self.collect_pair_tokens(idx, flat);
             }
-            FlatKind::BlockSequenceItem
-            | FlatKind::BlockScalar
-            | FlatKind::Anchor
-            | FlatKind::Alias
-            | FlatKind::SingleQuoteScalar
-            | FlatKind::DoubleQuoteScalar => self.collect_indicator_tokens(flat),
-            FlatKind::Stream
-            | FlatKind::BlockValue
-            | FlatKind::FlowValue
-            | FlatKind::BlockMapping
-            | FlatKind::BlockSequence
-            | FlatKind::PlainScalar
-            | FlatKind::BooleanScalar
-            | FlatKind::FloatScalar
-            | FlatKind::IntegerScalar
-            | FlatKind::NullScalar
-            | FlatKind::StringScalar
-            | FlatKind::EscapeSequence
-            | FlatKind::AliasName
-            | FlatKind::AnchorName
-            | FlatKind::Tag
-            | FlatKind::YamlDirective
-            | FlatKind::YamlVersion
-            | FlatKind::TagDirective
-            | FlatKind::TagHandle
-            | FlatKind::TagPrefix
-            | FlatKind::ReservedDirective
-            | FlatKind::DirectiveName
-            | FlatKind::DirectiveParameter => {}
+            YamlNodeKind::BlockSequenceItem
+            | YamlNodeKind::BlockScalar
+            | YamlNodeKind::Anchor
+            | YamlNodeKind::Alias
+            | YamlNodeKind::SingleQuoteScalar
+            | YamlNodeKind::DoubleQuoteScalar => self.collect_indicator_tokens(flat),
+            YamlNodeKind::Stream
+            | YamlNodeKind::BlockValue
+            | YamlNodeKind::FlowValue
+            | YamlNodeKind::BlockMapping
+            | YamlNodeKind::BlockSequence
+            | YamlNodeKind::PlainScalar
+            | YamlNodeKind::BooleanScalar
+            | YamlNodeKind::FloatScalar
+            | YamlNodeKind::IntegerScalar
+            | YamlNodeKind::NullScalar
+            | YamlNodeKind::StringScalar
+            | YamlNodeKind::EscapeSequence
+            | YamlNodeKind::AliasName
+            | YamlNodeKind::AnchorName
+            | YamlNodeKind::Tag
+            | YamlNodeKind::YamlDirective
+            | YamlNodeKind::YamlVersion
+            | YamlNodeKind::TagDirective
+            | YamlNodeKind::TagHandle
+            | YamlNodeKind::TagPrefix
+            | YamlNodeKind::ReservedDirective
+            | YamlNodeKind::DirectiveName
+            | YamlNodeKind::DirectiveParameter => {}
         }
     }
 }
 
-/// Lazily materialize all YAML lexical tokens and compute their exact `KindMask` in one linear pass.
-pub(in super::super) fn scan_tokens(
-    nodes: &[FlatYamlNode],
-    comments: &[CommentSpan],
-    source: SourceText<'_>,
-) -> LazyYamlTokens {
-    let mut collector = TokenCollector {
-        source: source.0,
-        bytes: source.0.as_bytes(),
-        nodes,
-        comments,
-        tokens: Vec::with_capacity(nodes.len().saturating_add(comments.len())),
-        mask: KindMask::EMPTY,
-    };
-    if collector
-        .source
-        .bytes()
-        .any(|byte| byte.is_ascii_whitespace())
+/// Sort newly appended tokens `out[out_start..]` in ascending `(span.start, span.end)` order.
+#[inline]
+fn sort_emitted(out: &mut [SyntaxToken], out_start: usize) {
+    if let Some(tail) = out.get_mut(out_start..)
+        && tail.len() > 1_usize
     {
-        collector
-            .mask
-            .extend([syntax_types::kind_bits(Kind::Extra(Extra::Ws))]);
-    }
-    for (raw_idx, &flat) in nodes.iter().enumerate() {
-        collector.collect_node_tokens(schemas::usize_to_u32(raw_idx), flat);
-    }
-    for &comment in comments {
-        collector.push_tok(
-            comment.start,
-            comment.end,
-            Token::Comment,
-            TokenSignificance::Trivia,
-        );
-    }
-    collector
-        .tokens
-        .sort_unstable_by_key(|tok| (tok.start, tok.end));
-    LazyYamlTokens {
-        tokens: collector.tokens.into_boxed_slice(),
-        token_kinds: collector.mask,
+        tail.sort_unstable_by_key(|tok| (tok.span.start, tok.span.end));
     }
 }
 
-/// Cohesive token emitter applying `selection` and BOM shifting into `out`.
-struct TokenOut<'a> {
-    /// Target syntax-token output vector.
-    out: &'a mut Vec<SyntaxToken>,
-    /// Leading BOM byte shift.
-    bom: Offset,
-    /// Caller token filter selection.
-    selection: TokenSelection,
-}
-
-impl TokenOut<'_> {
-    /// Push `tok` into `self.out` when accepted by `self.selection`.
-    #[inline]
-    fn push_matching(&mut self, tok: ScannedYamlToken) {
-        let include = match self.selection {
-            TokenSelection::All => Flag::Raised,
-            TokenSelection::SignificantOnly => {
-                if tok.significance == TokenSignificance::Significant {
-                    Flag::Raised
-                } else {
-                    Flag::Lowered
-                }
-            }
-            TokenSelection::Only(mask) => mask[tok.kind],
-        };
-        if include == Flag::Raised {
-            self.out.push(SyntaxToken {
-                kind: tok.kind,
-                field: FieldCode::NO_FIELD,
-                span: ByteSpan {
-                    start: schemas::u32_to_offset(tok.start, self.bom),
-                    end: schemas::u32_to_offset(tok.end, self.bom),
-                },
-                significance: tok.significance,
-            });
-        }
-    }
-
-    /// Binary-search and append all tokens contained in `[start_local, end_local)` in `O(log T + k)`.
-    fn emit_in_range(&mut self, tokens: &[ScannedYamlToken], start_local: u32, end_local: u32) {
-        if start_local >= end_local {
-            return;
-        }
-        let first_idx = tokens.partition_point(|tok| tok.end <= start_local);
-        let Some(tail) = tokens.get(first_idx..) else {
-            return;
-        };
-        for &tok in tail {
-            if tok.start >= end_local {
-                break;
-            }
-            if tok.start < start_local || tok.end > end_local {
-                continue;
-            }
-            self.push_matching(tok);
-        }
-    }
-}
-
-/// Collect direct lexical tokens owned by `node` (excluding tokens inside direct child AST nodes).
+/// Collect direct lexical tokens owned by `node` (excluding tokens inside direct child AST nodes) with zero cache allocation.
 pub(in super::super) fn direct_tokens(
-    nodes: &[FlatYamlNode],
+    view: TokenView<'_>,
     node: YamlNode,
-    tokens: &[ScannedYamlToken],
-    bom: Offset,
-    source_len: Offset,
     selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
 ) {
-    let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
+    let filter =
+        TokenBits::from_presence(view.present).intersect(TokenBits::from_selection(selection));
+    if filter.is_empty() == Flag::Raised {
+        return;
+    }
+    let Some(&flat) = view.nodes.get(schemas::u32_to_usize(node.0)) else {
         return;
     };
-    let span = schemas::flat_node_span(flat, bom, source_len);
-    let shift = u32::from(bom);
-    let start_local = u32::from(span.start).saturating_sub(shift);
-    let end_local = u32::from(span.end).saturating_sub(shift);
-    let mut emitter = TokenOut {
+    let start_local = u32::from(flat.start());
+    let end_local = u32::from(flat.end());
+    let subtree_end = u32::from(flat.subtree_end());
+    let out_start = out.len();
+    let mut sink = DirectTokenSink {
+        bytes: view.source.0.as_bytes(),
+        nodes: view.nodes,
+        node_flags: view.node_flags,
+        comments: view.comments,
+        filter,
+        range: TokenRange {
+            start: start_local,
+            end: end_local,
+        },
         out,
-        bom,
-        selection,
     };
-    let mut cursor = start_local;
-    let mut child = node.0.saturating_add(1_u32);
-    while child < flat.subtree_end {
-        let Some(&child_flat) = nodes.get(schemas::u32_to_usize(child)) else {
-            break;
-        };
-        if child_flat.start > cursor {
-            emitter.emit_in_range(tokens, cursor, child_flat.start.min(end_local));
+    if filter.intersects(TokenBits::SIGNIFICANT) == Flag::Raised {
+        sink.collect_node_tokens(node.0, flat);
+    }
+    if filter.contains(Token::Comment) == Flag::Raised && !view.comments.is_empty() {
+        let mut cursor = start_local;
+        let mut child = node.0.saturating_add(1_u32);
+        while child < subtree_end {
+            let Some(&child_flat) = view.nodes.get(schemas::u32_to_usize(child)) else {
+                break;
+            };
+            let child_start = u32::from(child_flat.start());
+            let child_end = u32::from(child_flat.end());
+            if child_start > cursor {
+                sink.emit_comments_in(cursor, child_start.min(end_local));
+            }
+            cursor = cursor.max(child_end);
+            child = u32::from(child_flat.subtree_end());
         }
-        cursor = cursor.max(child_flat.end);
-        child = child_flat.subtree_end;
+        if cursor < end_local {
+            sink.emit_comments_in(cursor, end_local);
+        }
     }
-    if cursor < end_local {
-        emitter.emit_in_range(tokens, cursor, end_local);
-    }
+    sort_emitted(out.as_mut_slice(), out_start);
 }
 
-/// Binary-search and append all tokens contained in `span` matching `selection` in `O(log T + k)`.
+/// Collect all tokens contained in `span` matching `selection` by skipping non-overlapping subtrees with zero cache allocation.
 pub(in super::super) fn span_tokens(
-    tokens: &[ScannedYamlToken],
+    view: TokenView<'_>,
+    node: YamlNode,
     span: ByteSpan,
-    bom: Offset,
     selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
 ) {
     if span.start >= span.end {
         return;
     }
-    let shift = u32::from(bom);
-    let start_local = u32::from(span.start).saturating_sub(shift);
-    let end_local = u32::from(span.end).saturating_sub(shift);
-    let mut emitter = TokenOut {
+    let filter =
+        TokenBits::from_presence(view.present).intersect(TokenBits::from_selection(selection));
+    if filter.is_empty() == Flag::Raised {
+        return;
+    }
+    let target_start = u32::from(span.start);
+    let target_end = u32::from(span.end);
+    let out_start = out.len();
+    let mut sink = DirectTokenSink {
+        bytes: view.source.0.as_bytes(),
+        nodes: view.nodes,
+        node_flags: view.node_flags,
+        comments: view.comments,
+        filter,
+        range: TokenRange {
+            start: target_start,
+            end: target_end,
+        },
         out,
-        bom,
-        selection,
     };
-    emitter.emit_in_range(tokens, start_local, end_local);
+    if filter.intersects(TokenBits::SIGNIFICANT) == Flag::Raised {
+        let (mut idx, limit) = match view.nodes.get(schemas::u32_to_usize(node.0)) {
+            Some(&node_flat)
+                if u32::from(node_flat.start()) <= target_start
+                    && target_end <= u32::from(node_flat.end()) =>
+            {
+                (
+                    schemas::u32_to_usize(node.0),
+                    schemas::u32_to_usize(u32::from(node_flat.subtree_end())).min(view.nodes.len()),
+                )
+            }
+            _ => (0_usize, view.nodes.len()),
+        };
+        while idx < limit {
+            let Some(&flat) = view.nodes.get(idx) else {
+                break;
+            };
+            let flat_start = u32::from(flat.start());
+            let flat_end = u32::from(flat.end());
+            if flat_end <= target_start || flat_start >= target_end {
+                let next = schemas::u32_to_usize(u32::from(flat.subtree_end()));
+                idx = if next > idx {
+                    next
+                } else {
+                    idx.saturating_add(1_usize)
+                };
+                continue;
+            }
+            if let Ok(idx_u32) = u32::try_from(idx) {
+                sink.collect_node_tokens(idx_u32, flat);
+            }
+            idx = idx.saturating_add(1_usize);
+        }
+    }
+    sink.emit_comments_in(target_start, target_end);
+    sort_emitted(out.as_mut_slice(), out_start);
 }
 
-/// Append all tokens in `tokens` matching `selection` in one linear `O(T)` pass.
+/// Append all tokens in the file matching `selection` directly into `out` with zero retained cache.
 pub(in super::super) fn file_tokens(
-    tokens: &[ScannedYamlToken],
-    bom: Offset,
+    view: TokenView<'_>,
     selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
 ) {
-    let mut emitter = TokenOut {
-        out,
-        bom,
-        selection,
-    };
-    for &tok in tokens {
-        emitter.push_matching(tok);
-    }
-}
-
-/// Lazily materialize `#` comments in byte order into `out` with the leading `#` stripped from `body`.
-pub(in super::super) fn collect_comments_into(
-    comment_spans: &[CommentSpan],
-    source: SourceText<'_>,
-    bom: Offset,
-    out: &mut Vec<RawComment>,
-) {
-    out.clear();
-    if comment_spans.is_empty() {
+    let filter =
+        TokenBits::from_presence(view.present).intersect(TokenBits::from_selection(selection));
+    if filter.is_empty() == Flag::Raised {
         return;
     }
-    out.reserve(comment_spans.len());
-    for &comment in comment_spans {
-        let start = schemas::u32_to_usize(comment.start);
-        let body_start = if source.0.as_bytes().get(start) == Some(&b'#') {
-            comment.start.saturating_add(1_u32).min(comment.end)
-        } else {
-            comment.start
-        };
-        out.push(RawComment {
-            span: ByteSpan {
-                start: schemas::u32_to_offset(comment.start, bom),
-                end: schemas::u32_to_offset(comment.end, bom),
-            },
-            body: ByteSpan {
-                start: schemas::u32_to_offset(body_start, bom),
-                end: schemas::u32_to_offset(comment.end, bom),
-            },
-        });
+    let out_start = out.len();
+    let has_significant = filter.intersects(TokenBits::SIGNIFICANT) == Flag::Raised;
+    let mut sink = DirectTokenSink {
+        bytes: view.source.0.as_bytes(),
+        nodes: view.nodes,
+        node_flags: view.node_flags,
+        comments: view.comments,
+        filter,
+        range: TokenRange::FULL,
+        out,
+    };
+    if has_significant {
+        for (raw_idx, &flat) in view.nodes.iter().enumerate() {
+            if let Ok(idx) = u32::try_from(raw_idx) {
+                sink.collect_node_tokens(idx, flat);
+            }
+        }
+    }
+    if filter.contains(Token::Comment) == Flag::Raised {
+        let comment_kind = syntax_types::kind_bits(Kind::Token(Token::Comment));
+        for &comment in view.comments {
+            sink.out.push(SyntaxToken {
+                kind: comment_kind,
+                field: FieldCode::NO_FIELD,
+                span: ByteSpan {
+                    start: Offset::from(u32::from(comment.start)),
+                    end: Offset::from(u32::from(comment.end)),
+                },
+                significance: TokenSignificance::Trivia,
+            });
+        }
+    }
+    if has_significant {
+        sort_emitted(out.as_mut_slice(), out_start);
     }
 }

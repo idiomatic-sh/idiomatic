@@ -95,7 +95,7 @@ fn fused_bucket_preserves_unicode_case_fold_kelvin_and_long_s() {
                 ChunkPrefilter::None => true,
                 ChunkPrefilter::AsciiCaseInsensitive(ac) => ac.is_match(hay) == Flag::Raised,
             };
-            pre_ok && chunk.set.matches(hay).matched_any() == Flag::Raised
+            pre_ok && chunk.set.is_match(hay) == Flag::Raised
         })
     };
     assert!(

@@ -15,12 +15,12 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::{
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::{NameText, SuppressionKind, SyntaxAcceptance};
 
-/// Elixir language provider lending live `tree-sitter-elixir` syntax trees.
+/// Elixir language provider lending live flat-preorder syntax trees.
 #[derive(Clone, Debug)]
 pub(super) struct WalkUseCaseImpl<Y, Tr> {
     /// Static Elixir grammar vocabulary service.
     syntax: Y,
-    /// Zero-shadow-tree `tree-sitter-elixir` parser adapter.
+    /// Zero-shadow-tree pure-Rust Elixir parser adapter.
     tree: Tr,
 }
 

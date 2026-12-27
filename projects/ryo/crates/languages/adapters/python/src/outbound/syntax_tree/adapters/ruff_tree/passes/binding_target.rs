@@ -1,38 +1,25 @@
 //! Lazy stable initializer-target resolution for `SyntaxProperty::BindingTarget` in Python.
 
 mod collect;
+mod storage;
 
+use self::storage::{
+    BindingInit, BindingInitTable, BindingStability, CachedInitQual, DirectName, InitChain, InitId,
+    InitLookup, MemoSlot, QualChain,
+};
+pub(in super::super) use self::storage::{BindingTargetScratch, BindingTargetTable};
+pub(super) use self::storage::{ResolvedBindingTarget, TargetTextEntry, TargetTextId};
 use super::super::constants::{SEMANTIC_AUX_SOFT_CAP, TARGET_STRING};
 use super::super::types::{ScopedSpan, StringAnnotations, SymbolIdx};
 use super::semantic::{FinalResKind, PySemantic};
 use super::semantic_qual;
-use super::semantic_types::{
-    BindingIdx, ImportPrefixEntry, QualPrefix, QualPrefixKind, SemanticTarget,
-};
+use super::semantic_types::{ImportPrefixEntry, QualPrefix, QualPrefixKind, SemanticTarget};
 use compact_str::CompactString;
 use ruff_python_ast::{Mod, NodeKind as RuffNodeKind};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::FxHashMap;
+use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{SyntaxItem, SyntaxItemKey, SyntaxValue};
-use ryo_language::{ByteSpan, Flag};
-use std::collections::BTreeMap;
-
-/// Typed index into [`BindingInitTable::inits`] shared across chained assignment targets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct InitId(pub(super) u32);
-
-/// Typed index into [`BindingTargetTable::texts`] deduplicating resolved target strings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct TargetTextId(pub(super) u32);
-
-/// Whether a lexical symbol is never reassigned or deleted after its initial binding.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum BindingStability {
-    /// Symbol has additional writes, deletions, or rebindings.
-    Unstable,
-    /// Symbol is bound once and never modified or deleted.
-    Stable,
-}
 
 /// Expected target shape during iterative alias/callee resolution.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,26 +39,6 @@ enum DirectCallee<'a> {
     Ident(&'a str),
 }
 
-/// Memoization slot for iterative `O(N)` alias-chain resolution across all symbols.
-#[derive(Clone, Copy, Debug)]
-enum MemoSlot {
-    /// Symbol has not yet been finalized.
-    Pending,
-    /// Symbol resolved to a final [`ResolvedBindingTarget`].
-    Done(ResolvedBindingTarget),
-}
-
-/// Captured `Name` / `Attribute` chain rooted at an `Expr::Name` for lazy qualified resolution.
-#[derive(Clone, Debug)]
-pub(super) struct QualChain {
-    /// Root `Expr::Name` span within its owning AST.
-    pub(super) head: ScopedSpan,
-    /// Root identifier text.
-    pub(super) head_name: CompactString,
-    /// Trailing attribute segment names in source order (`[]` for bare `Expr::Name`).
-    pub(super) attrs: Box<[CompactString]>,
-}
-
 /// Closed optional `SymbolIdx` returned by symbol lookup callbacks.
 #[derive(Clone, Copy)]
 enum SymbolLookup {
@@ -79,140 +46,6 @@ enum SymbolLookup {
     Absent,
     /// Resolved lexical symbol index.
     Found(SymbolIdx),
-}
-
-/// Captured initializer shape for an assignment binding (`x = expr`, `x: T = expr`, `x := expr`).
-#[derive(Clone, Debug)]
-pub(super) enum BindingInit {
-    /// Initialized from a `Name` or `Attribute` expression (possible alias or qualified symbol).
-    Alias {
-        /// Scoped span of the RHS expression.
-        rhs: ScopedSpan,
-        /// Captured `Name`/`Attribute` chain when rooted at an `Expr::Name`.
-        chain: InitChain,
-        /// Bare identifier spelling when the RHS is a direct `Expr::Name`.
-        direct_name: DirectName,
-    },
-    /// Initialized from a call expression whose callee is a `Name` or `Attribute`.
-    Call {
-        /// Scoped span of the callee expression.
-        func: ScopedSpan,
-        /// Captured `Name`/`Attribute` chain when rooted at an `Expr::Name`.
-        chain: InitChain,
-        /// Bare identifier spelling when the callee is a direct `Expr::Name`.
-        direct_name: DirectName,
-    },
-    /// Initialized from a string literal.
-    StringLiteral(ByteSpan),
-}
-
-/// Shared pool of captured `BindingInit` descriptors so chained assignments (`a = b = ... = rhs`) retain `O(K + L)` bytes.
-#[derive(Debug)]
-pub(super) struct BindingInitTable {
-    /// Deduplicated RHS initializer descriptors referenced by [`InitId`].
-    pub(super) inits: Vec<BindingInit>,
-    /// Mapping from concrete `BindingIdx` to its shared [`InitId`].
-    pub(super) by_binding: FxHashMap<BindingIdx, InitId>,
-}
-
-impl BindingInitTable {
-    /// Construct an empty `BindingInitTable`.
-    pub(super) fn new() -> Self {
-        Self {
-            inits: Vec::new(),
-            by_binding: FxHashMap::with_hasher(FxBuildHasher),
-        }
-    }
-
-    /// Push one `BindingInit` into the shared pool and return its `InitId`.
-    pub(super) fn push_init(&mut self, init: BindingInit) -> InitId {
-        let id = InitId(u32::try_from(self.inits.len()).unwrap_or(u32::MAX));
-        self.inits.push(init);
-        id
-    }
-
-    /// Look up the shared `(InitId, &BindingInit)` attached to `bid`.
-    fn get_by_binding(&self, bid: BindingIdx) -> InitLookup<'_> {
-        let Some(&init_id) = self.by_binding.get(&bid) else {
-            return InitLookup::Absent;
-        };
-        let Some(init) = usize::try_from(init_id.0)
-            .ok()
-            .and_then(|pos| self.inits.get(pos))
-        else {
-            return InitLookup::Absent;
-        };
-        InitLookup::Found(init_id, init)
-    }
-}
-
-/// Closed outcome of looking up a `BindingIdx` in [`BindingInitTable`].
-enum InitLookup<'a> {
-    /// No trackable initializer recorded for this binding.
-    Absent,
-    /// Shared pool index and borrowed `BindingInit`.
-    Found(InitId, &'a BindingInit),
-}
-
-/// Optional `QualChain` attached to an initializer expression (zero bare `Option`).
-#[derive(Clone, Debug)]
-pub(super) enum InitChain {
-    /// Expression is not rooted at a simple `Expr::Name`.
-    None,
-    /// Expression chain rooted at an `Expr::Name`.
-    Chain(QualChain),
-}
-
-/// Optional bare identifier spelling attached to a `Name` expression (zero bare `Option`).
-#[derive(Clone, Debug)]
-pub(super) enum DirectName {
-    /// Expression is an attribute chain rather than a single bare name.
-    None,
-    /// Bare identifier text.
-    Ident(CompactString),
-}
-
-/// Structured `O(1)`-prefix binding target text entry sharing `PySemantic`'s deduplicated module prefixes.
-///
-/// Stores ONLY the 4-byte `QualPrefix` handle plus the short trailing attribute suffix `tail`,
-/// guaranteeing `O(K + L)` retained memory even for `K` distinct suffixes on a length-`L` module.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct TargetTextEntry {
-    /// Shared import/builtin prefix handle (`QualPrefix::NONE` for un-prefixed bare identifiers).
-    pub(super) prefix: QualPrefix,
-    /// Trailing dotted suffix (`attrs` for `Import`, `head[.attrs]` for `Builtin`, bare name for `NONE`).
-    pub(super) tail: CompactString,
-}
-
-/// Compact finalized stable target computed for an unreassigned Python lexical symbol.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum ResolvedBindingTarget {
-    /// Symbol is reassigned, deleted, or initialized from a non-target expression.
-    Absent,
-    /// Stable qualified/symbolic target name interned once in [`BindingTargetTable::texts`].
-    Text(TargetTextId),
-    /// Stable string literal initializer span.
-    StringLiteral(ByteSpan),
-}
-
-/// Lazily built `BindingTarget` lookup table with structured `O(K + L)` prefix-shared target entries.
-#[derive(Debug)]
-pub(in super::super) struct BindingTargetTable {
-    /// Deduplicated structured `(QualPrefix, tail)` target entries shared across aliases and assignments.
-    pub(super) texts: Vec<TargetTextEntry>,
-    /// Compact per-`SymbolIdx` finalized targets.
-    pub(super) per_symbol: Vec<ResolvedBindingTarget>,
-}
-
-/// Cached per-`InitId` qualified-name lookup avoiding repeated formatting across shared RHS targets.
-#[derive(Clone, Copy)]
-enum CachedInitQual {
-    /// Not yet evaluated.
-    Unchecked,
-    /// Qualified lookup produced no import/builtin name.
-    Absent,
-    /// Qualified lookup interned as `TargetTextId`.
-    Text(TargetTextId),
 }
 
 /// Zero-allocation result of probing whether an `InitId`'s `QualChain` resolves to a valid import/builtin prefix.
@@ -248,28 +81,26 @@ enum LoopExit<'a> {
     CyclicCallee(&'a str),
 }
 
-/// Mutable state shared across iterative symbol-target resolution passes.
+/// Mutable state shared across iterative symbol-target resolution passes, borrowing pooled scratch.
 struct ResolveState<'a> {
-    /// Primary `BindingIdx` per symbol.
-    primary_bids: &'a [BindingIdx],
-    /// Stability classification per symbol.
-    stability: &'a [BindingStability],
     /// Deduplicated RHS initializer pool.
     init_table: &'a BindingInitTable,
-    /// Finalized Python semantic tables for qualified-name and occurrence resolution.
+    /// Finalized Python semantic tables for qualified-name, symbol, and occurrence resolution.
     semantic: &'a PySemantic,
-    /// Single-owner interner map from `TargetTextEntry` to `TargetTextId` (drained into `texts` after resolution).
-    text_intern: BTreeMap<TargetTextEntry, TargetTextId>,
-    /// Per-`InitId` cached qualified-name resolution.
-    init_qual_cache: Vec<CachedInitQual>,
-    /// Per-symbol memoization slots enabling `O(N)` resolution of arbitrary-length chains.
-    memo: Vec<MemoSlot>,
-    /// Per-symbol active visit epoch for `O(1)` unbounded cycle detection.
-    visit_mark: Vec<u32>,
+    /// Reusable interner map from `TargetTextEntry` to `TargetTextId`.
+    text_intern: &'a mut FxHashMap<TargetTextEntry, TargetTextId>,
+    /// Reusable output table receiving interned `TargetTextEntry` values in deterministic ID order.
+    out_texts: &'a mut Vec<TargetTextEntry>,
+    /// Reusable per-`InitId` cached qualified-name resolution.
+    init_qual_cache: &'a mut Vec<CachedInitQual>,
+    /// Reusable per-symbol memoization slots enabling `O(N)` resolution of arbitrary-length chains.
+    memo: &'a mut Vec<MemoSlot>,
+    /// Reusable per-symbol active visit epoch for `O(1)` unbounded cycle detection.
+    visit_mark: &'a mut Vec<u32>,
     /// Monotonic epoch counter incremented per root symbol.
     epoch: u32,
     /// Reusable stack of leading pure-alias symbols eligible for path-compression memoization.
-    alias_path: Vec<usize>,
+    alias_path: &'a mut Vec<usize>,
 }
 
 /// Optional leading identifier prepended before attribute segments in [`ResolveState::join_tail`].
@@ -282,14 +113,52 @@ enum TailHead<'a> {
 }
 
 impl<'a> ResolveState<'a> {
-    /// Intern structured `entry` into `self.text_intern`, returning its shared `TargetTextId`.
+    /// Classify whether `semantic.symbols[idx]` is never reassigned or deleted after initial binding.
+    #[inline]
+    fn symbol_stability(&self, idx: usize) -> BindingStability {
+        match self.semantic.symbols.get(idx) {
+            Some(sym)
+                if sym.additional_len == 0
+                    && sym.writes.0 == 0
+                    && sym.undeleted == Flag::Raised =>
+            {
+                BindingStability::Stable
+            }
+            Some(_) | None => BindingStability::Unstable,
+        }
+    }
+
+    /// Intern structured `entry` into `self.text_intern` and `self.out_texts`, returning its shared `TargetTextId`.
     fn intern_entry(&mut self, entry: TargetTextEntry) -> TargetTextId {
         if let Some(&id) = self.text_intern.get(&entry) {
             return id;
         }
-        let id = TargetTextId(u32::try_from(self.text_intern.len()).unwrap_or(u32::MAX));
+        let id = TargetTextId(u32::try_from(self.out_texts.len()).unwrap_or(u32::MAX));
+        self.out_texts.push(entry.clone());
         self.text_intern.extend([(entry, id)]);
         id
+    }
+
+    /// Whether `rhs` resolves to another stable symbol that carries its own tracked initializer.
+    fn next_alias_symbol(&self, rhs: ScopedSpan, cur_idx: usize) -> SymbolLookup {
+        if let SymbolLookup::Found(next_sym) = self.occ_symbol(rhs)
+            && let Ok(next_idx) = usize::try_from(next_sym.0)
+            && next_idx != cur_idx
+            && self.symbol_stability(next_idx) == BindingStability::Stable
+            && self
+                .semantic
+                .symbols
+                .get(next_idx)
+                .is_some_and(|next_info| {
+                    self.init_table
+                        .by_binding
+                        .contains_key(&next_info.primary_bid)
+                })
+        {
+            SymbolLookup::Found(next_sym)
+        } else {
+            SymbolLookup::Absent
+        }
     }
 
     /// Join `attrs` (and optional `head` for builtins) into a compact dotted tail without copying any module prefix.
@@ -402,7 +271,7 @@ impl<'a> ResolveState<'a> {
             if let Some(MemoSlot::Done(cached)) = self.memo.get(cur_idx).copied() {
                 break Self::cached_exit(cached, expect, direct_callee);
             }
-            if self.stability.get(cur_idx).copied() != Some(BindingStability::Stable) {
+            if self.symbol_stability(cur_idx) != BindingStability::Stable {
                 break LoopExit::Callee(direct_callee);
             }
             let Some(mark) = self.visit_mark.get_mut(cur_idx) else {
@@ -415,10 +284,11 @@ impl<'a> ResolveState<'a> {
                 };
             }
             *mark = epoch;
-            let Some(&bid) = self.primary_bids.get(cur_idx) else {
+            let Some(sym) = self.semantic.symbols.get(cur_idx) else {
                 break LoopExit::Callee(direct_callee);
             };
-            let InitLookup::Found(init_id, init) = self.init_table.get_by_binding(bid) else {
+            let InitLookup::Found(init_id, init) = self.init_table.get_by_binding(sym.primary_bid)
+            else {
                 break LoopExit::Callee(direct_callee);
             };
             if let BindingInit::StringLiteral(span) = init {
@@ -456,13 +326,8 @@ impl<'a> ResolveState<'a> {
                 BindingInit::Alias {
                     rhs, direct_name, ..
                 } => {
-                    if let SymbolLookup::Found(next_sym) = self.occ_symbol(*rhs)
+                    if let SymbolLookup::Found(next_sym) = self.next_alias_symbol(*rhs, cur_idx)
                         && let Ok(next_idx) = usize::try_from(next_sym.0)
-                        && next_idx != cur_idx
-                        && self.stability.get(next_idx).copied() == Some(BindingStability::Stable)
-                        && self.primary_bids.get(next_idx).is_some_and(|next_bid| {
-                            self.init_table.by_binding.contains_key(next_bid)
-                        })
                     {
                         cur_idx = next_idx;
                         continue;
@@ -532,7 +397,7 @@ impl<'a> ResolveState<'a> {
             *slot = MemoSlot::Done(outcome);
         }
         if memoize_alias_path {
-            for &path_idx in &self.alias_path {
+            for &path_idx in self.alias_path.iter() {
                 if let Some(slot) = self.memo.get_mut(path_idx) {
                     *slot = MemoSlot::Done(outcome);
                 }
@@ -542,59 +407,54 @@ impl<'a> ResolveState<'a> {
     }
 }
 
-/// Lazily build [`BindingTargetTable`] for every finalized symbol on first `BindingTarget` query.
-pub(in super::super) fn build_lazy_targets(
+/// Lazily populate reusable [`BindingTargetTable`] in place for every finalized symbol.
+pub(in super::super) fn build_lazy_targets_into(
     module: &Mod,
     annotations: &StringAnnotations,
     semantic: &PySemantic,
-) -> BindingTargetTable {
-    let init_table = collect::collect_all_inits(module, annotations, semantic);
-    let primary_bids: Vec<BindingIdx> =
-        semantic.symbols.iter().map(|sym| sym.primary_bid).collect();
-    let stability: Vec<BindingStability> = semantic
-        .symbols
-        .iter()
-        .map(|sym| {
-            if sym.additional_len == 0 && sym.writes.0 == 0 && sym.undeleted == Flag::Raised {
-                BindingStability::Stable
-            } else {
-                BindingStability::Unstable
-            }
-        })
-        .collect();
-    let count = primary_bids.len();
-    let mut state = ResolveState {
-        primary_bids: &primary_bids,
-        stability: &stability,
-        init_table: &init_table,
+    scratch: &mut BindingTargetScratch,
+    out: &mut BindingTargetTable,
+) {
+    out.texts.clear();
+    out.per_symbol.clear();
+    collect::collect_all_inits_into(
+        module,
+        annotations,
         semantic,
-        text_intern: BTreeMap::new(),
-        init_qual_cache: vec![CachedInitQual::Unchecked; init_table.inits.len()],
-        memo: vec![MemoSlot::Pending; count],
-        visit_mark: vec![0_u32; count],
+        &mut scratch.init_table,
+        &mut scratch.binding_links,
+        &mut scratch.attr_scratch,
+        &mut scratch.slot_inits,
+    );
+    let count = semantic.symbols.len();
+    scratch.text_intern.clear();
+    scratch.init_qual_cache.clear();
+    scratch
+        .init_qual_cache
+        .resize(scratch.init_table.inits.len(), CachedInitQual::Unchecked);
+    scratch.memo.clear();
+    scratch.memo.resize(count, MemoSlot::Pending);
+    scratch.visit_mark.clear();
+    scratch.visit_mark.resize(count, 0_u32);
+    scratch.alias_path.clear();
+
+    let mut state = ResolveState {
+        init_table: &scratch.init_table,
+        semantic,
+        text_intern: &mut scratch.text_intern,
+        out_texts: &mut out.texts,
+        init_qual_cache: &mut scratch.init_qual_cache,
+        memo: &mut scratch.memo,
+        visit_mark: &mut scratch.visit_mark,
         epoch: 0,
-        alias_path: Vec::new(),
+        alias_path: &mut scratch.alias_path,
     };
-    let mut per_symbol = Vec::with_capacity(count);
+    out.per_symbol.reserve(count);
     for idx in 0..count {
         let exit = state.trace_symbol(idx);
-        per_symbol.push(state.finish_symbol(idx, exit));
+        out.per_symbol.push(state.finish_symbol(idx, exit));
     }
-    let mut texts = vec![
-        TargetTextEntry {
-            prefix: QualPrefix::NONE,
-            tail: CompactString::const_new(""),
-        };
-        state.text_intern.len()
-    ];
-    for (entry, id) in state.text_intern {
-        if let Ok(pos) = usize::try_from(id.0)
-            && let Some(slot) = texts.get_mut(pos)
-        {
-            *slot = entry;
-        }
-    }
-    BindingTargetTable { texts, per_symbol }
+    scratch.reset_bounded();
 }
 
 /// Render a finalized `ResolvedBindingTarget` text into caller-owned `out` bytes on demand.

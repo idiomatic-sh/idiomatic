@@ -39,6 +39,13 @@ impl<'a> ScopeDecls<'a> {
         }
     }
 
+    /// Clear all collected declaration buffers while retaining heap capacity.
+    pub(super) fn clear(&mut self) {
+        self.global_occurrences.clear();
+        self.nonlocal_occurrences.clear();
+        self.annotated_targets.clear();
+    }
+
     /// Record every identifier listed in one `StmtGlobal` statement.
     fn record_global(&mut self, glob: &'a StmtGlobal) {
         for name in &glob.names {
@@ -65,8 +72,14 @@ impl<'a> ScopeDecls<'a> {
     }
 
     /// Iteratively collect same-scope `global`, `nonlocal`, and simple `AnnAssign` targets without crossing scopes.
-    pub(super) fn collect(&mut self, stmts: &'a [Stmt], block: BlockKind, out: &mut Vec<ByteSpan>) {
-        let mut stack: Vec<&'a Stmt> = Vec::with_capacity(stmts.len());
+    pub(super) fn collect(
+        &mut self,
+        stmts: &'a [Stmt],
+        block: BlockKind,
+        stack: &mut Vec<&'a Stmt>,
+        out: &mut Vec<ByteSpan>,
+    ) {
+        stack.clear();
         stack.extend(stmts.iter().rev());
         while let Some(stmt) = stack.pop() {
             match stmt {
@@ -189,6 +202,12 @@ pub(super) fn module_has_future_annotations(body: &[Stmt]) -> Flag {
 
 /// Iteratively collect all NFKC-normalized identifier names bound by a comprehension target expression.
 pub(super) fn collect_target_names(root: &Expr, out: &mut FxHashSet<String>) {
+    if let Expr::Name(name) = root {
+        out.extend(core::iter::once(
+            schemas::nfkc_ident(name.id.as_str()).into_owned(),
+        ));
+        return;
+    }
     let mut stack = vec![root];
     while let Some(target) = stack.pop() {
         if let Expr::Name(name) = target {

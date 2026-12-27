@@ -1,78 +1,49 @@
-//! Pure grammar-table builders, lookup helpers, operator extraction, UTF-8 decoding, and comment scanning.
+//! Pure flat-node helpers, vocabulary projections, operator projection, bounded storage, and comments.
 
-use super::constants::{COMMENTS_RETAIN_CAP, DIAGNOSTICS_RETAIN_CAP, PARSER_RETAIN_BYTES};
+use super::constants::{COMMENTS_RETAIN_CAP, DIAGNOSTICS_RETAIN_CAP};
 use super::types::{
-    AstChildSink, GrammarTables, HsNode, LeafToken, NamedMapping, OperatorLookup, ParserSlot,
-    RootNodeId, SourceText, TsTreeStorage,
+    HsFlatNode, HsNode, LeafToken, NodeSlot, SingleMatch, SourceText, TsTreeStorage,
 };
+use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
-use rustc_hash::FxHashMap;
-use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, OperatorTag, SiblingEdges};
+use ryo_language::walk::concepts::syntax_tree::schema::{FieldChild, KindMask, SiblingEdges};
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
-use std::borrow::Cow;
-use strum::IntoEnumIterator as _;
-use tree_sitter::{Language, Node as TsNode, Parser, Tree};
+use ryo_parser::{ParserStorageServicePort as _, SiblingPosition};
+use ryo_parser_haskell::{
+    HaskellField, HaskellFlag, HaskellNodeKind, HaskellParseSummary, HaskellParserStorage,
+    HaskellTokenKind, HaskellWhitespacePresence,
+};
 
-/// Wire-level byte range from `tree-sitter` converted into a core `ByteSpan`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct TsRangeSpanSchema {
-    /// Inclusive UTF-8 start byte offset reported by `tree-sitter`.
-    pub(super) start: usize,
-    /// Exclusive UTF-8 end byte offset reported by `tree-sitter`.
-    pub(super) end: usize,
-}
-
-impl From<TsRangeSpanSchema> for ByteSpan {
-    fn from(range: TsRangeSpanSchema) -> Self {
-        Self {
-            start: to_offset(range.start),
-            end: to_offset(range.end),
-        }
+/// Convert a `u32` index or byte offset into `usize` without lossy fallbacks or `as`.
+#[inline]
+pub(super) fn u32_to_usize(value: u32) -> usize {
+    if let Ok(wide) = usize::try_from(value) {
+        return wide;
     }
+    assert!(
+        usize::try_from(value).is_ok(),
+        "Haskell u32 index {value} does not fit in usize"
+    );
+    std::process::abort()
 }
 
-/// Construct empty worker-local parser and scratch storage.
+/// Construct empty worker-local scratch storage with zero initial heap allocations.
 pub(super) const fn new_storage() -> TsTreeStorage {
     TsTreeStorage {
-        parser: ParserSlot::Uninitialized,
+        parser: HaskellParserStorage::empty(),
         comments: Vec::new(),
         diagnostics: Vec::new(),
     }
 }
 
-/// Obtain or lazily initialize the reusable `tree-sitter-haskell` parser inside worker storage.
-pub(super) fn ensure_parser<'s>(
-    storage: &'s mut TsTreeStorage,
-    language: &Language,
-) -> Result<&'s mut Parser, WalkError> {
-    if matches!(storage.parser, ParserSlot::Uninitialized) {
-        let mut parser = Parser::new();
-        if parser.set_language(language).is_err() {
-            return Err(WalkError::Library);
-        }
-        storage.parser = ParserSlot::Ready(parser);
-    }
-    match &mut storage.parser {
-        ParserSlot::Ready(parser) => Ok(parser),
-        ParserSlot::Uninitialized => Err(WalkError::Library),
-    }
-}
-
-/// Reset parser and bounded scratch buffers between files so worker memory stays capped.
-pub(super) fn reset_storage(storage: &mut TsTreeStorage, source_bytes: usize) {
-    if source_bytes > PARSER_RETAIN_BYTES {
-        storage.parser = ParserSlot::Uninitialized;
-    } else if let ParserSlot::Ready(parser) = &mut storage.parser {
-        parser.reset();
-    } else {
-        // Parser was not initialized.
-    }
+/// Clear and cap all bounded scratch buffers between files so worker RSS stays strictly bounded.
+pub(super) fn reset_storage(storage: &mut TsTreeStorage) {
+    storage.parser.reset_storage();
     storage.comments.clear();
     if storage.comments.capacity() > COMMENTS_RETAIN_CAP {
         storage.comments.shrink_to(COMMENTS_RETAIN_CAP);
@@ -89,558 +60,631 @@ pub(super) fn freeze_comments(buf: &mut Vec<RawComment>) -> &[RawComment] {
     buf.as_slice()
 }
 
-/// Lookup `KindBits` for a `tree-sitter` `kind_id` in O(1).
-pub(super) fn kind_bits(tables: &GrammarTables, kind_id: u16) -> KindBits {
-    match tables.kinds.get(usize::from(kind_id)) {
-        Some(&bits) => bits,
-        None => tables.unknown_kind,
-    }
-}
-
-/// Whether `kind_id` represents a concrete AST `Node` production.
-pub(super) fn is_ast(tables: &GrammarTables, kind_id: u16) -> Flag {
-    match tables.is_ast_node.get(usize::from(kind_id)) {
-        Some(&flag) => flag,
-        None => Flag::Lowered,
-    }
-}
-
-/// Whether `kind_id` is a pure leaf AST production with zero child AST nodes.
-pub(super) fn is_leaf(tables: &GrammarTables, kind_id: u16) -> Flag {
-    match tables.is_leaf_node.get(usize::from(kind_id)) {
-        Some(&flag) => flag,
-        None => Flag::Lowered,
-    }
-}
-
-/// Optional lexical `Token` kind representing a leaf AST production's own span.
-pub(super) fn leaf_token(tables: &GrammarTables, kind_id: u16) -> LeafToken {
-    let bits = match tables.leaf_token_kind.get(usize::from(kind_id)) {
-        Some(&bits) => bits,
-        None => tables.unknown_kind,
-    };
-    if bits == tables.unknown_kind {
-        LeafToken::Absent
-    } else {
-        LeafToken::Present(bits)
-    }
-}
-
-/// Whether `kind_id` is lexical trivia (`comment`, `haddock`, or `cpp`).
-pub(super) fn is_trivia(tables: &GrammarTables, kind_id: u16) -> Flag {
-    match tables.is_trivia.get(usize::from(kind_id)) {
-        Some(&flag) => flag,
-        None => Flag::Lowered,
-    }
-}
-
-/// Lookup `FieldCode` for a `tree-sitter` `field_id` in O(1).
-pub(super) fn field_code(tables: &GrammarTables, raw_field_id: u16) -> FieldCode {
-    match tables.fields.get(usize::from(raw_field_id)) {
-        Some(&code) => code,
-        None => FieldCode::NO_FIELD,
-    }
-}
-
-/// Lookup `tree-sitter` `field_id` for a `FieldCode` in O(1).
-pub(super) fn ts_field_id(tables: &GrammarTables, field: FieldCode) -> u16 {
-    match tables.ts_field_ids.get(usize::from(field.0)) {
-        Some(&id) => id,
-        None => 0_u16,
-    }
-}
-
-/// Lookup `tree-sitter` `field_id` for a typed `Field` in O(1).
-pub(super) fn ts_field_id_for(tables: &GrammarTables, field: Field) -> u16 {
-    ts_field_id(tables, FieldCode::from(field))
-}
-
-/// Decode raw file bytes into UTF-8 (borrowing zero-copy when valid UTF-8).
-pub(super) fn readable(source: ByteSlice<'_>) -> Cow<'_, str> {
-    String::from_utf8_lossy(<&[u8]>::from(source))
-}
-
-/// Convert a `usize` byte offset into a saturating `Offset`.
-pub(super) fn to_offset(byte_pos: usize) -> Offset {
-    Offset::from(u32::try_from(byte_pos).unwrap_or(u32::MAX))
-}
-
-/// Half-open UTF-8 byte span of `raw`, returning `0..source_len` on the root node in O(1).
+/// Checked conversion from `usize` byte length or node index into `u32`, failing loudly on overflow.
 #[inline]
-pub(super) fn node_span(raw: TsNode<'_>, root_id: RootNodeId, source_len: Offset) -> ByteSpan {
-    if raw.id() == root_id.0 {
-        return ByteSpan {
-            start: Offset::from(0_u32),
-            end: source_len,
-        };
+pub(super) fn try_usize_to_u32(value: usize) -> Result<u32, WalkError> {
+    match u32::try_from(value) {
+        Ok(narrow) => Ok(narrow),
+        Err(_) => Err(WalkError::Library),
     }
-    ByteSpan::from(TsRangeSpanSchema {
-        start: raw.start_byte(),
-        end: raw.end_byte(),
-    })
 }
 
-/// Push direct AST children of `node` with exact O(1) `SiblingEdges` reusing `sink.cursor`.
+/// Look up a validated `HsFlatNode` by `HsNode`, failing loudly if corrupted/out-of-bounds.
 #[inline]
-pub(super) fn push_ast_children<'ast>(
-    node: HsNode<'ast>,
-    tables: &GrammarTables,
-    sink: &mut AstChildSink<'_, 'ast>,
-) {
-    if is_leaf(tables, node.raw.kind_id()) == Flag::Raised {
-        return;
+pub(super) fn require_node(nodes: &[HsFlatNode], node: HsNode) -> HsFlatNode {
+    let idx = u32_to_usize(node.0);
+    if let Some(&flat) = nodes.get(idx) {
+        return flat;
     }
-    let start = sink.out.len();
-    sink.cursor.reset(node.raw);
-    if sink.cursor.goto_first_child() {
-        loop {
-            let child = sink.cursor.node();
-            if is_ast(tables, child.kind_id()) == Flag::Raised {
-                let field_code = sink
-                    .cursor
-                    .field_id()
-                    .map_or(FieldCode::NO_FIELD, |raw_id| {
-                        field_code(tables, raw_id.get())
-                    });
-                sink.out.push(HsNode {
-                    raw: child,
-                    field_code,
-                    edges: SiblingEdges::Both,
-                });
-            }
-            if !sink.cursor.goto_next_sibling() {
-                break;
-            }
+    assert!(
+        idx < nodes.len(),
+        "invalid HsNode({idx}) outside validated arena length {}",
+        nodes.len()
+    );
+    std::process::abort()
+}
+
+/// Vocabulary `KindBits` for a standalone [`HaskellNodeKind`].
+#[inline]
+pub(super) fn flat_kind_bits(kind: HaskellNodeKind) -> KindBits {
+    syntax_types::kind_bits(Kind::Node(haskell_node_to_node(kind)))
+}
+
+/// Convert a standalone [`HaskellField`] to its Ryo [`FieldCode`].
+#[inline]
+pub(super) fn flat_field_code(field: HaskellField) -> FieldCode {
+    FieldCode::from(haskell_field_to_field(field))
+}
+
+/// Map a [`SiblingPosition`] directly to [`SiblingEdges`].
+#[inline]
+pub(super) const fn sibling_edges_of(pos: SiblingPosition) -> SiblingEdges {
+    match pos {
+        SiblingPosition::Only => SiblingEdges::Neither,
+        SiblingPosition::First => SiblingEdges::NoPrev,
+        SiblingPosition::Middle => SiblingEdges::Both,
+        SiblingPosition::Last => SiblingEdges::NoNext,
+    }
+}
+
+/// Materialize the Ryo [`KindMask`] from a [`HaskellParseSummary`]'s 128-bit token mask.
+pub(super) fn build_token_mask(summary: HaskellParseSummary) -> KindMask {
+    let mut mask = KindMask::EMPTY;
+    if summary.whitespace == HaskellWhitespacePresence::Present {
+        mask.extend([syntax_types::kind_bits(Kind::Extra(Extra::Whitespace))]);
+    }
+    let mut remaining = summary.tokens.bits();
+    while remaining != 0_u128 {
+        let shift = remaining.trailing_zeros();
+        if let Ok(idx) = usize::try_from(shift)
+            && let Some(&hs_tok) = HaskellTokenKind::ALL.get(idx)
+        {
+            mask.extend([syntax_types::kind_bits(Kind::Token(
+                haskell_token_to_token(hs_tok),
+            ))]);
         }
+        remaining &= remaining - 1_u128;
     }
-    if let Some(slice) = sink.out.get_mut(start..) {
-        match slice {
-            [] => {}
-            [sole] => sole.edges = SiblingEdges::Neither,
-            [first, .., last] => {
-                first.edges = SiblingEdges::NoPrev;
-                last.edges = SiblingEdges::NoNext;
-            }
-        }
+    mask
+}
+
+/// Whether `kind` is guaranteed to have zero child AST productions.
+#[inline]
+pub(super) const fn flat_is_leaf(kind: HaskellNodeKind) -> Flag {
+    match kind.is_leaf() {
+        HaskellFlag::Yes => Flag::Raised,
+        HaskellFlag::No => Flag::Lowered,
     }
 }
 
-/// Borrow the source slice spanned by `raw`.
-pub(super) fn node_text<'ast>(raw: TsNode<'_>, source: SourceText<'ast>) -> &'ast str {
-    let Some(slice) = source.0.get(raw.start_byte()..raw.end_byte()) else {
-        return "";
-    };
-    slice
-}
-
-/// Map a `tree-sitter-haskell` named symbol spelling to its `Node` variant or trivia `Token`.
-fn map_named_node(name: &str, node_by_kebab: &FxHashMap<&'static str, Node>) -> NamedMapping {
-    match name {
-        "comment" => return NamedMapping::Trivia(Token::Comment),
-        "haddock" => return NamedMapping::Trivia(Token::Haddock),
-        "cpp" => return NamedMapping::Trivia(Token::Cpp),
-        "type_synomym" | "type_synonym" => return NamedMapping::Ast(Node::TypeSynonym),
-        "field" => return NamedMapping::Ast(Node::FieldDecl),
-        "as" => return NamedMapping::Ast(Node::AsPattern),
-        _ => {}
-    }
-    let kebab = name.replace('_', "-");
-    if let Some(&node) = node_by_kebab.get(kebab.as_str()) {
-        NamedMapping::Ast(node)
-    } else {
-        NamedMapping::Other
-    }
-}
-
-/// Map an unnamed `tree-sitter-haskell` token spelling to its `Token` variant.
-fn map_unnamed_token(spelling: &str) -> Token {
-    match spelling {
-        "if" => Token::KwIf,
-        "then" => Token::KwThen,
-        "else" => Token::KwElse,
-        "case" => Token::KwCase,
-        "cases" => Token::KwCases,
-        "of" => Token::KwOf,
-        "do" => Token::KwDo,
-        "mdo" => Token::KwMdo,
-        "rec" => Token::KwRec,
-        "let" => Token::KwLet,
-        "in" => Token::KwIn,
-        "where" => Token::KwWhere,
-        "module" => Token::KwModule,
-        "import" => Token::KwImport,
-        "qualified" => Token::KwQualified,
-        "as" => Token::KwAs,
-        "hiding" => Token::KwHiding,
-        "data" => Token::KwData,
-        "newtype" => Token::KwNewtype,
-        "type" => Token::KwType,
-        "family" => Token::KwFamily,
-        "class" => Token::KwClass,
-        "instance" => Token::KwInstance,
-        "deriving" => Token::KwDeriving,
-        "via" => Token::KwVia,
-        "stock" => Token::KwStock,
-        "anyclass" => Token::KwAnyclass,
-        "default" => Token::KwDefault,
-        "infix" => Token::KwInfix,
-        "infixl" => Token::KwInfixl,
-        "infixr" => Token::KwInfixr,
-        "forall" | "∀" => Token::KwForall,
-        "foreign" => Token::KwForeign,
-        "export" => Token::KwExport,
-        "pattern" => Token::KwPattern,
-        "role" => Token::KwRole,
-        "nominal" => Token::KwNominal,
-        "representational" => Token::KwRepresentational,
-        "phantom" => Token::KwPhantom,
-        "group" => Token::KwGroup,
-        "by" => Token::KwBy,
-        "using" => Token::KwUsing,
-        "(" => Token::LParen,
-        ")" => Token::RParen,
-        "[" => Token::LBracket,
-        "]" => Token::RBracket,
-        "{" => Token::LBrace,
-        "}" => Token::RBrace,
-        "," => Token::Comma,
-        ";" => Token::Semicolon,
-        "=" => Token::Equals,
-        "->" | "→" => Token::Arrow,
-        "<-" | "←" => Token::LeftArrow,
-        "=>" | "⇒" => Token::FatArrow,
-        "::" | "∷" => Token::DoubleColon,
-        "|" => Token::Pipe,
-        "\\" => Token::Backslash,
-        "@" => Token::At,
-        "~" => Token::Tilde,
-        "!" => Token::Bang,
-        "." => Token::Dot,
-        ".." => Token::DotDot,
-        "`" => Token::Backtick,
-        "_" => Token::Underscore,
-        "-" => Token::Minus,
-        "$" | "$$" => Token::Dollar,
-        _ => Token::PunctLex,
-    }
-}
-
-/// Whether `node` is guaranteed to have zero child AST productions in `tree-sitter-haskell`.
-const fn node_is_leaf(node: Node) -> Flag {
-    if matches!(
-        node,
-        Node::AbstractFamily
-            | Node::AllNames
-            | Node::CallingConvention
-            | Node::Char
-            | Node::Constructor
-            | Node::ConstructorOperator
-            | Node::DerivingStrategy
-            | Node::EmptyList
-            | Node::Float
-            | Node::ImplicitVariable
-            | Node::ImportPackage
-            | Node::Integer
-            | Node::Label
-            | Node::ModuleId
-            | Node::Name
-            | Node::Namespace
-            | Node::Operator
-            | Node::Pragma
-            | Node::PrefixList
-            | Node::PrefixTuple
-            | Node::PrefixUnboxedSum
-            | Node::PrefixUnboxedTuple
-            | Node::QuasiquoteBody
-            | Node::Safety
-            | Node::Star
-            | Node::String
-            | Node::TypeRole
-            | Node::UnboxedUnit
-            | Node::Unit
-            | Node::Variable
-            | Node::Wildcard
+/// Optional lexical `Token` kind emitted inside `tokens()` for a leaf AST node carrying lexical content.
+pub(super) fn leaf_token(kind: HaskellNodeKind) -> LeafToken {
+    let tok = if kind == HaskellNodeKind::Pragma {
+        Token::PragmaLex
+    } else if matches!(
+        kind,
+        HaskellNodeKind::Variable
+            | HaskellNodeKind::ImplicitVariable
+            | HaskellNodeKind::Label
+            | HaskellNodeKind::Name
     ) {
-        Flag::Raised
+        Token::VariableLex
+    } else if kind == HaskellNodeKind::Constructor {
+        Token::ConstructorLex
+    } else if kind == HaskellNodeKind::Operator {
+        Token::OperatorLex
+    } else if kind == HaskellNodeKind::ConstructorOperator {
+        Token::ConstructorOperatorLex
+    } else if kind == HaskellNodeKind::Integer {
+        Token::IntegerLex
+    } else if kind == HaskellNodeKind::Float {
+        Token::FloatLex
+    } else if kind == HaskellNodeKind::Char {
+        Token::CharLex
+    } else if kind == HaskellNodeKind::String {
+        Token::StringLex
+    } else if kind == HaskellNodeKind::ModuleId {
+        Token::ModuleIdLex
+    } else if kind == HaskellNodeKind::QuasiquoteBody {
+        Token::QuasiquoteBodyLex
     } else {
-        Flag::Lowered
+        return LeafToken::Absent;
+    };
+    LeafToken::Present(syntax_types::kind_bits(Kind::Token(tok)))
+}
+
+/// Half-open UTF-8 byte span of `flat`.
+#[inline]
+pub(super) fn flat_span(flat: HsFlatNode) -> ByteSpan {
+    ByteSpan {
+        start: Offset(u32::from(flat.start())),
+        end: Offset(u32::from(flat.end())),
     }
 }
 
-/// Lexical `Token` kind emitted inside `tokens()` for a leaf AST node carrying lexical content.
-fn leaf_token_for_node(node: Node, unknown: KindBits) -> KindBits {
-    let pairs: &[(Node, Token)] = &[
-        (Node::Pragma, Token::PragmaLex),
-        (Node::Variable, Token::VariableLex),
-        (Node::ImplicitVariable, Token::VariableLex),
-        (Node::Label, Token::VariableLex),
-        (Node::Name, Token::VariableLex),
-        (Node::Constructor, Token::ConstructorLex),
-        (Node::Operator, Token::OperatorLex),
-        (Node::ConstructorOperator, Token::ConstructorOperatorLex),
-        (Node::Integer, Token::IntegerLex),
-        (Node::Float, Token::FloatLex),
-        (Node::Char, Token::CharLex),
-        (Node::String, Token::StringLex),
-        (Node::ModuleId, Token::ModuleIdLex),
-        (Node::QuasiquoteBody, Token::QuasiquoteBodyLex),
-    ];
-    for &(target, token) in pairs {
-        if target == node {
-            return syntax_types::kind_bits(Kind::Token(token));
-        }
-    }
-    unknown
+/// Half-open UTF-8 byte span of `node`.
+#[inline]
+pub(super) fn node_span(nodes: &[HsFlatNode], node: HsNode) -> ByteSpan {
+    flat_span(require_node(nodes, node))
 }
 
-/// Build the O(1) kind and field translation tables once from `tree_sitter_haskell::LANGUAGE`.
-pub(super) fn build_tables(language: &Language) -> GrammarTables {
-    let node_by_kebab: FxHashMap<&'static str, Node> = Node::iter()
-        .map(|node| (<&'static str>::from(node), node))
-        .collect();
-    let symbol_count = language.node_kind_count();
-    let unknown_kind = syntax_types::kind_bits(Kind::Token(Token::ErrorLex));
-    let mut kinds = vec![unknown_kind; symbol_count];
-    let mut is_ast_node = vec![Flag::Lowered; symbol_count];
-    let mut is_leaf_node = vec![Flag::Lowered; symbol_count];
-    let mut leaf_token_kind = vec![unknown_kind; symbol_count];
-    let mut is_trivia_table = vec![Flag::Lowered; symbol_count];
+/// Borrow the UTF-8 source slice spanned by `flat`.
+#[inline]
+pub(super) fn flat_text(flat: HsFlatNode, source: SourceText<'_>) -> &str {
+    source
+        .0
+        .get(u32_to_usize(u32::from(flat.start()))..u32_to_usize(u32::from(flat.end())))
+        .unwrap_or("")
+}
 
-    for sym_idx in 0_usize..symbol_count {
-        let Ok(sym_id) = u16::try_from(sym_idx) else {
+/// Borrow the UTF-8 source slice spanned by `node`.
+#[inline]
+pub(super) fn node_text<'ast>(
+    nodes: &[HsFlatNode],
+    node: HsNode,
+    source: SourceText<'ast>,
+) -> &'ast str {
+    flat_text(require_node(nodes, node), source)
+}
+
+/// Look up the first direct child of `parent` regardless of field.
+#[inline]
+pub(super) fn first_child(nodes: &[HsFlatNode], parent: HsNode) -> NodeSlot {
+    let pflat = require_node(nodes, parent);
+    let child_idx = parent.0.saturating_add(1_u32);
+    if child_idx < u32::from(pflat.subtree_end()) {
+        NodeSlot::Present(HsNode(child_idx))
+    } else {
+        NodeSlot::Absent
+    }
+}
+
+/// Look up the first direct child of `parent` carrying typed `field`.
+#[inline]
+pub(super) fn child_by_field(
+    nodes: &[HsFlatNode],
+    parent: HsNode,
+    field: HaskellField,
+) -> NodeSlot {
+    let pflat = require_node(nodes, parent);
+    let end = u32::from(pflat.subtree_end());
+    let mut idx = parent.0.saturating_add(1_u32);
+    while idx < end {
+        let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
             break;
         };
-        let Some(name) = language.node_kind_for_id(sym_id) else {
-            continue;
+        if cflat.field() == field {
+            return NodeSlot::Present(HsNode(idx));
+        }
+        idx = u32::from(cflat.subtree_end());
+    }
+    NodeSlot::Absent
+}
+
+/// Push all direct AST children of `parent` into `out` in O(children).
+#[inline]
+pub(super) fn push_children(nodes: &[HsFlatNode], parent: HsNode, out: &mut Vec<HsNode>) {
+    let pflat = require_node(nodes, parent);
+    let end = u32::from(pflat.subtree_end());
+    let mut idx = parent.0.saturating_add(1_u32);
+    while idx < end {
+        let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
+            break;
         };
-        if language.node_kind_is_named(sym_id) {
-            match map_named_node(name, &node_by_kebab) {
-                NamedMapping::Ast(node) => {
-                    if let Some(slot) = kinds.get_mut(sym_idx) {
-                        *slot = syntax_types::kind_bits(Kind::Node(node));
-                    }
-                    if let Some(slot) = is_ast_node.get_mut(sym_idx) {
-                        *slot = Flag::Raised;
-                    }
-                    if let Some(slot) = is_leaf_node.get_mut(sym_idx) {
-                        *slot = node_is_leaf(node);
-                    }
-                    if let Some(slot) = leaf_token_kind.get_mut(sym_idx) {
-                        *slot = leaf_token_for_node(node, unknown_kind);
-                    }
-                }
-                NamedMapping::Trivia(tok) => {
-                    if let Some(slot) = kinds.get_mut(sym_idx) {
-                        *slot = syntax_types::kind_bits(Kind::Token(tok));
-                    }
-                    if let Some(slot) = is_trivia_table.get_mut(sym_idx) {
-                        *slot = Flag::Raised;
-                    }
-                }
-                NamedMapping::Other => {}
-            }
-        } else {
-            let tok = map_unnamed_token(name);
-            if let Some(slot) = kinds.get_mut(sym_idx) {
-                *slot = syntax_types::kind_bits(Kind::Token(tok));
-            }
-        }
-    }
-
-    let ts_field_count = language.field_count();
-    let mut fields = vec![FieldCode::NO_FIELD; ts_field_count + 1_usize];
-    let mut ts_field_ids = vec![0_u16; Field::iter().count()];
-    for field in Field::iter() {
-        if field == Field::None {
-            continue;
-        }
-        let kebab: &'static str = field.into();
-        let snake = kebab.replace('-', "_");
-        if let Some(ts_id) = language.field_id_for_name(&snake) {
-            let raw_id = ts_id.get();
-            let code = FieldCode::from(field);
-            if let Some(slot) = fields.get_mut(usize::from(raw_id)) {
-                *slot = code;
-            }
-            if let Some(slot) = ts_field_ids.get_mut(usize::from(code.0)) {
-                *slot = raw_id;
-            }
-        }
-    }
-
-    GrammarTables {
-        kinds: kinds.into_boxed_slice(),
-        is_ast_node: is_ast_node.into_boxed_slice(),
-        is_leaf_node: is_leaf_node.into_boxed_slice(),
-        leaf_token_kind: leaf_token_kind.into_boxed_slice(),
-        is_trivia: is_trivia_table.into_boxed_slice(),
-        fields: fields.into_boxed_slice(),
-        ts_field_ids: ts_field_ids.into_boxed_slice(),
-        unknown_kind,
+        out.push(HsNode(idx));
+        idx = u32::from(cflat.subtree_end());
     }
 }
 
-/// Resolve the direct operator node of an `infix`, section, `negation`, or `fixity` production.
-pub(super) fn operator_child<'ast>(
-    raw: TsNode<'ast>,
-    tables: &GrammarTables,
-) -> OperatorLookup<'ast> {
-    match raw.kind() {
-        "infix" | "left_section" => {
-            let op_id = ts_field_id_for(tables, Field::Operator);
-            if let Some(child) = raw.child_by_field_id(op_id) {
-                OperatorLookup::Found(child, FieldCode::from(Field::Operator))
-            } else {
-                OperatorLookup::Absent
-            }
-        }
-        "right_section" => {
-            let mut cursor = raw.walk();
-            if cursor.goto_first_child() {
-                loop {
-                    let child = cursor.node();
-                    let kind = child.kind();
-                    if matches!(
-                        kind,
-                        "operator" | "constructor_operator" | "infix_id" | "qualified"
-                    ) {
-                        return OperatorLookup::Found(child, FieldCode::from(Field::Operator));
-                    }
-                    if !cursor.goto_next_sibling() {
-                        break;
-                    }
-                }
-            }
-            OperatorLookup::Absent
-        }
-        "negation" => {
-            let minus_id = ts_field_id_for(tables, Field::Minus);
-            if let Some(child) = raw.child_by_field_id(minus_id) {
-                OperatorLookup::Found(child, FieldCode::from(Field::Minus))
-            } else {
-                OperatorLookup::Absent
-            }
-        }
-        "fixity" => {
-            let assoc_id = ts_field_id_for(tables, Field::Associativity);
-            if let Some(child) = raw.child_by_field_id(assoc_id) {
-                OperatorLookup::Found(child, FieldCode::from(Field::Associativity))
-            } else {
-                OperatorLookup::Absent
-            }
-        }
-        _ => OperatorLookup::Absent,
-    }
-}
-
-/// Optional operator vocabulary tag for `NodeFacts::tag`.
-pub(super) fn operator_tag(raw: TsNode<'_>, tables: &GrammarTables) -> OperatorTag {
-    match operator_child(raw, tables) {
-        OperatorLookup::Absent => OperatorTag::Absent,
-        OperatorLookup::Found(child, _) => OperatorTag::Kind(kind_bits(tables, child.kind_id())),
-    }
-}
-
-/// Direct operator token descriptor for `SyntaxTreeServicePort::operator`.
-pub(super) fn node_operator(raw: TsNode<'_>, tables: &GrammarTables) -> NodeOperator {
-    match operator_child(raw, tables) {
-        OperatorLookup::Absent => NodeOperator::Absent,
-        OperatorLookup::Found(child, field) => NodeOperator::Present {
-            kind: kind_bits(tables, child.kind_id()),
-            field,
-            span: ByteSpan::from(TsRangeSpanSchema {
-                start: child.start_byte(),
-                end: child.end_byte(),
-            }),
-        },
-    }
-}
-
-/// Collect all comments, haddock comments, and pragmas in byte order with stripped outer delimiters.
-///
-/// In Haskell 2010 §2.3, pragmas `{-# ... #-}` are lexically block comments `{- ... -}`
-/// whose inner text begins with `#` and ends with `#`. Exposing their stripped body here
-/// lets rule packs declare pragma/comment suppression grammars declaratively without
-/// hardcoding any linter syntax in the adapter.
-pub(super) fn collect_comments_into(
-    tree: &Tree,
-    source: SourceText<'_>,
-    out: &mut Vec<RawComment>,
+/// Push all direct AST children of `parent` matching `field` into `out`.
+#[inline]
+pub(super) fn push_field_children(
+    nodes: &[HsFlatNode],
+    parent: HsNode,
+    field: FieldCode,
+    out: &mut Vec<HsNode>,
 ) {
-    out.clear();
-    let mut cursor = tree.root_node().walk();
-    let mut descending = Flag::Raised;
-    loop {
-        if descending == Flag::Raised {
-            let node = cursor.node();
-            if matches!(node.kind(), "comment" | "haddock" | "pragma") {
-                let start = node.start_byte();
-                let end = node.end_byte();
-                let text = node_text(node, source);
-                let (body_start, body_end) = if text.starts_with("--") {
-                    (start + 2_usize, end)
-                } else if text.starts_with("{-") && text.ends_with("-}") && text.len() >= 4_usize {
-                    (start + 2_usize, end - 2_usize)
-                } else {
-                    (start, end)
-                };
-                out.push(RawComment {
-                    span: ByteSpan::from(TsRangeSpanSchema { start, end }),
-                    body: ByteSpan::from(TsRangeSpanSchema {
-                        start: body_start,
-                        end: body_end,
-                    }),
-                });
-                descending = Flag::Lowered;
-                continue;
-            }
-            if cursor.goto_first_child() {
-                continue;
-            }
-        }
-        if cursor.goto_next_sibling() {
-            descending = Flag::Raised;
-            continue;
-        }
-        if !cursor.goto_parent() {
+    let pflat = require_node(nodes, parent);
+    let end = u32::from(pflat.subtree_end());
+    let mut idx = parent.0.saturating_add(1_u32);
+    while idx < end {
+        let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
             break;
+        };
+        if flat_field_code(cflat.field()) == field {
+            out.push(HsNode(idx));
         }
-        descending = Flag::Lowered;
+        idx = u32::from(cflat.subtree_end());
     }
 }
 
-/// Collect syntax error spans from a `tree-sitter` tree when `root_node().has_error()`.
-pub(super) fn collect_syntax_errors(tree: &Tree, out: &mut Vec<ByteSpan>) {
-    let root = tree.root_node();
-    if !root.has_error() {
-        return;
-    }
-    let mut cursor = root.walk();
-    let mut descending = Flag::Raised;
-    loop {
-        if descending == Flag::Raised {
-            let node = cursor.node();
-            if node.is_error() || node.is_missing() {
-                out.push(ByteSpan::from(TsRangeSpanSchema {
-                    start: node.start_byte(),
-                    end: node.end_byte(),
-                }));
-                descending = Flag::Lowered;
-                continue;
-            }
-            if node.has_error() && cursor.goto_first_child() {
-                continue;
-            }
-        }
-        if cursor.goto_next_sibling() {
-            descending = Flag::Raised;
-            continue;
-        }
-        if !cursor.goto_parent() {
+/// Find the unique direct child of `parent` matching `field`.
+#[inline]
+pub(super) fn find_field_child(
+    nodes: &[HsFlatNode],
+    parent: HsNode,
+    field: FieldCode,
+) -> FieldChild<HsNode> {
+    let pflat = require_node(nodes, parent);
+    let end = u32::from(pflat.subtree_end());
+    let mut found = SingleMatch::Absent;
+    let mut idx = parent.0.saturating_add(1_u32);
+    while idx < end {
+        let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
             break;
+        };
+        if flat_field_code(cflat.field()) == field {
+            match found {
+                SingleMatch::Absent => found = SingleMatch::Single(HsNode(idx)),
+                SingleMatch::Single(_) => return FieldChild::Multiple,
+            }
         }
-        descending = Flag::Lowered;
+        idx = u32::from(cflat.subtree_end());
     }
+    match found {
+        SingleMatch::Absent => FieldChild::Absent,
+        SingleMatch::Single(node) => FieldChild::Single(node),
+    }
+}
+
+/// Exhaustive compile-time projection from all 170 [`HaskellNodeKind`] variants to [`Node`].
+macro_rules! map_haskell_node_kind {
+    ($kind:expr) => {
+        match $kind {
+            HaskellNodeKind::Haskell => Node::Haskell,
+            HaskellNodeKind::Header => Node::Header,
+            HaskellNodeKind::Exports => Node::Exports,
+            HaskellNodeKind::Export => Node::Export,
+            HaskellNodeKind::ModuleExport => Node::ModuleExport,
+            HaskellNodeKind::Imports => Node::Imports,
+            HaskellNodeKind::Import => Node::Import,
+            HaskellNodeKind::ImportList => Node::ImportList,
+            HaskellNodeKind::ImportName => Node::ImportName,
+            HaskellNodeKind::ImportPackage => Node::ImportPackage,
+            HaskellNodeKind::Module => Node::Module,
+            HaskellNodeKind::ModuleId => Node::ModuleId,
+            HaskellNodeKind::Declarations => Node::Declarations,
+            HaskellNodeKind::Function => Node::Function,
+            HaskellNodeKind::FunctionHeadParens => Node::FunctionHeadParens,
+            HaskellNodeKind::Bind => Node::Bind,
+            HaskellNodeKind::Match => Node::Match,
+            HaskellNodeKind::Guards => Node::Guards,
+            HaskellNodeKind::PatternGuard => Node::PatternGuard,
+            HaskellNodeKind::LocalBinds => Node::LocalBinds,
+            HaskellNodeKind::Signature => Node::Signature,
+            HaskellNodeKind::Fixity => Node::Fixity,
+            HaskellNodeKind::DefaultTypes => Node::DefaultTypes,
+            HaskellNodeKind::DataType => Node::DataType,
+            HaskellNodeKind::DataConstructors => Node::DataConstructors,
+            HaskellNodeKind::DataConstructor => Node::DataConstructor,
+            HaskellNodeKind::GadtConstructors => Node::GadtConstructors,
+            HaskellNodeKind::GadtConstructor => Node::GadtConstructor,
+            HaskellNodeKind::Newtype => Node::Newtype,
+            HaskellNodeKind::NewtypeConstructor => Node::NewtypeConstructor,
+            HaskellNodeKind::TypeSynonym => Node::TypeSynonym,
+            HaskellNodeKind::DataFamily => Node::DataFamily,
+            HaskellNodeKind::DataInstance => Node::DataInstance,
+            HaskellNodeKind::TypeFamily => Node::TypeFamily,
+            HaskellNodeKind::TypeInstance => Node::TypeInstance,
+            HaskellNodeKind::Equations => Node::Equations,
+            HaskellNodeKind::Equation => Node::Equation,
+            HaskellNodeKind::TypeFamilyResult => Node::TypeFamilyResult,
+            HaskellNodeKind::TypeFamilyInjectivity => Node::TypeFamilyInjectivity,
+            HaskellNodeKind::AbstractFamily => Node::AbstractFamily,
+            HaskellNodeKind::AssociatedType => Node::AssociatedType,
+            HaskellNodeKind::Class => Node::Class,
+            HaskellNodeKind::ClassDeclarations => Node::ClassDeclarations,
+            HaskellNodeKind::Fundeps => Node::Fundeps,
+            HaskellNodeKind::Fundep => Node::Fundep,
+            HaskellNodeKind::DefaultSignature => Node::DefaultSignature,
+            HaskellNodeKind::Instance => Node::Instance,
+            HaskellNodeKind::InstanceDeclarations => Node::InstanceDeclarations,
+            HaskellNodeKind::DerivingInstance => Node::DerivingInstance,
+            HaskellNodeKind::Deriving => Node::Deriving,
+            HaskellNodeKind::DerivingStrategy => Node::DerivingStrategy,
+            HaskellNodeKind::Via => Node::Via,
+            HaskellNodeKind::PatternSynonym => Node::PatternSynonym,
+            HaskellNodeKind::ConstructorSynonyms => Node::ConstructorSynonyms,
+            HaskellNodeKind::ConstructorSynonym => Node::ConstructorSynonym,
+            HaskellNodeKind::ForeignImport => Node::ForeignImport,
+            HaskellNodeKind::ForeignExport => Node::ForeignExport,
+            HaskellNodeKind::CallingConvention => Node::CallingConvention,
+            HaskellNodeKind::Safety => Node::Safety,
+            HaskellNodeKind::Entity => Node::Entity,
+            HaskellNodeKind::RoleAnnotation => Node::RoleAnnotation,
+            HaskellNodeKind::TypeRole => Node::TypeRole,
+            HaskellNodeKind::KindSignature => Node::KindSignature,
+            HaskellNodeKind::TopSplice => Node::TopSplice,
+            HaskellNodeKind::Pragma => Node::Pragma,
+            HaskellNodeKind::Fields => Node::Fields,
+            HaskellNodeKind::FieldDecl => Node::FieldDecl,
+            HaskellNodeKind::FieldName => Node::FieldName,
+            HaskellNodeKind::FieldPath => Node::FieldPath,
+            HaskellNodeKind::FieldPattern => Node::FieldPattern,
+            HaskellNodeKind::FieldUpdate => Node::FieldUpdate,
+            HaskellNodeKind::Record => Node::Record,
+            HaskellNodeKind::StrictField => Node::StrictField,
+            HaskellNodeKind::LazyField => Node::LazyField,
+            HaskellNodeKind::Apply => Node::Apply,
+            HaskellNodeKind::Infix => Node::Infix,
+            HaskellNodeKind::LeftSection => Node::LeftSection,
+            HaskellNodeKind::RightSection => Node::RightSection,
+            HaskellNodeKind::Negation => Node::Negation,
+            HaskellNodeKind::Lambda => Node::Lambda,
+            HaskellNodeKind::LambdaCase => Node::LambdaCase,
+            HaskellNodeKind::LambdaCases => Node::LambdaCases,
+            HaskellNodeKind::Conditional => Node::Conditional,
+            HaskellNodeKind::MultiWayIf => Node::MultiWayIf,
+            HaskellNodeKind::Case => Node::Case,
+            HaskellNodeKind::Alternatives => Node::Alternatives,
+            HaskellNodeKind::Alternative => Node::Alternative,
+            HaskellNodeKind::Do => Node::Do,
+            HaskellNodeKind::DoModule => Node::DoModule,
+            HaskellNodeKind::Rec => Node::Rec,
+            HaskellNodeKind::LetIn => Node::LetIn,
+            HaskellNodeKind::Let => Node::Let,
+            HaskellNodeKind::List => Node::List,
+            HaskellNodeKind::EmptyList => Node::EmptyList,
+            HaskellNodeKind::ListComprehension => Node::ListComprehension,
+            HaskellNodeKind::Qualifiers => Node::Qualifiers,
+            HaskellNodeKind::Generator => Node::Generator,
+            HaskellNodeKind::Transform => Node::Transform,
+            HaskellNodeKind::Group => Node::Group,
+            HaskellNodeKind::ArithmeticSequence => Node::ArithmeticSequence,
+            HaskellNodeKind::Tuple => Node::Tuple,
+            HaskellNodeKind::Unit => Node::Unit,
+            HaskellNodeKind::UnboxedTuple => Node::UnboxedTuple,
+            HaskellNodeKind::UnboxedUnit => Node::UnboxedUnit,
+            HaskellNodeKind::UnboxedSum => Node::UnboxedSum,
+            HaskellNodeKind::Parens => Node::Parens,
+            HaskellNodeKind::Projection => Node::Projection,
+            HaskellNodeKind::ProjectionSelector => Node::ProjectionSelector,
+            HaskellNodeKind::Label => Node::Label,
+            HaskellNodeKind::TypeApplication => Node::TypeApplication,
+            HaskellNodeKind::KindApplication => Node::KindApplication,
+            HaskellNodeKind::ExplicitType => Node::ExplicitType,
+            HaskellNodeKind::Annotated => Node::Annotated,
+            HaskellNodeKind::Context => Node::Context,
+            HaskellNodeKind::Forall => Node::Forall,
+            HaskellNodeKind::ForallRequired => Node::ForallRequired,
+            HaskellNodeKind::QuantifiedVariables => Node::QuantifiedVariables,
+            HaskellNodeKind::TypeBinder => Node::TypeBinder,
+            HaskellNodeKind::TypeParams => Node::TypeParams,
+            HaskellNodeKind::TypePatterns => Node::TypePatterns,
+            HaskellNodeKind::LinearFunction => Node::LinearFunction,
+            HaskellNodeKind::ImplicitParameter => Node::ImplicitParameter,
+            HaskellNodeKind::ImplicitVariable => Node::ImplicitVariable,
+            HaskellNodeKind::Promoted => Node::Promoted,
+            HaskellNodeKind::Star => Node::Star,
+            HaskellNodeKind::Inferred => Node::Inferred,
+            HaskellNodeKind::Invisible => Node::Invisible,
+            HaskellNodeKind::Patterns => Node::Patterns,
+            HaskellNodeKind::AsPattern => Node::AsPattern,
+            HaskellNodeKind::Irrefutable => Node::Irrefutable,
+            HaskellNodeKind::Strict => Node::Strict,
+            HaskellNodeKind::ViewPattern => Node::ViewPattern,
+            HaskellNodeKind::Wildcard => Node::Wildcard,
+            HaskellNodeKind::Qualified => Node::Qualified,
+            HaskellNodeKind::Variable => Node::Variable,
+            HaskellNodeKind::Constructor => Node::Constructor,
+            HaskellNodeKind::Operator => Node::Operator,
+            HaskellNodeKind::ConstructorOperator => Node::ConstructorOperator,
+            HaskellNodeKind::Name => Node::Name,
+            HaskellNodeKind::Namespace => Node::Namespace,
+            HaskellNodeKind::PrefixId => Node::PrefixId,
+            HaskellNodeKind::InfixId => Node::InfixId,
+            HaskellNodeKind::Prefix => Node::Prefix,
+            HaskellNodeKind::PrefixList => Node::PrefixList,
+            HaskellNodeKind::PrefixTuple => Node::PrefixTuple,
+            HaskellNodeKind::PrefixUnboxedTuple => Node::PrefixUnboxedTuple,
+            HaskellNodeKind::PrefixUnboxedSum => Node::PrefixUnboxedSum,
+            HaskellNodeKind::Children => Node::Children,
+            HaskellNodeKind::AllNames => Node::AllNames,
+            HaskellNodeKind::BindingList => Node::BindingList,
+            HaskellNodeKind::Literal => Node::Literal,
+            HaskellNodeKind::Boolean => Node::Boolean,
+            HaskellNodeKind::Integer => Node::Integer,
+            HaskellNodeKind::Float => Node::Float,
+            HaskellNodeKind::Char => Node::Char,
+            HaskellNodeKind::String => Node::String,
+            HaskellNodeKind::Splice => Node::Splice,
+            HaskellNodeKind::Quote => Node::Quote,
+            HaskellNodeKind::TypedQuote => Node::TypedQuote,
+            HaskellNodeKind::QuotedExpression => Node::QuotedExpression,
+            HaskellNodeKind::QuotedPattern => Node::QuotedPattern,
+            HaskellNodeKind::QuotedType => Node::QuotedType,
+            HaskellNodeKind::QuotedDecls => Node::QuotedDecls,
+            HaskellNodeKind::ThQuotedName => Node::ThQuotedName,
+            HaskellNodeKind::Quasiquote => Node::Quasiquote,
+            HaskellNodeKind::Quoter => Node::Quoter,
+            HaskellNodeKind::QuasiquoteBody => Node::QuasiquoteBody,
+            HaskellNodeKind::Special => Node::Special,
+            HaskellNodeKind::Modifier => Node::Modifier,
+            HaskellNodeKind::Exp => Node::Exp,
+        }
+    };
+}
+
+/// Map a standalone [`HaskellNodeKind`] exhaustively onto this provider's [`Node`] vocabulary.
+#[inline]
+const fn haskell_node_to_node(kind: HaskellNodeKind) -> Node {
+    map_haskell_node_kind!(kind)
+}
+
+/// Map a standalone [`HaskellField`] exhaustively onto this provider's [`Field`] vocabulary.
+#[inline]
+const fn haskell_field_to_field(field: HaskellField) -> Field {
+    match field {
+        HaskellField::None => Field::None,
+        HaskellField::Alias => Field::Alias,
+        HaskellField::Alternative => Field::Alternative,
+        HaskellField::Alternatives => Field::Alternatives,
+        HaskellField::Argument => Field::Argument,
+        HaskellField::Arrow => Field::Arrow,
+        HaskellField::Associativity => Field::Associativity,
+        HaskellField::Bind => Field::Bind,
+        HaskellField::Binds => Field::Binds,
+        HaskellField::Body => Field::Body,
+        HaskellField::CallingConvention => Field::CallingConvention,
+        HaskellField::Children => Field::Children,
+        HaskellField::Classes => Field::Classes,
+        HaskellField::Classifier => Field::Classifier,
+        HaskellField::ClosedFamily => Field::ClosedFamily,
+        HaskellField::Constraint => Field::Constraint,
+        HaskellField::Constructor => Field::Constructor,
+        HaskellField::Constructors => Field::Constructors,
+        HaskellField::Context => Field::Context,
+        HaskellField::Decl => Field::Decl,
+        HaskellField::Declaration => Field::Declaration,
+        HaskellField::Declarations => Field::Declarations,
+        HaskellField::Deriving => Field::Deriving,
+        HaskellField::Determined => Field::Determined,
+        HaskellField::Element => Field::Element,
+        HaskellField::Else => Field::Else,
+        HaskellField::Entity => Field::Entity,
+        HaskellField::Equation => Field::Equation,
+        HaskellField::Export => Field::Export,
+        HaskellField::Exports => Field::Exports,
+        HaskellField::Expression => Field::Expression,
+        HaskellField::RecordSlot => Field::RecordSlot,
+        HaskellField::Fields => Field::Fields,
+        HaskellField::Forall => Field::Forall,
+        HaskellField::From => Field::From,
+        HaskellField::Function => Field::Function,
+        HaskellField::Fundep => Field::Fundep,
+        HaskellField::Fundeps => Field::Fundeps,
+        HaskellField::Guard => Field::Guard,
+        HaskellField::Guards => Field::Guards,
+        HaskellField::Id => Field::Id,
+        HaskellField::If => Field::If,
+        HaskellField::Implicit => Field::Implicit,
+        HaskellField::Import => Field::Import,
+        HaskellField::Imports => Field::Imports,
+        HaskellField::Key => Field::Key,
+        HaskellField::Kind => Field::Kind,
+        HaskellField::LeftOperand => Field::LeftOperand,
+        HaskellField::Match => Field::Match,
+        HaskellField::Matched => Field::Matched,
+        HaskellField::Minus => Field::Minus,
+        HaskellField::Module => Field::Module,
+        HaskellField::Multiplicity => Field::Multiplicity,
+        HaskellField::Name => Field::Name,
+        HaskellField::Names => Field::Names,
+        HaskellField::Namespace => Field::Namespace,
+        HaskellField::Number => Field::Number,
+        HaskellField::Operator => Field::Operator,
+        HaskellField::Package => Field::Package,
+        HaskellField::Parameter => Field::Parameter,
+        HaskellField::Parens => Field::Parens,
+        HaskellField::Pattern => Field::Pattern,
+        HaskellField::Patterns => Field::Patterns,
+        HaskellField::Precedence => Field::Precedence,
+        HaskellField::Qualifier => Field::Qualifier,
+        HaskellField::Qualifiers => Field::Qualifiers,
+        HaskellField::Quantifier => Field::Quantifier,
+        HaskellField::Quoter => Field::Quoter,
+        HaskellField::Result => Field::Result,
+        HaskellField::RightOperand => Field::RightOperand,
+        HaskellField::Role => Field::Role,
+        HaskellField::Safety => Field::Safety,
+        HaskellField::Signature => Field::Signature,
+        HaskellField::Statement => Field::Statement,
+        HaskellField::Step => Field::Step,
+        HaskellField::Strategy => Field::Strategy,
+        HaskellField::Subfield => Field::Subfield,
+        HaskellField::Synonym => Field::Synonym,
+        HaskellField::Then => Field::Then,
+        HaskellField::To => Field::To,
+        HaskellField::Transformation => Field::Transformation,
+        HaskellField::Type => Field::Type,
+        HaskellField::Variable => Field::Variable,
+        HaskellField::Variables => Field::Variables,
+        HaskellField::Via => Field::Via,
+    }
+}
+
+/// Map a standalone [`HaskellTokenKind`] exhaustively onto this provider's [`Token`] vocabulary.
+#[inline]
+pub(super) const fn haskell_token_to_token(tok: HaskellTokenKind) -> Token {
+    match tok {
+        HaskellTokenKind::Comment => Token::Comment,
+        HaskellTokenKind::Haddock => Token::Haddock,
+        HaskellTokenKind::Cpp => Token::Cpp,
+        HaskellTokenKind::PragmaLex => Token::PragmaLex,
+        HaskellTokenKind::VariableLex => Token::VariableLex,
+        HaskellTokenKind::ConstructorLex => Token::ConstructorLex,
+        HaskellTokenKind::OperatorLex => Token::OperatorLex,
+        HaskellTokenKind::ConstructorOperatorLex => Token::ConstructorOperatorLex,
+        HaskellTokenKind::IntegerLex => Token::IntegerLex,
+        HaskellTokenKind::FloatLex => Token::FloatLex,
+        HaskellTokenKind::CharLex => Token::CharLex,
+        HaskellTokenKind::StringLex => Token::StringLex,
+        HaskellTokenKind::ModuleIdLex => Token::ModuleIdLex,
+        HaskellTokenKind::QuasiquoteBodyLex => Token::QuasiquoteBodyLex,
+        HaskellTokenKind::KwIf => Token::KwIf,
+        HaskellTokenKind::KwThen => Token::KwThen,
+        HaskellTokenKind::KwElse => Token::KwElse,
+        HaskellTokenKind::KwCase => Token::KwCase,
+        HaskellTokenKind::KwCases => Token::KwCases,
+        HaskellTokenKind::KwOf => Token::KwOf,
+        HaskellTokenKind::KwDo => Token::KwDo,
+        HaskellTokenKind::KwMdo => Token::KwMdo,
+        HaskellTokenKind::KwRec => Token::KwRec,
+        HaskellTokenKind::KwLet => Token::KwLet,
+        HaskellTokenKind::KwIn => Token::KwIn,
+        HaskellTokenKind::KwWhere => Token::KwWhere,
+        HaskellTokenKind::KwModule => Token::KwModule,
+        HaskellTokenKind::KwImport => Token::KwImport,
+        HaskellTokenKind::KwQualified => Token::KwQualified,
+        HaskellTokenKind::KwAs => Token::KwAs,
+        HaskellTokenKind::KwHiding => Token::KwHiding,
+        HaskellTokenKind::KwData => Token::KwData,
+        HaskellTokenKind::KwNewtype => Token::KwNewtype,
+        HaskellTokenKind::KwType => Token::KwType,
+        HaskellTokenKind::KwFamily => Token::KwFamily,
+        HaskellTokenKind::KwClass => Token::KwClass,
+        HaskellTokenKind::KwInstance => Token::KwInstance,
+        HaskellTokenKind::KwDeriving => Token::KwDeriving,
+        HaskellTokenKind::KwVia => Token::KwVia,
+        HaskellTokenKind::KwStock => Token::KwStock,
+        HaskellTokenKind::KwAnyclass => Token::KwAnyclass,
+        HaskellTokenKind::KwDefault => Token::KwDefault,
+        HaskellTokenKind::KwInfix => Token::KwInfix,
+        HaskellTokenKind::KwInfixl => Token::KwInfixl,
+        HaskellTokenKind::KwInfixr => Token::KwInfixr,
+        HaskellTokenKind::KwForall => Token::KwForall,
+        HaskellTokenKind::KwForeign => Token::KwForeign,
+        HaskellTokenKind::KwExport => Token::KwExport,
+        HaskellTokenKind::KwPattern => Token::KwPattern,
+        HaskellTokenKind::KwRole => Token::KwRole,
+        HaskellTokenKind::KwNominal => Token::KwNominal,
+        HaskellTokenKind::KwRepresentational => Token::KwRepresentational,
+        HaskellTokenKind::KwPhantom => Token::KwPhantom,
+        HaskellTokenKind::KwGroup => Token::KwGroup,
+        HaskellTokenKind::KwBy => Token::KwBy,
+        HaskellTokenKind::KwUsing => Token::KwUsing,
+        HaskellTokenKind::LParen => Token::LParen,
+        HaskellTokenKind::RParen => Token::RParen,
+        HaskellTokenKind::LBracket => Token::LBracket,
+        HaskellTokenKind::RBracket => Token::RBracket,
+        HaskellTokenKind::LBrace => Token::LBrace,
+        HaskellTokenKind::RBrace => Token::RBrace,
+        HaskellTokenKind::Comma => Token::Comma,
+        HaskellTokenKind::Semicolon => Token::Semicolon,
+        HaskellTokenKind::Equals => Token::Equals,
+        HaskellTokenKind::Arrow => Token::Arrow,
+        HaskellTokenKind::LeftArrow => Token::LeftArrow,
+        HaskellTokenKind::FatArrow => Token::FatArrow,
+        HaskellTokenKind::DoubleColon => Token::DoubleColon,
+        HaskellTokenKind::Pipe => Token::Pipe,
+        HaskellTokenKind::Backslash => Token::Backslash,
+        HaskellTokenKind::At => Token::At,
+        HaskellTokenKind::Tilde => Token::Tilde,
+        HaskellTokenKind::Bang => Token::Bang,
+        HaskellTokenKind::Dot => Token::Dot,
+        HaskellTokenKind::DotDot => Token::DotDot,
+        HaskellTokenKind::Backtick => Token::Backtick,
+        HaskellTokenKind::Underscore => Token::Underscore,
+        HaskellTokenKind::Minus => Token::Minus,
+        HaskellTokenKind::Dollar => Token::Dollar,
+        HaskellTokenKind::PunctLex => Token::PunctLex,
+        HaskellTokenKind::ErrorLex => Token::ErrorLex,
+    }
+}
+
+/// Map a standalone [`HaskellNodeKind`] variant to its kebab-case static name for canonical keys.
+#[inline]
+pub(super) fn node_kebab_name(kind: HaskellNodeKind) -> &'static str {
+    haskell_node_to_node(kind).into()
+}
+
+/// Map a standalone [`HaskellField`] to its kebab-case static field name (or `""` for `HaskellField::None`).
+#[inline]
+pub(super) fn field_kebab_name(field: HaskellField) -> &'static str {
+    if field == HaskellField::None {
+        return "";
+    }
+    haskell_field_to_field(field).into()
 }
 
 #[cfg(test)]

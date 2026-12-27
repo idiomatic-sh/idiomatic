@@ -4,9 +4,9 @@ use super::types::WalkPassInput;
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
 use crate::direct_match::concepts::screener::types::{ExcludePlan, TokenRootPlan};
 use crate::direct_match::concepts::trie_dispatch::interface::TrieDispatchSessionServicePort;
+use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::{
     DirectHit, DirectProgram, FileContext, FileScreenFlags, KindFlagBits, SourceBytes,
-    StructuralHit,
 };
 use crate::walk_runner::types::{ActiveDispatch, WalkPhase};
 use ryo_language::connection::errors::WalkError;
@@ -37,15 +37,21 @@ pub trait WalkPassSessionServicePort<Node: Copy + Eq>: PreorderVisitorServicePor
         dispatch: ActiveDispatch,
     ) -> Result<(), WalkError>;
 
-    /// Execute one full preorder pass (emit or exclude) plus flat token/file/line-root clauses.
+    /// Execute one full preorder pass (emit or exclude) plus flat token/file/line-root clauses,
+    /// streaming bounded chunks of structural hits through `on_chunk` and leaving any final
+    /// remainder in `hits`.
     ///
     /// # Errors
-    /// Propagates span or tree invariant failures.
-    fn execute_pass(
+    /// Propagates span, evaluator, or tree invariant failures.
+    fn execute_pass<F>(
         &mut self,
         phase: WalkPhase,
         token_plan: TokenRootPlan,
-    ) -> Result<Vec<StructuralHit<Node>>, WalkError>;
+        hits: &mut HitSlab<Node>,
+        on_chunk: F,
+    ) -> Result<(), WalkError>
+    where
+        F: FnMut(&mut HitSlab<Node>) -> Result<(), WalkError>;
 }
 
 /// Owns screening, fast-gate, and token-root services for one worker.

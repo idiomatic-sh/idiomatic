@@ -7,7 +7,7 @@ use super::super::types::{Cand, JoinIdx, KeyNum, MatchFlow, RegIdx, SubLen, VmRu
 use super::{MatcherSessionService, checks, local};
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, InlineKinds};
-use crate::direct_match::schema::{SourceBytes, StructuralHit};
+use crate::direct_match::schema::SourceBytes;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::OperatorTag;
@@ -81,9 +81,7 @@ where
         root_cand: Cand<T::Node>,
     ) -> Result<(), WalkError> {
         self.svc.state.set_reg(Count(0), root_cand);
-        if !self.svc.state.slots.is_empty() {
-            self.svc.state.truncate_slots(0);
-        }
+        self.svc.state.truncate_slots(0);
         self.svc.state.cont_depth = Count(0);
         debug_assert_eq!(
             self.svc.state.snap_slots.len(),
@@ -169,7 +167,7 @@ where
             } => {
                 let cand = self.svc.state.reg(RegIdx(*reg))?;
                 if let Cand::Node { node, .. } = cand
-                    && local::is_borrowed_text_fact(*prop) == Flag::Raised
+                    && local::is_borrowed_bytes_cmp(*prop, *cmp, expected.as_ref()) == Flag::Raised
                 {
                     self.svc
                         .tree
@@ -185,7 +183,7 @@ where
             VmOp::CheckFact { reg, test } => {
                 let cand = self.svc.state.reg(RegIdx(*reg))?;
                 if let Cand::Node { node, .. } = cand
-                    && local::is_borrowed_text_fact(test.property) == Flag::Raised
+                    && local::is_borrowed_fact_test(test) == Flag::Raised
                 {
                     self.svc
                         .tree
@@ -228,16 +226,11 @@ where
         Ok(ok)
     }
 
-    /// Emit a completed structural hit from the current slot bindings and ancestor count pool.
+    /// Emit a completed structural hit directly into the flat `HitSlab` (zero per-hit heap allocations).
     #[inline]
     fn exec_emit(&self, run: &mut VmRun<'_, '_, T::Node>) -> Result<MatchFlow, WalkError> {
-        let anc_counts =
-            checks::collect_hit_anc_counts(&self.svc.state.slots, &self.svc.state.anc_pool)?;
-        run.hits.push(StructuralHit {
-            clause: run.cid,
-            bindings: self.svc.state.slots.clone(),
-            anc_counts,
-        });
+        run.hits
+            .push_from_pool(run.cid, &self.svc.state.slots, &self.svc.state.anc_pool)?;
         Ok(MatchFlow::Continue)
     }
 

@@ -1,6 +1,6 @@
 //! Complete hosted-relation schema identity, cell-type, nullability, file-uniqueness, and span-bounds validation.
 
-use super::multi_file::{BUILTIN_FILES_RELATION, MultiFileError};
+use super::multi_file::{BUILTIN_FILES_RELATION, CorpusFileMeta, MultiFileError};
 use super::sealed::{ColumnNullability, ExpectedHostedColumn, ExpectedHostedSchema};
 use super::types::SourceFile;
 use ryo_language::Flag;
@@ -13,31 +13,67 @@ pub(super) fn count_lines(bytes: &[u8]) -> u64 {
     ryo_operators::direct_match::concepts::evaluator::service::extent::count_logical_lines(bytes)
 }
 
-/// Build the built-in `files` relation (`path`, `lines`, `bytes`) from accepted files only.
+/// Build the built-in `files` relation (`path`, `lines`, `bytes`) from accepted files plus any
+/// caller-supplied additional corpus file metadata (e.g. non-target-language files in a multi-language repo).
 pub(super) fn build_accepted_files_table(
     files: &[SourceFile],
+    additional_files: &[CorpusFileMeta],
     rejected_indices: &BTreeSet<usize>,
-) -> RelationTable {
-    let mut rows = Vec::with_capacity(files.len().saturating_sub(rejected_indices.len()));
+) -> Result<RelationTable, MultiFileError> {
+    let mut rows = Vec::with_capacity(
+        files
+            .len()
+            .saturating_sub(rejected_indices.len())
+            .saturating_add(additional_files.len()),
+    );
     for (idx, file) in files.iter().enumerate() {
         if rejected_indices.contains(&idx) {
             continue;
         }
         let bytes = &file.source.0;
         let line_count = count_lines(bytes);
+        let Ok(lines_i64) = i64::try_from(line_count) else {
+            return Err(MultiFileError::Query(super::errors::QueryError::Cache(
+                super::errors::CacheError::EncodingOverflow,
+            )));
+        };
+        let Ok(bytes_i64) = i64::try_from(bytes.len()) else {
+            return Err(MultiFileError::Query(super::errors::QueryError::Cache(
+                super::errors::CacheError::EncodingOverflow,
+            )));
+        };
         rows.push(CompareRow {
             cells: Box::new([
                 CompareCell::File(Box::from(file.path.0.as_str())),
-                CompareCell::Number(i64::try_from(line_count).unwrap_or(i64::MAX)),
-                CompareCell::Number(i64::try_from(bytes.len()).unwrap_or(i64::MAX)),
+                CompareCell::Number(lines_i64),
+                CompareCell::Number(bytes_i64),
             ]),
         });
     }
-    RelationTable {
+    for extra in additional_files {
+        let Ok(lines_i64) = i64::try_from(extra.lines) else {
+            return Err(MultiFileError::Query(super::errors::QueryError::Cache(
+                super::errors::CacheError::EncodingOverflow,
+            )));
+        };
+        let Ok(bytes_i64) = i64::try_from(extra.bytes) else {
+            return Err(MultiFileError::Query(super::errors::QueryError::Cache(
+                super::errors::CacheError::EncodingOverflow,
+            )));
+        };
+        rows.push(CompareRow {
+            cells: Box::new([
+                CompareCell::File(Box::from(extra.path.0.as_str())),
+                CompareCell::Number(lines_i64),
+                CompareCell::Number(bytes_i64),
+            ]),
+        });
+    }
+    Ok(RelationTable {
         name: Box::from(BUILTIN_FILES_RELATION),
         columns: Box::new([Box::from("path"), Box::from("lines"), Box::from("bytes")]),
         rows,
-    }
+    })
 }
 
 /// Check whether a hosted row references any syntax-rejected file via `File` or `Span` cells.
@@ -208,11 +244,20 @@ pub(super) fn validate_relations(
     expected_hosted_schemas: &[ExpectedHostedSchema],
     hosted_tables: &[RelationTable],
     files: &[SourceFile],
+    additional_files: &[CorpusFileMeta],
 ) -> Result<(), MultiFileError> {
     let mut file_lengths: BTreeMap<&str, usize> = BTreeMap::new();
     for file in files {
         if file_lengths
             .insert(file.path.0.as_str(), file.source.0.len())
+            .is_some()
+        {
+            return Err(MultiFileError::DuplicateFilePath);
+        }
+    }
+    for extra in additional_files {
+        if file_lengths
+            .insert(extra.path.0.as_str(), extra.bytes)
             .is_some()
         {
             return Err(MultiFileError::DuplicateFilePath);

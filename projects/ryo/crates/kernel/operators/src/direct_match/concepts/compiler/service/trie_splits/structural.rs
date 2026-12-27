@@ -11,7 +11,9 @@ use super::super::super::types::{
 use super::super::{classify, gates, trie_select};
 use super::{compile_kind_lut, push_entry_for_kinds};
 use crate::direct_match::concepts::vm_ir::schema::{CompiledNeedle, RequiredNeedle, TrieId};
-use crate::direct_match::concepts::vm_ir::trie::{FirstByteSplit, KindLut, SplitKey, TrieNode};
+use crate::direct_match::concepts::vm_ir::trie::{
+    ClauseSet, FirstByteSplit, KindLut, SplitKey, TrieNode,
+};
 use crate::direct_match::schema::internal::CompiledShape;
 use rustc_hash::FxHashMap;
 use ryo_language::{Count, Flag};
@@ -199,6 +201,12 @@ pub(in super::super) fn build_first_byte_split(
         },
         ..ctx
     };
+    let branch_clauses = ClauseSet::from(
+        restricted
+            .iter()
+            .map(|(_, entry, _)| entry.cid.0)
+            .collect::<Vec<u16>>(),
+    );
     let buckets: Vec<TrieId> = bucket_entries
         .into_iter()
         .map(|sub| state.build_node(&sub, next_ctx))
@@ -211,6 +219,7 @@ pub(in super::super) fn build_first_byte_split(
                 lut,
                 buckets: buckets.into_boxed_slice(),
                 non_ascii,
+                branch_clauses,
             })),
             wildcard: wild_id,
         },

@@ -1,18 +1,16 @@
 //! Node-local Python language facts (names, strings, numbers, and purity).
 
 mod bigint;
-mod constant;
+pub(super) mod constant;
 mod numeric;
+mod purity;
 
 use super::super::constants::{BIN_LOWER, BIN_UPPER, HEX_LOWER, HEX_UPPER, OCT_LOWER, OCT_UPPER};
 use super::super::schemas;
 use super::super::types::{FactBytesLookup, FactMiss, SourceText};
 use super::expr_key;
 use crate::domain::labels::types::Field;
-use ruff_python_ast::{
-    AnyNodeRef, Comprehension, ExprRef, FStringPartRef, InterpolatedStringElement,
-    NodeKind as RuffNode, Number,
-};
+use ruff_python_ast::{AnyNodeRef, Number};
 use ruff_text_size::Ranged as _;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
@@ -128,14 +126,21 @@ pub(in super::super) fn node_fact(
             Ok(numeric_fact(node, source, property).unwrap_or(SyntaxValue::Absent))
         }
         SyntaxProperty::ExpressionPure => {
-            Ok(PurityWalker::expression_pure(node).unwrap_or(SyntaxValue::Absent))
+            Ok(purity::expression_pure(node).unwrap_or(SyntaxValue::Absent))
         }
         SyntaxProperty::ExpressionKey => {
             Ok(expr_key::expression_key(node, source).unwrap_or(SyntaxValue::Absent))
         }
-        SyntaxProperty::ConstantKey => {
-            Ok(constant::constant_key(node).unwrap_or(SyntaxValue::Absent))
-        }
+        SyntaxProperty::ConstantKey => Ok(match constant::evaluate_constant_key(node) {
+            constant::ConstantEvalOutcome::Value(key) => SyntaxValue::Text(key),
+            constant::ConstantEvalOutcome::NoKey(
+                constant::EvalFailure::NotConstant
+                | constant::EvalFailure::NonEquatableNan
+                | constant::EvalFailure::RuntimeError
+                | constant::EvalFailure::LimitExceeded
+                | constant::EvalFailure::Unsupported,
+            ) => SyntaxValue::Absent,
+        }),
         SyntaxProperty::QualifiedName
         | SyntaxProperty::NumericSuffix
         | SyntaxProperty::NumericExact
@@ -238,52 +243,183 @@ fn slice_source(source: SourceText<'_>, start: usize, end: usize) -> &str {
     slice
 }
 
+/// Outcome of inspecting a node-local textual fact without allocating when borrowing suffices.
+pub(in super::super) enum LocalFactBytes<R> {
+    /// Property is inapplicable or absent on this node.
+    Absent,
+    /// Callback executed on borrowed UTF-8 bytes and produced `R`.
+    Found(R),
+    /// Property requires caller's reusable worker-local UTF-8 scratch buffer.
+    NeedsScratch,
+}
+
+/// Inspect a node-local textual fact as borrowed bytes, signaling `NeedsScratch` only when formatting is required.
+#[inline]
+pub(in super::super) fn with_local_fact_bytes<R>(
+    node: AnyNodeRef<'_>,
+    source: SourceText<'_>,
+    property: SyntaxProperty,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> LocalFactBytes<R> {
+    if property == SyntaxProperty::StaticName {
+        return match with_static_name_bytes(node, inspect) {
+            FactBytesLookup::Found(value) => LocalFactBytes::Found(value),
+            FactBytesLookup::Absent => LocalFactBytes::Absent,
+        };
+    }
+    if property == SyntaxProperty::StringDecoded {
+        return match classify_string_decoded(node) {
+            StringDecodedFill::Absent => LocalFactBytes::Absent,
+            StringDecodedFill::Borrowed(text) => LocalFactBytes::Found(inspect(text.as_bytes())),
+            StringDecodedFill::NeedsScratch => LocalFactBytes::NeedsScratch,
+        };
+    }
+    if property == SyntaxProperty::NumericDigits {
+        return match with_numeric_digits_bytes(node, source, inspect) {
+            FactBytesLookup::Found(value) => LocalFactBytes::Found(value),
+            FactBytesLookup::Absent => LocalFactBytes::Absent,
+        };
+    }
+    if matches!(
+        property,
+        SyntaxProperty::ExpressionKey | SyntaxProperty::ConstantKey
+    ) {
+        return LocalFactBytes::NeedsScratch;
+    }
+    LocalFactBytes::Absent
+}
+
+/// Outcome of filling a `StringDecoded` fact without allocating on borrowed string literals.
+enum StringDecodedFill<'a> {
+    /// Node is not a Python string or bytes literal.
+    Absent,
+    /// Borrowed UTF-8 slice directly from the AST (zero allocation).
+    Borrowed(&'a str),
+    /// Decoded content requires caller's reusable UTF-8 scratch buffer (multi-part string or bytes).
+    NeedsScratch,
+}
+
+/// Inspect `SyntaxProperty::StringDecoded` as a borrowed `&str` whenever zero-alloc borrowing suffices.
+#[inline]
+fn classify_string_decoded(node: AnyNodeRef<'_>) -> StringDecodedFill<'_> {
+    if let AnyNodeRef::ExprStringLiteral(expr) = node {
+        StringDecodedFill::Borrowed(expr.value.to_str())
+    } else if let AnyNodeRef::StringLiteral(part) = node {
+        StringDecodedFill::Borrowed(&part.value)
+    } else if matches!(
+        node,
+        AnyNodeRef::ExprBytesLiteral(_) | AnyNodeRef::BytesLiteral(_)
+    ) {
+        StringDecodedFill::NeedsScratch
+    } else {
+        StringDecodedFill::Absent
+    }
+}
+
+/// Write a string or bytes literal's `StringDecoded` text into `out`.
+fn write_string_decoded_into(node: AnyNodeRef<'_>, out: &mut String) -> Flag {
+    out.clear();
+    if let AnyNodeRef::ExprStringLiteral(expr) = node {
+        out.push_str(expr.value.to_str());
+        Flag::Raised
+    } else if let AnyNodeRef::StringLiteral(part) = node {
+        out.push_str(&part.value);
+        Flag::Raised
+    } else if let AnyNodeRef::ExprBytesLiteral(expr) = node {
+        out.extend(expr.value.bytes().map(char::from));
+        Flag::Raised
+    } else if let AnyNodeRef::BytesLiteral(part) = node {
+        out.extend(part.value.iter().copied().map(char::from));
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Write a `StringDecoded`, `ExpressionKey`, or `ConstantKey` fact into reusable `out` scratch.
+pub(in super::super) fn write_scratch_fact(
+    node: AnyNodeRef<'_>,
+    source: SourceText<'_>,
+    property: SyntaxProperty,
+    out: &mut String,
+) -> Flag {
+    if property == SyntaxProperty::StringDecoded {
+        return write_string_decoded_into(node, out);
+    }
+    if property == SyntaxProperty::ExpressionKey {
+        return match expr_key::write_expression_key(node, source, out) {
+            Ok(()) => Flag::Raised,
+            Err(_) => Flag::Lowered,
+        };
+    }
+    if property == SyntaxProperty::ConstantKey {
+        return match constant::write_constant_key(node, out) {
+            constant::ConstantWriteOutcome::Written => Flag::Raised,
+            constant::ConstantWriteOutcome::NoKey(_) => Flag::Lowered,
+        };
+    }
+    Flag::Lowered
+}
+
+/// Inspect `SyntaxProperty::NumericDigits` as borrowed UTF-8 source bytes without allocation.
+#[inline]
+fn with_numeric_digits_bytes<R>(
+    node: AnyNodeRef<'_>,
+    source: SourceText<'_>,
+    mut inspect: impl FnMut(&[u8]) -> R,
+) -> FactBytesLookup<R> {
+    let AnyNodeRef::ExprNumberLiteral(lit) = node else {
+        return FactBytesLookup::Absent;
+    };
+    let start = usize::from(lit.range().start());
+    let end = usize::from(lit.range().end());
+    FactBytesLookup::Found(inspect(slice_source(source, start, end).as_bytes()))
+}
+
 /// Decoded, raw, or escaped string facts for Python string literals.
 fn string_fact(
     node: AnyNodeRef<'_>,
     source: SourceText<'_>,
     property: SyntaxProperty,
 ) -> Result<SyntaxValue, FactMiss> {
-    let (decoded, is_raw, raw_slice) = if let AnyNodeRef::ExprStringLiteral(expr) = node {
-        let start = usize::from(expr.range().start());
-        let end = usize::from(expr.range().end());
-        let is_raw = expr.value.iter().all(|part| part.flags.prefix().is_raw());
+    if property == SyntaxProperty::StringDecoded {
+        return if let AnyNodeRef::ExprStringLiteral(expr) = node {
+            Ok(SyntaxValue::Text(expr.value.to_str().into()))
+        } else if let AnyNodeRef::StringLiteral(part) = node {
+            Ok(SyntaxValue::Text(part.value.as_ref().into()))
+        } else if let AnyNodeRef::ExprBytesLiteral(expr) = node {
+            let decoded: String = expr.value.bytes().map(char::from).collect();
+            Ok(SyntaxValue::Text(decoded.into()))
+        } else if let AnyNodeRef::BytesLiteral(part) = node {
+            let decoded: String = part.value.iter().copied().map(char::from).collect();
+            Ok(SyntaxValue::Text(decoded.into()))
+        } else {
+            Err(FactMiss::Inapplicable)
+        };
+    }
+    let (is_raw, range) = if let AnyNodeRef::ExprStringLiteral(expr) = node {
         (
-            expr.value.to_str().to_owned(),
-            is_raw,
-            slice_source(source, start, end),
+            expr.value.iter().all(|part| part.flags.prefix().is_raw()),
+            expr.range(),
         )
     } else if let AnyNodeRef::StringLiteral(part) = node {
-        let start = usize::from(part.range().start());
-        let end = usize::from(part.range().end());
-        (
-            part.value.to_string(),
-            part.flags.prefix().is_raw(),
-            slice_source(source, start, end),
-        )
+        (part.flags.prefix().is_raw(), part.range())
     } else if let AnyNodeRef::ExprBytesLiteral(expr) = node {
-        let start = usize::from(expr.range().start());
-        let end = usize::from(expr.range().end());
-        let is_raw = expr.value.iter().all(|part| part.flags.prefix().is_raw());
-        let decoded: String = expr.value.bytes().map(char::from).collect();
-        (decoded, is_raw, slice_source(source, start, end))
-    } else if let AnyNodeRef::BytesLiteral(part) = node {
-        let start = usize::from(part.range().start());
-        let end = usize::from(part.range().end());
-        let decoded: String = part.value.iter().copied().map(char::from).collect();
         (
-            decoded,
-            part.flags.prefix().is_raw(),
-            slice_source(source, start, end),
+            expr.value.iter().all(|part| part.flags.prefix().is_raw()),
+            expr.range(),
         )
+    } else if let AnyNodeRef::BytesLiteral(part) = node {
+        (part.flags.prefix().is_raw(), part.range())
     } else {
         return Err(FactMiss::Inapplicable);
     };
-    if property == SyntaxProperty::StringDecoded {
-        Ok(SyntaxValue::Text(decoded.into()))
-    } else if property == SyntaxProperty::StringRaw {
+    if property == SyntaxProperty::StringRaw {
         Ok(SyntaxValue::Number(i64::from(is_raw).into()))
     } else if property == SyntaxProperty::StringEscaped {
+        let start = usize::from(range.start());
+        let end = usize::from(range.end());
+        let raw_slice = slice_source(source, start, end);
         Ok(SyntaxValue::Number(
             i64::from(!is_raw && raw_slice.contains('\\')).into(),
         ))
@@ -335,287 +471,4 @@ fn numeric_fact(
         return Ok(SyntaxValue::Number(value.into()));
     }
     Err(FactMiss::Inapplicable)
-}
-
-/// Worklist item for iterative expression-purity traversal.
-enum PurityWork<'a> {
-    /// Inspect one expression subtree.
-    Expr(ExprRef<'a>),
-    /// Inspect interpolated string elements and nested format specs.
-    Interp(&'a [InterpolatedStringElement]),
-}
-
-/// Iterative expression-purity checker owning its explicit traversal worklist.
-struct PurityWalker<'a> {
-    /// Pending sub-expressions and interpolated string element slices.
-    stack: Vec<PurityWork<'a>>,
-}
-
-impl<'a> PurityWalker<'a> {
-    /// Queue comprehension body and generator clause sub-expressions.
-    fn push_comp_node(&mut self, expr: ExprRef<'a>) {
-        let clauses: &[Comprehension] = if let ExprRef::ListComp(item) = expr {
-            self.stack
-                .push(PurityWork::Expr(ExprRef::from(item.elt.as_ref())));
-            &item.generators
-        } else if let ExprRef::SetComp(item) = expr {
-            self.stack
-                .push(PurityWork::Expr(ExprRef::from(item.elt.as_ref())));
-            &item.generators
-        } else if let ExprRef::Generator(item) = expr {
-            self.stack
-                .push(PurityWork::Expr(ExprRef::from(item.elt.as_ref())));
-            &item.generators
-        } else if let ExprRef::DictComp(item) = expr {
-            if let Some(key) = &item.key {
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(key.as_ref())));
-            }
-            self.stack
-                .push(PurityWork::Expr(ExprRef::from(item.value.as_ref())));
-            &item.generators
-        } else {
-            return;
-        };
-        for clause in clauses {
-            self.stack
-                .push(PurityWork::Expr(ExprRef::from(&clause.target)));
-            self.stack
-                .push(PurityWork::Expr(ExprRef::from(&clause.iter)));
-            self.stack.extend(
-                clause
-                    .ifs
-                    .iter()
-                    .map(|cond| PurityWork::Expr(ExprRef::from(cond))),
-            );
-        }
-    }
-
-    /// Queue child expressions for scalar-nesting, sequence, operator, and lambda nodes.
-    fn push_simple(&mut self, expr: ExprRef<'a>) {
-        match expr {
-            ExprRef::Lambda(lam) => {
-                if let Some(params) = &lam.parameters {
-                    self.stack.extend(
-                        params
-                            .posonlyargs
-                            .iter()
-                            .chain(&params.args)
-                            .chain(&params.kwonlyargs)
-                            .filter_map(|param| param.default.as_deref())
-                            .map(|default| PurityWork::Expr(ExprRef::from(default))),
-                    );
-                }
-            }
-            ExprRef::BoolOp(item) => self.stack.extend(
-                item.values
-                    .iter()
-                    .map(|val| PurityWork::Expr(ExprRef::from(val))),
-            ),
-            ExprRef::BinOp(item) => {
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(item.left.as_ref())));
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(item.right.as_ref())));
-            }
-            ExprRef::UnaryOp(item) => {
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(item.operand.as_ref())));
-            }
-            ExprRef::If(item) => {
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(item.test.as_ref())));
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(item.body.as_ref())));
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(item.orelse.as_ref())));
-            }
-            ExprRef::Set(item) => self.stack.extend(
-                item.elts
-                    .iter()
-                    .map(|elt| PurityWork::Expr(ExprRef::from(elt))),
-            ),
-            ExprRef::List(item) => self.stack.extend(
-                item.elts
-                    .iter()
-                    .map(|elt| PurityWork::Expr(ExprRef::from(elt))),
-            ),
-            ExprRef::Tuple(item) => self.stack.extend(
-                item.elts
-                    .iter()
-                    .map(|elt| PurityWork::Expr(ExprRef::from(elt))),
-            ),
-            ExprRef::Compare(item) => self.stack.extend(
-                item.operands
-                    .iter()
-                    .map(|op| PurityWork::Expr(ExprRef::from(op))),
-            ),
-            ExprRef::Attribute(item) => {
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(item.value.as_ref())));
-            }
-            ExprRef::Subscript(item) => {
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(item.value.as_ref())));
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(item.slice.as_ref())));
-            }
-            ExprRef::Starred(item) => {
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(item.value.as_ref())));
-            }
-            ExprRef::Call(_)
-            | ExprRef::Await(_)
-            | ExprRef::Yield(_)
-            | ExprRef::YieldFrom(_)
-            | ExprRef::Named(_)
-            | ExprRef::ListComp(_)
-            | ExprRef::SetComp(_)
-            | ExprRef::Generator(_)
-            | ExprRef::DictComp(_)
-            | ExprRef::Dict(_)
-            | ExprRef::Slice(_)
-            | ExprRef::FString(_)
-            | ExprRef::TString(_)
-            | ExprRef::StringLiteral(_)
-            | ExprRef::BytesLiteral(_)
-            | ExprRef::NumberLiteral(_)
-            | ExprRef::BooleanLiteral(_)
-            | ExprRef::NoneLiteral(_)
-            | ExprRef::EllipsisLiteral(_)
-            | ExprRef::Name(_)
-            | ExprRef::IpyEscapeCommand(_) => {}
-        }
-    }
-
-    /// Queue compound collection, slice, and interpolated-string sub-expressions.
-    fn push_compound(&mut self, expr: ExprRef<'a>) {
-        if let ExprRef::Dict(node) = expr {
-            for item in &node.items {
-                if let Some(key) = &item.key {
-                    self.stack.push(PurityWork::Expr(ExprRef::from(key)));
-                }
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(&item.value)));
-            }
-        } else if let ExprRef::Slice(node) = expr {
-            if let Some(lower) = &node.lower {
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(lower.as_ref())));
-            }
-            if let Some(upper) = &node.upper {
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(upper.as_ref())));
-            }
-            if let Some(step) = &node.step {
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(step.as_ref())));
-            }
-        } else if let ExprRef::FString(node) = expr {
-            for part in &node.value {
-                if let FStringPartRef::FString(fstr) = part {
-                    self.stack.push(PurityWork::Interp(&fstr.elements));
-                }
-            }
-        } else if let ExprRef::TString(node) = expr {
-            for tstr in &node.value {
-                self.stack.push(PurityWork::Interp(&tstr.elements));
-            }
-        } else {
-            // Other expression variants are handled directly in `expression_pure`.
-        }
-    }
-
-    /// Queue interpolated string elements.
-    fn push_interp(&mut self, elements: &'a [InterpolatedStringElement]) {
-        for element in elements {
-            if let InterpolatedStringElement::Interpolation(interp) = element {
-                self.stack
-                    .push(PurityWork::Expr(ExprRef::from(interp.expression.as_ref())));
-                if let Some(spec) = &interp.format_spec {
-                    self.stack.push(PurityWork::Interp(&spec.elements));
-                }
-            }
-        }
-    }
-
-    /// Pure-expression predicate over Python `Expr` nodes.
-    ///
-    /// Evaluating a `lambda` creates a function object without executing its body; only default
-    /// parameter values are evaluated at creation time.
-    fn expression_pure(node: AnyNodeRef<'a>) -> Result<SyntaxValue, FactMiss> {
-        let root = node.as_expr_ref().ok_or(FactMiss::Inapplicable)?;
-        if matches!(
-            node.kind(),
-            RuffNode::ExprCall
-                | RuffNode::ExprAwait
-                | RuffNode::ExprYield
-                | RuffNode::ExprYieldFrom
-                | RuffNode::ExprNamed
-        ) {
-            return Ok(SyntaxValue::Number(0_i64.into()));
-        }
-        if matches!(
-            root,
-            ExprRef::StringLiteral(_)
-                | ExprRef::BytesLiteral(_)
-                | ExprRef::NumberLiteral(_)
-                | ExprRef::BooleanLiteral(_)
-                | ExprRef::NoneLiteral(_)
-                | ExprRef::EllipsisLiteral(_)
-                | ExprRef::Name(_)
-                | ExprRef::IpyEscapeCommand(_)
-        ) {
-            return Ok(SyntaxValue::Number(1_i64.into()));
-        }
-        let mut walker = Self {
-            stack: Vec::with_capacity(8_usize),
-        };
-        walker.stack.push(PurityWork::Expr(root));
-        while let Some(work) = walker.stack.pop() {
-            let expr = match work {
-                PurityWork::Expr(expr) => expr,
-                PurityWork::Interp(elements) => {
-                    walker.push_interp(elements);
-                    continue;
-                }
-            };
-            match expr {
-                ExprRef::Call(_)
-                | ExprRef::Await(_)
-                | ExprRef::Yield(_)
-                | ExprRef::YieldFrom(_)
-                | ExprRef::Named(_) => return Ok(SyntaxValue::Number(0_i64.into())),
-                ExprRef::ListComp(_)
-                | ExprRef::SetComp(_)
-                | ExprRef::Generator(_)
-                | ExprRef::DictComp(_) => walker.push_comp_node(expr),
-                ExprRef::Dict(_)
-                | ExprRef::Slice(_)
-                | ExprRef::FString(_)
-                | ExprRef::TString(_) => walker.push_compound(expr),
-                ExprRef::Lambda(_)
-                | ExprRef::BoolOp(_)
-                | ExprRef::BinOp(_)
-                | ExprRef::UnaryOp(_)
-                | ExprRef::If(_)
-                | ExprRef::Set(_)
-                | ExprRef::List(_)
-                | ExprRef::Tuple(_)
-                | ExprRef::Compare(_)
-                | ExprRef::Attribute(_)
-                | ExprRef::Subscript(_)
-                | ExprRef::Starred(_) => walker.push_simple(expr),
-                ExprRef::StringLiteral(_)
-                | ExprRef::BytesLiteral(_)
-                | ExprRef::NumberLiteral(_)
-                | ExprRef::BooleanLiteral(_)
-                | ExprRef::NoneLiteral(_)
-                | ExprRef::EllipsisLiteral(_)
-                | ExprRef::Name(_)
-                | ExprRef::IpyEscapeCommand(_) => {}
-            }
-        }
-        Ok(SyntaxValue::Number(1_i64.into()))
-    }
 }

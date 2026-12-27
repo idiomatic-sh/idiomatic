@@ -7,7 +7,7 @@ use super::super::super::types::{
 };
 use super::super::trie_select;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
-use crate::direct_match::concepts::vm_ir::trie::{KindLut, TrieNode};
+use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, KindLut, TrieNode};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{FieldCode, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{EdgePath, Seal};
@@ -199,6 +199,7 @@ impl<'a> FieldPartition<'a> {
         let by_kind = std::mem::take(&mut self.by_kind);
         let mut pairs: Vec<(u16, TrieId)> =
             Vec::with_capacity(by_kind.len().min(usize::from(u16::MAX)));
+        let mut branch_cids = Vec::with_capacity(by_kind.len());
         for (kind_idx, sub) in by_kind.into_iter().enumerate() {
             if sub.is_empty() {
                 continue;
@@ -206,6 +207,9 @@ impl<'a> FieldPartition<'a> {
             if pairs.len() < usize::from(u16::MAX)
                 && let Ok(ku) = u16::try_from(kind_idx)
             {
+                for entry in &sub {
+                    branch_cids.push(entry.cid.0);
+                }
                 pairs.push((ku, state.build_node(&sub, child_ctx)));
             } else {
                 self.any_kind_entries.extend(sub);
@@ -220,6 +224,9 @@ impl<'a> FieldPartition<'a> {
             {
                 let next = state.build_node(&sub, fb_ctx);
                 if next != TRIE_EMPTY {
+                    for entry in &sub {
+                        branch_cids.push(entry.cid.0);
+                    }
                     let wrapped =
                         state.alloc(TrieNode::ResetToRoot { next }, trie_select::live_set(&sub));
                     pairs.push((ku, wrapped));
@@ -228,7 +235,7 @@ impl<'a> FieldPartition<'a> {
                 self.through_present.extend(sub);
             }
         }
-        KindLut::from(pairs)
+        KindLut::from_pairs(pairs, ClauseSet::from(branch_cids))
     }
 
     /// Compile the `any_kind` branch of `TrieNode::Field`, routing through-wrapped entries to

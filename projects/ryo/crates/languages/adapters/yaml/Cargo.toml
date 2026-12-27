@@ -16,9 +16,10 @@ autotests = false
 name = "ryo_yaml"
 
 [dependencies]
-oxc-yaml-parser = "=0.0.10"
 rustc-hash.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.4.0" }
+ryo_parser = { package = "idiomatic-sh-ryo-parser", path = "../../parsers/interface", version = "0.4.0" }
+ryo_parser_yaml = { package = "idiomatic-sh-ryo-parser-yaml", path = "../../parsers/adapters/yaml", version = "0.4.0" }
 strum.workspace = true
 
 [dev-dependencies]

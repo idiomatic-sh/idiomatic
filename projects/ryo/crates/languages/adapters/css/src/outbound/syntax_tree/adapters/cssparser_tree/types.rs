@@ -42,9 +42,24 @@ pub(super) struct CssSlice<'a>(pub &'a str);
 #[derive(Debug)]
 pub(crate) struct CssTextBuffer(pub String);
 
-/// Reusable expression-key normalization buffer.
+/// Reusable expression-key normalization scratch buffers retained across queries and files.
 #[derive(Debug)]
-pub(super) struct ShapeBuffer(pub String);
+pub(crate) struct ExprKeyScratch {
+    /// Normalized expression-key UTF-8 buffer.
+    pub(crate) buf: String,
+    /// Open-block closing delimiter stack for iterative normalization.
+    pub(crate) delims: Vec<CloseDelim>,
+}
+
+impl ExprKeyScratch {
+    /// Construct an empty expression-key scratch without eager heap allocation.
+    pub(crate) const fn new() -> Self {
+        Self {
+            buf: String::new(),
+            delims: Vec::new(),
+        }
+    }
+}
 
 /// Byte offset inside the BOM-stripped UTF-8 stylesheet slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -76,7 +91,7 @@ pub(super) struct CssFloat(pub f64);
 
 /// Closing delimiter character (`)`, `]`, or `}`) for normalized nested blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct CloseDelim(pub char);
+pub(crate) struct CloseDelim(pub char);
 
 /// Zero-copy opaque handle identifying one node in `CssStorage::nodes`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -179,6 +194,8 @@ pub(crate) struct CssStorage {
     pub(crate) open_stack: Vec<OpenFrame>,
     /// Syntax recovery diagnostic spans collected during parsing.
     pub(crate) diagnostics: Vec<ByteSpan>,
+    /// Reusable pool of expression-key normalization scratch buffers (supports reentrant joins).
+    pub(crate) expr_key_pool: Vec<ExprKeyScratch>,
 }
 
 /// Inputs bundled to construct a borrowed `CssTreeService` through `TreeSession`.
@@ -189,6 +206,8 @@ pub(super) struct CssTreeInput<'a, I> {
     pub decoded_text: CssSlice<'a>,
     /// Borrowed syntax diagnostic spans.
     pub diagnostics: &'a [ByteSpan],
+    /// Borrowed reusable expression-key normalization scratch pool.
+    pub expr_key_pool: &'a mut Vec<ExprKeyScratch>,
     /// Borrowed UTF-8 stylesheet text after optional BOM.
     pub source: CssSource<'a>,
     /// Optional leading BOM byte shift.
@@ -205,6 +224,8 @@ pub(super) struct CssViewSpec<'a> {
     pub decoded_text: CssSlice<'a>,
     /// Borrowed syntax diagnostic spans.
     pub diagnostics: &'a [ByteSpan],
+    /// Borrowed reusable expression-key normalization scratch pool.
+    pub expr_key_pool: &'a mut Vec<ExprKeyScratch>,
     /// Borrowed UTF-8 stylesheet text after optional BOM.
     pub source: CssSource<'a>,
     /// Optional leading BOM byte shift.

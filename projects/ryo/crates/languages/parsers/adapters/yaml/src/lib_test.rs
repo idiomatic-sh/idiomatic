@@ -1,0 +1,356 @@
+//! Contract invariant proofs, 128 KiB stack probes (depths 250 & 1,000), and YAML 1.2 unit tests.
+
+use crate::{
+    RETAIN_COMMENT_CAP, RETAIN_NODE_CAP, RETAIN_PARSE_FRAME_CAP, YamlBlockChomp, YamlBlockStyle,
+    YamlField, YamlLexToken, YamlNodeFlagEntry, YamlNodeFlags, YamlNodeKind, YamlParser,
+    YamlSession, YamlStorage, YamlTokenState, lookup_node_flag,
+};
+use ryo_parser::{
+    FlatNode, FlatPreorderWalk, FlatVisitorServicePort, LeafClass, NodeIndex, ParseError,
+    ParserContractSamples, ParserServicePort as _, ParserSessionServicePort as _, ParserSource,
+    ParserStorageServicePort as _, STACK_PROBE_BYTES, SourceOffset, WalkControl, WalkInterest,
+    check_parser_invariants, offset_to_usize, validate_flat_tree,
+};
+
+struct AuditVisitor<'a> {
+    yaml: &'a str,
+    flags: &'a [YamlNodeFlagEntry],
+    entered: usize,
+    left: usize,
+    directives: Vec<(YamlNodeKind, &'a str)>,
+    doc_flags: Vec<YamlNodeFlags>,
+    escapes: usize,
+}
+
+impl FlatVisitorServicePort<YamlNodeKind, YamlField> for AuditVisitor<'_> {
+    type Error = ();
+
+    fn interest(&self, _kind: YamlNodeKind) -> WalkInterest {
+        WalkInterest::Visit
+    }
+
+    fn enter(
+        &mut self,
+        index: NodeIndex,
+        node: FlatNode<YamlNodeKind, YamlField>,
+    ) -> Result<WalkControl, Self::Error> {
+        self.entered += 1_usize;
+        if node.kind() == YamlNodeKind::Document {
+            self.doc_flags.push(lookup_node_flag(self.flags, index));
+        }
+        Ok(WalkControl::Descend)
+    }
+
+    fn enter_ancestor(
+        &mut self,
+        _index: NodeIndex,
+        _kind: YamlNodeKind,
+    ) -> Result<WalkControl, Self::Error> {
+        Ok(WalkControl::Descend)
+    }
+
+    fn visit_leaf(
+        &mut self,
+        _index: NodeIndex,
+        node: FlatNode<YamlNodeKind, YamlField>,
+    ) -> Result<(), Self::Error> {
+        let start = offset_to_usize(node.start()).expect("start");
+        let end = offset_to_usize(node.end()).expect("end");
+        let slice = self.yaml.get(start..end).expect("valid UTF-8 slice");
+        if matches!(
+            node.kind(),
+            YamlNodeKind::YamlVersion
+                | YamlNodeKind::TagHandle
+                | YamlNodeKind::TagPrefix
+                | YamlNodeKind::DirectiveName
+                | YamlNodeKind::DirectiveParameter
+        ) {
+            self.directives.push((node.kind(), slice));
+        }
+        if node.kind() == YamlNodeKind::EscapeSequence {
+            self.escapes += 1_usize;
+        }
+        Ok(())
+    }
+
+    fn leave(&mut self, _index: NodeIndex) {
+        self.left += 1_usize;
+    }
+}
+
+fn build_deep_flow_seq(depth: usize) -> String {
+    format!("{}leaf{}\n", "[".repeat(depth), "]".repeat(depth))
+}
+
+fn build_deep_unclosed_flow_seq(depth: usize) -> String {
+    format!("{}leaf\n", "[".repeat(depth))
+}
+
+fn build_deep_flow_map(depth: usize) -> String {
+    format!("{}1{}\n", "{a: ".repeat(depth), "}".repeat(depth))
+}
+
+fn build_deep_json_map(depth: usize) -> String {
+    format!("{}1{}\n", "{\"a\":".repeat(depth), "}".repeat(depth))
+}
+
+fn build_deep_block_seq(depth: usize) -> String {
+    format!("{}leaf\n", "- ".repeat(depth))
+}
+
+fn build_deep_block_map(depth: usize) -> String {
+    let mut out = String::with_capacity(depth * (depth / 2_usize + 4_usize));
+    for level in 0_usize..depth {
+        for _ in 0_usize..level {
+            out.push(' ');
+        }
+        out.push_str("k:\n");
+    }
+    for _ in 0_usize..depth {
+        out.push(' ');
+    }
+    out.push_str("leaf\n");
+    out
+}
+
+fn run_on_128k_stack(name: &'static str, work: impl FnOnce() + Send + 'static) {
+    let handle = std::thread::Builder::new()
+        .name(name.to_owned())
+        .stack_size(STACK_PROBE_BYTES)
+        .spawn(work)
+        .expect("spawn 128 KiB stack thread");
+    handle
+        .join()
+        .expect("128 KiB stack thread must not overflow");
+}
+
+#[test]
+fn parser_satisfies_shared_contract_invariants() {
+    assert_eq!(
+        size_of::<FlatNode<YamlNodeKind, YamlField>>(),
+        16_usize,
+        "FlatNode<YamlNodeKind, YamlField> must stay compact at 16 bytes"
+    );
+
+    let deep_valid_250 = build_deep_flow_seq(250_usize);
+    let deep_valid_1000 = build_deep_flow_seq(1_000_usize);
+    let deep_unclosed_250 = build_deep_unclosed_flow_seq(250_usize);
+    let deep_unclosed_1000 = build_deep_unclosed_flow_seq(1_000_usize);
+    let huge_valid_sample = "- item: 1 # oversized line\n".repeat(RETAIN_NODE_CAP / 3_usize);
+
+    let valid_samples = [
+        ParserSource::from(""),
+        ParserSource::from("\u{FEFF}ok: true\n"),
+        ParserSource::from(
+            "%YAML 1.2\n%TAG !e! tag:example.com,2000:app/\n---\na: 1\n---\nb: 2\n...\n",
+        ),
+        ParserSource::from(
+            "plain: hello\nint: 0x10\noct: 0o77\nflt: .inf\nnullv: ~\nboolv: true\n",
+        ),
+        ParserSource::from(
+            "dq: \"hi\\n\\u0041\\U0001F680\"\nsq: 'it''s'\nblk: >2-\n    indented\n  normal\n",
+        ),
+        ParserSource::from(
+            "flow: [1, {a: [2, 3]}, {lone}]\ncomplex:\n  ? [x, y]\n  : &anc !tag val\n  ref: *anc\n",
+        ),
+        ParserSource::from("utf8: \"café 🚀 日本語\"\n# trailing comment 🚀\n"),
+    ];
+    let malformed_samples = [
+        ParserSource::from("["),
+        ParserSource::from("{"),
+        ParserSource::from("a: [1, 2}\n"),
+        ParserSource::from("a: \"unterminated\n"),
+        ParserSource::from("a: 'unterminated\n"),
+        ParserSource::from("a: \"bad\\q\"\n"),
+        ParserSource::from("a: \"🚀unterminated"),
+        ParserSource::from("%YAML 1.2\na: 1\n"),
+        ParserSource::from("a:\n\t- bad_tab_indent\n"),
+        ParserSource::from("a: |0\n  bad\n"),
+    ];
+
+    let samples = ParserContractSamples {
+        valid_samples: &valid_samples,
+        malformed_samples: &malformed_samples,
+        deep_valid_250: ParserSource::from(deep_valid_250.as_str()),
+        deep_valid_1000: ParserSource::from(deep_valid_1000.as_str()),
+        deep_unclosed_250: ParserSource::from(deep_unclosed_250.as_str()),
+        deep_unclosed_1000: ParserSource::from(deep_unclosed_1000.as_str()),
+        huge_valid_sample: ParserSource::from(huge_valid_sample.as_str()),
+        small_valid_sample: ParserSource::from("ok: true\n"),
+        max_retained_capacity: YamlStorage::retained_elements_cap(),
+    };
+
+    check_parser_invariants(&YamlParser, &samples).expect("YAML parser contract invariants hold");
+}
+
+#[test]
+fn deep_nesting_all_yaml_shapes_run_on_128_kib_stack() {
+    run_on_128k_stack("ryo-parser-yaml-128k-all-shapes", || {
+        let parser = YamlParser;
+        let mut storage = parser.storage();
+
+        for depth in [250_usize, 1_000_usize] {
+            for sample in [
+                build_deep_flow_seq(depth),
+                build_deep_flow_map(depth),
+                build_deep_json_map(depth),
+                build_deep_block_seq(depth),
+                build_deep_block_map(depth),
+            ] {
+                let src = ParserSource::from(sample.as_str());
+                let mut session = YamlSession::from((&parser, &mut storage));
+                let parsed = session.parse(src).expect("deep valid YAML must parse");
+                validate_flat_tree(parsed.tree, src).expect("deep valid YAML tree invariants");
+                assert!(usize::from(parsed.tree.node_count()) > depth * 2_usize);
+            }
+
+            for bad in [
+                build_deep_unclosed_flow_seq(depth),
+                format!("{}leaf\n", "{a: ".repeat(depth)),
+            ] {
+                let src = ParserSource::from(bad.as_str());
+                let mut session = YamlSession::from((&parser, &mut storage));
+                let err = session
+                    .parse(src)
+                    .expect_err("deep unclosed YAML must reject");
+                assert!(matches!(err, ParseError::Syntax { .. }));
+            }
+        }
+
+        storage.reset_storage();
+        assert!(storage.retained_bytes() <= YamlStorage::retained_bytes_cap());
+    });
+}
+
+#[test]
+fn directives_bom_block_scalars_comments_and_walker_match_yaml_1_2() {
+    let yaml = concat!(
+        "\u{FEFF}",
+        "%YAML 1.2\n",
+        "%TAG !e! tag:example.com,2000:app/\n",
+        "%CUSTOM p1 p2\n",
+        "---\n",
+        "# top comment\n",
+        "msg: >2-\n",
+        "    indented\n",
+        "  normal\n",
+        "esc: \"hi\\n\"\n",
+        "sq: 'it''s'\n",
+        "...\n",
+    );
+    let parser = YamlParser;
+    let mut storage = parser.storage();
+    let src = ParserSource::from(yaml);
+    {
+        let mut session = YamlSession::from((&parser, &mut storage));
+        let parsed = session.parse(src).expect("parse full YAML fixture");
+        assert_eq!(parsed.extra.block_scalar_count, 1_usize);
+        assert_eq!(parsed.extra.comment_count, 1_usize);
+    }
+
+    let view = storage.view();
+    let root = view.tree.root().expect("root node");
+    assert_eq!(root.kind(), YamlNodeKind::Stream);
+    assert_eq!(root.start(), SourceOffset::ZERO);
+    assert_eq!(offset_to_usize(root.end()).expect("offset"), yaml.len());
+
+    assert_eq!(view.block_scalars.len(), 1_usize);
+    let blk = view.block_scalars[0];
+    assert_eq!(blk.style, YamlBlockStyle::Folded);
+    assert_eq!(blk.chomp, YamlBlockChomp::Strip);
+    assert_eq!(blk.content_indent, 2_u32);
+
+    assert_eq!(view.comment_spans.len(), 1_usize);
+    let cspan = view.comment_spans[0];
+    let c_start = offset_to_usize(cspan.start).expect("start");
+    let c_end = offset_to_usize(cspan.end).expect("end");
+    assert_eq!(yaml.get(c_start..c_end), Some("# top comment"));
+
+    let mut visitor = AuditVisitor {
+        yaml,
+        flags: view.node_flags,
+        entered: 0_usize,
+        left: 0_usize,
+        directives: Vec::new(),
+        doc_flags: Vec::new(),
+        escapes: 0_usize,
+    };
+    FlatPreorderWalk::new(view.tree, &mut visitor)
+        .run()
+        .expect("iterative walk succeeds");
+    assert_eq!(visitor.entered, visitor.left);
+    assert_eq!(visitor.doc_flags, vec![YamlNodeFlags::DocHasBoth]);
+    assert_eq!(visitor.escapes, 2_usize);
+    assert_eq!(
+        visitor.directives,
+        vec![
+            (YamlNodeKind::YamlVersion, "1.2"),
+            (YamlNodeKind::TagHandle, "!e!"),
+            (YamlNodeKind::TagPrefix, "tag:example.com,2000:app/"),
+            (YamlNodeKind::DirectiveName, "%CUSTOM"),
+            (YamlNodeKind::DirectiveParameter, "p1"),
+            (YamlNodeKind::DirectiveParameter, "p2"),
+        ]
+    );
+    assert_eq!(YamlNodeKind::StringScalar.leaf_class(), LeafClass::Leaf);
+    assert_eq!(YamlNodeKind::BlockMapping.leaf_class(), LeafClass::Branch);
+    assert_eq!(
+        view.present_tokens.contains(YamlLexToken::DocStart),
+        YamlTokenState::Present
+    );
+    assert_eq!(
+        view.present_tokens.contains(YamlLexToken::DocEnd),
+        YamlTokenState::Present
+    );
+    assert_eq!(
+        view.present_tokens.contains(YamlLexToken::Greater),
+        YamlTokenState::Present
+    );
+    assert_eq!(
+        view.present_tokens.contains(YamlLexToken::Comma),
+        YamlTokenState::Absent
+    );
+}
+
+#[test]
+fn parse_frames_shrink_before_walk_and_count_toward_retained_capacity() {
+    let parser = YamlParser;
+    let mut storage = parser.storage();
+    let deep = build_deep_flow_seq(RETAIN_PARSE_FRAME_CAP.saturating_mul(4_usize));
+    {
+        let mut session = YamlSession::from((&parser, &mut storage));
+        let _parsed = session
+            .parse(ParserSource::from(deep.as_str()))
+            .expect("deep sequence parses");
+    }
+    assert!(
+        storage.parse_frames.capacity() <= RETAIN_PARSE_FRAME_CAP,
+        "parse_frames must shrink back to RETAIN_PARSE_FRAME_CAP before lending ParsedTree"
+    );
+    let cap_before = usize::from(storage.retained_capacity());
+    storage.parse_frames.reserve_exact(1_024_usize);
+    let cap_after = usize::from(storage.retained_capacity());
+    assert!(
+        cap_after > cap_before,
+        "retained_capacity must account for parse_frames capacity (NP-23)"
+    );
+    storage.reset_storage();
+    assert!(storage.parse_frames.capacity() <= RETAIN_PARSE_FRAME_CAP);
+    assert!(storage.retained_capacity() <= YamlStorage::retained_elements_cap());
+}
+
+#[test]
+fn oversized_comment_stream_shrinks_back_to_bounded_cap() {
+    let parser = YamlParser;
+    let mut storage = parser.storage();
+    let many_comments = "- item: 1 # comment\n".repeat(RETAIN_COMMENT_CAP.saturating_mul(2_usize));
+    {
+        let mut session = YamlSession::from((&parser, &mut storage));
+        let parsed = session
+            .parse(ParserSource::from(many_comments.as_str()))
+            .expect("many comments parse");
+        assert!(parsed.extra.comment_count > RETAIN_COMMENT_CAP);
+    }
+    storage.reset_storage();
+    assert!(storage.retained_bytes() <= YamlStorage::retained_bytes_cap());
+}

@@ -41,7 +41,7 @@ pub(crate) mod contract;
 mod engines;
 
 pub(crate) use engines::{
-    FailingEngine, empty_request, expected_quiet_report, quiet_request, stub_engine,
+    empty_request, expected_quiet_report, failing_sealed_query, quiet_request, stub_sealed_query,
 };
 
 /// Kind code for `module` root node.
@@ -378,6 +378,17 @@ fn parse_demo_source(source: &[u8]) -> (MockTree, SyntaxAcceptance, Vec<ByteSpan
     (MockTree { nodes }, SyntaxAcceptance::Accepted, Vec::new())
 }
 
+/// Fault-injection behavior configured on [`MockSyntaxProvider`] for dependency-substitution tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProviderFaultMode {
+    /// Parse and emit syntax trees normally.
+    Normal,
+    /// Trigger path-keyed errors and panics for worker-error precedence tests.
+    SelectiveFailures,
+    /// Always fail `open_tree` with `WalkError::Library`.
+    AlwaysLibraryError,
+}
+
 /// Real `SyntaxTreeProviderServicePort + PolicyServicePort` test provider counting `open_tree` calls.
 #[derive(Clone, Debug)]
 pub(crate) struct MockSyntaxProvider {
@@ -385,8 +396,8 @@ pub(crate) struct MockSyntaxProvider {
     pub(crate) opens: Arc<AtomicUsize>,
     /// Provider capability mask validated at compile time.
     pub(crate) capabilities: ProviderCapabilities,
-    /// Whether path-triggered selective errors/panics are enabled for worker-failure tests.
-    pub(crate) selective_failures: Flag,
+    /// Fault-injection mode for testing walk error and panic handling.
+    pub(crate) fault_mode: ProviderFaultMode,
 }
 
 impl Default for MockSyntaxProvider {
@@ -412,7 +423,7 @@ impl MockSyntaxProvider {
         Self {
             opens,
             capabilities: Self::default_capabilities(),
-            selective_failures: Flag::Lowered,
+            fault_mode: ProviderFaultMode::Normal,
         }
     }
 
@@ -421,7 +432,16 @@ impl MockSyntaxProvider {
         Self {
             opens,
             capabilities: Self::default_capabilities(),
-            selective_failures: Flag::Raised,
+            fault_mode: ProviderFaultMode::SelectiveFailures,
+        }
+    }
+
+    /// Construct a mock provider that always returns `WalkError::Library` on `open_tree`.
+    pub(crate) fn always_failing() -> Self {
+        Self {
+            opens: Arc::new(AtomicUsize::new(0_usize)),
+            capabilities: Self::default_capabilities(),
+            fault_mode: ProviderFaultMode::AlwaysLibraryError,
         }
     }
 }
@@ -458,17 +478,21 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for MockSession<'_
         source: ByteSlice<'_>,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let _prev = self.0.opens.fetch_add(1_usize, Ordering::Relaxed);
-        if self.0.selective_failures == Flag::Raised {
-            let path: &str = file.into();
-            if path == "src/err_low.demo" {
-                return Err(WalkError::Unsupported);
-            }
-            assert_ne!(
-                path, "src/panic_high.demo",
-                "simulated worker panic on high-index large file"
-            );
-            if path == "src/err_high.demo" {
-                return Err(WalkError::Library);
+        match self.0.fault_mode {
+            ProviderFaultMode::Normal => {}
+            ProviderFaultMode::AlwaysLibraryError => return Err(WalkError::Library),
+            ProviderFaultMode::SelectiveFailures => {
+                let path: &str = file.into();
+                if path == "src/err_low.demo" {
+                    return Err(WalkError::Unsupported);
+                }
+                assert_ne!(
+                    path, "src/panic_high.demo",
+                    "simulated worker panic on high-index large file"
+                );
+                if path == "src/err_high.demo" {
+                    return Err(WalkError::Library);
+                }
             }
         }
         let bytes: &[u8] = source.into();

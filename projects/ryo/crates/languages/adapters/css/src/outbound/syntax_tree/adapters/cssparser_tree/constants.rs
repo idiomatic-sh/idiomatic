@@ -33,6 +33,15 @@ pub(super) const SOFT_CAP_NODES: usize = 4_096;
 /// Maximum retained decoded text buffer capacity in worker storage across files (`16 KiB`).
 pub(super) const SOFT_CAP_TEXT_BYTES: usize = 16 * 1024;
 
+/// Maximum retained expression-key scratch UTF-8 buffer capacity per pool slot (`4 KiB`).
+pub(super) const SOFT_CAP_EXPR_KEY_BYTES: usize = 4 * 1024;
+
+/// Maximum retained expression-key delimiter stack capacity per pool slot.
+pub(super) const SOFT_CAP_EXPR_DELIMS: usize = 64;
+
+/// Maximum number of reusable expression-key scratch slots retained in worker storage.
+pub(super) const SOFT_CAP_EXPR_KEY_SLOTS: usize = 2;
+
 /// CSS at-rules whose curly block holds declarations and/or nested rules per CSS specifications.
 pub(super) const RULE_BODY_AT_RULES: &[&str] = &[
     "media",

@@ -2,7 +2,9 @@
 
 mod deltas;
 
-use super::super::constants::{KF_ACTIVE, KF_CACHE_TOKS, WORD_BITS, WORD_MASK, WORD_SHIFT};
+use super::super::constants::{
+    KF_ACTIVE, KF_CACHE_TOKS, KF_DESCEND, WORD_BITS, WORD_MASK, WORD_SHIFT,
+};
 use super::super::types::AdmitTables;
 use crate::direct_match::concepts::vm_ir::trie::ClauseSet;
 use crate::direct_match::errors::DirectCompileError;
@@ -18,6 +20,10 @@ use crate::direct_match::schema::{
 use rustc_hash::FxHashMap;
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::MatchExtent;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Process-wide monotonic non-zero program identity counter for prepared-table cache validation.
+static NEXT_PROGRAM_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Inputs required to precompute base-admit bitsets and per-clause screening deltas.
 pub(super) struct AdmitTableInputs<'a> {
@@ -439,10 +445,12 @@ struct BaseTrieAndKindTables {
     kind_tok_counts: Vec<KindTokCount>,
 }
 
-/// Computes base-admitted trie liveness and per-kind token flags/counts.
+/// Computes base-admitted trie liveness and per-kind token/descend flags/counts.
 fn build_base_trie_and_kind_tables(
     inputs: &AdmitTableInputs<'_>,
     base_admitted_bits: &[u64],
+    base_descend: &DescendBits,
+    base_descend_unknown: Flag,
 ) -> Result<BaseTrieAndKindTables, DirectCompileError> {
     let kind_count = inputs.emit_by_kind.len();
     let mut trie_live = vec![BitWord(0); inputs.node_live.len().div_ceil(WORD_BITS)];
@@ -464,6 +472,19 @@ fn build_base_trie_and_kind_tables(
             .ok_or(DirectCompileError::InvalidCapture)?;
         kind_tok_counts.push(KindTokCount(tok_u16));
         let mut kf = 0_u8;
+        if kidx < 1024 {
+            if base_descend
+                .0
+                .get(kidx >> u32::from(WORD_SHIFT))
+                .is_some_and(|&word| (word & (1_u64 << (kidx & usize::from(WORD_MASK)))) != 0)
+            {
+                kf |= KF_DESCEND;
+            }
+        } else if base_descend_unknown == Flag::Raised {
+            kf |= KF_DESCEND;
+        } else {
+            // Kind >= 1024 without unknown descend flag stays non-descending in base.
+        }
         if clause_set_intersects(cset, AdmittedMask(base_admitted_bits)) == Flag::Raised {
             kf |= KF_ACTIVE;
             let reuses = inputs.kind_reuse_tok_sets.get(kidx).is_some_and(|rset| {
@@ -518,9 +539,18 @@ pub(super) fn build_admit_tables(
             state.record_screened_clause::<EmitClauseRole>(idx, clause)?;
         }
     }
-    let base_tables = build_base_trie_and_kind_tables(inputs, &state.base_admitted_bits)?;
-    let deltas =
-        deltas::build_delta_tables(inputs, &state.screened_clauses, &base_tables.trie_live)?;
+    let base_tables = build_base_trie_and_kind_tables(
+        inputs,
+        &state.base_admitted_bits,
+        &state.base_descend,
+        state.base_descend_unknown,
+    )?;
+    let deltas = deltas::build_delta_tables(
+        inputs,
+        &state.screened_clauses,
+        &base_tables.trie_live,
+        &base_tables.kind_flags,
+    )?;
     assemble_admit_tables(state, base_tables, deltas, inputs.clauses.len())
 }
 
@@ -564,7 +594,9 @@ fn assemble_admit_tables(
         })
         .collect();
 
+    let program_id = NEXT_PROGRAM_ID.fetch_add(1, Ordering::Relaxed);
     let base_admit = BaseAdmitState {
+        program_id,
         admitted_bits,
         base_rule_has_emit: state.base_rule_has_emit.into_boxed_slice(),
         descend_bits: state.base_descend,

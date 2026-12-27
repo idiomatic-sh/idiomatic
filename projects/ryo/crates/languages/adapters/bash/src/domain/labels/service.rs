@@ -1,4 +1,4 @@
-//! Publish Bash field names in their exact `tree-sitter-bash` field-id order.
+//! Publish Bash field names in canonical field-id order.
 
 use super::interface::LabelsServicePort;
 use super::types::Field;

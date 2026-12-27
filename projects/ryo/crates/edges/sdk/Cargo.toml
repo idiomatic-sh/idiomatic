@@ -16,7 +16,6 @@ name = "ryo"
 
 [dependencies]
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
-ryo_engine = { package = "idiomatic-sh-ryo-engine", path = "../../engine", version = "0.4.0" }
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/interface", version = "0.4.0" }
 ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../../kernel/operators", version = "0.4.0" }
 ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../../kernel/plan", version = "0.4.0" }

@@ -1,8 +1,9 @@
 //! SDK-owned multi-file query compilation, hosted-relation, request, and report data contracts.
 
+use super::stream_types::QueryModule;
 use super::types::{
-    ByteOffset, FileDiagnostic, FileFindings, ProfileRecording, RecordedProfile, RejectedFile,
-    RuleIndex, SourceFile,
+    BatchPath, ByteOffset, FileDiagnostic, FileFindings, ProfileRecording, RecordedProfile,
+    RejectedFile, RuleIndex, SourceFile,
 };
 
 /// Cell value type declared in a [`HostedColumnSchema`].
@@ -129,6 +130,39 @@ pub struct QueryParamBinding {
     pub name: String,
     /// Typed parameter value.
     pub value: QueryParamValue,
+}
+
+/// One rule inside a fused multi-rule 2-stage [`MultiFilePackSpec`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MultiFileRuleSpec {
+    /// Canonical rule identifier.
+    pub name: String,
+    /// Exact RyoQL source text (`match`, `extract`, and/or `compare` clauses).
+    pub source: String,
+    /// Static parameter bindings substituted before lowering this rule.
+    pub params: Vec<QueryParamBinding>,
+}
+
+/// Fused multi-rule 2-stage pack specification compiled against a [`super::types::BoundProvider`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MultiFilePackSpec {
+    /// Ordered rules lowered and compiled into one fused Stage-1 + Stage-2 executable.
+    pub rules: Vec<MultiFileRuleSpec>,
+    /// Shared RyoQL fragment modules imported by rules in this pack.
+    pub modules: Vec<QueryModule>,
+    /// Schemas of any caller-hosted tables referenced by Stage-2 `compare` clauses.
+    pub hosted_schemas: Vec<HostedRelationSchema>,
+}
+
+/// Metadata for an additional corpus file exposed in the built-in `files` table without Stage-1 parsing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CorpusFileMeta {
+    /// Repository-relative UTF-8 path of the file.
+    pub path: BatchPath,
+    /// Logical line count using the canonical Stage-1 line-start definition.
+    pub lines: u64,
+    /// Exact source byte length.
+    pub bytes: usize,
 }
 
 /// SDK-owned specification used to validate and compile a multi-file RyoQL query against a [`super::types::BoundProvider`].
